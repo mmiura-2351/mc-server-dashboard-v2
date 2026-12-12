@@ -366,9 +366,11 @@ const SPECIFIC_503_MESSAGE: Record<string, TranslationKey> = {
   // (issue #3966). It released nothing, since the Worker may still come back
   // with the server running.
   worker_not_yet_reconnected: "dashboard.lifecycle.stopWorkerNotYetReconnected",
-  // The next two are start-only: of the routes this mapping serves, only start
-  // touches the server's files. Both are raised before the desired-state flip,
-  // so nothing started and a retry repeats the step (issue #3317).
+  // The next two are start-only: of the lifecycle routes this mapping serves,
+  // only start touches the server's files. The header Export's mint does too,
+  // and words its own (exportErrorMessage, issue #4885). Both are raised
+  // before the desired-state flip, so nothing started and a retry repeats the
+  // step (issue #3317).
   //
   // The start's EULA read or `accept_eula` write found the store holding the
   // server's files down.
@@ -628,6 +630,23 @@ export function releaseErrorMessage(error: unknown): TranslationKey {
     error.reason in RELEASE_409_MESSAGE
   ) {
     return RELEASE_409_MESSAGE[error.reason];
+  }
+  return lifecycleErrorMessage(error);
+}
+
+/**
+ * The toast for a failed header Export, whose grant mint lists the server's
+ * files: a store outage there is 503 `storage_unavailable` (issue #4758). That
+ * reason is worded for a start above, so the export names itself (issue
+ * #4885). Every other refusal of the mint keeps the shared mapping.
+ */
+export function exportErrorMessage(error: unknown): TranslationKey {
+  if (
+    error instanceof ApiError &&
+    error.status === 503 &&
+    error.reason === "storage_unavailable"
+  ) {
+    return "serverDetail.exportStorageUnavailable";
   }
   return lifecycleErrorMessage(error);
 }

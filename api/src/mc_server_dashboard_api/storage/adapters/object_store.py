@@ -27,15 +27,9 @@ working set, backups are self-contained ``tar.gz`` objects. Streaming is
 bounded-memory: hydrate egress writes a tar one object-chunk at a time (never a
 whole object, let alone the whole working set, in RAM); snapshot ingest spools the
 incoming tar to local scratch (bounded disk, like the fs adapter) and uploads each
-member via multipart so no whole member is held in memory.
-
-Backup creation (:func:`_write_backup_targz`) is bounded per-member, not
-per-chunk: it buffers one object's body whole in memory before adding it to the
-gzip stream, then releases it before the next. Peak memory is therefore the size
-of the single largest object in the snapshot — never the whole working set, but
-not the per-chunk bound the hydrate/ingest paths hold. This is acceptable because
-a Minecraft working set's largest individual file is well within memory; if a
-deployment ever stores a very large single object, this is the path to tighten.
+member via multipart so no whole member is held in memory. Backup creation
+(:func:`_write_backup_targz`) holds the same per-chunk bound: it writes each
+object's body into the gzip stream a chunk at a time (issue #4816).
 
 The S3 calls are confined to the narrow :class:`S3Client` protocol; the concrete
 aioboto3 client factory lives in :mod:`.object_client` so the dependency stays at
@@ -63,6 +57,7 @@ from pathlib import Path, PurePosixPath
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, BinaryIO, NoReturn, Protocol
 
+from mc_server_dashboard_api import upstream_json
 from mc_server_dashboard_api.archive_member import (
     STORAGE_HEADER_LIMITS,
     CappedReader,
@@ -118,7 +113,6 @@ from mc_server_dashboard_api.storage.domain.errors import (
     RestorePublicationUnknownError,
     SnapshotHandleError,
     StaleGenerationError,
-    StorageUnavailableError,
 )
 from mc_server_dashboard_api.storage.domain.port import (
     API_EDIT_PUBLISHER,
@@ -637,7 +631,7 @@ class ObjectStorage(Storage):
         if await client.head_object(key) is None:
             return None
         raw = await _read_all(client, key)
-        value: str = json.loads(raw)["snapshot"]
+        value: str = upstream_json.loads(raw)["snapshot"]
         return value
 
     async def _read_marker(
@@ -1050,7 +1044,7 @@ class ObjectStorage(Storage):
             # (mirroring abort) and raise; the pointer is never flipped, so the prior
             # snapshot is retained (last-known-good, #703). The object backend has no
             # local working-set tree, so each region is checked from its object body
-            # one at a time (bounded per-member, like the backup builder). The single
+            # one at a time (bounded per-member). The single
             # region rule set (issue #927): a 26.x world's unpadded tail is not a tear,
             # on any source — the byte-precise check still catches realistic tears.
             # This read and the copy below run outside the server lock, so the same
@@ -1399,8 +1393,8 @@ class ObjectStorage(Storage):
 
         The object backend has no local working-set tree for
         :func:`check_working_set` to walk, so each ``.mca`` object is fetched and
-        checked from its body one at a time — bounded per-member, the same memory
-        posture as the backup builder, never the whole working set at once. Returns
+        checked from its body one at a time — bounded per-member, never the whole
+        working set at once. Returns
         a :class:`WorkingSetReport` whose ``corrupt`` list names the staged member
         of each structurally torn region (paths relative to ``staged_prefix``). The
         single region rule set (issue #927); see :func:`check_region_bytes`.
@@ -1569,7 +1563,8 @@ class ObjectStorage(Storage):
         is left for the next sweep to reclaim once the reader releases.
 
         Best-effort (issue #3269): the flip already published ``new_prefix``, so a
-        store outage here cannot undo or fail that publish. It is logged and the
+        failure here, a store outage or a refusal the object client lets through
+        (issue #4817), cannot undo or fail that publish. It is logged and the
         leftovers stay for :meth:`sweep`, which reclaims every ``incoming/`` object
         and every snapshot prefix the pointer does not name. Raising instead
         reported a published restore as failed, losing what it had published.
@@ -1583,7 +1578,7 @@ class ObjectStorage(Storage):
                 and not self._is_leased(old_prefix)
             ):
                 await _delete_prefix(client, old_prefix)
-        except StorageUnavailableError:
+        except Exception:
             _LOG.warning(
                 "post-publish cleanup of %s failed; the sweep reclaims it",
                 staged_prefix,
@@ -2695,15 +2690,15 @@ class ObjectStorage(Storage):
         Not inside the capture: an edit that fails before it lands must evict no
         version, since the oldest may be the one a rollback restores, and the
         repeat must still find it. Best-effort, as the post-publish cleanup is
-        (issue #3269): the edit is already published, so an outage here is
-        logged rather than raised over it, and the ring stays over its size until a
-        later edit of the file prunes it.
+        (issue #3269): the edit is already published, so a failure here, an outage
+        or a refusal (issue #4817), is logged rather than raised over it, and the
+        ring stays over its size until a later edit of the file prunes it.
         """
 
         versions = self._versions_prefix(community_id, server_id, rel_path)
         try:
             await self._prune_versions(client, versions)
-        except StorageUnavailableError:
+        except Exception:
             _LOG.warning(
                 "pruning the versions under %s failed; a later edit of the file "
                 "prunes them",
@@ -3513,6 +3508,9 @@ async def _write_backup_targz(
 ) -> None:
     """Write a self-contained ``tar.gz`` of the snapshot objects to ``spool``.
 
+    Each body is written a chunk at a time as it arrives, so no more than a chunk
+    of it is held in memory, however large the object (issue #4816).
+
     A #1944 poisoned key is left out, as hydrate leaves it out: its member would be
     absolute, which the member rule refuses (issue #3574). So is a legacy
     non-canonical key, with a warning: the member rule refuses its name too.
@@ -3535,11 +3533,22 @@ async def _write_backup_targz(
                 continue
             info = tarfile.TarInfo(name=name)
             info.size = obj.size
-            buf = io.BytesIO()
-            async for chunk in await client.get_object(obj.key):
-                buf.write(chunk)
-            buf.seek(0)
-            await jobs.run(archive.tar.addfile, info, buf)
+            left = obj.size
+            # The header goes before the body is opened. Closing the body's
+            # generator before its first read skips the ``finally`` that closes
+            # the response, so a header refused or cancelled after the open
+            # would leave the object's response open.
+            await jobs.run(archive.tar.addheader, info)
+            async with aclosing(await client.get_object(obj.key)) as body:
+                async for chunk in body:
+                    # Past the listed size is left out, as ``addfile`` left it.
+                    if part := chunk[:left]:
+                        await jobs.run(archive.tar.fileobj.write, part)
+                        left -= len(part)
+            if left:
+                # What ``addfile`` raised on a body short of the listed size.
+                raise OSError("unexpected end of data")
+            await jobs.run(archive.tar.addpadding, info)
         # The end-of-archive marker, only once every member is in (issue #3859).
         await jobs.run(archive.tar.close)
     finally:

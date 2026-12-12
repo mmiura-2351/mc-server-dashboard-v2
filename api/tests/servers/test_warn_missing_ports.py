@@ -76,6 +76,7 @@ async def test_counts_and_warns_legacy_rows(
         count = await WarnLegacyMissingPorts(uow=uow)()
     assert count == 2
     record = next(r for r in caplog.records if r.levelno == logging.WARNING)
+    assert "DEPLOYMENT.md Section 7" in record.getMessage()
     assert record.__dict__["count"] == 2
     assert set(record.__dict__["server_ids"]) == {
         str(legacy_a.id.value),

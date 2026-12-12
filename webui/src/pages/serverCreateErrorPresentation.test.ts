@@ -23,6 +23,12 @@ describe("serverCreateErrorPresentation", () => {
     ["port_range_exhausted", "serverCreate.error.port_range_exhausted"],
     ["retired_config_key", "serverCreate.error.retired_config_key"],
     ["catalog_unavailable", "serverCreate.error.catalog_unavailable"],
+    // The form sends every override as a string, which the snapshot interval
+    // rule never accepts (issue #4940).
+    [
+      "invalid_snapshot_interval",
+      "serverCreate.error.invalid_snapshot_interval",
+    ],
   ] as const)("toasts %s with its specific message", (reason, key) => {
     expect(serverCreateErrorPresentation(reason)).toEqual({
       target: "toast",

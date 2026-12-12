@@ -751,6 +751,11 @@ export const en = {
   "serverDetail.delete.prompt": "Type the server name to enable deletion",
   // Outcomes (toasts). 409/422 reasons surfaced specifically; otherwise generic.
   "serverDetail.exportStarted": "Export download started.",
+  // 503 storage_unavailable on the header Export's grant mint (#4758): the
+  // mint lists the server's files, so a store outage refuses the export
+  // before any download starts. Not the start's wording (#4885).
+  "serverDetail.exportStorageUnavailable":
+    "Could not prepare the export: the storage that holds the server's files is unavailable right now. Try again shortly. If it keeps failing, ask a platform administrator to check the storage.",
   "serverDetail.deleted": "Server deleted.",
   "serverDetail.error.notStopped": "Stop the server before making this change.",
   // The at-rest precondition (409 server_unsettled). Shared by the danger-zone
@@ -769,7 +774,7 @@ export const en = {
   "serverDetail.error.portOutOfRange":
     "That game port is outside the allowed range.",
   "serverDetail.error.invalidSnapshotInterval":
-    "snapshot_interval_seconds must be a whole number of seconds at or above the configured floor.",
+    "snapshot_interval_seconds must be a whole number of seconds, at or above the configured floor and at most 31536000 (one year).",
   "serverDetail.error.retiredConfigKey":
     "backup_interval_hours is no longer supported — configure scheduled backups under Schedules.",
   "serverDetail.error.invalidMemoryLimit":
@@ -1538,11 +1543,13 @@ export const en = {
     "backup_interval_hours is no longer supported. Remove that override, and set up scheduled backups under Schedules once the server exists.",
   "serverCreate.error.catalog_unavailable":
     "The version catalog cannot be reached, so the version could not be checked. Please try again later.",
+  "serverCreate.error.invalid_snapshot_interval":
+    "snapshot_interval_seconds cannot be set from this form. Remove that override, and set it in the server's Settings once the server exists.",
   "serverCreate.genericError": "Could not create the server. Please try again.",
   // Import tab.
   "serverCreate.import.heading": "Import from a ZIP export",
   "serverCreate.import.hint":
-    "Upload a ZIP exported from another instance. The name below applies; the EULA is never carried over.",
+    "Upload a ZIP exported from another instance. The name below applies; the source server's EULA acceptance carries over with its files.",
   "serverCreate.import.fileLabel": "Export archive (.zip)",
   "serverCreate.import.submit": "Import server",
   "serverCreate.import.importing": "Importing…",

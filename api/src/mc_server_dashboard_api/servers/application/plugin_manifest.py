@@ -33,7 +33,8 @@ Robustness contract:
 
 * Bytes that do not open as a zip, do not read back as one (a damaged,
   encrypted or truncated member, a corrupt directory entry), carry too many
-  entries, or decompress past the size cap raise :class:`InvalidModJarError`.
+  entries, compress a manifest in a method a JVM does not read (``_JAR_METHODS``)
+  or decompress past the size cap raise :class:`InvalidModJarError`.
 * A readable zip with no recognized manifest -- or a garbled/identity-less one --
   returns :meth:`ParsedManifest.empty` rather than raising. The install still
   succeeds (the loader is known from the server type); the jar simply carries no
@@ -41,13 +42,14 @@ Robustness contract:
 * A nested jar that does not read back, or that a cap on nested jars skips
   (``_MAX_NESTED_DEPTH`` and the limits beside it), costs the jar only the mods
   in it: it never raises.
+* ``provided_versions`` takes at most ``_MAX_PROVIDED_VERSIONS_BYTES`` (issue
+  #4901). The ids past it have an unknown version, and stay in ``provides``.
 """
 
 from __future__ import annotations
 
 import io
 import json
-import lzma
 import tomllib
 import zipfile
 import zlib
@@ -70,6 +72,13 @@ _MAX_MANIFEST_BYTES = 2 * 1024 * 1024  # 2 MiB (manifests are typically a few KB
 _MAX_ENTRY_COUNT = 50_000
 _CHUNK_SIZE = 64 * 1024  # 64 KiB
 
+# The compression methods an entry is read in. A JVM's ``java.util.zip`` reads
+# only these, so a jar whose descriptor is compressed in another does not load.
+# ``zipfile`` inflates a bzip2 or LZMA entry with no limit on one read, which
+# can pass the size cap many times over before it is checked (issue #4893), so
+# an entry in another method is refused before it is opened.
+_JAR_METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
+
 # Limits on the jars nested in a Fabric jar (issue #4745), which are read into
 # memory to be opened. Measured on real jars (2026-12): Fabric API nests 50 jars
 # of 2.6 MB in all; Create nests 122 of 29.3 MB in all, three levels deep, and
@@ -85,22 +94,32 @@ _MAX_NESTED_JARS = 512
 _MAX_NESTED_JAR_BYTES = 16 * 1024 * 1024
 _MAX_NESTED_TOTAL_BYTES = 64 * 1024 * 1024
 
+# The most ``provided_versions`` may take, measured as ``json.dumps`` writes it
+# (issue #4901). It lists a version for each id a jar provides, so within the
+# caps above a crafted 0.4 MB jar listed 27 MB. ``json.dumps`` escapes every
+# character past ASCII, so the bytes the stored JSON takes in UTF-8 are no more.
+# The most measured on real jars (2026-12) is 2.6 KB, for Fabric API's 52 ids;
+# Create's 42 ids at 68 versions take 2.2 KB. 64 KiB leaves 128 bytes for each of
+# ``_MAX_NESTED_JARS`` nested mods: an id and one version of 118 characters
+# together. The ids past it are left out whole (``_within_budget``).
+_MAX_PROVIDED_VERSIONS_BYTES = 64 * 1024
+
 # What ``zipfile`` raises when a jar's own bytes do not read back (issue #3779),
 # each reproduced with a jar that still opens as a zip: ``BadZipFile``,
-# ``zlib.error`` / ``OSError`` (bzip2) / ``LZMAError`` for damaged member data,
-# ``EOFError`` for member data that runs past the end, ``RuntimeError`` for an
-# encrypted member (and, as its ``NotImplementedError`` subclass, an unsupported
-# version or method), ``ValueError`` for a corrupt offset or a name flagged UTF-8
-# that is not (``UnicodeDecodeError``), and ``OverflowError`` for a zip64 offset of
-# 2**63 or more. The read's own refusals are ``InvalidModJarError`` s, never one
-# of these. An uploaded jar is read from the request's spool (issue #3365), and a
-# fault reading that file is kept apart from these (``file_faults_kept_apart``):
-# it fails the install, where taken for an unreadable jar it installed one with no
-# manifest, a client-only mod on the server among them.
+# ``zlib.error`` for damaged member data, ``OSError`` for a seek before the start
+# of the jar's file, ``EOFError`` for member data that runs past the end,
+# ``RuntimeError`` for an encrypted member (and, as its ``NotImplementedError``
+# subclass, an unsupported version), ``ValueError`` for a corrupt offset or a name
+# flagged UTF-8 that is not (``UnicodeDecodeError``), and ``OverflowError`` for a
+# zip64 offset of 2**63 or more. The read's own refusals are
+# ``InvalidModJarError`` s, never one of these. An uploaded jar is read from the
+# request's spool (issue #3365), and a fault reading that file is kept apart from
+# these (``file_faults_kept_apart``): it fails the install, where taken for an
+# unreadable jar it installed one with no manifest, a client-only mod on the
+# server among them.
 _ZIP_READ_ERRORS: tuple[type[Exception], ...] = (
     zipfile.BadZipFile,
     zlib.error,
-    lzma.LZMAError,
     OSError,
     EOFError,
     RuntimeError,
@@ -240,10 +259,10 @@ def parse_manifest(jar: bytes | BinaryIO, *, server_type: str) -> ParsedManifest
         result = _PARSERS[manifest_name](raw)
         if result is not None:
             if server_type == "forge":
-                return _with_jar_version(result, jar_manifest)
-            if manifest_name == _FABRIC_MANIFEST:
-                return _with_nested(result, nested)
-            return result
+                result = _with_jar_version(result, jar_manifest)
+            elif manifest_name == _FABRIC_MANIFEST:
+                result = _with_nested(result, nested)
+            return _within_budget(result)
     return ParsedManifest.empty()
 
 
@@ -281,11 +300,16 @@ def _read_bounded(
 ) -> bytes:
     """A zip entry's bytes, read in chunks.
 
-    Raises :class:`InvalidModJarError` as soon as they pass ``limit``.
+    Raises :class:`InvalidModJarError` for an entry compressed in a method a JVM
+    does not read, before it is opened, and as soon as its bytes pass ``limit``.
     """
+    # The entry ``zf.open`` reads: for a name, the last entry that carries it.
+    info = name if isinstance(name, zipfile.ZipInfo) else zf.getinfo(name)
+    if info.compress_type not in _JAR_METHODS:
+        raise InvalidModJarError("unsupported compression method")
     chunks: list[bytes] = []
     total = 0
-    with zf.open(name) as f:
+    with zf.open(info) as f:
         while True:
             chunk = f.read(_CHUNK_SIZE)
             if not chunk:
@@ -794,6 +818,29 @@ def _versions(
     if not isinstance(version, str) or not version or len(version) > MAX_VERSION_CHARS:
         return {}
     return {pid: [version] for pid in [mod_id, *provides]}
+
+
+def _within_budget(manifest: ParsedManifest) -> ParsedManifest:
+    """``manifest`` with ``provided_versions`` cut to its budget (issue #4901).
+
+    Its ids are kept in order, the jar's own first, while their entries together
+    take at most ``_MAX_PROVIDED_VERSIONS_BYTES``. The first id past it and every
+    id after it are left out whole, so their version is unknown, which is never a
+    finding. They stay in ``provides``, so each is still provided. An id's list
+    is never cut short: a range or a ``breaks`` matched against only some of its
+    copies could be a false finding.
+    """
+
+    kept: dict[str, list[str]] = {}
+    size = 0
+    for pid, versions in manifest.provided_versions.items():
+        # An entry dumped alone, braces included, is as long as it is in the
+        # whole object with the ", " after it.
+        size += len(json.dumps({pid: versions}))
+        if size > _MAX_PROVIDED_VERSIONS_BYTES:
+            return replace(manifest, provided_versions=kept)
+        kept[pid] = versions
+    return manifest
 
 
 def _fabric_side(environment: object) -> PluginSide:

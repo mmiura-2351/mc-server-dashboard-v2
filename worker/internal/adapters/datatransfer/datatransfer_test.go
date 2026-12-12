@@ -1444,6 +1444,40 @@ func TestWalkIntoVanishedDirIsSkipped(t *testing.T) {
 	}
 }
 
+// A directory removed after the walk opened it and before the walk lists it makes
+// the listing fail with ENOENT. The pack skips it with the same Warn as a
+// directory gone before the open, rather than failing as a whole (issue #4820).
+func TestPackSkipsADirectoryRemovedBetweenItsOpenAndItsListing(t *testing.T) {
+	work := filepath.Join(t.TempDir(), "work")
+	writeTree(t, work, map[string]string{"kept.txt": "keep"})
+	gone := filepath.Join(work, "plugins", "tmpdir")
+	if err := os.MkdirAll(gone, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	orig := openAt
+	t.Cleanup(func() { openAt = orig })
+	openAt = func(dirFd int, name string, flags int) (int, error) {
+		fd, err := orig(dirFd, name, flags)
+		if err == nil && name == "tmpdir" {
+			if rmErr := os.Remove(gone); rmErr != nil {
+				t.Fatal(rmErr)
+			}
+		}
+		return fd, err
+	}
+
+	h := &capturingHandler{}
+	members := packMembers(t, work, slog.New(h))
+
+	if members["kept.txt"] != "keep" {
+		t.Errorf("kept.txt = %q, want it archived untouched", members["kept.txt"])
+	}
+	const wantMsg = "snapshot: directory vanished between walk and read; skipping"
+	if !h.hasMessage(wantMsg) {
+		t.Errorf("expected log message %q, captured records: %v", wantMsg, h.records)
+	}
+}
+
 // TestWalkIntoNonENOENTDirErrorFails verifies a directory open error other than a
 // vanish or a type change (e.g. a permission error) still fails the whole
 // snapshot, never a silent skip (#854).
