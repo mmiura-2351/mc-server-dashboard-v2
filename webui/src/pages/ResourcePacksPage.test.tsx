@@ -1,4 +1,11 @@
-import { fireEvent, renderHook, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAccessToken } from "../auth/tokenStore.ts";
 import {
@@ -95,6 +102,7 @@ interface MockOverrides {
   packs?: typeof PACKS | typeof EMPTY_PACKS;
   listError?: boolean;
   uploadError?: boolean;
+  uploadHeld?: boolean;
   uploadStorageUnavailable?: boolean;
   uploadInvalidFilename?: boolean;
   uploadInvalidDisplayName?: boolean;
@@ -126,6 +134,7 @@ function signedIn(overrides: MockOverrides = {}) {
       }
 
       if (url === "/api/resource-packs" && method === "POST") {
+        if (overrides.uploadHeld) return new Promise(() => {});
         if (overrides.uploadStorageUnavailable) {
           return Promise.resolve(errorResponse(503, "storage_unavailable"));
         }
@@ -326,6 +335,47 @@ describe("resource packs library", () => {
     // upload — otherwise other upload surfaces show a stale progress bar.
     const { result } = renderHook(() => useUploadProgress());
     expect(result.current.active).toBe(false);
+  });
+
+  // Once its body is sent the API stores the pack even if the client goes, so
+  // an abort would only hide it (#5009).
+  it("offers Cancel while the body uploads, not once it is all sent (#5009)", async () => {
+    resetUploadProgress();
+    signedIn({ uploadHeld: true });
+
+    renderApp({ path: "/resource-packs" });
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("resourcePacks.upload") }),
+    );
+    fireEvent.change(await screen.findByRole("textbox"), {
+      target: { value: "My Pack" },
+    });
+    fireEvent.change(screen.getByLabelText(t("common.chooseFile")), {
+      target: { files: [new File(["content"], "mypack.zip")] },
+    });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("resourcePacks.uploadDialog.submit"),
+      }),
+    );
+    const bar = await screen.findByRole("progressbar");
+    // The dialog's footer has a Cancel of its own; this is the bar's.
+    const cancel = () =>
+      within(bar.closest(".upload-progress") as HTMLElement).queryByRole(
+        "button",
+        { name: t("common.cancel") },
+      );
+    const { result } = renderHook(() => useUploadProgress());
+
+    act(() => result.current.onProgress(999, 1000));
+    expect(cancel()).toBeInTheDocument();
+
+    act(() => result.current.onProgress(1000, 1000));
+    expect(bar).toHaveAttribute("aria-valuenow", "100");
+    expect(cancel()).toBeNull();
+
+    act(() => result.current.reset());
   });
 
   it("shows an error toast when upload fails", async () => {
