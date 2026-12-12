@@ -209,14 +209,11 @@ class _InflatingMember(io.BufferedIOBase):
         self._compressed_left = info.compress_size
         self._left = info.file_size
         self._name = info.filename
+        self._method = info.compress_type
         self._expected_crc = info.CRC
         self._crc = 0
         self._ended = False
-        self._decompressor = (
-            bz2.BZ2Decompressor()
-            if info.compress_type == zipfile.ZIP_BZIP2
-            else self._lzma_decompressor()
-        )
+        self._decompressor: bz2.BZ2Decompressor | lzma.LZMADecompressor | None = None
 
     def readable(self) -> bool:
         return True
@@ -237,6 +234,14 @@ class _InflatingMember(io.BufferedIOBase):
     def _inflate(self, wanted: int) -> bytes:
         """Up to ``wanted`` bytes, or ``b""`` once the stream has ended."""
 
+        # Made for the first byte wanted, so a member of no bytes reads as none
+        # with no LZMA framing read, as ``zipfile`` reads one.
+        if self._decompressor is None:
+            self._decompressor = (
+                bz2.BZ2Decompressor()
+                if self._method == zipfile.ZIP_BZIP2
+                else self._lzma_decompressor()
+            )
         decompressor = self._decompressor
         while not decompressor.eof:
             compressed = (
