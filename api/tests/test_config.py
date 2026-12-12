@@ -454,6 +454,14 @@ _SCALAR_INVALID_CASES = [
         "default_interval_seconds",
         id="zero-default-snapshot-interval",
     ),
+    # Above the one-year override maximum the cadence tick's due-time math
+    # overflows on every wake (issue #4940).
+    pytest.param(
+        "snapshot",
+        "default_interval_seconds = 31536001",
+        "default_interval_seconds",
+        id="default-snapshot-interval-above-a-year",
+    ),
     pytest.param(
         "snapshot",
         "min_interval_seconds = 0",

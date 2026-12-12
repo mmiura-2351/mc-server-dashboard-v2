@@ -38,6 +38,9 @@ from mc_server_dashboard_api.servers.domain.memory_limit import (
     MEMORY_LIMIT_CEILING_MB,
     MEMORY_LIMIT_FLOOR_MB,
 )
+from mc_server_dashboard_api.servers.domain.snapshot_cadence import (
+    MAX_OVERRIDE_SECONDS,
+)
 
 _MASK = "***"
 
@@ -443,10 +446,12 @@ class SnapshotSettings(_Section):
     running server; a per-server override (stored on the ``Server`` config blob,
     DATABASE.md Section 7) replaces it. ``min_interval_seconds`` is the floor an
     override may not go below, guarding against snapshot thrash; the effective
-    interval is clamped to at least this value.
+    interval is clamped to at least this value. The default is capped at the
+    override's one-year maximum: a larger one overflowed the cadence tick's
+    due-time math on every wake (issue #4940).
     """
 
-    default_interval_seconds: int = Field(default=3600, gt=0)
+    default_interval_seconds: int = Field(default=3600, gt=0, le=MAX_OVERRIDE_SECONDS)
     min_interval_seconds: int = Field(default=300, gt=0)
 
     @model_validator(mode="after")
