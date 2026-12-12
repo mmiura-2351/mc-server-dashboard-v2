@@ -11,6 +11,7 @@ ever held whole (issue #3365).
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import tempfile
@@ -31,6 +32,12 @@ _MAX_ENTRY_COUNT = 10_000
 _MAX_ZIP_IN_ZIP_DEPTH = 3
 _CHUNK_SIZE = 64 * 1024  # 64 KiB
 
+# The most ``pack.mcmeta`` may hold, read whole to be parsed. It is a small JSON
+# descriptor, a few hundred bytes to a few KB even with overlays and filters,
+# so this leaves ample room; past it the pack is refused, where a 200 KB pack
+# whose descriptor inflated to 200 MiB was read whole (issue #4993).
+_MAX_PACK_MCMETA_BYTES = 1024 * 1024  # 1 MiB
+
 # The compression methods a member is read in. The game reads a pack with
 # ``java.util.zip``, which reads only these, so a pack with a member in another
 # never loaded. ``zipfile`` inflates a bzip2 or LZMA member with no limit on one
@@ -44,14 +51,18 @@ def _read_entry_chunked(
     name: str,
     cumulative: int,
     out: IO[bytes] | None = None,
+    *,
+    limit: int | None = None,
 ) -> int:
     """Read a zip entry in chunks, enforcing the cumulative size cap.
 
     Each chunk is written to ``out`` when one is given, and dropped otherwise.
     Returns the new cumulative. Raises :class:`InvalidResourcePackError` for an
     entry compressed in a method the game does not read, before it is opened, and
-    as soon as ``_MAX_DECOMPRESSED_BYTES`` is exceeded.
+    as soon as the cumulative passes ``limit``, ``_MAX_DECOMPRESSED_BYTES`` when
+    none is given.
     """
+    cap = _MAX_DECOMPRESSED_BYTES if limit is None else limit
     # The entry ``zf.open`` reads: for a name, the last entry that carries it.
     info = zf.getinfo(name)
     if info.compress_type not in _PACK_METHODS:
@@ -62,7 +73,7 @@ def _read_entry_chunked(
             if not chunk:
                 break
             cumulative += len(chunk)
-            if cumulative > _MAX_DECOMPRESSED_BYTES:
+            if cumulative > cap:
                 raise InvalidResourcePackError("decompressed size exceeds limit")
             if out is not None:
                 out.write(chunk)
@@ -147,8 +158,10 @@ def _validate_and_normalize(
             )
         target = tied[0]
 
-        # Step 5: Validate pack.mcmeta content.
-        _validate_pack_mcmeta(zf.read(target))
+        # Step 5: Validate pack.mcmeta content, read to a cap of its own.
+        mcmeta = io.BytesIO()
+        _read_entry_chunked(zf, target, 0, mcmeta, limit=_MAX_PACK_MCMETA_BYTES)
+        _validate_pack_mcmeta(mcmeta.getvalue())
 
         # Step 6: Determine prefix to strip.
         prefix = os.path.dirname(target)

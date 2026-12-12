@@ -367,6 +367,30 @@ class TestZipBomb:
 
         assert peak < 16 * 1024 * 1024
 
+    def test_a_pack_mcmeta_over_1_mib_is_refused_in_bounded_memory(self) -> None:
+        # ``pack.mcmeta`` was read whole: this 200 KB pack, whose deflated
+        # descriptor is valid JSON padded to 200 MiB, was accepted at a 600 MiB
+        # peak (issue #4993).
+        buf = io.BytesIO()
+        with (
+            zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf,
+            zf.open("pack.mcmeta", "w") as out,
+        ):
+            out.write(_VALID_MCMETA.encode())
+            for _ in range(200):
+                out.write(b" " * (1024 * 1024))
+        buf.seek(0)
+
+        tracemalloc.start()
+        try:
+            with pytest.raises(InvalidResourcePackError, match="decompressed size"):
+                validate_and_normalize(buf)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        assert peak < 16 * 1024 * 1024
+
 
 class TestPathTraversal:
     def test_dotdot_rejected(self) -> None:
