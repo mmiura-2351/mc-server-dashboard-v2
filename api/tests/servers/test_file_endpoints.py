@@ -3347,6 +3347,26 @@ def test_file_head_neither_opens_the_download_nor_records_one(
     assert recorder.events == []
 
 
+@pytest.mark.parametrize("params", [{}, {"path": "."}], ids=["no-path", "dot"])
+def test_file_head_names_the_working_set_root_root_zip(
+    params: dict[str, str],
+) -> None:
+    # The default path is ".", whose basename is "." itself: the root was named
+    # "..zip", which a browser saves as "zip" (issue #4997).
+    community, server = uuid.uuid4(), uuid.uuid4()
+    app = _app(member=True, allow=True, download=_FakeDownload(is_dir=True))
+
+    resp = _client(app).head(
+        _url(community, server, "/download"), params=params, headers=_bearer()
+    )
+
+    assert resp.status_code == 200
+    assert (
+        resp.headers["content-disposition"]
+        == "attachment; filename=\"root.zip\"; filename*=UTF-8''root.zip"
+    )
+
+
 def test_file_head_of_a_running_server_is_409_and_records_nothing() -> None:
     # The GET records file:download DENIED here; the probe does not, for the same
     # reason it does not record a success — it is not a download attempt.
