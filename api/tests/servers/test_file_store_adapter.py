@@ -536,6 +536,45 @@ async def test_download_dir_skips_a_name_that_is_not_utf8(
     assert len([r for r in caplog.records if "is not UTF-8" in r.getMessage()]) == 2
 
 
+async def test_download_dir_skips_a_directory_whose_name_has_a_control_character(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A directory no ``RelPath`` can spell is skipped with all below it.
+
+    A running server can create such a name, and the snapshot carries it. The
+    walk's listing of it raised ``InvalidFilePathError`` mid-stream and tore the
+    download (issue #4991). It is skipped and logged as a refused directory is.
+    """
+
+    storage = FsStorage(tmp_path)
+    community, server = _scope()
+    await publish(
+        storage,
+        StorageCommunityId(community),
+        StorageServerId(server),
+        {"d/keep.txt": b"KEEP", "d/tab\tdir/inner.txt": b"INNER"},
+    )
+    adapter = StorageFileStoreAdapter(storage=storage)
+
+    with caplog.at_level(logging.WARNING):
+        stream = adapter.download_dir(
+            community_id=CommunityId(community),
+            server_id=ServerId(server),
+            rel_path="d",
+        )
+        blob = b"".join([chunk async for chunk in stream])
+
+    with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+        assert zf.testzip() is None
+        contents = {name: zf.read(name) for name in zf.namelist()}
+    assert contents == {"keep.txt": b"KEEP"}
+    assert [
+        record
+        for record in caplog.records
+        if record.levelname == "WARNING" and repr("d/tab\tdir") in record.getMessage()
+    ]
+
+
 async def test_download_dir_skips_a_subdirectory_that_vanishes_mid_walk(
     tmp_path: Path,
 ) -> None:

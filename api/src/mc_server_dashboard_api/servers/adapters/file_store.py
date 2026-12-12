@@ -647,9 +647,14 @@ class StorageFileStoreAdapter(FileStore):
             # too, so the walk treats a refused directory exactly as the caller
             # above treats a refused member. The requested root reaches this loop
             # only after the pre-walk check has already refused it.
+            #
+            # So is a directory whose own name no ``RelPath`` can spell, one with
+            # a C0 control character or DEL: a running server can create one and
+            # the snapshot carries it, and ``_rel_path`` refuses it before the
+            # listing, as a member's read refuses a file of that name (#4991).
             try:
                 entries = await view.list_dir(_rel_path(current or "."))
-            except _PATH_REFUSED:
+            except (*_PATH_REFUSED, InvalidFilePathError):
                 _LOG.warning(
                     "dir zip: server %s: directory %r is refused; skipping",
                     server_id.value,
