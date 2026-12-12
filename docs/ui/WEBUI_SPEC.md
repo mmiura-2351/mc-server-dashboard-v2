@@ -650,7 +650,12 @@ Right before each snapshot read, the status frames (and on the community
 stream the `servers` frames) still buffered are
 discarded: each was published, hence committed, before the read, so the
 snapshot already shows it or a newer state, and delivering one after the
-snapshot could only roll the client back. A status frame published after the
+snapshot could only roll the client back. The `metrics` frames still buffered
+are discarded with them (#4808): every sample published before the read,
+which may include one published after the status write the snapshot shows. A
+client clears its samples when a snapshot puts the server at rest, so a
+sample from before the stop, delivered after the snapshot, would show the
+server's last running numbers. A status frame published after the
 discard is delivered after the snapshot, in order; one that raced the read may
 repeat what the snapshot showed, which is harmless because status frames are
 idempotent sets. It may also be older than the snapshot — published while the
@@ -1363,7 +1368,11 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   to retry. A restore answering 500 `working_set_corrupt` (the backup's world
   is damaged; the API marked it `quarantined`) says the backup was not
   restored because it is damaged, reads the list again, and turns the open
-  dialog to the force-acknowledge `?force=true` restore (#4547).
+  dialog to the force-acknowledge `?force=true` restore (#4547). A restore
+  answering 409 `backup_unreadable` (the archive could not be read back or is
+  missing, and the API marked the backup `unreadable`, #3230, #4824) says the
+  backup cannot be restored, closes the dialog, and reads the list again, so
+  the row shows `unreadable` and its restore action disabled (#4899).
 - A download, delete or restore answering 404 `not_found` (the backup is
   gone, such as one a keep-last prune deleted after the list was read) says
   the backup no longer exists, closes the restore dialog, and reads the list
@@ -2319,7 +2328,10 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   raises both before the start commits anything, so each message says nothing
   was started, to try again shortly, and to ask a platform administrator to
   check the storage if it keeps failing. Only a start answers either, so
-  neither has a verb-specific form.
+  neither has a verb-specific form. The header Export's grant mint answers
+  `storage_unavailable` too (#4758): its message names the export instead,
+  saying the storage is unavailable so the export could not be prepared
+  (#4885).
 - **A start refused by the server's pinned Worker** (#4096), a
   `409 pinned_worker_unavailable`, gets one message per `worker_state`
   instead of the state-changed toast: `not_connected`, `draining` or `full`.
