@@ -34,15 +34,21 @@ JITTER_FRACTION = 0.1
 # blob (DATABASE.md Section 7: the override is config, not a dedicated column).
 SNAPSHOT_INTERVAL_CONFIG_KEY = "snapshot_interval_seconds"
 
+# The largest per-server override accepted: one year (issue #4940). Far beyond
+# any real interval, and well inside what the scheduler's due-time math
+# (``datetime + timedelta``) can compute; an unbounded value overflowed it.
+MAX_OVERRIDE_SECONDS = 365 * 24 * 60 * 60
+
 
 def override_from_config(config: dict[str, Any], *, floor: int) -> int | None:
     """Read and validate the per-server interval override from a config blob.
 
     Returns the override seconds when present and valid, ``None`` when absent. A
     present value must be a positive integer (``bool`` rejected) at least
-    ``floor``; anything else raises :class:`InvalidSnapshotIntervalError`. The
-    same validation is applied on the write path (the update use case, so a bad
-    override 422s) and the read path (the scheduler, defensively).
+    ``floor`` and at most :data:`MAX_OVERRIDE_SECONDS`; anything else raises
+    :class:`InvalidSnapshotIntervalError`. The same validation is applied on the
+    write path (the create and update use cases, so a bad override 422s) and the
+    read path (the scheduler, defensively).
     """
 
     if SNAPSHOT_INTERVAL_CONFIG_KEY not in config:
@@ -50,7 +56,7 @@ def override_from_config(config: dict[str, Any], *, floor: int) -> int | None:
     value = config[SNAPSHOT_INTERVAL_CONFIG_KEY]
     if isinstance(value, bool) or not isinstance(value, int):
         raise InvalidSnapshotIntervalError(SNAPSHOT_INTERVAL_CONFIG_KEY)
-    if value < floor:
+    if value < floor or value > MAX_OVERRIDE_SECONDS:
         raise InvalidSnapshotIntervalError(str(value))
     return value
 

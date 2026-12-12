@@ -142,7 +142,8 @@ class InvalidSnapshotIntervalError(ServerError):
 
     The override (``config['snapshot_interval_seconds']``) must be a positive
     integer at least ``snapshot.min_interval_seconds`` (the thrash floor,
-    CONFIGURATION.md Section 5.4). A non-integer or below-floor value is rejected;
+    CONFIGURATION.md Section 5.4) and at most one year (``MAX_OVERRIDE_SECONDS``,
+    issue #4940). A non-integer, below-floor or above-maximum value is rejected;
     the edge maps this to 422.
     """
 
