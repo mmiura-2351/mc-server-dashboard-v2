@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import random
 import struct
 import zipfile
@@ -528,6 +529,41 @@ class TestProvidedVersions:
         assert meta.provided_versions["bundle"] == [version]
         # The ids past the budget have an unknown version: still provided.
         assert meta.provides == ids
+
+
+def _quilt_jar_depending_on(count: int) -> bytes:
+    """A Quilt jar ``evil`` declaring ``count`` dependencies, each a 508-character
+    range: the shape of the 6 KB jar issue #4994 measured, one id per entry."""
+
+    unmet = "||".join([">9.9"] * 85)
+    depends = [{"id": f"dep-{i}", "versions": unmet} for i in range(count)]
+    manifest = {"quilt_loader": {"id": "evil", "version": "1.0", "depends": depends}}
+    return _make_jar({"quilt.mod.json": json.dumps(manifest)})
+
+
+class TestDependencyCap:
+    """The dependency entries a jar keeps (issue #4994)."""
+
+    def test_a_manifest_past_the_cap_keeps_its_first_128_entries(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.WARNING):
+            meta = parse_manifest(_quilt_jar_depending_on(3189), server_type="fabric")
+
+        ids = [dep["mod_identifier"] for dep in meta.dependencies]
+        assert ids == [f"dep-{i}" for i in range(128)]
+        [warning] = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert "'evil'" in warning.getMessage()
+        assert "3061" in warning.getMessage()
+
+    def test_a_manifest_at_the_cap_keeps_all_its_entries(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.WARNING):
+            meta = parse_manifest(_quilt_jar_depending_on(128), server_type="fabric")
+
+        assert len(meta.dependencies) == 128
+        assert not [r for r in caplog.records if r.levelno == logging.WARNING]
 
 
 class TestNestedJars:
