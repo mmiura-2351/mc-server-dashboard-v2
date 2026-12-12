@@ -452,7 +452,7 @@ Worker's.
 
 | Key | Default | Secret | Meaning |
 |---|---|---|---|
-| `snapshot.default_interval_seconds` | `3600` | | Global default periodic snapshot interval applied to every running server. Must be positive. |
+| `snapshot.default_interval_seconds` | `3600` | | Global default periodic snapshot interval applied to every running server. Must be positive and at most 31,536,000 (one year), the per-server override's maximum; a larger value fails fast at load. |
 | `snapshot.min_interval_seconds` | `300` | | Lower bound a per-server override may not go below (guards against snapshot thrash). Must be positive and **not exceed** `default_interval_seconds`; a floor above the default fails fast at load. A per-server override also has a fixed maximum of 31,536,000 seconds (one year); a larger one is refused (`422`). |
 
 ### 5.5 Backup cadence

@@ -23,6 +23,9 @@ describe("serverCreateErrorPresentation", () => {
     ["port_range_exhausted", "serverCreate.error.port_range_exhausted"],
     ["retired_config_key", "serverCreate.error.retired_config_key"],
     ["catalog_unavailable", "serverCreate.error.catalog_unavailable"],
+    // An override outside the snapshot interval rule (issue #4940) shows the
+    // Settings tab's message, which names that rule.
+    ["invalid_snapshot_interval", "serverDetail.error.invalidSnapshotInterval"],
   ] as const)("toasts %s with its specific message", (reason, key) => {
     expect(serverCreateErrorPresentation(reason)).toEqual({
       target: "toast",

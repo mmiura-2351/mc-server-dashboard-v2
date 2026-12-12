@@ -47,8 +47,8 @@ def override_from_config(config: dict[str, Any], *, floor: int) -> int | None:
     present value must be a positive integer (``bool`` rejected) at least
     ``floor`` and at most :data:`MAX_OVERRIDE_SECONDS`; anything else raises
     :class:`InvalidSnapshotIntervalError`. The same validation is applied on the
-    write path (the update use case, so a bad override 422s) and the read path
-    (the scheduler, defensively).
+    write path (the create and update use cases, so a bad override 422s) and the
+    read path (the scheduler, defensively).
     """
 
     if SNAPSHOT_INTERVAL_CONFIG_KEY not in config:
