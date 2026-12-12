@@ -215,9 +215,7 @@ export function ServerBackupsTab({
     mutationFn: (file: File) => {
       const form = new FormData();
       form.append("file", file);
-      const signal = progress.start(file.size, {
-        cancelOnlyWhileSending: true,
-      });
+      const signal = progress.start(file.size);
       return postFormWithProgress(
         apiPath(
           "/api/communities/{community_id}/servers/{server_id}/backups/upload",

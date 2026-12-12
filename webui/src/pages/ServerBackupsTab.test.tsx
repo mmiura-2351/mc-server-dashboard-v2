@@ -408,7 +408,7 @@ describe("ServerBackupsTab create / upload / download / delete", () => {
     routeGet();
     const { result } = renderHook(() => useUploadProgress());
     act(() => {
-      result.current.start(1000, { cancelOnlyWhileSending: true });
+      result.current.start(1000);
     });
     await openBackups();
     const cancel = () =>

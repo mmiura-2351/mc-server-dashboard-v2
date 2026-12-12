@@ -669,9 +669,7 @@ export function ServerFilesTab({
     mutationFn: (file: File) => {
       const form = new FormData();
       form.append("file", file);
-      const signal = progress.start(file.size, {
-        cancelOnlyWhileSending: true,
-      });
+      const signal = progress.start(file.size);
       return postFormWithProgress(
         `${apiPath(
           "/api/communities/{community_id}/servers/{server_id}/files/upload",
@@ -1000,16 +998,18 @@ export function ServerFilesTab({
         return;
       }
 
-      // Transition from preparing indicator to progress bar.
-      const totalSize = approvedFiles.reduce(
-        (sum, { file }) => sum + file.size,
+      // Transition from preparing indicator to progress bar. The bar offers
+      // Cancel until loaded reaches total, and Cancel here also stops the files
+      // not yet sent, so the batch reaches its total only once the last
+      // request's body is sent (#5009). A sent request counts its own total,
+      // form encoding included; a file not yet sent counts its size plus one
+      // byte for the encoding its request has not reported yet.
+      let unsentBytes = approvedFiles.reduce(
+        (sum, { file }) => sum + file.size + 1,
         0,
       );
       setUploadPreparing(false);
-      // Not cancelOnlyWhileSending: Cancel here also stops the files not yet
-      // sent, and the batch's byte count can reach totalSize before the last
-      // one is, as each request's count includes its multipart envelope (#5009).
-      const signal = progress.start(totalSize);
+      const signal = progress.start(unsentBytes);
       // Yield to the renderer so React commits the progress-bar state before
       // the upload loop monopolises the main thread.
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1021,6 +1021,9 @@ export function ServerFilesTab({
 
       for (const { file, targetDir } of approvedFiles) {
         const fileBaseLoaded = cumulativeLoaded;
+        unsentBytes -= file.size + 1;
+        const laterBytes = unsentBytes;
+        let requestBytes = file.size;
         const form = new FormData();
         form.append("file", file);
         try {
@@ -1030,16 +1033,24 @@ export function ServerFilesTab({
               { community_id: communityId, server_id: serverId },
             )}?path=${encodeURIComponent(targetDir)}&extract=false` as never,
             form,
-            (loaded) => {
-              progress.onProgress(fileBaseLoaded + loaded, totalSize);
+            (loaded, size) => {
+              if (size > 0) requestBytes = size;
+              progress.onProgress(
+                fileBaseLoaded + loaded,
+                fileBaseLoaded + requestBytes + laterBytes,
+              );
             },
             signal,
           );
-          cumulativeLoaded += file.size;
+          cumulativeLoaded += requestBytes;
           uploaded++;
         } catch (error) {
           progress.reset();
-          if (isUploadAbortError(error)) return;
+          if (isUploadAbortError(error)) {
+            // The files before this one are stored.
+            if (uploaded > 0) refetchListRef.current();
+            return;
+          }
           onErrorRef.current(error);
           return;
         }
@@ -1506,9 +1517,7 @@ export function ServerFilesTab({
               onExtract={(file) => {
                 const form = new FormData();
                 form.append("file", file);
-                const signal = progress.start(file.size, {
-                  cancelOnlyWhileSending: true,
-                });
+                const signal = progress.start(file.size);
                 postFormWithProgress(
                   `${apiPath(
                     "/api/communities/{community_id}/servers/{server_id}/files/upload",

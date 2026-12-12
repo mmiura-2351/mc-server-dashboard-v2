@@ -385,9 +385,7 @@ export function ServerPluginsTab({
       const form = new FormData();
       form.append("file", file);
       form.append("display_name", file.name.replace(/\.jar$/i, ""));
-      const signal = progress.start(file.size, {
-        cancelOnlyWhileSending: true,
-      });
+      const signal = progress.start(file.size);
       return postFormWithProgress(
         apiPath("/api/communities/{community_id}/servers/{server_id}/plugins", {
           community_id: communityId,
