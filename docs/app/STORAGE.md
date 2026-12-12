@@ -300,7 +300,14 @@ the working-set prune is ordered to be idempotent: the pointer (object adapter) 
 live and re-packable — is invalidated the instant `final.tar.gz` is durable, before
 any other GC. A retry that finds the pointer already gone treats the prune as done
 and finishes the GC without re-packing, so it can never overwrite a good
-`final.tar.gz` with an empty/partial pack built from a half-deleted source. Each
+`final.tar.gz` with an empty/partial pack built from a half-deleted source. Nor
+can a write between the attempts give the retry a new `current/` to pack over it
+(issue #4813): once `final.tar.gz` is durable and before the prune removes
+anything, `DeleteServer` commits the row's `deletion_incomplete` in a transaction
+of its own ([`DATABASE.md`](DATABASE.md) Section 7). A row that survives the
+failed attempt keeps it, and while it is set every write to the working set, a
+start, a manual backup and an export answer `409 deletion_incomplete`. Deleting
+the server again is the one action left. Each
 attempt writes the kept-archive record again, replacing the last one, so a retry
 whose latest existing archive changed since the failed attempt records its own
 choice: the record the reclaim reads is the one the attempt whose row delete
