@@ -193,7 +193,10 @@ class ServerRepository(abc.ABC):
         A backup schedule write takes it before it writes a schedule row, the
         order the server's deletion locks them in, so that two such writes of
         one server read whether an enabled backup schedule remains one after
-        the other, and publish in commit order. A missing id locks nothing.
+        the other, and publish in commit order. A start's launch takes it
+        before its last read of the row, so a write of the row waits for its
+        :meth:`clear_awaiting_hydrate` and :meth:`record_delivered_jar` (issue
+        #4800). A missing id locks nothing.
         """
 
     @abc.abstractmethod
@@ -398,8 +401,11 @@ class ServerRepository(abc.ABC):
         write lands only while ``worker_id`` holds the row and its ``updated_at``
         is still the one the caller read when it checked that the placement is
         its own, so a newer placement on the same Worker keeps its mark (r2
-        review). Returns ``True`` when the row changed. Not announced: the mark
-        is the API's own bookkeeping, not a state a client reads.
+        review). The start reads the row under :meth:`lock`, so no other write
+        moves that stamp before this one (issue #4800). A re-sent start that
+        takes back a mark it set compares a stamp it read without the lock.
+        Returns ``True`` when the row changed. Not announced: the mark is the
+        API's own bookkeeping, not a state a client reads.
         """
 
     @abc.abstractmethod
@@ -413,11 +419,11 @@ class ServerRepository(abc.ABC):
     ) -> None:
         """Record ``key`` as the JAR on the Worker (``config``, issue #3891).
 
-        A start records it once its hydrate, which carried that JAR, has landed.
-        Guarded as :meth:`clear_awaiting_hydrate` is. A narrow write of the one
-        ``config`` key: the caller does not hold the lifecycle lock, so writing
-        the whole ``config`` back would undo an edit committed since (issue
-        #3792). Not announced.
+        A start records it once its hydrate, which carried that JAR, has landed,
+        in the transaction of its :meth:`clear_awaiting_hydrate`, and is
+        guarded as that is. A narrow write of the one ``config`` key: the caller
+        does not hold the lifecycle lock, so writing the whole ``config`` back
+        would undo an edit committed since (issue #3792). Not announced.
         """
 
     @abc.abstractmethod
