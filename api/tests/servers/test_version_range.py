@@ -60,7 +60,7 @@ class TestSemver:
             pytest.param("1.9.9", "^1", True, id="caret-short-same-major"),
             pytest.param("2.0.0", "^1", False, id="caret-short-next-major"),
             pytest.param("0.2.3", "^0.2.3", True, id="caret-zero-exact"),
-            pytest.param("0.3.0", "^0.2.3", False, id="caret-zero-next-minor"),
+            pytest.param("0.3.0", "^0.2.3", True, id="caret-zero-next-minor"),
             pytest.param("1.2.0", "1.2.x", True, id="x-range-boundary"),
             pytest.param("1.2.9", "1.2.x", True, id="x-range-patch"),
             pytest.param("1.3.0", "1.2.x", False, id="x-range-next-minor"),
@@ -112,6 +112,22 @@ class TestSemver:
                 "2.0.0-beta", "^1.2.3", False, id="caret-next-major-prerelease"
             ),
             pytest.param("1.0.5", "~1.1-0", False, id="tilde-prerelease-bound"),
+            # ``^`` keeps the major, 0 included, and ``~1`` reads as ``~1.0``,
+            # as in Fabric Loader (issue #4999).
+            pytest.param(
+                "0.92.2+1.20.1", "^0.90.0", True, id="caret-zero-major-later-minor"
+            ),
+            pytest.param(
+                "0.116.0+1.21.1",
+                "^0.102.0+1.21.1",
+                True,
+                id="caret-zero-major-build-metadata-bound",
+            ),
+            pytest.param(
+                "1.5.0", "~1+1.20.1", False, id="tilde-one-component-build-metadata"
+            ),
+            pytest.param("1.5.0", "~1", False, id="tilde-one-component-next-minor"),
+            pytest.param("1.0.5", "~1", True, id="tilde-one-component-patch"),
         ],
     )
     def test_predicates(self, version: str, spec: str, expected: bool) -> None:

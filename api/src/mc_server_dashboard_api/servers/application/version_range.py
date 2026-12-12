@@ -16,7 +16,7 @@ Three range dialects, selected by the depending plugin's **loader**:
   ``1.2.3``    exact (a bare version; ``=1.2.3`` is accepted too)
   ``>=`` ``<=`` ``>`` ``<``  comparison against the predicate version
   ``~1.2``     tilde: same major+minor, patch may rise (``>=1.2.0,<1.3.0-``)
-  ``^1.2``     caret: same leftmost-non-zero, lower components may rise
+  ``^1.2``     caret: same major (``0`` too), lower components may rise
   ``1.2.x``    x-range: any version whose given components match (also ``1.2.*``)
   ===========  =================================================================
 
@@ -276,7 +276,7 @@ def _release(version: str) -> str:
 
 
 def _tilde(version: str, target: str) -> bool:
-    """``~1.2.3`` allows patch-level changes; ``~1.2``/``~1`` the minor/major."""
+    """``~1.2.3`` allows patch-level changes; ``~1`` reads as ``~1.0``."""
 
     parts = [p for p in _release(target).split(".") if p != ""]
     if not parts:
@@ -285,7 +285,8 @@ def _tilde(version: str, target: str) -> bool:
     if len(parts) >= 2:
         upper = f"{parts[0]}.{int(parts[1]) + 1}"
     else:
-        upper = f"{int(parts[0]) + 1}"
+        # Fabric Loader reads a missing minor as 0, so ``~1`` is ``1.0.x``.
+        upper = f"{int(parts[0])}.1"
     # The upper bound tests the release alone, so every pre-release of
     # ``1.3`` is outside ``~1.2.3``, as in Fabric Loader, which requires the
     # same major and minor.
@@ -295,18 +296,14 @@ def _tilde(version: str, target: str) -> bool:
 
 
 def _caret(version: str, target: str) -> bool:
-    """``^1.2.3`` allows changes that keep the leftmost non-zero component."""
+    """``^1.2.3`` allows changes that keep the major, ``0`` included."""
 
     parts = [int(p) for p in _release(target).split(".") if p != ""]
     if not parts:
         raise ValueError("empty caret target")
-    upper_parts = list(parts)
-    for i, value in enumerate(parts):
-        if value != 0 or i == len(parts) - 1:
-            upper_parts = parts[: i + 1]
-            upper_parts[i] += 1
-            break
-    upper = ".".join(str(p) for p in upper_parts)
+    # Fabric Loader requires the same major whatever it is, so ``^0.2.3``
+    # accepts ``0.9.0`` (issue #4999).
+    upper = str(parts[0] + 1)
     # The upper bound tests the release alone, so every pre-release of ``2``
     # is outside ``^1.2.3``, as in Fabric Loader, which requires the same
     # major.
