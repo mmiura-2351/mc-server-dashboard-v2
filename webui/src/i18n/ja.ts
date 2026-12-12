@@ -608,6 +608,9 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.delete.prompt": "削除を有効にするにはサーバー名を入力",
   // Outcomes (toasts).
   "serverDetail.exportStarted": "エクスポートのダウンロードを開始しました。",
+  // 503 storage_unavailable on the header Export's grant mint (#4885); see en.ts.
+  "serverDetail.exportStorageUnavailable":
+    "エクスポートを準備できませんでした: サーバーのファイルを保管しているストレージを現在利用できません。しばらくしてから再試行してください。解決しない場合は、プラットフォーム管理者にストレージの確認を依頼してください。",
   "serverDetail.deleted": "サーバーを削除しました。",
   "serverDetail.error.notStopped":
     "この変更を行う前にサーバーを停止してください。",
@@ -623,7 +626,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.error.portOutOfRange":
     "そのゲームポートは許可された範囲外です。",
   "serverDetail.error.invalidSnapshotInterval":
-    "snapshot_interval_seconds は、設定された下限以上の整数の秒数である必要があります。",
+    "snapshot_interval_seconds は、設定された下限以上、31536000（1年）以下の整数の秒数である必要があります。",
   "serverDetail.error.retiredConfigKey":
     "backup_interval_hours は廃止されました。定期バックアップは「スケジュール」で設定してください。",
   "serverDetail.error.invalidMemoryLimit":
@@ -1327,12 +1330,14 @@ export const ja: Record<TranslationKey, string> = {
     "backup_interval_hours は廃止されました。この上書きを削除し、サーバーの作成後に「スケジュール」で定期バックアップを設定してください。",
   "serverCreate.error.catalog_unavailable":
     "バージョンカタログに接続できないため、バージョンを確認できませんでした。しばらくしてからもう一度お試しください。",
+  "serverCreate.error.invalid_snapshot_interval":
+    "snapshot_interval_seconds はこのフォームでは設定できません。この上書きを削除し、サーバーの作成後に「設定」で設定してください。",
   "serverCreate.genericError":
     "サーバーを作成できませんでした。もう一度お試しください。",
   // Import tab.
   "serverCreate.import.heading": "ZIPエクスポートからインポート",
   "serverCreate.import.hint":
-    "別のインスタンスからエクスポートしたZIPをアップロードします。下記の名前が適用されます。EULAは引き継がれません。",
+    "別のインスタンスからエクスポートしたZIPをアップロードします。下記の名前が適用されます。元のサーバーのEULAへの同意は、そのファイルとともに引き継がれます。",
   "serverCreate.import.fileLabel": "エクスポートアーカイブ（.zip）",
   "serverCreate.import.submit": "サーバーをインポート",
   "serverCreate.import.importing": "インポートしています…",

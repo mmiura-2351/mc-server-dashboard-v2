@@ -74,6 +74,8 @@ from typing import Literal
 from mc_server_dashboard_api.servers.application.catalog import InstallFromCatalog
 from mc_server_dashboard_api.servers.application.catalog_deps import (
     ProvidedSet,
+    catalog_dep_slugs,
+    has_catalog_project,
     incompatible_catalog_deps,
     provided_set,
     required_catalog_deps,
@@ -526,19 +528,15 @@ def _catalog_frontier(
     any plugin stored for it, so which plugin comes first changes nothing.
     """
 
-    slugs: dict[str, set[str]] = {}
-    for plugin in plugins:
-        for dep in required_catalog_deps(plugin):
-            if dep.slug is not None:
-                slugs.setdefault(dep.project_id, set()).add(dep.slug)
+    slugs = catalog_dep_slugs(plugins)
     manifest_project_ids = {f.project_id for f in manifest_frontier if f.project_id}
     seen: set[str] = set()
     frontier: list[_FrontierDep] = []
     for plugin in plugins:
         for dep in required_catalog_deps(plugin):
-            project_slugs = tuple(sorted(slugs.get(dep.project_id, ())))
+            project_slugs = slugs.get(dep.project_id, ())
             if (
-                _has_project(
+                has_catalog_project(
                     provided, dep.project_id, project_slugs, enabled=plugin.enabled
                 )
                 or dep.project_id in manifest_project_ids
@@ -557,17 +555,6 @@ def _catalog_frontier(
                 )
             )
     return frontier
-
-
-def _has_project(
-    provided: ProvidedSet, project_id: str, slugs: tuple[str, ...], *, enabled: bool
-) -> bool:
-    """:meth:`ProvidedSet.has_project`, by the project id or by any of ``slugs``."""
-
-    return any(
-        provided.has_project(project_id, slug, enabled=enabled)
-        for slug in (None, *slugs)
-    )
 
 
 def _enabled_requirements(plugins: list[ServerPlugin]) -> set[str]:
@@ -592,10 +579,10 @@ def _enabled_requirements(plugins: list[ServerPlugin]) -> set[str]:
 def _only_disabled_provide(provided: ProvidedSet, dep: _FrontierDep) -> bool:
     """Whether ``dep`` is installed, but only on disabled plugins (issue #4744)."""
 
-    installed = dep.identifier in provided.versions or _has_project(
+    installed = dep.identifier in provided.versions or has_catalog_project(
         provided, dep.identifier, dep.slugs, enabled=False
     )
-    loaded = dep.identifier in provided.enabled_ids or _has_project(
+    loaded = dep.identifier in provided.enabled_ids or has_catalog_project(
         provided, dep.identifier, dep.slugs, enabled=True
     )
     return installed and not loaded

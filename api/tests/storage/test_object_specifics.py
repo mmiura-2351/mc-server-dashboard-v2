@@ -13,12 +13,13 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import gzip
+import hashlib
 import io
 import json
 import logging
 import tarfile
 import tracemalloc
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,7 @@ from mc_server_dashboard_api.storage.adapters.failure_seam import (
     InjectedCrash,
     PublishPhase,
 )
+from mc_server_dashboard_api.storage.adapters.fs import KEPT_BACKUP_RECORD
 from mc_server_dashboard_api.storage.adapters.object_store import (
     _DIR_MARKER,
     _GENERATION,
@@ -53,7 +55,7 @@ from mc_server_dashboard_api.storage.domain.errors import (
     RestorePublicationUnknownError,
     StaleGenerationError,
 )
-from mc_server_dashboard_api.storage.domain.port import RESTORE_PUBLISHER
+from mc_server_dashboard_api.storage.domain.port import RESTORE_PUBLISHER, StoredServer
 from mc_server_dashboard_api.storage.domain.value_objects import (
     BackupKey,
     CommunityId,
@@ -156,6 +158,36 @@ async def test_pointer_object_names_the_live_snapshot_prefix() -> None:
     assert snap_prefix.startswith(_server_prefix(community, server) + "snapshots/")
     # The pointed-at prefix actually holds the data object (read-after-write).
     assert any(k.startswith(snap_prefix) for k in store.objects)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(b"not json", id="not-json"),
+        # ``json.loads`` raises RecursionError here (issue #4866).
+        pytest.param(b"[" * 200000 + b"]" * 200000, id="nested-past-the-parser"),
+    ],
+)
+async def test_a_pointer_that_does_not_parse_raises_value_error(body: bytes) -> None:
+    store, storage = _store_and_storage()
+    community, server = new_scope()
+    store.objects[_server_prefix(community, server) + _POINTER] = body
+
+    with pytest.raises(ValueError):
+        await storage.list_dir(community, server, RelPath("."))
+
+
+async def test_a_kept_backup_record_nested_past_the_parser_reads_as_none() -> None:
+    # ``json.loads`` raises RecursionError here (issue #4866). Both backends read
+    # the record with the same parser.
+    store, storage = _store_and_storage()
+    community, server = new_scope()
+    record = _server_prefix(community, server) + KEPT_BACKUP_RECORD
+    store.objects[record] = b"[" * 200000 + b"]" * 200000
+
+    assert await storage.list_stored_servers() == [
+        StoredServer(community, server, kept=None)
+    ]
 
 
 async def test_staged_uploads_land_under_incoming_prefix() -> None:
@@ -1983,3 +2015,60 @@ async def test_a_member_walk_allocates_what_a_small_member_holds(walk: str) -> N
 
     # The health walk's gzip reader reads its source 1 MiB at a time.
     assert peak < object_store_mod._PART // 2
+
+
+async def test_the_backup_writer_holds_a_chunk_of_a_member_not_the_member(
+    tmp_path: Path,
+) -> None:
+    # Issue #4816: the writer read each object's whole body into memory before it
+    # added the member, so a backup's peak grew with the largest file.
+    mib = 1024 * 1024
+    count = 64
+    obj = S3Object(
+        key="snap/world/big.dat",
+        size=count * mib,
+        last_modified=dt.datetime.now(dt.UTC),
+    )
+
+    def _chunks() -> Iterator[bytes]:
+        # A different byte per chunk, so the round trip checks their order; runs
+        # of one byte keep the gzip pass fast.
+        for i in range(count):
+            yield bytes([i]) * mib
+
+    class _ChunkedClient:
+        async def get_object(self, _key: str) -> AsyncIterator[bytes]:
+            async def _body() -> AsyncIterator[bytes]:
+                for chunk in _chunks():
+                    yield chunk
+
+            return _body()
+
+    spool = tmp_path / "backup.tar.gz"
+    tracemalloc.start()
+    try:
+        await object_store_mod._write_backup_targz(
+            _ChunkedClient(),  # type: ignore[arg-type]
+            "snap/",
+            [obj],
+            spool,
+        )
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    # A few 1 MiB chunks and gzip's buffers, a quarter of the 64 MiB member at
+    # most: holding the member whole costs all of it.
+    assert peak < obj.size // 4
+    expected = hashlib.sha256()
+    for chunk in _chunks():
+        expected.update(chunk)
+    with tarfile.open(spool, "r:gz") as tar:
+        member = tar.getmember("world/big.dat")
+        assert member.size == obj.size
+        data = tar.extractfile(member)
+        assert data is not None
+        written = hashlib.sha256()
+        while part := data.read(mib):
+            written.update(part)
+    assert written.hexdigest() == expected.hexdigest()

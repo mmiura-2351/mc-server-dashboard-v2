@@ -23,12 +23,16 @@ from collections.abc import Callable, Mapping
 import pytest
 
 from mc_server_dashboard_api.servers.application.plugin_manifest import parse_manifest
+from mc_server_dashboard_api.servers.application.plugin_resolution import (
+    resolve_closure,
+)
 from mc_server_dashboard_api.servers.application.plugin_validation import (
     MissingCatalogDependency,
     MissingDependency,
     PluginValidation,
     validate_plugin_set,
 )
+from mc_server_dashboard_api.servers.application.version_range import MAX_RANGE_CHARS
 from mc_server_dashboard_api.servers.domain.plugin import (
     LoaderType,
     PluginId,
@@ -36,6 +40,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     ServerPlugin,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import ServerId
+from tests.servers.fakes import FakeCatalogProvider
 
 _NOW = dt.datetime(2026, 6, 20, 12, 0, 0, tzinfo=dt.timezone.utc)
 
@@ -489,6 +494,27 @@ class TestCopiesOfOneId:
         assert result.version_unsatisfied == []
         assert result.conflicts == []
 
+    def test_a_range_too_long_to_compare_is_not_a_finding(self) -> None:
+        # Each range parses and decides 1.0.0 (or the server's 1.21), but is
+        # longer than the cap, so it is unknown and not compared (issue #4902).
+        pad = " >=0.0.0" * (MAX_RANGE_CHARS // 8)
+        lib = _plugin(mod_identifier="lib", version="1.0.0")
+        dependant = _plugin(
+            mod_identifier="needs",
+            mc_versions=[">=2.0.0" + pad],
+            dependencies=[
+                _needs("lib", ">=2.0.0" + pad),
+                _breaks("lib", "<2.0.0" + pad),
+            ],
+        )
+        result = validate_plugin_set(
+            server_type="fabric", mc_version="1.21", plugins=[dependant, lib]
+        )
+
+        assert result.version_unsatisfied == []
+        assert result.conflicts == []
+        assert result.mc_mismatch == []
+
 
 class TestConflicts:
     def test_marked_conflict_present_is_flagged(self) -> None:
@@ -933,3 +959,43 @@ class TestDisabledProviders:
             )
         ]
         assert result.version_unsatisfied == []
+
+    async def test_a_catalog_dependency_is_found_by_a_slug_another_plugin_stored(
+        self,
+    ) -> None:
+        # Only Chunky stored the project's slug, the mod id of the disabled jar
+        # uploaded by hand; the other mod stored none (issue #4915). Both
+        # findings read disabled, as Resolve plans needs_enable: both match a
+        # project by every slug any plugin stored for it.
+        chunky = _plugin(
+            mod_identifier="chunky",
+            source=PluginSource.MODRINTH,
+            source_project_id="CHUNKY",
+            catalog_dependencies=[_catalog_dep("P7dR8mSH", slug="fabric-api")],
+        )
+        other = _plugin(
+            mod_identifier="other",
+            source=PluginSource.MODRINTH,
+            source_project_id="OTHER",
+            catalog_dependencies=[_catalog_dep("P7dR8mSH")],
+        )
+        fabric_api = _plugin(mod_identifier="fabric-api", enabled=False)
+        plugins = [chunky, other, fabric_api]
+
+        result = validate_plugin_set(
+            server_type="fabric", mc_version="1.21", plugins=plugins
+        )
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=plugins,
+            catalog=FakeCatalogProvider(unavailable=True),
+        )
+
+        assert [(f.mod_id, f.disabled) for f in result.missing_catalog_deps] == [
+            ("chunky", True),
+            ("other", True),
+        ]
+        assert [(e.dep_identifier, e.status) for e in plan.entries] == [
+            ("P7dR8mSH", "needs_enable")
+        ]

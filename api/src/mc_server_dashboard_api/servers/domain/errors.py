@@ -142,7 +142,8 @@ class InvalidSnapshotIntervalError(ServerError):
 
     The override (``config['snapshot_interval_seconds']``) must be a positive
     integer at least ``snapshot.min_interval_seconds`` (the thrash floor,
-    CONFIGURATION.md Section 5.4). A non-integer or below-floor value is rejected;
+    CONFIGURATION.md Section 5.4) and at most one year (``MAX_OVERRIDE_SECONDS``,
+    issue #4940). A non-integer, below-floor or above-maximum value is rejected;
     the edge maps this to 422.
     """
 
@@ -336,10 +337,13 @@ class WorkingSetTornError(ServerError):
     The set may hold the only copy of the world, so that Worker neither launches
     it nor hydrates over it, and a start placed on another Worker would boot the
     store's copy and leave the set behind. So every start path refuses the
-    server before it writes or places anything, until a platform admin has
-    recovered the set and cleared the mark (STORAGE.md Section 4.7). The edge
-    maps it to 409 ``working_set_torn``, the reason the Worker's own refusal
-    answers.
+    server before it places anything, until a platform admin has recovered the
+    set and cleared the mark (STORAGE.md Section 4.7): when it first reads the
+    row, before it writes anything, or, for a mark written since, at the flip
+    (issue #4809). A start refused at the flip may already have written
+    ``eula.txt`` (one that accepts the EULA), the owed player-group files and
+    the JAR its ensure pooled. The edge maps it to 409 ``working_set_torn``,
+    the reason the Worker's own refusal answers.
     """
 
 
