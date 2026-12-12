@@ -45,12 +45,15 @@ Robustness contract:
   in it: it never raises.
 * ``provided_versions`` takes at most ``_MAX_PROVIDED_VERSIONS_BYTES`` (issue
   #4901). The ids past it have an unknown version, and stay in ``provides``.
+* ``dependencies`` keeps the first ``_MAX_DEPENDENCY_ENTRIES`` entries the
+  manifest lists (issue #4994). The rest are left out, with a warning.
 """
 
 from __future__ import annotations
 
 import io
 import json
+import logging
 import tomllib
 import zipfile
 import zlib
@@ -67,6 +70,8 @@ from mc_server_dashboard_api.servers.application.zip_entries import (
 )
 from mc_server_dashboard_api.servers.domain.errors import InvalidModJarError
 from mc_server_dashboard_api.servers.domain.plugin import PluginSide
+
+_LOG = logging.getLogger(__name__)
 
 # Safety limits (resource_pack_zip.py precedent, plugin upload hardening).
 _MAX_MANIFEST_BYTES = 2 * 1024 * 1024  # 2 MiB (manifests are typically a few KB)
@@ -104,6 +109,15 @@ _MAX_NESTED_TOTAL_BYTES = 64 * 1024 * 1024
 # ``_MAX_NESTED_JARS`` nested mods: an id and one version of 118 characters
 # together. The ids past it are left out whole (``_within_budget``).
 _MAX_PROVIDED_VERSIONS_BYTES = 64 * 1024
+
+# The most dependency entries a jar keeps, of every kind together: required,
+# optional, ``breaks`` and incompatible (issue #4994). Validation compares each
+# with every version present of the id it names, so they bound what one jar
+# costs it. A crafted 6 KB Quilt jar declared 3,189 entries, which took 25.8 s to
+# validate with that id at 8 versions of 127 characters; 128 take about 1 s. The
+# most measured on real jars (2026-12) is Create's 40. The entries past it are
+# left out, in the order they are listed (``capped_dependencies``).
+_MAX_DEPENDENCY_ENTRIES = 128
 
 # What ``zipfile`` raises when a jar's own bytes do not read back (issue #3779),
 # each reproduced with a jar that still opens as a zip: ``BadZipFile``,
@@ -265,7 +279,10 @@ def parse_manifest(jar: bytes | BinaryIO, *, server_type: str) -> ParsedManifest
                 result = _with_jar_version(result, jar_manifest)
             elif manifest_name == _FABRIC_MANIFEST:
                 result = _with_nested(result, nested)
-            return _within_budget(result)
+            dependencies = capped_dependencies(
+                result.dependencies, mod_identifier=result.mod_identifier
+            )
+            return _within_budget(replace(result, dependencies=dependencies))
     return ParsedManifest.empty()
 
 
@@ -845,6 +862,27 @@ def _versions(
     if not isinstance(version, str) or not version or len(version) > MAX_VERSION_CHARS:
         return {}
     return {pid: [version] for pid in [mod_id, *provides]}
+
+
+def capped_dependencies(
+    dependencies: list[dict[str, object]], *, mod_identifier: str | None
+) -> list[dict[str, object]]:
+    """The first ``_MAX_DEPENDENCY_ENTRIES`` of a jar's ``dependencies`` (#4994).
+
+    The entries past them are left out, with a warning that names the jar by
+    ``mod_identifier`` and says how many.
+    """
+
+    dropped = len(dependencies) - _MAX_DEPENDENCY_ENTRIES
+    if dropped <= 0:
+        return dependencies
+    _LOG.warning(
+        "%s lists %d dependency entries past the first %d; they are not stored",
+        f"jar {mod_identifier!r}" if mod_identifier else "a jar without a mod id",
+        dropped,
+        _MAX_DEPENDENCY_ENTRIES,
+    )
+    return dependencies[:_MAX_DEPENDENCY_ENTRIES]
 
 
 def _within_budget(manifest: ParsedManifest) -> ParsedManifest:

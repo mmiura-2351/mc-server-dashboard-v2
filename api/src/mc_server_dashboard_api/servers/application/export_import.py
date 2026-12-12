@@ -72,6 +72,9 @@ from mc_server_dashboard_api.servers.application.files import (
     _refuse_unstorable,
 )
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
+from mc_server_dashboard_api.servers.application.plugin_manifest import (
+    capped_dependencies,
+)
 from mc_server_dashboard_api.servers.application.plugins import (
     allocate_bedrock_port_if_geyser,
 )
@@ -1110,7 +1113,9 @@ def _deserialize_plugin(
 ) -> ServerPlugin:
     """Reconstruct a :class:`ServerPlugin` from an exported dict.
 
-    ``raw`` is an entry :meth:`ImportServer._checked_plugin` returned.
+    ``raw`` is an entry :meth:`ImportServer._checked_plugin` returned. Its
+    ``dependencies`` keep their first entries, as many as a parsed jar keeps
+    (issue #4994).
     """
 
     filename = str(raw["filename"])
@@ -1137,7 +1142,10 @@ def _deserialize_plugin(
         mod_identifier=raw.get("mod_identifier"),  # type: ignore[arg-type]
         provides=raw.get("provides", []),  # type: ignore[arg-type]
         provided_versions=raw.get("provided_versions", {}),  # type: ignore[arg-type]
-        dependencies=raw.get("dependencies", []),  # type: ignore[arg-type]
+        dependencies=capped_dependencies(
+            raw.get("dependencies", []),  # type: ignore[arg-type]
+            mod_identifier=raw.get("mod_identifier"),  # type: ignore[arg-type]
+        ),
         mc_versions=raw.get("mc_versions", []),  # type: ignore[arg-type]
         side=raw.get("side", "both"),  # type: ignore[arg-type]
         catalog_dependencies=raw.get("catalog_dependencies", []),  # type: ignore[arg-type]
