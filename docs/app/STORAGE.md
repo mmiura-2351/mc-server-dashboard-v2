@@ -1562,7 +1562,10 @@ delete that landed finishes the removal. Otherwise a plugin route answers an
 outage `503 storage_unavailable` (#3317). The exception is an enable, a disable
 or a side change whose check of the name the jar goes to meets the outage: it
 checks that name again, and an entry in the jar's way answers
-`409 destination_exists` (#4699).
+`409 destination_exists` (#4699). A plugin change other than a removal also
+reads the working set back when the store answers a 403 `AccessDenied` or
+another 4xx, as a rename can stop after its copy there too, and answers that
+error as a `500` when its change did not land (#4817).
 A refusal does not bump. The object backend makes its checks before the bump.
 On fs, a directory at a `rename_file` destination, any entry at a `rename_dir`
 destination and a file in the way of `make_dir` are probed before it rather than
