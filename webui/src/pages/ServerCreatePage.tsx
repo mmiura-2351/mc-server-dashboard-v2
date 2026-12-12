@@ -854,7 +854,9 @@ function ImportForm({ communityId }: { communityId: string }) {
     const form = new FormData();
     form.append("file", file);
     form.append("name", name);
-    const signal = progress.start(file.size);
+    // Once the whole body is sent the API runs the import to its end, so
+    // Cancel could no longer stop it (#4827).
+    const signal = progress.start(file.size, { cancelOnlyWhileSending: true });
     try {
       const server = await postFormWithProgress(
         apiPath("/api/communities/{community_id}/servers/import", {
@@ -925,8 +927,8 @@ function ImportForm({ communityId }: { communityId: string }) {
           total={progress.total}
           percent={progress.percent}
           elapsedMs={progress.elapsedMs}
-          // Once the whole body is sent the API runs the import to its end,
-          // so Cancel could no longer stop it (#4827).
+          // The form hides Cancel for any upload whose body is sent, another
+          // surface's included, as it did before #4996.
           onCancel={
             progress.loaded < progress.total ? progress.cancel : undefined
           }

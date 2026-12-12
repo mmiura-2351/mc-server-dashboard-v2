@@ -1775,17 +1775,22 @@ class DownloadFile:
         """
 
         await self._require_at_rest(community_id, server_id)
-        parent, _, name = rel_path.rstrip("/").rpartition("/")
+        # Split as the store resolves the path, so ``world/level.dat/.`` looks
+        # for ``level.dat`` in ``world`` (issue #4997).
+        normalized = PurePosixPath(rel_path)
         try:
             entries = await self.file_store.list_dir(
                 community_id=community_id,
                 server_id=server_id,
-                rel_path=parent or ".",
+                rel_path=str(normalized.parent),
             )
         except ServerFileNotFoundError:
             return None
         for entry in entries:
-            if entry.name == name and entry.kind is not FileEntryKind.DIRECTORY:
+            if (
+                entry.name == normalized.name
+                and entry.kind is not FileEntryKind.DIRECTORY
+            ):
                 return entry.size
         return None
 

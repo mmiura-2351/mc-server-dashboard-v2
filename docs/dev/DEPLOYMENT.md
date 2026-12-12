@@ -2927,9 +2927,10 @@ source server:
 - schedules;
 - backups;
 - empty directories: the archive holds files only;
-- a file whose own name carries a C0 control character or DEL. The API's reads
-  refuse such a path, so the export leaves the file out and logs a `WARNING`
-  naming it (issue #4814);
+- a file or directory whose own name carries a C0 control character or DEL, a
+  directory with everything below it. The API's reads refuse such a path, so
+  the export leaves it out and logs a `WARNING` naming it (issues #4814,
+  #4991);
 - a file or directory whose name is not UTF-8, a directory with everything
   below it. A ZIP names its members in UTF-8 only, so the export leaves it out
   and logs a `WARNING` naming it (issue #4586);

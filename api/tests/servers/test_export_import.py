@@ -1876,6 +1876,21 @@ async def test_import_takes_a_plugin_entry_as_exported(
     assert plugin.side == entry.get("side", "both")
 
 
+async def test_an_imported_plugin_row_keeps_at_most_128_dependency_entries() -> None:
+    # The descriptor's entries are not parsed from a jar, so a crafted one
+    # stored all 3,189, which validation then evaluated (issue #4994).
+    dependencies = [
+        {"mod_identifier": f"dep-{i}", "version_range": "", "required": True}
+        for i in range(3189)
+    ]
+
+    plugin = await _imported_plugin(
+        _plugin_entry(mod_identifier="evil", dependencies=dependencies)
+    )
+
+    assert plugin.dependencies == dependencies[:128]
+
+
 async def test_a_plugin_imported_at_the_name_bound_can_be_disabled() -> None:
     # 246 bytes, the longest name the plugin rule admits, so the disabled file's
     # is 255 (issue #4232). The export of the disabled plugin, whose ``rel_path``

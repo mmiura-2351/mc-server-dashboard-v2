@@ -3,6 +3,7 @@ import {
   act,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -21,6 +22,10 @@ import { ApiError } from "../api/client.ts";
 import { MAX_RETENTION_COUNT } from "../api/limits.ts";
 import { setAccessToken } from "../auth/tokenStore.ts";
 import { ToastProvider } from "../components/Toast.tsx";
+import {
+  _resetForTesting as resetUploadProgress,
+  useUploadProgress,
+} from "../components/useUploadProgress.ts";
 import { t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { installMockWebSocket, MockWebSocket } from "../test/mockWebSocket.ts";
@@ -393,6 +398,34 @@ describe("ServerBackupsTab create / upload / download / delete", () => {
     expect(path).toBe(`/api/communities/${CID}/servers/${SID}/backups/upload`);
     expect(form).toBeInstanceOf(FormData);
     expect((form as FormData).get("file")).toBe(file);
+  });
+
+  // The upload bar is one shared store, so a server import still pending shows
+  // its bar here too. Once its body is sent the API runs the import to its
+  // end, so no surface offers Cancel for it (#4996, #4827).
+  it("offers no Cancel on a server import's bar once its body is sent (#4996)", async () => {
+    resetUploadProgress();
+    routeGet();
+    const { result } = renderHook(() => useUploadProgress());
+    act(() => {
+      result.current.start(1000, { cancelOnlyWhileSending: true });
+    });
+    await openBackups();
+    const cancel = () =>
+      screen.queryByRole("button", { name: t("common.cancel") });
+
+    act(() => result.current.onProgress(999, 1000));
+    expect(await screen.findByRole("progressbar")).toBeInTheDocument();
+    expect(cancel()).toBeInTheDocument();
+
+    act(() => result.current.onProgress(1000, 1000));
+    expect(screen.getByRole("progressbar")).toHaveAttribute(
+      "aria-valuenow",
+      "100",
+    );
+    expect(cancel()).toBeNull();
+
+    act(() => result.current.reset());
   });
 
   describe("download (minted grant, #2314)", () => {
