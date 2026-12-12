@@ -16,6 +16,7 @@ from typing import Any
 from mc_server_dashboard_api.servers.domain.errors import (
     ServerAssignedError,
     ServerError,
+    ServerPartlyDeletedError,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import (
     NOT_RESTARTED_CRASH_REASONS,
@@ -63,7 +64,8 @@ class Server:
     game_port: int | None = None
     # The public Bedrock UDP port (issue #1541), allocated from the dedicated UDP
     # window when Geyser is detected among the server's plugins and released on
-    # Geyser uninstall. ``None`` is the not-Bedrock-enabled state -- non-None *is*
+    # Geyser uninstall or on a backup restore that leaves no Geyser (issue
+    # #4823). ``None`` is the not-Bedrock-enabled state -- non-None *is*
     # Bedrock-enabled, there is no separate boolean. Unique deployment-wide.
     bedrock_port: int | None = None
     # The relay slug (issue #955): a DNS-label string unique deployment-wide,
@@ -111,6 +113,13 @@ class Server:
     # working set has returned, so a create seed or import that failed or was
     # interrupted leaves it set, and a start refuses the row.
     creation_incomplete: bool = False
+    # Whether a delete of the server got past its working-set prune and the
+    # row stayed (issue #4813). The delete commits it before the prune removes
+    # anything, and nothing clears it: the retried delete takes the row. While
+    # it is set, the server is not quiescent, so no write lands on the working
+    # set, and a start refuses the row. The retry then packs nothing new over
+    # the ``final.tar.gz`` the first attempt kept.
+    deletion_incomplete: bool = False
     # The Worker a platform admin pinned the server to (issue #4096), or
     # ``None`` for automatic placement. A pinned server is placed only on that
     # Worker. Written only by :meth:`ServerRepository.update_pinned_worker`,
@@ -151,10 +160,10 @@ class Server:
         ``updated_at`` is bumped by every such write (``update`` and
         ``update_lifecycle``), not by an observed-state report, a release or a
         hold's record: an operator start, and also an edit, a rename, a Geyser
-        install or removal that moves the Bedrock port, the Bedrock gate-flip
-        sweep, and a restart the Worker then refuses. Each such write re-arms
-        one restart, which fails the same way and is reported again, so it costs
-        one more attempt, never a loop. The
+        install or removal or a backup restore that moves the Bedrock port, the
+        Bedrock gate-flip sweep, and a restart the Worker then refuses. Each
+        such write re-arms one restart, which fails the same way and is reported
+        again, so it costs one more attempt, never a loop. The
         start case is what this protects: after a stop and start the row reads
         ``crashed`` with the old reason until the Worker reports the new launch,
         and a start whose answer was lost there is owed a replay.
@@ -207,7 +216,10 @@ class Server:
     def is_quiescent(self) -> bool:
         """Return whether no Worker holds the server at rest any more (#3998).
 
-        At rest *and* unassigned. A stop keeps its Worker assigned until the final
+        At rest *and* unassigned, and not past a failed delete's prune
+        (``deletion_incomplete``, issue #4813): a write there would make a new
+        working set that the retried delete packs over the kept
+        ``final.tar.gz``. A stop keeps its Worker assigned until the final
         snapshot settles (#869), and that snapshot publishes over the store: the
         publish guard lets the assigned Worker through even behind an API
         sentinel ``current`` (the #1703 exemption, kept for adoption, #3865). So an
@@ -219,17 +231,25 @@ class Server:
         hydrate is refused audits as ``server:adopt_instance`` (#4004).
         """
 
-        return self.assigned_worker_id is None and self.is_at_rest()
+        return (
+            self.assigned_worker_id is None
+            and self.is_at_rest()
+            and not self.deletion_incomplete
+        )
 
     def not_quiescent_error(self, not_at_rest: type[ServerError]) -> ServerError:
         """The error a write door refuses a server that is not quiescent with.
 
-        The door's own ``not_at_rest`` error while the server is not at rest, so
+        :class:`ServerPartlyDeletedError` for a server past a failed
+        delete's prune (issue #4813): only the delete's retry is left. Otherwise
+        the door's own ``not_at_rest`` error while the server is not at rest, so
         each door keeps the reason it has always answered; otherwise the server is
         at rest but still assigned, and the refusal is :class:`ServerAssignedError`
         (409 ``server_assigned``): the operator retries once the stop releases it.
         """
 
+        if self.deletion_incomplete:
+            return ServerPartlyDeletedError(str(self.id.value))
         if not self.is_at_rest():
             return not_at_rest(str(self.id.value))
         return ServerAssignedError(str(self.id.value))

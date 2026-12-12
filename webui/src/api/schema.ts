@@ -711,10 +711,14 @@ export interface paths {
          *     ``path_too_deep``, one with a component past 255 bytes in UTF-8
          *     ``name_too_long`` and one with a path past 847 bytes ``path_too_long``,
          *     refused before the row is created. The characters the files-API writes refuse
-         *     are not refused here: an export carries the names its working set held. A
-         *     member whose name carries a C0 control character or DEL, which no path in a
-         *     working set may carry, is 422 ``invalid_archive``, refused before the row is
-         *     created too (issue #4008), and so is a member that names the working-set
+         *     are not refused here: an export carries the names its working set held,
+         *     except that it leaves out a file whose own name carries a C0 control
+         *     character or DEL, and a name that is not UTF-8, and logs a ``WARNING``
+         *     naming each (issues #4814, #4586). A
+         *     member whose name carries a C0 control character or DEL, which the write that
+         *     publishes the member refuses (STORAGE.md Section 6), is 422
+         *     ``invalid_archive``, refused before the row is created too (issue #4008),
+         *     and so is a member that names the working-set
          *     root, ``.`` say (issue #4002), or one below a path another member is the file
          *     at, ``a/b`` beside ``a`` (issue #4255).
          *
@@ -1192,7 +1196,10 @@ export interface paths {
          *     set that IS restored — retrying the restore heals both: ``seed_failed`` when
          *     the platform-managed ``server.properties`` keys could not be re-applied
          *     (#2621), ``plugin_reconcile_incomplete`` when the restored plugin directory
-         *     could not be read, leaving the plugin rows unreconciled (#3221). The store
+         *     could not be read, leaving the plugin rows unreconciled (#3221). A Geyser the
+         *     restored plugins hold that finds no free Bedrock port leaves them unreconciled
+         *     too, answering the install routes' 503 ``bedrock_port_range_exhausted``, or
+         *     409 ``bedrock_port_taken`` for a concurrent allocation (#4823). The store
          *     itself can also fail after it published, answering ``publish_incomplete``, or
          *     fail to confirm whether it published, answering ``publish_unknown`` (#3564);
          *     both steps still run over that working set. A lifecycle lock lost after the

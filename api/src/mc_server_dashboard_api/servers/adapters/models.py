@@ -117,7 +117,8 @@ class ServerModel(Base):
     game_port: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # The public Bedrock UDP port (issue #1541), allocated from the dedicated UDP
     # window when Geyser is detected among the server's plugins and released on
-    # Geyser uninstall. Nullable: NULL is the not-Bedrock-enabled state.
+    # Geyser uninstall or on a backup restore that leaves no Geyser (issue
+    # #4823). Nullable: NULL is the not-Bedrock-enabled state.
     bedrock_port: Mapped[int | None] = mapped_column(Integer, nullable=True)
     desired_state: Mapped[str] = mapped_column(String, nullable=False)
     observed_state: Mapped[str] = mapped_column(String, nullable=False)
@@ -194,6 +195,12 @@ class ServerModel(Base):
     # insert, cleared once the last write of the working set has returned. A
     # start refuses the row while it is set.
     creation_incomplete: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=false()
+    )
+    # Whether a delete of the server got past its working-set prune and the row
+    # stayed (issue #4813): set before the prune removes anything, never cleared.
+    # Writes to the working set, a start and an export refuse the row.
+    deletion_incomplete: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=false()
     )
     # The Worker that holds the server's working set known to be torn (issue

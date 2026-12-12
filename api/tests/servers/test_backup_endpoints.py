@@ -131,6 +131,8 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidRetentionPolicyError,
     LifecycleLockLostError,
     PluginReconcileIncompleteError,
+    PortAlreadyTakenError,
+    PortRangeExhaustedError,
     ServerAssignedError,
     ServerBusyError,
     ServerNotFoundError,
@@ -816,6 +818,10 @@ def test_restore_incomplete_plugin_reconcile_is_503_with_reason() -> None:
     [
         (WorkingSetSeedFailedError("x"), 503, "seed_failed"),
         (PluginReconcileIncompleteError("x"), 503, "plugin_reconcile_incomplete"),
+        # A restored Geyser that finds no Bedrock port: the install routes'
+        # answers (issue #4823).
+        (PortRangeExhaustedError("x"), 503, "bedrock_port_range_exhausted"),
+        (PortAlreadyTakenError("uq_server_bedrock_port"), 409, "bedrock_port_taken"),
         # Any other failure after the publish is still the unmapped 500.
         (RuntimeError("database went away"), 500, "internal_error"),
     ],

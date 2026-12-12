@@ -55,6 +55,10 @@ export function fileOperationErrorPresentation(
         // waiting for the release is the remedy, not stopping it (#4003).
         case "server_assigned":
           return { key: "common.serverAssigned" };
+        // A server whose delete did not finish (#4813): deleting it again is
+        // the remedy.
+        case "deletion_incomplete":
+          return { key: "common.deletionIncomplete" };
         default:
           return { key: "files.error.conflict" };
       }
