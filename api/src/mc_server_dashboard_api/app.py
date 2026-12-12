@@ -119,6 +119,7 @@ from mc_server_dashboard_api.identity.application.prune_login_attempts import (
 from mc_server_dashboard_api.logging import configure_logging, route_uvicorn_logging
 from mc_server_dashboard_api.middleware import (
     CorrelationIdMiddleware,
+    ForwardedSchemeMiddleware,
     security_headers_middleware,
     strip_no_content_body_headers_middleware,
 )
@@ -1850,6 +1851,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # with the final message even when the app under it raised, so this one is
     # registered after all of them, to wrap them all.
     app.add_middleware(AbortFailedBodyMiddleware)
+    # Take the scheme from a trusted proxy's X-Forwarded-Proto (issue #4909).
+    # Outside every layer above, so each of them and the router's redirects see
+    # the scheme the client used.
+    app.add_middleware(ForwardedSchemeMiddleware, proxy=settings.auth.proxy)
     # Bind the request's correlation ID (NFR-OBS-1). Registered last, so it wraps
     # every layer above: the catch-all's 500 carries the ID, and the ID is still
     # bound when uvicorn writes the access line (issue #4766).

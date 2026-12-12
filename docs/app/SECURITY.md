@@ -329,6 +329,12 @@ the operator runs. The API therefore resolves the client IP as follows
   **only** when the immediate peer is on the `trusted_proxies` allow-list
   (IPs/CIDRs). Otherwise the immediate peer is used.
 
+The request scheme follows the same trust (issue #4909). From a trusted peer the
+API takes the right-most `X-Forwarded-Proto` value, the one that peer added,
+when it is `http` or `https`, so a redirect the API makes behind a TLS proxy
+keeps `https`. Any other value, and any request the rule does not trust, keeps
+the connection's scheme.
+
 This denies an unauthenticated caller the ability to spoof its source IP and
 thereby evade or poison the per-IP brute-force counter.
 

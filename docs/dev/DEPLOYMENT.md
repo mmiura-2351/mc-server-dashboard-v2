@@ -2927,6 +2927,12 @@ source server:
 - schedules;
 - backups;
 - empty directories: the archive holds files only;
+- a file whose own name carries a C0 control character or DEL. The API's reads
+  refuse such a path, so the export leaves the file out and logs a `WARNING`
+  naming it (issue #4814);
+- a file or directory whose name is not UTF-8, a directory with everything
+  below it. A ZIP names its members in UTF-8 only, so the export leaves it out
+  and logs a `WARNING` naming it (issue #4586);
 - a root `export_metadata.json` of the working set's own. The descriptor takes
   that name, so the export leaves the file out and logs a `WARNING` naming it
   (issue #4539). Rename it before the export to keep it.
@@ -3193,8 +3199,9 @@ record — see below) and needs these additional steps:
 4. Rebuild and bring the stack up (`docker compose up -d --build`), same as
    [Enabling the relay profile](#enabling-the-relay-profile).
 
-No other configuration is required: installing Geyser (Modrinth catalog) and
-Floodgate (jar upload — no Spigot build on Modrinth) on a Paper
+No other configuration is required: installing Geyser (plugin catalog, from
+Modrinth) and Floodgate (plugin catalog, from GeyserMC's download API — no
+Spigot build on Modrinth) on a Paper
 server through the normal plugin flow is what allocates its `bedrock_port` and
 opens the tunnel on start (`docs/app/BEDROCK.md` "Activation").
 
@@ -3234,8 +3241,8 @@ Bedrock client. Verify those manually against a live deployment:
 
 1. Enable the Bedrock gate (above) and confirm `GET /api/meta` reports
    `bedrock_enabled: true`.
-2. Create a Paper server, install Geyser from the plugin catalog and Floodgate
-   via jar upload (see `docs/app/BEDROCK.md`), and start the server.
+2. Create a Paper server, install Geyser and Floodgate from the plugin catalog
+   (see `docs/app/BEDROCK.md`), and start the server.
 3. Confirm the server response carries `bedrock_address` / `bedrock_port` (also
    shown as a badge in the Web UI, `docs/ui/WEBUI_SPEC.md`).
 4. From a machine that can reach the relay host, smoke-test the RakNet

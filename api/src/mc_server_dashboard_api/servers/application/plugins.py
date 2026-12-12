@@ -6,9 +6,9 @@ The at-rest gate and lock pattern mirrors the file and backup use cases.
 Every mutation that changes a plugin's jar in the working set writes in one
 order: it commits the row first, then changes the working set, and takes the
 row back when that change fails (:func:`undo_on_failure`, issue #4001). A
-store outage on that change is read back first, and a change that landed
-keeps its row (issue #4231). A removal is the one exception: it deletes the jar
-first, then the row (:class:`RemovePlugin`, issue #3317).
+store outage or refusal on that change is read back first, and a change that
+landed keeps its row (issues #4231, #4817). A removal is the one exception: it
+deletes the jar first, then the row (:class:`RemovePlugin`, issue #3317).
 """
 
 from __future__ import annotations
@@ -37,6 +37,9 @@ from mc_server_dashboard_api.servers.application.plugin_manifest import (
 from mc_server_dashboard_api.servers.application.plugin_validation import (
     PluginValidation,
     validate_plugin_set,
+)
+from mc_server_dashboard_api.servers.application.schedule_runner import (
+    _is_storage_backend_error,
 )
 from mc_server_dashboard_api.servers.application.spooled_upload import (
     hexdigest_off_loop,
@@ -318,12 +321,14 @@ async def undo_on_failure(
 
     A store outage says nothing about whether the step was applied (the
     :class:`FileStore` port): its answer can be lost after it landed, or its last
-    call can fail after the change. So the working set is read back first
-    (``landed``, issue #4231). A step that landed keeps its row, and the block
-    ends as on success, so the row and the file agree and the request succeeds.
-    One that did not land, or whose read-back fails too, is taken back as above,
-    so a repeat converges, and the edge answers the outage ``503
-    storage_unavailable`` (issue #3317). An update removes its old file in a
+    call can fail after the change. Nor does a refusal the store client lets
+    through, such as a 403 on a rename's delete after its copy (issue #4817).
+    So the working set is read back first (``landed``, issue #4231). A step
+    that landed keeps its row, and the block ends as on success, so the row and
+    the file agree and the request succeeds. One that did not land, or whose
+    read-back fails too, is taken back as above, so a repeat converges, and the
+    edge answers the outage ``503 storage_unavailable`` (issue #3317), or the
+    refusal as itself. An update removes its old file in a
     block of its own, after the write's: a failure there takes the row back to
     the old version and leaves the new file beside the old one, and a repeat
     writes the new file again and removes the old one (issue #4472). A
@@ -342,12 +347,15 @@ async def undo_on_failure(
         raise
     except Exception as exc:
         answer: Exception = exc
-        if isinstance(exc, ServerFileStorageUnavailableError):
+        if isinstance(
+            exc, ServerFileStorageUnavailableError
+        ) or _is_storage_backend_error(exc):
             try:
                 if await _read_back(landed):
                     _LOG.warning(
                         "the store answered a plugin's working-set step with an "
-                        "outage, but the step landed; the change stands",
+                        "outage or a refusal, but the step landed; the change "
+                        "stands",
                         exc_info=True,
                         extra={"server_id": str(server_id.value)},
                     )

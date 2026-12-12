@@ -25,6 +25,7 @@ from mc_server_dashboard_api.servers.application.plugin_resolution import (
     resolve_dependencies,
     resolve_imports_from_catalog,
 )
+from mc_server_dashboard_api.servers.application.version_range import MAX_RANGE_CHARS
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogDependency,
     CatalogFile,
@@ -416,12 +417,25 @@ class TestResolveImportsFromCatalog:
         assert entry.will_import is not None
         assert entry.will_import.project_id == "FABRICAPI"
 
-    async def test_picks_newest_satisfying_version(self) -> None:
+    @pytest.mark.parametrize(
+        "version_range",
+        [
+            pytest.param("", id="any"),
+            # It parses and excludes both, but is longer than the cap, so it is
+            # not compared, as an unparseable range is not (issue #4902).
+            pytest.param(
+                ">=1.0.0" + " >=0.0.0" * (MAX_RANGE_CHARS // 8), id="over-the-cap"
+            ),
+        ],
+    )
+    async def test_picks_newest_satisfying_version(self, version_range: str) -> None:
         sid = ServerId.new()
         a = _plugin(
             server_id=sid,
             mod_identifier="mod-a",
-            dependencies=[_dep("fabric-api", project_id="FABRICAPI")],
+            dependencies=[
+                _dep("fabric-api", version_range=version_range, project_id="FABRICAPI")
+            ],
         )
         plan = resolve_dependencies(
             server_type="fabric", mc_version="1.20.4", plugins=[a]
