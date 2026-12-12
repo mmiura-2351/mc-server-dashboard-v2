@@ -157,10 +157,11 @@ class DesiredState(enum.Enum):
 
 
 class ObservedState(enum.Enum):
-    """Last state reported by the Worker (DATABASE.md Section 7 CHECK enum).
+    """Last reported or inferred instance state (DATABASE.md Section 7 CHECK enum).
 
-    A cache of reality written only by the control-plane event handler from
-    Worker reports (FR-SRV-4). Every value mirrors the control-plane
+    A cache of reality, written by the control-plane event handler from Worker
+    reports (FR-SRV-4) and by the API on the paths DATABASE.md Section 7 lists.
+    Every value mirrors the control-plane
     ``ServerState`` enum (CONTROL_PLANE.md Section 6), ``UNKNOWN`` included as of
     issue #2474. DATABASE.md Section 7 lists every producer of ``UNKNOWN``. It
     stands for an instance whose fate nobody can currently confirm (a failed-stop
