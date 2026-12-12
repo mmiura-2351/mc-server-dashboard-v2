@@ -23,6 +23,7 @@ from dataclasses import replace
 
 import pytest
 
+from mc_server_dashboard_api.servers.application.catalog_deps import ProvidedSet
 from mc_server_dashboard_api.servers.application.plugin_manifest import parse_manifest
 from mc_server_dashboard_api.servers.application.plugin_resolution import (
     resolve_closure,
@@ -516,6 +517,39 @@ class TestCopiesOfOneId:
         assert result.version_unsatisfied == []
         assert result.conflicts == []
         assert result.mc_mismatch == []
+
+    def test_one_jar_has_at_most_128_entries_evaluated(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The jar of issue #4994: 6 KB declaring 3,189 requirements on its own
+        # id, each a 508-character range no version meets. With the id at 8
+        # versions of 127 characters, validating them took 25.8 s.
+        version = ".".join(["1"] * 64)
+        unmet = "||".join([">9.9"] * 85)
+        depends = [{"id": "evil", "versions": unmet}] * 3189
+        manifest = {
+            "quilt_loader": {"id": "evil", "version": version, "depends": depends}
+        }
+        meta = parse_manifest(
+            _jar({"quilt.mod.json": json.dumps(manifest)}), server_type="fabric"
+        )
+        jar = _plugin(
+            mod_identifier=meta.mod_identifier, dependencies=meta.dependencies
+        )
+        jar.provided_versions = {"evil": [f"{version[:-1]}{i}" for i in range(8)]}
+        evaluated = 0
+        satisfies = ProvidedSet.satisfies
+
+        def counted(self: ProvidedSet, *args: str) -> bool:
+            nonlocal evaluated
+            evaluated += 1
+            return satisfies(self, *args)
+
+        monkeypatch.setattr(ProvidedSet, "satisfies", counted)
+
+        validate_plugin_set(server_type="fabric", mc_version="1.21", plugins=[jar])
+
+        assert evaluated == 128
 
 
 class TestConflicts:
