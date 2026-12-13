@@ -52,7 +52,10 @@ from mc_server_dashboard_api.servers.application.export_import import (
 from mc_server_dashboard_api.servers.application.files import _archive_entries
 from mc_server_dashboard_api.servers.application.lifecycle import StartServer
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
-from mc_server_dashboard_api.servers.application.plugins import TogglePlugin
+from mc_server_dashboard_api.servers.application.plugins import (
+    InstallPlugin,
+    TogglePlugin,
+)
 from mc_server_dashboard_api.servers.domain.display_name import checked_display_name
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
@@ -113,6 +116,7 @@ from tests.servers.test_files import (
     _with_its_last_member_encrypted,
     _zeros_zip,
 )
+from tests.servers.test_plugin_manifest import _fabric_jar_filled_by_its_id
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
@@ -1452,6 +1456,50 @@ async def test_an_export_of_60_modrinth_mods_imports() -> None:
     assert len(imported) == 60
 
 
+async def test_the_export_of_a_server_given_a_jar_with_a_2_mib_id_imports() -> None:
+    # The row stored the id whole, so the export's descriptor passed the
+    # import's 2 MiB cap (issue #5010).
+    community, src_id = uuid.uuid4(), uuid.uuid4()
+    src_uow, src_store = FakeUnitOfWork(), FakeFileStore()
+    src_uow.servers.seed(
+        _server(community_id=community, server_id=src_id, server_type=ServerType.FABRIC)
+    )
+    install = InstallPlugin(
+        uow=src_uow,
+        file_store=src_store,
+        cache=FakePluginCacheStore(),
+        clock=FakeClock(_NOW),
+    )
+    await install(
+        community_id=CommunityId(community),
+        server_id=ServerId(src_id),
+        filename="long-id.jar",
+        display_name="long-id",
+        content=io.BytesIO(_fabric_jar_filled_by_its_id(32)),
+    )
+    export = ExportServer(uow=src_uow, clock=FakeClock(_NOW), file_store=src_store)
+    archive = await _drain(
+        (
+            await export(
+                community_id=CommunityId(community), server_id=ServerId(src_id)
+            )
+        ).stream
+    )
+
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    imp = ImportServer(
+        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+    )
+    server = await imp(
+        community_id=CommunityId(community),
+        name="imported",
+        content=io.BytesIO(archive),
+    )
+
+    [plugin] = await dst_uow.plugins.list_for_server(server.id)
+    assert plugin.display_name == "long-id"
+
+
 async def test_import_old_archive_without_plugins_succeeds() -> None:
     # An archive from before #1335 has no "plugins" key; import proceeds
     # without error and has no plugin rows.
@@ -1889,6 +1937,39 @@ async def test_an_imported_plugin_row_keeps_at_most_128_dependency_entries() -> 
     )
 
     assert plugin.dependencies == dependencies[:128]
+
+
+async def test_an_imported_entry_with_a_mod_id_past_the_cap_has_no_manifest() -> None:
+    # An install of a jar whose id is past the cap stores no manifest field, so
+    # its row names no conflict and provides nothing; nor does the import of its
+    # entry (issue #5010). Its catalog fields are not the manifest's.
+    plugin = await _imported_plugin(
+        _plugin_entry(
+            mod_identifier="a" * 129,
+            provides=["lib"],
+            provided_versions={"a" * 129: ["1.0"], "lib": ["1.0"]},
+            dependencies=[
+                {
+                    "mod_identifier": "lithium",
+                    "version_range": "",
+                    "required": False,
+                    "conflict": True,
+                }
+            ],
+            mc_versions=["1.21.1"],
+            source_project_id="Pr0j0001",
+        )
+    )
+
+    manifest_fields = (
+        plugin.mod_identifier,
+        plugin.provides,
+        plugin.provided_versions,
+        plugin.dependencies,
+        plugin.mc_versions,
+    )
+    assert manifest_fields == (None, [], {}, [], [])
+    assert plugin.source_project_id == "Pr0j0001"
 
 
 async def test_a_plugin_imported_at_the_name_bound_can_be_disabled() -> None:
