@@ -825,12 +825,13 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
     disabled_providers: [],
   };
 
-  const openResolvePlan = async (orphan: Record<string, unknown>) => {
+  // The plan's second entry is `entry` over ORPHAN's fields.
+  const openResolvePlan = async (entry: Record<string, unknown>) => {
     mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
     mockApi.post.mockImplementation((url: string) => {
       if (url.endsWith("/plugins/resolve")) {
         return Promise.resolve({
-          entries: [BLOCKED_FABRIC_API, { ...ORPHAN, ...orphan }],
+          entries: [BLOCKED_FABRIC_API, { ...ORPHAN, ...entry }],
           validation: EMPTY_VALIDATION,
         });
       }
@@ -875,9 +876,27 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
       },
     });
 
+    expect(screen.queryByText(/child-lib .*conflicts/)).not.toBeInTheDocument();
+  });
+
+  it("does not say an import conflicts with an installed plugin (#5028)", async () => {
+    // Modrinth marks fabric-api and cloth-config, both to be imported,
+    // incompatible with each other: neither conflicts with an installed one.
+    await openResolvePlan({
+      ...BLOCKED_FABRIC_API,
+      dep_identifier: "cloth-config",
+      will_import: {
+        project_id: "CLOTHCFG",
+        version_id: "CLOTHV1",
+        slug: "cloth-config",
+        version_number: "13.0.0",
+      },
+    });
+
+    expect(screen.getByText(/cloth-config cannot be installed/)).toBeVisible();
     expect(
-      screen.queryByText(/child-lib .*conflicts with an installed plugin/),
-    ).not.toBeInTheDocument();
+      screen.queryAllByText(/installed plugin/).map((e) => e.textContent),
+    ).toEqual([]);
   });
 
   it("lists a dependency to enable instead of the all-clear (#4744)", async () => {
