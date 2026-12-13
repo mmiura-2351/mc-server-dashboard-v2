@@ -58,6 +58,7 @@ type CatalogVersionResponse = components["schemas"]["CatalogVersionResponse"];
 type PluginValidationResponse =
   components["schemas"]["PluginValidationResponse"];
 type ResolutionPlanResponse = components["schemas"]["ResolutionPlanResponse"];
+type ResolutionEntryResponse = components["schemas"]["ResolutionEntryResponse"];
 type ApplyResolutionResponse = components["schemas"]["ApplyResolutionResponse"];
 
 /** Server types that support plugins/mods. Vanilla does not. */
@@ -980,6 +981,26 @@ function PluginValidationChecklist({
 
 // ── Dependency auto-resolution modal (issue #1309) ────────────────────────
 
+/**
+ * A plan row's dependency label. A manifest and a catalog dependency can share
+ * an id (#5019): where the plan holds both, each row for that id, in whichever
+ * section, says which kind it is.
+ */
+function dependencyLabel(
+  sharedIds: Set<string>,
+  entry: ResolutionEntryResponse,
+  label: string,
+): string {
+  if (!sharedIds.has(entry.dep_identifier)) {
+    return label;
+  }
+  return t(
+    entry.kind === "catalog"
+      ? "plugins.resolve.catalogDependency"
+      : "plugins.resolve.manifestDependency",
+  ).replace("{dependency}", () => label);
+}
+
 function PluginResolveModal({
   communityId,
   serverId,
@@ -1039,6 +1060,15 @@ function PluginResolveModal({
 
   const plan = planMutation.data;
   const entries = plan?.entries ?? [];
+  // The ids the plan holds both a manifest and a catalog entry for (#5019).
+  const catalogIds = new Set(
+    entries.filter((e) => e.kind === "catalog").map((e) => e.dep_identifier),
+  );
+  const sharedIds = new Set(
+    entries
+      .filter((e) => e.kind === "manifest" && catalogIds.has(e.dep_identifier))
+      .map((e) => e.dep_identifier),
+  );
   const imports = entries.filter(
     (e) => e.status === "needs_import" && !e.blocked && e.will_import !== null,
   );
@@ -1083,9 +1113,11 @@ function PluginResolveModal({
               <h4>{t("plugins.resolve.importsHeading")}</h4>
               <ul>
                 {imports.map((e) => (
-                  <li key={`import-${e.dep_identifier}`}>
+                  <li key={`import-${e.kind}-${e.dep_identifier}`}>
                     {t("plugins.resolve.importItem")
-                      .replace("{dependency}", () => e.dep_identifier)
+                      .replace("{dependency}", () =>
+                        dependencyLabel(sharedIds, e, e.dep_identifier),
+                      )
                       .replace("{project}", () => e.will_import?.slug ?? "")
                       .replace(
                         "{version}",
@@ -1103,12 +1135,17 @@ function PluginResolveModal({
               <ul>
                 {conflicts.map((e) => (
                   <li
-                    key={`conflict-${e.dep_identifier}`}
+                    key={`conflict-${e.kind}-${e.dep_identifier}`}
                     className="field-error"
                   >
                     {t("plugins.resolve.conflictItem").replace(
                       "{dependency}",
-                      () => e.will_import?.slug ?? e.dep_identifier,
+                      () =>
+                        dependencyLabel(
+                          sharedIds,
+                          e,
+                          e.will_import?.slug ?? e.dep_identifier,
+                        ),
                     )}
                   </li>
                 ))}
@@ -1122,12 +1159,12 @@ function PluginResolveModal({
               <ul>
                 {unresolvable.map((e) => (
                   <li
-                    key={`unresolvable-${e.dep_identifier}`}
+                    key={`unresolvable-${e.kind}-${e.dep_identifier}`}
                     className="field-hint warn"
                   >
                     {t("plugins.resolve.unresolvableItem").replace(
                       "{dependency}",
-                      () => e.dep_identifier,
+                      () => dependencyLabel(sharedIds, e, e.dep_identifier),
                     )}
                   </li>
                 ))}
@@ -1156,10 +1193,14 @@ function PluginResolveModal({
               <h4>{t("plugins.resolve.satisfiedHeading")}</h4>
               <ul>
                 {satisfied.map((e) => (
-                  <li key={`satisfied-${e.dep_identifier}`} className="sub">
+                  <li
+                    key={`satisfied-${e.kind}-${e.dep_identifier}`}
+                    className="sub"
+                  >
                     {t("plugins.resolve.satisfiedItem").replace(
                       "{dependency}",
-                      () => nameOf(e.dep_identifier),
+                      () =>
+                        dependencyLabel(sharedIds, e, nameOf(e.dep_identifier)),
                     )}
                   </li>
                 ))}

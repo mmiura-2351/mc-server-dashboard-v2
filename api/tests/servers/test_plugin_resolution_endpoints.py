@@ -129,6 +129,7 @@ def _plan() -> ResolutionPlan:
                 dep_identifier="fabric-api",
                 required_range=">=0.90.0",
                 status="needs_import",
+                kind="manifest",
                 will_import=WillImport(
                     project_id="FABRICAPI",
                     version_id="VER1",

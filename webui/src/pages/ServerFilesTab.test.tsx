@@ -3310,6 +3310,77 @@ describe("ServerFilesTab drag-and-drop upload", () => {
 
     expect(await screen.findByText(/a\.txt/)).toBeInTheDocument();
   });
+
+  // Once a file's body is sent the API stores it anyway (#5009), so Cancel
+  // leaves that request to its answer and stops only the files not yet sent;
+  // the list then shows the file too (#5022).
+  it("lists the file whose body was sent when a drop is cancelled (#5022)", async () => {
+    resetUploadProgress();
+    const routes = { detail: server(), list: listing([]) };
+    routeGet(routes);
+    const requests = holdRequests();
+    renderPage();
+    await openFiles();
+    await screen.findByText(t("files.empty"));
+    fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+      dataTransfer: dataTransfer([
+        new File(["hello"], "a.txt"),
+        new File(["hi"], "b.txt"),
+        new File(["hey"], "c.txt"),
+      ]),
+    });
+
+    await waitFor(() => expect(requests).toHaveLength(1));
+    routes.list = listing([{ name: "a.txt", kind: "file" }]);
+    await act(async () => requests[0].done());
+    await waitFor(() => expect(requests).toHaveLength(2));
+    act(() => requests[1].send(202, 202));
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    await act(async () => {});
+    // The API stores b.txt only once it answers.
+    routes.list = listing([
+      { name: "a.txt", kind: "file" },
+      { name: "b.txt", kind: "file" },
+    ]);
+    await act(async () => requests[1].done());
+
+    expect(await screen.findByText(/b\.txt/)).toBeInTheDocument();
+    expect(screen.getByText(/a\.txt/)).toBeInTheDocument();
+    expect(mockPostFormWithProgress).toHaveBeenCalledTimes(2);
+  });
+
+  // The files before the refused one are stored, so the list shows them
+  // without a reload, beside the refusal's toast (#5021).
+  it("lists the files a drop stored before a refused one (#5021)", async () => {
+    resetUploadProgress();
+    const routes = { detail: server(), list: listing([]) };
+    routeGet(routes);
+    mockPostFormWithProgress
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(
+        new ApiError(422, {
+          reason: "platform_managed_key",
+          key: "server-port",
+        }),
+      );
+    renderPage();
+    await openFiles();
+    await screen.findByText(t("files.empty"));
+    routes.list = listing([{ name: "a.txt", kind: "file" }]);
+    fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+      dataTransfer: dataTransfer([
+        new File(["hello"], "a.txt"),
+        new File(["server-port=1\n"], "server.properties"),
+      ]),
+    });
+
+    expect(
+      await screen.findByText(
+        t("files.error.platformManagedKey", { key: "server-port" }),
+      ),
+    ).toBeInTheDocument();
+    expect(await screen.findByText(/a\.txt/)).toBeInTheDocument();
+  });
 });
 
 describe("ServerFilesTab multi-select", () => {

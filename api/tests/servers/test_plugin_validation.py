@@ -1169,6 +1169,45 @@ class TestDisabledProviders:
             ("P7dR8mSH", "unresolvable")
         ]
 
+    async def test_a_manifest_and_a_catalog_dependency_with_one_id_are_planned_apart(
+        self,
+    ) -> None:
+        # One jar declares project P7dR8mSH's id as a manifest dependency, and
+        # another plugin has a catalog dependency on that project, which only a
+        # disabled plugin is. Each is planned by its own namespace's rule, as
+        # when it is alone, and says which kind it is (issue #5019).
+        m_requirer = _plugin(
+            mod_identifier="m-requirer",
+            dependencies=[_dep("P7dR8mSH", required=True)],
+        )
+        c_requirer = _plugin(
+            mod_identifier="c-requirer",
+            source=PluginSource.MODRINTH,
+            source_project_id="CREQUIRE",
+            catalog_dependencies=[_catalog_dep("P7dR8mSH")],
+        )
+        provider = _plugin(
+            mod_identifier="other-mod",
+            source=PluginSource.MODRINTH,
+            source_project_id="P7dR8mSH",
+            enabled=False,
+        )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=[m_requirer, c_requirer, provider],
+            catalog=FakeCatalogProvider(unavailable=True),
+        )
+
+        assert [
+            (e.dep_identifier, e.status, e.disabled_providers) for e in plan.entries
+        ] == [
+            ("P7dR8mSH", "unresolvable", ()),
+            ("P7dR8mSH", "needs_enable", ("other-mod",)),
+        ]
+        assert [e.kind for e in plan.entries] == ["manifest", "catalog"]
+
     async def test_a_catalog_dependency_of_a_plugin_without_a_mod_id(self) -> None:
         # A catalog install whose jar gave no mod id still stores its catalog
         # dependencies (issue #4995). The finding names it by its display name

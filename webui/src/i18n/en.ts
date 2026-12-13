@@ -2440,6 +2440,9 @@ export const en = {
   "plugins.resolve.unresolvableHeading": "Cannot be resolved",
   "plugins.resolve.unresolvableItem":
     "{dependency} — no compatible Modrinth version found.",
+  // A manifest and a catalog dependency that share an id (#5019).
+  "plugins.resolve.catalogDependency": "{dependency} (Modrinth dependency)",
+  "plugins.resolve.manifestDependency": "{dependency} (JAR dependency)",
   "plugins.resolve.apply": "Install dependencies",
   "plugins.resolve.cancel": "Cancel",
   "plugins.resolve.retry": "Retry",
