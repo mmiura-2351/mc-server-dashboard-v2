@@ -56,7 +56,7 @@ import {
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { isComposing } from "../components/isComposing.ts";
-import { Modal, topmostDialog } from "../components/Modal.tsx";
+import { getToastZone, Modal, topmostDialog } from "../components/Modal.tsx";
 import { clampPopoverOffset, VIEWPORT_MARGIN } from "../components/Popover.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -2398,17 +2398,27 @@ function FileContextMenu({
   // edge, left when it would pass the right one, and to the top when it is
   // taller than the window, where it scrolls (#5015). The bounds are the
   // window less its scrollbars, which a fixed element must not slide under.
+  // A toast shows over the menu (WEBUI_SPEC.md 7.4), so a menu in line with
+  // the toast stack ends above the stack, as it does above the bottom edge
+  // (#5027). An empty stack has no height.
   useLayoutEffect(() => {
     const menu = menuRef.current;
     if (menu === null) return;
     const { clientWidth, clientHeight } = document.documentElement;
+    const left =
+      x + clampPopoverOffset(x, menu.offsetWidth, clientWidth, VIEWPORT_MARGIN);
+    const toasts = getToastZone()?.getBoundingClientRect();
+    const bottom =
+      toasts !== undefined &&
+      toasts.height > 0 &&
+      left < toasts.right &&
+      left + menu.offsetWidth > toasts.left
+        ? toasts.top
+        : clientHeight;
     setPosition({
       top:
-        y +
-        clampPopoverOffset(y, menu.offsetHeight, clientHeight, VIEWPORT_MARGIN),
-      left:
-        x +
-        clampPopoverOffset(x, menu.offsetWidth, clientWidth, VIEWPORT_MARGIN),
+        y + clampPopoverOffset(y, menu.offsetHeight, bottom, VIEWPORT_MARGIN),
+      left,
     });
   }, [x, y]);
 
