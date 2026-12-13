@@ -2936,7 +2936,16 @@ source server:
   and logs a `WARNING` naming it (issue #4586);
 - a root `export_metadata.json` of the working set's own. The descriptor takes
   that name, so the export leaves the file out and logs a `WARNING` naming it
-  (issue #4539). Rename it before the export to keep it.
+  (issue #4539). Rename it before the export to keep it;
+- when the descriptor would pass the 2 MiB the import reads (below), metadata
+  of the largest plugin rows, largest first and no more than it takes: the
+  versions of the ids a row provides; once every row has given those up, its
+  dependencies and Minecraft versions; and last its mod id and the ids it
+  provides. The export logs a `WARNING` naming each row it trims by its id
+  (issue #5020). In the copy, a version it lost is unknown, which is never a
+  finding, and a mod that requires an id it lost reads it as missing. A
+  descriptor still past 2 MiB once every row has given these up is written
+  as it is.
 
 ### Export format (`format: 1`)
 
@@ -2956,8 +2965,9 @@ On import the `format` field must equal `1`, and `server_type` / `mc_version` ar
 re-validated against the version catalog (the same check `create` runs), so an
 unsupported type is rejected. The `export_metadata.json` member
 itself is never written into the new working set. The import reads at most
-2 MiB of it, about 1,000 plugin rows of the largest size measured among the
-70 most-downloaded server-side Fabric mods, and at most 4,000 plugin rows,
+2 MiB of it, about 1,350 plugin rows of the mean size measured among the 388
+most-downloaded server-side mods and plugins on Modrinth, or 165 of the
+largest (issue #5020), and at most 4,000 plugin rows,
 more than 2 MiB holds at the smallest row the export writes. It refuses a
 larger one (`422 invalid_export_metadata`).
 
