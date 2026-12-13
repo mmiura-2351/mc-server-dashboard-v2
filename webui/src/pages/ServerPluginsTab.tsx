@@ -1072,8 +1072,14 @@ function PluginResolveModal({
   const imports = entries.filter(
     (e) => e.status === "needs_import" && !e.blocked && e.will_import !== null,
   );
-  const satisfied = entries.filter((e) => e.status === "already_satisfied");
-  const conflicts = entries.filter((e) => e.blocked);
+  // A blocked installed dependency is in the plan only because a blocked
+  // import requires it (#1304): it shows in no list (#5028).
+  const satisfied = entries.filter(
+    (e) => e.status === "already_satisfied" && !e.blocked,
+  );
+  const conflicts = entries.filter(
+    (e) => e.blocked && e.status !== "already_satisfied",
+  );
   const unresolvable = entries.filter(
     (e) => e.status === "unresolvable" && !e.blocked,
   );
