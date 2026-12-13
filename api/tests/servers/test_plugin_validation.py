@@ -1127,6 +1127,48 @@ class TestDisabledProviders:
             ("P7dR8mSH", status)
         ]
 
+    @pytest.mark.parametrize("provider_enabled", [True, False])
+    async def test_a_manifest_dependency_is_not_found_by_a_project_id(
+        self, provider_enabled: bool
+    ) -> None:
+        # A jar declares a project id as a manifest dependency. The plugin that
+        # is that catalog project provides another mod id, so it does not meet
+        # the dependency, enabled or not: the checklist lists it missing, and
+        # Resolve plans neither already_satisfied nor needs_enable (issue #5014).
+        requirer = _plugin(
+            mod_identifier="requirer",
+            dependencies=[_dep("P7dR8mSH", required=True)],
+        )
+        provider = _plugin(
+            mod_identifier="fabric-api",
+            source=PluginSource.MODRINTH,
+            source_project_id="P7dR8mSH",
+            enabled=provider_enabled,
+        )
+        plugins = [requirer, provider]
+
+        result = validate_plugin_set(
+            server_type="fabric", mc_version="1.21", plugins=plugins
+        )
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=plugins,
+            catalog=FakeCatalogProvider(unavailable=True),
+        )
+
+        assert result.missing_deps == [
+            MissingDependency(
+                mod_id="requirer",
+                depends_on="P7dR8mSH",
+                version_range="",
+                disabled=False,
+            )
+        ]
+        assert [(e.dep_identifier, e.status) for e in plan.entries] == [
+            ("P7dR8mSH", "unresolvable")
+        ]
+
     async def test_a_catalog_dependency_of_a_plugin_without_a_mod_id(self) -> None:
         # A catalog install whose jar gave no mod id still stores its catalog
         # dependencies (issue #4995). The finding names it by its display name
