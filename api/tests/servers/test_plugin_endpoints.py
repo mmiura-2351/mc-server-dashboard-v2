@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import io
 import random
 import uuid
 import zipfile
@@ -92,6 +93,7 @@ from mc_server_dashboard_api.servers.application.plugins import (
     InstallPlugin,
     SetPluginSide,
     TogglePlugin,
+    ValidatePluginSet,
 )
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogFile,
@@ -156,6 +158,7 @@ from tests.servers.fakes import (
     FakeUnitOfWork,
 )
 from tests.servers.streamed_upload import multipart_from, traced_peak
+from tests.servers.test_plugin_manifest import _issue_5020_jars
 from tests.servers.upload_display_names import (
     accepted_display_names,
     refused_display_names,
@@ -908,6 +911,55 @@ def test_validate_plugins_returns_200_with_findings() -> None:
     assert body["mc_mismatch"][0]["server_mc_version"] == "1.21"
     assert body["conflicts"] == []
     assert body["version_unsatisfied"] == []
+
+
+@pytest.mark.parametrize("name", ["d-long-dependency-id", "e-long-range"])
+async def test_the_checklist_of_a_jar_with_a_2_mib_dependency_is_under_64_kib(
+    name: str,
+) -> None:
+    # The jar's one dependency carried a 2 MiB id or range, which its missing-
+    # dependency finding repeated (issue #5020).
+    community_id, server_id = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        Server(
+            id=ServerId(server_id),
+            community_id=ServersCommunityId(community_id),
+            name=ServerName("survival"),
+            mc_edition="java",
+            mc_version="1.21.1",
+            server_type=ServerType.FABRIC,
+            config={},
+            desired_state=DesiredState.STOPPED,
+            observed_state=ObservedState.STOPPED,
+            observed_at=_NOW,
+            assigned_worker_id=None,
+            created_at=_NOW,
+            updated_at=_NOW,
+        )
+    )
+    [jar] = _issue_5020_jars(name)
+    await InstallPlugin(
+        uow=uow,
+        file_store=FakeFileStore(),
+        cache=FakePluginCacheStore(),
+        clock=FakeClock(_NOW),
+    )(
+        community_id=ServersCommunityId(community_id),
+        server_id=ServerId(server_id),
+        filename=f"{name}.jar",
+        display_name="probe",
+        content=io.BytesIO(jar),
+    )
+    app = _app(member=True, allow=True)
+    app.dependency_overrides[get_validate_plugin_set] = lambda: ValidatePluginSet(  # type: ignore[attr-defined]
+        uow=uow
+    )
+
+    resp = _client(app).get(_url(community_id, server_id, "/validate"))
+
+    assert resp.status_code == 200
+    assert len(resp.content) < 64 * 1024
 
 
 def test_validate_plugins_surfaces_missing_catalog_deps() -> None:
