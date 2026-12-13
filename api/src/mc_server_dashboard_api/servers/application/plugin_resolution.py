@@ -41,7 +41,7 @@ Transitive closure (:func:`resolve_closure`):
 * The walk is breadth-first from the installed set. A resolved ``needs_import``
   dep's OWN required deps -- the catalog dependency edges of the selected version
   -- are walked at the next depth, so the plan covers transitively-required mods.
-* It is cycle-safe and bounded: each dep id is classified at most once (a cycle
+* It is cycle-safe and bounded: each dep is classified at most once (a cycle
   A->B->A terminates), and the walk stops expanding past
   :data:`MAX_RESOLUTION_DEPTH`. Each entry carries its ``depth`` and
   ``required_by`` so the transitive chain is visible.
@@ -126,6 +126,11 @@ ResolutionStatus = Literal[
     "depth_exceeded",
 ]
 
+#: Which namespace a dependency is in: a mod id a jar's manifest declares, or a
+#: Modrinth project id a catalog dependency records (``docs/app/DATABASE.md``
+#: Section 7).
+DependencyKind = Literal["manifest", "catalog"]
+
 #: How deep the transitive dependency walk recurses before it stops expanding
 #: the frontier. A deeper-than-this dep is reported ``depth_exceeded`` rather
 #: than resolved, so a pathological graph can never loop or blow the stack.
@@ -165,6 +170,11 @@ class ResolutionEntry:
     """The required ``version_range`` (empty == any)."""
     status: ResolutionStatus
     """How the dependency classifies against the installed set and Modrinth."""
+    kind: DependencyKind
+    """Whether ``dep_identifier`` is a manifest mod id or a catalog project id.
+
+    A manifest and a catalog dependency with one id are two entries (issue
+    #5019)."""
     will_import: WillImport | None = None
     """The Modrinth project@version a ``needs_import`` dep resolves to.
 
@@ -265,11 +275,18 @@ def resolve_dependencies(
     for dep in _required_deps(plugins):
         if provided.satisfies(dep.identifier, dep.version_range, loader):
             entries.append(
-                ResolutionEntry(dep.identifier, dep.version_range, "already_satisfied")
+                ResolutionEntry(
+                    dep.identifier,
+                    dep.version_range,
+                    "already_satisfied",
+                    kind="manifest",
+                )
             )
             continue
         entries.append(
-            ResolutionEntry(dep.identifier, dep.version_range, "needs_import")
+            ResolutionEntry(
+                dep.identifier, dep.version_range, "needs_import", kind="manifest"
+            )
         )
 
     validation = validate_plugin_set(
@@ -432,6 +449,7 @@ async def resolve_imports_from_catalog(
                 entry.dep_identifier,
                 entry.required_range,
                 status,
+                kind=entry.kind,
                 will_import=will_import,
             )
         )
@@ -475,6 +493,18 @@ class _FrontierDep:
         """Whether the edge is a catalog dependency, keyed by its project id."""
 
         return self.identifier == self.project_id
+
+    @property
+    def kind(self) -> DependencyKind:
+        """The namespace the edge's id is in (issue #5019)."""
+
+        return "catalog" if self.is_catalog_edge else "manifest"
+
+    @property
+    def key(self) -> tuple[DependencyKind, str]:
+        """What the walk classifies the edge by: its kind and its id."""
+
+        return (self.kind, self.identifier)
 
 
 def _frontier_from_plugin(
@@ -558,23 +588,26 @@ def _catalog_frontier(
     return frontier
 
 
-def _enabled_requirements(plugins: list[ServerPlugin]) -> set[str]:
-    """The dep ids an enabled plugin requires, in both namespaces (issue #4744).
+def _enabled_requirements(
+    plugins: list[ServerPlugin],
+) -> set[tuple[DependencyKind, str]]:
+    """The deps an enabled plugin requires, in both namespaces (issue #4744).
 
-    Manifest deps by mod id, catalog deps by project id: the keys the walk
-    classifies them by.
+    Manifest deps by mod id, catalog deps by project id, each with its kind:
+    the keys the walk classifies them by (issue #5019).
     """
 
-    ids: set[str] = set()
+    keys: set[tuple[DependencyKind, str]] = set()
     for plugin in plugins:
         if not plugin.enabled:
             continue
-        ids.update(
-            dep.identifier
-            for dep in _frontier_from_plugin(plugin, depth=0, required_by=None)
+        keys.update(
+            dep.key for dep in _frontier_from_plugin(plugin, depth=0, required_by=None)
         )
-        ids.update(dep.project_id for dep in required_catalog_deps(plugin))
-    return ids
+        keys.update(
+            ("catalog", dep.project_id) for dep in required_catalog_deps(plugin)
+        )
+    return keys
 
 
 def _only_disabled_provide(provided: ProvidedSet, dep: _FrontierDep) -> bool:
@@ -648,7 +681,7 @@ async def resolve_closure(
     dependency edges -- are queued at the next depth, so the plan covers
     transitively-required mods.
 
-    Bounded and cycle-safe: a dep id is classified at most once, so a cycle
+    Bounded and cycle-safe: a dep is classified at most once, so a cycle
     (A->B->A) terminates; the walk stops expanding past
     :data:`MAX_RESOLUTION_DEPTH`, beyond which a frontier dep is reported
     ``depth_exceeded``.
@@ -663,15 +696,16 @@ async def resolve_closure(
     range_loader = _loader_dialect(server_type)
 
     entries: list[ResolutionEntry] = []
-    # Each dep id is classified at most once: a cycle (A->B->A) terminates, and a
-    # dep required by two plugins is resolved once. ``provided`` (the installed
-    # set's ids and project ids) is the only already-satisfied source -- an
-    # import resolved this run is not re-required by a deeper dep without going
-    # through ``visited``.
-    visited: set[str] = set()
+    # Each dep is classified at most once: a cycle (A->B->A) terminates, and a
+    # dep required by two plugins is resolved once. A dep is keyed by its kind
+    # and id, so a manifest dep and a catalog dep with one id are classified
+    # apart (issue #5019). ``provided`` (the installed set's ids and project ids)
+    # is the only already-satisfied source -- an import resolved this run is not
+    # re-required by a deeper dep without going through ``visited``.
+    visited: set[tuple[DependencyKind, str]] = set()
     # Every requirer (by added-id, or ``None`` for an installed root) that pulled
-    # in each dep id; drives orphan-of-blocked pruning.
-    requirers: dict[str, set[str | None]] = {}
+    # in each dep; drives orphan-of-blocked pruning.
+    requirers: dict[tuple[DependencyKind, str], set[str | None]] = {}
     # ``(import_project_id, target_project_id)`` incompatible edges declared by the
     # imports walked this run, threaded into conflict detection (issue #1318).
     import_incompatible_edges: list[tuple[str, str]] = []
@@ -683,8 +717,8 @@ async def resolve_closure(
     provided = provided_set(plugins)
     # A dep an enabled plugin requires, or an import (enabled once installed),
     # is not met by disabled plugins alone: a disabled plugin's jar is not loaded
-    # (issue #4744). Decided per id before the walk, since the walk classifies an
-    # id once, whichever requirer it meets first.
+    # (issue #4744). Decided per dep before the walk, since the walk classifies a
+    # dep once, whichever requirer it meets first.
     enabled_required = _enabled_requirements(plugins)
 
     frontier: list[_FrontierDep] = []
@@ -695,18 +729,19 @@ async def resolve_closure(
     while frontier:
         next_frontier: list[_FrontierDep] = []
         for dep in frontier:
-            requirers.setdefault(dep.identifier, set()).add(dep.required_by)
-            if dep.identifier in visited:
+            requirers.setdefault(dep.key, set()).add(dep.required_by)
+            if dep.key in visited:
                 continue
-            visited.add(dep.identifier)
+            visited.add(dep.key)
 
-            loaded = dep.depth > 0 or dep.identifier in enabled_required
+            loaded = dep.depth > 0 or dep.key in enabled_required
             if loaded and _only_disabled_provide(provided, dep):
                 entries.append(
                     ResolutionEntry(
                         dep.identifier,
                         dep.version_range,
                         "needs_enable",
+                        kind=dep.kind,
                         depth=dep.depth,
                         required_by=dep.required_by,
                         disabled_providers=(
@@ -726,6 +761,7 @@ async def resolve_closure(
                         dep.identifier,
                         dep.version_range,
                         "already_satisfied",
+                        kind=dep.kind,
                         depth=dep.depth,
                         required_by=dep.required_by,
                     )
@@ -738,6 +774,7 @@ async def resolve_closure(
                         dep.identifier,
                         dep.version_range,
                         "depth_exceeded",
+                        kind=dep.kind,
                         depth=dep.depth,
                         required_by=dep.required_by,
                     )
@@ -766,6 +803,7 @@ async def resolve_closure(
                         dep.identifier,
                         dep.version_range,
                         "needs_enable" if to_enable else "already_satisfied",
+                        kind=dep.kind,
                         depth=dep.depth,
                         required_by=dep.required_by,
                         disabled_providers=(
@@ -784,6 +822,7 @@ async def resolve_closure(
                     dep.identifier,
                     dep.version_range,
                     status,
+                    kind=dep.kind,
                     will_import=will_import,
                     depth=dep.depth,
                     required_by=dep.required_by,
@@ -866,7 +905,7 @@ def _block_and_prune(
     *,
     plugins: list[ServerPlugin],
     provided: ProvidedSet,
-    requirers: dict[str, set[str | None]],
+    requirers: dict[tuple[DependencyKind, str], set[str | None]],
     import_incompatible_edges: list[tuple[str, str]],
 ) -> list[ResolutionEntry]:
     """Block conflicting imports and prune the orphans they leave behind.
@@ -938,7 +977,9 @@ def _block_and_prune(
             # A non-import entry (unresolvable, depth_exceeded,
             # already_satisfied) that exists only because a blocked mod
             # required it is noise and should also be blocked (#1304).
-            edge_requirers = requirers.get(entry.dep_identifier, {entry.required_by})
+            edge_requirers = requirers.get(
+                (entry.kind, entry.dep_identifier), {entry.required_by}
+            )
             if any(
                 req is None or req in installed_ids or req in added_ids
                 for req in edge_requirers
@@ -1039,6 +1080,7 @@ def _replace_entry_blocked(entry: ResolutionEntry) -> ResolutionEntry:
         entry.dep_identifier,
         entry.required_range,
         entry.status,
+        kind=entry.kind,
         will_import=entry.will_import,
         depth=entry.depth,
         required_by=entry.required_by,

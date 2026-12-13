@@ -2972,6 +2972,10 @@
             "title": "Disabled Providers",
             "type": "array"
           },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
           "required_by": {
             "anyOf": [
               {
@@ -3004,6 +3008,7 @@
         },
         "required": [
           "dep_identifier",
+          "kind",
           "required_range",
           "status",
           "will_import",
