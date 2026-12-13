@@ -794,6 +794,68 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
     expect(screen.queryByText(/ARCHPROJECTID/)).not.toBeInTheDocument();
   });
 
+  // The plan the API gives when the blocked fabric-api requires a project
+  // the server already has (#1304): that entry is blocked as an orphan.
+  const BLOCKED_SATISFIED_PLAN = {
+    entries: [
+      {
+        dep_identifier: "fabric-api",
+        kind: "manifest",
+        required_range: "",
+        status: "needs_import",
+        will_import: {
+          project_id: "FABRICAPI",
+          version_id: "VER1",
+          slug: "fabric-api",
+          version_number: "0.92.0",
+        },
+        depth: 0,
+        required_by: null,
+        blocked: true,
+        disabled_providers: [],
+      },
+      {
+        dep_identifier: "DEEPLIB",
+        kind: "catalog",
+        required_range: "",
+        status: "already_satisfied",
+        will_import: null,
+        depth: 1,
+        required_by: "fabric-api",
+        blocked: true,
+        disabled_providers: [],
+      },
+    ],
+    validation: EMPTY_VALIDATION,
+  };
+
+  const openBlockedSatisfiedPlan = async () => {
+    mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+    mockApi.post.mockImplementation((url: string) => {
+      if (url.endsWith("/plugins/resolve")) {
+        return Promise.resolve(BLOCKED_SATISFIED_PLAN);
+      }
+      return Promise.resolve({});
+    });
+    renderTab();
+    fireEvent.click(await screen.findByText("Resolve dependencies"));
+    await screen.findByText(/fabric-api cannot be installed/);
+  };
+
+  it("keeps a blocked installed dependency out of Already satisfied (#5028)", async () => {
+    await openBlockedSatisfiedPlan();
+
+    expect(screen.queryByText("Already satisfied")).not.toBeInTheDocument();
+  });
+
+  it("does not say a blocked installed dependency cannot be installed (#5028)", async () => {
+    await openBlockedSatisfiedPlan();
+
+    expect(
+      screen.queryByText(/DEEPLIB cannot be installed/),
+    ).not.toBeInTheDocument();
+  });
+
   it("lists a dependency to enable instead of the all-clear (#4744)", async () => {
     // The plan the API gives when Sodium requires Fabric API by mod id, by a
     // mod id the jar provides and by catalog project, and the only Fabric API
