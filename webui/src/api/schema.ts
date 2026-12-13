@@ -4604,6 +4604,8 @@ export interface components {
         ResolutionEntryResponse: {
             /** Blocked */
             blocked: boolean;
+            /** Conflicting */
+            conflicting: boolean;
             /** Dep Identifier */
             dep_identifier: string;
             /** Depth */

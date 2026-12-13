@@ -1892,3 +1892,61 @@ class TestBlockedModDepNoise:
         # (fabric-api) is blocked. It should be blocked as an orphan.
         assert by_id["DEEPLIB"].status == "already_satisfied"
         assert by_id["DEEPLIB"].blocked is True
+
+    @pytest.mark.parametrize("child_conflicts", [False, True])
+    async def test_only_an_entry_with_its_own_conflict_is_conflicting(
+        self, child_conflicts: bool
+    ) -> None:
+        # mod-a -> fabric-api (blocked by rival); fabric-api -> CHILDLIB, which
+        # the catalog has. CHILDLIB is blocked either way: as an orphan of
+        # fabric-api, and, when rival2 declares a conflict with child-lib, by
+        # its own conflict. Only an own conflict makes it conflicting (#5028).
+        server = _server()
+        uow = FakeUnitOfWork()
+        a = _plugin(
+            server_id=server.id,
+            mod_identifier="mod-a",
+            dependencies=[_dep("fabric-api", project_id="FABRICAPI")],
+        )
+        rival = _plugin(
+            server_id=server.id,
+            mod_identifier="rival",
+            dependencies=[_dep("fabric-api", conflict=True)],
+        )
+        rival2 = _plugin(
+            server_id=server.id,
+            mod_identifier="rival2",
+            dependencies=[_dep("child-lib", conflict=True)],
+        )
+        _seed(uow, server, a, rival, *([rival2] if child_conflicts else []))
+        catalog = FakeCatalogProvider()
+        fa_version = _version(
+            dependencies=[
+                CatalogDependency(
+                    version_id=None,
+                    project_id="CHILDLIB",
+                    dependency_type="required",
+                )
+            ]
+        )
+        catalog.seed_project(_project(), versions=[fa_version])
+        catalog.seed_project(
+            _project(project_id="CHILDLIB", slug="child-lib", title="Child Lib"),
+            versions=[
+                _version(
+                    version_id="CHILDV1",
+                    version_number="2.0.0",
+                    filename="child-lib-2.0.0.jar",
+                    file_content=b"child-lib-jar",
+                )
+            ],
+        )
+
+        plan = await ResolvePluginDependencies(uow, catalog)(
+            community_id=_COMMUNITY, server_id=server.id
+        )
+        by_id = {e.dep_identifier: e for e in plan.entries}
+        assert by_id["fabric-api"].conflicting is True
+        assert by_id["CHILDLIB"].status == "needs_import"
+        assert by_id["CHILDLIB"].blocked is True
+        assert by_id["CHILDLIB"].conflicting is child_conflicts

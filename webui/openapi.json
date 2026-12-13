@@ -2957,6 +2957,10 @@
             "title": "Blocked",
             "type": "boolean"
           },
+          "conflicting": {
+            "title": "Conflicting",
+            "type": "boolean"
+          },
           "dep_identifier": {
             "title": "Dep Identifier",
             "type": "string"
@@ -3015,6 +3019,7 @@
           "depth",
           "required_by",
           "blocked",
+          "conflicting",
           "disabled_providers"
         ],
         "title": "ResolutionEntryResponse",
