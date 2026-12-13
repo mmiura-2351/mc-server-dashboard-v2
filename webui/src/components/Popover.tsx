@@ -16,25 +16,25 @@ import { topmostDialog } from "./Modal.tsx";
 // reachable/toggleable by keyboard. Escape restores focus to the trigger.
 
 // Gap kept between the panel and the viewport edges (px).
-const VIEWPORT_MARGIN = 8;
+export const VIEWPORT_MARGIN = 8;
 
 /**
- * Horizontal offset (px, relative to the trigger's left edge) that keeps an
- * open panel within the viewport at both edges. The panel renders left-aligned
- * to the trigger (`triggerLeft` is its un-shifted viewport x); this shifts it
- * left when it would overflow the right edge, but never past the left margin,
- * and degrades to a left-margin alignment when the panel is wider than the
- * available width (#2239 narrow-viewport overflow).
+ * Offset (px) along one axis that keeps an open panel within the viewport at
+ * both edges. `start` is the panel's un-shifted viewport coordinate on that
+ * axis; this shifts it back when it would overflow the far edge, but never past
+ * the near margin, and degrades to a near-margin alignment when the panel is
+ * larger than the available extent (#2239 narrow-viewport overflow). The
+ * popover clamps its x with it, the Files context menu its x and y (#5015).
  */
 export function clampPopoverOffset(
-  triggerLeft: number,
-  panelWidth: number,
-  viewportWidth: number,
+  start: number,
+  size: number,
+  viewportSize: number,
   margin: number,
 ): number {
-  const maxLeft = Math.max(margin, viewportWidth - margin - panelWidth);
-  const targetLeft = Math.min(Math.max(triggerLeft, margin), maxLeft);
-  return targetLeft - triggerLeft;
+  const maxStart = Math.max(margin, viewportSize - margin - size);
+  const target = Math.min(Math.max(start, margin), maxStart);
+  return target - start;
 }
 
 interface PopoverProps {
