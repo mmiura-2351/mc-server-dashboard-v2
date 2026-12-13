@@ -738,8 +738,9 @@ async def resolve_plugin_dependencies(
 
     Computes the transitive closure of the server's required deps: each is
     classified already-satisfied (present in range), needs-import (a Modrinth
-    project@version to install), unresolvable (no Modrinth match), or blocked (a
-    transitive conflict). Read-only: nothing is downloaded or installed.
+    project@version to install), or unresolvable (no Modrinth match). A dep is
+    blocked when it is conflicting (it conflicts with another plugin) or only
+    blocked imports require it. Read-only: nothing is downloaded or installed.
     """
 
     try:
@@ -778,11 +779,11 @@ async def apply_plugin_resolution(
     Installs each non-blocked needs-import dep from Modrinth onto the server via
     the catalog install path, then re-plans. At-rest gated (409
     ``server_unsettled`` while the server is running); a per-dep install failure
-    is isolated and reported in ``failed``; a blocked (conflicting) dep is never
-    installed. A store outage stops the apply with ``503``
-    ``storage_unavailable`` (issue #3317): each dep it reached is installed whole
-    or taken back, so a repeat plans again from what stands and installs the
-    rest.
+    is isolated and reported in ``failed``; a blocked dep (conflicting, or
+    required only by blocked imports) is never installed. A store outage stops
+    the apply with ``503`` ``storage_unavailable`` (issue #3317): each dep it
+    reached is installed whole or taken back, so a repeat plans again from what
+    stands and installs the rest.
     """
 
     try:

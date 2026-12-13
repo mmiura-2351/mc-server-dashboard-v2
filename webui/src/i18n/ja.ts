@@ -2169,7 +2169,7 @@ export const ja: Record<TranslationKey, string> = {
   "plugins.resolve.needsEnableItem": "{plugin} — 一覧で有効にしてください。",
   "plugins.resolve.conflictsHeading": "競合によりブロック",
   "plugins.resolve.conflictItem":
-    "{dependency} はインストールできません（インストール済みプラグインと競合します）。",
+    "{dependency} はインストールできません（他のプラグインと競合します）。",
   "plugins.resolve.unresolvableHeading": "解決できません",
   "plugins.resolve.unresolvableItem":
     "{dependency} — 互換性のある Modrinth バージョンが見つかりません。",
