@@ -728,6 +728,7 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
               depth: 0,
               required_by: null,
               blocked: true,
+              conflicting: true,
             },
           ],
           validation: EMPTY_VALIDATION,
@@ -772,6 +773,7 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
               depth: 0,
               required_by: null,
               blocked: true,
+              conflicting: true,
             },
           ],
           validation: EMPTY_VALIDATION,
@@ -794,46 +796,43 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
     expect(screen.queryByText(/ARCHPROJECTID/)).not.toBeInTheDocument();
   });
 
-  // The plan the API gives when the blocked fabric-api requires a project
-  // the server already has (#1304): that entry is blocked as an orphan.
-  const BLOCKED_SATISFIED_PLAN = {
-    entries: [
-      {
-        dep_identifier: "fabric-api",
-        kind: "manifest",
-        required_range: "",
-        status: "needs_import",
-        will_import: {
-          project_id: "FABRICAPI",
-          version_id: "VER1",
-          slug: "fabric-api",
-          version_number: "0.92.0",
-        },
-        depth: 0,
-        required_by: null,
-        blocked: true,
-        disabled_providers: [],
-      },
-      {
-        dep_identifier: "DEEPLIB",
-        kind: "catalog",
-        required_range: "",
-        status: "already_satisfied",
-        will_import: null,
-        depth: 1,
-        required_by: "fabric-api",
-        blocked: true,
-        disabled_providers: [],
-      },
-    ],
-    validation: EMPTY_VALIDATION,
+  // The plans the API gives when fabric-api, which a rival conflicts with,
+  // requires a project (#1304): that entry is blocked as an orphan.
+  const BLOCKED_FABRIC_API = {
+    dep_identifier: "fabric-api",
+    kind: "manifest",
+    required_range: "",
+    status: "needs_import",
+    will_import: {
+      project_id: "FABRICAPI",
+      version_id: "VER1",
+      slug: "fabric-api",
+      version_number: "0.92.0",
+    },
+    depth: 0,
+    required_by: null,
+    blocked: true,
+    conflicting: true,
+    disabled_providers: [],
+  };
+  const ORPHAN = {
+    kind: "catalog",
+    required_range: "",
+    depth: 1,
+    required_by: "fabric-api",
+    blocked: true,
+    conflicting: false,
+    disabled_providers: [],
   };
 
-  const openBlockedSatisfiedPlan = async () => {
+  const openResolvePlan = async (orphan: Record<string, unknown>) => {
     mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
     mockApi.post.mockImplementation((url: string) => {
       if (url.endsWith("/plugins/resolve")) {
-        return Promise.resolve(BLOCKED_SATISFIED_PLAN);
+        return Promise.resolve({
+          entries: [BLOCKED_FABRIC_API, { ...ORPHAN, ...orphan }],
+          validation: EMPTY_VALIDATION,
+        });
       }
       return Promise.resolve({});
     });
@@ -842,17 +841,42 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
     await screen.findByText(/fabric-api cannot be installed/);
   };
 
+  // The server already has the project.
+  const SATISFIED_ORPHAN = {
+    dep_identifier: "DEEPLIB",
+    status: "already_satisfied",
+    will_import: null,
+  };
+
   it("keeps a blocked installed dependency out of Already satisfied (#5028)", async () => {
-    await openBlockedSatisfiedPlan();
+    await openResolvePlan(SATISFIED_ORPHAN);
 
     expect(screen.queryByText("Already satisfied")).not.toBeInTheDocument();
   });
 
   it("does not say a blocked installed dependency cannot be installed (#5028)", async () => {
-    await openBlockedSatisfiedPlan();
+    await openResolvePlan(SATISFIED_ORPHAN);
 
     expect(
       screen.queryByText(/DEEPLIB cannot be installed/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not say an orphan of a blocked import conflicts (#5028)", async () => {
+    // The catalog has the project, and nothing conflicts with it.
+    await openResolvePlan({
+      dep_identifier: "CHILDLIB",
+      status: "needs_import",
+      will_import: {
+        project_id: "CHILDLIB",
+        version_id: "CHILDV1",
+        slug: "child-lib",
+        version_number: "2.0.0",
+      },
+    });
+
+    expect(
+      screen.queryByText(/child-lib .*conflicts with an installed plugin/),
     ).not.toBeInTheDocument();
   });
 
