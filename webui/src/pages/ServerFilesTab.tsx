@@ -1022,16 +1022,29 @@ export function ServerFilesTab({
       // the upload loop monopolises the main thread.
       await new Promise((resolve) => setTimeout(resolve, 0));
 
-      // Upload all files, tracking aggregate progress across the batch.
+      // Upload the files one request at a time, tracking aggregate progress
+      // across the batch. An error answer stops the files after it. Cancel
+      // stops the request still sending its body and the files not yet sent,
+      // but a request whose body is sent is stored by the API anyway (#5009),
+      // so the drop waits for its answer. Either way the drop ends as it does
+      // on success: the list is fetched once the last request is answered
+      // (#5021, #5022).
       let uploaded = 0;
       const total = approvedFiles.length;
       let cumulativeLoaded = 0;
 
       for (const { file, targetDir } of approvedFiles) {
+        if (signal.aborted) break;
         const fileBaseLoaded = cumulativeLoaded;
         unsentBytes -= file.size + 1;
         const laterBytes = unsentBytes;
         let requestBytes = file.size;
+        let bodySent = false;
+        const request = new AbortController();
+        const cancelRequest = () => {
+          if (!bodySent) request.abort();
+        };
+        signal.addEventListener("abort", cancelRequest);
         const form = new FormData();
         form.append("file", file);
         try {
@@ -1043,37 +1056,35 @@ export function ServerFilesTab({
             form,
             (loaded, size) => {
               if (size > 0) requestBytes = size;
+              bodySent = loaded >= requestBytes;
               progress.onProgress(
                 fileBaseLoaded + loaded,
                 fileBaseLoaded + requestBytes + laterBytes,
               );
             },
-            signal,
+            request.signal,
           );
           cumulativeLoaded += requestBytes;
           uploaded++;
         } catch (error) {
-          progress.reset();
-          if (isUploadAbortError(error)) {
-            // The files before this one are stored.
-            if (uploaded > 0) refetchListRef.current();
-            return;
-          }
-          onErrorRef.current(error);
-          return;
+          if (!isUploadAbortError(error)) onErrorRef.current(error);
+          break;
+        } finally {
+          signal.removeEventListener("abort", cancelRequest);
         }
       }
 
-      progress.reset();
-      if (uploaded > 0) {
+      // Cancel has reset the bar already, and another upload may hold it now.
+      if (!signal.aborted) progress.reset();
+      if (uploaded === total) {
         showToast(
           total === 1
             ? t("files.uploaded")
             : t("files.bulk.upload.done", { done: uploaded }),
           "success",
         );
-        refetchListRef.current();
       }
+      if (uploaded > 0) refetchListRef.current();
     },
     [dropEnabled, dir, communityId, serverId, showToast, progress],
   );

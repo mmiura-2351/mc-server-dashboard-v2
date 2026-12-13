@@ -31,7 +31,8 @@ export interface UploadProgressState {
    * offers Cancel then (#4996): once the whole body is sent the API runs the
    * request to its end, so an abort would only hide its outcome (#4827,
    * #5009). A batch of requests reports its bytes so that `total` is reached
-   * only by its last request's body.
+   * only by its last request's body, and its Cancel leaves a request whose
+   * body is sent to its answer (#5022).
    */
   cancel: (() => void) | undefined;
 }
