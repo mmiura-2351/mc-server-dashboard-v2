@@ -501,7 +501,8 @@ async def test_restore_enables_a_client_only_row_whose_jar_the_server_loads() ->
     [
         pytest.param("mods/ghost.jar", "a\nb", "a_b", id="mod-id-c0"),
         pytest.param("mods/ghost.jar", "a\u2028b", "a_b", id="mod-id-u+2028"),
-        pytest.param("mods/ghost.jar", "x" * 250, "x" * 200, id="mod-id-cut"),
+        # A mod id past its cap is not kept, so the file's name stands (#5010).
+        pytest.param("mods/ghost.jar", "x" * 250, "ghost", id="mod-id-past-its-cap"),
         # A mod id that renders as empty gives way to the file's name (#4002).
         pytest.param("mods/ghost.jar", "\u200b", "ghost", id="mod-id-renders-empty"),
         # No mod id: the file's name, less ``.jar``.
