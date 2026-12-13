@@ -172,10 +172,13 @@ _MAX_PLUGIN_ENTRIES = 4000
 
 # What the export's plugin entries give up, step by step, while its descriptor
 # is past ``_MAX_METADATA_BYTES`` (issue #5020, ``_fitted_plugin_entries``).
-# First the versions of the ids an entry provides, which leaves them unknown,
-# never a finding. Then its own dependencies and Minecraft versions, which takes
-# its own findings away. Its ids go last: in the copy, every mod that requires
-# one of them reads it as a missing dependency.
+# Each step is taken by every entry it changes before the next one starts.
+# First the versions of the ids an entry provides: the copy reads them as
+# unknown, so no range finding is made on them. Then its dependencies and
+# Minecraft versions, with the findings they made. Last its ids: in the copy, a
+# catalog dependency the source met through one of them reads as missing, and
+# what matches a row by its mod id, Geyser detection among it, no longer
+# matches this one.
 _EXPORT_TRIMS: tuple[dict[str, object], ...] = (
     {"provided_versions": {}},
     {"dependencies": [], "mc_versions": []},

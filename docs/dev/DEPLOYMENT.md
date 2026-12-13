@@ -2938,14 +2938,16 @@ source server:
   that name, so the export leaves the file out and logs a `WARNING` naming it
   (issue #4539). Rename it before the export to keep it;
 - when the descriptor would pass the 2 MiB the import reads (below), metadata
-  of the largest plugin rows, largest first and no more than it takes: the
-  versions of the ids a row provides; once every row has given those up, its
-  dependencies and Minecraft versions; and last its mod id and the ids it
-  provides. The export logs a `WARNING` naming each row it trims by its id
-  (issue #5020). In the copy, a version it lost is unknown, which is never a
-  finding, and a mod that requires an id it lost reads it as missing. A
-  descriptor still past 2 MiB once every row has given these up is written
-  as it is.
+  of the largest plugin rows, largest first and no more than it takes. First
+  the versions of the ids a row provides: the copy reads them as unknown, so
+  no range finding is made on them. Once every row has given those up, its
+  dependencies and Minecraft versions, with the findings they made. Last, once
+  every row has given those up too, its mod id and the ids it provides: in the
+  copy, a catalog dependency the source met through one of them reads as
+  missing, and what matches a row by its mod id, Geyser detection among it,
+  no longer matches that row. The export logs a `WARNING` for each row and
+  step, naming the row by its id (issue #5020). A descriptor still past 2 MiB
+  once every row has given these up is written as it is.
 
 ### Export format (`format: 1`)
 
