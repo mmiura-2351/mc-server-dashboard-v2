@@ -55,7 +55,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import PurePosixPath
-from typing import BinaryIO, get_args
+from typing import BinaryIO, cast, get_args
 
 from mc_server_dashboard_api.rfc3339 import serialize_utc
 from mc_server_dashboard_api.servers.application.archive_validation import (
@@ -74,8 +74,7 @@ from mc_server_dashboard_api.servers.application.files import (
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
 from mc_server_dashboard_api.servers.application.plugin_manifest import (
     ParsedManifest,
-    capped_dependencies,
-    kept_mod_identifier,
+    stored_manifest,
 )
 from mc_server_dashboard_api.servers.application.plugins import (
     allocate_bedrock_port_if_geyser,
@@ -150,16 +149,16 @@ EXPORT_METADATA_FILENAME = "export_metadata.json"
 _PROPERTIES_FILENAME = "server.properties"
 
 # The cap on the (decompressed) metadata descriptor (issue #4836). The export
-# writes an entry for each plugin row, and the entries of the 70 most-downloaded
-# server-side Fabric mods took 756 to 1,965 bytes, 1,040 at the median, when the
-# issue measured them. So 2 MiB holds about 1,000 rows of the largest, and
-# about 800 once each grows by the few hundred bytes the dependency-matching
-# fields (#4742-#4745) are planned to add. The cap also bounds the memory a
-# hostile descriptor takes. The crafted ones measured, each in a process of its
-# own, held at most 88 MiB until the import ended and peaked at 91 MiB while
-# their entries were checked, and ``ADMITTED_ARCHIVE_UPLOADS`` (4) imports are
-# admitted at a time: about 4 x 90 MiB in all. The member is read in chunks so
-# the guard trips mid-decompression, not after.
+# writes an entry for each plugin row, and the entries of the 388 most-downloaded
+# server-side jars on Modrinth took 1,543 bytes on average and 12,678 at the
+# most (Create) when issue #5020 measured them (2026-12). So 2 MiB holds about
+# 1,350 rows of the mean size, or 165 of the largest. An export's descriptor
+# past it gives up fields of its largest entries (``_EXPORT_TRIMS``). The cap also
+# bounds the memory a hostile descriptor takes. The crafted ones measured, each
+# in a process of its own, held at most 88 MiB until the import ended and peaked
+# at 91 MiB while their entries were checked, and ``ADMITTED_ARCHIVE_UPLOADS``
+# (4) imports are admitted at a time: about 4 x 90 MiB in all. The member is
+# read in chunks so the guard trips mid-decompression, not after.
 _MAX_METADATA_BYTES = 2 * 1024 * 1024
 _METADATA_CHUNK_BYTES = 16 * 1024
 
@@ -170,6 +169,18 @@ _METADATA_CHUNK_BYTES = 16 * 1024
 # holds at most about 3,700 rows (3,652 measured), and the cap refuses none the
 # export writes within ``_MAX_METADATA_BYTES``.
 _MAX_PLUGIN_ENTRIES = 4000
+
+# What the export's plugin entries give up, step by step, while its descriptor
+# is past ``_MAX_METADATA_BYTES`` (issue #5020, ``_fitted_plugin_entries``).
+# First the versions of the ids an entry provides, which leaves them unknown,
+# never a finding. Then its own dependencies and Minecraft versions, which takes
+# its own findings away. Its ids go last: in the copy, every mod that requires
+# one of them reads it as a missing dependency.
+_EXPORT_TRIMS: tuple[dict[str, object], ...] = (
+    {"provided_versions": {}},
+    {"dependencies": [], "mc_versions": []},
+    {"mod_identifier": None, "provides": []},
+)
 
 # The values each enum field of an exported plugin entry may hold, when present
 # (issue #4002): the domain's enums, which the table's CHECKs mirror.
@@ -399,6 +410,10 @@ class ExportServer:
     what was written, and its archive would import as a whole server that can
     start. The flag is only ever cleared, so a read without the lifecycle lock is
     enough.
+
+    A descriptor past the ``_MAX_METADATA_BYTES`` the import reads gives up
+    fields of its largest plugin entries, a warning for each, until it fits or
+    they have none left to give up (:func:`_fitted_plugin_entries`, issue #5020).
     """
 
     uow: UnitOfWork
@@ -426,6 +441,11 @@ class ExportServer:
             "plugins": [_serialize_plugin(p) for p in plugins],
         }
         metadata_bytes = json.dumps(metadata, indent=2).encode("utf-8")
+        if len(metadata_bytes) > _MAX_METADATA_BYTES:
+            metadata["plugins"] = _fitted_plugin_entries(
+                metadata, plugins, server_id=server_id
+            )
+            metadata_bytes = json.dumps(metadata, indent=2).encode("utf-8")
         return ServerExport(
             server_name=server.name.value,
             stream=self.file_store.export_dir(
@@ -699,10 +719,9 @@ class ImportServer:
         Its display name is made to fit the display-name rule, as a catalog
         title is, an explicit ``null`` taken as a missing one.
 
-        The ``rel_path`` and each other field are stored as they are (only
-        ``dependencies`` is cut to its first entries, issue #4994, and an entry
-        whose ``mod_identifier`` is past its cap is stored without it or the
-        fields its manifest gave, issue #5010), after the
+        The ``rel_path`` and each other field are stored as they are (only the
+        manifest's fields are held to the caps an ingest holds a jar's to,
+        issues #4994, #5010 and #5020), after the
         row is created, so they are checked here, before (issue #4002):
         ``loader_type``, ``source`` and ``side`` must hold one of their values
         when present, each text field must be a string or ``null``, and no string
@@ -1114,32 +1133,84 @@ def _serialize_plugin(plugin: ServerPlugin) -> dict[str, object]:
     }
 
 
+def _fitted_plugin_entries(
+    metadata: dict[str, object], plugins: list[ServerPlugin], *, server_id: ServerId
+) -> list[dict[str, object]]:
+    """The plugin entries of ``metadata``, trimmed toward ``_MAX_METADATA_BYTES``.
+
+    ``metadata`` is the descriptor whose ``plugins`` are the entries of
+    ``plugins``, in order, and its dump is past the cap the import reads (issue
+    #5020). Each step of :data:`_EXPORT_TRIMS` is taken by the largest entry
+    first, then the next largest, and a step is taken by every entry it changes
+    before the next one starts, until the descriptor fits. A warning names each
+    entry trimmed by its row's id, and the fields it gave up. A descriptor still
+    past the cap once every step is taken is returned as it is.
+    """
+
+    entries = list(cast(list[dict[str, object]], metadata["plugins"]))
+    sizes = [_entry_bytes(entry) for entry in entries]
+    # Past the "[]" of no entries, the list takes 2 bytes more than its entries.
+    total = len(json.dumps({**metadata, "plugins": []}, indent=2)) + 2 + sum(sizes)
+    for trim in _EXPORT_TRIMS:
+        for i in sorted(range(len(entries)), key=lambda i: -sizes[i]):
+            if total <= _MAX_METADATA_BYTES:
+                return entries
+            if all(entries[i].get(key) == value for key, value in trim.items()):
+                continue
+            entries[i] = {**entries[i], **trim}
+            size = _entry_bytes(entries[i])
+            total -= sizes[i] - size
+            sizes[i] = size
+            _logger.warning(
+                "the export of server %s leaves out the %s of plugin row %s to fit "
+                "its descriptor in %d bytes",
+                server_id.value,
+                ", ".join(trim),
+                plugins[i].id.value,
+                _MAX_METADATA_BYTES,
+            )
+    return entries
+
+
+def _entry_bytes(entry: dict[str, object]) -> int:
+    """The bytes ``entry`` takes in the descriptor's ``plugins``, its ``,\\n`` after.
+
+    The descriptor is dumped with ``indent=2`` and ASCII only, where an entry
+    is two levels deep: each of its lines is 4 spaces further in than in a dump
+    of its own.
+    """
+
+    text = json.dumps(entry, indent=2)
+    return len(text) + 4 * (text.count("\n") + 1) + 2
+
+
 def _deserialize_plugin(
     raw: dict[str, object], *, server_id: ServerId, now: dt.datetime
 ) -> ServerPlugin:
     """Reconstruct a :class:`ServerPlugin` from an exported dict.
 
     ``raw`` is an entry :meth:`ImportServer._checked_plugin` returned. Its
-    ``dependencies`` keep their first entries, as many as a parsed jar keeps
-    (issue #4994). An entry whose ``mod_identifier`` is longer than a parsed jar
-    keeps is stored as an install of that jar is, identity-less (issue #5010):
-    with no id, ``provides``, ``provided_versions``, ``dependencies`` or
-    ``mc_versions``, as :meth:`ParsedManifest.empty` has them. Its other fields,
-    ``side`` and the catalog's among them, are kept as exported, so the export of
-    a server whose row holds such an id still imports.
+    manifest fields are stored as an ingest stores a parsed jar's
+    (:func:`stored_manifest`, issue #5020): within the same caps, and with
+    ``dependencies`` cut to their first entries (issue #4994). An entry whose
+    ``mod_identifier`` is longer than a parsed jar keeps is stored as an install
+    of that jar is, identity-less (issue #5010): with no id, ``provides``,
+    ``provided_versions``, ``dependencies`` or ``mc_versions``, as
+    :meth:`ParsedManifest.empty` has them. Its other fields, ``side`` and the
+    catalog's among them, are kept as exported, so the export of a server whose
+    row holds such an id still imports.
     """
 
     filename = str(raw["filename"])
-    mod_identifier = kept_mod_identifier(raw.get("mod_identifier"))  # type: ignore[arg-type]
-    if mod_identifier != raw.get("mod_identifier"):
-        empty = ParsedManifest.empty()
-        raw = {
-            **raw,
-            "provides": empty.provides,
-            "provided_versions": empty.provided_versions,
-            "dependencies": empty.dependencies,
-            "mc_versions": empty.mc_versions,
-        }
+    manifest = stored_manifest(
+        ParsedManifest(
+            mod_identifier=raw.get("mod_identifier") or "",  # type: ignore[arg-type]
+            provides=raw.get("provides", []),  # type: ignore[arg-type]
+            provided_versions=raw.get("provided_versions", {}),  # type: ignore[arg-type]
+            mc_versions=raw.get("mc_versions", []),  # type: ignore[arg-type]
+            dependencies=raw.get("dependencies", []),  # type: ignore[arg-type]
+        )
+    )
     return ServerPlugin(
         id=PluginId.new(),
         server_id=server_id,
@@ -1160,14 +1231,11 @@ def _deserialize_plugin(
         installed_by=None,
         created_at=now,
         updated_at=now,
-        mod_identifier=mod_identifier,
-        provides=raw.get("provides", []),  # type: ignore[arg-type]
-        provided_versions=raw.get("provided_versions", {}),  # type: ignore[arg-type]
-        dependencies=capped_dependencies(
-            raw.get("dependencies", []),  # type: ignore[arg-type]
-            mod_identifier=mod_identifier,
-        ),
-        mc_versions=raw.get("mc_versions", []),  # type: ignore[arg-type]
+        mod_identifier=manifest.mod_identifier or None,
+        provides=manifest.provides,
+        provided_versions=manifest.provided_versions,
+        dependencies=manifest.dependencies,
+        mc_versions=manifest.mc_versions,
         side=raw.get("side", "both"),  # type: ignore[arg-type]
         catalog_dependencies=raw.get("catalog_dependencies", []),  # type: ignore[arg-type]
     )
