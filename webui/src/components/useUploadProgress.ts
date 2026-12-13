@@ -19,7 +19,8 @@ export interface UploadProgressState {
   elapsedMs: number;
   /**
    * Arm the tracker with the file size and return the fresh {@link AbortSignal}
-   * for the upload. Pass the returned signal to `postFormWithProgress` — it
+   * for the upload. Pass the returned signal to `postFormWithProgress`, or,
+   * for a batch, listen on it to abort each request's own signal — it
    * belongs to the controller that {@link cancel} will abort.
    */
   start: (total: number) => AbortSignal;
