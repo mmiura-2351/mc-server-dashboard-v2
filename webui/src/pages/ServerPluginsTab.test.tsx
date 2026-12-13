@@ -851,6 +851,62 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("labels each row of an id the plan holds in both kinds (#5019)", async () => {
+    // A jar declares project P7dR8mSH's id as a manifest dependency, which
+    // no Modrinth version meets, and another plugin's catalog dependency on
+    // that project will be installed: two rows in two sections.
+    mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+    const row = {
+      dep_identifier: "P7dR8mSH",
+      required_range: "",
+      depth: 0,
+      required_by: null,
+      blocked: false,
+      disabled_providers: [],
+    };
+    mockApi.post.mockImplementation((url: string) => {
+      if (url.endsWith("/plugins/resolve")) {
+        return Promise.resolve({
+          entries: [
+            {
+              ...row,
+              kind: "manifest",
+              status: "unresolvable",
+              will_import: null,
+            },
+            {
+              ...row,
+              kind: "catalog",
+              status: "needs_import",
+              will_import: {
+                project_id: "P7dR8mSH",
+                version_id: "V3",
+                slug: "the-slug",
+                version_number: "3.0.0",
+              },
+            },
+          ],
+          validation: EMPTY_VALIDATION,
+        });
+      }
+      return Promise.resolve({});
+    });
+    renderTab();
+
+    fireEvent.click(await screen.findByText("Resolve dependencies"));
+
+    expect(
+      await screen.findByText(
+        "P7dR8mSH (Modrinth dependency) → the-slug 3.0.0",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "P7dR8mSH (JAR dependency) — no compatible Modrinth version found.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("reports a plan that could not be computed as an error, not the all-clear (#4780)", async () => {
     mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
     mockApi.post.mockImplementation((url: string) => {

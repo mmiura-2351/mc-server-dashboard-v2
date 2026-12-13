@@ -983,19 +983,15 @@ function PluginValidationChecklist({
 
 /**
  * A plan row's dependency label. A manifest and a catalog dependency can share
- * an id (#5019): where another row of the same list has it too, the label says
- * which kind this one is.
+ * an id (#5019): where the plan holds both, each row for that id, in whichever
+ * section, says which kind it is.
  */
 function dependencyLabel(
-  rows: ResolutionEntryResponse[],
+  sharedIds: Set<string>,
   entry: ResolutionEntryResponse,
   label: string,
 ): string {
-  if (
-    !rows.some(
-      (row) => row !== entry && row.dep_identifier === entry.dep_identifier,
-    )
-  ) {
+  if (!sharedIds.has(entry.dep_identifier)) {
     return label;
   }
   return t(
@@ -1064,6 +1060,15 @@ function PluginResolveModal({
 
   const plan = planMutation.data;
   const entries = plan?.entries ?? [];
+  // The ids the plan holds both a manifest and a catalog entry for (#5019).
+  const catalogIds = new Set(
+    entries.filter((e) => e.kind === "catalog").map((e) => e.dep_identifier),
+  );
+  const sharedIds = new Set(
+    entries
+      .filter((e) => e.kind === "manifest" && catalogIds.has(e.dep_identifier))
+      .map((e) => e.dep_identifier),
+  );
   const imports = entries.filter(
     (e) => e.status === "needs_import" && !e.blocked && e.will_import !== null,
   );
@@ -1111,7 +1116,7 @@ function PluginResolveModal({
                   <li key={`import-${e.kind}-${e.dep_identifier}`}>
                     {t("plugins.resolve.importItem")
                       .replace("{dependency}", () =>
-                        dependencyLabel(imports, e, e.dep_identifier),
+                        dependencyLabel(sharedIds, e, e.dep_identifier),
                       )
                       .replace("{project}", () => e.will_import?.slug ?? "")
                       .replace(
@@ -1137,7 +1142,7 @@ function PluginResolveModal({
                       "{dependency}",
                       () =>
                         dependencyLabel(
-                          conflicts,
+                          sharedIds,
                           e,
                           e.will_import?.slug ?? e.dep_identifier,
                         ),
@@ -1159,7 +1164,7 @@ function PluginResolveModal({
                   >
                     {t("plugins.resolve.unresolvableItem").replace(
                       "{dependency}",
-                      () => dependencyLabel(unresolvable, e, e.dep_identifier),
+                      () => dependencyLabel(sharedIds, e, e.dep_identifier),
                     )}
                   </li>
                 ))}
@@ -1195,7 +1200,7 @@ function PluginResolveModal({
                     {t("plugins.resolve.satisfiedItem").replace(
                       "{dependency}",
                       () =>
-                        dependencyLabel(satisfied, e, nameOf(e.dep_identifier)),
+                        dependencyLabel(sharedIds, e, nameOf(e.dep_identifier)),
                     )}
                   </li>
                 ))}
