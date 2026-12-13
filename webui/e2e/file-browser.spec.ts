@@ -208,6 +208,115 @@ test("the bulk toolbar keeps the selection count on one line at 768 px", async (
   }
 });
 
+// The Files context menu is fixed at the pointer, so it has to be kept inside
+// the window wherever it opens (issue #5015). No worker runs here, so the
+// browser answers the listing: 11 files and, last, a .zip, whose menu has the
+// most items.
+async function openStubbedFilesAt(
+  page: import("@playwright/test").Page,
+  request: import("@playwright/test").APIRequestContext,
+) {
+  const { owner, communityId, serverId } = await setupServer(request);
+  const entries = [
+    ...Array.from({ length: 11 }, (_, i) => ({
+      name: `file-${String(i + 1).padStart(2, "0")}.txt`,
+      kind: "file",
+      size: 10,
+    })),
+    { name: "zz-archive.zip", kind: "file", size: 10 },
+  ];
+  await page.route(
+    (url) =>
+      url.pathname.endsWith(`/servers/${serverId}/files`) &&
+      url.searchParams.get("list") === "true",
+    (route) => route.fulfill({ json: { path: "", truncated: false, entries } }),
+  );
+  await signIn(page, owner.username, owner.password);
+  return async (width: number, height: number) => {
+    await page.setViewportSize({ width, height });
+    await page.goto(`/communities/${communityId}/servers/${serverId}`);
+    await page.getByRole("tab", { name: "Files" }).click();
+    await expect(page.locator(".file-row")).toHaveCount(entries.length);
+    return page.locator(".file-row");
+  };
+}
+
+// The open menu's items that are not wholly inside the window.
+async function menuItemsOutsideWindow(page: import("@playwright/test").Page) {
+  await expect(page.locator(".file-context-menu")).toBeVisible();
+  return page.evaluate(() =>
+    Array.from(
+      document.querySelectorAll(".file-context-menu [role=menuitem]"),
+      (item) => ({ name: item.textContent, r: item.getBoundingClientRect() }),
+    )
+      .filter(
+        ({ r }) =>
+          r.top < 0 ||
+          r.left < 0 ||
+          r.bottom > window.innerHeight ||
+          r.right > window.innerWidth,
+      )
+      .map(({ name }) => name),
+  );
+}
+
+const MENU_VIEWPORTS = [
+  [1280, 720],
+  [1366, 768],
+] as const;
+
+test("the Files context menu opens inside the window on every row", async ({
+  page,
+  request,
+}) => {
+  const openFilesAt = await openStubbedFilesAt(page, request);
+  for (const [width, height] of MENU_VIEWPORTS) {
+    const rows = await openFilesAt(width, height);
+    // The end of the page puts the last row lowest in the window.
+    await page.evaluate(() =>
+      window.scrollTo(0, document.documentElement.scrollHeight),
+    );
+    for (let i = 0; i < (await rows.count()); i++) {
+      const row = rows.nth(i);
+      await row.click({ button: "right" });
+      expect
+        .soft(await menuItemsOutsideWindow(page), `${width}x${height} row ${i}`)
+        .toEqual([]);
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".file-context-menu")).toHaveCount(0);
+      await row.locator(".file-name").focus();
+      await page.keyboard.press("Shift+F10");
+      expect
+        .soft(
+          await menuItemsOutsideWindow(page),
+          `${width}x${height} row ${i} Shift+F10`,
+        )
+        .toEqual([]);
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".file-context-menu")).toHaveCount(0);
+    }
+  }
+});
+
+test("the Files context menu opened at a row's right end stays inside the window", async ({
+  page,
+  request,
+}) => {
+  const openFilesAt = await openStubbedFilesAt(page, request);
+  for (const [width, height] of MENU_VIEWPORTS) {
+    const row = (await openFilesAt(width, height)).first();
+    const box = await row.boundingBox();
+    if (box === null) throw new Error("first row has no box");
+    await row.click({
+      button: "right",
+      position: { x: box.width - 1, y: box.height / 2 },
+    });
+    expect
+      .soft(await menuItemsOutsideWindow(page), `${width}x${height}`)
+      .toEqual([]);
+  }
+});
+
 test.describe("file browser drag-and-drop upload", () => {
   test.skip(
     !HAS_WORKER,

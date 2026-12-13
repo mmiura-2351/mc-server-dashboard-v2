@@ -566,6 +566,36 @@ class TestDependencyCap:
         assert not [r for r in caplog.records if r.levelno == logging.WARNING]
 
 
+def _fabric_jar_filled_by_its_id(dependencies: int) -> bytes:
+    """The jar of issue #5010: a 2 MiB ``fabric.mod.json`` whose ``id`` fills what
+    its ``dependencies`` missing dependencies leave."""
+
+    def manifest(mod_id: str) -> str:
+        depends = {f"missing-{i}": "*" for i in range(dependencies)}
+        return json.dumps(
+            {"schemaVersion": 1, "id": mod_id, "version": "1.0.0", "depends": depends}
+        )
+
+    mod_id = "a" * (2 * 1024 * 1024 - len(manifest("")))
+    return _make_jar({"fabric.mod.json": manifest(mod_id)})
+
+
+class TestModIdCap:
+    """The longest own mod id a jar keeps (issue #5010)."""
+
+    def test_an_id_past_the_cap_is_neither_kept_nor_logged_whole(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.WARNING):
+            meta = parse_manifest(
+                _fabric_jar_filled_by_its_id(129), server_type="fabric"
+            )
+
+        assert len(meta.mod_identifier) <= 128
+        assert caplog.records
+        assert all("a" * 129 not in record.getMessage() for record in caplog.records)
+
+
 class TestNestedJars:
     """The mods nested in a Fabric jar (issue #4745)."""
 

@@ -30,7 +30,14 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { zip } from "fflate";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useNavigate as useRouterNavigate } from "react-router";
 import {
   ApiError,
@@ -50,6 +57,7 @@ import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { isComposing } from "../components/isComposing.ts";
 import { Modal, topmostDialog } from "../components/Modal.tsx";
+import { clampPopoverOffset, VIEWPORT_MARGIN } from "../components/Popover.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { UploadProgress } from "../components/UploadProgress.tsx";
@@ -998,13 +1006,18 @@ export function ServerFilesTab({
         return;
       }
 
-      // Transition from preparing indicator to progress bar.
-      const totalSize = approvedFiles.reduce(
-        (sum, { file }) => sum + file.size,
+      // Transition from preparing indicator to progress bar. The bar offers
+      // Cancel until loaded reaches total, and Cancel here also stops the files
+      // not yet sent, so the batch reaches its total only once the last
+      // request's body is sent (#5009). A sent request counts its own total,
+      // form encoding included; a file not yet sent counts its size plus one
+      // byte for the encoding its request has not reported yet.
+      let unsentBytes = approvedFiles.reduce(
+        (sum, { file }) => sum + file.size + 1,
         0,
       );
       setUploadPreparing(false);
-      const signal = progress.start(totalSize);
+      const signal = progress.start(unsentBytes);
       // Yield to the renderer so React commits the progress-bar state before
       // the upload loop monopolises the main thread.
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1016,6 +1029,9 @@ export function ServerFilesTab({
 
       for (const { file, targetDir } of approvedFiles) {
         const fileBaseLoaded = cumulativeLoaded;
+        unsentBytes -= file.size + 1;
+        const laterBytes = unsentBytes;
+        let requestBytes = file.size;
         const form = new FormData();
         form.append("file", file);
         try {
@@ -1025,16 +1041,24 @@ export function ServerFilesTab({
               { community_id: communityId, server_id: serverId },
             )}?path=${encodeURIComponent(targetDir)}&extract=false` as never,
             form,
-            (loaded) => {
-              progress.onProgress(fileBaseLoaded + loaded, totalSize);
+            (loaded, size) => {
+              if (size > 0) requestBytes = size;
+              progress.onProgress(
+                fileBaseLoaded + loaded,
+                fileBaseLoaded + requestBytes + laterBytes,
+              );
             },
             signal,
           );
-          cumulativeLoaded += file.size;
+          cumulativeLoaded += requestBytes;
           uploaded++;
         } catch (error) {
           progress.reset();
-          if (isUploadAbortError(error)) return;
+          if (isUploadAbortError(error)) {
+            // The files before this one are stored.
+            if (uploaded > 0) refetchListRef.current();
+            return;
+          }
           onErrorRef.current(error);
           return;
         }
@@ -2356,6 +2380,26 @@ function FileContextMenu({
   onExtract?: () => void;
 }) {
   const menuRef = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState({ top: y, left: x });
+
+  // The menu is fixed at the pointer, or where Shift+F10 puts it, so before
+  // paint it is moved back inside the window: up when it would pass the bottom
+  // edge, left when it would pass the right one, and to the top when it is
+  // taller than the window, where it scrolls (#5015). The bounds are the
+  // window less its scrollbars, which a fixed element must not slide under.
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (menu === null) return;
+    const { clientWidth, clientHeight } = document.documentElement;
+    setPosition({
+      top:
+        y +
+        clampPopoverOffset(y, menu.offsetHeight, clientHeight, VIEWPORT_MARGIN),
+      left:
+        x +
+        clampPopoverOffset(x, menu.offsetWidth, clientWidth, VIEWPORT_MARGIN),
+    });
+  }, [x, y]);
 
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
@@ -2387,7 +2431,7 @@ function FileContextMenu({
     <div
       ref={menuRef}
       className="file-context-menu"
-      style={{ top: y, left: x }}
+      style={position}
       role="menu"
     >
       {entry !== null && onOpen && (

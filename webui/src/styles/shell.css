@@ -2088,6 +2088,12 @@ button.file-empty-menu:focus-visible {
   position: fixed;
   z-index: 25;
   min-width: 160px;
+  /* Its own width wherever it opens, so the size measured at the pointer is
+     the size it has once moved inside the window; taller than the window, it
+     scrolls within the 8px margins (#5015, VIEWPORT_MARGIN in Popover.tsx). */
+  width: max-content;
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
   background: var(--bg-raised);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
