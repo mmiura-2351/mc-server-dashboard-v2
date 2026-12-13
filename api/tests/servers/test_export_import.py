@@ -116,7 +116,11 @@ from tests.servers.test_files import (
     _with_its_last_member_encrypted,
     _zeros_zip,
 )
-from tests.servers.test_plugin_manifest import _fabric_jar_filled_by_its_id
+from tests.servers.test_plugin_manifest import (
+    _ISSUE_5020_SERVERS,
+    _fabric_jar_filled_by_its_id,
+    _issue_5020_jars,
+)
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
@@ -1498,6 +1502,57 @@ async def test_the_export_of_a_server_given_a_jar_with_a_2_mib_id_imports() -> N
 
     [plugin] = await dst_uow.plugins.list_for_server(server.id)
     assert plugin.display_name == "long-id"
+
+
+@pytest.mark.parametrize("name", _ISSUE_5020_SERVERS)
+async def test_the_export_of_a_server_given_the_crafted_jars_imports(name: str) -> None:
+    # Each jar stored up to 2 MiB in one manifest field, or 20 jars 128 KB each,
+    # and the server's export passed the import's 2 MiB cap (issue #5020).
+    community, src_id = uuid.uuid4(), uuid.uuid4()
+    src_uow, src_store = FakeUnitOfWork(), FakeFileStore()
+    src_uow.servers.seed(
+        _server(community_id=community, server_id=src_id, server_type=ServerType.FABRIC)
+    )
+    install = InstallPlugin(
+        uow=src_uow,
+        file_store=src_store,
+        cache=FakePluginCacheStore(),
+        clock=FakeClock(_NOW),
+    )
+    jars = _issue_5020_jars(name)
+    for i, jar in enumerate(jars):
+        await install(
+            community_id=CommunityId(community),
+            server_id=ServerId(src_id),
+            filename=f"probe-{i:02d}.jar",
+            display_name="probe",
+            content=io.BytesIO(jar),
+        )
+    export = ExportServer(uow=src_uow, clock=FakeClock(_NOW), file_store=src_store)
+    archive = await _drain(
+        (
+            await export(
+                community_id=CommunityId(community), server_id=ServerId(src_id)
+            )
+        ).stream
+    )
+
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    imp = ImportServer(
+        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+    )
+    server = await imp(
+        community_id=CommunityId(community),
+        name="imported",
+        content=io.BytesIO(archive),
+    )
+
+    source = await src_uow.plugins.list_for_server(ServerId(src_id))
+    copied = await dst_uow.plugins.list_for_server(server.id)
+    ids = sorted(p.mod_identifier or "" for p in source)
+    assert len(ids) == len(jars)
+    assert all(ids)
+    assert sorted(p.mod_identifier or "" for p in copied) == ids
 
 
 async def test_import_old_archive_without_plugins_succeeds() -> None:

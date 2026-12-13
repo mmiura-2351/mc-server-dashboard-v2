@@ -19,6 +19,7 @@ import logging
 import random
 import struct
 import zipfile
+from collections.abc import Callable
 from typing import NoReturn
 
 import pytest
@@ -594,6 +595,122 @@ class TestModIdCap:
         assert len(meta.mod_identifier) <= 128
         assert caplog.records
         assert all("a" * 129 not in record.getMessage() for record in caplog.records)
+
+
+def _filled_manifest(build: Callable[[str], dict[str, object]], letter: str) -> str:
+    """``build(s)`` as JSON, with ``s`` as long as the 2 MiB manifest cap allows."""
+
+    room = 2 * 1024 * 1024 - len(json.dumps(build("")))
+    return json.dumps(build(letter * room))
+
+
+# The servers of issue #5020: one per crafted jar, the baseline, and one with
+# 20 jars whose fields are each within any per-field cap.
+_ISSUE_5020_SERVERS = (
+    "baseline",
+    "a-long-alias",
+    "b-many-aliases",
+    "c-long-nested-id",
+    "d-long-dependency-id",
+    "e-long-range",
+    "f-long-minecraft",
+    "many-x20",
+)
+
+
+def _issue_5020_jars(server: str) -> list[bytes]:
+    """The jars the issue #5020 server ``server`` holds, as its report built them."""
+
+    head = {"schemaVersion": 1, "version": "1.0.0"}
+
+    def jar(manifest: str, extra: dict[str, str | bytes] | None = None) -> bytes:
+        return _make_jar({"fabric.mod.json": manifest, **(extra or {})})
+
+    if server == "baseline":
+        manifest = {
+            **head,
+            "id": "probe-base",
+            "provides": ["probe-alias"],
+            "depends": {"probe-dep": ">=1.0.0"},
+        }
+        return [jar(json.dumps(manifest))]
+    if server == "a-long-alias":
+        return [
+            jar(
+                _filled_manifest(
+                    lambda s: {**head, "id": "probe-a", "provides": [s]}, "a"
+                )
+            )
+        ]
+    if server == "b-many-aliases":
+        aliases = [f"{i:05d}" + "b" * 95 for i in range(20161)]
+        return [jar(json.dumps({**head, "id": "probe-b", "provides": aliases}))]
+    if server == "c-long-nested-id":
+        nested = _make_jar(
+            {"fabric.mod.json": _filled_manifest(lambda s: {**head, "id": s}, "c")}
+        )
+        manifest = {**head, "id": "probe-c", "jars": [{"file": "META-INF/jars/n.jar"}]}
+        return [jar(json.dumps(manifest), {"META-INF/jars/n.jar": nested})]
+    if server == "d-long-dependency-id":
+        return [
+            jar(
+                _filled_manifest(
+                    lambda s: {**head, "id": "probe-d", "depends": {s: "*"}}, "d"
+                )
+            )
+        ]
+    if server == "e-long-range":
+        return [
+            jar(
+                _filled_manifest(
+                    lambda s: {**head, "id": "probe-e", "depends": {"probe-dep": s}},
+                    "e",
+                )
+            )
+        ]
+    if server == "f-long-minecraft":
+        return [
+            jar(
+                _filled_manifest(
+                    lambda s: {**head, "id": "probe-f", "depends": {"minecraft": s}},
+                    "f",
+                )
+            )
+        ]
+    assert server == "many-x20", server
+    return [
+        jar(
+            json.dumps(
+                {
+                    **head,
+                    "id": f"probe-m{k:02d}",
+                    "provides": [f"{k:02d}{i:04d}" + "m" * 94 for i in range(600)],
+                }
+            )
+        )
+        for k in range(20)
+    ]
+
+
+class TestManifestFieldCaps:
+    """The ids, ranges and Minecraft versions a jar keeps (issue #5020)."""
+
+    @pytest.mark.parametrize("server", _ISSUE_5020_SERVERS[1:-1])
+    def test_a_crafted_jar_keeps_its_fields_within_their_caps(
+        self, server: str
+    ) -> None:
+        [jar] = _issue_5020_jars(server)
+
+        meta = parse_manifest(jar, server_type="fabric")
+
+        assert meta.mod_identifier == f"probe-{server[0]}"
+        assert all(len(pid) <= 128 for pid in meta.provides)
+        assert len(json.dumps(meta.provides)) <= 64 * 1024
+        for dep in meta.dependencies:
+            assert len(str(dep["mod_identifier"])) <= 128
+            assert len(str(dep["version_range"])) <= 512
+        assert all(len(entry) <= 512 for entry in meta.mc_versions)
+        assert len(json.dumps(meta.mc_versions)) <= 4 * 1024
 
 
 class TestNestedJars:
