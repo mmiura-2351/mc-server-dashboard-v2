@@ -392,6 +392,7 @@ class ResolutionEntryResponse(BaseModel):
     """One required dependency and how it resolves in the plan."""
 
     dep_identifier: str
+    kind: str
     required_range: str
     status: str
     will_import: WillImportResponse | None
@@ -413,6 +414,7 @@ class ResolutionPlanResponse(BaseModel):
             entries=[
                 ResolutionEntryResponse(
                     dep_identifier=e.dep_identifier,
+                    kind=e.kind,
                     required_range=e.required_range,
                     status=e.status,
                     will_import=(

@@ -4610,6 +4610,8 @@ export interface components {
             depth: number;
             /** Disabled Providers */
             disabled_providers: string[];
+            /** Kind */
+            kind: string;
             /** Required By */
             required_by: string | null;
             /** Required Range */
