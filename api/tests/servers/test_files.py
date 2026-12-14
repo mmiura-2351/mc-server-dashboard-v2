@@ -2330,7 +2330,7 @@ async def test_write_properties_leaving_platform_keys_alone_is_allowed() -> None
     assert store.writes == [("server.properties", incoming)]
 
 
-async def test_write_properties_dropping_rcon_password_is_refused() -> None:
+async def test_write_properties_dropping_rcon_port_is_refused() -> None:
     community, server_id = uuid.uuid4(), uuid.uuid4()
     use_case, store, _ = _props_writer(
         community=community, server_id=server_id, current=_CURRENT_PROPS
@@ -2340,9 +2340,9 @@ async def test_write_properties_dropping_rcon_password_is_refused() -> None:
             community_id=CommunityId(community),
             server_id=ServerId(server_id),
             rel_path="server.properties",
-            content=_CURRENT_PROPS.replace(b"rcon.password=tok\n", b""),
+            content=_CURRENT_PROPS.replace(b"rcon.port=25575\n", b""),
         )
-    assert excinfo.value.key == "rcon.password"
+    assert excinfo.value.key == "rcon.port"
     assert store.writes == []
 
 
@@ -2358,9 +2358,9 @@ async def test_write_properties_appending_duplicate_platform_key_is_refused() ->
             community_id=CommunityId(community),
             server_id=ServerId(server_id),
             rel_path="server.properties",
-            content=_CURRENT_PROPS + b"rcon.password=evil\n",
+            content=_CURRENT_PROPS + b"rcon.port:6379\n",
         )
-    assert excinfo.value.key == "rcon.password"
+    assert excinfo.value.key == "rcon.port"
     assert store.writes == []
 
 
@@ -2376,9 +2376,9 @@ async def test_write_properties_adding_platform_key_to_legacy_file_is_refused() 
             community_id=CommunityId(community),
             server_id=ServerId(server_id),
             rel_path="server.properties",
-            content=b"motd=hi\nrcon.password=evil\n",
+            content=b"motd=hi\nenable-rcon=true\n",
         )
-    assert excinfo.value.key == "rcon.password"
+    assert excinfo.value.key == "enable-rcon"
     assert store.writes == []
 
 
@@ -6039,11 +6039,11 @@ async def test_upload_overwriting_root_properties_changing_a_key_is_refused() ->
             dir_path=".",
             filename="server.properties",
             content=io.BytesIO(
-                _CURRENT_PROPS.replace(b"rcon.password=tok", b"rcon.password=evil")
+                _CURRENT_PROPS.replace(b"rcon.port=25575", b"rcon.port=6379")
             ),
             extract=False,
         )
-    assert excinfo.value.key == "rcon.password"
+    assert excinfo.value.key == "rcon.port"
     assert store.writes == []
 
 
@@ -6135,6 +6135,28 @@ async def test_rollback_root_properties_changing_a_platform_key_is_refused() -> 
         )
     assert excinfo.value.key == "server-port"
     assert store.rollbacks == []
+
+
+async def test_rollback_root_properties_with_another_rcon_password_is_allowed() -> None:
+    # Every start writes a fresh password (issue #4769), so each version retained
+    # before the last start holds an older one. At rest that value is dead: the
+    # next start replaces it, so it does not block the rollback.
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    store = FakeFileStore()
+    store.files["server.properties"] = _CURRENT_PROPS
+    store.versions["server.properties"] = ["v1"]
+    store.version_bytes[("server.properties", "v1")] = _CURRENT_PROPS.replace(
+        b"rcon.password=tok", b"rcon.password=older"
+    )
+    use_case = RollbackFile(uow=_stopped_uow(community, server_id), file_store=store)
+
+    await use_case(
+        community_id=CommunityId(community),
+        server_id=ServerId(server_id),
+        rel_path="server.properties",
+        version_id="v1",
+    )
+    assert store.rollbacks == [("server.properties", "v1")]
 
 
 async def test_rollback_root_properties_differing_only_in_user_keys_is_allowed() -> (
@@ -6299,7 +6321,9 @@ async def test_platform_key_comparison_does_not_block_the_event_loop(
     comparing = threading.Event()
     release = threading.Event()
 
-    def blocking_compare(current: bytes, incoming: bytes) -> list[str]:
+    def blocking_compare(
+        current: bytes, incoming: bytes, *, at_rest: bool
+    ) -> list[str]:
         comparing.set()
         assert release.wait(timeout=10), "the event loop never ran while comparing"
         return []
@@ -6407,7 +6431,7 @@ async def test_delete_root_properties_over_the_edit_cap_is_allowed(
     store.files["server.properties"] = oversized
     compared: list[tuple[bytes, bytes]] = []
 
-    def record_compare(current: bytes, incoming: bytes) -> list[str]:
+    def record_compare(current: bytes, incoming: bytes, *, at_rest: bool) -> list[str]:
         compared.append((current, incoming))
         return []
 

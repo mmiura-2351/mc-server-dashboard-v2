@@ -104,7 +104,9 @@ from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     HeldLifecycleLock,
     LifecycleLock,
 )
-from mc_server_dashboard_api.servers.domain.memory_limit import memory_limit_from_config
+from mc_server_dashboard_api.servers.domain.memory_limit import (
+    effective_memory_limit_mb,
+)
 from mc_server_dashboard_api.servers.domain.notifier import ServerNotifier
 from mc_server_dashboard_api.servers.domain.plugin import (
     CATALOG_SOURCES,
@@ -1414,10 +1416,13 @@ class FakeServerRepository(ServerRepository):
         return count
 
     async def running_assignment_ids_for_worker(
-        self, worker_id: WorkerId
+        self, worker_id: WorkerId, *, max_memory_limit_mb: int | None
     ) -> dict[str, int]:
         return {
-            str(server.id.value): memory_limit_from_config(server.config) or 0
+            str(server.id.value): effective_memory_limit_mb(
+                server.config, max_memory_limit_mb
+            )
+            or 0
             for server in self.by_id.values()
             if server.assigned_worker_id == worker_id
             and server.desired_state is DesiredState.RUNNING
@@ -3208,6 +3213,26 @@ class FakeCatalogProvider(CatalogProvider):
         if self._unavailable:
             raise CatalogUpstreamFailedError("fake unavailable")
         return self.versions.get(project_id_or_slug, [])
+
+    async def latest_versions_by_sha512(
+        self, sha512s: list[str], *, loader: str, game_versions: list[str]
+    ) -> dict[str, CatalogVersion]:
+        """Answer each hash with the first seeded version of the project that
+        has a file with that SHA-512, as :meth:`list_versions` answers (no
+        filters). A hash no seeded file has is left out."""
+        from mc_server_dashboard_api.servers.domain.errors import (
+            CatalogUpstreamFailedError,
+        )
+
+        if self._unavailable:
+            raise CatalogUpstreamFailedError("fake unavailable")
+        found: dict[str, CatalogVersion] = {}
+        for sha512 in sha512s:
+            for versions in self.versions.values():
+                if any(f.sha512 == sha512 for v in versions for f in v.files):
+                    found[sha512] = versions[0]
+                    break
+        return found
 
     async def download_file(self, url: str) -> bytes:
         from mc_server_dashboard_api.servers.domain.errors import (

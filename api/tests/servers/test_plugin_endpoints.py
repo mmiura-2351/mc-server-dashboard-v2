@@ -19,6 +19,7 @@ import random
 import uuid
 import zipfile
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
@@ -71,6 +72,7 @@ from mc_server_dashboard_api.servers.application.archive_validation import (
     ArchiveUploadAdmission,
 )
 from mc_server_dashboard_api.servers.application.catalog import (
+    CheckUpdates,
     InstallFromCatalog,
     PluginDependencyInfo,
     PluginUpdateInfo,
@@ -117,6 +119,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
     ServerNotFoundError,
+    ServerPartlyDeletedError,
     UnsupportedPluginServerTypeError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import FileStore
@@ -718,16 +721,24 @@ def test_disable_plugin_unsettled_is_409() -> None:
         ("side", ops.PLUGIN_SET_SIDE),
     ],
 )
-def test_a_server_a_worker_still_holds_is_409_server_assigned_and_denied(
-    route: str, operation: str
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (ServerAssignedError, "server_assigned"),
+        (ServerPartlyDeletedError, "deletion_incomplete"),
+    ],
+)
+def test_a_held_or_partly_deleted_server_is_409_and_denied(
+    route: str, operation: str, error: type[Exception], reason: str
 ) -> None:
     # At rest, but the stop still holds its Worker for the final snapshot, which
-    # would publish over the plugin change (issue #3998).
+    # would publish over the plugin change (issue #3998); or its delete got past
+    # its prune (issue #4813). Both are audited as refusals (issue #5031).
     recorder = RecordingAuditRecorder()
-    error = ServerAssignedError("x")
-    fake = _FakeUseCase(error=error)
+    raised = error("x")
+    fake = _FakeUseCase(error=raised)
     overrides: dict[str, dict[str, Any]] = {
-        "install": {"install": _FakeInstall(error=error)},
+        "install": {"install": _FakeInstall(error=raised)},
         "resolve-apply": {"resolve_apply": fake},
         "update": {"update": fake},
         "remove": {"remove": fake},
@@ -757,7 +768,7 @@ def test_a_server_a_worker_still_holds_is_409_server_assigned_and_denied(
         resp = client.post(f"{base}/{pid}/{route}")
 
     assert resp.status_code == 409
-    assert resp.json()["reason"] == "server_assigned"
+    assert resp.json()["reason"] == reason
     assert [e.operation for e in recorder.events] == [operation]
     assert recorder.events[0].outcome is Outcome.DENIED
 
@@ -773,6 +784,47 @@ def test_check_updates_returns_200() -> None:
     resp = client.get(_url(uuid.uuid4(), uuid.uuid4(), "/updates"))
     assert resp.status_code == 200
     assert len(resp.json()["updates"]) == 1
+
+
+def test_check_updates_upstream_failure_is_502() -> None:
+    # A failed Modrinth lookup answered 200 with no update on every row, so the
+    # documented 502 was never sent (#4860).
+    community_id, server_id = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        Server(
+            id=ServerId(server_id),
+            community_id=ServersCommunityId(community_id),
+            name=ServerName("survival"),
+            mc_edition="java",
+            mc_version="1.21.1",
+            server_type=ServerType.FABRIC,
+            config={},
+            desired_state=DesiredState.STOPPED,
+            observed_state=ObservedState.STOPPED,
+            observed_at=_NOW,
+            assigned_worker_id=None,
+            created_at=_NOW,
+            updated_at=_NOW,
+        )
+    )
+    uow.plugins.seed(
+        replace(
+            _plugin(server_id=server_id),
+            source=PluginSource.MODRINTH,
+            source_project_id="P7dR8mSH",
+            source_version_id="ver-1",
+        )
+    )
+    app = _app(member=True, allow=True)
+    app.dependency_overrides[get_check_updates] = lambda: CheckUpdates(  # type: ignore[attr-defined]
+        uow=uow, catalog=FakeCatalogProvider(unavailable=True)
+    )
+
+    resp = _client(app).get(_url(community_id, server_id, "/updates"))
+
+    assert resp.status_code == 502
+    assert resp.json()["reason"] == "catalog_upstream_failed"
 
 
 # --- check single plugin update -------------------------------------------

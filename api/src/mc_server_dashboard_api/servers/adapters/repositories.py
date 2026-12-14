@@ -41,7 +41,9 @@ from mc_server_dashboard_api.servers.adapters.integrity import (
 )
 from mc_server_dashboard_api.servers.adapters.models import ServerModel
 from mc_server_dashboard_api.servers.domain.entities import Server
-from mc_server_dashboard_api.servers.domain.memory_limit import memory_limit_from_config
+from mc_server_dashboard_api.servers.domain.memory_limit import (
+    effective_memory_limit_mb,
+)
 from mc_server_dashboard_api.servers.domain.repositories import ServerRepository
 from mc_server_dashboard_api.servers.domain.value_objects import (
     JAR_DELIVERED_CONFIG_FIELD,
@@ -1359,18 +1361,23 @@ class SqlAlchemyServerRepository(ServerRepository):
         )
 
     async def running_assignment_ids_for_worker(
-        self, worker_id: WorkerId
+        self, worker_id: WorkerId, *, max_memory_limit_mb: int | None
     ) -> dict[str, int]:
         # Also read each server's config blob so the rebuild restores committed
-        # memory, not just the count (#843); the declared limit is derived with the
-        # same validator the placement path uses (0 = unset).
+        # memory, not just the count (#843); the limit is derived as the placement
+        # path derives it: capped at the operator's max (issue #5042), that max for
+        # a server with none of its own (issue #4772), 0 when neither is set.
         stmt = select(ServerModel.id, ServerModel.config).where(
             ServerModel.assigned_worker_id == worker_id.value,
             ServerModel.desired_state == DesiredState.RUNNING.value,
         )
         rows = (await self._session.execute(stmt)).all()
         return {
-            str(row.id): memory_limit_from_config(dict(row.config)) or 0 for row in rows
+            str(row.id): effective_memory_limit_mb(
+                dict(row.config), max_memory_limit_mb
+            )
+            or 0
+            for row in rows
         }
 
     async def list_desired_running_assigned(self) -> list[Server]:

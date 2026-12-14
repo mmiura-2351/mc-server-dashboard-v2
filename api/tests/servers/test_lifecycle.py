@@ -6162,6 +6162,83 @@ async def test_start_sends_zero_memory_limit_when_unset() -> None:
     assert cp.start_memory_limit_bytes == 0
 
 
+async def test_start_runs_a_server_without_a_limit_under_the_operator_max() -> None:
+    # With memory_limit.max_mb set, a blank limit means that ceiling, not "no
+    # limit" (issue #4772): the start places the server as max_mb and sends it as
+    # the container limit. The row keeps no limit of its own, so a later change of
+    # max_mb reaches its next start.
+    from mc_server_dashboard_api.servers.domain.memory_limit import (
+        MEMORY_LIMIT_CONFIG_KEY,
+    )
+
+    community, server_id, worker = _ids()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_server(community_id=community, server_id=server_id))
+    cp = FakeControlPlane(place_to=WorkerId(worker))
+    use_case = StartServer(
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        jar_provisioner=FakeJarProvisioner(),
+        store_generation=FakeStoreGenerationReader(),
+        file_store=FakeFileStore(seed_eula=True),
+        max_memory_limit_mb=2048,
+    )
+
+    await use_case(community_id=CommunityId(community), server_id=ServerId(server_id))
+
+    assert cp.place_memory_limit_mb == 2048
+    assert cp.start_memory_limit_bytes == 2048 * 1024 * 1024
+    assert MEMORY_LIMIT_CONFIG_KEY not in uow.servers.by_id[ServerId(server_id)].config
+
+
+async def test_start_clamps_a_stored_limit_above_the_operator_max(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # A limit stored before the operator lowered memory_limit.max_mb starts at the
+    # max (issue #5042): the start places the server as max_mb, sends it as the
+    # container limit, and logs one WARNING. The stored value is not rewritten.
+    from mc_server_dashboard_api.servers.domain.memory_limit import (
+        MEMORY_LIMIT_CONFIG_KEY,
+    )
+
+    community, server_id, worker = _ids()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        _server(
+            community_id=community,
+            server_id=server_id,
+            config={MEMORY_LIMIT_CONFIG_KEY: 4096},
+        )
+    )
+    cp = FakeControlPlane(place_to=WorkerId(worker))
+    use_case = StartServer(
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        jar_provisioner=FakeJarProvisioner(),
+        store_generation=FakeStoreGenerationReader(),
+        file_store=FakeFileStore(seed_eula=True),
+        max_memory_limit_mb=2048,
+    )
+
+    with caplog.at_level(logging.WARNING):
+        await use_case(
+            community_id=CommunityId(community), server_id=ServerId(server_id)
+        )
+
+    assert cp.place_memory_limit_mb == 2048
+    assert cp.start_memory_limit_bytes == 2048 * 1024 * 1024
+    messages = [r.getMessage() for r in caplog.records]
+    clamps = [m for m in messages if "memory_limit.max_mb" in m]
+    assert len(clamps) == 1
+    assert str(server_id) in clamps[0]
+    assert "4096 MiB" in clamps[0]
+    assert "2048 MiB" in clamps[0]
+    stored = uow.servers.by_id[ServerId(server_id)].config
+    assert stored[MEMORY_LIMIT_CONFIG_KEY] == 4096
+
+
 async def test_start_sources_cpu_millis_from_config() -> None:
     # The per-server CPU allocation lives in the config blob as millicores (#722);
     # the start flow sources it via the helper and carries it as-is (#723). No

@@ -668,16 +668,18 @@ class ServerRepository(abc.ABC):
 
     @abc.abstractmethod
     async def running_assignment_ids_for_worker(
-        self, worker_id: WorkerId
+        self, worker_id: WorkerId, *, max_memory_limit_mb: int | None
     ) -> dict[str, int]:
         """Return ``worker_id``'s desired=running assignments, id -> declared memory.
 
-        Maps each assigned server id to its declared ``memory_limit_mb`` (0 = unset,
-        #843). The placement tally used to rebuild a reconnected Worker's assignments
-        (epic #7 reconciliation obligation). Returns ids (not just a count) so the
-        registry can reconcile the rebuild against reserved-but-uncommitted
-        placements (#778) and restore committed memory; the count is ``len`` of this
-        mapping.
+        Maps each assigned server id to its declared ``memory_limit_mb`` (#843)
+        capped at ``max_memory_limit_mb`` (issue #5042), or to that max for a server
+        with none of its own (issue #4772), or to 0 when neither is set. The
+        placement tally used to rebuild a reconnected Worker's assignments (epic #7
+        reconciliation obligation).
+        Returns ids (not just a count) so the registry can reconcile the rebuild
+        against reserved-but-uncommitted placements (#778) and restore committed
+        memory; the count is ``len`` of this mapping.
         """
 
     @abc.abstractmethod

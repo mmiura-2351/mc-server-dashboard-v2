@@ -169,6 +169,12 @@ class GeyserMcCatalog(CatalogProvider):
         with wrap_shape_errors("geysermc"):
             return [self._parse_latest_build(build)]
 
+    async def latest_versions_by_sha512(
+        self, sha512s: list[str], *, loader: str, game_versions: list[str]
+    ) -> dict[str, CatalogVersion]:
+        # GeyserMC publishes a SHA-256 for each build, never a SHA-512.
+        return {}
+
     async def download_file(self, url: str) -> bytes:
         logical_url = url
         pinned = await pin_download_url(logical_url, _ALLOWED_DOWNLOAD_HOSTS)

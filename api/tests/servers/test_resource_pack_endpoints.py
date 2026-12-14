@@ -67,6 +67,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
     ServerNotFoundError,
+    ServerPartlyDeletedError,
     WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.resource_pack import (
@@ -1539,15 +1540,34 @@ class TestUnassignEndpoint:
         assert resp.status_code == 409
 
 
-@pytest.mark.parametrize("route", ["assign", "unassign"])
-def test_a_server_a_worker_still_holds_is_409_server_assigned(route: str) -> None:
-    # At rest, but the stop still holds its Worker for the final snapshot, which
-    # would publish over the server.properties rewrite (issue #3998).
-    uc = _FakeUseCase(error=ServerAssignedError("nope"))
+@pytest.mark.parametrize(
+    ("route", "operation"),
+    [
+        ("assign", ops.RESOURCE_PACK_ASSIGN),
+        ("unassign", ops.RESOURCE_PACK_UNASSIGN),
+    ],
+)
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (ServerFilesUnsettledError, "server_unsettled"),
+        (ServerAssignedError, "server_assigned"),
+        (ServerPartlyDeletedError, "deletion_incomplete"),
+    ],
+)
+def test_a_server_that_is_not_quiescent_is_409_and_denied(
+    route: str, operation: str, error: type[Exception], reason: str
+) -> None:
+    # Not at rest; at rest, but the stop still holds its Worker for the final
+    # snapshot, which would publish over the server.properties rewrite (issue
+    # #3998); or its delete got past its prune (issue #4813). Each refusal is
+    # audited DENIED against the server (issue #5031).
+    uc = _FakeUseCase(error=error("nope"))
+    recorder = RecordingAuditRecorder()
     if route == "assign":
-        app = _assignment_app(assign=uc)
+        app = _assignment_app(assign=uc, recorder=recorder)
     else:
-        app = _assignment_app(unassign=uc)
+        app = _assignment_app(unassign=uc, recorder=recorder)
     with TestClient(app) as client:  # type: ignore[arg-type]
         if route == "assign":
             resp = client.post(
@@ -1556,7 +1576,10 @@ def test_a_server_a_worker_still_holds_is_409_server_assigned(route: str) -> Non
         else:
             resp = client.delete(_ASSIGN_PATH)
     assert resp.status_code == 409
-    assert resp.json()["reason"] == "server_assigned"
+    assert resp.json()["reason"] == reason
+    assert [(e.operation, e.outcome, e.target_type) for e in recorder.events] == [
+        (operation, Outcome.DENIED, ops.TARGET_SERVER)
+    ]
 
 
 class TestGetAssignmentEndpoint:

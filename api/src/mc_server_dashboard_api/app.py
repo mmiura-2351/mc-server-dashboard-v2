@@ -723,10 +723,9 @@ async def _deletion_incomplete(_request: Request, _exc: Exception) -> JSONRespon
     """Answer an operation on a server whose delete did not finish (issue #4813).
 
     The delete got past its working-set prune and the row stayed, so deleting
-    the server again is the one thing left to do. Every write to the working set
-    refuses it, as does a manual backup, so it is answered here once. The start
-    route, the export and its download grant map it themselves, to keep their
-    audit rows.
+    the server again is the one thing left to do. Every route that refuses it
+    maps it itself, to record its ``denied`` audit row (issue #5031); this
+    answers the same 409 for a caller that does not.
     """
 
     return problem_response(status.HTTP_409_CONFLICT, "deletion_incomplete")
@@ -1124,6 +1123,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     create_session_factory(engine), clock=AuditSystemClock()
                 )
             ),
+            # A server with no memory limit of its own (#4772), or one above the
+            # operator's max (#5042), counts at that max in the tally a
+            # reconnecting Worker is rebuilt from.
+            max_memory_limit_mb=settings.memory_limit.max_mb,
         )
         # A final-snapshot result that arrives after its dispatch timed out — a
         # failure, canonically a TRANSFER_FAILED once the worker's transfer bound
@@ -1377,6 +1380,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                 clock=AuditSystemClock(),
                             )
                         ),
+                        max_memory_limit_mb=settings.memory_limit.max_mb,
                     ),
                     stop_server=StopServer(
                         uow=ServersUnitOfWork(
@@ -1536,6 +1540,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             create_session_factory(engine), clock=AuditSystemClock()
                         )
                     ),
+                    max_memory_limit_mb=settings.memory_limit.max_mb,
                 ),
                 make_stop_server=lambda: StopServer(
                     uow=ServersUnitOfWork(
