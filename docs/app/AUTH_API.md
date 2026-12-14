@@ -669,7 +669,8 @@ non-expired token, newest-first, one item per session. Each item is safe
 metadata only — an opaque `id` that addresses a revoke, plus `created_at` and
 `expires_at`. The `id` names the session and stays the same for its whole life,
 across every refresh. `created_at` and `expires_at` are those of the session's
-newest refresh token, so every refresh of the session (Section 4) moves them:
+newest active refresh token, so every refresh of the session (Section 4) moves
+them:
 `created_at` to the time of that refresh, and `expires_at` to that time plus the
 refresh-token lifetime. Both timestamps — like every UTC datetime field on the
 HTTP surface — serialize as canonical RFC 3339 with the `Z` suffix and are

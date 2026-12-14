@@ -4984,8 +4984,8 @@ export interface components {
          *
          *     Addressed by ``id``, an opaque session id that stays the same across every
          *     refresh of the session (issue #4829). ``created_at`` and ``expires_at`` are
-         *     those of the session's newest refresh token, so a refresh moves them. The
-         *     token hash/secret is deliberately never exposed. No client-hint field is
+         *     those of the session's newest active refresh token, so a refresh moves them.
+         *     The token hash/secret is deliberately never exposed. No client-hint field is
          *     included because none is stored.
          */
         SessionResponse: {
