@@ -2957,6 +2957,10 @@
             "title": "Blocked",
             "type": "boolean"
           },
+          "conflicting": {
+            "title": "Conflicting",
+            "type": "boolean"
+          },
           "dep_identifier": {
             "title": "Dep Identifier",
             "type": "string"
@@ -3015,6 +3019,7 @@
           "depth",
           "required_by",
           "blocked",
+          "conflicting",
           "disabled_providers"
         ],
         "title": "ResolutionEntryResponse",
@@ -11689,7 +11694,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/plugins/resolve": {
       "post": {
-        "description": "Plan dependency auto-resolution (plugin:read, issue #1309).\n\nComputes the transitive closure of the server's required deps: each is\nclassified already-satisfied (present in range), needs-import (a Modrinth\nproject@version to install), unresolvable (no Modrinth match), or blocked (a\ntransitive conflict). Read-only: nothing is downloaded or installed.",
+        "description": "Plan dependency auto-resolution (plugin:read, issue #1309).\n\nComputes the transitive closure of the server's required deps: each is\nclassified already-satisfied (present in range), needs-import (a Modrinth\nproject@version to install), or unresolvable (no Modrinth match). A dep is\nblocked when it is conflicting (it conflicts with another plugin) or only\nblocked imports require it. Read-only: nothing is downloaded or installed.",
         "operationId": "resolve_plugin_dependencies_api_communities__community_id__servers__server_id__plugins_resolve_post",
         "parameters": [
           {
@@ -11765,7 +11770,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/plugins/resolve/apply": {
       "post": {
-        "description": "Apply dependency auto-resolution (plugin:manage, issue #1309).\n\nInstalls each non-blocked needs-import dep from Modrinth onto the server via\nthe catalog install path, then re-plans. At-rest gated (409\n``server_unsettled`` while the server is running); a per-dep install failure\nis isolated and reported in ``failed``; a blocked (conflicting) dep is never\ninstalled. A store outage stops the apply with ``503``\n``storage_unavailable`` (issue #3317): each dep it reached is installed whole\nor taken back, so a repeat plans again from what stands and installs the\nrest.",
+        "description": "Apply dependency auto-resolution (plugin:manage, issue #1309).\n\nInstalls each non-blocked needs-import dep from Modrinth onto the server via\nthe catalog install path, then re-plans. At-rest gated (409\n``server_unsettled`` while the server is running); a per-dep install failure\nis isolated and reported in ``failed``; a blocked dep (conflicting, or\nrequired only by blocked imports) is never installed. A store outage stops\nthe apply with ``503`` ``storage_unavailable`` (issue #3317): each dep it\nreached is installed whole or taken back, so a repeat plans again from what\nstands and installs the rest.",
         "operationId": "apply_plugin_resolution_api_communities__community_id__servers__server_id__plugins_resolve_apply_post",
         "parameters": [
           {
