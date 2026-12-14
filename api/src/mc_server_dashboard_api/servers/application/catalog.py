@@ -278,6 +278,7 @@ async def _resolve_sha512_content(
     catalog: CatalogProvider,
     cache: PluginCacheStore,
     file: CatalogFile,
+    rewrite: bool = False,
 ) -> tuple[bytes, str]:
     """Resolve a file whose published integrity hash is SHA-512 (Modrinth).
 
@@ -285,7 +286,8 @@ async def _resolve_sha512_content(
     published SHA-512 against a cached SHA-256 whose blob still exists, the bytes
     are served from the cache and the HTTP download is skipped. Otherwise the jar
     is downloaded, its SHA-512 verified against the catalog hash, its SHA-256
-    computed, and the blob stored once (dedup-on-ingest).
+    computed, and the blob stored once (dedup-on-ingest). With ``rewrite`` the
+    blob is written either way, which restarts its store time (issue #4987).
     """
 
     if not file.sha512:
@@ -303,6 +305,8 @@ async def _resolve_sha512_content(
                 raise CatalogChecksumMismatchError(
                     f"cached blob {cached_sha256} failed SHA-512 re-verification"
                 )
+            if rewrite:
+                await ingest_into_cache(cache, cached, rewrite=True)
             return cached, cached_sha256
 
     content = await catalog.download_file(file.url)
@@ -311,7 +315,7 @@ async def _resolve_sha512_content(
         raise CatalogChecksumMismatchError(
             f"expected {file.sha512}, got {computed_hash}"
         )
-    sha256 = await ingest_into_cache(cache, content)
+    sha256 = await ingest_into_cache(cache, content, rewrite=rewrite)
     return content, sha256
 
 
