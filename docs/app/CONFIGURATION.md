@@ -829,8 +829,8 @@ clients via `GET /api/meta` so the create wizard can pre-fill and cap the value.
 
 | Key | Default | Secret | Meaning |
 |---|---|---|---|
-| `memory_limit.default_mb` | *unset* | | Application-wide default memory allocation (MiB) for new servers when the create request omits `memory_limit_mb`. `None` (unset) leaves the request blank (driver default). Must be at least 512 MiB; must not exceed `max_mb` when both are set; must not exceed the built-in ceiling (1 TiB) when `max_mb` is unset. |
-| `memory_limit.max_mb` | *unset* | | Operator-configurable ceiling that overrides the built-in 1 TiB maximum. `None` (unset) keeps the built-in ceiling. Must be at least 512 MiB. |
+| `memory_limit.default_mb` | *unset* | | Application-wide default memory allocation (MiB) for new servers when the create request omits `memory_limit_mb`. `None` (unset) leaves the server's limit unset, so it runs under `max_mb` when that is set and with no limit otherwise. Must be at least 512 MiB; must not exceed `max_mb` when both are set; must not exceed the built-in ceiling (1 TiB) when `max_mb` is unset. |
+| `memory_limit.max_mb` | *unset* | | Operator-configurable ceiling that overrides the built-in 1 TiB maximum. A server with no `memory_limit_mb` of its own runs under it, and placement counts it at it (issue #4772). That is read at each start, not stored on the server, so a change of `max_mb` reaches such a server at its next start. `None` (unset) keeps the built-in ceiling, and such a server runs with no limit. Must be at least 512 MiB. |
 
 ### 5.10 Observability
 
@@ -1509,7 +1509,9 @@ A server's `memory_limit_mb` (the operator-set per-server limit,
 [`DATABASE.md`](DATABASE.md) Section 7) is carried end-to-end to the Worker, which
 derives the JVM heap from it: `-Xms = -Xmx = limit − max(limit/5, 256 MiB)`,
 reserving headroom for JVM off-heap/native overhead so the heap stays under the
-limit. **An unset limit leaves the heap at the JVM default.** The limit is also
+limit. **An unset limit is `memory_limit.max_mb` when the operator sets one
+(Section 5.9); with no `max_mb`, it leaves the heap at the JVM default and the
+container unlimited.** The limit is also
 a **hard ceiling** the process cannot exceed:
 
 | Driver | Memory guarantee | Mechanism |

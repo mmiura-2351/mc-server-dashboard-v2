@@ -402,7 +402,9 @@ after its last write, changes nothing: the operation answers as it finished.
 
 Server response fields: `id`, `community_id`, `name`, `mc_edition`,
 `mc_version`, `server_type`, `config` (full blob),
-`memory_limit_mb` (derived from `config['memory_limit_mb']`, null when unset),
+`memory_limit_mb` (derived from `config['memory_limit_mb']`, null when unset:
+the server then runs under `/meta`'s `max_memory_limit_mb` when that is set,
+and with no limit otherwise; #4772),
 `cpu_millis` (derived from `config['cpu_millis']`, null when unset),
 `game_port`, `slug` (relay hostname prefix, auto-generated at create,
 renameable via PATCH), `join_hostname` (`<slug>.<base_domain>` when relay

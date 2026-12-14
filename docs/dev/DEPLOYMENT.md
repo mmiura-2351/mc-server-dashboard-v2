@@ -2916,8 +2916,10 @@ its plugin rows (below). A server made by import does not get these from the
 source server:
 
 - the source's `config` settings: `memory_limit_mb` becomes the deployment
-  default (`memory_limit.default_mb`, CONFIGURATION.md Section 5.9; unset means
-  no limit), and `cpu_millis` and `snapshot_interval_seconds` are unset. The
+  default (`memory_limit.default_mb`, CONFIGURATION.md Section 5.9; with no
+  default it stays unset, and the server runs under `memory_limit.max_mb` when
+  that is set and with no limit otherwise), and `cpu_millis` and
+  `snapshot_interval_seconds` are unset. The
   server.properties overrides the source's `config` recorded are not in the new
   server's `config` either, though their values stay in the `server.properties`
   the archive carries;
