@@ -62,7 +62,7 @@ from mc_server_dashboard_api.identity.domain.errors import (
 from mc_server_dashboard_api.identity.domain.value_objects import (
     EMAIL_MAX_LENGTH,
     USERNAME_MAX_LENGTH,
-    RefreshTokenId,
+    RotationChainId,
     UserId,
 )
 
@@ -334,9 +334,11 @@ async def delete_account(
 class SessionResponse(BaseModel):
     """Safe metadata for one active refresh-token session (issue #387).
 
-    Addressed by the row ``id`` (an opaque session id); the token hash/secret is
-    deliberately never exposed. No client-hint field is included because none is
-    stored on the row.
+    Addressed by ``id``, an opaque session id that stays the same across every
+    refresh of the session (issue #4829). ``created_at`` and ``expires_at`` are
+    those of the session's newest refresh token, so a refresh moves them. The
+    token hash/secret is deliberately never exposed. No client-hint field is
+    included because none is stored.
     """
 
     id: str
@@ -346,7 +348,7 @@ class SessionResponse(BaseModel):
     @classmethod
     def from_entity(cls, token: RefreshToken) -> "SessionResponse":
         return cls(
-            id=str(token.id.value),
+            id=str(token.chain_id.value),
             created_at=token.issued_at,
             expires_at=token.expires_at,
         )
@@ -361,7 +363,7 @@ class RevokeOtherSessionsRequest(BaseModel):
     # ``uuid.UUID`` parses.
     refresh_token: str | None = Field(default=None, min_length=1, max_length=256)
     # The id of the session to keep (issue #606), as GET /users/me/sessions
-    # listed it, even if a refresh has replaced that row since (issue #4534). An
+    # listed it; a refresh since does not change it (issue #4829). An
     # alternative to refresh_token for callers that cannot present the refresh
     # token.
     keep_session_id: str | None = Field(default=None, min_length=1, max_length=256)
@@ -394,10 +396,10 @@ async def revoke_session(
     # same 404: the use case scopes the revoke to the caller, so it never reveals
     # whether the session exists or whom it belongs to (issue #387).
     try:
-        token_id = RefreshTokenId(uuid.UUID(session_id))
+        chain_id = RotationChainId(uuid.UUID(session_id))
     except ValueError as exc:
         raise _session_not_found() from exc
-    revoked = await use_case(user_id=user.id, session_id=token_id)
+    revoked = await use_case(user_id=user.id, session_id=chain_id)
     if not revoked:
         raise _session_not_found()
     await recorder.record(
@@ -434,10 +436,10 @@ async def revoke_other_sessions(
     # issue #387, #606).
     current = body.refresh_token if body is not None else None
     raw_keep_id = body.keep_session_id if body is not None else None
-    keep_id: RefreshTokenId | None = None
+    keep_id: RotationChainId | None = None
     if raw_keep_id is not None:
         try:
-            keep_id = RefreshTokenId(uuid.UUID(raw_keep_id))
+            keep_id = RotationChainId(uuid.UUID(raw_keep_id))
         except ValueError:
             pass  # Malformed id is silently ignored — revokes all.
     await use_case(

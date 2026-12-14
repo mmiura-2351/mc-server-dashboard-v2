@@ -452,15 +452,15 @@ async def test_revoke_by_id_scoped_to_user(engine: AsyncEngine) -> None:
     async with SqlAlchemyUnitOfWork(factory) as uow:
         # Alice revoking her own session reports a hit and stamps the user reason.
         own = await uow.refresh_tokens.revoke_by_id(
-            alices.id, alice.id, revoked_at=revoked_at, reason=REVOKED_USER
+            alices.chain_id, alice.id, revoked_at=revoked_at, reason=REVOKED_USER
         )
         # Alice revoking Bob's session (real id, wrong owner) reports a miss.
         cross = await uow.refresh_tokens.revoke_by_id(
-            bobs.id, alice.id, revoked_at=revoked_at, reason=REVOKED_USER
+            bobs.chain_id, alice.id, revoked_at=revoked_at, reason=REVOKED_USER
         )
         # An unknown id reports a miss.
         unknown = await uow.refresh_tokens.revoke_by_id(
-            RefreshTokenId.new(), alice.id, revoked_at=revoked_at, reason=REVOKED_USER
+            RotationChainId.new(), alice.id, revoked_at=revoked_at, reason=REVOKED_USER
         )
         await uow.commit()
 

@@ -170,7 +170,7 @@ class _PausingRefreshTokenRepository(SqlAlchemyRefreshTokenRepository):
         user_id: UserId,
         *,
         keep_token_hash: str | None,
-        keep_session_id: RefreshTokenId | None = None,
+        keep_session_id: RotationChainId | None = None,
         revoked_at: dt.datetime,
         reason: str,
     ) -> None:
@@ -185,14 +185,14 @@ class _PausingRefreshTokenRepository(SqlAlchemyRefreshTokenRepository):
 
     async def revoke_by_id(
         self,
-        token_id: RefreshTokenId,
+        session_id: RotationChainId,
         user_id: UserId,
         *,
         revoked_at: dt.datetime,
         reason: str,
     ) -> bool:
         revoked = await super().revoke_by_id(
-            token_id, user_id, revoked_at=revoked_at, reason=reason
+            session_id, user_id, revoked_at=revoked_at, reason=reason
         )
         await self._pause.hold()
         return revoked
@@ -614,13 +614,13 @@ async def test_rotation_of_the_cookie_racing_a_paused_both_transports_logout(
     assert await _active_secrets(engine, user) == spared
 
 
-async def _session_id(engine: AsyncEngine, secret: str) -> RefreshTokenId:
+async def _session_id(engine: AsyncEngine, secret: str) -> RotationChainId:
     """The session id the session listing reports for the token ``secret``."""
 
     async with SqlAlchemyUnitOfWork(create_session_factory(engine)) as uow:
         token = await uow.refresh_tokens.get_by_token_hash(f"hash::{secret}")
     assert token is not None
-    return token.id
+    return token.chain_id
 
 
 @pytest.mark.parametrize("refreshed", _REFRESHED, ids=_REFRESHED_IDS)

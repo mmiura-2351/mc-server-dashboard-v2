@@ -52,7 +52,6 @@ from mc_server_dashboard_api.identity.domain.token_service import (
 from mc_server_dashboard_api.identity.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.identity.domain.value_objects import (
     EmailAddress,
-    RefreshTokenId,
     RotationChainId,
     UserId,
     Username,
@@ -304,26 +303,20 @@ class FakeRefreshTokenRepository(RefreshTokenRepository):
 
     async def revoke_by_id(
         self,
-        token_id: RefreshTokenId,
+        session_id: RotationChainId,
         user_id: UserId,
         *,
         revoked_at: dt.datetime,
         reason: str,
     ) -> bool:
-        target = next(
-            (
-                token
-                for token in self.by_hash.values()
-                if token.id == token_id and token.user_id == user_id
-            ),
-            None,
-        )
-        if target is None or not any(
-            token.chain_id == target.chain_id and token.revoked_at is None
+        if not any(
+            token.chain_id == session_id
+            and token.user_id == user_id
+            and token.is_active(now=revoked_at)
             for token in self.by_hash.values()
         ):
             return False
-        await self.revoke_chain(target.chain_id, revoked_at=revoked_at, reason=reason)
+        await self.revoke_chain(session_id, revoked_at=revoked_at, reason=reason)
         return True
 
     async def revoke_all_for_user_except(
@@ -331,24 +324,16 @@ class FakeRefreshTokenRepository(RefreshTokenRepository):
         user_id: UserId,
         *,
         keep_token_hash: str | None,
-        keep_session_id: RefreshTokenId | None = None,
+        keep_session_id: RotationChainId | None = None,
         revoked_at: dt.datetime,
         reason: str,
     ) -> None:
-        kept_chain = next(
-            (
-                token.chain_id
-                for token in self.by_hash.values()
-                if token.id == keep_session_id and token.user_id == user_id
-            ),
-            None,
-        )
         for token_hash, token in list(self.by_hash.items()):
             if token.user_id != user_id:
                 continue
             if keep_token_hash is not None and token_hash == keep_token_hash:
                 continue
-            if kept_chain is not None and token.chain_id == kept_chain:
+            if token.chain_id == keep_session_id:
                 continue
             if token.revoked_at is None:
                 self.by_hash[token_hash] = _with_revoked(token, revoked_at, reason)

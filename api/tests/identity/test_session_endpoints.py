@@ -26,7 +26,10 @@ from mc_server_dashboard_api.dependencies import (
     get_revoke_session,
 )
 from mc_server_dashboard_api.identity.adapters.token_service import JwtTokenService
-from mc_server_dashboard_api.identity.domain.entities import RefreshToken
+from mc_server_dashboard_api.identity.application.list_sessions import ListSessions
+from mc_server_dashboard_api.identity.application.refresh_session import RefreshSession
+from mc_server_dashboard_api.identity.application.revoke_session import RevokeSession
+from mc_server_dashboard_api.identity.domain.entities import RefreshToken, User
 from mc_server_dashboard_api.identity.domain.value_objects import (
     RefreshTokenId,
     RotationChainId,
@@ -34,7 +37,12 @@ from mc_server_dashboard_api.identity.domain.value_objects import (
 )
 from tests.audit.fakes import RecordingAuditRecorder
 from tests.client_utils import enter_client
-from tests.identity.fakes import FakeClock, make_user
+from tests.identity.fakes import (
+    FakeClock,
+    FakeTokenService,
+    FakeUnitOfWork,
+    make_user,
+)
 
 _NOW = dt.datetime(2026, 6, 4, tzinfo=dt.timezone.utc)
 
@@ -108,7 +116,7 @@ def test_list_returns_safe_metadata_without_token_hash() -> None:
     body = resp.json()
     assert body == [
         {
-            "id": str(token.id.value),
+            "id": str(token.chain_id.value),
             # Canonical RFC 3339 UTC form: ``Z`` suffix, not ``+00:00`` (issue #632).
             "created_at": "2026-06-04T00:00:00Z",
             "expires_at": "2026-06-18T00:00:00Z",
@@ -145,7 +153,7 @@ def test_revoke_one_returns_204_and_audits() -> None:
 
     assert resp.status_code == 204
     assert fake.calls == [
-        {"user_id": user.id, "session_id": RefreshTokenId(session_id)}
+        {"user_id": user.id, "session_id": RotationChainId(session_id)}
     ]
     assert [e.operation for e in recorder.events] == [ops.AUTH_SESSION_REVOKE]
     assert recorder.events[0].actor_id == user.id.value
@@ -178,6 +186,106 @@ def test_revoke_one_malformed_id_returns_404() -> None:
     assert resp.json()["reason"] == "session_not_found"
     # The use case is never reached for a malformed id.
     assert fake.calls == []
+
+
+# --- The listed id names the session (issue #4829) -------------------------
+#
+# The real use cases over one in-memory store, so the id a test sends back is
+# the one the listing gave.
+
+_TTL = dt.timedelta(days=14)
+
+
+class _Store:
+    def __init__(self) -> None:
+        self.uow = FakeUnitOfWork()
+        self.clock = FakeClock(_NOW)
+        self._tokens = FakeTokenService()
+
+    def sign_in(self, user_id: UserId, secret: str) -> None:
+        now = self.clock.now()
+        self.uow.refresh_tokens.seed(
+            RefreshToken(
+                id=RefreshTokenId.new(),
+                user_id=user_id,
+                chain_id=RotationChainId.new(),
+                token_hash=f"hash::{secret}",
+                issued_at=now,
+                expires_at=now + _TTL,
+            )
+        )
+
+    async def refresh(self, secret: str) -> None:
+        await RefreshSession(
+            uow=self.uow,
+            tokens=self._tokens,
+            clock=self.clock,
+            refresh_ttl=_TTL,
+            reuse_grace=dt.timedelta(seconds=60),
+        )(refresh_token=secret)
+
+    def client(self, user: User) -> TestClient:
+        return _client(
+            user,
+            list_sessions=ListSessions(uow=self.uow, clock=self.clock),
+            revoke_session=RevokeSession(uow=self.uow, clock=self.clock),
+        )
+
+
+async def test_list_shows_a_refreshed_and_graced_session_once_under_its_id() -> None:
+    user = make_user()
+    store = _Store()
+    store.sign_in(user.id, "login")
+    client = store.client(user)
+    (listed,) = client.get("/api/users/me/sessions").json()
+
+    store.clock.set(_NOW + dt.timedelta(minutes=15))
+    await store.refresh("login")
+    # A retry of the same refresh inside the reuse grace window: the session
+    # now holds two active tokens.
+    store.clock.set(_NOW + dt.timedelta(minutes=15, seconds=5))
+    await store.refresh("login")
+
+    after = client.get("/api/users/me/sessions").json()
+    assert [item["id"] for item in after] == [listed["id"]]
+
+
+@pytest.mark.parametrize("named", ["another-users-session", "a-token-row"])
+def test_revoke_one_is_404_for_an_id_naming_no_session_of_the_caller(
+    named: str,
+) -> None:
+    alice = make_user()
+    bob = make_user(username="bob", email="bob@example.com")
+    store = _Store()
+    store.sign_in(alice.id, "alices")
+    store.sign_in(bob.id, "bobs")
+    if named == "another-users-session":
+        (bobs,) = store.client(bob).get("/api/users/me/sessions").json()
+        session_id = bobs["id"]
+    else:
+        session_id = str(store.uow.refresh_tokens.by_hash["hash::alices"].id.value)
+
+    resp = store.client(alice).delete(f"/api/users/me/sessions/{session_id}")
+
+    assert resp.status_code == 404
+    assert resp.json()["reason"] == "session_not_found"
+    assert all(
+        token.revoked_at is None for token in store.uow.refresh_tokens.by_hash.values()
+    )
+
+
+def test_revoke_one_is_404_once_the_sessions_tokens_have_expired() -> None:
+    user = make_user()
+    store = _Store()
+    store.sign_in(user.id, "login")
+    client = store.client(user)
+    (listed,) = client.get("/api/users/me/sessions").json()
+
+    store.clock.set(_NOW + _TTL)
+    resp = client.delete(f"/api/users/me/sessions/{listed['id']}")
+
+    assert resp.status_code == 404
+    assert resp.json()["reason"] == "session_not_found"
 
 
 # --- DELETE /users/me/sessions (everywhere-else logout) --------------------
@@ -239,7 +347,7 @@ def test_revoke_others_without_body_passes_none() -> None:
 
 
 def test_revoke_others_with_keep_session_id() -> None:
-    """keep_session_id is threaded to the use case as a RefreshTokenId (#606)."""
+    """keep_session_id is threaded to the use case as a RotationChainId (#606)."""
     user = make_user()
     recorder = RecordingAuditRecorder()
     fake = _Fake(result=None)
@@ -257,7 +365,7 @@ def test_revoke_others_with_keep_session_id() -> None:
         {
             "user_id": user.id,
             "current_refresh_token": None,
-            "keep_session_id": RefreshTokenId(session_id),
+            "keep_session_id": RotationChainId(session_id),
         }
     ]
     assert [e.operation for e in recorder.events] == [ops.AUTH_SESSION_REVOKE]

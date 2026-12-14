@@ -27,7 +27,6 @@ from sqlalchemy import (
 )
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 
 from mc_server_dashboard_api.identity.adapters.integrity import (
     translate_integrity_error,
@@ -426,32 +425,29 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
 
     async def revoke_by_id(
         self,
-        token_id: RefreshTokenId,
+        session_id: RotationChainId,
         user_id: UserId,
         *,
         revoked_at: dt.datetime,
         reason: str,
     ) -> bool:
         # Under the lock no rotation of the chain is in flight, so the chain read
-        # here is the session as it is. Scoped to (id, user_id) so a caller can
-        # only end their own session; a chain with no unrevoked token left is a
-        # miss (else 404, no existence leak).
+        # here is the session as it is. Scoped to user_id, because a legacy
+        # chain's id is derived from its user's (migration 0040): a caller can
+        # only end their own session. A chain with no active token is a miss
+        # (else 404, no existence leak), as it is absent from the listing.
         await self._lock_sessions([user_id.value])
-        unrevoked = aliased(RefreshTokenModel)
-        stmt = select(RefreshTokenModel.chain_id).where(
-            RefreshTokenModel.id == token_id.value,
-            RefreshTokenModel.user_id == user_id.value,
+        stmt = select(
             exists().where(
-                unrevoked.chain_id == RefreshTokenModel.chain_id,
-                unrevoked.revoked_at.is_(None),
-            ),
+                RefreshTokenModel.chain_id == session_id.value,
+                RefreshTokenModel.user_id == user_id.value,
+                RefreshTokenModel.revoked_at.is_(None),
+                RefreshTokenModel.expires_at > revoked_at,
+            )
         )
-        chain_id = (await self._session.execute(stmt)).scalar_one_or_none()
-        if chain_id is None:
+        if not (await self._session.execute(stmt)).scalar_one():
             return False
-        await self.revoke_chain(
-            RotationChainId(chain_id), revoked_at=revoked_at, reason=reason
-        )
+        await self.revoke_chain(session_id, revoked_at=revoked_at, reason=reason)
         return True
 
     async def revoke_all_for_user_except(
@@ -459,7 +455,7 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
         user_id: UserId,
         *,
         keep_token_hash: str | None,
-        keep_session_id: RefreshTokenId | None = None,
+        keep_session_id: RotationChainId | None = None,
         revoked_at: dt.datetime,
         reason: str,
     ) -> None:
@@ -472,18 +468,9 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
         if keep_token_hash is not None:
             stmt = stmt.where(RefreshTokenModel.token_hash != keep_token_hash)
         if keep_session_id is not None:
-            # The session is the id's whole chain, read under the lock as
-            # revoke_by_id reads it. An unknown or foreign id spares nothing.
-            kept_chain = (
-                await self._session.execute(
-                    select(RefreshTokenModel.chain_id).where(
-                        RefreshTokenModel.id == keep_session_id.value,
-                        RefreshTokenModel.user_id == user_id.value,
-                    )
-                )
-            ).scalar_one_or_none()
-            if kept_chain is not None:
-                stmt = stmt.where(RefreshTokenModel.chain_id != kept_chain)
+            # The session is the whole chain. Another user's chain matches none
+            # of this user's rows, so it spares nothing.
+            stmt = stmt.where(RefreshTokenModel.chain_id != keep_session_id.value)
         stmt = stmt.values(
             revoked_at=func.coalesce(RefreshTokenModel.revoked_at, revoked_at),
             revoked_reason=reason,
