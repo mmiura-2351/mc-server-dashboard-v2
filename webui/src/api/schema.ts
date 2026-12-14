@@ -813,17 +813,18 @@ export interface paths {
          *     ``eula.txt`` is not written: ``accept_eula`` decides.
          *
          *     Every refusal below comes before the server is created, so it leaves none:
-         *     422 ``invalid_server_name`` and ``invalid_memory_limit``, and 409
-         *     ``server_name_exists``, before a slot is taken or a download made; 503
-         *     ``upload_busy`` when four archive uploads are admitted, the limit the import
-         *     shares; 503 ``plugin_cache_store_unavailable`` on a storage backend with no
-         *     plugin cache; 413 ``file_too_large`` for a body over 512 MiB, more than
-         *     10,000 archive members, more than 1 GiB unpacked, or a root
-         *     ``server.properties`` over 4 MiB; 413 ``modpack_too_large`` for an index
-         *     over 2 MiB, more than 2,000 files or more than 2 GiB to download; 422
-         *     ``invalid_archive`` for a body the zip reader fails on;
-         *     ``invalid_modpack_index`` for a missing or malformed index; ``unknown_version``
-         *     and 503 ``catalog_unavailable`` as create; 422 ``invalid_path``,
+         *     422 ``invalid_server_name`` before a slot is taken; 422
+         *     ``invalid_memory_limit`` and 409 ``server_name_exists`` before any download;
+         *     503 ``upload_busy`` when four archive uploads are admitted, the limit the
+         *     import shares; 503 ``plugin_cache_store_unavailable`` on a storage backend
+         *     with no plugin cache; 413 ``file_too_large`` for a body over 512 MiB, more
+         *     than 10,000 archive members, more than 1 GiB unpacked, a jar of the
+         *     overrides over 512 MiB, or a root ``server.properties`` over 4 MiB; 413
+         *     ``modpack_too_large`` for an index over 2 MiB, more than 2,000 files or more
+         *     than 2 GiB to download; 422 ``invalid_archive`` for a body the zip reader
+         *     fails on; ``invalid_modpack_index`` for a missing or malformed index;
+         *     ``unknown_version`` and 503 ``catalog_unavailable`` as create; 422
+         *     ``modpack_host_not_allowed`` before any download; 422 ``invalid_path``,
          *     ``platform_managed_path``, ``reserved_name``, ``path_too_deep``,
          *     ``name_too_long``, ``path_too_long`` or ``invalid_filename`` for a path the
          *     working set cannot hold; 502 ``catalog_upstream_failed`` when Modrinth or a

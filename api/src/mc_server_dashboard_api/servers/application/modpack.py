@@ -79,6 +79,7 @@ from mc_server_dashboard_api.servers.application.plugin_manifest import (
     ParsedManifest,
     parse_manifest_at_ingest,
 )
+from mc_server_dashboard_api.servers.application.plugins import MAX_PLUGIN_BYTES
 from mc_server_dashboard_api.servers.application.spooled_upload import size_of
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogFile,
@@ -142,7 +143,8 @@ MODPACK_TIME_LIMIT_SECONDS = 45 * 60
 _PROPERTIES = "server.properties"
 # The pack's ``eula.txt`` is not written, as accepting the EULA stays the user's
 # act (``accept_eula``), nor its index.
-_NOT_WRITTEN = ("eula.txt", INDEX_FILENAME)
+_EULA = "eula.txt"
+_NOT_WRITTEN = (_EULA, INDEX_FILENAME)
 
 _JAR_SUFFIXES = (".jar", ".jar.disabled")
 _STORED_DEPENDENCY_TYPES = ("required", "incompatible")
@@ -208,7 +210,8 @@ class CreateServerFromModpack:
        path the pack writes is checked as the import checks its members, plus
        the format's own rule and no path at or below a jar's name in the
        content directory. A root ``server.properties`` over
-       :data:`MAX_EDIT_BYTES` is :class:`FileTooLargeError`.
+       :data:`MAX_EDIT_BYTES`, and a jar of the overrides over the plugin
+       upload's cap, are :class:`FileTooLargeError`.
     5. The catalog is asked about every file by SHA-512, then about the
        projects found and their dependencies, two bulk lookups.
     6. Each file is fetched and checked against its SHA-512, one at a time. A
@@ -235,6 +238,7 @@ class CreateServerFromModpack:
     max_index_bytes: int = MAX_INDEX_BYTES
     max_files: int = MAX_INDEX_FILES
     max_download_bytes: int = MAX_MODPACK_DOWNLOAD_BYTES
+    max_jar_bytes: int = MAX_PLUGIN_BYTES
     time_limit_seconds: float = MODPACK_TIME_LIMIT_SECONDS
 
     async def __call__(
@@ -315,15 +319,22 @@ class CreateServerFromModpack:
             size = source.size
             if path == _PROPERTIES and size > MAX_EDIT_BYTES:
                 raise FileTooLargeError(str(size))
-        refuse_file_and_directory(sources)
+        # The seed writes ``eula.txt`` with ``accept_eula``, so nothing of the
+        # pack may be below it either.
+        refuse_file_and_directory({*sources, _EULA})
         jars = {
             path: _jar(content_dir, path, source)
             for path, source in sources.items()
             if _is_jar(content_dir, path)
         }
         for jar in jars.values():
-            if jar.member is not None:
-                jar.sha512 = await asyncio.to_thread(_sha512, spill, jar.member)
+            if jar.member is None:
+                continue
+            # A jar is read whole to ingest it, so an override jar has the
+            # plugin upload's cap, as a download has the catalog's.
+            if jar.member.size > self.max_jar_bytes:
+                raise FileTooLargeError(jar.path)
+            jar.sha512 = await asyncio.to_thread(_sha512, spill, jar.member)
 
         # A file an override replaces, or one never written, is not fetched.
         downloads = [

@@ -3389,6 +3389,7 @@ so the proxy variables are ignored for them too (CONFIGURATION.md Section 2).
 | The `.mrpack` body | 512 MiB, plus 1 MiB of multipart envelope | `413 file_too_large` |
 | Archive members | 10,000 | `413 file_too_large` |
 | The archive, unpacked | 1 GiB | `413 file_too_large` |
+| A jar in `overrides/` or `server-overrides/` | 512 MiB, the plugin upload's | `413 file_too_large` |
 | A root `server.properties` | 4 MiB | `413 file_too_large` |
 | `modrinth.index.json` | 2 MiB | `413 modpack_too_large` |
 | Files the index lists | 2,000 | `413 modpack_too_large` |

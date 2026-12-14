@@ -527,6 +527,12 @@ def test_a_download_with_another_sha512_is_502_and_creates_nothing(
         pytest.param("https://example.com/a.jar", "example.com", id="other-host"),
         pytest.param("http://cdn.modrinth.com/a.jar", "cdn.modrinth.com", id="http"),
         pytest.param("https://github.com/a.jar", "github.com", id="adapter-host"),
+        # URLs the download could not send: refused here, not a 500 there.
+        pytest.param("https://[x", "", id="unparsable-host"),
+        pytest.param("https://cdn.modrinth.com:x/a.jar", "cdn.modrinth.com", id="port"),
+        pytest.param(
+            "https://cdn.modrinth.com/a\x00.jar", "cdn.modrinth.com", id="nul"
+        ),
     ],
 )
 def test_a_file_with_no_allowed_url_is_422_before_any_download(
@@ -680,14 +686,20 @@ def test_a_pack_past_a_modpack_limit_is_413_modpack_too_large(limit: str) -> Non
         assert env.catalog.downloads == []
 
 
-@pytest.mark.parametrize("cap", ["max_unpacked_bytes", "max_entries"])
-def test_an_archive_past_its_unpacked_or_member_cap_is_413_file_too_large(
+@pytest.mark.parametrize("cap", ["max_unpacked_bytes", "max_entries", "max_jar_bytes"])
+def test_an_archive_past_its_unpacked_member_or_jar_cap_is_413_file_too_large(
     cap: str,
 ) -> None:
     # The archive and entry bombs: the extraction the import runs, with the
-    # pack's own caps.
+    # pack's own caps. And an override jar, which is read whole to ingest it.
     env = _env(**{cap: 3})
-    pack = _mrpack(_index(), {f"overrides/{n}.txt": b"x" * 2 for n in range(3)})
+    # Four members, one a jar of four bytes, and more than three bytes in all.
+    members = {
+        "overrides/mods/a.jar": b"jar!",
+        "overrides/b": b"b",
+        "overrides/c": b"c",
+    }
+    pack = _mrpack(_index(), members)
 
     resp = _post(_client(env), pack)
 
@@ -721,6 +733,9 @@ def test_an_archive_past_its_unpacked_or_member_cap_is_413_file_too_large(
             {"overrides/mods/a.jar/x": b"x"}, [], "invalid_path", id="below-a-jar"
         ),
         pytest.param({"overrides/mods": b"x"}, [], "invalid_path", id="content-dir"),
+        pytest.param(
+            {"overrides/eula.txt/x": b"x"}, [], "invalid_path", id="below-the-eula"
+        ),
         pytest.param(
             {"overrides/a\x01b": b"x"}, [], "invalid_path", id="control-character"
         ),

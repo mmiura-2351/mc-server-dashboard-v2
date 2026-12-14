@@ -63,6 +63,7 @@ ALLOWED_DOWNLOAD_HOST = "cdn.modrinth.com"
 
 _SHA512 = re.compile(r"[0-9a-fA-F]{128}")
 _DRIVE = re.compile(r"[A-Za-z]:")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 @dataclass(frozen=True)
@@ -220,14 +221,27 @@ def download_url(file: MrpackFile) -> str:
     """The first of the file's URLs that is HTTPS on the allowed host.
 
     A file with none is :class:`ModpackHostNotAllowedError`, naming the host
-    of its first URL.
+    of its first URL. A URL with a control character, or one whose host or
+    port does not parse, is none: the download could not send it.
     """
 
     for url in file.urls:
-        parts = urlsplit(url)
+        if _CONTROL.search(url):
+            continue
+        try:
+            parts = urlsplit(url)
+            # Parsed only when read: a port that does not parse is refused here
+            # rather than by the download.
+            parts.port  # noqa: B018
+        except ValueError:
+            continue
         if parts.scheme == "https" and parts.hostname == ALLOWED_DOWNLOAD_HOST:
             return url
-    raise ModpackHostNotAllowedError(urlsplit(file.urls[0]).hostname or "")
+    try:
+        host = urlsplit(file.urls[0]).hostname or ""
+    except ValueError:
+        host = ""
+    raise ModpackHostNotAllowedError(host)
 
 
 def _file(entry: object) -> MrpackFile:
