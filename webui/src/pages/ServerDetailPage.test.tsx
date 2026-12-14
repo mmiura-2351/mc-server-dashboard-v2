@@ -4725,6 +4725,132 @@ describe("ServerDetailPage Overview live streams", () => {
     expect(screen.getByText(t("serverDetail.metric.idle"))).toBeInTheDocument();
   });
 
+  // The online players card (#4985): drawn from the latest metrics frame.
+  function playersFrame(extra: Record<string, unknown>) {
+    return serverFrame("metrics", {
+      cpu_millis: 1500,
+      memory_bytes: 2 * 1024 * 1024,
+      ...extra,
+    });
+  }
+
+  function onlineNames(): string[] {
+    const list = screen.getByRole("list", {
+      name: t("serverDetail.online.heading"),
+    });
+    return within(list)
+      .getAllByRole("listitem")
+      .map((item) => {
+        // Each name sits alone in its own <bdi>, so a bidi control in one
+        // name cannot reorder the names around it.
+        expect(item.querySelector("bdi")?.textContent).toBe(item.textContent);
+        return item.textContent ?? "";
+      });
+  }
+
+  it("lists the names of the players in the latest frame", async () => {
+    mockApi.get.mockResolvedValue(server({ observed_state: "running" }));
+    renderPage();
+    await screen.findByText("survival");
+
+    act(() => {
+      MockWebSocket.last().open();
+      MockWebSocket.last().message(
+        playersFrame({ player_count: 1, player_names: ["Steve"] }),
+      );
+      MockWebSocket.last().message(
+        playersFrame({
+          player_count: 3,
+          player_names: ["§a[Admin] Alex", "‮evil", "Bob"],
+        }),
+      );
+    });
+
+    // The server's order, with the formatting codes removed.
+    expect(onlineNames()).toEqual(["[Admin] Alex", "‮evil", "Bob"]);
+    expect(screen.queryByText("Steve")).not.toBeInTheDocument();
+  });
+
+  it("says nobody is online when the frame lists no names", async () => {
+    mockApi.get.mockResolvedValue(server({ observed_state: "running" }));
+    renderPage();
+    await screen.findByText("survival");
+
+    act(() => {
+      MockWebSocket.last().open();
+      MockWebSocket.last().message(
+        playersFrame({ player_count: 0, player_names: [] }),
+      );
+    });
+
+    expect(screen.getByText(t("serverDetail.online.none"))).toBeInTheDocument();
+  });
+
+  it("counts the players the list leaves out", async () => {
+    mockApi.get.mockResolvedValue(server({ observed_state: "running" }));
+    renderPage();
+    await screen.findByText("survival");
+
+    // The Worker sends at most 100 names; the count stays the total.
+    const names = Array.from({ length: 100 }, (_, i) => `player${i}`);
+    act(() => {
+      MockWebSocket.last().open();
+      MockWebSocket.last().message(
+        playersFrame({ player_count: 103, player_names: names }),
+      );
+    });
+
+    expect(onlineNames()).toEqual(names);
+    expect(
+      screen.getByText(t("serverDetail.online.more", { count: 3 })),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["missing", {}],
+    ["null", { player_names: null }],
+  ])("shows the count alone when player_names is %s", async (_, extra) => {
+    mockApi.get.mockResolvedValue(server({ observed_state: "running" }));
+    renderPage();
+    await screen.findByText("survival");
+
+    act(() => {
+      MockWebSocket.last().open();
+      MockWebSocket.last().message(playersFrame({ player_count: 4, ...extra }));
+    });
+
+    expect(
+      screen.getByText(t("serverDetail.online.namesUnknown", { count: 4 })),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("list", { name: t("serverDetail.online.heading") }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("drops the online players card when the server goes to rest", async () => {
+    mockApi.get.mockResolvedValue(server({ observed_state: "running" }));
+    renderPage();
+    await screen.findByText("survival");
+
+    act(() => {
+      MockWebSocket.last().open();
+      MockWebSocket.last().message(
+        playersFrame({ player_count: 1, player_names: ["Alex"] }),
+      );
+    });
+    expect(onlineNames()).toEqual(["Alex"]);
+
+    act(() => {
+      MockWebSocket.last().message(
+        serverFrame("status", { state: "stopped", detail: "" }),
+      );
+    });
+    expect(
+      screen.queryByText(t("serverDetail.online.heading")),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Alex")).not.toBeInTheDocument();
+  });
+
   it("switches to the Console tab via the tail link", async () => {
     mockApi.get.mockResolvedValue(server({ observed_state: "running" }));
     renderPage();

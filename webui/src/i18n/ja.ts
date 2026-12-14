@@ -455,6 +455,12 @@ export const ja: Record<TranslationKey, string> = {
   // Before the first metrics frame arrives, vs. no stream while not running.
   "serverDetail.metric.collecting": "収集中…",
   "serverDetail.metric.idle": "停止中はメトリクスがありません",
+  // Overview online players card (issue #4985, WEBUI_SPEC.md 6.4).
+  "serverDetail.online.heading": "オンラインのプレイヤー",
+  "serverDetail.online.none": "オンラインのプレイヤーはいません",
+  "serverDetail.online.more": "他 {count} 人",
+  "serverDetail.online.namesUnknown":
+    "{count} 人がオンラインです。サーバーはプレイヤー名を報告していません。",
   "serverDetail.logTailHeading": "最近のログ",
   "serverDetail.openConsole": "コンソールを開く",
   "serverDetail.logTailEmpty": "まだログ出力がありません。",
