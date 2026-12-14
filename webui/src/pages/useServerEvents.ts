@@ -84,6 +84,8 @@ export interface MetricsSample {
   cpuMillis: number;
   memoryBytes: number;
   playerCount: number;
+  /** The online players' names, `null` when not known (`MetricsFrame`). */
+  playerNames: string[] | null;
 }
 
 /** A local RCON echo to append into the stream (command + its output). */
@@ -552,6 +554,7 @@ export function useServerEvents(
               cpuMillis: frame.cpuMillis,
               memoryBytes: frame.memoryBytes,
               playerCount: frame.playerCount,
+              playerNames: frame.playerNames,
             },
           ].slice(-METRICS_WINDOW),
         );

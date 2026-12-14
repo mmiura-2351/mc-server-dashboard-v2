@@ -1238,6 +1238,7 @@ function Overview({
         samples={events.metrics}
         running={!atRest(normalizeState(server.observed_state))}
       />
+      <OnlinePlayers sample={events.metrics.at(-1)} />
       <div className="card log-tail">
         <div className="log-tail-head">
           <span className="log-tail-title">
@@ -1305,6 +1306,58 @@ function MetricsStrip({
         current={latest ? String(latest.playerCount) : null}
         unitKey={null}
       />
+    </div>
+  );
+}
+
+// ── Online players (WEBUI_SPEC.md 6.4) ──────────────────────────────────────
+
+// Who is online in the latest metrics sample, so the card leaves with the
+// samples when the server goes to rest. The names are the game server's own
+// `list` text, so each one is a text node with its formatting codes removed,
+// inside a <bdi> so a bidi control in one name cannot reorder the others. The
+// number is always `playerCount`: the list holds at most 100 names.
+function OnlinePlayers({ sample }: { sample: MetricsSample | undefined }) {
+  const headingId = useId();
+  if (
+    sample === undefined ||
+    (sample.playerNames === null && sample.playerCount === 0)
+  ) {
+    return null;
+  }
+  const names = sample.playerNames;
+  const more = names === null ? 0 : sample.playerCount - names.length;
+  return (
+    <div className="card online-players">
+      <div className="online-players-title" id={headingId}>
+        {t("serverDetail.online.heading")}
+      </div>
+      {names === null ? (
+        <p>
+          {t("serverDetail.online.namesUnknown", {
+            count: sample.playerCount,
+          })}
+        </p>
+      ) : names.length === 0 ? (
+        <p>{t("serverDetail.online.none")}</p>
+      ) : (
+        <ul className="online-players-list" aria-labelledby={headingId}>
+          {names.map((name, i) => {
+            const shown = stripMinecraftCodes(name);
+            return (
+              // biome-ignore lint/suspicious/noArrayIndexKey: names are positional and the server's text can repeat one
+              <li key={i} title={shown}>
+                <bdi>{shown}</bdi>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {more > 0 && (
+        <p className="online-players-more">
+          {t("serverDetail.online.more", { count: more })}
+        </p>
+      )}
     </div>
   );
 }

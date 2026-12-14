@@ -554,6 +554,12 @@ export const en = {
   // Before the first metrics frame arrives, vs. no stream while not running.
   "serverDetail.metric.collecting": "Collecting…",
   "serverDetail.metric.idle": "No metrics while stopped",
+  // Overview online players card (issue #4985, WEBUI_SPEC.md 6.4).
+  "serverDetail.online.heading": "Online players",
+  "serverDetail.online.none": "No players online",
+  "serverDetail.online.more": "+{count} more",
+  "serverDetail.online.namesUnknown":
+    "{count} online. The server did not report their names.",
   "serverDetail.logTailHeading": "Recent log",
   "serverDetail.openConsole": "Open Console",
   "serverDetail.logTailEmpty": "No log output yet.",

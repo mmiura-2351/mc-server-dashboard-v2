@@ -63,6 +63,20 @@ async def test_reput_preserves_the_first_store_time(
     assert entry.modified_at == first_store_time
 
 
+async def test_a_rewrite_restarts_the_store_time(
+    cache: tuple[PluginCacheStore, StoreClock],
+) -> None:
+    store, clock = cache
+    await store.put(_SHA, _stream(_CONTENT))
+    clock.advance()
+
+    await store.put(_SHA, _stream(_CONTENT), rewrite=True)
+
+    (entry,) = await store.list_entries()
+    assert entry.modified_at == clock.now
+    assert b"".join([chunk async for chunk in store.open(_SHA)]) == _CONTENT
+
+
 async def test_put_after_delete_has_a_new_store_time(
     cache: tuple[PluginCacheStore, StoreClock],
 ) -> None:
