@@ -644,7 +644,10 @@ export function releaseErrorMessage(error: unknown): TranslationKey {
  * The toast for a failed header Export, whose grant mint lists the server's
  * files: a store outage there is 503 `storage_unavailable` (issue #4758). That
  * reason is worded for a start above, so the export names itself (issue
- * #4885). Every other refusal of the mint keeps the shared mapping.
+ * #4885). The mint also builds the archive's descriptor, and one the import
+ * would refuse is 409 `export_metadata_too_large`, which only an export
+ * answers (issue #5025). Every other refusal of the mint keeps the shared
+ * mapping.
  */
 export function exportErrorMessage(error: unknown): TranslationKey {
   if (
@@ -653,6 +656,13 @@ export function exportErrorMessage(error: unknown): TranslationKey {
     error.reason === "storage_unavailable"
   ) {
     return "serverDetail.exportStorageUnavailable";
+  }
+  if (
+    error instanceof ApiError &&
+    error.status === 409 &&
+    error.reason === "export_metadata_too_large"
+  ) {
+    return "serverDetail.exportMetadataTooLarge";
   }
   return lifecycleErrorMessage(error);
 }
