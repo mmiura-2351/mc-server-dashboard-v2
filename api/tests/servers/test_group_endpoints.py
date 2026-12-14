@@ -4,7 +4,8 @@ The HTTP boundary is exercised in-process via FastAPI's TestClient with the use
 cases and authorization Ports faked (NFR-TEST-1, no database). Verifies the
 two-layer gate per route (non-member -> 404, member-without-permission -> 403,
 authorized -> 2xx), the domain-error -> HTTP mappings (unknown kind 422, duplicate
-name 409, cross-community/missing 404), and that a mutation is audited.
+name 409, cross-community/missing 404), and that a mutation is audited. The
+player lookup (issue #4984) runs its real use case over a fake directory.
 """
 
 from __future__ import annotations
@@ -33,25 +34,30 @@ from mc_server_dashboard_api.dependencies import (
     get_create_group,
     get_current_user,
     get_delete_group,
+    get_look_up_player,
     get_membership_visibility,
     get_permission_checker,
     get_read_group,
     get_remove_player,
     get_rename_group,
 )
+from mc_server_dashboard_api.servers.application.groups import LookUpPlayer
 from mc_server_dashboard_api.servers.domain.errors import (
     CommunityNotFoundError,
     GroupNameAlreadyExistsError,
     GroupNotFoundError,
     InvalidGroupKindError,
+    PlayerLookupFailedError,
     ServerNotFoundError,
 )
 from mc_server_dashboard_api.servers.domain.groups import (
     GroupId,
     GroupKind,
     GroupName,
+    Player,
     PlayerGroup,
 )
+from mc_server_dashboard_api.servers.domain.player_directory import PlayerDirectory
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId as ServersCommunityId,
 )
@@ -75,6 +81,33 @@ class _FakeChecker(PermissionChecker):
         self, *, user: AuthUser, operation: Permission, resource: ResourceRef
     ) -> bool:
         return self._allow
+
+
+class _GrantedChecker(PermissionChecker):
+    """Allows exactly the permission codes in ``granted``."""
+
+    def __init__(self, granted: set[str]) -> None:
+        self._granted = granted
+
+    async def can(
+        self, *, user: AuthUser, operation: Permission, resource: ResourceRef
+    ) -> bool:
+        return operation.value in self._granted
+
+
+class _FakeDirectory(PlayerDirectory):
+    def __init__(
+        self, *, player: Player | None = None, error: Exception | None = None
+    ) -> None:
+        self._player = player
+        self._error = error
+        self.names: list[str] = []
+
+    async def find_java_player(self, name: str) -> Player | None:
+        self.names.append(name)
+        if self._error is not None:
+            raise self._error
+        return self._player
 
 
 class _FakeUseCase:
@@ -133,6 +166,8 @@ def _app(
     remove_player: _FakeUseCase | None = None,
     attach: _FakeUseCase | None = None,
     recorder: _RecordingRecorder | None = None,
+    look_up_player: LookUpPlayer | None = None,
+    checker: PermissionChecker | None = None,
 ) -> object:
     app = _shared_app
     app.dependency_overrides.clear()
@@ -140,7 +175,9 @@ def _app(
     app.dependency_overrides[get_membership_visibility] = lambda: _FakeVisibility(
         member=member
     )
-    app.dependency_overrides[get_permission_checker] = lambda: _FakeChecker(allow=allow)
+    app.dependency_overrides[get_permission_checker] = lambda: (
+        checker if checker is not None else _FakeChecker(allow=allow)
+    )
     if create is not None:
         app.dependency_overrides[get_create_group] = lambda: create
     if read is not None:
@@ -157,6 +194,8 @@ def _app(
         app.dependency_overrides[get_attach_group] = lambda: attach
     if recorder is not None:
         app.dependency_overrides[get_audit_recorder] = lambda: recorder
+    if look_up_player is not None:
+        app.dependency_overrides[get_look_up_player] = lambda: look_up_player
     return app
 
 
@@ -302,3 +341,56 @@ def test_delete_missing_group_is_404_and_not_audited() -> None:
     resp = client.delete(f"/api/communities/{uuid.uuid4()}/groups/{uuid.uuid4()}")
     assert resp.status_code == 404
     assert recorder.events == []
+
+
+# --- player lookup (issue #4984) --------------------------------------------
+
+_JEB = Player(uuid.UUID("853c80ef3c3749fdaa49938b674adae6"), "jeb_")
+
+
+def test_player_lookup_answers_the_directorys_uuid_and_spelling() -> None:
+    directory = _FakeDirectory(player=_JEB)
+    app = _app(member=True, allow=True, look_up_player=LookUpPlayer(directory))
+    resp = _client(app).get(f"/api/communities/{uuid.uuid4()}/player-profiles/JEB_")
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "uuid": "853c80ef-3c37-49fd-aa49-938b674adae6",
+        "username": "jeb_",
+    }
+    assert directory.names == ["JEB_"]
+
+
+@pytest.mark.parametrize(
+    ("error", "status_code", "reason"),
+    [
+        (None, 404, "player_not_found"),
+        (PlayerLookupFailedError("HTTP 429"), 502, "player_lookup_failed"),
+    ],
+    ids=["no-player", "directory-failed"],
+)
+def test_player_lookup_maps_no_player_and_a_directory_failure(
+    error: Exception | None, status_code: int, reason: str
+) -> None:
+    directory = _FakeDirectory(player=None, error=error)
+    app = _app(member=True, allow=True, look_up_player=LookUpPlayer(directory))
+    resp = _client(app).get(f"/api/communities/{uuid.uuid4()}/player-profiles/jeb_")
+    assert resp.status_code == status_code
+    assert resp.json()["reason"] == reason
+
+
+@pytest.mark.parametrize(
+    ("member", "status_code"),
+    [(True, 403), (False, 404)],
+    ids=["member-with-group-read-only", "non-member"],
+)
+def test_player_lookup_needs_group_manage(member: bool, status_code: int) -> None:
+    directory = _FakeDirectory(player=_JEB)
+    app = _app(
+        member=member,
+        allow=False,
+        look_up_player=LookUpPlayer(directory),
+        checker=_GrantedChecker({"group:read"}),
+    )
+    resp = _client(app).get(f"/api/communities/{uuid.uuid4()}/player-profiles/jeb_")
+    assert resp.status_code == status_code
+    assert directory.names == []

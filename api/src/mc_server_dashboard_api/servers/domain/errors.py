@@ -922,6 +922,23 @@ class GroupAttachmentNotFoundError(ServerError):
     """
 
 
+class PlayerNotFoundError(ServerError):
+    """No Java Edition account has the looked-up username (issue #4984).
+
+    The edge maps this to 404 ``player_not_found``.
+    """
+
+
+class PlayerLookupFailedError(ServerError):
+    """The player directory could not answer a username lookup (issue #4984).
+
+    Any answer from Mojang but a profile or "no such name": another status, a
+    transport error, an SSRF refusal, or a body too large or malformed to read.
+    The edge maps this to 502 ``player_lookup_failed``, as a catalog upstream
+    failure is 502 ``catalog_upstream_failed``.
+    """
+
+
 class CommunityNotFoundError(ServerError):
     """A servers-context write named a community that is no longer there (#2924).
 

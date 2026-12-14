@@ -100,7 +100,10 @@ on it as a substitute for keeping heavy build pipelines off the game host.
   The first start of a given Java tier therefore needs outbound network and may
   take minutes while the base image downloads (hundreds of MB); the image is
   cached on the host afterwards. On an offline host the start fails with an
-  `image_missing` error. The API's manifest/JAR/plugin-catalog fetches connect
+  `image_missing` error. The API also calls Mojang's profile lookup
+  (`api.minecraftservices.com`) when an operator looks a player up to add them
+  to a group; without it the lookup fails and the UUID is typed by hand. The
+  API's manifest/JAR/plugin-catalog fetches and the player lookup connect
   directly and ignore `HTTPS_PROXY` and the other proxy variables
   (`CONFIGURATION.md` Section 2), so an egress proxy is not a way to give them
   network access.

@@ -234,6 +234,9 @@ from mc_server_dashboard_api.servers.adapters.jar_provisioner import (
     CatalogJarProvisioner,
 )
 from mc_server_dashboard_api.servers.adapters.lifecycle_lock import PgLifecycleLock
+from mc_server_dashboard_api.servers.adapters.mojang_player_directory import (
+    MojangPlayerDirectory,
+)
 from mc_server_dashboard_api.servers.adapters.store_generation import (
     StorageGenerationReader,
 )
@@ -304,6 +307,7 @@ from mc_server_dashboard_api.servers.application.groups import (
     ListGroups,
     ListGroupServers,
     ListServerGroups,
+    LookUpPlayer,
     ReadGroup,
     RemovePlayer,
     RenameGroup,
@@ -2127,6 +2131,16 @@ def get_list_server_groups(request: Request) -> ListServerGroups:
 
     session_factory = create_session_factory(get_engine(request))
     return ListServerGroups(uow=ServersUnitOfWork(session_factory))
+
+
+def get_look_up_player() -> LookUpPlayer:
+    """Assemble the :class:`LookUpPlayer` use case (group:manage, issue #4984).
+
+    Binds Mojang's profile lookup. No unit of work: the lookup is a read that
+    holds no transaction.
+    """
+
+    return LookUpPlayer(directory=MojangPlayerDirectory())
 
 
 def get_create_schedule(request: Request) -> CreateSchedule:
