@@ -194,8 +194,8 @@ func TestLaunchStartsTheDriverOnTheSeedPorts(t *testing.T) {
 		t.Fatalf("start = %+v, want success", res)
 	}
 
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	d.fakeDriver.mu.Lock()
+	defer d.fakeDriver.mu.Unlock()
 	if len(d.started) != 1 {
 		t.Fatalf("driver starts = %d, want 1", len(d.started))
 	}

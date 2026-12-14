@@ -3465,10 +3465,10 @@ func (m *Manager) applyPropertiesSeed(ctx context.Context, cmd session.Command, 
 	case absent:
 	case errors.Is(err, nofollow.ErrSymlink), errors.Is(err, nofollow.ErrNotRegular), errors.Is(err, nofollow.ErrTooLarge):
 		return 0, 0, fail(cmd.CommandID, session.CommandErrorServerPropertiesUnreadable,
-			fmt.Sprintf("instancemanager: start refused: %s %v", serverPropertiesFile, err))
+			fmt.Sprintf("instancemanager: start refused: %s %v", filepath.Join(workingDir, serverPropertiesFile), err))
 	case err != nil:
 		return 0, 0, fail(cmd.CommandID, session.CommandErrorInternal,
-			fmt.Sprintf("instancemanager: start refused: reading %s to apply its seed: %v", serverPropertiesFile, err))
+			fmt.Sprintf("instancemanager: start refused: reading %s to apply its seed: %v", filepath.Join(workingDir, serverPropertiesFile), err))
 	default:
 		content = javaproperties.ReplaceKeys(current, cmd.PropertiesSeed, seededKeys)
 	}
