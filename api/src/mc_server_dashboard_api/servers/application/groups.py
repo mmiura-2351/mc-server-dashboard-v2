@@ -101,6 +101,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     GroupNotFoundError,
     InvalidGroupKindError,
     LaunchFileIsADirectoryError,
+    PlayerNotFoundError,
     ServerFileNotFoundError,
     ServerNotFoundError,
     WorkingSetSeedFailedError,
@@ -121,6 +122,7 @@ from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     LifecycleLock,
     NullLifecycleLock,
 )
+from mc_server_dashboard_api.servers.domain.player_directory import PlayerDirectory
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
@@ -434,6 +436,24 @@ class ListGroupServers:
         async with self.uow:
             await _load_group(self.uow, community_id, group_id)
             return await self.uow.groups.list_server_ids_for_group(group_id)
+
+
+@dataclass(frozen=True)
+class LookUpPlayer:
+    """Find the Java Edition account that has a username (group:manage, #4984).
+
+    A read for the add-player form: it opens no unit of work and takes no lock,
+    so the outbound lookup never runs inside a group transaction. ``AddPlayer``
+    then stores whatever pair the operator adds.
+    """
+
+    directory: PlayerDirectory
+
+    async def __call__(self, *, name: str) -> Player:
+        player = await self.directory.find_java_player(name)
+        if player is None:
+            raise PlayerNotFoundError(name)
+        return player
 
 
 async def _sync_servers_best_effort(

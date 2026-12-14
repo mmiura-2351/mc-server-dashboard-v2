@@ -334,19 +334,24 @@ func (t *transport) SendLogLine(_ context.Context, event session.LogEvent) error
 }
 
 func (t *transport) SendMetrics(_ context.Context, event session.MetricsEvent) error {
+	metrics := &controlplanev1.Metrics{
+		CpuMillis:   event.CPUMillis,
+		MemoryBytes: event.MemoryBytes,
+		PlayerCount: event.PlayerCount,
+	}
+	// Set even when empty: a set, empty list is "nobody online", unset is "not
+	// known". The driver lets no name through that is not valid UTF-8, which gRPC
+	// would refuse to marshal (issue #4985).
+	if event.PlayerNamesKnown {
+		metrics.PlayerNames = &controlplanev1.PlayerNames{Names: event.PlayerNames}
+	}
 	msg := &controlplanev1.WorkerMessage{
 		CorrelationId: uuid.New().String(),
 		EmittedAt:     timestamppb.New(t.clock.Now()),
 		Payload: &controlplanev1.WorkerMessage_Event{
 			Event: &controlplanev1.Event{
 				ServerId: event.ServerID,
-				Event: &controlplanev1.Event_Metrics{
-					Metrics: &controlplanev1.Metrics{
-						CpuMillis:   event.CPUMillis,
-						MemoryBytes: event.MemoryBytes,
-						PlayerCount: event.PlayerCount,
-					},
-				},
+				Event:    &controlplanev1.Event_Metrics{Metrics: metrics},
 			},
 		},
 	}

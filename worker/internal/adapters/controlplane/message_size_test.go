@@ -105,7 +105,7 @@ func (s *apiServer) Session(stream controlplanev1.WorkerService_SessionServer) e
 		switch {
 		case msg.GetCommandResult() != nil:
 			s.results <- msg
-		case msg.GetEvent().GetStatusChange() != nil, msg.GetEvent().GetLogLine() != nil:
+		case msg.GetEvent().GetStatusChange() != nil, msg.GetEvent().GetLogLine() != nil, msg.GetEvent().GetMetrics() != nil:
 			s.events <- msg
 		}
 	}

@@ -112,9 +112,18 @@ from mc_server_dashboard_api.identity.adapters.login_attempt_store import (
 from mc_server_dashboard_api.identity.adapters.prune_login_attempts_loop import (
     run_prune_login_attempts_loop,
 )
+from mc_server_dashboard_api.identity.adapters.sweep_refresh_tokens_loop import (
+    run_sweep_refresh_tokens_loop,
+)
+from mc_server_dashboard_api.identity.adapters.unit_of_work import (
+    SqlAlchemyUnitOfWork as IdentityUnitOfWork,
+)
 from mc_server_dashboard_api.identity.api import admin_users, auth, users
 from mc_server_dashboard_api.identity.application.prune_login_attempts import (
     PruneLoginAttempts,
+)
+from mc_server_dashboard_api.identity.application.sweep_refresh_tokens import (
+    SweepRefreshTokens,
 )
 from mc_server_dashboard_api.logging import configure_logging, route_uvicorn_logging
 from mc_server_dashboard_api.middleware import (
@@ -338,6 +347,11 @@ _TRANSFER_DEADLINE_MARGIN_SECONDS = 60
 # #957). The window is configured in *days* (relay.session_retention_days), so an
 # hourly resolution is far finer than needed while keeping the table bounded.
 _SESSION_PRUNE_TICK_SECONDS = 3600.0
+
+# How often the refresh_token expiry sweep wakes (DATABASE.md Section 4, issue
+# #4829). No endpoint's answer depends on it, so the cadence bounds only how long
+# an expired row stays in the table.
+_REFRESH_TOKEN_SWEEP_TICK_SECONDS = 3600.0
 
 
 def _resolve_config_file() -> Path | None:
@@ -1191,6 +1205,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         )
         logging.getLogger(__name__).info("login_attempt prune loop started")
+        # Expired refresh_token rows (DATABASE.md Section 4, issue #4829).
+        # Ungated on the control plane for the same reason as the prune above.
+        refresh_token_sweep_task = asyncio.create_task(
+            run_sweep_refresh_tokens_loop(
+                SweepRefreshTokens(
+                    uow=IdentityUnitOfWork(create_session_factory(engine)),
+                    clock=IdentitySystemClock(),
+                ),
+                tick_seconds=_REFRESH_TOKEN_SWEEP_TICK_SECONDS,
+            )
+        )
+        logging.getLogger(__name__).info("refresh_token sweep loop started")
         # Watch the store's capacity (issue #4151): a reading at once and then
         # every minute, for the admin Overview and the scheduled-backup guard,
         # so it starts before the scheduler. Not gated on the control plane: the
@@ -1735,6 +1761,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             prune_attempts_task.cancel()
             with suppress(asyncio.CancelledError):
                 await prune_attempts_task
+            refresh_token_sweep_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await refresh_token_sweep_task
             if session_prune_task is not None:
                 session_prune_task.cancel()
                 with suppress(asyncio.CancelledError):

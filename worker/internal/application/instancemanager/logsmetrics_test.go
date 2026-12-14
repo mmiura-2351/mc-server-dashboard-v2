@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -33,7 +34,10 @@ func newRichInstance(id string) *richInstance {
 		serverID: id,
 		events:   make(chan execution.StatusEvent, 8),
 		logs:     make(chan execution.LogEvent, 8),
-		sample:   execution.MetricsSample{ServerID: id, CPUMillis: 100, MemoryBytes: 2048},
+		sample: execution.MetricsSample{
+			ServerID: id, CPUMillis: 100, MemoryBytes: 2048,
+			PlayerCount: 2, PlayerNames: []string{"Alex", "Steve"}, PlayerNamesKnown: true,
+		},
 	}
 	i.events <- execution.StatusEvent{ServerID: id, State: execution.StateRunning}
 	return i
@@ -220,7 +224,8 @@ func TestManagerEmitsMetricsOnCadence(t *testing.T) {
 
 	select {
 	case ev := <-m.Metrics():
-		if ev.ServerID != s1 || ev.CPUMillis != 100 || ev.MemoryBytes != 2048 {
+		if ev.ServerID != s1 || ev.CPUMillis != 100 || ev.MemoryBytes != 2048 || ev.PlayerCount != 2 ||
+			!ev.PlayerNamesKnown || !slices.Equal(ev.PlayerNames, []string{"Alex", "Steve"}) {
 			t.Fatalf("metrics = %+v", ev)
 		}
 	case <-time.After(2 * time.Second):
