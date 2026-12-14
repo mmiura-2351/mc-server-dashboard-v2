@@ -362,7 +362,7 @@ async def test_an_extract_judges_each_member_joined_to_its_directory(
 
 async def test_a_255_byte_name_is_written_and_rewritten(doors: _Doors) -> None:
     # The second write retains the first as a version. On fs both go through a
-    # temp sibling, whose name must not be built from the target's (issue #3973).
+    # staged file, whose name must not be built from the target's (issue #3973).
     name = "n" * 255
 
     await doors.write(name, b"one")
