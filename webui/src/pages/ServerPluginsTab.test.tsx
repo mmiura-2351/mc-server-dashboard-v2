@@ -728,6 +728,7 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
               depth: 0,
               required_by: null,
               blocked: true,
+              conflicting: true,
             },
           ],
           validation: EMPTY_VALIDATION,
@@ -772,6 +773,7 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
               depth: 0,
               required_by: null,
               blocked: true,
+              conflicting: true,
             },
           ],
           validation: EMPTY_VALIDATION,
@@ -792,6 +794,109 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
       ).toBeInTheDocument();
     });
     expect(screen.queryByText(/ARCHPROJECTID/)).not.toBeInTheDocument();
+  });
+
+  // The plans the API gives when fabric-api, which a rival conflicts with,
+  // requires a project (#1304): that entry is blocked as an orphan.
+  const BLOCKED_FABRIC_API = {
+    dep_identifier: "fabric-api",
+    kind: "manifest",
+    required_range: "",
+    status: "needs_import",
+    will_import: {
+      project_id: "FABRICAPI",
+      version_id: "VER1",
+      slug: "fabric-api",
+      version_number: "0.92.0",
+    },
+    depth: 0,
+    required_by: null,
+    blocked: true,
+    conflicting: true,
+    disabled_providers: [],
+  };
+  const ORPHAN = {
+    kind: "catalog",
+    required_range: "",
+    depth: 1,
+    required_by: "fabric-api",
+    blocked: true,
+    conflicting: false,
+    disabled_providers: [],
+  };
+
+  // The plan's second entry is `entry` over ORPHAN's fields.
+  const openResolvePlan = async (entry: Record<string, unknown>) => {
+    mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+    mockApi.post.mockImplementation((url: string) => {
+      if (url.endsWith("/plugins/resolve")) {
+        return Promise.resolve({
+          entries: [BLOCKED_FABRIC_API, { ...ORPHAN, ...entry }],
+          validation: EMPTY_VALIDATION,
+        });
+      }
+      return Promise.resolve({});
+    });
+    renderTab();
+    fireEvent.click(await screen.findByText("Resolve dependencies"));
+    await screen.findByText(/fabric-api cannot be installed/);
+  };
+
+  // The server already has the project.
+  const SATISFIED_ORPHAN = {
+    dep_identifier: "DEEPLIB",
+    status: "already_satisfied",
+    will_import: null,
+  };
+
+  it("keeps a blocked installed dependency out of Already satisfied (#5028)", async () => {
+    await openResolvePlan(SATISFIED_ORPHAN);
+
+    expect(screen.queryByText("Already satisfied")).not.toBeInTheDocument();
+  });
+
+  it("does not say a blocked installed dependency cannot be installed (#5028)", async () => {
+    await openResolvePlan(SATISFIED_ORPHAN);
+
+    expect(
+      screen.queryByText(/DEEPLIB cannot be installed/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not say an orphan of a blocked import conflicts (#5028)", async () => {
+    // The catalog has the project, and nothing conflicts with it.
+    await openResolvePlan({
+      dep_identifier: "CHILDLIB",
+      status: "needs_import",
+      will_import: {
+        project_id: "CHILDLIB",
+        version_id: "CHILDV1",
+        slug: "child-lib",
+        version_number: "2.0.0",
+      },
+    });
+
+    expect(screen.queryByText(/child-lib .*conflicts/)).not.toBeInTheDocument();
+  });
+
+  it("does not say an import conflicts with an installed plugin (#5028)", async () => {
+    // Modrinth marks fabric-api and cloth-config, both to be imported,
+    // incompatible with each other: neither conflicts with an installed one.
+    await openResolvePlan({
+      ...BLOCKED_FABRIC_API,
+      dep_identifier: "cloth-config",
+      will_import: {
+        project_id: "CLOTHCFG",
+        version_id: "CLOTHV1",
+        slug: "cloth-config",
+        version_number: "13.0.0",
+      },
+    });
+
+    expect(screen.getByText(/cloth-config cannot be installed/)).toBeVisible();
+    expect(
+      screen.queryAllByText(/installed plugin/).map((e) => e.textContent),
+    ).toEqual([]);
   });
 
   it("lists a dependency to enable instead of the all-clear (#4744)", async () => {
