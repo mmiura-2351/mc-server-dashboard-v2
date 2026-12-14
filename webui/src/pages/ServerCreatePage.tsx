@@ -59,7 +59,8 @@ const CPU_ALLOCATION_FLOOR_MILLIS = 100;
 const CPU_ALLOCATION_CEILING_MILLIS = 128_000;
 
 // A non-blank input is valid only as a whole number within range; blank is
-// always allowed (the key is omitted so the server falls back to the default).
+// always allowed (the key is omitted, so the server gets the operator default,
+// else runs under the operator max, else with no limit; #4772).
 // The ceiling can be overridden by the operator-configurable max (#1069).
 function memoryLimitValid(
   value: string,
@@ -269,10 +270,42 @@ function NewServerWizard({ communityId }: { communityId: string }) {
     typeof metaQuery.data?.default_memory_limit_mb === "number"
       ? metaQuery.data.default_memory_limit_mb
       : null;
-  const maxMemoryLimitMb: number =
+  const operatorMaxMemoryLimitMb: number | null =
     typeof metaQuery.data?.max_memory_limit_mb === "number"
       ? metaQuery.data.max_memory_limit_mb
-      : MEMORY_LIMIT_DEFAULT_CEILING_MIB;
+      : null;
+  const maxMemoryLimitMb: number =
+    operatorMaxMemoryLimitMb ?? MEMORY_LIMIT_DEFAULT_CEILING_MIB;
+  // What a blank field does at create (#4772): it takes the operator default
+  // when one is set, else it runs under the operator max, else with no limit.
+  // The placeholder, hint and range error say which; the last two cases use the
+  // Settings tab's texts.
+  const memoryLimitBlankText =
+    defaultMemoryLimitMb !== null
+      ? {
+          placeholder: t("serverCreate.memoryLimitDefault"),
+          hint: t("serverCreate.memoryLimitHint"),
+          range: t("serverCreate.memoryLimitRange"),
+        }
+      : operatorMaxMemoryLimitMb !== null
+        ? {
+            placeholder: t("serverDetail.settings.memoryLimitPlaceholderMax", {
+              max: operatorMaxMemoryLimitMb,
+            }),
+            hint: t("serverDetail.settings.memoryLimitHintMax", {
+              max: operatorMaxMemoryLimitMb,
+            }),
+            range: t("serverDetail.settings.memoryLimitRangeMax", {
+              max: operatorMaxMemoryLimitMb,
+            }),
+          }
+        : {
+            placeholder: t(
+              "serverDetail.settings.memoryLimitPlaceholderNoLimit",
+            ),
+            hint: t("serverDetail.settings.memoryLimitHintNoLimit"),
+            range: t("serverDetail.settings.memoryLimitRangeNoLimit"),
+          };
 
   const versionsQuery = useQuery({
     queryKey: ["versions", type],
@@ -567,17 +600,17 @@ function NewServerWizard({ communityId }: { communityId: string }) {
               id="memory-limit-input"
               type="number"
               value={memoryLimit}
-              placeholder={t("serverCreate.memoryLimitDefault")}
+              placeholder={memoryLimitBlankText.placeholder}
               onChange={(e) => {
                 setMemoryLimitTouched(true);
                 setMemoryLimit(e.target.value);
               }}
             />
             {memoryLimitOk ? (
-              <div className="hint">{t("serverCreate.memoryLimitHint")}</div>
+              <div className="hint">{memoryLimitBlankText.hint}</div>
             ) : (
               <div className="error" role="alert">
-                {t("serverCreate.memoryLimitRange")}
+                {memoryLimitBlankText.range}
               </div>
             )}
           </div>

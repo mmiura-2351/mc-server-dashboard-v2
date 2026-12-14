@@ -104,7 +104,9 @@ from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     HeldLifecycleLock,
     LifecycleLock,
 )
-from mc_server_dashboard_api.servers.domain.memory_limit import memory_limit_from_config
+from mc_server_dashboard_api.servers.domain.memory_limit import (
+    effective_memory_limit_mb,
+)
 from mc_server_dashboard_api.servers.domain.notifier import ServerNotifier
 from mc_server_dashboard_api.servers.domain.plugin import (
     CATALOG_SOURCES,
@@ -1414,10 +1416,13 @@ class FakeServerRepository(ServerRepository):
         return count
 
     async def running_assignment_ids_for_worker(
-        self, worker_id: WorkerId
+        self, worker_id: WorkerId, *, max_memory_limit_mb: int | None
     ) -> dict[str, int]:
         return {
-            str(server.id.value): memory_limit_from_config(server.config) or 0
+            str(server.id.value): effective_memory_limit_mb(
+                server.config, max_memory_limit_mb
+            )
+            or 0
             for server in self.by_id.values()
             if server.assigned_worker_id == worker_id
             and server.desired_state is DesiredState.RUNNING

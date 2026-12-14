@@ -35,6 +35,7 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/regioncheck"
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/scratchformat"
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/session"
+	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/javaproperties"
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/nofollow"
 )
 
@@ -3336,24 +3337,23 @@ func (m *Manager) launchReserved(ctx context.Context, cmd session.Command, drive
 		return res
 	}
 
-	// Seed server.properties when the working set has none (issue #2826): the
-	// seed is what the API gives a newly created server, its assigned game port
-	// and the RCON triple. Without it the driver resolves the ports from
-	// Minecraft's defaults, 25565 and 25575, and the file the server then
-	// generates has RCON off, so the server either collides with the relay's
-	// port or runs with no console. It is written past the guard above, so only
-	// into a working set the Worker holds, and as an EditFile is. Anything at the
-	// name, a link or a FIFO included, is left for the driver to judge. A write
-	// that fails fails the launch, as a failed edit does. The seed holds the
-	// RCON password, so the log line names the server only.
-	if len(cmd.PropertiesSeed) > 0 && serverPropertiesAbsent(workingDir) {
-		if res := m.writeFile(ctx, cmd.CommandID, cmd.ServerID, serverPropertiesFile, cmd.PropertiesSeed); !res.Success {
+	// Apply the start's server.properties seed at every launch (issues #2826,
+	// #4769). The API renders it for each start from the server's assigned game
+	// port and a fresh RCON password, and the driver is given its two ports, so
+	// the launch container publishes them whatever the file names when it is
+	// created. The file is the server's own code's to rewrite, so the launch
+	// never trusts its port or RCON lines. It is written past the guard above,
+	// so only into a working set the Worker holds, and past endLeftovers, so no
+	// process of the server runs and no RCON connection spans the new password.
+	// An empty seed, a server with no assigned port, writes nothing, and the
+	// driver reads the ports from the file.
+	var gamePort, rconPort int
+	if len(cmd.PropertiesSeed) > 0 {
+		var res session.CommandResult
+		if gamePort, rconPort, res = m.applyPropertiesSeed(ctx, cmd, workingDir); !res.Success {
 			m.releaseFailedLaunch(ctx, cmd.ServerID)
-			res.ErrorMessage = fmt.Sprintf("instancemanager: start refused: writing the %s seed before the launch: %s",
-				serverPropertiesFile, res.ErrorMessage)
 			return res
 		}
-		m.logger.Warn("launch seeded server.properties: the working set had none", "server_id", cmd.ServerID)
 	}
 
 	// Write the launch's edits (issue #3271): the player-group files the API
@@ -3378,6 +3378,8 @@ func (m *Manager) launchReserved(ctx context.Context, cmd session.Command, drive
 		MinecraftVersion: cmd.MinecraftVersion,
 		JarRelpath:       cmd.JarRelpath,
 		LaunchMode:       launchMode,
+		GamePort:         gamePort,
+		RCONPort:         rconPort,
 		// The wire carries the memory LIMIT in bytes (#706); the spec carries it in
 		// MiB. 0 stays 0 (unset -> default heap). Truncating to MiB is exact for any
 		// real limit (the API only ever sends whole-MiB values).
@@ -3419,19 +3421,73 @@ func (m *Manager) launchReserved(ctx context.Context, cmd session.Command, drive
 // working set (serverproperties.FileName, an adapter this layer does not import).
 const serverPropertiesFile = "server.properties"
 
-// serverPropertiesAbsent reports whether nothing at all is at server.properties
-// in workingDir, judged without following a link: the one case in which the
-// driver takes Minecraft's default ports instead of reading the file (issue
-// #2826). A link, dangling or not, a FIFO, a directory and a file are all
-// something, and so is a name that cannot be looked at.
-func serverPropertiesAbsent(workingDir string) bool {
+// seededKeys are the server.properties keys a launch takes from the start's seed
+// (issue #4769): the port the platform assigned the server and the RCON triple
+// the Worker reaches it with. The seed's other line, sync-chunk-writes, is a
+// default for a new file and is never applied to an existing one.
+var seededKeys = []string{"server-port", "enable-rcon", "rcon.port", "rcon.password"}
+
+// applyPropertiesSeed writes the start's seed into the working set's
+// server.properties and returns the game and RCON ports the seed names. With
+// nothing at the name the seed is written whole, as a newly created server's
+// file. Over a regular file the seed's seededKeys lines replace the file's, and
+// every other line is kept (javaproperties.ReplaceKeys). Anything else at the
+// name -- a link, a FIFO, a directory or a file over the cap, which the server's
+// own code can plant -- refuses the launch SERVER_PROPERTIES_UNREADABLE and is
+// left as it is. The file is written as an EditFile is, and a write that fails
+// fails the launch. A seed that names no usable port fails it before anything
+// is read. The seed holds the RCON password, so no result or log line carries
+// it.
+func (m *Manager) applyPropertiesSeed(ctx context.Context, cmd session.Command, workingDir string) (gamePort, rconPort int, res session.CommandResult) {
+	seed := javaproperties.Parse(cmd.PropertiesSeed)
+	gamePort, gameOK := seedPort(seed["server-port"])
+	rconPort, rconOK := seedPort(seed["rcon.port"])
+	if !gameOK || !rconOK {
+		// A malformed command, like an unknown launch mode: the API renders both.
+		return 0, 0, fail(cmd.CommandID, session.CommandErrorInternal,
+			"instancemanager: start refused: the server.properties seed names no usable server-port and rcon.port")
+	}
+
 	dirFd, err := nofollow.OpenDir(workingDir)
 	if err != nil {
-		return false
+		return 0, 0, fail(cmd.CommandID, session.CommandErrorInternal,
+			fmt.Sprintf("instancemanager: start refused: opening the working dir to apply the %s seed: %v", serverPropertiesFile, err))
 	}
-	defer func() { _ = unix.Close(dirFd) }()
-	var st unix.Stat_t
-	return errors.Is(unix.Fstatat(dirFd, serverPropertiesFile, &st, unix.AT_SYMLINK_NOFOLLOW), unix.ENOENT)
+	current, err := nofollow.ReadFileAt(dirFd, serverPropertiesFile, MaxFileBytes)
+	_ = unix.Close(dirFd)
+	if errors.Is(err, unix.ENXIO) {
+		// A socket cannot even be opened; it is refused like any other special file.
+		err = nofollow.ErrNotRegular
+	}
+	absent := errors.Is(err, unix.ENOENT)
+	content := cmd.PropertiesSeed
+	switch {
+	case absent:
+	case errors.Is(err, nofollow.ErrSymlink), errors.Is(err, nofollow.ErrNotRegular), errors.Is(err, nofollow.ErrTooLarge):
+		return 0, 0, fail(cmd.CommandID, session.CommandErrorServerPropertiesUnreadable,
+			fmt.Sprintf("instancemanager: start refused: %s %v", filepath.Join(workingDir, serverPropertiesFile), err))
+	case err != nil:
+		return 0, 0, fail(cmd.CommandID, session.CommandErrorInternal,
+			fmt.Sprintf("instancemanager: start refused: reading %s to apply its seed: %v", filepath.Join(workingDir, serverPropertiesFile), err))
+	default:
+		content = javaproperties.ReplaceKeys(current, cmd.PropertiesSeed, seededKeys)
+	}
+
+	if res := m.writeFile(ctx, cmd.CommandID, cmd.ServerID, serverPropertiesFile, content); !res.Success {
+		res.ErrorMessage = fmt.Sprintf("instancemanager: start refused: writing the %s seed before the launch: %s",
+			serverPropertiesFile, res.ErrorMessage)
+		return 0, 0, res
+	}
+	if absent {
+		m.logger.Warn("launch seeded server.properties: the working set had none", "server_id", cmd.ServerID)
+	}
+	return gamePort, rconPort, session.CommandResult{CommandID: cmd.CommandID, Success: true}
+}
+
+// seedPort reads a port of the start's seed: a decimal integer in 1-65535.
+func seedPort(value string) (int, bool) {
+	p, err := strconv.Atoi(value)
+	return p, err == nil && p >= 1 && p <= 65535
 }
 
 // startPumps launches the per-instance fan-in goroutines for an instance:

@@ -1,6 +1,7 @@
 // Package serverproperties reads a server's server.properties out of its working
-// set for the adapters that need values from it: the RCON credentials (rcon) and
-// the container driver's published ports (containerdriver). The relay tunnel and
+// set for the adapters that need values from it: the RCON credentials (rcon) and,
+// for a start that carried no server.properties seed (issue #4769), the container
+// driver's published ports (containerdriver). The relay tunnel and
 // the RCON dial use the ports recorded at launch instead of reading the file
 // (issue #4513). It returns the file's bytes; parsing stays with
 // internal/javaproperties, in the charset each caller needs. GamePort and

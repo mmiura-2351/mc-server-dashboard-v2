@@ -686,10 +686,11 @@ def set_rcon_properties(content: bytes, *, password: str) -> bytes:
     place or appended), so a fresh or imported ``server.properties`` with RCON off
     or a stray port is corrected. ``rcon.password`` is set to ``password`` only when
     the file has no live password line or its value is empty: a non-empty existing
-    password is preserved, so an importer's known credential keeps working -- in
-    whatever spelling the file used, since "what the file already says" is read
-    with the same Java rules the worker reads it with. Other lines and their order
-    are preserved; the result ends with a single trailing newline.
+    password is preserved -- in whatever spelling the file used, since "what the
+    file already says" is read with the same Java rules the worker reads it with.
+    It works only until the server's next start, which writes a fresh one (issue
+    #4769). Other lines and their order are preserved; the result ends with a
+    single trailing newline.
     """
 
     content = _set_property(content, _ENABLE_RCON_KEY, "true")
@@ -708,8 +709,10 @@ def new_server_properties(*, game_port: int, rcon_password: str) -> bytes:
     writes a shutdown save takes minutes (#3436). That key is a default, not a
     platform-managed one: it is not in :data:`PLATFORM_MANAGED_KEYS`, so the
     user's own value replaces it and no platform write touches it again. This is
-    the seed for a server that has no file yet; a file that exists is never
-    given the key, so an imported or restored server keeps what its file says.
+    the seed for a server that has no file yet, and each start's seed (issue
+    #4769): over a file that exists the worker applies only the port and RCON
+    lines, so such a file is never given the key, and an imported or restored
+    server keeps what its file says.
     """
 
     content = set_rcon_properties(
@@ -797,7 +800,9 @@ def _platform_managed_values(content: bytes) -> dict[str, list[str]]:
     return values
 
 
-def changed_platform_managed_keys(current: bytes, incoming: bytes) -> list[str]:
+def changed_platform_managed_keys(
+    current: bytes, incoming: bytes, *, at_rest: bool = False
+) -> list[str]:
     """Return the platform-managed keys *incoming* changes relative to *current*.
 
     The comparison is against the file's own current bytes, not against the DB:
@@ -828,6 +833,12 @@ def changed_platform_managed_keys(current: bytes, incoming: bytes) -> list[str]:
     diverge in these very keys (Minecraft's boot rewrite fills in defaults the
     seeded file omits), so comparing against the wrong one refuses honest edits.
 
+    With *at_rest* (the Storage copy), ``rcon.password`` is not compared. Every
+    start writes a fresh one over it (issue #4769), so a password at rest is
+    never the one a server runs with, and every copy retained before the last
+    start holds an older one. A running server's password is the one the worker
+    dials with, so the comparison against the live working set keeps it.
+
     Byte-identical files change nothing and are not parsed at all: the parse is
     a pure function of the bytes, so it could only read the same values twice
     -- two full parses, at the edit size limit, for a save that changed nothing
@@ -842,6 +853,7 @@ def changed_platform_managed_keys(current: bytes, incoming: bytes) -> list[str]:
         key
         for key in PLATFORM_MANAGED_KEYS
         if current_values.get(key, []) != incoming_values.get(key, [])
+        and not (at_rest and key == _RCON_PASSWORD_KEY)
     )
 
 
@@ -956,9 +968,9 @@ def apply_platform_properties(
       file's own value is left alone rather than replaced by a guess.
     - The RCON triple goes through :func:`set_rcon_properties`: ``enable-rcon`` and
       ``rcon.port`` are enforced, while a non-empty ``rcon.password`` already in
-      *content* is preserved -- the file is that credential's only source of truth
-      (#335), so a republished file that carries a working one keeps it, and
-      ``rcon_password`` only fills in a missing or empty one.
+      *content* is preserved (#335) until the server's next start writes a fresh
+      one (issue #4769), and ``rcon_password`` only fills in a missing or empty
+      one.
     - The resource-pack keys come from the assignment: ``None`` clears all four
       (the server has no pack), and a ``prompt`` of ``None`` removes just the
       prompt key, since "no prompt" is what the assignment row then says.

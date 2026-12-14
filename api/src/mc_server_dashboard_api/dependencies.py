@@ -2329,6 +2329,7 @@ def get_start_server(
         start_intent_lock=request.app.state.start_intent_lock,
         nothing_held=request.app.state.nothing_held,
         audit=recorder,
+        max_memory_limit_mb=get_settings(request).memory_limit.max_mb,
     )
 
 

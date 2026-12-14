@@ -106,7 +106,10 @@ async def _seed_community(engine: AsyncEngine) -> uuid.UUID:
 
 
 async def _create_server(
-    engine: AsyncEngine, community_id: uuid.UUID, name: str
+    engine: AsyncEngine,
+    community_id: uuid.UUID,
+    name: str,
+    config: dict[str, object] | None = None,
 ) -> ServerId:
     factory = create_session_factory(engine)
     create = CreateServer(
@@ -122,7 +125,7 @@ async def _create_server(
         mc_edition="java",
         mc_version="1.21.1",
         server_type="vanilla",
-        config={},
+        config=dict(config or {}),
     )
     return server.id
 
@@ -959,11 +962,46 @@ async def test_sink_returns_running_assignment_ids(engine: AsyncEngine) -> None:
         await uow.commit()
 
     sink = ServersServerStateSink(
-        factory, clock=FakeClock(_NOW), real_time_events=InProcessRealTimeEvents()
+        factory,
+        clock=FakeClock(_NOW),
+        real_time_events=InProcessRealTimeEvents(),
+        max_memory_limit_mb=2048,
     )
     ids = await sink.running_assignment_ids(worker_id=str(worker))
-    # id -> declared memory (#843); these servers declare no limit, so 0.
-    assert ids == {str(running.value): 0}
+    # id -> declared memory (#843); these servers declare no limit, so they count
+    # at the operator's max, as their placement counted them (issue #4772).
+    assert ids == {str(running.value): 2048}
+
+
+async def test_sink_counts_a_stored_limit_above_the_operator_max_at_the_max(
+    engine: AsyncEngine,
+) -> None:
+    # A limit stored before the operator lowered memory_limit.max_mb counts at the
+    # max in the reconnect tally, as its start placed it (issue #5042).
+    community_id = await _seed_community(engine)
+    worker = uuid.uuid4()
+    factory = create_session_factory(engine)
+    server_id = await _create_server(
+        engine, community_id, "survival", config={"memory_limit_mb": 4096}
+    )
+    async with ServersUnitOfWork(factory, InProcessRealTimeEvents()) as uow:
+        server = await uow.servers.get_by_id(server_id)
+        assert server is not None
+        server.assigned_worker_id = WorkerId(worker)
+        server.desired_state = DesiredState.RUNNING
+        await uow.servers.update_lifecycle(
+            server, expected_from=DesiredState.STOPPED, expected_assigned_worker_id=None
+        )
+        await uow.commit()
+
+    sink = ServersServerStateSink(
+        factory,
+        clock=FakeClock(_NOW),
+        real_time_events=InProcessRealTimeEvents(),
+        max_memory_limit_mb=2048,
+    )
+    ids = await sink.running_assignment_ids(worker_id=str(worker))
+    assert ids == {str(server_id.value): 2048}
 
 
 async def test_repository_running_assignment_ids_for_worker(
@@ -985,11 +1023,15 @@ async def test_repository_running_assignment_ids_for_worker(
 
     async with factory() as session:
         repo = SqlAlchemyServerRepository(session)
-        assert await repo.running_assignment_ids_for_worker(WorkerId(worker)) == {
-            str(server_id.value): 0
-        }
+        # No limit and no operator max: the server counts 0.
+        assert await repo.running_assignment_ids_for_worker(
+            WorkerId(worker), max_memory_limit_mb=None
+        ) == {str(server_id.value): 0}
         assert (
-            await repo.running_assignment_ids_for_worker(WorkerId(uuid.uuid4())) == {}
+            await repo.running_assignment_ids_for_worker(
+                WorkerId(uuid.uuid4()), max_memory_limit_mb=None
+            )
+            == {}
         )
 
 

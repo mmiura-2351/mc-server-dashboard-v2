@@ -117,6 +117,67 @@ func TestDialsUseThePortsPublishedAtLaunch(t *testing.T) {
 	}
 }
 
+// A start that carries ports publishes them, not the ones server.properties names
+// when the launch container is created (issue #4769). The file is the server's
+// own to rewrite, and a Forge installer runs the server's code with the working
+// set mounted before the launch container is created.
+func TestLaunchPublishesTheSpecPorts(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// launch starts s from dir until it runs and returns the driver and the
+		// launch container's create spec.
+		launch func(t *testing.T, dir string, s execution.InstanceSpec) (*Driver, CreateSpec)
+	}{
+		{"jar launch at start", func(t *testing.T, _ string, s execution.InstanceSpec) (*Driver, CreateSpec) {
+			docker := newFakeDocker()
+			drv := newTestDriver(docker, nil, errors.New("no rcon"))
+			inst, err := drv.Start(context.Background(), s)
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			drainTo(t, inst.Events(), execution.StateRunning)
+			return drv, docker.createSpec
+		}},
+		{"forge launch after the installer rewrote the file", func(t *testing.T, dir string, s execution.InstanceSpec) (*Driver, CreateSpec) {
+			docker := newForgeFakeDocker()
+			drv := forgeDriver(docker)
+			s.LaunchMode = execution.LaunchModeForgeArgsfile
+			inst, err := drv.Start(context.Background(), s)
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			writeArgsfile(t, dir)
+			writeProperties(t, dir, "server-port=25567\nrcon.port=25576\n")
+			docker.exit("mcsd-s1-install", 0, nil)
+			drainTo(t, inst.Events(), execution.StateRunning)
+			return drv, docker.createSpecs[1]
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeProperties(t, dir, "server-port=5432\nrcon.port=6379\n")
+			s := spec()
+			s.WorkingDir = dir
+			s.GamePort, s.RCONPort = 26590, 26591
+			d, launch := tc.launch(t, dir, s)
+
+			want := []PortMapping{
+				{ContainerPort: "26590", HostIP: "0.0.0.0", HostPort: "26590"},
+				{ContainerPort: "26591", HostIP: rconBindIP, HostPort: ""},
+			}
+			if !slices.Equal(launch.Ports, want) {
+				t.Errorf("launch Ports = %v, want the spec's %v", launch.Ports, want)
+			}
+			if got := launch.Labels[labelRCONPort]; got != "26591" {
+				t.Errorf("launch label %s = %q, want the spec's 26591", labelRCONPort, got)
+			}
+			if got, err := d.GamePort("s1"); got != 26590 || err != nil {
+				t.Errorf("tunnel game port = %d, %v, want the spec's 26590", got, err)
+			}
+		})
+	}
+}
+
 // A launch container whose server exits before the read of its RCON host port,
 // as a JVM that fails fast does on a slow daemon, publishes nothing to read. The
 // launch still goes on, so the exit is reported as the server's crash, explained

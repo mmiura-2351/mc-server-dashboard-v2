@@ -558,10 +558,11 @@ class ControlPlane(abc.ABC):
         ``edits`` are written into the working set right before the launch, and a
         write that fails fails the start without launching (issue #3271).
 
-        ``server_properties_seed`` is written before the launch only when the
-        working set has no ``server.properties``, and by a restart's relaunch on
-        the same terms (issue #2826). Empty writes nothing. It holds the RCON
-        password and is never logged.
+        ``server_properties_seed`` is applied before every launch, a restart's
+        relaunch included: written whole when the working set has no
+        ``server.properties``, and as its port and RCON lines over a regular one,
+        and the launch container publishes its ports (issues #2826, #4769).
+        Empty writes nothing. It holds the RCON password and is never logged.
 
         The command is queued for the Worker before the first suspension. The
         start's last check is synchronous with that enqueue, so a stop sent later
