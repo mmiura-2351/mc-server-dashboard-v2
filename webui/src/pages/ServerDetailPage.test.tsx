@@ -346,6 +346,7 @@ const CONTENT_TAB_CASES = [
   { serverType: "paper", visible: "plugins", hidden: ["mods"] },
   { serverType: "fabric", visible: "mods", hidden: ["plugins"] },
   { serverType: "forge", visible: "mods", hidden: ["plugins"] },
+  { serverType: "neoforge", visible: "mods", hidden: ["plugins"] },
   { serverType: "vanilla", visible: null, hidden: ["plugins", "mods"] },
 ] as const;
 

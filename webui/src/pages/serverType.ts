@@ -5,5 +5,9 @@
  * and the Plugins tab's nouns and Side column all read it.
  */
 export function isModLoader(serverType: string): boolean {
-  return serverType === "fabric" || serverType === "forge";
+  return (
+    serverType === "fabric" ||
+    serverType === "forge" ||
+    serverType === "neoforge"
+  );
 }

@@ -2042,8 +2042,8 @@ export const ja: Record<TranslationKey, string> = {
 
   // Plugins tab (issue #1153).
   "serverDetail.tab.plugins": "プラグイン",
-  // Loader-aware tab label + noun (#1320): Fabric/Forge は Mod、Paper はプラグイン
-  // を管理する。日本語では語形は一つだが、英語の `{nouns}` / `{noun}` / `{Noun}`
+  // Loader-aware tab label + noun (#1320): Fabric/Forge/NeoForge は Mod、Paper は
+  // プラグインを管理する。日本語では語形は一つだが、英語の `{nouns}` / `{noun}` / `{Noun}`
   // と対になるよう三つのキーを揃える。
   "serverDetail.tab.mods": "Mod",
   "plugins.contentNoun.plural.plugins": "プラグイン",

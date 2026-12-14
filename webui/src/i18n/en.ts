@@ -2304,10 +2304,11 @@ export const en = {
   // Plugins tab (issue #1153). One contiguous block to keep merge conflicts
   // with sibling i18n PRs minimal.
   "serverDetail.tab.plugins": "Plugins",
-  // Loader-aware tab label + noun (#1320): Fabric/Forge servers manage mods,
-  // Paper manages plugins. Three grammatical forms feed the `{…}` placeholders
-  // in the tab strings: `{nouns}` lowercase plural, `{noun}` lowercase
-  // singular, `{Noun}` capitalized singular (Japanese has one invariant form).
+  // Loader-aware tab label + noun (#1320): Fabric/Forge/NeoForge servers manage
+  // mods, Paper manages plugins. Three grammatical forms feed the `{…}`
+  // placeholders in the tab strings: `{nouns}` lowercase plural, `{noun}`
+  // lowercase singular, `{Noun}` capitalized singular (Japanese has one
+  // invariant form).
   "serverDetail.tab.mods": "Mods",
   "plugins.contentNoun.plural.plugins": "plugins",
   "plugins.contentNoun.plural.mods": "mods",
