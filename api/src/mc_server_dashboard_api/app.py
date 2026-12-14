@@ -1124,6 +1124,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     create_session_factory(engine), clock=AuditSystemClock()
                 )
             ),
+            # A server with no memory limit of its own counts at the operator's
+            # max in the tally a reconnecting Worker is rebuilt from (#4772).
+            max_memory_limit_mb=settings.memory_limit.max_mb,
         )
         # A final-snapshot result that arrives after its dispatch timed out — a
         # failure, canonically a TRANSFER_FAILED once the worker's transfer bound
@@ -1377,6 +1380,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                 clock=AuditSystemClock(),
                             )
                         ),
+                        max_memory_limit_mb=settings.memory_limit.max_mb,
                     ),
                     stop_server=StopServer(
                         uow=ServersUnitOfWork(
@@ -1536,6 +1540,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             create_session_factory(engine), clock=AuditSystemClock()
                         )
                     ),
+                    max_memory_limit_mb=settings.memory_limit.max_mb,
                 ),
                 make_stop_server=lambda: StopServer(
                     uow=ServersUnitOfWork(

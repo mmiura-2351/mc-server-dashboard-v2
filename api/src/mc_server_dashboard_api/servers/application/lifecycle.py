@@ -231,7 +231,7 @@ from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     NullLifecycleLock,
 )
 from mc_server_dashboard_api.servers.domain.memory_limit import (
-    memory_limit_from_config,
+    effective_memory_limit_mb,
 )
 from mc_server_dashboard_api.servers.domain.server_properties import (
     eula_accepted,
@@ -848,6 +848,10 @@ class StartServer:
     # #4728, ``_record_running``). Production wires the real recorder; the
     # default only serves the call sites (unit tests) that assert no audit row.
     audit: AuditRecorder = NullAuditRecorder()
+    # The operator's ``memory_limit.max_mb``, which a server with no limit of its
+    # own runs and is placed under (issue #4772). ``None``: no ceiling, so such a
+    # server runs with no limit.
+    max_memory_limit_mb: int | None = None
 
     async def __call__(
         self,
@@ -1975,9 +1979,12 @@ class StartServer:
         if dispatch is not None:
             dispatch.attempted = True
         # Source the per-server memory limit from the config blob (#705 helper) and
-        # convert MiB -> bytes for the wire (#706). Unset -> 0, so the Worker driver
-        # keeps picking a default heap (pre-#706 behavior).
-        memory_limit_mb = memory_limit_from_config(server.config)
+        # convert MiB -> bytes for the wire (#706). Unset runs under the operator's
+        # max (issue #4772); with no max either -> 0, so the Worker driver keeps
+        # picking a default heap (pre-#706 behavior).
+        memory_limit_mb = effective_memory_limit_mb(
+            server.config, self.max_memory_limit_mb
+        )
         memory_limit_bytes = (
             memory_limit_mb * 1024 * 1024 if memory_limit_mb is not None else 0
         )
@@ -2260,7 +2267,9 @@ class StartServer:
         )
         placed = await self.control_plane.place(
             server_id=server.id,
-            memory_limit_mb=memory_limit_from_config(server.config),
+            memory_limit_mb=effective_memory_limit_mb(
+                server.config, self.max_memory_limit_mb
+            ),
             committed_by_worker=committed,
             pinned_worker_id=server.pinned_worker_id,
         )

@@ -107,9 +107,14 @@ class ServersServerStateSink(ServerStateSink):
         bedrock_tunnel_port: int = 0,
         stop_control_plane: ControlPlane | None = None,
         audit: AuditRecorder | None = None,
+        max_memory_limit_mb: int | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._clock = clock
+        # The operator's ``memory_limit.max_mb``: a server with no limit of its
+        # own counts at it in the committed-memory tally (issue #4772), as its
+        # placement counted it. ``None``: no ceiling, so such a server counts 0.
+        self._max_memory_limit_mb = max_memory_limit_mb
         # Where a ``running`` report that adopts a live instance is recorded
         # (issue #4728). Production wires the real recorder; left unset, nothing
         # is recorded.
@@ -380,4 +385,6 @@ class ServersServerStateSink(ServerStateSink):
             return {}
         async with self._session_factory() as session:
             repo = SqlAlchemyServerRepository(session)
-            return await repo.running_assignment_ids_for_worker(WorkerId(parsed))
+            return await repo.running_assignment_ids_for_worker(
+                WorkerId(parsed), max_memory_limit_mb=self._max_memory_limit_mb
+            )
