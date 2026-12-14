@@ -67,6 +67,7 @@ import {
   startRefusal,
   statePill,
 } from "./serverState.ts";
+import { isModLoader } from "./serverType.ts";
 import { handleTabKeyDown, panelId, tabId, useTabHash } from "./urlState.ts";
 import { serversKey } from "./useCommunityEvents.ts";
 import { useLifecycleMutation } from "./useLifecycleMutation.ts";
@@ -109,16 +110,9 @@ const TAB_LABEL: Record<Tab, TranslationKey> = {
 /** Server types that do not support plugins/mods (no backend support). */
 const PLUGIN_UNSUPPORTED_TYPES = new Set(["vanilla"]);
 
-/**
- * Server types whose managed content lives in `mods/` rather than `plugins/`,
- * mirroring the backend mapping (servers/domain/plugin.py): Fabric/Forge are
- * mods, Paper is plugins (#1320).
- */
-const MOD_LOADER_TYPES = new Set(["fabric", "forge"]);
-
 /** The loader-aware label key for the content tab (Mods vs Plugins). */
 function pluginTabLabelKey(serverType: string): TranslationKey {
-  return MOD_LOADER_TYPES.has(serverType)
+  return isModLoader(serverType)
     ? "serverDetail.tab.mods"
     : "serverDetail.tab.plugins";
 }

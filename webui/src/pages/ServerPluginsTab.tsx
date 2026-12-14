@@ -47,6 +47,7 @@ import {
   normalizeState,
   serverAssignedKey,
 } from "./serverState.ts";
+import { isModLoader } from "./serverType.ts";
 
 type ServerResponse = components["schemas"]["ServerResponse"];
 type PluginResponse = components["schemas"]["PluginResponse"];
@@ -64,11 +65,6 @@ type ApplyResolutionResponse = components["schemas"]["ApplyResolutionResponse"];
 /** Server types that support plugins/mods. Vanilla does not. */
 function supportsPlugins(serverType: string): boolean {
   return serverType !== "vanilla";
-}
-
-/** Server types whose content is mods, mirroring the backend (#1320). */
-function isModLoader(serverType: string): boolean {
-  return serverType === "fabric" || serverType === "forge";
 }
 
 // Geyser detection mirrors the backend is_geyser_plugin (issue #1541): the
