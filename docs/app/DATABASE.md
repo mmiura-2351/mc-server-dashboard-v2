@@ -264,11 +264,11 @@ valid iff `revoked_at IS NULL AND expires_at > now()`.
 minutes of start), in batches of 10,000 rows, each in its own transaction. No
 endpoint's answer depends on it: a token past its `expires_at` is an unknown
 token everywhere. Refresh and restore refuse it, logout and a superseded cookie
-revoke nothing for it, and the session list and single-session revoke see only
-active tokens (AUTH_API.md Section 7). The sweep reads the table without an
-index, so logins and refreshes pay no index write for it. It takes no session
-lock, and it skips a row another transaction holds (`FOR UPDATE SKIP LOCKED`)
-and deletes it on a later pass.
+revoke nothing for it, the session list shows only active tokens, and a
+single-session revoke decides a hit from them alone (AUTH_API.md Section 7). The
+sweep reads the table without an index, so logins and refreshes pay no index
+write for it. It takes no session lock, and it skips a row another transaction
+holds (`FOR UPDATE SKIP LOCKED`) and deletes it on a later pass.
 
 Logout revokes the presented token's whole chain, not just that token: a refresh
 rotated while its response was still in flight would otherwise leave a valid

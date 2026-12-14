@@ -379,8 +379,8 @@ class RefreshTokenRepository(abc.ABC):
 
         Revoked or not: every reader treats such a token as unknown. Refresh and
         restore refuse it, logout and a superseded cookie revoke nothing for it,
-        and the session list and :meth:`revoke_by_id` see only active tokens. So
-        deleting it changes no answer.
+        the session list shows only active tokens, and :meth:`revoke_by_id`
+        decides a hit from them alone. So deleting it changes no answer.
 
         Takes no session lock, and skips a row another transaction holds locked
         instead of waiting for it; a later call deletes it. Returns the number
