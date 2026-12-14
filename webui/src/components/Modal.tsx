@@ -36,11 +36,16 @@ export function topmostDialog(): HTMLElement | null {
   return dialogStack.at(-1) ?? null;
 }
 
-// The toast stack, registered by ToastProvider, for the trap to include.
+// The toast stack, registered by ToastProvider, for the trap to include and
+// for the Files context menu to open clear of (#5027).
 let toastZone: HTMLElement | null = null;
 
 export function setToastZone(zone: HTMLElement | null): void {
   toastZone = zone;
+}
+
+export function getToastZone(): HTMLElement | null {
+  return toastZone;
 }
 
 // `:disabled`, unlike `[disabled]`, also matches a control inside a disabled

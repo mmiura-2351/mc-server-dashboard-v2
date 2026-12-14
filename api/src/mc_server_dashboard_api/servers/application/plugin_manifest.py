@@ -51,6 +51,9 @@ Robustness contract:
 * ``dependencies`` keeps its first ``_MAX_DEPENDENCY_ENTRIES`` entries, in the
   order its parser reads them (issue #4994). The rest are left out, with a
   warning.
+* ``provides``, a dependency's id and range, and ``mc_versions`` are held to the
+  caps beside ``_MAX_PROVIDES_BYTES`` (issue #5020), with a warning that gives
+  counts, never a value (:func:`stored_manifest`).
 """
 
 from __future__ import annotations
@@ -68,6 +71,7 @@ from mc_server_dashboard_api.servers.application.catalog_deps import (
     MAX_VERSION_CHARS,
     add_copy,
 )
+from mc_server_dashboard_api.servers.application.version_range import MAX_RANGE_CHARS
 from mc_server_dashboard_api.servers.application.zip_entries import (
     file_faults_kept_apart,
     has_more_entries_than,
@@ -131,6 +135,21 @@ _MAX_DEPENDENCY_ENTRIES = 128
 # carried and the compatibility checklist repeated once per finding (67 MB for
 # 32), and its server's export no longer imported (``kept_mod_identifier``).
 _MAX_MOD_ID_CHARS = 128
+
+# The caps on the other strings a manifest stores (issue #5020), which only
+# ``_MAX_MANIFEST_BYTES`` bounded before: a crafted jar of 0.5 to 57 KB stored
+# 2 MiB of any one of them, and its server's export no longer imported. An id
+# in ``provides`` and a dependency's id hold at most ``_MAX_MOD_ID_CHARS``, a
+# dependency's range and each ``mc_versions`` entry at most ``MAX_RANGE_CHARS``,
+# past which a compare already read one as any version (issue #4902). On the 388
+# most-downloaded server-side jars on Modrinth (2026-12) the most measured are a
+# ``provides`` id of 52 characters and 1,482 bytes of ``provides`` (Distant
+# Horizons' 56 ids), a dependency id of 30 characters and a range of 94
+# (FancyMenu), and 124 bytes of ``mc_versions`` (Packet Fixer's 13 entries) with
+# none longer than 18. Each budget is measured as ``json.dumps`` writes it, as
+# ``_MAX_PROVIDED_VERSIONS_BYTES`` is (``stored_manifest``).
+_MAX_PROVIDES_BYTES = 64 * 1024
+_MAX_MC_VERSIONS_BYTES = 4 * 1024
 
 # What ``zipfile`` raises when a jar's own bytes do not read back (issue #3779),
 # each reproduced with a jar that still opens as a zip: ``BadZipFile``,
@@ -293,10 +312,7 @@ def parse_manifest(jar: bytes | BinaryIO, *, server_type: str) -> ParsedManifest
                 result = _with_jar_version(result, jar_manifest)
             elif manifest_name == _FABRIC_MANIFEST:
                 result = _with_nested(result, nested)
-            dependencies = capped_dependencies(
-                result.dependencies, mod_identifier=result.mod_identifier
-            )
-            return _within_budget(replace(result, dependencies=dependencies))
+            return stored_manifest(result)
     return ParsedManifest.empty()
 
 
@@ -878,6 +894,152 @@ def _versions(
     return {pid: [version] for pid in [mod_id, *provides]}
 
 
+def stored_manifest(manifest: ParsedManifest) -> ParsedManifest:
+    """``manifest`` as a plugin row stores it.
+
+    An ingest's :func:`parse_manifest` ends with it, and an import stores each
+    exported entry through it (issue #5020), so both keep the same: nothing but
+    :meth:`ParsedManifest.empty` for an own id past ``_MAX_MOD_ID_CHARS`` (issue
+    #5010), and otherwise ``provides``, ``dependencies`` and ``mc_versions``
+    within their caps (:func:`_kept_provides`, :func:`_kept_dependencies`,
+    :func:`capped_dependencies`, :func:`_kept_mc_versions`), and
+    ``provided_versions`` within its budget (:func:`_within_budget`), with no
+    entry for an id left out of ``provides``.
+    """
+
+    if kept_mod_identifier(manifest.mod_identifier) is None:
+        return ParsedManifest.empty()
+    jar = _jar_name(manifest.mod_identifier)
+    provides = _kept_provides(manifest.provides, jar=jar)
+    left_out = set(manifest.provides).difference(provides, [manifest.mod_identifier])
+    dependencies = capped_dependencies(
+        _kept_dependencies(manifest.dependencies, jar=jar),
+        mod_identifier=manifest.mod_identifier,
+    )
+    return _within_budget(
+        replace(
+            manifest,
+            provides=provides,
+            provided_versions={
+                pid: versions
+                for pid, versions in manifest.provided_versions.items()
+                if pid not in left_out
+            },
+            dependencies=dependencies,
+            mc_versions=_kept_mc_versions(manifest.mc_versions, jar=jar),
+        )
+    )
+
+
+def _jar_name(mod_identifier: str | None) -> str:
+    """The jar a warning names, by its mod id when it has one."""
+
+    return f"jar {mod_identifier!r}" if mod_identifier else "a jar without a mod id"
+
+
+def _kept_provides(provides: list[str], *, jar: str) -> list[str]:
+    """``provides`` within ``_MAX_MOD_ID_CHARS`` an id and ``_MAX_PROVIDES_BYTES``.
+
+    An id past ``_MAX_MOD_ID_CHARS`` is left out whole, since a cut id could name
+    another mod. The others are kept in order while the list takes at most
+    ``_MAX_PROVIDES_BYTES``; the first past it and every id after it are left
+    out. A warning says how many of each.
+    """
+
+    within = [pid for pid in provides if len(pid) <= _MAX_MOD_ID_CHARS]
+    if len(within) < len(provides):
+        _LOG.warning(
+            "%s provides %d ids longer than %d characters; they are not stored",
+            jar,
+            len(provides) - len(within),
+            _MAX_MOD_ID_CHARS,
+        )
+    size = 0
+    for kept, pid in enumerate(within):
+        # An id dumped alone in a list, brackets included, is as long as it is
+        # in the whole list with the ", " after it.
+        size += len(json.dumps([pid]))
+        if size > _MAX_PROVIDES_BYTES:
+            _LOG.warning(
+                "%s provides %d ids past the first %d bytes; they are not stored",
+                jar,
+                len(within) - kept,
+                _MAX_PROVIDES_BYTES,
+            )
+            return within[:kept]
+    return within
+
+
+def _kept_dependencies(
+    dependencies: list[dict[str, object]], *, jar: str
+) -> list[dict[str, object]]:
+    """``dependencies`` without an id past ``_MAX_MOD_ID_CHARS`` or a long range.
+
+    An entry whose id is past the cap is left out, since a cut id could name
+    another mod. A range past ``MAX_RANGE_CHARS`` is never compared (issue
+    #4902), so a ``breaks`` with it is left out, and any other entry keeps its
+    id with the range ``""``, which any version meets as it met that one. An
+    imported entry may hold other values than strings, which are kept as they
+    are. A warning says how many of each.
+    """
+
+    kept: list[dict[str, object]] = []
+    long_ids = long_ranges = 0
+    for dep in dependencies:
+        target = dep.get("mod_identifier")
+        version_range = dep.get("version_range")
+        if isinstance(target, str) and len(target) > _MAX_MOD_ID_CHARS:
+            long_ids += 1
+            continue
+        if isinstance(version_range, str) and len(version_range) > MAX_RANGE_CHARS:
+            long_ranges += 1
+            if dep.get("conflict"):
+                continue
+            dep = {**dep, "version_range": ""}
+        kept.append(dep)
+    if long_ids:
+        _LOG.warning(
+            "%s lists %d dependencies whose id is longer than %d characters; "
+            "they are not stored",
+            jar,
+            long_ids,
+            _MAX_MOD_ID_CHARS,
+        )
+    if long_ranges:
+        _LOG.warning(
+            "%s lists %d dependency ranges longer than %d characters; they are not "
+            "stored",
+            jar,
+            long_ranges,
+            MAX_RANGE_CHARS,
+        )
+    return kept
+
+
+def _kept_mc_versions(mc_versions: list[str], *, jar: str) -> list[str]:
+    """``mc_versions``, or none past ``MAX_RANGE_CHARS`` or ``_MAX_MC_VERSIONS_BYTES``.
+
+    A list with an entry longer than ``MAX_RANGE_CHARS``, or that takes more
+    than ``_MAX_MC_VERSIONS_BYTES``, is left out whole, with a warning. A jar
+    that declares no Minecraft version covers any server version, as an entry
+    past ``MAX_RANGE_CHARS`` already did (issue #4902).
+    """
+
+    if all(len(entry) <= MAX_RANGE_CHARS for entry in mc_versions) and (
+        len(json.dumps(mc_versions)) <= _MAX_MC_VERSIONS_BYTES
+    ):
+        return mc_versions
+    _LOG.warning(
+        "%s declares %d Minecraft versions past %d characters an entry or %d bytes "
+        "in all; they are not stored",
+        jar,
+        len(mc_versions),
+        MAX_RANGE_CHARS,
+        _MAX_MC_VERSIONS_BYTES,
+    )
+    return []
+
+
 def kept_mod_identifier(mod_identifier: str | None) -> str | None:
     """``mod_identifier``, or ``None`` when it is longer than ``_MAX_MOD_ID_CHARS``.
 
@@ -911,7 +1073,7 @@ def capped_dependencies(
         return dependencies
     _LOG.warning(
         "%s lists %d dependency entries past the first %d; they are not stored",
-        f"jar {mod_identifier!r}" if mod_identifier else "a jar without a mod id",
+        _jar_name(mod_identifier),
         dropped,
         _MAX_DEPENDENCY_ENTRIES,
     )

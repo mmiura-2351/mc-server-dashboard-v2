@@ -317,6 +317,78 @@ test("the Files context menu opened at a row's right end stays inside the window
   }
 });
 
+// A toast shows over the Files context menu, so the menu has to open clear of
+// the toast stack at the window's bottom right (issue #5027). It is opened on
+// the last row's right end with the Copy toast showing, then with an error
+// toast showing: a paste with no worker running fails, and an error stays.
+async function expectLastRowMenuClearOfToasts(
+  page: import("@playwright/test").Page,
+  request: import("@playwright/test").APIRequestContext,
+  width: number,
+  height: number,
+) {
+  const rows = await (await openStubbedFilesAt(page, request))(width, height);
+  const openLastRowMenu = async () => {
+    await page.evaluate(() =>
+      window.scrollTo(0, document.documentElement.scrollHeight),
+    );
+    const box = await rows.last().boundingBox();
+    if (box === null) throw new Error("last row has no box");
+    // Inside its rounded top right corner: a toast covers the rest of the
+    // row's right end.
+    await rows.last().click({
+      button: "right",
+      position: { x: box.width - 6, y: 6 },
+    });
+    await expect(page.locator(".file-context-menu")).toBeVisible();
+  };
+  // The items whose centre is under another element, such as a toast.
+  const coveredItems = () =>
+    page.evaluate(() =>
+      Array.from(
+        document.querySelectorAll(".file-context-menu [role=menuitem]"),
+        (item) => {
+          const r = item.getBoundingClientRect();
+          const at = document.elementFromPoint(
+            r.left + r.width / 2,
+            r.top + r.height / 2,
+          );
+          return at === item ? null : item.textContent;
+        },
+      ).filter((name) => name !== null),
+    );
+
+  await rows.first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Copy" }).click();
+  await openLastRowMenu();
+  expect.soft(await coveredItems(), "Copy toast").toEqual([]);
+  const copied = page.locator(".toast.success");
+  await expect(copied).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(copied).toBeHidden();
+
+  await rows.first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Paste" }).click();
+  await page.getByRole("button", { name: "Overwrite" }).click();
+  await expect(page.locator(".toast.error")).toBeVisible();
+  await openLastRowMenu();
+  expect.soft(await coveredItems(), "error toast").toEqual([]);
+}
+
+test("the Files context menu at the last row's right end opens clear of a toast", async ({
+  page,
+  request,
+}) => {
+  await expectLastRowMenuClearOfToasts(page, request, 1280, 720);
+});
+
+test("the Files context menu on the last row opens clear of a toast at 390 px wide", async ({
+  page,
+  request,
+}) => {
+  await expectLastRowMenuClearOfToasts(page, request, 390, 844);
+});
+
 test.describe("file browser drag-and-drop upload", () => {
   test.skip(
     !HAS_WORKER,
