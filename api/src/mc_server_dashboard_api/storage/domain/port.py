@@ -1072,8 +1072,9 @@ class FileStore(abc.ABC):
         """Edit one file in ``current/``, retaining the prior version first.
 
         Captures the previous content into ``versions/`` (Section 5) *before*
-        overwriting, then writes atomically (temp-sibling + fsync + rename,
-        Section 4.4) so a concurrent read never sees a torn file.
+        overwriting, then writes atomically (Section 4.4) so a concurrent read never
+        sees a torn file, nor a listing the write's bytes under any name but the
+        target's.
 
         ``data`` is the file's bytes, or a binary file read once, from where it
         stands to its end, a chunk at a time (issue #3365): an upload hands over

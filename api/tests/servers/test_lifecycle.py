@@ -6328,6 +6328,47 @@ async def test_start_sends_the_new_server_seed_for_the_row_port(
     assert cp.start_server_properties_seed == seed
 
 
+@pytest.mark.parametrize(
+    ("game_port", "seed"),
+    [
+        (
+            30001,
+            new_server_properties(game_port=30001, rcon_password="injected"),
+        ),
+        # A row with no assigned port (#310) has nothing to seed.
+        (None, b""),
+    ],
+    ids=["assigned port", "no port"],
+)
+async def test_restart_sends_a_new_seed_for_the_row_port(
+    game_port: int | None, seed: bytes
+) -> None:
+    # A restart rotates the RCON password as a start does (issue #4769).
+    community, server_id, worker = _ids()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        dataclasses.replace(
+            _server(
+                community_id=community,
+                server_id=server_id,
+                desired=DesiredState.RUNNING,
+                observed=ObservedState.RUNNING,
+                worker_id=worker,
+            ),
+            game_port=game_port,
+        )
+    )
+    cp = FakeControlPlane()
+    use_case = RestartServer(
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        token_generator=lambda: "injected",
+    )
+    await use_case(community_id=CommunityId(community), server_id=ServerId(server_id))
+    assert cp.restart_server_properties_seed == seed
+
+
 async def test_place_and_start_always_hydrates_even_if_worker_holds_working_set() -> (
     None
 ):

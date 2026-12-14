@@ -1014,19 +1014,20 @@ out the same entries: a region file the check skipped can be back in place by
 the time the snapshot reads it, and is packed unchecked. The API's publish gate,
 which judges every region file in the upload, is what refuses it if it is torn.
 The worker's own reads of `server.properties`
-— for the RCON password at each dial, and at each launch to apply the start's
-seed — open the file relative to the working-set root without following links
+— for the RCON password at each dial, and at each launch to apply its seed —
+open the file relative to the working-set root without following links
 or blocking, accept only a regular file, and read at most 4 MiB (the cap on a
 file edit, so a file the dashboard accepted is never refused for its size): a
 `server.properties` replaced by a link to another server's file is refused
 rather than read, so that server's RCON password is never sent to the container
 that planted the link, and the refusal fails the operation (a start, an RCON
 open) instead of falling back to a default port or password. The ports never
-come from what the server's own code wrote: every launch writes the start's
-seed, the assigned game port and the RCON settings with a fresh password, over
-the file's own lines for them, and the container is published with the seed's
-ports (issue #4769). Only a server with no assigned port has its ports read from
-the file, once, at launch. The relay tunnel and every RCON connection dial the
+come from what the server's own code wrote: every launch writes its seed, the
+assigned game port and the RCON settings, over the file's own lines for them,
+and the container is published with the seed's ports (issue #4769). Each start
+and each restart carries a seed of its own, with a fresh RCON password. Only a
+server with no assigned port has no seed, and has its ports read from the file,
+once, at launch. The relay tunnel and every RCON connection dial the
 ports the container was published with, never a port the server's own code has
 since written to the file, which with no `driver.container.network` would reach
 any port on the Worker host's loopback (issue #4513). That failure is reported as its own error
@@ -1158,9 +1159,9 @@ security model, and the following remain true:
   or the worker credential, but it is not zero. Closing it needs a per-server
   network or `enable_icc=false` on `mcsd-servers`; neither is implemented.
 - **A running server's RCON password is readable by its members.** Every start
-  writes a fresh password into the server's `server.properties` (issue #4769),
-  so one learned from a file read, an export or a backup stops working at the
-  server's next start; a restart writes its start's password again. While the
+  and every restart writes a fresh password into the server's
+  `server.properties` (issue #4769), so one learned from a file read, an export
+  or a backup stops working at the server's next start or restart. While the
   server runs, the password in force is in that file, so a member with
   `file:read` on the server can read it, and so can a member with
   `backup:read`, from a backup or periodic snapshot taken during the run. This

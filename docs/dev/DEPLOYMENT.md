@@ -1138,8 +1138,8 @@ add up.
 
 - An upload's multipart part is spooled there as it arrives, on either backend,
   and stays until the request ends: up to 8 GiB plus 9 MiB for a backup upload,
-  513 MiB for a files upload, a server import or a plugin, and 257 MiB for a
-  resource pack. It is written for any caller with a valid access token, before
+  8 GiB plus 29 MiB for a server import, 513 MiB for a files upload or a
+  plugin, and 257 MiB for a resource pack. It is written for any caller with a valid access token, before
   the route checks the caller's permission (a 403 or 404 comes after the whole
   part) and before an archive, plugin or resource-pack upload takes its slot (a
   503 `upload_busy` too). The plugin and resource-pack uploads share four slots
@@ -1148,9 +1148,11 @@ add up.
   written there as well, and so is a pack nested in the uploaded zip: up to four
   such files at once for one upload, each of up to 512 MiB.
 - A files upload's extract and a server import decompress the archive's members
-  there, into one file that stays until the request ends: up to 512 MiB, the
-  cap on what an archive may extract to. They take an archive-upload slot
-  first, so at most four archive uploads hold one at once.
+  there, into one file that stays until the request ends: up to 512 MiB for an
+  extract and 8 GiB for an import, the caps on what each may extract to. So an
+  import at its caps holds about 16 GiB there, its upload and its members. They
+  take an archive-upload slot first, so at most four archive uploads hold one
+  at once.
 - A backup's `.tar.gz` is built there whole, uploaded, then deleted: a backup of
   N bytes needs about 2N free while it is made, and N afterwards. A server
   delete packs its `final.tar.gz` the same way.
@@ -1490,7 +1492,7 @@ fresh RCON password, into the server's `server.properties` over whatever the fil
 said, keeping every other line (issue #4769). So a `server-port` written into the
 file by hand, by a plugin or by an installer never decides the published port:
 the server is back on its assigned port at its next start. A restart writes the
-same values again, with the password of the start it relaunches. Players connect
+same values again, with a fresh RCON password of its own. Players connect
 to the host on the server's game port. Because these MC containers are created
 at runtime — not declared in `compose.yaml` — the host firewall must allow
 inbound traffic to whichever game ports your servers use.
@@ -1512,7 +1514,9 @@ the row (below) to bring the server under the rule above.
 A server is covered only once its worker runs this version. An older worker
 writes the seed only when nothing is at `server.properties` and publishes the
 ports the file names, so on it the file's port and RCON password stay in force,
-an RCON password edited at rest included.
+an RCON password edited at rest included. A restart rotates the RCON password
+only once the API runs this version too: an older API's restart carries no seed,
+and the worker relaunches on the one its start carried.
 
 **Distinct ports are assigned at create.** The API tracks each server's game
 port (`server.game_port`, DATABASE.md Section 7) and, at create, assigns the
@@ -1747,7 +1751,10 @@ would be silently lost on every stop. `compose.yaml` pins
 (`http://api:8000`) independently of `PUBLIC_BASE_URL` for exactly this
 reason; any other topology with a co-located Worker behind a body-size-capped
 edge must set `server.data_plane_base_url` to an internal address the Worker
-can reach directly (CONFIGURATION.md Section 5.1).
+can reach directly (CONFIGURATION.md Section 5.1). The cap holds for the
+browser's uploads too: a server import or a backup upload larger than it
+cannot pass the edge, whatever the API accepts, and must reach the API by a
+route the edge does not cap.
 
 **The tunnel publishes every path on `api:8000`.** `cloudflared`
 forwards the whole hostname to `api:8000` and path-scopes nothing, so the
@@ -2953,6 +2960,19 @@ A whole server moves in and out as a single ZIP archive:
   implied — the imported working set carries its own `eula.txt` if any), and
   publishes the archive contents as the new server's initial working set. The new
   server's `name` comes from the request, not the archive.
+
+The import reads an archive whose members decompress to at most 8 GiB in all,
+the size a backup is held to, in at most 10,000 members, directories and
+`export_metadata.json` included. So a server of up to 8 GiB of files, fewer
+than 10,000 of them, exports and imports again. The upload may be as large as
+the export of such a server in data deflate cannot shrink: 8 GiB, plus 8 MiB,
+plus 2 KiB for each member, 8,618,803,200 bytes. A larger upload, an archive
+past either cap, one whose zip directory is larger than 10,000 members' (2 KiB
+each), and one whose root `server.properties` is over 4 MiB, the most the
+Worker reads, are refused (`413 file_too_large`) before the server is created
+(issue #4988). The files upload's extract keeps its 512 MiB. The export writes
+a file of 2 GiB or more, and one deflate could take past 2 GiB, in zip64 form;
+before, the download broke off at such a file, and so did a folder download.
 
 An export carries the working set's files, the server's type and version, and
 its plugin rows (below). A server made by import does not get these from the

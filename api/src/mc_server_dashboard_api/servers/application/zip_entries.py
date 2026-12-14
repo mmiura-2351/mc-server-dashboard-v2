@@ -4,7 +4,10 @@ Opening an archive with :class:`zipfile.ZipFile` builds a ``ZipInfo`` for every
 record in its central directory, about 2.7 µs each, roughly 15 s for a crafted
 512 MiB archive. An entry cap checked on ``infolist()`` fires
 only after all of that, so the jar and resource-pack readers check theirs with
-:func:`has_more_entries_than` before they open the archive.
+:func:`has_more_entries_than` before they open the archive. So does the server
+import, whose archive may hold 8 GiB, after it has held the directory's size,
+which :func:`directory_bytes` reads from the end record, to what its members
+may take (issue #4988).
 
 ``ZipFile`` takes the directory's size and location from the end-of-central-
 directory record and parses every record in those bytes. It never reads the
@@ -135,6 +138,20 @@ def file_faults_kept_apart(archive: IO[bytes]) -> Iterator[BinaryIO]:
         yield cast(BinaryIO, _FaultsKeptApart(archive))
     except _FileReadFault as fault:
         raise fault.error from None
+
+
+def directory_bytes(archive: BinaryIO) -> int:
+    """The size of ``archive``'s central directory, as its end record says.
+
+    ``archive`` is an archive :func:`zipfile.is_zipfile` accepts. ``ZipFile``
+    reads that many bytes whole when it opens the archive, before it parses a
+    record of them, and so does :func:`has_more_entries_than`. Only the end
+    record is read here, with zipfile's own reader, so a zip64 record overrides
+    the classic one.
+    """
+
+    size: int = zipfile._EndRecData(archive)[_DIRECTORY_SIZE]  # type: ignore[attr-defined]
+    return size
 
 
 def has_more_entries_than(archive: BinaryIO, cap: int) -> bool:
