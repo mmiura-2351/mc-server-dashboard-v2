@@ -1336,6 +1336,41 @@ button.link:focus-visible {
 .sparkline {
   display: block;
 }
+.online-players {
+  margin-bottom: 14px;
+}
+.online-players p {
+  margin: 0;
+}
+.online-players-title {
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.online-players-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* A name can be 128 bytes: cut it to the card's width, the title holds it all. */
+.online-players-list li {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--bg-overlay);
+  border: 1px solid var(--border);
+}
+.online-players .online-players-more {
+  margin-top: 8px;
+  color: var(--text-dim);
+}
 .log-tail {
   margin-bottom: 14px;
 }

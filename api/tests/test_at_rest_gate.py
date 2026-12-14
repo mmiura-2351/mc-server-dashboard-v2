@@ -246,6 +246,7 @@ _PORT_METHODS: dict[abc.ABCMeta, tuple[frozenset[str], frozenset[str]]] = {
                 "subtree_extent",
                 "download_dir",
                 "export_dir",
+                "tally_export",
                 "list_versions",
                 "read_version",
                 "retain_if_changed",

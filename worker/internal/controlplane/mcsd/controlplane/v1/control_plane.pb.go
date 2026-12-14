@@ -3154,7 +3154,11 @@ type Metrics struct {
 	// inactive file cache (the figure `docker stats` shows).
 	MemoryBytes uint64 `protobuf:"varint,2,opt,name=memory_bytes,json=memoryBytes,proto3" json:"memory_bytes,omitempty"`
 	// player_count is the number of connected players, when known.
-	PlayerCount   uint32 `protobuf:"varint,3,opt,name=player_count,json=playerCount,proto3" json:"player_count,omitempty"`
+	PlayerCount uint32 `protobuf:"varint,3,opt,name=player_count,json=playerCount,proto3" json:"player_count,omitempty"`
+	// player_names is set when the Worker read the connected players' names, and
+	// unset when it could not. It holds at most 100 names, so it can be shorter
+	// than player_count.
+	PlayerNames   *PlayerNames `protobuf:"bytes,4,opt,name=player_names,json=playerNames,proto3" json:"player_names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3210,6 +3214,61 @@ func (x *Metrics) GetPlayerCount() uint32 {
 	return 0
 }
 
+func (x *Metrics) GetPlayerNames() *PlayerNames {
+	if x != nil {
+		return x.PlayerNames
+	}
+	return nil
+}
+
+// PlayerNames is the names of a server's connected players (FR-MON-3).
+type PlayerNames struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// names are the names as the server's `list` command prints them, in its
+	// order: on Minecraft 1.13 and later a team's prefix and suffix are part of
+	// a name. Each is 1 to 128 bytes of UTF-8 without a control character.
+	Names         []string `protobuf:"bytes,1,rep,name=names,proto3" json:"names,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlayerNames) Reset() {
+	*x = PlayerNames{}
+	mi := &file_mcsd_controlplane_v1_control_plane_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlayerNames) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlayerNames) ProtoMessage() {}
+
+func (x *PlayerNames) ProtoReflect() protoreflect.Message {
+	mi := &file_mcsd_controlplane_v1_control_plane_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlayerNames.ProtoReflect.Descriptor instead.
+func (*PlayerNames) Descriptor() ([]byte, []int) {
+	return file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *PlayerNames) GetNames() []string {
+	if x != nil {
+		return x.Names
+	}
+	return nil
+}
+
 // Heartbeat is the periodic liveness signal (FR-WRK-2). Its cadence is the
 // heartbeat_interval the API returned in RegisterAck.
 type Heartbeat struct {
@@ -3220,7 +3279,7 @@ type Heartbeat struct {
 
 func (x *Heartbeat) Reset() {
 	*x = Heartbeat{}
-	mi := &file_mcsd_controlplane_v1_control_plane_proto_msgTypes[29]
+	mi := &file_mcsd_controlplane_v1_control_plane_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3232,7 +3291,7 @@ func (x *Heartbeat) String() string {
 func (*Heartbeat) ProtoMessage() {}
 
 func (x *Heartbeat) ProtoReflect() protoreflect.Message {
-	mi := &file_mcsd_controlplane_v1_control_plane_proto_msgTypes[29]
+	mi := &file_mcsd_controlplane_v1_control_plane_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3245,7 +3304,7 @@ func (x *Heartbeat) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Heartbeat.ProtoReflect.Descriptor instead.
 func (*Heartbeat) Descriptor() ([]byte, []int) {
-	return file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{29}
+	return file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{30}
 }
 
 var File_mcsd_controlplane_v1_control_plane_proto protoreflect.FileDescriptor
@@ -3405,12 +3464,15 @@ const file_mcsd_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\fcrash_reason\x18\x03 \x01(\x0e2!.mcsd.controlplane.v1.CrashReasonR\vcrashReason\"V\n" +
 	"\aLogLine\x12\x12\n" +
 	"\x04line\x18\x01 \x01(\tR\x04line\x127\n" +
-	"\x06stream\x18\x02 \x01(\x0e2\x1f.mcsd.controlplane.v1.LogStreamR\x06stream\"n\n" +
+	"\x06stream\x18\x02 \x01(\x0e2\x1f.mcsd.controlplane.v1.LogStreamR\x06stream\"\xb4\x01\n" +
 	"\aMetrics\x12\x1d\n" +
 	"\n" +
 	"cpu_millis\x18\x01 \x01(\rR\tcpuMillis\x12!\n" +
 	"\fmemory_bytes\x18\x02 \x01(\x04R\vmemoryBytes\x12!\n" +
-	"\fplayer_count\x18\x03 \x01(\rR\vplayerCount\"\v\n" +
+	"\fplayer_count\x18\x03 \x01(\rR\vplayerCount\x12D\n" +
+	"\fplayer_names\x18\x04 \x01(\v2!.mcsd.controlplane.v1.PlayerNamesR\vplayerNames\"#\n" +
+	"\vPlayerNames\x12\x14\n" +
+	"\x05names\x18\x01 \x03(\tR\x05names\"\v\n" +
 	"\tHeartbeat*\x8b\x01\n" +
 	"\x13ExecutionDriverKind\x12%\n" +
 	"!EXECUTION_DRIVER_KIND_UNSPECIFIED\x10\x00\x12#\n" +
@@ -3490,7 +3552,7 @@ func file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP() []byte {
 }
 
 var file_mcsd_controlplane_v1_control_plane_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
-var file_mcsd_controlplane_v1_control_plane_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
+var file_mcsd_controlplane_v1_control_plane_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
 var file_mcsd_controlplane_v1_control_plane_proto_goTypes = []any{
 	(ExecutionDriverKind)(0),      // 0: mcsd.controlplane.v1.ExecutionDriverKind
 	(LaunchMode)(0),               // 1: mcsd.controlplane.v1.LaunchMode
@@ -3530,24 +3592,25 @@ var file_mcsd_controlplane_v1_control_plane_proto_goTypes = []any{
 	(*StatusChange)(nil),          // 35: mcsd.controlplane.v1.StatusChange
 	(*LogLine)(nil),               // 36: mcsd.controlplane.v1.LogLine
 	(*Metrics)(nil),               // 37: mcsd.controlplane.v1.Metrics
-	(*Heartbeat)(nil),             // 38: mcsd.controlplane.v1.Heartbeat
-	(*timestamppb.Timestamp)(nil), // 39: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),   // 40: google.protobuf.Duration
+	(*PlayerNames)(nil),           // 38: mcsd.controlplane.v1.PlayerNames
+	(*Heartbeat)(nil),             // 39: mcsd.controlplane.v1.Heartbeat
+	(*timestamppb.Timestamp)(nil), // 40: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),   // 41: google.protobuf.Duration
 }
 var file_mcsd_controlplane_v1_control_plane_proto_depIdxs = []int32{
-	39, // 0: mcsd.controlplane.v1.WorkerMessage.emitted_at:type_name -> google.protobuf.Timestamp
+	40, // 0: mcsd.controlplane.v1.WorkerMessage.emitted_at:type_name -> google.protobuf.Timestamp
 	11, // 1: mcsd.controlplane.v1.WorkerMessage.register:type_name -> mcsd.controlplane.v1.Register
 	30, // 2: mcsd.controlplane.v1.WorkerMessage.command_result:type_name -> mcsd.controlplane.v1.CommandResult
 	34, // 3: mcsd.controlplane.v1.WorkerMessage.event:type_name -> mcsd.controlplane.v1.Event
-	39, // 4: mcsd.controlplane.v1.ApiMessage.sent_at:type_name -> google.protobuf.Timestamp
+	40, // 4: mcsd.controlplane.v1.ApiMessage.sent_at:type_name -> google.protobuf.Timestamp
 	15, // 5: mcsd.controlplane.v1.ApiMessage.register_ack:type_name -> mcsd.controlplane.v1.RegisterAck
 	16, // 6: mcsd.controlplane.v1.ApiMessage.api_command:type_name -> mcsd.controlplane.v1.ApiCommand
 	13, // 7: mcsd.controlplane.v1.Register.capabilities:type_name -> mcsd.controlplane.v1.WorkerCapabilities
 	12, // 8: mcsd.controlplane.v1.Register.held_servers:type_name -> mcsd.controlplane.v1.HeldServer
 	0,  // 9: mcsd.controlplane.v1.WorkerCapabilities.drivers:type_name -> mcsd.controlplane.v1.ExecutionDriverKind
 	14, // 10: mcsd.controlplane.v1.WorkerCapabilities.resources:type_name -> mcsd.controlplane.v1.HostResources
-	40, // 11: mcsd.controlplane.v1.RegisterAck.heartbeat_interval:type_name -> google.protobuf.Duration
-	40, // 12: mcsd.controlplane.v1.RegisterAck.transfer_deadline:type_name -> google.protobuf.Duration
+	41, // 11: mcsd.controlplane.v1.RegisterAck.heartbeat_interval:type_name -> google.protobuf.Duration
+	41, // 12: mcsd.controlplane.v1.RegisterAck.transfer_deadline:type_name -> google.protobuf.Duration
 	17, // 13: mcsd.controlplane.v1.ApiCommand.start:type_name -> mcsd.controlplane.v1.StartServer
 	18, // 14: mcsd.controlplane.v1.ApiCommand.stop:type_name -> mcsd.controlplane.v1.StopServer
 	19, // 15: mcsd.controlplane.v1.ApiCommand.restart:type_name -> mcsd.controlplane.v1.RestartServer
@@ -3561,7 +3624,7 @@ var file_mcsd_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	27, // 23: mcsd.controlplane.v1.ApiCommand.open_bedrock_tunnel:type_name -> mcsd.controlplane.v1.OpenBedrockTunnel
 	28, // 24: mcsd.controlplane.v1.ApiCommand.close_bedrock_tunnel:type_name -> mcsd.controlplane.v1.CloseBedrockTunnel
 	29, // 25: mcsd.controlplane.v1.ApiCommand.reclaim_deleted_server:type_name -> mcsd.controlplane.v1.ReclaimDeletedServer
-	40, // 26: mcsd.controlplane.v1.ApiCommand.expires_after:type_name -> google.protobuf.Duration
+	41, // 26: mcsd.controlplane.v1.ApiCommand.expires_after:type_name -> google.protobuf.Duration
 	0,  // 27: mcsd.controlplane.v1.StartServer.driver:type_name -> mcsd.controlplane.v1.ExecutionDriverKind
 	1,  // 28: mcsd.controlplane.v1.StartServer.launch_mode:type_name -> mcsd.controlplane.v1.LaunchMode
 	24, // 29: mcsd.controlplane.v1.StartServer.edits_before_launch:type_name -> mcsd.controlplane.v1.EditFile
@@ -3576,17 +3639,18 @@ var file_mcsd_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	35, // 38: mcsd.controlplane.v1.Event.status_change:type_name -> mcsd.controlplane.v1.StatusChange
 	36, // 39: mcsd.controlplane.v1.Event.log_line:type_name -> mcsd.controlplane.v1.LogLine
 	37, // 40: mcsd.controlplane.v1.Event.metrics:type_name -> mcsd.controlplane.v1.Metrics
-	38, // 41: mcsd.controlplane.v1.Event.heartbeat:type_name -> mcsd.controlplane.v1.Heartbeat
+	39, // 41: mcsd.controlplane.v1.Event.heartbeat:type_name -> mcsd.controlplane.v1.Heartbeat
 	7,  // 42: mcsd.controlplane.v1.StatusChange.state:type_name -> mcsd.controlplane.v1.ServerState
 	6,  // 43: mcsd.controlplane.v1.StatusChange.crash_reason:type_name -> mcsd.controlplane.v1.CrashReason
 	8,  // 44: mcsd.controlplane.v1.LogLine.stream:type_name -> mcsd.controlplane.v1.LogStream
-	9,  // 45: mcsd.controlplane.v1.WorkerService.Session:input_type -> mcsd.controlplane.v1.WorkerMessage
-	10, // 46: mcsd.controlplane.v1.WorkerService.Session:output_type -> mcsd.controlplane.v1.ApiMessage
-	46, // [46:47] is the sub-list for method output_type
-	45, // [45:46] is the sub-list for method input_type
-	45, // [45:45] is the sub-list for extension type_name
-	45, // [45:45] is the sub-list for extension extendee
-	0,  // [0:45] is the sub-list for field type_name
+	38, // 45: mcsd.controlplane.v1.Metrics.player_names:type_name -> mcsd.controlplane.v1.PlayerNames
+	9,  // 46: mcsd.controlplane.v1.WorkerService.Session:input_type -> mcsd.controlplane.v1.WorkerMessage
+	10, // 47: mcsd.controlplane.v1.WorkerService.Session:output_type -> mcsd.controlplane.v1.ApiMessage
+	47, // [47:48] is the sub-list for method output_type
+	46, // [46:47] is the sub-list for method input_type
+	46, // [46:46] is the sub-list for extension type_name
+	46, // [46:46] is the sub-list for extension extendee
+	0,  // [0:46] is the sub-list for field type_name
 }
 
 func init() { file_mcsd_controlplane_v1_control_plane_proto_init() }
@@ -3636,7 +3700,7 @@ func file_mcsd_controlplane_v1_control_plane_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mcsd_controlplane_v1_control_plane_proto_rawDesc), len(file_mcsd_controlplane_v1_control_plane_proto_rawDesc)),
 			NumEnums:      9,
-			NumMessages:   30,
+			NumMessages:   31,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

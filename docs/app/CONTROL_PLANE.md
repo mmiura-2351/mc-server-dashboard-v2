@@ -177,7 +177,8 @@ a WARN that names the command kind and server id (never the payload):
 | `Event{LogLine}` | 8 KiB + a truncation marker (capped at the source), about 24 KiB once escaped (Section 5) | The line is dropped. |
 | `Event{StatusChange}.detail` | a Worker-authored sentence or a daemon error (≤ a few KiB) | The transition is sent without its detail. |
 | `Register.held_servers`, `Register.unheld_scratch_server_ids`, `RegisterAck.unknown_held_server_ids` | 38–44 B per scratch directory on the Worker, at any generation below 2,097,152 | Not guarded — operator-scale, not tenant-sized: the lists reach the limit at about 97,000 to 112,000 scratch directories on one Worker. Past that, the over-limit `Register` ends the stream on every attempt, so that Worker cannot register: registration has no command to fail in its place (issue #3363). |
-| `Metrics`, `Heartbeat`, `StartServer`, `StopServer`, triggers, tunnel commands | fixed, well under 1 KiB (a tunnel CA bundle is operator configuration) | — |
+| `Event{Metrics}` | at most 100 player names of at most 128 bytes each (capped at the source), about 13 KiB | — |
+| `Heartbeat`, `StartServer`, `StopServer`, triggers, tunnel commands | fixed, well under 1 KiB (a tunnel CA bundle is operator configuration) | — |
 
 A command that arrives over the limit despite this — only a peer that does not
 hold this contract can send one — is still refused by the receiver's gRPC limit
@@ -1775,7 +1776,7 @@ events such as a heartbeat).
 |---|---|---|
 | `StatusChange` | Observed server-state transition; the Worker reports observed state, the API holds desired state. Carries a free-text `detail` and, for a crash the Worker can explain, a typed `crash_reason` (below). | FR-SRV-4, FR-MON-1 |
 | `LogLine` | One line of server console output (stdout/stderr). | FR-MON-2 |
-| `Metrics` | Basic runtime metrics (CPU, memory, player count; best-effort). | FR-MON-3 |
+| `Metrics` | Basic runtime metrics (CPU, memory, player count, and the connected players' names; best-effort). Both come from the server's `list` reply. `player_names` is set, empty when nobody is online, only when the names split on `, ` into exactly `player_count` names of 1 to 128 bytes of UTF-8 without a control character; it then holds the first 100. Otherwise it is unset and the count is sent alone. | FR-MON-3 |
 | `Heartbeat` | Periodic liveness signal. | FR-WRK-2 |
 
 `CrashReason` classifies a `CRASHED` transition, so a client can show a specific

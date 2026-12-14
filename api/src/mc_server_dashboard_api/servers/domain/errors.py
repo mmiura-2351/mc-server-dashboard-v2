@@ -927,6 +927,28 @@ class ExportMetadataTooLargeError(ServerError):
     """
 
 
+class ExportTooManyFilesError(ServerError):
+    """The server's export would hold more members than the import reads.
+
+    The import reads at most 10,000 members, its ``export_metadata.json``
+    among them, so the export of more than 9,999 files would be refused at
+    import (issue #4988). The export refuses it instead, before it streams
+    anything, and so does its download grant's pre-flight. The edge maps it to
+    409 ``export_too_many_files``.
+    """
+
+
+class ExportTooLargeError(ServerError):
+    """The server's export would decompress to more bytes than the import reads.
+
+    The import reads members that decompress to at most 8 GiB, its
+    ``export_metadata.json`` among them, so the export of files that take more
+    than 8 GiB less the descriptor would be refused at import (issue #4988).
+    The export refuses it instead, before it streams anything, and so does its
+    download grant's pre-flight. The edge maps it to 409 ``export_too_large``.
+    """
+
+
 class InvalidGroupNameError(ServerError):
     """A player-group name failed its validation rules (e.g. blank, issue #276)."""
 
@@ -967,6 +989,23 @@ class GroupAttachmentNotFoundError(ServerError):
     """A detach targeted a group/server pair that is not attached (issue #276).
 
     The edge maps this to 404.
+    """
+
+
+class PlayerNotFoundError(ServerError):
+    """No Java Edition account has the looked-up username (issue #4984).
+
+    The edge maps this to 404 ``player_not_found``.
+    """
+
+
+class PlayerLookupFailedError(ServerError):
+    """The player directory could not answer a username lookup (issue #4984).
+
+    Any answer from Mojang but a profile or "no such name": another status, a
+    transport error, an SSRF refusal, or a body too large or malformed to read.
+    The edge maps this to 502 ``player_lookup_failed``, as a catalog upstream
+    failure is 502 ``catalog_upstream_failed``.
     """
 
 

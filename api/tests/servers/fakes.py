@@ -79,6 +79,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerFileNotFoundError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import (
+    ArchiveTally,
     FileEntry,
     FileEntryKind,
     FileStore,
@@ -713,6 +714,43 @@ class FakeFileStore(FileStore):
         # ``extra`` entries so a round-trip test can re-open and compare the bytes
         # (issue #274).
         return self._download_dir_gen(server_id, rel_path, extra=extra)
+
+    async def tally_export(
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        extra: list[tuple[str, bytes]],
+        max_members: int,
+        max_bytes: int,
+    ) -> ArchiveTally:
+        # The adapter's walk, through this fake's own listings: a directory that
+        # does not list is the miss ``list_dir`` raises, and a store whose
+        # listing fails fails the tally as it would the zip. What an export
+        # leaves out is not counted, and the count stops one member past either
+        # bound (issue #4988).
+        members = len(extra)
+        size = sum(len(content) for _name, content in extra)
+        base = _canonical(rel_path)
+        stack = [base]
+        while stack:
+            current = stack.pop()
+            for entry in await self.list_dir(
+                community_id=community_id, server_id=server_id, rel_path=current
+            ):
+                child = entry.name if current == "." else f"{current}/{entry.name}"
+                if entry.kind is FileEntryKind.DIRECTORY:
+                    stack.append(child)
+                    continue
+                arcname = child if base == "." else child[len(base) + 1 :]
+                if _left_out_of_export(rel_path, arcname, extra):
+                    continue
+                members += 1
+                size += entry.size
+                if members > max_members or size > max_bytes:
+                    return ArchiveTally(members=members, size=size)
+        return ArchiveTally(members=members, size=size)
 
     async def _download_dir_gen(
         self,

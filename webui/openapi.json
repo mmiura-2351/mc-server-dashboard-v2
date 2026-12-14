@@ -7784,6 +7784,81 @@
         "summary": "Set Member Roles"
       }
     },
+    "/api/communities/{community_id}/player-profiles/{username}": {
+      "get": {
+        "description": "The Java Edition account that has ``username``, for the add-player form.\n\nAnswers the account's uuid and its own spelling of the name. Nothing is\nstored and the read is not audited.",
+        "operationId": "look_up_player_api_communities__community_id__player_profiles__username__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "community_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Community Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "title": "Username",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayerResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid credential"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Look Up Player"
+      }
+    },
     "/api/communities/{community_id}/roles": {
       "get": {
         "operationId": "list_roles_api_communities__community_id__roles_get",
@@ -10194,7 +10269,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/export": {
       "get": {
-        "description": "Export a whole server as a streamed ZIP at rest (issue #274).\n\nGated by ``file:read``: an export is a bulk read of the whole working set, so\nit reuses the file-read permission (and the per-resource grant) rather than a\ndedicated code -- the same permission the directory download uses. At rest only\n(Section 6.9): a running server is 409 ``server_unsettled`` (the authoritative\ncopy is only well-defined at rest). A server whose create seed or import did\nnot finish is 409 ``creation_incomplete`` (issue #4069): its archive would\nimport as a whole server that can start. The zip carries the working set plus\nan ``export_metadata.json`` descriptor. One the import would refuse as past\nits 2 MiB cap is 409 ``export_metadata_too_large``, before any byte is sent\n(issue #5025). Recorded under ``server:export``.\n\nThe zip is built incrementally, so it carries no ``Content-Length`` and a\nbrowser cannot cap it up front; a multi-GB export is therefore fetched as a\nplain navigation to a URL carrying a short-lived ``?grant=`` minted by\n``POST .../export/download-grant`` instead of being buffered into a Blob to\nattach a Bearer header (issue #2352). Redeeming a grant also sets an httpOnly\ndownload cookie, which authenticates the browser's retry of an interrupted\ntransfer once the grant's own window has closed (issue #2373). Every\ncredential runs the same ``file:read`` gate, and the response is identical.\n\nA file of 2 GiB or more is written in zip64 form, and so is one up to about\na twentieth smaller, which deflate could take past 2 GiB; every smaller one\nis written as before. Without it the zip broke off once such a file was\nsent (issue #4988).\n\nThe response names itself ``{server name}.zip`` via ``Content-Disposition``\n(issue #2357), so a client that navigates the URL without supplying a filename\n-- a pasted grant link, a CLI fetch -- does not save the last path segment,\n``export``. A server name is free-form, so the header is built by the shared\nhardened helper (RFC 5987 ``filename*``, no traversal, no injection).\n\n**Probe** (issue #2383): a ``HEAD`` answers with the ``GET``'s status and\nheaders and no body -- notably *no* ``Content-Length``, since the ``GET``\ndeclares none either. It is the same endpoint behind the same gate; only the\nzip stream and the audit record are skipped.\n\n**Status before bytes** (issue #3317): the ``GET`` begins its zip stream\nbefore the response headers are written, so a storage outage is a 503\n``storage_unavailable``, not a 200 whose body never arrives. A failure once\nthe body is flowing closes the connection with the body unfinished (issue\n#3321).",
+        "description": "Export a whole server as a streamed ZIP at rest (issue #274).\n\nGated by ``file:read``: an export is a bulk read of the whole working set, so\nit reuses the file-read permission (and the per-resource grant) rather than a\ndedicated code -- the same permission the directory download uses. At rest only\n(Section 6.9): a running server is 409 ``server_unsettled`` (the authoritative\ncopy is only well-defined at rest). A server whose create seed or import did\nnot finish is 409 ``creation_incomplete`` (issue #4069): its archive would\nimport as a whole server that can start. The zip carries the working set plus\nan ``export_metadata.json`` descriptor. One the import would refuse as past\nits 2 MiB cap is 409 ``export_metadata_too_large``, before any byte is sent\n(issue #5025). So is a zip past the import's archive caps (issue #4988): more\nthan 10,000 members, the descriptor among them, so more than 9,999 files, is\n409 ``export_too_many_files``, and members that decompress to more than 8 GiB,\nthe descriptor's bytes included, are 409 ``export_too_large``. The working set\nis listed to count them, and no file is read. Recorded under\n``server:export``.\n\nThe zip is built incrementally, so it carries no ``Content-Length`` and a\nbrowser cannot cap it up front; a multi-GB export is therefore fetched as a\nplain navigation to a URL carrying a short-lived ``?grant=`` minted by\n``POST .../export/download-grant`` instead of being buffered into a Blob to\nattach a Bearer header (issue #2352). Redeeming a grant also sets an httpOnly\ndownload cookie, which authenticates the browser's retry of an interrupted\ntransfer once the grant's own window has closed (issue #2373). Every\ncredential runs the same ``file:read`` gate, and the response is identical.\n\nA file of 2 GiB or more is written in zip64 form, and so is one up to about\na twentieth smaller, which deflate could take past 2 GiB; every smaller one\nis written as before. Without it the zip broke off once such a file was\nsent (issue #4988).\n\nThe response names itself ``{server name}.zip`` via ``Content-Disposition``\n(issue #2357), so a client that navigates the URL without supplying a filename\n-- a pasted grant link, a CLI fetch -- does not save the last path segment,\n``export``. A server name is free-form, so the header is built by the shared\nhardened helper (RFC 5987 ``filename*``, no traversal, no injection).\n\n**Probe** (issue #2383): a ``HEAD`` answers with the ``GET``'s status and\nheaders and no body -- notably *no* ``Content-Length``, since the ``GET``\ndeclares none either. It is the same endpoint behind the same gate; only the\nzip stream and the audit record are skipped.\n\n**Status before bytes** (issue #3317): the ``GET`` begins its zip stream\nbefore the response headers are written, so a storage outage is a 503\n``storage_unavailable``, not a 200 whose body never arrives. The count of the\narchive's members runs before that, and answers the same 503 (issue #4988).\nA failure once the body is flowing closes the connection with the body\nunfinished (issue #3321).",
         "operationId": "export_server_api_communities__community_id__servers__server_id__export_get",
         "parameters": [
           {
@@ -10285,7 +10360,7 @@
         "summary": "Export Server"
       },
       "head": {
-        "description": "Export a whole server as a streamed ZIP at rest (issue #274).\n\nGated by ``file:read``: an export is a bulk read of the whole working set, so\nit reuses the file-read permission (and the per-resource grant) rather than a\ndedicated code -- the same permission the directory download uses. At rest only\n(Section 6.9): a running server is 409 ``server_unsettled`` (the authoritative\ncopy is only well-defined at rest). A server whose create seed or import did\nnot finish is 409 ``creation_incomplete`` (issue #4069): its archive would\nimport as a whole server that can start. The zip carries the working set plus\nan ``export_metadata.json`` descriptor. One the import would refuse as past\nits 2 MiB cap is 409 ``export_metadata_too_large``, before any byte is sent\n(issue #5025). Recorded under ``server:export``.\n\nThe zip is built incrementally, so it carries no ``Content-Length`` and a\nbrowser cannot cap it up front; a multi-GB export is therefore fetched as a\nplain navigation to a URL carrying a short-lived ``?grant=`` minted by\n``POST .../export/download-grant`` instead of being buffered into a Blob to\nattach a Bearer header (issue #2352). Redeeming a grant also sets an httpOnly\ndownload cookie, which authenticates the browser's retry of an interrupted\ntransfer once the grant's own window has closed (issue #2373). Every\ncredential runs the same ``file:read`` gate, and the response is identical.\n\nA file of 2 GiB or more is written in zip64 form, and so is one up to about\na twentieth smaller, which deflate could take past 2 GiB; every smaller one\nis written as before. Without it the zip broke off once such a file was\nsent (issue #4988).\n\nThe response names itself ``{server name}.zip`` via ``Content-Disposition``\n(issue #2357), so a client that navigates the URL without supplying a filename\n-- a pasted grant link, a CLI fetch -- does not save the last path segment,\n``export``. A server name is free-form, so the header is built by the shared\nhardened helper (RFC 5987 ``filename*``, no traversal, no injection).\n\n**Probe** (issue #2383): a ``HEAD`` answers with the ``GET``'s status and\nheaders and no body -- notably *no* ``Content-Length``, since the ``GET``\ndeclares none either. It is the same endpoint behind the same gate; only the\nzip stream and the audit record are skipped.\n\n**Status before bytes** (issue #3317): the ``GET`` begins its zip stream\nbefore the response headers are written, so a storage outage is a 503\n``storage_unavailable``, not a 200 whose body never arrives. A failure once\nthe body is flowing closes the connection with the body unfinished (issue\n#3321).",
+        "description": "Export a whole server as a streamed ZIP at rest (issue #274).\n\nGated by ``file:read``: an export is a bulk read of the whole working set, so\nit reuses the file-read permission (and the per-resource grant) rather than a\ndedicated code -- the same permission the directory download uses. At rest only\n(Section 6.9): a running server is 409 ``server_unsettled`` (the authoritative\ncopy is only well-defined at rest). A server whose create seed or import did\nnot finish is 409 ``creation_incomplete`` (issue #4069): its archive would\nimport as a whole server that can start. The zip carries the working set plus\nan ``export_metadata.json`` descriptor. One the import would refuse as past\nits 2 MiB cap is 409 ``export_metadata_too_large``, before any byte is sent\n(issue #5025). So is a zip past the import's archive caps (issue #4988): more\nthan 10,000 members, the descriptor among them, so more than 9,999 files, is\n409 ``export_too_many_files``, and members that decompress to more than 8 GiB,\nthe descriptor's bytes included, are 409 ``export_too_large``. The working set\nis listed to count them, and no file is read. Recorded under\n``server:export``.\n\nThe zip is built incrementally, so it carries no ``Content-Length`` and a\nbrowser cannot cap it up front; a multi-GB export is therefore fetched as a\nplain navigation to a URL carrying a short-lived ``?grant=`` minted by\n``POST .../export/download-grant`` instead of being buffered into a Blob to\nattach a Bearer header (issue #2352). Redeeming a grant also sets an httpOnly\ndownload cookie, which authenticates the browser's retry of an interrupted\ntransfer once the grant's own window has closed (issue #2373). Every\ncredential runs the same ``file:read`` gate, and the response is identical.\n\nA file of 2 GiB or more is written in zip64 form, and so is one up to about\na twentieth smaller, which deflate could take past 2 GiB; every smaller one\nis written as before. Without it the zip broke off once such a file was\nsent (issue #4988).\n\nThe response names itself ``{server name}.zip`` via ``Content-Disposition``\n(issue #2357), so a client that navigates the URL without supplying a filename\n-- a pasted grant link, a CLI fetch -- does not save the last path segment,\n``export``. A server name is free-form, so the header is built by the shared\nhardened helper (RFC 5987 ``filename*``, no traversal, no injection).\n\n**Probe** (issue #2383): a ``HEAD`` answers with the ``GET``'s status and\nheaders and no body -- notably *no* ``Content-Length``, since the ``GET``\ndeclares none either. It is the same endpoint behind the same gate; only the\nzip stream and the audit record are skipped.\n\n**Status before bytes** (issue #3317): the ``GET`` begins its zip stream\nbefore the response headers are written, so a storage outage is a 503\n``storage_unavailable``, not a 200 whose body never arrives. The count of the\narchive's members runs before that, and answers the same 503 (issue #4988).\nA failure once the body is flowing closes the connection with the body\nunfinished (issue #3321).",
         "operationId": "export_server_api_communities__community_id__servers__server_id__export_head",
         "parameters": [
           {
@@ -10378,7 +10453,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/export/download-grant": {
       "post": {
-        "description": "Mint a self-authenticating download URL for a server export (file:read, #2352).\n\nA multi-GB export cannot be buffered into a Blob just to attach a Bearer\nheader, so the browser needs a URL that authenticates itself. The grant is\nbound to this exact community/server pair and to the caller, expires in\n``auth.token.download_grant_ttl_seconds``, and proves identity only \u2014 the\nexport re-runs the full ``file:read`` gate on redemption.\n\nThe pre-flight is not optional: an export at rest is the *precondition*, and a\nrunning server is the common failure. Minting regardless would have the\nbrowser save the download's ``problem+json`` under the export filename, so the\nsame 404 / 409 the download returns is returned here instead, and the 409\nrecords the DENIED ``server:export`` row the download would have recorded \u2014\nonce the Web UI mints first the download is never reached, and the denial\nwould otherwise vanish from the audit log. The pre-flight also builds the\ndescriptor, so one the import would refuse is the download's 409\n``export_metadata_too_large`` (issue #5025), and lists the working-set root,\nthe zip's first store call, so a store outage is the download's 503\n``storage_unavailable`` (issue #4758).\n\nNothing is audited on success: bytes leave the system at redemption, which\nrecords ``server:export`` with this same subject as actor.",
+        "description": "Mint a self-authenticating download URL for a server export (file:read, #2352).\n\nA multi-GB export cannot be buffered into a Blob just to attach a Bearer\nheader, so the browser needs a URL that authenticates itself. The grant is\nbound to this exact community/server pair and to the caller, expires in\n``auth.token.download_grant_ttl_seconds``, and proves identity only \u2014 the\nexport re-runs the full ``file:read`` gate on redemption.\n\nThe pre-flight is not optional: an export at rest is the *precondition*, and a\nrunning server is the common failure. Minting regardless would have the\nbrowser save the download's ``problem+json`` under the export filename, so the\nsame 404 / 409 the download returns is returned here instead, and the 409\nrecords the DENIED ``server:export`` row the download would have recorded \u2014\nonce the Web UI mints first the download is never reached, and the denial\nwould otherwise vanish from the audit log. The pre-flight also builds the\ndescriptor, so one the import would refuse is the download's 409\n``export_metadata_too_large`` (issue #5025), and counts the zip's members,\nso one past the import's archive caps is the download's 409\n``export_too_many_files`` or ``export_too_large`` (issue #4988). The count\nlists the working set, which the zip does first, so a store outage is the\ndownload's 503 ``storage_unavailable`` (issue #4758).\n\nNothing is audited on success: bytes leave the system at redemption, which\nrecords ``server:export`` with this same subject as actor.",
         "operationId": "issue_export_download_grant_api_communities__community_id__servers__server_id__export_download_grant_post",
         "parameters": [
           {

@@ -542,7 +542,8 @@ the snapshot and gives up what that snapshot would have saved.
   control plane and made available to clients in real time.
 - FR-MON-2: Server log output is streamed from the Worker to the API and relayed
   to subscribed clients.
-- FR-MON-3: Basic runtime metrics (e.g. up/down, resource usage if available)
+- FR-MON-3: Basic runtime metrics (e.g. up/down, resource usage if available,
+  and the player count and the players' names when the server gives them)
   are reported by Workers.
 - FR-MON-4: Real-time delivery degrades gracefully: if the real-time transport
   is down, REST endpoints still function and clients simply miss live updates.

@@ -2,7 +2,9 @@
 
 Routes live under ``/communities/{community_id}/groups`` (+ ``/{group_id}``), with
 the player sub-collection at ``.../players`` and the server attachments at
-``.../servers/{server_id}``. All routes are gated by the *community-level*
+``.../servers/{server_id}``. The add-player form's username lookup is
+``/communities/{community_id}/player-profiles/{username}`` (issue #4984). All
+routes are gated by the *community-level*
 ``group:read`` / ``group:manage`` permissions (a group is a community-scoped
 entity, not per-server), so ``community_id`` is the path param
 ``require_permission`` reads.
@@ -38,6 +40,7 @@ from mc_server_dashboard_api.dependencies import (
     get_list_group_servers,
     get_list_groups,
     get_list_server_groups,
+    get_look_up_player,
     get_read_group,
     get_remove_player,
     get_rename_group,
@@ -54,6 +57,7 @@ from mc_server_dashboard_api.servers.application.groups import (
     ListGroups,
     ListGroupServers,
     ListServerGroups,
+    LookUpPlayer,
     ReadGroup,
     RemovePlayer,
     RenameGroup,
@@ -66,6 +70,8 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidGroupKindError,
     InvalidGroupNameError,
     InvalidPlayerError,
+    PlayerLookupFailedError,
+    PlayerNotFoundError,
     ServerNotFoundError,
 )
 from mc_server_dashboard_api.servers.domain.groups import GroupId, PlayerGroup
@@ -376,6 +382,30 @@ async def list_server_groups(
     except ServerNotFoundError as exc:
         raise _not_found() from exc
     return [GroupResponse.from_entity(group) for group in groups]
+
+
+@router.get("/communities/{community_id}/player-profiles/{username}")
+async def look_up_player(
+    community_id: uuid.UUID,
+    username: str,
+    _authorized: Annotated[
+        object, Depends(require_permission(Permission("group:manage")))
+    ],
+    use_case: Annotated[LookUpPlayer, Depends(get_look_up_player)],
+) -> PlayerResponse:
+    """The Java Edition account that has ``username``, for the add-player form.
+
+    Answers the account's uuid and its own spelling of the name. Nothing is
+    stored and the read is not audited.
+    """
+
+    try:
+        player = await use_case(name=username)
+    except PlayerNotFoundError as exc:
+        raise problem(status.HTTP_404_NOT_FOUND, "player_not_found") from exc
+    except PlayerLookupFailedError as exc:
+        raise problem(status.HTTP_502_BAD_GATEWAY, "player_lookup_failed") from exc
+    return PlayerResponse(uuid=str(player.uuid), username=player.username)
 
 
 async def _record(

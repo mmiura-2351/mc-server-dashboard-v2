@@ -640,14 +640,23 @@ export function releaseErrorMessage(error: unknown): TranslationKey {
   return lifecycleErrorMessage(error);
 }
 
+// The 409s only an export answers: an archive its import would refuse.
+const EXPORT_409_MESSAGE: Record<string, TranslationKey> = {
+  // Its descriptor would pass the 2 MiB the import reads (#5025).
+  export_metadata_too_large: "serverDetail.exportMetadataTooLarge",
+  // Its zip would pass the import's member or byte cap (#4988).
+  export_too_many_files: "serverDetail.exportTooManyFiles",
+  export_too_large: "serverDetail.exportTooLarge",
+};
+
 /**
  * The toast for a failed header Export, whose grant mint lists the server's
  * files: a store outage there is 503 `storage_unavailable` (issue #4758). That
  * reason is worded for a start above, so the export names itself (issue
- * #4885). The mint also builds the archive's descriptor, and one the import
- * would refuse is 409 `export_metadata_too_large`, which only an export
- * answers (issue #5025). Every other refusal of the mint keeps the shared
- * mapping.
+ * #4885). The mint also builds the archive's descriptor and counts its files,
+ * and an archive the import would refuse is a 409 only an export answers
+ * (`EXPORT_409_MESSAGE`, issues #5025, #4988). Every other refusal of the mint
+ * keeps the shared mapping.
  */
 export function exportErrorMessage(error: unknown): TranslationKey {
   if (
@@ -660,9 +669,10 @@ export function exportErrorMessage(error: unknown): TranslationKey {
   if (
     error instanceof ApiError &&
     error.status === 409 &&
-    error.reason === "export_metadata_too_large"
+    error.reason !== undefined &&
+    error.reason in EXPORT_409_MESSAGE
   ) {
-    return "serverDetail.exportMetadataTooLarge";
+    return EXPORT_409_MESSAGE[error.reason];
   }
   return lifecycleErrorMessage(error);
 }

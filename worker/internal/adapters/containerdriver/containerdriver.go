@@ -51,6 +51,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/adapters/serverproperties"
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/execution"
@@ -2584,41 +2586,46 @@ func (i *instance) captureLogs(ctx context.Context, id string) {
 
 // Sample reads a one-shot resource sample from the Engine stats endpoint
 // (execution.StatsSource, FR-MON-3). An error (daemon unreachable, container
-// gone) makes the manager fall back to an up-only sample. Player count is
-// queried best-effort via RCON "list"; a failure leaves it zero (issue #1068).
+// gone) makes the manager fall back to an up-only sample. The players are
+// queried best-effort via RCON "list"; a failure leaves the count zero and the
+// names not known (issues #1068, #4985).
 func (i *instance) Sample(ctx context.Context) (execution.MetricsSample, error) {
 	stats, err := i.docker.Stats(ctx, i.currentContainerID())
 	if err != nil {
 		return execution.MetricsSample{}, err
 	}
+	players := i.queryPlayers(ctx)
 	return execution.MetricsSample{
-		ServerID:    i.spec.ServerID,
-		CPUMillis:   stats.CPUMillis,
-		MemoryBytes: stats.MemoryBytes,
-		PlayerCount: i.queryPlayerCount(ctx),
+		ServerID:         i.spec.ServerID,
+		CPUMillis:        stats.CPUMillis,
+		MemoryBytes:      stats.MemoryBytes,
+		PlayerCount:      players.count,
+		PlayerNames:      players.names,
+		PlayerNamesKnown: players.namesKnown,
 	}, nil
 }
 
-// queryPlayerCount reuses a persistent per-instance RCON connection and sends
-// "list" to get the online player count. Dialing once and reusing the connection
+// queryPlayers reuses a persistent per-instance RCON connection and sends
+// "list" to get the online players. Dialing once and reusing the connection
 // across samples keeps the vanilla server from logging a "Thread RCON Client
 // started/shutting down" pair on every metrics tick (issue #1622).
 //
 // It is best-effort: any error (RCON not ready, dial failure, unparseable
-// response) returns 0 so the metrics sample is still emitted with honest zeroes
-// rather than failing the whole sample. The rcon client poisons itself on any
-// Execute error, so a failed sample discards the connection and the next sample
-// redials a fresh one — at most one redial per tick, never a hot loop. Access is
-// serialized by metricsMu so the terminal close (closeMetricsControl) cannot race
-// a sample. An open failure is logged once per cause (metricsOpenErr).
-func (i *instance) queryPlayerCount(ctx context.Context) uint32 {
+// response) returns a count of 0 and names not known, so the metrics sample is
+// still emitted with honest zeroes rather than failing the whole sample. The rcon
+// client poisons itself on any Execute error, so a failed sample discards the
+// connection and the next sample redials a fresh one — at most one redial per
+// tick, never a hot loop. Access is serialized by metricsMu so the terminal close
+// (closeMetricsControl) cannot race a sample. An open failure is logged once per
+// cause (metricsOpenErr).
+func (i *instance) queryPlayers(ctx context.Context) playerList {
 	i.metricsMu.Lock()
 	defer i.metricsMu.Unlock()
 
 	// The instance has terminated and its connection was closed; do not redial —
 	// nothing would close a fresh connection.
 	if i.metricsClosed {
-		return 0
+		return playerList{}
 	}
 
 	if i.metricsControl == nil {
@@ -2629,7 +2636,7 @@ func (i *instance) queryPlayerCount(ctx context.Context) uint32 {
 				i.logger.Warn("player count: open rcon failed; reporting 0 players until it opens (logged once per cause)",
 					"server_id", i.spec.ServerID, "error", err)
 			}
-			return 0
+			return playerList{}
 		}
 		i.metricsOpenErr = ""
 		i.metricsControl = ctrl
@@ -2641,12 +2648,12 @@ func (i *instance) queryPlayerCount(ctx context.Context) uint32 {
 		// redials rather than reading off a broken stream.
 		_ = i.metricsControl.Close()
 		i.metricsControl = nil
-		return 0
+		return playerList{}
 	}
-	return parsePlayerCount(reply)
+	return parsePlayerList(reply)
 }
 
-// openFailureCause is the key queryPlayerCount de-duplicates RCON open failures
+// openFailureCause is the key queryPlayers de-duplicates RCON open failures
 // on. A network error is reduced to its operation and underlying error, because
 // its addresses include the client's ephemeral port, which differs on every
 // attempt even when the cause does not (a peer resetting each handshake, issue
@@ -2673,34 +2680,99 @@ func (i *instance) closeMetricsControl() {
 	}
 }
 
-// parsePlayerCount extracts the online count from a Minecraft "list" response.
-// Minecraft 1.13+ replies "There are N of a max of M players online: …", and
-// 1.12.2 and earlier "There are N/M players online:…" (issue #4752). 1.2.5 and
-// earlier reply "Connected players: A, B" with no count, so the names are
-// counted (issue #4850). It returns 0 when the format is unrecognised.
-func parsePlayerCount(reply string) uint32 {
-	// "There are 3 of a max of 20 players online: ..." or "There are 3/20 players online:..."
+const (
+	// maxPlayerNames is the most names one sample carries. The count stays the
+	// full number (issue #4985).
+	maxPlayerNames = 100
+	// maxPlayerNameBytes bounds one name. A longer piece is not a name the
+	// server printed for a player, so the names are not known.
+	maxPlayerNameBytes = 128
+)
+
+// playerList is what a "list" reply says about the connected players. The zero
+// value is a count of 0 with the names not known.
+type playerList struct {
+	count uint32
+	// names are the first maxPlayerNames names in the reply's order. They are
+	// meaningful only when namesKnown is set.
+	names      []string
+	namesKnown bool
+}
+
+// parsePlayerList reads a Minecraft "list" reply. Minecraft 1.13+ replies
+// "There are N of a max of M players online: A, B" (1.13.2 "of a max M"), 1.3.1
+// to 1.12.2 "There are N/M players online:A, B" (issue #4752), and 1.2.5 and
+// earlier "Connected players: A, B" with no count, so the names are counted
+// (issue #4850). The count is 0 when the format is unrecognised. The names are
+// those that follow "players online:" or "Connected players:", read by
+// splitPlayerNames (issue #4985).
+func parsePlayerList(reply string) playerList {
 	const prefix = "There are "
 	idx := strings.Index(reply, prefix)
 	if idx < 0 {
-		_, names, ok := strings.Cut(reply, "Connected players:")
-		names = strings.TrimSpace(names)
-		if !ok || names == "" {
-			return 0
+		_, text, ok := strings.Cut(reply, "Connected players:")
+		if !ok {
+			return playerList{}
 		}
-		return uint32(strings.Count(names, ",") + 1)
+		text = strings.TrimSpace(text)
+		var count uint32
+		if text != "" {
+			count = uint32(strings.Count(text, ",") + 1)
+		}
+		names, known := splitPlayerNames(text, count)
+		return playerList{count: count, names: names, namesKnown: known}
 	}
 	rest := reply[idx+len(prefix):]
 	end := strings.IndexByte(rest, ' ')
 	if end <= 0 {
-		return 0
+		return playerList{}
 	}
 	count, _, _ := strings.Cut(rest[:end], "/")
 	n, err := strconv.ParseUint(count, 10, 32)
 	if err != nil {
-		return 0
+		return playerList{}
 	}
-	return uint32(n)
+	list := playerList{count: uint32(n)}
+	if _, text, ok := strings.Cut(rest, "players online:"); ok {
+		list.names, list.namesKnown = splitPlayerNames(strings.TrimSpace(text), list.count)
+	}
+	return list
+}
+
+// splitPlayerNames splits the trimmed names text of a "list" reply on ", ". The
+// names are known only if the text holds exactly count names, each 1 to
+// maxPlayerNameBytes bytes of valid UTF-8 without a control character. That one
+// rule turns away a plugin's own format, a multi-line reply and a team prefix
+// that contains ", ", and lets no text through that gRPC would refuse to send.
+// An empty text is no names. It stops at the first piece that fails and keeps
+// only the first maxPlayerNames names, however long the reply.
+func splitPlayerNames(text string, count uint32) ([]string, bool) {
+	names := []string{}
+	var seen uint32
+	for text != "" {
+		var name string
+		name, text, _ = strings.Cut(text, ", ")
+		name = strings.TrimSpace(name)
+		if seen == count || !validPlayerName(name) {
+			return nil, false
+		}
+		seen++
+		if len(names) < maxPlayerNames {
+			// A copy, so a kept name does not hold the whole reply in memory.
+			names = append(names, strings.Clone(name))
+		}
+	}
+	if seen != count {
+		return nil, false
+	}
+	return names, true
+}
+
+// validPlayerName reports whether name is 1 to maxPlayerNameBytes bytes of valid
+// UTF-8 without a control character.
+func validPlayerName(name string) bool {
+	return name != "" && len(name) <= maxPlayerNameBytes && utf8.ValidString(name) &&
+		!strings.ContainsFunc(name, unicode.IsControl)
 }
 
 // Stop ends the instance. A graceful stop tries RCON "stop", then SIGTERM, then a
