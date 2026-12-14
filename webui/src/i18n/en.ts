@@ -695,8 +695,9 @@ export const en = {
   "serverDetail.settings.configRemove": "Remove",
   "serverDetail.settings.configHint":
     "Values are read as JSON: 12 is a number, true a boolean, anything else text. Saving a change to them while the server is stopped writes all of them into server.properties, over a different value the file holds for the same key, such as one the console's /whitelist wrote.",
-  // Per-server memory limit (issue #709). Unset means the JVM picks its own
-  // default heap, so the field reads as "Default" rather than 0/blank.
+  // Per-server memory limit (issue #709). Unset means the operator's max when
+  // one is set (#4772), else the JVM picks its own default heap, so the field
+  // reads as "Default" rather than 0/blank.
   "serverDetail.settings.memoryLimit": "Memory limit (MiB)",
   "serverDetail.settings.memoryLimitDefault": "Default",
   "serverDetail.settings.memoryLimitHint":
