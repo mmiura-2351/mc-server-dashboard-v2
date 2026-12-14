@@ -797,7 +797,9 @@ def _platform_managed_values(content: bytes) -> dict[str, list[str]]:
     return values
 
 
-def changed_platform_managed_keys(current: bytes, incoming: bytes) -> list[str]:
+def changed_platform_managed_keys(
+    current: bytes, incoming: bytes, *, at_rest: bool = False
+) -> list[str]:
     """Return the platform-managed keys *incoming* changes relative to *current*.
 
     The comparison is against the file's own current bytes, not against the DB:
@@ -828,6 +830,12 @@ def changed_platform_managed_keys(current: bytes, incoming: bytes) -> list[str]:
     diverge in these very keys (Minecraft's boot rewrite fills in defaults the
     seeded file omits), so comparing against the wrong one refuses honest edits.
 
+    With *at_rest* (the Storage copy), ``rcon.password`` is not compared. Every
+    start writes a fresh one over it (issue #4769), so a password at rest is
+    never the one a server runs with, and every copy retained before the last
+    start holds an older one. A running server's password is the one the worker
+    dials with, so the comparison against the live working set keeps it.
+
     Byte-identical files change nothing and are not parsed at all: the parse is
     a pure function of the bytes, so it could only read the same values twice
     -- two full parses, at the edit size limit, for a save that changed nothing
@@ -842,6 +850,7 @@ def changed_platform_managed_keys(current: bytes, incoming: bytes) -> list[str]:
         key
         for key in PLATFORM_MANAGED_KEYS
         if current_values.get(key, []) != incoming_values.get(key, [])
+        and not (at_rest and key == _RCON_PASSWORD_KEY)
     )
 
 
