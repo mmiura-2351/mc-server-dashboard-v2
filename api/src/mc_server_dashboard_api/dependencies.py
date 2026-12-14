@@ -541,9 +541,10 @@ def get_condition_write_order(request: Request) -> ConditionWriteOrder:
 def get_archive_upload_admission(request: Request) -> ArchiveUploadAdmission:
     """Return the per-process archive-upload admission (issue #3843).
 
-    One instance for the three archive upload doors -- the backup upload, the
-    files upload with ``extract`` and the server import (issue #3912) -- so the
-    limit counts their archive uploads together, as one pool validates them all.
+    One instance for the four archive upload doors -- the backup upload, the
+    files upload with ``extract``, the server import (issue #3912) and the
+    creation from a modpack (issue #4987) -- so the limit counts their archive
+    uploads together, as one pool validates them all.
     """
 
     state = request.app.state

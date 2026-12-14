@@ -11,9 +11,9 @@ wins: ``files`` of the index, then ``overrides/``, then ``server-overrides/``.
 A jar directly in the content directory becomes a plugin row, wherever it came
 from; everything else is a plain file of the working set. Each file of the
 index and each override jar is looked up on the catalog by its SHA-512, in
-bulk: a pack of 615 such files takes 7 hash lookups and up to 7 project
-lookups, 100 a request, where an install one file at a time would make three or
-more calls a file.
+bulk, 100 a request: the largest pack measured, with 615 such files, takes 7
+hash lookups and up to 7 project lookups, where an install one file at a time
+would make three or more calls a file.
 
 A file is client-only when the pack's ``env`` or the catalog's project marks it
 unsupported on a server (decision D4). A client-only jar is a row with ``side =
@@ -140,8 +140,9 @@ MAX_MODPACK_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024
 MODPACK_TIME_LIMIT_SECONDS = 45 * 60
 
 _PROPERTIES = "server.properties"
-# The pack's own: accepting the EULA stays the user's act (``accept_eula``).
-_EULA = "eula.txt"
+# The pack's ``eula.txt`` is not written, as accepting the EULA stays the user's
+# act (``accept_eula``), nor its index.
+_NOT_WRITTEN = ("eula.txt", INDEX_FILENAME)
 
 _JAR_SUFFIXES = (".jar", ".jar.disabled")
 _STORED_DEPENDENCY_TYPES = ("required", "incompatible")
@@ -324,7 +325,12 @@ class CreateServerFromModpack:
             if jar.member is not None:
                 jar.sha512 = await asyncio.to_thread(_sha512, spill, jar.member)
 
-        downloads = [file for file in index.files if sources.get(file.path) is file]
+        # A file an override replaces, or one never written, is not fetched.
+        downloads = [
+            file
+            for file in index.files
+            if sources.get(file.path) is file and file.path not in _NOT_WRITTEN
+        ]
         matches = await self.catalog.versions_by_sha512(
             sorted(
                 {file.sha512 for file in downloads} | {j.sha512 for j in jars.values()}
@@ -361,7 +367,7 @@ class CreateServerFromModpack:
 
         writes: list[tuple[str, SpilledMember | str]] = []
         for path, source in sources.items():
-            if path in (_EULA, INDEX_FILENAME):
+            if path in _NOT_WRITTEN:
                 continue
             row_jar = jars.get(path)
             if row_jar is None:

@@ -812,9 +812,10 @@ async def import_server(
     conditions.
 
     **Only a few archive uploads at a time (issue #3912).** This route reads the
-    archive on the small pool the backup upload and the files upload's extract
-    validate on, and counts toward the limit they share: at most four archive
-    uploads at a time across the three routes. One past that is 503
+    archive on the small pool the backup upload, the files upload's extract and
+    the creation from a modpack validate on, and counts toward the limit they
+    share: at most four archive uploads at a time across the four routes. One
+    past that is 503
     ``upload_busy``, refused before its body is read, with no server
     created; sending it again shortly is the remedy.
 
