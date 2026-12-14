@@ -2335,7 +2335,9 @@ class _HashingPluginCache(FakePluginCacheStore):
         super().__init__()
         self.digests: dict[str, str] = {}
 
-    async def put(self, sha256: str, stream: AsyncIterator[bytes]) -> None:
+    async def put(
+        self, sha256: str, stream: AsyncIterator[bytes], *, rewrite: bool = False
+    ) -> None:
         digest = hashlib.sha256()
         async for chunk in stream:
             digest.update(chunk)

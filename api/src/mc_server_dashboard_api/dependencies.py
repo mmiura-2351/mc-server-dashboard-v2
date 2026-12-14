@@ -330,6 +330,9 @@ from mc_server_dashboard_api.servers.application.manage_server import (
     ReadServer,
     UpdateServer,
 )
+from mc_server_dashboard_api.servers.application.modpack import (
+    CreateServerFromModpack,
+)
 from mc_server_dashboard_api.servers.application.plugin_resolution import (
     ApplyPluginResolution,
     ResolvePluginDependencies,
@@ -542,9 +545,10 @@ def get_condition_write_order(request: Request) -> ConditionWriteOrder:
 def get_archive_upload_admission(request: Request) -> ArchiveUploadAdmission:
     """Return the per-process archive-upload admission (issue #3843).
 
-    One instance for the three archive upload doors -- the backup upload, the
-    files upload with ``extract`` and the server import (issue #3912) -- so the
-    limit counts their archive uploads together, as one pool validates them all.
+    One instance for the four archive upload doors -- the backup upload, the
+    files upload with ``extract``, the server import (issue #3912) and the
+    creation from a modpack (issue #4987) -- so the limit counts their archive
+    uploads together, as one pool validates them all.
     """
 
     state = request.app.state
@@ -2624,6 +2628,30 @@ def get_import_server(
     return ImportServer(
         create_server=create_server,
         file_store=file_store,
+        bedrock_port_range=_bedrock_port_range(request),
+    )
+
+
+def get_create_server_from_modpack(
+    request: Request,
+    cache: Annotated[PluginCacheStore, Depends(get_plugin_cache_store)],
+    create_server: Annotated[CreateServer, Depends(get_create_server)],
+    file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
+    catalog: Annotated[CatalogProvider, Depends(get_catalog_provider)],
+) -> CreateServerFromModpack:
+    """Assemble :class:`CreateServerFromModpack` (server:create, issue #4987).
+
+    Composes :class:`CreateServer`, as the import does, with the catalog the
+    pack's files are looked up on and fetched from, and the plugin cache its
+    jars go into: on a backend with no plugin cache the creation is 503
+    ``plugin_cache_store_unavailable``, as every plugin install is.
+    """
+
+    return CreateServerFromModpack(
+        create_server=create_server,
+        file_store=file_store,
+        catalog=catalog,
+        cache=cache,
         bedrock_port_range=_bedrock_port_range(request),
     )
 

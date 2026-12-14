@@ -80,6 +80,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerCreationIncompleteError,
     WorkingSetSeedFailedError,
 )
+from mc_server_dashboard_api.servers.domain.file_store import VersionOrigin
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
@@ -151,6 +152,7 @@ class _ParkingFileStore(StorageFileStoreAdapter):
         server_id: ServerId,
         rel_path: str,
         content: bytes | BinaryIO,
+        origin: VersionOrigin | None = None,
     ) -> None:
         if rel_path == self._park_at and not self.parked.is_set():
             self.server_id = server_id
@@ -161,6 +163,7 @@ class _ParkingFileStore(StorageFileStoreAdapter):
             server_id=server_id,
             rel_path=rel_path,
             content=content,
+            origin=origin,
         )
 
 
@@ -178,6 +181,7 @@ class _FailingFileStore(StorageFileStoreAdapter):
         server_id: ServerId,
         rel_path: str,
         content: bytes | BinaryIO,
+        origin: VersionOrigin | None = None,
     ) -> None:
         if rel_path == self._fail_at:
             raise OSError("forced storage write failure")
@@ -186,6 +190,7 @@ class _FailingFileStore(StorageFileStoreAdapter):
             server_id=server_id,
             rel_path=rel_path,
             content=content,
+            origin=origin,
         )
 
 

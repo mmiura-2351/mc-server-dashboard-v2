@@ -135,7 +135,11 @@ from mc_server_dashboard_api.servers.domain.errors import (
     UnreadableArchiveError,
     UploadBusyError,
 )
-from mc_server_dashboard_api.servers.domain.file_store import FileEntry, FileEntryKind
+from mc_server_dashboard_api.servers.domain.file_store import (
+    FileEntry,
+    FileEntryKind,
+    FileVersion,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId as ServerCommunityId,
 )
@@ -926,7 +930,11 @@ def test_write_under_a_file_parent_is_409() -> None:
 
 
 def test_history_lists_versions() -> None:
-    app = _app(member=True, allow=True, history=_FakeUseCase(result=["v2", "v1"]))
+    listed = [
+        FileVersion(version_id="v2", size=2, origin=None),
+        FileVersion(version_id="v1", size=1, origin=None),
+    ]
+    app = _app(member=True, allow=True, history=_FakeUseCase(result=listed))
     client = _client(app)
     resp = client.get(
         _url(uuid.uuid4(), uuid.uuid4(), "/history"), params={"path": "f"}
@@ -1137,7 +1145,7 @@ async def test_a_rollback_below_a_file_is_409_destination_exists(
         rel_path="a/b.txt",
         content=b"v2",
     )
-    [version_id] = await file_store.list_versions(
+    [version] = await file_store.list_versions(
         community_id=community_id, server_id=server_id, rel_path="a/b.txt"
     )
     await file_store.delete_dir(
@@ -1154,7 +1162,7 @@ async def test_a_rollback_below_a_file_is_409_destination_exists(
     resp = _client(app).post(
         _url(community, server, "/rollback"),
         params={"path": "a/b.txt"},
-        json={"version_id": version_id},
+        json={"version_id": version.version_id},
     )
 
     assert resp.status_code == 409

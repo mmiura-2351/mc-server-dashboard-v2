@@ -108,6 +108,7 @@ from mc_server_dashboard_api.servers.domain.file_store import (
     FileEntry,
     FileEntryKind,
     FileStore,
+    FileVersion,
 )
 from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     LifecycleLock,
@@ -972,7 +973,7 @@ class ListFileVersions:
 
     async def __call__(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
-    ) -> list[str]:
+    ) -> list[FileVersion]:
         async with self.uow:
             await _load(self.uow, community_id, server_id)
         return await self.file_store.list_versions(
@@ -1244,6 +1245,20 @@ class ArchiveSpill:
             self.members.append(SpilledMember(path, offset, size))
             offset += size
         self._file.flush()
+
+    def add(self, path: str, data: bytes) -> SpilledMember:
+        """Append ``data`` to the spill, after the archive's members, as a file
+        to write at ``path`` (a modpack's download, issue #4987).
+
+        The member is returned, not listed in :attr:`members`, which stay the
+        archive's.
+        """
+
+        with self._lock:
+            offset = self._file.seek(0, os.SEEK_END)
+            self._file.write(data)
+            self._file.flush()
+        return SpilledMember(path, offset, len(data))
 
     def open(self, member: SpilledMember) -> BinaryIO:
         """``member``'s bytes as a file, read from its start to its end."""

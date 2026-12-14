@@ -1921,9 +1921,11 @@ class _TimelineCache(FakePluginCacheStore):
         self._events = events
         self._server_id = server_id
 
-    async def put(self, sha256: str, stream: AsyncIterator[bytes]) -> None:
+    async def put(
+        self, sha256: str, stream: AsyncIterator[bytes], *, rewrite: bool = False
+    ) -> None:
         self._events.append((self._server_id, "cache-put"))
-        await super().put(sha256, stream)
+        await super().put(sha256, stream, rewrite=rewrite)
 
 
 async def test_install_confirms_the_lock_after_the_cache_ingest() -> None:
