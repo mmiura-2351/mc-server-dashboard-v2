@@ -189,12 +189,17 @@ class ResolutionEntry:
     required_by: str | None = None
     """The id whose resolution surfaced this dep, or ``None`` for a depth-0 dep."""
     blocked: bool = False
-    """Whether importing this resolved dep would introduce a conflict.
+    """Whether apply skips this entry: it is ``conflicting``, or it is in the
+    plan only because blocked imports require it (#1304).
 
-    A ``needs_import`` entry is blocked when the mod it would add breaks -- or is
+    Apply skips a blocked entry: the user must resolve the conflict by hand."""
+    conflicting: bool = False
+    """Whether this entry is blocked by its own conflict (issue #5028).
+
+    A ``needs_import`` entry conflicts when the mod it would add breaks -- or is
     broken by -- a plugin already present or being added elsewhere in the
-    closure. Apply skips a blocked entry: the user must resolve the conflict by
-    hand."""
+    closure. An entry blocked only because blocked imports require it is not
+    conflicting."""
     disabled_providers: tuple[str, ...] = ()
     """For a ``needs_enable`` dep, the display names of the disabled plugins that
     provide it: enabling one meets the dep (issue #4744)."""
@@ -925,7 +930,8 @@ def _block_and_prune(
 
     Blocking one mod and pruning its subtree changes which ids are present, which
     can change conflict detection for other mods, so this iterates to a fixpoint.
-    Returns the entries with ``blocked`` set on every conflicting/orphaned one.
+    Returns the entries with ``blocked`` set on every conflicting/orphaned one,
+    and ``conflicting`` on every conflicting one (#5028).
     """
 
     installed_ids = set(provided.versions)
@@ -936,6 +942,7 @@ def _block_and_prune(
     )
 
     blocked: set[int] = set()
+    conflicting: set[int] = set()
     while True:
         present_ids = _present_ids(entries, installed_ids, blocked)
         edges = list(installed_conflict_edges)
@@ -965,6 +972,7 @@ def _block_and_prune(
                 # Import entries: check conflicts first.
                 if added_id in conflict_ids:
                     new_blocked.add(idx)
+                    conflicting.add(idx)
                     continue
                 added_project_id = _entry_added_project_id(entry)
                 if (
@@ -972,6 +980,7 @@ def _block_and_prune(
                     and added_project_id in conflict_project_ids
                 ):
                     new_blocked.add(idx)
+                    conflicting.add(idx)
                     continue
             # Orphan check: applies to all entries (import and non-import).
             # A non-import entry (unresolvable, depth_exceeded,
@@ -991,7 +1000,7 @@ def _block_and_prune(
             break
         blocked |= new_blocked
 
-    return _mark_blocked(entries, blocked)
+    return _mark_blocked(entries, blocked, conflicting)
 
 
 def _present_project_ids(
@@ -1063,17 +1072,22 @@ def _entry_added_project_id(entry: ResolutionEntry) -> str | None:
 
 
 def _mark_blocked(
-    entries: list[ResolutionEntry], blocked: set[int]
+    entries: list[ResolutionEntry], blocked: set[int], conflicting: set[int]
 ) -> list[ResolutionEntry]:
-    """A copy of ``entries`` with ``blocked`` set on every index in ``blocked``."""
+    """A copy of ``entries`` with ``blocked`` set on every index in ``blocked``,
+    and ``conflicting`` on every index in ``conflicting``."""
 
     return [
-        _replace_entry_blocked(entry) if idx in blocked else entry
+        _replace_entry_blocked(entry, conflicting=idx in conflicting)
+        if idx in blocked
+        else entry
         for idx, entry in enumerate(entries)
     ]
 
 
-def _replace_entry_blocked(entry: ResolutionEntry) -> ResolutionEntry:
+def _replace_entry_blocked(
+    entry: ResolutionEntry, *, conflicting: bool
+) -> ResolutionEntry:
     """A copy of ``entry`` with ``blocked`` set (frozen dataclasses are immutable)."""
 
     return ResolutionEntry(
@@ -1085,6 +1099,7 @@ def _replace_entry_blocked(entry: ResolutionEntry) -> ResolutionEntry:
         depth=entry.depth,
         required_by=entry.required_by,
         blocked=True,
+        conflicting=conflicting,
         disabled_providers=entry.disabled_providers,
     )
 

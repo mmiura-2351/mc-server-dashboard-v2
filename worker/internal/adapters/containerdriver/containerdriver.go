@@ -21,10 +21,11 @@
 // #3436, stopWatch).
 //
 // Memory is enforced as a hard container limit: the create path sets the Docker
-// host-config Memory field from InstanceSpec.MemoryLimitMB (MiB→bytes) so the
-// kernel OOM-kills a runaway server at the container boundary rather than letting
-// it starve the host (issue #707). An unset limit (0) sets no constraint,
-// preserving the prior behavior. CPU is a per-server SOFT relative share: the
+// host-config Memory and MemorySwap fields from InstanceSpec.MemoryLimitMB
+// (MiB→bytes), so the container gets no swap and the kernel OOM-kills a runaway
+// server at the container boundary rather than letting it starve the host (issues
+// #707, #4819). An unset limit (0) sets no constraint, preserving the prior
+// behavior. CPU is a per-server SOFT relative share: the
 // create path sets the host-config CpuShares weight proportional to
 // InstanceSpec.CPUMillis (1024 shares = 1 core), so a larger allocation wins more
 // CPU under contention without any hard quota (NanoCpus is never set) that would

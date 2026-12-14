@@ -2533,6 +2533,20 @@ container was replaced, so the existing stamp still describes what is running.
 > fail the next start naming the first such file; give them back once, with
 > the worker stopped: `sudo chown -R "$(id -u):$(id -g)" <worker.scratch_dir>`.
 
+> **Caveat — Minecraft containers get no swap (issue #4819).** From this
+> revision the worker sets Docker's `MemorySwap` equal to `Memory` on every
+> container with a memory limit, so the limit is the hard ceiling it is
+> documented as ([`../app/CONFIGURATION.md`](../app/CONFIGURATION.md) Section
+> 6.3, "Per-server memory limit"). Before, Docker allowed such a container as
+> much swap again as its limit. **On a host without swap nothing changes.** On
+> a host with swap, a server that ran past its limit from swap is now
+> OOM-killed instead: it crashes with `out_of_memory` and is restarted under
+> the crash backoff, again and again, until its limit is raised. A Forge
+> install that runs out of memory crashes with `forge_install_out_of_memory`
+> and is not restarted. Servers running at the update are stopped by the
+> worker restart, as in any worker update, and start without swap. Raise the
+> memory limit of a server that reports either crash. This has no switch.
+
 > **Caveat — PostgreSQL major upgrades; `db-data` mounts at
 > `/var/lib/postgresql`.** `compose.yaml` runs PostgreSQL 18, whose image keeps
 > `PGDATA` at `/var/lib/postgresql/<major>/docker` and declares its volume at

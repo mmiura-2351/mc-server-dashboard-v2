@@ -115,8 +115,9 @@ func TestEngineClientCreateEncodesSpec(t *testing.T) {
 }
 
 // A non-zero memory ceiling is encoded as the host-config Memory field (in bytes)
-// so the daemon caps the container at that hard limit; a zero ceiling omits it,
-// leaving the container unconstrained (issue #707).
+// so the daemon caps the container at that hard limit (issue #707), and as
+// MemorySwap with the same value so the container gets no swap on top of it:
+// left unset, the daemon allows as much swap again as the limit (issue #4819).
 func TestEngineClientCreateEncodesMemory(t *testing.T) {
 	d := startFakeDaemon(t, func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"Id": "abc123"})
@@ -131,12 +132,20 @@ func TestEngineClientCreateEncodesMemory(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	var body createBody
+	var body struct {
+		HostConfig struct {
+			Memory     int64 `json:"Memory"`
+			MemorySwap int64 `json:"MemorySwap"`
+		} `json:"HostConfig"`
+	}
 	if err := json.Unmarshal([]byte(d.requests[0].body), &body); err != nil {
 		t.Fatalf("decode body: %v", err)
 	}
 	if body.HostConfig.Memory != wantBytes {
 		t.Fatalf("HostConfig.Memory = %d, want %d", body.HostConfig.Memory, wantBytes)
+	}
+	if body.HostConfig.MemorySwap != wantBytes {
+		t.Fatalf("HostConfig.MemorySwap = %d, want %d (equal to Memory)", body.HostConfig.MemorySwap, wantBytes)
 	}
 }
 
