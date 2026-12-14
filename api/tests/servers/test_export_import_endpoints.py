@@ -636,6 +636,56 @@ def test_export_whose_descriptor_the_import_would_refuse_is_409_and_audits_denie
     ]
 
 
+@pytest.mark.parametrize(
+    ("files", "reason"),
+    [
+        pytest.param({"a.txt": b"a", "world/b.dat": b"b"}, "export_too_many_files"),
+        pytest.param({"world/b.dat": bytes(4096)}, "export_too_large"),
+    ],
+)
+@pytest.mark.parametrize("route", ["export", "download-grant"])
+def test_export_past_the_import_caps_is_409_and_audits_denied(
+    route: str, files: dict[str, bytes], reason: str
+) -> None:
+    # The import reads at most so many members, the descriptor among them, and
+    # so many decompressed bytes, so a zip past either is refused before any
+    # byte is sent, rather than written for its own import to refuse (issue
+    # #4988). Small caps are injected: 2 members and 4 KiB. The grant's
+    # pre-flight answers what the export would, and a HEAD probe records nothing.
+    community = uuid.uuid4()
+    server = _server_entity(community_id=community)
+    uow = ServersFakeUnitOfWork()
+    uow.servers.seed(server)
+    store = FakeFileStore()
+    store.files.update(files)
+    caps = {"max_entries": 2, "max_decompressed_bytes": 4096}
+    recorder = RecordingAuditRecorder()
+    if route == "export":
+        export = ExportServer(
+            uow=uow, clock=ServersFakeClock(_NOW), file_store=store, **caps
+        )
+        app = _app(member=True, allow=True, export=export, recorder=recorder)
+    else:
+        resolve = ResolveServerExport(
+            uow=uow, clock=ServersFakeClock(_NOW), file_store=store, **caps
+        )
+        app = _app(member=True, allow=True, resolve_export=resolve, recorder=recorder)
+    client = _client(app)
+    if route == "export":
+        probe = client.head(_export_url(community, server.id.value), headers=_bearer())
+        assert probe.status_code == 409
+        assert recorder.events == []
+        resp = client.get(_export_url(community, server.id.value), headers=_bearer())
+    else:
+        resp = _mint(client, community, server.id.value)
+    assert resp.status_code == 409
+    assert resp.headers["content-type"] == "application/problem+json"
+    assert resp.json()["reason"] == reason
+    assert [(e.operation, e.outcome) for e in recorder.events] == [
+        (ops.SERVER_EXPORT, Outcome.DENIED)
+    ]
+
+
 def test_export_without_any_credential_is_401() -> None:
     app = _app(member=True, allow=True, export=_FakeExport())
     client = _client(app)
@@ -1098,7 +1148,7 @@ class _UnlistableFileStore(FakeFileStore):
         raise self._error
 
 
-@pytest.mark.parametrize("route", ["export", "download-grant"])
+@pytest.mark.parametrize("route", ["export", "export-count", "download-grant"])
 @pytest.mark.parametrize(
     ("stream_error", "expected"),
     [
@@ -1113,18 +1163,25 @@ def test_export_whose_store_fails_on_open_answers_a_status(
     used to run after the 200 was sent, so a store that failed there was an
     aborted 200 rather than a status the client could act on. The grant's
     pre-flight lists the working-set root too, so the mint answers the same
-    status and issues no grant (issue #4758)."""
+    status and issues no grant (issue #4758). The export counts the zip's
+    members before its stream exists, a listing too, and answers the same
+    status when that fails (issue #4988)."""
 
     recorder = RecordingAuditRecorder()
     community = uuid.uuid4()
     server = _server_entity(community_id=community)
-    if route == "export":
-        app = _app(
-            member=True,
-            allow=True,
-            export=_FakeExport(stream_error=stream_error),
-            recorder=recorder,
-        )
+    if route.startswith("export"):
+        if route == "export":
+            export: _FakeExport | ExportServer = _FakeExport(stream_error=stream_error)
+        else:
+            uow = ServersFakeUnitOfWork()
+            uow.servers.seed(server)
+            export = ExportServer(
+                uow=uow,
+                clock=ServersFakeClock(_NOW),
+                file_store=_UnlistableFileStore(stream_error),
+            )
+        app = _app(member=True, allow=True, export=export, recorder=recorder)
         resp = _client(app).get(
             _export_url(community, server.id.value), headers=_bearer()
         )
