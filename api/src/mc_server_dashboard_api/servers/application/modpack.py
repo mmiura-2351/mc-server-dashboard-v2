@@ -12,8 +12,9 @@ A jar directly in the content directory becomes a plugin row, wherever it came
 from; everything else is a plain file of the working set. Each file of the
 index and each override jar is looked up on the catalog by its SHA-512, in
 bulk, 100 a request: the largest pack measured, with 615 such files, takes 7
-hash lookups and up to 7 project lookups, where an install one file at a time
-would make three or more calls a file.
+hash lookups. The projects of the files found, and the projects their versions
+require or mark incompatible, are then looked up in bulk too, 100 a request.
+An install one file at a time would make three or more calls a file.
 
 A file is client-only when the pack's ``env`` or the catalog's project marks it
 unsupported on a server (decision D4). A client-only jar is a row with ``side =
@@ -224,8 +225,10 @@ class CreateServerFromModpack:
     Then :class:`CreateServer` creates the row, with ``new_server_defaults``,
     publishes the working set in ``populate`` and adds the plugin rows in
     ``after_creation``, as the import does. The pack's ``server.properties``
-    gets the platform's keys, and its ``eula.txt`` and ``modrinth.index.json``
-    are not written.
+    has its ``server-port``, ``enable-rcon`` and ``rcon.port`` replaced with the
+    server's and its resource-pack keys cleared; an ``rcon.password`` it sets
+    stays in the file until the server's first start writes a fresh one. Its
+    ``eula.txt`` and ``modrinth.index.json`` are not written.
 
     The caps are fields so that a test can trip each with a small pack.
     """

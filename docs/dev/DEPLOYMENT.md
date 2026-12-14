@@ -3369,18 +3369,23 @@ What a creation installs:
   Any other file the pack lists is a plain file of the working set, except a
   client-only one, which is not downloaded.
 - `overrides/` and then `server-overrides/` are copied over those files;
-  `client-overrides/` is not used. The pack's `server.properties` gets the
-  platform's keys, as an import's does. Its `eula.txt` is not written: the
-  EULA is accepted only through `accept_eula`.
+  `client-overrides/` is not used. The pack's `server.properties` has its
+  `server-port`, `enable-rcon` and `rcon.port` replaced with the server's and
+  its resource-pack keys cleared, as an import's does. An `rcon.password` it
+  sets stays in the file until the server's first start writes a fresh one.
+  Its `eula.txt` is not written: the EULA is accepted only through
+  `accept_eula`.
 
 **Downloads.** Each file is fetched from `cdn.modrinth.com` over HTTPS, one at
 a time, and checked against the SHA-512 the pack gives. A pack with a file on
 any other host is refused before anything is downloaded (`422
 modpack_host_not_allowed`). The files are looked up on Modrinth's API by their
 SHA-512 in bulk, 100 a request: the largest pack measured, whose index and
-override jars hold 615 files, takes 7 hash lookups and up to 7 project
-lookups. The fetches go through the Modrinth client the catalog install uses,
-so the proxy variables are ignored for them too (CONFIGURATION.md Section 2).
+override jars hold 615 files, takes 7 hash lookups. The projects of the files
+found, and the projects their versions require or mark incompatible, are then
+looked up in bulk too, 100 a request. The fetches go through the Modrinth
+client the catalog install uses, so the proxy variables are ignored for them
+too (CONFIGURATION.md Section 2).
 
 **Limits.**
 

@@ -162,8 +162,11 @@ async def create_server_from_modpack(
     server is a row with ``side`` ``client``, cached and not deployed, and any
     other such file is not downloaded. ``overrides/`` and then
     ``server-overrides/`` are copied over the files; ``client-overrides/`` is
-    not used. The pack's ``server.properties`` gets the platform's keys, and its
-    ``eula.txt`` is not written: ``accept_eula`` decides.
+    not used. The pack's ``server.properties`` has its ``server-port``,
+    ``enable-rcon`` and ``rcon.port`` replaced with the server's and its
+    resource-pack keys cleared; an ``rcon.password`` it sets stays in the file
+    until the server's first start writes a fresh one. Its ``eula.txt`` is not
+    written: ``accept_eula`` decides.
 
     Every refusal below comes before the server is created, so it leaves none:
     422 ``invalid_server_name`` before a slot is taken; 422
