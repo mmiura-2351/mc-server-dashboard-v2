@@ -1,0 +1,292 @@
+"""HTTP edge for creating a server from a Modrinth modpack (issue #4987).
+
+``POST /communities/{community_id}/servers/modpack`` takes an uploaded
+``.mrpack`` and runs :class:`CreateServerFromModpack`. It is gated by the
+community-level ``server:create``, as create and import are, and recorded in
+the audit log as ``server:create``.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Form, UploadFile, status
+from pydantic import BaseModel
+
+from mc_server_dashboard_api.audit.domain import operations as ops
+from mc_server_dashboard_api.audit.domain.recorder import AuditRecorder
+from mc_server_dashboard_api.community.domain.value_objects import (
+    AuthUser,
+    Permission,
+)
+from mc_server_dashboard_api.dependencies import (
+    get_archive_upload_admission,
+    get_audit_recorder,
+    get_bedrock_joinability,
+    get_create_server_from_modpack,
+    require_permission,
+)
+from mc_server_dashboard_api.http_body_limit import (
+    MULTIPART_OVERHEAD_BYTES,
+    RequestBodyLimitRoute,
+    request_body_limit,
+)
+from mc_server_dashboard_api.http_problem import problem
+from mc_server_dashboard_api.servers.api.servers import (
+    JoinHostnameConfig,
+    ServerResponse,
+    _conflict,
+    _has_enabled_geyser,
+    _not_found,
+    _record,
+    _seed_failed_with_server,
+    _service_unavailable,
+    _too_large,
+    _unprocessable,
+    get_join_hostname_config,
+)
+from mc_server_dashboard_api.servers.application.archive_validation import (
+    ArchiveUploadAdmission,
+)
+from mc_server_dashboard_api.servers.application.files import MAX_UPLOAD_BYTES
+from mc_server_dashboard_api.servers.application.manage_server import (
+    BedrockJoinability,
+)
+from mc_server_dashboard_api.servers.application.modpack import (
+    CreateServerFromModpack,
+    ModpackCreation,
+)
+from mc_server_dashboard_api.servers.domain.errors import (
+    CatalogChecksumMismatchError,
+    CatalogUpstreamFailedError,
+    CommunityNotFoundError,
+    FileTooLargeError,
+    InvalidFilePathError,
+    InvalidMemoryLimitError,
+    InvalidModpackIndexError,
+    InvalidServerNameError,
+    ModpackHostNotAllowedError,
+    ModpackTooLargeError,
+    PluginCacheStorageUnavailableError,
+    PortAlreadyTakenError,
+    PortRangeExhaustedError,
+    ServerNameAlreadyExistsError,
+    SlugAlreadyTakenError,
+    SlugExhaustedError,
+    UnnamableImportMemberError,
+    UnreadableArchiveError,
+    UnsupportedModpackLoaderError,
+    UploadBusyError,
+    WorkingSetSeedFailedError,
+)
+from mc_server_dashboard_api.servers.domain.value_objects import (
+    CommunityId,
+    ServerName,
+)
+from mc_server_dashboard_api.servers.domain.version_validator import (
+    CatalogUnavailableError,
+    UnsupportedServerTypeError,
+)
+from mc_server_dashboard_api.servers.domain.version_validator import (
+    UnknownVersionError as CatalogUnknownVersionError,
+)
+
+router = APIRouter(route_class=RequestBodyLimitRoute)
+
+
+class ModpackSummary(BaseModel):
+    """What a creation from a modpack did (issue #4987).
+
+    ``loader`` and ``loader_version`` are what the pack asked for; the server
+    runs the loader build the platform resolves. ``mods`` counts the plugin rows
+    made, ``client_only`` those of them not deployed, ``files`` the other files
+    written and ``skipped`` the client-only files not fetched.
+    """
+
+    name: str
+    version_id: str
+    loader: str
+    loader_version: str
+    mods: int
+    client_only: int
+    files: int
+    skipped: int
+
+
+class ModpackServerResponse(BaseModel):
+    server: ServerResponse
+    modpack: ModpackSummary
+
+
+@router.post(
+    "/communities/{community_id}/servers/modpack",
+    status_code=status.HTTP_201_CREATED,
+)
+@request_body_limit(
+    MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES, reason="file_too_large", upload=True
+)
+async def create_server_from_modpack(
+    community_id: uuid.UUID,
+    file: UploadFile,
+    authorized: Annotated[
+        AuthUser, Depends(require_permission(Permission("server:create")))
+    ],
+    use_case: Annotated[
+        CreateServerFromModpack, Depends(get_create_server_from_modpack)
+    ],
+    recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
+    name: Annotated[str, Form(min_length=1)],
+    join_config: Annotated[JoinHostnameConfig, Depends(get_join_hostname_config)],
+    bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
+    admission: Annotated[ArchiveUploadAdmission, Depends(get_archive_upload_admission)],
+    accept_eula: Annotated[bool, Form()] = False,
+    memory_limit_mb: Annotated[int | None, Form()] = None,
+) -> ModpackServerResponse:
+    """Create a server from an uploaded Modrinth modpack (server:create, #4987).
+
+    Multipart: ``file`` is the ``.mrpack``; ``name``, ``accept_eula`` and
+    ``memory_limit_mb`` are create's. The server's type and version are the
+    pack's: ``fabric-loader`` is ``fabric`` and ``forge`` is ``forge``, and any
+    other loader, none, or two is 422 ``unsupported_modpack_loader``, whose
+    ``loaders`` member lists the pack's. The server runs the loader build the
+    platform resolves, not the one the pack names, which the answer's
+    ``modpack.loader_version`` shows.
+
+    Each file of the pack is downloaded from ``cdn.modrinth.com``, over HTTPS,
+    and checked against its SHA-512 (502 ``checksum_mismatch``); a file with no
+    such URL is 422 ``modpack_host_not_allowed``, whose ``host`` member names
+    its host, before any download. A jar directly in ``mods/`` becomes a plugin
+    row, ``modrinth`` when the catalog knows its SHA-512 and ``unknown`` when
+    not; one the pack's ``env`` or its Modrinth project marks unsupported on a
+    server is a row with ``side`` ``client``, cached and not deployed, and any
+    other such file is not downloaded. ``overrides/`` and then
+    ``server-overrides/`` are copied over the files; ``client-overrides/`` is
+    not used. The pack's ``server.properties`` gets the platform's keys, and its
+    ``eula.txt`` is not written: ``accept_eula`` decides.
+
+    Every refusal below comes before the server is created, so it leaves none:
+    422 ``invalid_server_name`` and ``invalid_memory_limit``, and 409
+    ``server_name_exists``, before a slot is taken or a download made; 503
+    ``upload_busy`` when four archive uploads are admitted, the limit the import
+    shares; 503 ``plugin_cache_store_unavailable`` on a storage backend with no
+    plugin cache; 413 ``file_too_large`` for a body over 512 MiB, more than
+    10,000 archive members, more than 1 GiB unpacked, or a root
+    ``server.properties`` over 4 MiB; 413 ``modpack_too_large`` for an index
+    over 2 MiB, more than 2,000 files or more than 2 GiB to download; 422
+    ``invalid_archive`` for a body the zip reader fails on;
+    ``invalid_modpack_index`` for a missing or malformed index; ``unknown_version``
+    and 503 ``catalog_unavailable`` as create; 422 ``invalid_path``,
+    ``platform_managed_path``, ``reserved_name``, ``path_too_deep``,
+    ``name_too_long``, ``path_too_long`` or ``invalid_filename`` for a path the
+    working set cannot hold; 502 ``catalog_upstream_failed`` when Modrinth or a
+    download fails or the fetch passes 45 minutes; 503 ``storage_unavailable``
+    when the plugin cache fails; and the import's 409 ``port_taken`` /
+    ``slug_taken`` and 503 ``port_range_exhausted`` / ``slug_exhausted``. A
+    failure after the row is created is 503 ``seed_failed``, as for an import.
+    """
+
+    try:
+        ServerName(name)
+        with admission.slot():
+            created = await use_case(
+                community_id=CommunityId(community_id),
+                name=name,
+                content=file.file,
+                accept_eula=accept_eula,
+                memory_limit_mb=memory_limit_mb,
+                installed_by=authorized.user_id.value,
+            )
+    except UploadBusyError as exc:
+        raise _service_unavailable("upload_busy") from exc
+    except InvalidServerNameError as exc:
+        raise _unprocessable("invalid_server_name") from exc
+    except InvalidMemoryLimitError as exc:
+        raise _unprocessable("invalid_memory_limit") from exc
+    except ServerNameAlreadyExistsError as exc:
+        raise _conflict("server_name_exists") from exc
+    except FileTooLargeError as exc:
+        raise _too_large() from exc
+    except ModpackTooLargeError as exc:
+        raise problem(status.HTTP_413_CONTENT_TOO_LARGE, "modpack_too_large") from exc
+    except UnreadableArchiveError as exc:
+        raise _unprocessable("invalid_archive") from exc
+    except InvalidModpackIndexError as exc:
+        raise _unprocessable("invalid_modpack_index") from exc
+    except UnsupportedModpackLoaderError as exc:
+        raise problem(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "unsupported_modpack_loader",
+            extensions={"loaders": exc.loaders},
+        ) from exc
+    except ModpackHostNotAllowedError as exc:
+        raise problem(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "modpack_host_not_allowed",
+            extensions={"host": exc.host},
+        ) from exc
+    except CatalogUnknownVersionError as exc:
+        raise _unprocessable("unknown_version") from exc
+    except UnsupportedServerTypeError as exc:
+        raise _unprocessable("unsupported_server_type") from exc
+    except CatalogUnavailableError as exc:
+        raise _service_unavailable("catalog_unavailable") from exc
+    except InvalidFilePathError as exc:
+        raise _unprocessable(exc.reason) from exc
+    except UnnamableImportMemberError as exc:
+        # A path no write can name, or one below a path another file is at: the
+        # pack's paths come from its index too, not only from archive members.
+        raise _unprocessable("invalid_path") from exc
+    except CatalogUpstreamFailedError as exc:
+        raise problem(status.HTTP_502_BAD_GATEWAY, "catalog_upstream_failed") from exc
+    except CatalogChecksumMismatchError as exc:
+        raise problem(status.HTTP_502_BAD_GATEWAY, "checksum_mismatch") from exc
+    except PluginCacheStorageUnavailableError as exc:
+        raise _service_unavailable("storage_unavailable") from exc
+    except PortAlreadyTakenError as exc:
+        raise _conflict("port_taken") from exc
+    except PortRangeExhaustedError as exc:
+        raise _service_unavailable("port_range_exhausted") from exc
+    except SlugAlreadyTakenError as exc:
+        raise _conflict("slug_taken") from exc
+    except SlugExhaustedError as exc:
+        raise _service_unavailable("slug_exhausted") from exc
+    except CommunityNotFoundError as exc:
+        raise _not_found() from exc
+    except WorkingSetSeedFailedError as exc:
+        # The row committed (issue #3483), so it is audited as a success is.
+        await _record(
+            recorder,
+            ops.SERVER_CREATE,
+            authorized,
+            community_id,
+            uuid.UUID(exc.server_id),
+        )
+        raise _seed_failed_with_server(exc) from exc
+    server = created.server
+    await _record(
+        recorder, ops.SERVER_CREATE, authorized, community_id, server.id.value
+    )
+    return ModpackServerResponse(
+        server=ServerResponse.from_entity(
+            server,
+            join_config,
+            has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
+            # A server just created has no schedule (issue #4167).
+            has_enabled_backup_schedule=False,
+        ),
+        modpack=_summary(created),
+    )
+
+
+def _summary(created: ModpackCreation) -> ModpackSummary:
+    return ModpackSummary(
+        name=created.name,
+        version_id=created.version_id,
+        loader=created.loader,
+        loader_version=created.loader_version,
+        mods=created.mods,
+        client_only=created.client_only,
+        files=created.files,
+        skipped=created.skipped,
+    )
