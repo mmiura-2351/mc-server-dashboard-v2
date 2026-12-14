@@ -100,7 +100,10 @@ on it as a substitute for keeping heavy build pipelines off the game host.
   The first start of a given Java tier therefore needs outbound network and may
   take minutes while the base image downloads (hundreds of MB); the image is
   cached on the host afterwards. On an offline host the start fails with an
-  `image_missing` error. The API's manifest/JAR/plugin-catalog fetches connect
+  `image_missing` error. The API also calls Mojang's profile lookup
+  (`api.minecraftservices.com`) when an operator looks a player up to add them
+  to a group; without it the lookup fails and the UUID is typed by hand. The
+  API's manifest/JAR/plugin-catalog fetches and the player lookup connect
   directly and ignore `HTTPS_PROXY` and the other proxy variables
   (`CONFIGURATION.md` Section 2), so an egress proxy is not a way to give them
   network access.
@@ -2954,7 +2957,14 @@ A whole server moves in and out as a single ZIP archive:
   is refused as well (409 `export_metadata_too_large`, issue #5025), before
   any byte is sent, and so is its download grant. The import would refuse the
   archive, and the export never leaves a plugin row out to fit it. Removing
-  some of the server's plugins or mods makes it exportable again.
+  some of the server's plugins or mods makes it exportable again. A server
+  whose archive would pass the import's caps (below) is refused the same way:
+  more than 9,999 files is 409 `export_too_many_files`, and files that with
+  the `export_metadata.json` take more than 8 GiB are 409 `export_too_large`
+  (issue #4988). The export and its download grant list the working set to
+  count them, at the sizes the listings give, and read no file. A backup
+  download keeps a copy of a server of too many files, and the Files tab's
+  folder download of any server; neither is importable.
 - **Import** — `POST /api/communities/{community_id}/servers/import` takes a multipart
   ZIP upload, creates a fresh server (auto-assigned game port; EULA is **not**
   implied — the imported working set carries its own `eula.txt` if any), and
@@ -2963,16 +2973,18 @@ A whole server moves in and out as a single ZIP archive:
 
 The import reads an archive whose members decompress to at most 8 GiB in all,
 the size a backup is held to, in at most 10,000 members, directories and
-`export_metadata.json` included. So a server of up to 8 GiB of files, fewer
-than 10,000 of them, exports and imports again. The upload may be as large as
-the export of such a server in data deflate cannot shrink: 8 GiB, plus 8 MiB,
-plus 2 KiB for each member, 8,618,803,200 bytes. A larger upload, an archive
-past either cap, one whose zip directory is larger than 10,000 members' (2 KiB
-each), and one whose root `server.properties` is over 4 MiB, the most the
-Worker reads, are refused (`413 file_too_large`) before the server is created
-(issue #4988). The files upload's extract keeps its 512 MiB. The export writes
-a file of 2 GiB or more, and one deflate could take past 2 GiB, in zip64 form;
-before, the download broke off at such a file, and so did a folder download.
+`export_metadata.json` included. So a server of at most 9,999 files, which
+take at most 8 GiB less its `export_metadata.json` (at most 2 MiB), exports
+and imports again, and the export refuses a larger one (above). The upload
+may be as large as the export of such a server in data deflate cannot shrink:
+8 GiB, plus 8 MiB, plus 2 KiB for each member, 8,618,803,200 bytes. A larger
+upload, an archive past either cap, one whose zip directory is larger than
+10,000 members' (2 KiB each), and one whose root `server.properties` is over
+4 MiB, the most the Worker reads, are refused (`413 file_too_large`) before
+the server is created (issue #4988). The files upload's extract keeps its
+512 MiB. The export writes a file of 2 GiB or more, and one deflate could take
+past 2 GiB, in zip64 form; before, the download broke off at such a file, and
+so did a folder download.
 
 An export carries the working set's files, the server's type and version, and
 its plugin rows (below). A server made by import does not get these from the
@@ -3340,3 +3352,81 @@ Bedrock client. Verify those manually against a live deployment:
    typed). Expect Floodgate auth (no Java account) and, on an older Java
    server version, degraded compatibility unless ViaVersion is installed (see
    `docs/app/BEDROCK.md` "Limitations").
+
+## 13. Server from a Modrinth modpack (`.mrpack`)
+
+`POST /api/communities/{community_id}/servers/modpack` takes a multipart upload
+of a Modrinth modpack, a `.mrpack`, and creates a fresh server from it (issue
+#4987). It needs `server:create`, as create and import do. The request gives
+the `name`, `accept_eula` and `memory_limit_mb`; the game port and the slug are
+assigned as for an import.
+
+What a creation installs:
+
+- The server's type and version are the pack's. A pack for Fabric
+  (`fabric-loader`) makes a `fabric` server, and one for Forge (`forge`) a
+  `forge` server, at the pack's Minecraft version. A pack for any other loader,
+  Quilt and NeoForge among them, for none, or for two is refused (`422
+  unsupported_modpack_loader`).
+- The loader build is the platform's. The server runs the build the platform
+  resolves at each start, not the one the pack names; the answer shows the
+  pack's (`modpack.loader_version`). A mod that needs a newer Forge build than
+  the recommended one stops the server at its start, with the loader's own
+  error in the server's log.
+- A jar directly in `mods/` becomes a plugin row: `modrinth`, with its project
+  and version, when Modrinth knows the jar's SHA-512, and `unknown` when it
+  does not. A jar that the pack's `env` or its Modrinth project marks
+  unsupported on a server is a row with side `client`: cached and listed in the
+  Plugins tab, but not deployed. The side control deploys it if that was wrong.
+  Any other file the pack lists is a plain file of the working set, except a
+  client-only one, which is not downloaded.
+- `overrides/` and then `server-overrides/` are copied over those files;
+  `client-overrides/` is not used. The pack's `server.properties` has its
+  `server-port`, `enable-rcon` and `rcon.port` replaced with the server's and
+  its resource-pack keys cleared, as an import's does. An `rcon.password` it
+  sets stays in the file until the server's first start writes a fresh one.
+  Its `eula.txt` is not written: the EULA is accepted only through
+  `accept_eula`.
+
+**Downloads.** Each file is fetched from `cdn.modrinth.com` over HTTPS, one at
+a time, and checked against the SHA-512 the pack gives. A pack with a file on
+any other host is refused before anything is downloaded (`422
+modpack_host_not_allowed`). The files are looked up on Modrinth's API by their
+SHA-512 in bulk, 100 a request: the largest pack measured, whose index and
+override jars hold 615 files, takes 7 hash lookups. The projects of the files
+found, and the projects their versions require or mark incompatible, are then
+looked up in bulk too, 100 a request. The fetches go through the Modrinth
+client the catalog install uses, so the proxy variables are ignored for them
+too (CONFIGURATION.md Section 2).
+
+**Limits.**
+
+| What | Limit | Refusal |
+| --- | --- | --- |
+| The `.mrpack` body | 512 MiB, plus 1 MiB of multipart envelope | `413 file_too_large` |
+| Archive members | 10,000 | `413 file_too_large` |
+| The zip directory | 10,000 members' (2 KiB each), judged before the archive is opened, as for an import | `413 file_too_large` |
+| The archive, unpacked | 1 GiB | `413 file_too_large` |
+| A jar in `overrides/` or `server-overrides/` | 512 MiB, the plugin upload's | `413 file_too_large` |
+| A root `server.properties` | 4 MiB | `413 file_too_large` |
+| `modrinth.index.json` | 2 MiB | `413 modpack_too_large` |
+| Files the index lists | 2,000 | `413 modpack_too_large` |
+| A download URL | 8,192 characters | `422 modpack_host_not_allowed` |
+| One downloaded file | 512 MiB | `413 modpack_too_large` |
+| All downloaded files | 2 GiB | `413 modpack_too_large` |
+| The downloads and the publish together | 45 minutes | `502 catalog_upstream_failed` before the server is created, `503 seed_failed` after |
+
+The 45 minutes keep the creation inside the hour after which the plugin-cache
+GC reclaims a jar no row names, as the rows are added last. A creation counts
+toward the four archive uploads the API admits at a time, for its whole run.
+
+**Storage backend.** The jars go into the plugin cache, which only the `object`
+backend has. On `fs` and `remote-fs` the route answers `503
+plugin_cache_store_unavailable`, as every plugin install does there.
+
+**The edge.** The creation is one request, which answers once the server and
+all its files exist; a large pack takes minutes. Cloudflare Tunnel answers 524
+when the API has not answered within 125 seconds, and refuses a body over
+about 100 MB (Section 8). The API does not stop when the browser's connection
+is lost, so the creation still finishes, and the server appears in the list
+when it does. A refusal or failure after that point is only in the API's log.

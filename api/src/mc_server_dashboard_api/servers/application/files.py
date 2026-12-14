@@ -567,11 +567,12 @@ async def _refuse_platform_key_change(
     through this API for a later guard to choke on reading back.
 
     Only *incoming* is capped. An oversized *current* — which this API can no
-    longer produce, though a restore or an import still can — is still compared
-    rather than refused, because refusing it would leave exactly that
-    pathological file undeletable. That uncapped side is why the comparison runs
-    on a worker thread rather than on the event loop (issue #2821): seconds of
-    parsing for one such file would stall every other request for as long.
+    longer produce, nor an import since issue #4988, though a restore still can
+    — is still compared rather than refused, because refusing it would leave
+    exactly that pathological file undeletable. That uncapped side is why the
+    comparison runs on a worker thread rather than on the event loop (issue
+    #2821): seconds of parsing for one such file would stall every other request
+    for as long.
 
     Every route that can reach this must map :class:`FileTooLargeError` to 413.
     The PUT, upload, rename and rollback routes all do. The removal guards
@@ -1243,6 +1244,20 @@ class ArchiveSpill:
             self.members.append(SpilledMember(path, offset, size))
             offset += size
         self._file.flush()
+
+    def add(self, path: str, data: bytes) -> SpilledMember:
+        """Append ``data`` to the spill, after the archive's members, as a file
+        to write at ``path`` (a modpack's download, issue #4987).
+
+        The member is returned, not listed in :attr:`members`, which stay the
+        archive's.
+        """
+
+        with self._lock:
+            offset = self._file.seek(0, os.SEEK_END)
+            self._file.write(data)
+            self._file.flush()
+        return SpilledMember(path, offset, len(data))
 
     def open(self, member: SpilledMember) -> BinaryIO:
         """``member``'s bytes as a file, read from its start to its end."""

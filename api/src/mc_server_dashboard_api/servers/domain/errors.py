@@ -867,6 +867,54 @@ class InvalidExportMetadataError(ServerError):
     """
 
 
+class InvalidModpackIndexError(ServerError):
+    """A ``.mrpack``'s ``modrinth.index.json`` is missing or not the format's (#4987).
+
+    No index at the archive's root, an index that is not JSON, a
+    ``formatVersion`` other than ``1``, a ``game`` other than ``minecraft``, no
+    ``minecraft`` dependency, or a file entry without a path, a SHA-512, a size
+    or a download URL, or two entries with one path. The creation refuses it
+    before the server row is created. The edge maps this to 422
+    ``invalid_modpack_index``.
+    """
+
+
+class UnsupportedModpackLoaderError(ServerError):
+    """A ``.mrpack`` asks for a loader the platform runs no server for (#4987).
+
+    ``loaders`` are the dependency ids of the pack's index other than
+    ``minecraft``, sorted, so the message can name them: none, two, or one other
+    than ``fabric-loader`` and ``forge``. The edge maps this to 422
+    ``unsupported_modpack_loader``.
+    """
+
+    def __init__(self, loaders: list[str]) -> None:
+        super().__init__(", ".join(loaders))
+        self.loaders = loaders
+
+
+class ModpackHostNotAllowedError(ServerError):
+    """A ``.mrpack`` file has no HTTPS download URL on an allowed host (#4987).
+
+    ``host`` is the host of the file's first URL, ``""`` when it names none.
+    Refused before any download. The edge maps this to 422
+    ``modpack_host_not_allowed``.
+    """
+
+    def __init__(self, host: str) -> None:
+        super().__init__(host)
+        self.host = host
+
+
+class ModpackTooLargeError(ServerError):
+    """A ``.mrpack`` asks for more than a creation fetches (#4987).
+
+    Its index is over its size cap, it lists more files than the cap, or its
+    files are, or download to, more bytes than the cap. The edge maps this to
+    413 ``modpack_too_large``.
+    """
+
+
 class ExportMetadataTooLargeError(ServerError):
     """The server's export descriptor would pass the cap the import reads.
 
@@ -876,6 +924,28 @@ class ExportMetadataTooLargeError(ServerError):
     before it streams anything, and so does its download grant's pre-flight. The
     owner decided an export never drops plugin rows to fit. The edge maps it to
     409 ``export_metadata_too_large``.
+    """
+
+
+class ExportTooManyFilesError(ServerError):
+    """The server's export would hold more members than the import reads.
+
+    The import reads at most 10,000 members, its ``export_metadata.json``
+    among them, so the export of more than 9,999 files would be refused at
+    import (issue #4988). The export refuses it instead, before it streams
+    anything, and so does its download grant's pre-flight. The edge maps it to
+    409 ``export_too_many_files``.
+    """
+
+
+class ExportTooLargeError(ServerError):
+    """The server's export would decompress to more bytes than the import reads.
+
+    The import reads members that decompress to at most 8 GiB, its
+    ``export_metadata.json`` among them, so the export of files that take more
+    than 8 GiB less the descriptor would be refused at import (issue #4988).
+    The export refuses it instead, before it streams anything, and so does its
+    download grant's pre-flight. The edge maps it to 409 ``export_too_large``.
     """
 
 
@@ -919,6 +989,23 @@ class GroupAttachmentNotFoundError(ServerError):
     """A detach targeted a group/server pair that is not attached (issue #276).
 
     The edge maps this to 404.
+    """
+
+
+class PlayerNotFoundError(ServerError):
+    """No Java Edition account has the looked-up username (issue #4984).
+
+    The edge maps this to 404 ``player_not_found``.
+    """
+
+
+class PlayerLookupFailedError(ServerError):
+    """The player directory could not answer a username lookup (issue #4984).
+
+    Any answer from Mojang but a profile or "no such name": another status, a
+    transport error, an SSRF refusal, or a body too large or malformed to read.
+    The edge maps this to 502 ``player_lookup_failed``, as a catalog upstream
+    failure is 502 ``catalog_upstream_failed``.
     """
 
 

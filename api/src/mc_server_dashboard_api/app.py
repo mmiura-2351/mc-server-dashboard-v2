@@ -216,6 +216,7 @@ from mc_server_dashboard_api.servers.api import backups as server_backups
 from mc_server_dashboard_api.servers.api import catalog as server_catalog
 from mc_server_dashboard_api.servers.api import files as server_files
 from mc_server_dashboard_api.servers.api import groups as server_groups
+from mc_server_dashboard_api.servers.api import modpacks as server_modpacks
 from mc_server_dashboard_api.servers.api import plugins as server_plugins
 from mc_server_dashboard_api.servers.api import ports as server_ports
 from mc_server_dashboard_api.servers.api import resource_packs as server_resource_packs
@@ -1935,6 +1936,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api_router.include_router(roles.router, responses=unauthorized)
     api_router.include_router(grants.router, responses=unauthorized)
     api_router.include_router(servers.router, responses=unauthorized)
+    api_router.include_router(server_modpacks.router, responses=unauthorized)
     api_router.include_router(server_ports.router, responses=unauthorized)
     api_router.include_router(server_files.router, responses=unauthorized)
     api_router.include_router(server_backups.router, responses=unauthorized)

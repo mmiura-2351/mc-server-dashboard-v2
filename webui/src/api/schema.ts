@@ -594,6 +594,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/communities/{community_id}/player-profiles/{username}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Look Up Player
+         * @description The Java Edition account that has ``username``, for the add-player form.
+         *
+         *     Answers the account's uuid and its own spelling of the name. Nothing is
+         *     stored and the read is not audited.
+         */
+        get: operations["look_up_player_api_communities__community_id__player_profiles__username__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/communities/{community_id}/roles": {
         parameters: {
             query?: never;
@@ -742,9 +765,10 @@ export interface paths {
          *     conditions.
          *
          *     **Only a few archive uploads at a time (issue #3912).** This route reads the
-         *     archive on the small pool the backup upload and the files upload's extract
-         *     validate on, and counts toward the limit they share: at most four archive
-         *     uploads at a time across the three routes. One past that is 503
+         *     archive on the small pool the backup upload, the files upload's extract and
+         *     the creation from a modpack validate on, and counts toward the limit they
+         *     share: at most four archive uploads at a time across the four routes. One
+         *     past that is 503
          *     ``upload_busy``, refused before its body is read, with no server
          *     created; sending it again shortly is the remedy.
          *
@@ -772,6 +796,71 @@ export interface paths {
          *     around it as one more (issue #4332).
          */
         post: operations["import_server_api_communities__community_id__servers_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/communities/{community_id}/servers/modpack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Server From Modpack
+         * @description Create a server from an uploaded Modrinth modpack (server:create, #4987).
+         *
+         *     Multipart: ``file`` is the ``.mrpack``; ``name``, ``accept_eula`` and
+         *     ``memory_limit_mb`` are create's. The server's type and version are the
+         *     pack's: ``fabric-loader`` is ``fabric`` and ``forge`` is ``forge``, and any
+         *     other loader, none, or two is 422 ``unsupported_modpack_loader``, whose
+         *     ``loaders`` member lists the pack's. The server runs the loader build the
+         *     platform resolves, not the one the pack names, which the answer's
+         *     ``modpack.loader_version`` shows.
+         *
+         *     Each file of the pack is downloaded from ``cdn.modrinth.com``, over HTTPS,
+         *     and checked against its SHA-512 (502 ``checksum_mismatch``); a file with no
+         *     such URL is 422 ``modpack_host_not_allowed``, whose ``host`` member names
+         *     its host, before any download. A jar directly in ``mods/`` becomes a plugin
+         *     row, ``modrinth`` when the catalog knows its SHA-512 and ``unknown`` when
+         *     not; one the pack's ``env`` or its Modrinth project marks unsupported on a
+         *     server is a row with ``side`` ``client``, cached and not deployed, and any
+         *     other such file is not downloaded. ``overrides/`` and then
+         *     ``server-overrides/`` are copied over the files; ``client-overrides/`` is
+         *     not used. The pack's ``server.properties`` has its ``server-port``,
+         *     ``enable-rcon`` and ``rcon.port`` replaced with the server's and its
+         *     resource-pack keys cleared; an ``rcon.password`` it sets stays in the file
+         *     until the server's first start writes a fresh one. Its ``eula.txt`` is not
+         *     written: ``accept_eula`` decides.
+         *
+         *     Every refusal below comes before the server is created, so it leaves none:
+         *     422 ``invalid_server_name`` before a slot is taken; 422
+         *     ``invalid_memory_limit`` and 409 ``server_name_exists`` before any download;
+         *     503 ``upload_busy`` when four archive uploads are admitted, the limit the
+         *     import shares; 503 ``plugin_cache_store_unavailable`` on a storage backend
+         *     with no plugin cache; 413 ``file_too_large`` for a body over 512 MiB, more
+         *     than 10,000 archive members or a zip directory larger than 10,000 members'
+         *     (2 KiB each), more than 1 GiB unpacked, a jar of the
+         *     overrides over 512 MiB, or a root ``server.properties`` over 4 MiB; 413
+         *     ``modpack_too_large`` for an index over 2 MiB, more than 2,000 files or more
+         *     than 2 GiB to download; 422 ``invalid_archive`` for a body the zip reader
+         *     fails on; ``invalid_modpack_index`` for a missing or malformed index;
+         *     ``unknown_version`` and 503 ``catalog_unavailable`` as create; 422
+         *     ``modpack_host_not_allowed`` before any download; 422 ``invalid_path``,
+         *     ``platform_managed_path``, ``reserved_name``, ``path_too_deep``,
+         *     ``name_too_long``, ``path_too_long`` or ``invalid_filename`` for a path the
+         *     working set cannot hold; 502 ``catalog_upstream_failed`` when Modrinth or a
+         *     download fails or the fetch passes 45 minutes; 503 ``storage_unavailable``
+         *     when the plugin cache fails; and the import's 409 ``port_taken`` /
+         *     ``slug_taken`` and 503 ``port_range_exhausted`` / ``slug_exhausted``. A
+         *     failure after the row is created is 503 ``seed_failed``, as for an import.
+         */
+        post: operations["create_server_from_modpack_api_communities__community_id__servers_modpack_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1404,7 +1493,12 @@ export interface paths {
          *     import as a whole server that can start. The zip carries the working set plus
          *     an ``export_metadata.json`` descriptor. One the import would refuse as past
          *     its 2 MiB cap is 409 ``export_metadata_too_large``, before any byte is sent
-         *     (issue #5025). Recorded under ``server:export``.
+         *     (issue #5025). So is a zip past the import's archive caps (issue #4988): more
+         *     than 10,000 members, the descriptor among them, so more than 9,999 files, is
+         *     409 ``export_too_many_files``, and members that decompress to more than 8 GiB,
+         *     the descriptor's bytes included, are 409 ``export_too_large``. The working set
+         *     is listed to count them, and no file is read. Recorded under
+         *     ``server:export``.
          *
          *     The zip is built incrementally, so it carries no ``Content-Length`` and a
          *     browser cannot cap it up front; a multi-GB export is therefore fetched as a
@@ -1433,9 +1527,10 @@ export interface paths {
          *
          *     **Status before bytes** (issue #3317): the ``GET`` begins its zip stream
          *     before the response headers are written, so a storage outage is a 503
-         *     ``storage_unavailable``, not a 200 whose body never arrives. A failure once
-         *     the body is flowing closes the connection with the body unfinished (issue
-         *     #3321).
+         *     ``storage_unavailable``, not a 200 whose body never arrives. The count of the
+         *     archive's members runs before that, and answers the same 503 (issue #4988).
+         *     A failure once the body is flowing closes the connection with the body
+         *     unfinished (issue #3321).
          */
         get: operations["export_server_api_communities__community_id__servers__server_id__export_get"];
         put?: never;
@@ -1455,7 +1550,12 @@ export interface paths {
          *     import as a whole server that can start. The zip carries the working set plus
          *     an ``export_metadata.json`` descriptor. One the import would refuse as past
          *     its 2 MiB cap is 409 ``export_metadata_too_large``, before any byte is sent
-         *     (issue #5025). Recorded under ``server:export``.
+         *     (issue #5025). So is a zip past the import's archive caps (issue #4988): more
+         *     than 10,000 members, the descriptor among them, so more than 9,999 files, is
+         *     409 ``export_too_many_files``, and members that decompress to more than 8 GiB,
+         *     the descriptor's bytes included, are 409 ``export_too_large``. The working set
+         *     is listed to count them, and no file is read. Recorded under
+         *     ``server:export``.
          *
          *     The zip is built incrementally, so it carries no ``Content-Length`` and a
          *     browser cannot cap it up front; a multi-GB export is therefore fetched as a
@@ -1484,9 +1584,10 @@ export interface paths {
          *
          *     **Status before bytes** (issue #3317): the ``GET`` begins its zip stream
          *     before the response headers are written, so a storage outage is a 503
-         *     ``storage_unavailable``, not a 200 whose body never arrives. A failure once
-         *     the body is flowing closes the connection with the body unfinished (issue
-         *     #3321).
+         *     ``storage_unavailable``, not a 200 whose body never arrives. The count of the
+         *     archive's members runs before that, and answers the same 503 (issue #4988).
+         *     A failure once the body is flowing closes the connection with the body
+         *     unfinished (issue #3321).
          */
         head: operations["export_server_api_communities__community_id__servers__server_id__export_head"];
         patch?: never;
@@ -1519,9 +1620,11 @@ export interface paths {
          *     once the Web UI mints first the download is never reached, and the denial
          *     would otherwise vanish from the audit log. The pre-flight also builds the
          *     descriptor, so one the import would refuse is the download's 409
-         *     ``export_metadata_too_large`` (issue #5025), and lists the working-set root,
-         *     the zip's first store call, so a store outage is the download's 503
-         *     ``storage_unavailable`` (issue #4758).
+         *     ``export_metadata_too_large`` (issue #5025), and counts the zip's members,
+         *     so one past the import's archive caps is the download's 409
+         *     ``export_too_many_files`` or ``export_too_large`` (issue #4988). The count
+         *     lists the working set, which the zip does first, so a store outage is the
+         *     download's 503 ``storage_unavailable`` (issue #4758).
          *
          *     Nothing is audited on success: bytes leave the system at redemption, which
          *     records ``server:export`` with this same subject as actor.
@@ -3765,6 +3868,20 @@ export interface components {
             /** Unknown Size Count */
             unknown_size_count: number;
         };
+        /** Body_create_server_from_modpack_api_communities__community_id__servers_modpack_post */
+        Body_create_server_from_modpack_api_communities__community_id__servers_modpack_post: {
+            /**
+             * Accept Eula
+             * @default false
+             */
+            accept_eula: boolean;
+            /** File */
+            file: string;
+            /** Memory Limit Mb */
+            memory_limit_mb?: number | null;
+            /** Name */
+            name: string;
+        };
         /** Body_import_server_api_communities__community_id__servers_import_post */
         Body_import_server_api_communities__community_id__servers_import_post: {
             /** File */
@@ -4394,6 +4511,38 @@ export interface components {
             directory: string;
             /** Missing */
             missing: string[];
+        };
+        /** ModpackServerResponse */
+        ModpackServerResponse: {
+            modpack: components["schemas"]["ModpackSummary"];
+            server: components["schemas"]["ServerResponse"];
+        };
+        /**
+         * ModpackSummary
+         * @description What a creation from a modpack did (issue #4987).
+         *
+         *     ``loader`` and ``loader_version`` are what the pack asked for; the server
+         *     runs the loader build the platform resolves. ``mods`` counts the plugin rows
+         *     made, ``client_only`` those of them not deployed, ``files`` the other files
+         *     written and ``skipped`` the client-only files not fetched.
+         */
+        ModpackSummary: {
+            /** Client Only */
+            client_only: number;
+            /** Files */
+            files: number;
+            /** Loader */
+            loader: string;
+            /** Loader Version */
+            loader_version: string;
+            /** Mods */
+            mods: number;
+            /** Name */
+            name: string;
+            /** Skipped */
+            skipped: number;
+            /** Version Id */
+            version_id: string;
         };
         /** PlatformAdminRequest */
         PlatformAdminRequest: {
@@ -7346,6 +7495,56 @@ export interface operations {
             };
         };
     };
+    look_up_player_api_communities__community_id__player_profiles__username__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                community_id: string;
+                username: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayerResponse"];
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_roles_api_communities__community_id__roles_get: {
         parameters: {
             query?: never;
@@ -7724,6 +7923,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ServerResponse"];
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_server_from_modpack_api_communities__community_id__servers_modpack_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                community_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_create_server_from_modpack_api_communities__community_id__servers_modpack_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModpackServerResponse"];
                 };
             };
             /** @description No valid credential */

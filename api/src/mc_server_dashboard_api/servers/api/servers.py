@@ -173,6 +173,8 @@ from mc_server_dashboard_api.servers.domain.errors import (
     CommunityNotFoundError,
     EulaNotAcceptedError,
     ExportMetadataTooLargeError,
+    ExportTooLargeError,
+    ExportTooManyFilesError,
     FileTooLargeError,
     FinalSnapshotRefusedError,
     InvalidCpuAllocationError,
@@ -812,9 +814,10 @@ async def import_server(
     conditions.
 
     **Only a few archive uploads at a time (issue #3912).** This route reads the
-    archive on the small pool the backup upload and the files upload's extract
-    validate on, and counts toward the limit they share: at most four archive
-    uploads at a time across the three routes. One past that is 503
+    archive on the small pool the backup upload, the files upload's extract and
+    the creation from a modpack validate on, and counts toward the limit they
+    share: at most four archive uploads at a time across the four routes. One
+    past that is 503
     ``upload_busy``, refused before its body is read, with no server
     created; sending it again shortly is the remedy.
 
@@ -1136,7 +1139,12 @@ async def export_server(
     import as a whole server that can start. The zip carries the working set plus
     an ``export_metadata.json`` descriptor. One the import would refuse as past
     its 2 MiB cap is 409 ``export_metadata_too_large``, before any byte is sent
-    (issue #5025). Recorded under ``server:export``.
+    (issue #5025). So is a zip past the import's archive caps (issue #4988): more
+    than 10,000 members, the descriptor among them, so more than 9,999 files, is
+    409 ``export_too_many_files``, and members that decompress to more than 8 GiB,
+    the descriptor's bytes included, are 409 ``export_too_large``. The working set
+    is listed to count them, and no file is read. Recorded under
+    ``server:export``.
 
     The zip is built incrementally, so it carries no ``Content-Length`` and a
     browser cannot cap it up front; a multi-GB export is therefore fetched as a
@@ -1165,9 +1173,10 @@ async def export_server(
 
     **Status before bytes** (issue #3317): the ``GET`` begins its zip stream
     before the response headers are written, so a storage outage is a 503
-    ``storage_unavailable``, not a 200 whose body never arrives. A failure once
-    the body is flowing closes the connection with the body unfinished (issue
-    #3321).
+    ``storage_unavailable``, not a 200 whose body never arrives. The count of the
+    archive's members runs before that, and answers the same 503 (issue #4988).
+    A failure once the body is flowing closes the connection with the body
+    unfinished (issue #3321).
     """
 
     probing = request.method == "HEAD"
@@ -1214,6 +1223,25 @@ async def export_server(
                 recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
             )
         raise _conflict("export_metadata_too_large") from exc
+    except ExportTooManyFilesError as exc:
+        # Its zip would pass the import's member cap (issue #4988).
+        if not probing:
+            await _record_denied(
+                recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
+            )
+        raise _conflict("export_too_many_files") from exc
+    except ExportTooLargeError as exc:
+        # Its zip would pass the import's decompressed cap (issue #4988).
+        if not probing:
+            await _record_denied(
+                recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
+            )
+        raise _conflict("export_too_large") from exc
+    except ServerFileNotFoundError as exc:
+        # The count of the zip's members lists the working set (issue #4988).
+        raise _not_found() from exc
+    except ServerFileStorageUnavailableError as exc:
+        raise _service_unavailable("storage_unavailable") from exc
     headers = {
         "Content-Disposition": content_disposition(f"{export.server_name}.zip"),
         # A per-user body is never stored, whichever credential fetched it
@@ -1308,9 +1336,11 @@ async def issue_export_download_grant(
     once the Web UI mints first the download is never reached, and the denial
     would otherwise vanish from the audit log. The pre-flight also builds the
     descriptor, so one the import would refuse is the download's 409
-    ``export_metadata_too_large`` (issue #5025), and lists the working-set root,
-    the zip's first store call, so a store outage is the download's 503
-    ``storage_unavailable`` (issue #4758).
+    ``export_metadata_too_large`` (issue #5025), and counts the zip's members,
+    so one past the import's archive caps is the download's 409
+    ``export_too_many_files`` or ``export_too_large`` (issue #4988). The count
+    lists the working set, which the zip does first, so a store outage is the
+    download's 503 ``storage_unavailable`` (issue #4758).
 
     Nothing is audited on success: bytes leave the system at redemption, which
     records ``server:export`` with this same subject as actor.
@@ -1352,6 +1382,18 @@ async def issue_export_download_grant(
             recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
         )
         raise _conflict("export_metadata_too_large") from exc
+    except ExportTooManyFilesError as exc:
+        # The pre-flight answers what the export would (issue #4988).
+        await _record_denied(
+            recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
+        )
+        raise _conflict("export_too_many_files") from exc
+    except ExportTooLargeError as exc:
+        # The pre-flight answers what the export would (issue #4988).
+        await _record_denied(
+            recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
+        )
+        raise _conflict("export_too_large") from exc
     except ServerFileNotFoundError as exc:
         raise _not_found() from exc
     except ServerFileStorageUnavailableError as exc:

@@ -685,6 +685,9 @@ func TestContainerSample(t *testing.T) {
 	if got.PlayerCount != 5 {
 		t.Fatalf("PlayerCount = %d, want 5", got.PlayerCount)
 	}
+	if !got.PlayerNamesKnown || !slices.Equal(got.PlayerNames, []string{"a", "b", "c", "d", "e"}) {
+		t.Fatalf("PlayerNames = %q (known %v), want a to e", got.PlayerNames, got.PlayerNamesKnown)
+	}
 
 	docker.statsErr = errors.New("daemon unreachable")
 	if _, err := stats.Sample(context.Background()); err == nil {
@@ -719,7 +722,7 @@ func TestContainerSampleNoRCON(t *testing.T) {
 	}
 }
 
-// queryPlayerCount dials RCON once and reuses that connection across samples, so
+// queryPlayers dials RCON once and reuses that connection across samples, so
 // the server no longer logs a "Thread RCON Client started/shutting down" pair on
 // every metrics tick (issue #1622).
 func TestQueryPlayerCountReusesConnection(t *testing.T) {
@@ -735,7 +738,7 @@ func TestQueryPlayerCountReusesConnection(t *testing.T) {
 	}
 
 	for tick := 0; tick < 3; tick++ {
-		if got := inst.queryPlayerCount(context.Background()); got != 4 {
+		if got := inst.queryPlayers(context.Background()).count; got != 4 {
 			t.Fatalf("tick %d: player count = %d, want 4", tick, got)
 		}
 	}
@@ -767,14 +770,14 @@ func TestQueryPlayerCountRedialsAfterPoison(t *testing.T) {
 	}
 
 	// The first sample breaks: degrade to 0 and discard the poisoned connection.
-	if got := inst.queryPlayerCount(context.Background()); got != 0 {
+	if got := inst.queryPlayers(context.Background()).count; got != 0 {
 		t.Fatalf("broken sample = %d, want 0", got)
 	}
 	if broken.closeCount != 1 {
 		t.Fatalf("poisoned connection close count = %d, want 1 (it must be discarded)", broken.closeCount)
 	}
 	// The next sample redials once and reads the real count off the fresh connection.
-	if got := inst.queryPlayerCount(context.Background()); got != 2 {
+	if got := inst.queryPlayers(context.Background()).count; got != 2 {
 		t.Fatalf("redial sample = %d, want 2", got)
 	}
 	if dials != 2 {
@@ -797,7 +800,7 @@ func TestQueryPlayerCountDegradesToZeroOnDialFailure(t *testing.T) {
 	}
 
 	for tick := 0; tick < 2; tick++ {
-		if got := inst.queryPlayerCount(context.Background()); got != 0 {
+		if got := inst.queryPlayers(context.Background()).count; got != 0 {
 			t.Fatalf("tick %d: player count = %d, want 0 on dial failure", tick, got)
 		}
 	}
@@ -834,7 +837,7 @@ func TestQueryPlayerCountLogsOpenFailureOncePerCause(t *testing.T) {
 	}
 
 	for range results {
-		inst.queryPlayerCount(context.Background())
+		inst.queryPlayers(context.Background())
 	}
 
 	out := logged.String()
@@ -882,7 +885,7 @@ func TestQueryPlayerCountDedupsOpenFailureAcrossEphemeralPorts(t *testing.T) {
 	}
 
 	for range results {
-		inst.queryPlayerCount(context.Background())
+		inst.queryPlayers(context.Background())
 	}
 
 	out := logged.String()
@@ -944,7 +947,7 @@ func TestCloseMetricsControlReleasesAndLatches(t *testing.T) {
 		},
 	}
 
-	if got := inst.queryPlayerCount(context.Background()); got != 1 {
+	if got := inst.queryPlayers(context.Background()).count; got != 1 {
 		t.Fatalf("player count = %d, want 1", got)
 	}
 	inst.closeMetricsControl()
@@ -952,7 +955,7 @@ func TestCloseMetricsControlReleasesAndLatches(t *testing.T) {
 		t.Fatalf("close count = %d, want 1 (terminal close must release the cached connection)", ctrl.closeCount)
 	}
 	// A late sample after the terminal close must not redial.
-	if got := inst.queryPlayerCount(context.Background()); got != 0 {
+	if got := inst.queryPlayers(context.Background()).count; got != 0 {
 		t.Fatalf("post-close sample = %d, want 0", got)
 	}
 	if dials != 1 {
@@ -1109,27 +1112,52 @@ func TestRemovedConcurrently(t *testing.T) {
 	}
 }
 
-func TestParsePlayerCount(t *testing.T) {
+// parsePlayerList reads the count and, when they are valid, the names from each
+// vanilla wording of "list" (issue #4985). Names that do not split into exactly
+// count valid pieces are not known, and the count stays as the reply gives it.
+func TestParsePlayerList(t *testing.T) {
+	many := make([]string, 101)
+	for i := range many {
+		many[i] = fmt.Sprintf("Player%d", i)
+	}
 	cases := []struct {
 		reply string
-		want  uint32
+		count uint32
+		names []string // nil: the names are not known
 	}{
-		{"There are 3 of a max of 20 players online: a, b, c", 3},
-		{"There are 0 of a max of 20 players online:", 0},
-		{"There are 12 of a max of 100 players online: ...", 12},
-		// Minecraft 1.12.2 and earlier (issue #4752).
-		{"There are 3/20 players online:Alex, Steve, Notch", 3},
-		{"There are 0/20 players online:", 0},
-		// Minecraft 1.2.5 and earlier (issue #4850).
-		{"Connected players: Alex, Steve", 2},
-		{"Connected players: ", 0},
-		{"", 0},
-		{"unexpected response", 0},
-		{"There are many players", 0},
+		// Minecraft 1.16.5 and later: display names, a team's prefix included.
+		{"There are 3 of a max of 20 players online: [Admin] Alex, Steve, .Bedrock_Player", 3, []string{"[Admin] Alex", "Steve", ".Bedrock_Player"}},
+		// Minecraft 1.13.2 has no second "of".
+		{"There are 2 of a max 20 players online: Alex, Steve", 2, []string{"Alex", "Steve"}},
+		// Minecraft 1.3.1 to 1.12.2 (issue #4752): two messages RCON joins with nothing between.
+		{"There are 3/20 players online:Alex, Steve, Notch", 3, []string{"Alex", "Steve", "Notch"}},
+		// Minecraft 1.2.5 and earlier (issue #4850): no count, so the names are counted.
+		{"Connected players: Alex, Steve", 2, []string{"Alex", "Steve"}},
+		// Nobody online: the names are known, and there are none.
+		{"There are 0 of a max of 20 players online: ", 0, []string{}},
+		{"There are 0/20 players online:", 0, []string{}},
+		{"Connected players: ", 0, []string{}},
+		// More than 100 names: the first 100, and the full count.
+		{"There are 101 of a max of 200 players online: " + strings.Join(many, ", "), 101, many[:100]},
+		// A plugin's own text, a name over 128 bytes, a control character, bytes
+		// that are not UTF-8: the count alone.
+		{"There are 2 of a max of 20 players online:\nAdmins: Alex\nDefault: Steve", 2, nil},
+		{"There are 2 of a max of 20 players online: Alex, " + strings.Repeat("a", 129), 2, nil},
+		{"There are 2 of a max of 20 players online: Alex, St\x1beve", 2, nil},
+		{"There are 2 of a max of 20 players online: Alex, St\xffeve", 2, nil},
+		{"There are 12 of a max of 100 players online: ...", 12, nil},
+		{"", 0, nil},
+		{"unexpected response", 0, nil},
+		{"There are many players", 0, nil},
 	}
 	for _, tc := range cases {
-		if got := parsePlayerCount(tc.reply); got != tc.want {
-			t.Errorf("parsePlayerCount(%q) = %d, want %d", tc.reply, got, tc.want)
+		got := parsePlayerList(tc.reply)
+		if got.count != tc.count {
+			t.Errorf("parsePlayerList(%q).count = %d, want %d", tc.reply, got.count, tc.count)
+		}
+		if got.namesKnown != (tc.names != nil) || !slices.Equal(got.names, tc.names) {
+			t.Errorf("parsePlayerList(%q) names = %q (known %v), want %q (known %v)",
+				tc.reply, got.names, got.namesKnown, tc.names, tc.names != nil)
 		}
 	}
 }
