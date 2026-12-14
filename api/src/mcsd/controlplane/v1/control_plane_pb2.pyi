@@ -1897,6 +1897,7 @@ class Metrics(_message.Message):
     CPU_MILLIS_FIELD_NUMBER: _builtins.int
     MEMORY_BYTES_FIELD_NUMBER: _builtins.int
     PLAYER_COUNT_FIELD_NUMBER: _builtins.int
+    PLAYER_NAMES_FIELD_NUMBER: _builtins.int
     cpu_millis: _builtins.int
     """cpu_millis is CPU usage in thousandths of a core (1000 == one full core)."""
     memory_bytes: _builtins.int
@@ -1905,20 +1906,55 @@ class Metrics(_message.Message):
     """
     player_count: _builtins.int
     """player_count is the number of connected players, when known."""
+    @_builtins.property
+    def player_names(self) -> Global___PlayerNames:
+        """player_names is set when the Worker read the connected players' names, and
+        unset when it could not. It holds at most 100 names, so it can be shorter
+        than player_count.
+        """
+
     def __init__(
         self,
         *,
         cpu_millis: _builtins.int = ...,
         memory_bytes: _builtins.int = ...,
         player_count: _builtins.int = ...,
+        player_names: Global___PlayerNames | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["player_names", b"player_names"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["cpu_millis", b"cpu_millis", "memory_bytes", b"memory_bytes", "player_count", b"player_count"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["cpu_millis", b"cpu_millis", "memory_bytes", b"memory_bytes", "player_count", b"player_count", "player_names", b"player_names"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
 Global___Metrics: _TypeAlias = Metrics  # noqa: Y015
+
+@_typing.final
+class PlayerNames(_message.Message):
+    """PlayerNames is the names of a server's connected players (FR-MON-3)."""
+
+    DESCRIPTOR: _descriptor.Descriptor
+
+    NAMES_FIELD_NUMBER: _builtins.int
+    @_builtins.property
+    def names(self) -> _containers.RepeatedScalarFieldContainer[_builtins.str]:
+        """names are the names as the server's `list` command prints them, in its
+        order: on Minecraft 1.13 and later a team's prefix and suffix are part of
+        a name. Each is 1 to 128 bytes of UTF-8 without a control character.
+        """
+
+    def __init__(
+        self,
+        *,
+        names: _abc.Iterable[_builtins.str] | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["names", b"names"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___PlayerNames: _TypeAlias = PlayerNames  # noqa: Y015
 
 @_typing.final
 class Heartbeat(_message.Message):

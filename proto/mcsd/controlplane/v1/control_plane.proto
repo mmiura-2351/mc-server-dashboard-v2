@@ -895,6 +895,18 @@ message Metrics {
   uint64 memory_bytes = 2;
   // player_count is the number of connected players, when known.
   uint32 player_count = 3;
+  // player_names is set when the Worker read the connected players' names, and
+  // unset when it could not. It holds at most 100 names, so it can be shorter
+  // than player_count.
+  PlayerNames player_names = 4;
+}
+
+// PlayerNames is the names of a server's connected players (FR-MON-3).
+message PlayerNames {
+  // names are the names as the server's `list` command prints them, in its
+  // order: on Minecraft 1.13 and later a team's prefix and suffix are part of
+  // a name. Each is 1 to 128 bytes of UTF-8 without a control character.
+  repeated string names = 1;
 }
 
 // Heartbeat is the periodic liveness signal (FR-WRK-2). Its cadence is the
