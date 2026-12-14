@@ -3188,8 +3188,9 @@ async def test_a_255_byte_name_is_written_on_both_backends(
 ) -> None:
     """A name of 255 bytes, ``NAME_MAX``, is written and rewritten (issue #3973).
 
-    The fs write goes through a temp sibling. Named after the target, the temp
-    was 14 bytes longer than it, so fs refused any name over 241 bytes.
+    The fs write goes through a staged file. Named after the target, the temp
+    sibling it replaced was 14 bytes longer than it, so fs refused any name over
+    241 bytes.
     """
 
     community, server = new_scope()

@@ -5,13 +5,14 @@ rooted at ``<root>`` (Section 2), with the Section 4 atomic-publish mechanics:
 stage into ``incoming/`` -> move into a fresh ``snapshots/<id>/`` -> atomic
 ``current`` symlink flip (same-directory ``os.replace`` of one symlink onto
 another) -> parent-dir fsync -> reclaim the superseded snapshot. Single-file
-writes (Section 4.4) use temp-sibling + fsync + atomic rename, capturing the prior
-version first (Section 5). Path-traversal containment (Section 6) is enforced here
-because every backend must get it and a future backend cannot forget it.
+writes (Section 4.4) stage under ``incoming/`` + fsync + atomic rename onto the
+target, capturing the prior version first (Section 5). Path-traversal containment
+(Section 6) is enforced here because every backend must get it and a future backend
+cannot forget it.
 
 The same code serves the ``remote-fs`` family (Section 7.2) when ``<root>`` is a
-POSIX mount honouring symlinks + atomic same-dir rename + close-to-open
-consistency; no separate code path is required.
+POSIX mount honouring symlinks + atomic same-dir rename + atomic rename between
+directories + close-to-open consistency; no separate code path is required.
 
 Wire format: the hydrate/snapshot byte stream is a **tar stream** of the working
 set (stdlib :mod:`tarfile`); the data-plane transport (epic #8) carries it
@@ -886,7 +887,9 @@ class FsStorage(Storage):
         # Active-staging handles: the ``incoming/<transfer>/`` dir of each in-flight
         # transfer is held here for the life of its handle (begin -> commit/abort)
         # so a concurrently scheduled sweep does not reclaim its staging dir out
-        # from under the active stream (issue #183). fs staging also has an on-disk
+        # from under the active stream (issue #183). The ``incoming/write-<id>``
+        # file of a single-file write is held here from before it exists until its
+        # rename or removal (issue #3989). fs staging also has an on-disk
         # dir, but the dir alone cannot tell an in-flight transfer from a crash
         # leftover; this in-process set is the pin. A crash leftover has no
         # in-process handle by definition, so a fresh process's sweep still reclaims
@@ -1447,11 +1450,12 @@ class FsStorage(Storage):
     # --- crash-recovery sweep (Section 4.3) --------------------------------
 
     def sweep(self) -> None:
-        """Reclaim orphaned staging dirs and superseded snapshots, idempotently.
+        """Reclaim orphaned staging and superseded snapshots, idempotently.
 
         Keyed off the live ``current`` target (Section 4.3): for every server, every
         ``snapshots/<id>/`` not pointed at by ``current`` is unreferenced and is
-        removed, and every leftover ``incoming/`` staging dir is removed.
+        removed, and every leftover ``incoming/`` entry is removed: a transfer's
+        staging dir, or the staged file of a single-file write (issue #3989).
         Safe to re-run; never touches the snapshot ``current`` resolves to. Exposed
         for the API startup lifespan hook, the periodic sweep loop (issue #2252),
         and manual invocation.
@@ -1479,9 +1483,10 @@ class FsStorage(Storage):
         In-flight staging (issue #183): a transfer staged but not yet committed is
         pinned by an in-process active-staging lease taken at ``begin_snapshot`` (and
         at ``restore_backup``) and released at commit/abort, so a sweep scheduled
-        concurrently with an in-flight stage leaves its staging dir intact. A crash
-        leftover has no in-process handle by definition, so a fresh process's sweep
-        still reclaims it.
+        concurrently with an in-flight stage leaves its staging dir intact. A
+        single-file write's staged file is pinned the same way until its rename
+        (issue #3989). A crash leftover has no in-process handle by definition, so a
+        fresh process's sweep still reclaims it.
 
         Ownership (issue #3870): a lease pins only this process's transfers, so on
         a root another database's API also uses, the sweep would delete that API's
@@ -1522,8 +1527,9 @@ class FsStorage(Storage):
         incoming = server_root / "incoming"
         if incoming.is_dir():
             for staging in incoming.iterdir():
-                # Skip an in-flight transfer's staging dir: it is pinned by an
-                # active-staging lease until commit/abort (issue #183). A crash
+                # Skip an in-flight transfer's staging dir or a write's staged
+                # file: each is pinned by an active-staging lease until
+                # commit/abort or the write's rename (issues #183, #3989). A crash
                 # leftover has no in-process handle, so it is not skipped.
                 if not self._is_staging_active(staging):
                     _rmtree(staging)
@@ -2300,9 +2306,9 @@ class FsStorage(Storage):
     def _write_backup_archive(
         source: Path, archive: Path, max_bytes: int, max_entries: int
     ) -> Path:
-        # Single-file write discipline (STORAGE.md Section 4.4): pack ``source`` into a
-        # temp sibling in the same directory, fsync the tar's data blocks, atomically
-        # rename it into place, then fsync the directory. A power cut mid-pack leaves
+        # Crash-safe archive write: pack ``source`` into a temp sibling in the same
+        # directory, fsync the tar's data blocks, atomically rename it into place,
+        # then fsync the directory. A power cut mid-pack leaves
         # only a ``.backup.*.tmp`` spool — never a torn ``<key>.tar.gz`` listed as a
         # normal backup (issue #837). Mirrors ``put_backup`` (the upload path) and
         # ``prune_to_final_snapshot`` (the final-archive path). Returns ``archive``
@@ -3392,7 +3398,7 @@ class FsStorage(Storage):
             self._release_staging(stage)
 
     def _atomic_copy(self, source: Path, target: Path) -> None:
-        """temp-sibling + copyfileobj + fsync + atomic rename (Section 4.4/5)."""
+        """temp-sibling + copyfileobj + fsync + atomic rename (Section 5)."""
 
         fd, tmp_name = tempfile.mkstemp(
             dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp"

@@ -90,9 +90,10 @@ across servers (FR-VER-3) and contain no Community data.
 │               │       ├── world/
 │               │       ├── server.properties
 │               │       └── ...
-│               ├── incoming/                 # staging area for in-flight snapshot/restore transfers (Section 4)
+│               ├── incoming/                 # staging area for in-flight snapshot/restore transfers and single-file writes (Section 4)
 │               │   ├── <transfer-id>/        # an in-flight snapshot being streamed in
-│               │   └── restore-<backup-id>/  # a backup being extracted before publish (Section 4.1)
+│               │   ├── restore-<backup-id>/  # a backup being extracted before publish (Section 4.1)
+│               │   └── write-<id>            # the staged bytes of one single-file write (Section 4.4)
 │               ├── versions/                 # retained per-file versions for rollback (Section 5)
 │               │   └── <relative-file-path>/
 │               │       ├── <version-id>      # an immutable prior content of that file
@@ -123,15 +124,17 @@ Notes:
 - `snapshots/<snapshot-id>/` holds published working-set states. Only the one
   targeted by the `current` symlink is authoritative; prior snapshots are
   reclaimed after a publish (Section 4.3). Single-file edits (Section 4.4) mutate
-  the live snapshot in place via a temp-sibling rename, atomic at file
-  granularity; whole-working-set publishes mint a new snapshot and flip the
-  pointer.
+  the live snapshot in place by a rename from a file staged under `incoming/`,
+  atomic at file granularity; whole-working-set publishes mint a new snapshot
+  and flip the pointer.
 - `<community-id>` and `<server-id>` are opaque identifiers minted by the API
   (not user-supplied names), so the namespace cannot collide and is not subject
   to path-traversal from naming (Section 6).
 - `incoming/<transfer-id>/` exists only during a snapshot transfer; it is the
   partial copy that must never become authoritative until the transfer is proven
-  complete (Section 4).
+  complete (Section 4). `incoming/write-<id>` exists only during a single-file
+  write: it holds the new bytes until the rename puts them in the working set
+  (Section 4.4).
 - `backups/` holds whole-working-set archives. A backup is a retained snapshot
   that does **not** depend on a specific Worker (FR-BAK-2); restoring one
   republishes it into `current/`. The archive codec (`<archive-ext>`) is
@@ -885,7 +888,7 @@ paths are not part of this Port.
 | `read_file(community_id, server_id, rel_path) -> bytes` | Read one file from `current/` (whole bytes) | `rel_path` is validated against traversal (Section 6). Whole-bytes by design: the small-edit / preview read, and the base64-payload `GET ?path=` route where the bytes *are* the JSON body. A large single-file **download** uses `open_file_stream`. |
 | `open_file_stream(community_id, server_id, rel_path) -> ReadStream` | Open a chunked read stream over one file in `current/` | The per-file analogue of `open_hydrate_source`: a large single-file download streams without buffering the whole file in RAM. Same lease contract — the live snapshot is resolved and the active-reader lease taken on the FIRST iteration, released on finish/early-close/error (Section 4.2). `NotFoundError` for a missing file or unpublished snapshot. |
 | `list_dir(community_id, server_id, rel_path) -> [entry]` | Browse a directory in `current/` | Same path validation. |
-| `write_file(community_id, server_id, rel_path, bytes \| BinaryIO)` | Edit one file in `current/`, retaining the prior version | Captures the prior content into `versions/` (Section 5) before overwriting. The per-file write is atomic (Section 4.4). A binary file is read once, from where it stands to its end, a chunk at a time: fs copies it into the temp sibling, and object uploads it in 8 MiB parts, each read off the event loop. The plugin install hands over its upload's spool so (issue #3365). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
+| `write_file(community_id, server_id, rel_path, bytes \| BinaryIO)` | Edit one file in `current/`, retaining the prior version | Captures the prior content into `versions/` (Section 5) before overwriting. The per-file write is atomic (Section 4.4). A binary file is read once, from where it stands to its end, a chunk at a time: fs copies it into the file it stages under `incoming/`, and object uploads it in 8 MiB parts, each read off the event loop. The plugin install hands over its upload's spool so (issue #3365). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
 | `delete_file(community_id, server_id, rel_path)` | Delete one file from `current/`, retaining the prior content | Captures the content into `versions/` (Section 5) **before** removing, so a delete is reversible by rollback exactly like an edit. Missing path → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
 | `delete_dir(community_id, server_id, rel_path)` | Recursively delete a directory subtree from `current/` | **No** per-file version capture: file versioning (Section 5) is the fine-grained single-file mechanism, whereas whole-subtree recovery is what backups (Section 3.3) exist for; capturing a version per member of a large subtree would be a storage-amplification bomb. Missing dir → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). **Not crash-atomic across the subtree:** fs uses `rmtree` (per-member unlinks); object uses a per-object delete loop. A crash mid-op leaves a partially deleted subtree at the advanced generation (Section 4.4 accepted gap). |
 | `rename_file(community_id, server_id, from_path, to_path)` | Rename/move a single file within `current/` | **No** version capture on either side: a rename does not change the content, so retaining versions would waste storage; the caller's content-addressed cache (plugin JARs) or backups cover recovery. Missing source → `NotFoundError`. A file already at the destination is replaced; a directory there → `PathOccupiedError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). Atomic on fs (`rename(2)`); on object backends it is a copy+delete pair — not crash-atomic (Section 4.4). |
@@ -1114,7 +1117,8 @@ the FR-DATA-5 RPO.
 The invariant in every row: **`current` (or the object pointer) always resolves
 to one complete snapshot — never absent, never partial.** Recovery is
 idempotent: the startup sweep reclaims any `snapshots/<snapshot-id>/` not
-targeted by `current` and any leftover `incoming/` staging dir, and re-running
+targeted by `current` and any leftover `incoming/` staging dir or staged file
+of a single-file write (Section 4.4), and re-running
 `abort_snapshot` or the sweep is always safe. The sweep runs at API startup and
 then on a periodic loop (`storage_sweep.interval_seconds`, daily by default;
 CONFIGURATION.md Section 5.15).
@@ -1506,25 +1510,33 @@ it; the passes then refuse until this reset.
 ### 4.4 Single-file writes
 
 `write_file` (Section 3.4) also publishes atomically, by the same principle at
-file granularity: write to a temp sibling, fsync, then atomically rename over the
-target (fs / remote-fs) or PUT the new object then update the pointer (object).
-This keeps a concurrent `read_file` from ever seeing a torn file. Capturing the
-prior version into `versions/` (Section 5) happens **before** the overwrite, so a
-crash mid-write leaves both the old `current/` content and the retained version
-consistent.
+file granularity: write to a file staged under the server's `incoming/`, fsync
+it, atomically rename it over the target, then fsync the target's directory
+(fs / remote-fs), or PUT the new object then update the pointer (object). This
+keeps a concurrent `read_file` from ever seeing a torn file, and a listing, an
+export, a folder download, a hydrate or a backup sees the target's old content
+or its new one, and no other name. Capturing the prior version into `versions/`
+(Section 5) happens **before** the overwrite, so a crash mid-write leaves both
+the old `current/` content and the retained version consistent.
 
-**A crash can leave the fs temp sibling behind, and it is harmless** (issue
-#3989). A write that fails removes its temp, but a process that dies between the
-temp's creation and the rename leaves it beside the target in `current/`, named
-`.` plus 8 random characters plus `.tmp`. No sweep removes it, unlike the
-`versions/` capture temps (Section 5), and nothing hides it: the file listing
-shows it, a hydrate hands it to the Worker, which carries it into its next
-snapshot, and a backup holds it. It is still an ordinary file and nothing else:
-it holds part of the bytes of a write that never landed, while the target keeps
-its prior content; nothing in the platform reads it, and the game server has no
-use for a file of that name; and the Files API deletes it as it deletes any
-file. A file edit happens only on a stopped server, so a leftover takes a crash
-during one, and each costs at most the size of the write it was.
+**A write never shows in the working set before it lands** (issue #3989). On
+fs the new content is written to `incoming/write-<id>` under the server's
+root, outside `current/`, and only the rename puts a name in the working
+set: the target's. So a listing, an export, a folder download, a hydrate or
+a backup taken during a write holds the old state. A write that fails
+removes its staged file. A process that dies between the file's creation and
+the rename leaves it in `incoming/`, and the sweep reclaims it like any
+staging leftover (Section 4.3): at the next startup before the API serves,
+and on each periodic pass. A live write's staged file is pinned by the same
+in-process lease as a transfer's staging directory, so a pass that overlaps
+the write leaves it alone. `incoming/` and the live snapshot are on one
+filesystem, since every snapshot is renamed out of `incoming/` (Section
+4.2), so the rename never crosses a mount. `incoming/` is not fsynced after
+the rename: a staged name that a host crash brings back is reclaimed like
+any other. A store written before this change can still hold a `.` + 8
+characters + `.tmp` file in `current/` that an earlier crash left, or that a
+hydrate or an import carried. It is an ordinary file, and the Files API
+deletes it.
 
 Like a `commit_snapshot` or `restore_backup`, an authoritative file edit replaces
 the published world, so **every authoritative `current/` mutation bumps the
@@ -1592,7 +1604,7 @@ the application layer is responsible for not issuing them concurrently.
 
 **Accepted gap: multi-member edits are not crash-atomic.**
 Single-file mutations (`write_file`, `delete_file`) are atomic at file
-granularity (temp-sibling rename on fs, single-object PUT on object), but
+granularity (a staged rename on fs, single-object PUT on object), but
 multi-member edits span several non-atomic steps after the generation bump:
 
 - **fs `delete_dir`:** `shutil.rmtree` — per-member unlinks.
@@ -2275,9 +2287,8 @@ version or, for a delete, answers a miss. That leaves the ring over its size too
 prunes the whole excess. `retain_file_version` changes nothing in `current/`,
 so it prunes right after its capture.
 
-**Crash-safe capture.** The version capture uses the same
-temp-sibling + fsync + atomic rename discipline as Section 4.4 single-file
-writes: the prior content is streamed into a dot-prefixed temp sibling
+**Crash-safe capture.** The version capture keeps its temp inside
+`versions/`: the prior content is streamed into a dot-prefixed temp sibling
 (`.{version-id}.*.tmp`) in the target `versions/` directory, fsynced, then
 atomically renamed to its final name. A crash mid-capture leaves only the temp
 sibling — never a truncated file under a valid version id. The enumerators
@@ -2568,9 +2579,10 @@ Worker keeps the newer files, but with more than one Worker the next start can
 hydrate the older stored world on another one. A depth past 128 did this on
 both backends before issue #3979, and a path past about 884 bytes on object.
 
-On fs the write's temp sibling is not named after its target, so a 255-byte
-name is written there as on object (issue #3973); named after it, the temp was
-14 bytes longer than the target and fs refused a name past 241 bytes.
+On fs the write's staged file is not named after its target, so a 255-byte
+name is written there as on object (issue #3973); named after it, the temp the
+write once used was 14 bytes longer than the target and fs refused a name past
+241 bytes.
 
 ---
 
@@ -2588,7 +2600,7 @@ ARCHITECTURE.md Section 6 (e.g. `FsStorage`, `ObjectStorage`).
 |---|---|
 | Backing | A directory tree on the API host's local disk, rooted at `<root>` (Section 2). |
 | Atomic publish | `current` symlink flip via same-directory `rename(2)` (Section 4.2). |
-| Single-file write | temp-write + fsync + atomic rename (Section 4.4). |
+| Single-file write | stage under `incoming/` + fsync + atomic rename (Section 4.4). |
 | Path-traversal | canonicalize + root-containment check (Section 6). |
 | Caller fences | The per-server lock is a thread lock, so a commit, a restore or a prune runs its caller's fence (Section 3) on the event loop while the thread that holds the lock waits for the answer. The wait is bounded (issue #3948): a fence with no answer within a minute, or whose event loop has stopped, fails the call with nothing written past the fence, and the lock is released. |
 | Best for | A single-host deployment where the API and its store share one disk — the simplest deployment. |
@@ -2600,10 +2612,10 @@ ARCHITECTURE.md Section 6 (e.g. `FsStorage`, `ObjectStorage`).
 |---|---|
 | Backing | A POSIX-like remote/shared mount (NFS, SMB, a CSI volume) presented as a normal path. |
 | Atomic publish | Same `current` symlink-flip mechanism as fs, **provided the mount honors symlinks, hard links, atomic same-directory rename, and close-to-open consistency.** |
-| Single-file write | temp-write + fsync + atomic rename, same as fs. |
+| Single-file write | stage under `incoming/` + fsync + atomic rename, same as fs, **provided the mount also makes a rename between two of its directories atomic**, which `rename_file` and `rename_dir` need too. |
 | Path-traversal | Identical to fs (the adapter logic is shared). |
 | Best for | Letting the authoritative store outlive a single API host / sit on shared infrastructure without moving to object storage. |
-| Caveat | Atomicity and durability depend on the mount's semantics; the adapter documents the required guarantees (symlink support, hard-link support, atomic same-dir rename, fsync durability) and the operator must provision a mount that meets them. SMB mounts frequently lack POSIX symlink support, so the remote-fs adapter requires a backing filesystem/mount with POSIX symlink and atomic same-directory rename semantics (NFS qualifies; SMB often does not). The store owner marker is claimed by hard-linking a temporary file into place at the root (Section 4.3), so the mount must also support hard links, and one that does not fails the API at startup (NFS qualifies). Cross-device rename caveat (Section 7.1) applies identically. |
+| Caveat | Atomicity and durability depend on the mount's semantics; the adapter documents the required guarantees (symlink support, hard-link support, atomic same-dir rename, atomic rename between directories, fsync durability) and the operator must provision a mount that meets them. SMB mounts frequently lack POSIX symlink support, so the remote-fs adapter requires a backing filesystem/mount with POSIX symlink semantics and atomic rename, within a directory and between directories (NFS qualifies; SMB often does not). The store owner marker is claimed by hard-linking a temporary file into place at the root (Section 4.3), so the mount must also support hard links, and one that does not fails the API at startup (NFS qualifies). Cross-device rename caveat (Section 7.1) applies identically. |
 
 `remote-fs` may share most code with `fs` (both are path-based); they are
 distinct entries because their **operational guarantees and failure modes
