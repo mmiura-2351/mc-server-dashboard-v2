@@ -768,6 +768,12 @@ export const en = {
   // before any download starts. Not the start's wording (#4885).
   "serverDetail.exportStorageUnavailable":
     "Could not prepare the export: the storage that holds the server's files is unavailable right now. Try again shortly. If it keeps failing, ask a platform administrator to check the storage.",
+  // 409 export_metadata_too_large from either Export's grant mint (#5025): the
+  // archive's plugin descriptor would pass the 2 MiB an import reads, so the
+  // export is refused rather than written for its import to refuse. No retry
+  // clears it; fewer plugin rows do.
+  "serverDetail.exportMetadataTooLarge":
+    "Could not export the server: the details of its plugins or mods are too large for an import to read, so nothing was exported. Remove some plugins or mods, then export again.",
   "serverDetail.deleted": "Server deleted.",
   "serverDetail.error.notStopped": "Stop the server before making this change.",
   // The at-rest precondition (409 server_unsettled). Shared by the danger-zone

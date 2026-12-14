@@ -64,6 +64,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     PortRangeExhaustedError,
     ServerAssignedError,
     ServerFilesUnsettledError,
+    ServerPartlyDeletedError,
     UnsupportedPluginServerTypeError,
 )
 from mc_server_dashboard_api.servers.domain.plugin import (
@@ -480,14 +481,24 @@ def test_install_from_catalog_unsettled_is_409() -> None:
     assert resp.json()["reason"] == "server_unsettled"
 
 
-def test_install_from_catalog_on_a_server_a_worker_still_holds_is_409() -> None:
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (ServerAssignedError, "server_assigned"),
+        (ServerPartlyDeletedError, "deletion_incomplete"),
+    ],
+)
+def test_install_from_catalog_on_a_held_or_partly_deleted_server_is_409(
+    error: type[Exception], reason: str
+) -> None:
     # At rest, but the stop still holds its Worker for the final snapshot, which
-    # would publish over the install (issue #3998).
+    # would publish over the install (issue #3998); or its delete got past its
+    # prune (issue #4813). Both are audited as refusals (issue #5031).
     recorder = RecordingAuditRecorder()
     app = _app(
         member=True,
         allow=True,
-        install=_FakeUseCase(error=ServerAssignedError("x")),
+        install=_FakeUseCase(error=error("x")),
         recorder=recorder,
     )
     client = _client(app)
@@ -496,7 +507,7 @@ def test_install_from_catalog_on_a_server_a_worker_still_holds_is_409() -> None:
         json={"project_id": "proj-1", "version_id": "ver-1"},
     )
     assert resp.status_code == 409
-    assert resp.json()["reason"] == "server_assigned"
+    assert resp.json()["reason"] == reason
     assert [e.operation for e in recorder.events] == [ops.PLUGIN_INSTALL]
     assert recorder.events[0].outcome is Outcome.DENIED
 

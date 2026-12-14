@@ -621,6 +621,9 @@ export const ja: Record<TranslationKey, string> = {
   // 503 storage_unavailable on the header Export's grant mint (#4885); see en.ts.
   "serverDetail.exportStorageUnavailable":
     "エクスポートを準備できませんでした: サーバーのファイルを保管しているストレージを現在利用できません。しばらくしてから再試行してください。解決しない場合は、プラットフォーム管理者にストレージの確認を依頼してください。",
+  // 409 export_metadata_too_large on either Export's grant mint (#5025); see en.ts.
+  "serverDetail.exportMetadataTooLarge":
+    "サーバーをエクスポートできませんでした: プラグインやModの情報が大きすぎてインポートで読み込めないため、何もエクスポートしていません。プラグインやModをいくつか削除してから、もう一度エクスポートしてください。",
   "serverDetail.deleted": "サーバーを削除しました。",
   "serverDetail.error.notStopped":
     "この変更を行う前にサーバーを停止してください。",

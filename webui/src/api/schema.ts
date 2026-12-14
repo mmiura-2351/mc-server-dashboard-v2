@@ -1391,7 +1391,9 @@ export interface paths {
          *     copy is only well-defined at rest). A server whose create seed or import did
          *     not finish is 409 ``creation_incomplete`` (issue #4069): its archive would
          *     import as a whole server that can start. The zip carries the working set plus
-         *     an ``export_metadata.json`` descriptor. Recorded under ``server:export``.
+         *     an ``export_metadata.json`` descriptor. One the import would refuse as past
+         *     its 2 MiB cap is 409 ``export_metadata_too_large``, before any byte is sent
+         *     (issue #5025). Recorded under ``server:export``.
          *
          *     The zip is built incrementally, so it carries no ``Content-Length`` and a
          *     browser cannot cap it up front; a multi-GB export is therefore fetched as a
@@ -1435,7 +1437,9 @@ export interface paths {
          *     copy is only well-defined at rest). A server whose create seed or import did
          *     not finish is 409 ``creation_incomplete`` (issue #4069): its archive would
          *     import as a whole server that can start. The zip carries the working set plus
-         *     an ``export_metadata.json`` descriptor. Recorded under ``server:export``.
+         *     an ``export_metadata.json`` descriptor. One the import would refuse as past
+         *     its 2 MiB cap is 409 ``export_metadata_too_large``, before any byte is sent
+         *     (issue #5025). Recorded under ``server:export``.
          *
          *     The zip is built incrementally, so it carries no ``Content-Length`` and a
          *     browser cannot cap it up front; a multi-GB export is therefore fetched as a
@@ -1492,9 +1496,11 @@ export interface paths {
          *     same 404 / 409 the download returns is returned here instead, and the 409
          *     records the DENIED ``server:export`` row the download would have recorded —
          *     once the Web UI mints first the download is never reached, and the denial
-         *     would otherwise vanish from the audit log. The pre-flight also lists the
-         *     working-set root, the zip's first store call, so a store outage is the
-         *     download's 503 ``storage_unavailable`` (issue #4758).
+         *     would otherwise vanish from the audit log. The pre-flight also builds the
+         *     descriptor, so one the import would refuse is the download's 409
+         *     ``export_metadata_too_large`` (issue #5025), and lists the working-set root,
+         *     the zip's first store call, so a store outage is the download's 503
+         *     ``storage_unavailable`` (issue #4758).
          *
          *     Nothing is audited on success: bytes leave the system at redemption, which
          *     records ``server:export`` with this same subject as actor.

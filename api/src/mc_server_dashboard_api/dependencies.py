@@ -2578,11 +2578,17 @@ def get_resolve_server_export(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
 ) -> ResolveServerExport:
-    """Assemble the :class:`ResolveServerExport` use case (grant mint, issue #2352)."""
+    """Assemble the :class:`ResolveServerExport` use case (grant mint, issue #2352).
+
+    The clock is the export's, for the descriptor the pre-flight builds (issue
+    #5025).
+    """
 
     session_factory = create_session_factory(get_engine(request))
     return ResolveServerExport(
-        uow=ServersUnitOfWork(session_factory), file_store=file_store
+        uow=ServersUnitOfWork(session_factory),
+        clock=ServersSystemClock(),
+        file_store=file_store,
     )
 
 

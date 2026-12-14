@@ -117,6 +117,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
     ServerNotFoundError,
+    ServerPartlyDeletedError,
     UnsupportedPluginServerTypeError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import FileStore
@@ -718,16 +719,24 @@ def test_disable_plugin_unsettled_is_409() -> None:
         ("side", ops.PLUGIN_SET_SIDE),
     ],
 )
-def test_a_server_a_worker_still_holds_is_409_server_assigned_and_denied(
-    route: str, operation: str
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (ServerAssignedError, "server_assigned"),
+        (ServerPartlyDeletedError, "deletion_incomplete"),
+    ],
+)
+def test_a_held_or_partly_deleted_server_is_409_and_denied(
+    route: str, operation: str, error: type[Exception], reason: str
 ) -> None:
     # At rest, but the stop still holds its Worker for the final snapshot, which
-    # would publish over the plugin change (issue #3998).
+    # would publish over the plugin change (issue #3998); or its delete got past
+    # its prune (issue #4813). Both are audited as refusals (issue #5031).
     recorder = RecordingAuditRecorder()
-    error = ServerAssignedError("x")
-    fake = _FakeUseCase(error=error)
+    raised = error("x")
+    fake = _FakeUseCase(error=raised)
     overrides: dict[str, dict[str, Any]] = {
-        "install": {"install": _FakeInstall(error=error)},
+        "install": {"install": _FakeInstall(error=raised)},
         "resolve-apply": {"resolve_apply": fake},
         "update": {"update": fake},
         "remove": {"remove": fake},
@@ -757,7 +766,7 @@ def test_a_server_a_worker_still_holds_is_409_server_assigned_and_denied(
         resp = client.post(f"{base}/{pid}/{route}")
 
     assert resp.status_code == 409
-    assert resp.json()["reason"] == "server_assigned"
+    assert resp.json()["reason"] == reason
     assert [e.operation for e in recorder.events] == [operation]
     assert recorder.events[0].outcome is Outcome.DENIED
 

@@ -137,6 +137,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerBusyError,
     ServerNotFoundError,
     ServerNotStoppedError,
+    ServerPartlyDeletedError,
     UploadBusyError,
     WorkingSetSeedFailedError,
 )
@@ -669,30 +670,47 @@ def test_restore_running_is_409() -> None:
     assert recorder.events[0].target_type == ops.TARGET_BACKUP
 
 
-def test_a_server_a_worker_still_holds_is_409_server_assigned_on_restore() -> None:
+_HELD_OR_PARTLY_DELETED = pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (ServerAssignedError, "server_assigned"),
+        (ServerPartlyDeletedError, "deletion_incomplete"),
+    ],
+)
+
+
+@_HELD_OR_PARTLY_DELETED
+def test_a_held_or_partly_deleted_server_is_409_and_denied_on_restore(
+    error: type[Exception], reason: str
+) -> None:
     # At rest, but the stop still holds its Worker for the final snapshot, which
-    # would publish over the restore (issue #3998).
-    use_case = _FakeUseCase(error=ServerAssignedError("x"))
+    # would publish over the restore (issue #3998); or its delete got past its
+    # prune (issue #4813). Both are audited as refusals (issue #5031).
+    use_case = _FakeUseCase(error=error("x"))
     recorder = RecordingAuditRecorder()
     app = _app(member=True, allow=True, restore=use_case, recorder=recorder)
     client = _client(app)
     resp = client.post(_url(uuid.uuid4(), uuid.uuid4(), f"/{uuid.uuid4()}/restore"))
     assert resp.status_code == 409
-    assert resp.json()["reason"] == "server_assigned"
+    assert resp.json()["reason"] == reason
     assert [e.operation for e in recorder.events] == [ops.BACKUP_RESTORE]
     assert recorder.events[0].outcome is Outcome.DENIED
     assert recorder.events[0].target_type == ops.TARGET_BACKUP
 
 
-def test_a_server_a_worker_still_holds_is_409_server_assigned_on_create() -> None:
-    # An archive taken now would lack the final snapshot still in flight.
-    use_case = _FakeUseCase(error=ServerAssignedError("x"))
+@_HELD_OR_PARTLY_DELETED
+def test_a_held_or_partly_deleted_server_is_409_and_denied_on_create(
+    error: type[Exception], reason: str
+) -> None:
+    # An archive taken now would lack the final snapshot still in flight, or
+    # would be of a server only a retried delete can clear (issue #5031).
+    use_case = _FakeUseCase(error=error("x"))
     recorder = RecordingAuditRecorder()
     app = _app(member=True, allow=True, create=use_case, recorder=recorder)
     client = _client(app)
     resp = client.post(_url(uuid.uuid4(), uuid.uuid4()))
     assert resp.status_code == 409
-    assert resp.json()["reason"] == "server_assigned"
+    assert resp.json()["reason"] == reason
     assert [e.operation for e in recorder.events] == [ops.BACKUP_CREATE]
     assert recorder.events[0].outcome is Outcome.DENIED
     assert recorder.events[0].target_type == ops.TARGET_SERVER

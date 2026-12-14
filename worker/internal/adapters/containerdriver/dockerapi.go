@@ -158,11 +158,12 @@ type CreateSpec struct {
 	// Labels are attached for identification and the orphan sweep.
 	Labels map[string]string
 	// MemoryLimitBytes is the hard container memory ceiling in bytes, derived from
-	// InstanceSpec.MemoryLimitMB (MiB→bytes). Zero leaves the container
-	// unconstrained, preserving the pre-#707 behavior. The JVM heap (`-Xmx`) is
-	// derived to sit safely below this ceiling (issue #706), so the kernel OOM
-	// killer caps a runaway server at the container boundary rather than starving
-	// the host.
+	// InstanceSpec.MemoryLimitMB (MiB→bytes). It sets both the host-config Memory
+	// and MemorySwap, so the container gets no swap beyond it (issue #4819). Zero
+	// leaves the container unconstrained, preserving the pre-#707 behavior. The
+	// JVM heap (`-Xmx`) is derived to sit safely below this ceiling (issue #706),
+	// so the kernel OOM killer caps a runaway server at the container boundary
+	// rather than starving the host.
 	MemoryLimitBytes int64
 	// CPUShares is the container's relative CPU weight, derived from
 	// InstanceSpec.CPUMillis (1024 shares = 1 core). It is a SOFT share that only

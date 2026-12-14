@@ -2533,6 +2533,20 @@ container was replaced, so the existing stamp still describes what is running.
 > fail the next start naming the first such file; give them back once, with
 > the worker stopped: `sudo chown -R "$(id -u):$(id -g)" <worker.scratch_dir>`.
 
+> **Caveat — Minecraft containers get no swap (issue #4819).** From this
+> revision the worker sets Docker's `MemorySwap` equal to `Memory` on every
+> container with a memory limit, so the limit is the hard ceiling it is
+> documented as ([`../app/CONFIGURATION.md`](../app/CONFIGURATION.md) Section
+> 6.3, "Per-server memory limit"). Before, Docker allowed such a container as
+> much swap again as its limit. **On a host without swap nothing changes.** On
+> a host with swap, a server that ran past its limit from swap is now
+> OOM-killed instead: it crashes with `out_of_memory` and is restarted under
+> the crash backoff, again and again, until its limit is raised. A Forge
+> install that runs out of memory crashes with `forge_install_out_of_memory`
+> and is not restarted. Servers running at the update are stopped by the
+> worker restart, as in any worker update, and start without swap. Raise the
+> memory limit of a server that reports either crash. This has no switch.
+
 > **Caveat — PostgreSQL major upgrades; `db-data` mounts at
 > `/var/lib/postgresql`.** `compose.yaml` runs PostgreSQL 18, whose image keeps
 > `PGDATA` at `/var/lib/postgresql/<major>/docker` and declares its volume at
@@ -2905,6 +2919,12 @@ A whole server moves in and out as a single ZIP archive:
   written, and the archive would import as a whole server that can start. Such
   a server can only be deleted and created or imported again. Its files stay
   readable, so download them through the files API or back them up first.
+  A server whose `export_metadata.json` would still pass the 2 MiB the import
+  reads once its plugin rows have given up what they may give up (both below)
+  is refused as well (409 `export_metadata_too_large`, issue #5025), before
+  any byte is sent, and so is its download grant. The import would refuse the
+  archive, and the export never leaves a plugin row out to fit it. Removing
+  some of the server's plugins or mods makes it exportable again.
 - **Import** — `POST /api/communities/{community_id}/servers/import` takes a multipart
   ZIP upload, creates a fresh server (auto-assigned game port; EULA is **not**
   implied — the imported working set carries its own `eula.txt` if any), and
@@ -2949,7 +2969,7 @@ source server:
   missing, and what matches a row by its mod id, Geyser detection among it,
   no longer matches that row. The export logs a `WARNING` for each row and
   step, naming the row by its id (issue #5020). A descriptor still past 2 MiB
-  once every row has given these up is written as it is.
+  once every row has given these up is refused (above).
 
 ### Export format (`format: 1`)
 

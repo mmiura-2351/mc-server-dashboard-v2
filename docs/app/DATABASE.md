@@ -978,7 +978,7 @@ by the `plugin:read` / `plugin:manage` permission codes (Appendix A).
 | `description` | text nullable | optional description |
 | `loader_type` | text | `mod` / `plugin` (CHECK enum) — the loader family the jar targets |
 | `source` | text | `local` / `modrinth` / `geyser` / `unknown` (CHECK enum). `geyser` is GeyserMC's own download API, the only publisher of the Floodgate-Spigot build Modrinth does not carry for Paper ([`BEDROCK.md`](BEDROCK.md)). `unknown` is provenance lost in a backup restore: a jar re-ingested against the restored filesystem is matched by `checksum_sha512` against catalog installs elsewhere to recover its origin, and marked `unknown` only when no match is found — so the loss is recorded honestly instead of asserting a `local` manual upload. `modrinth` / `geyser` are the catalog sources whose latest version is re-resolvable, so only they support an in-place update check; a `local` upload or an `unknown` row has no upstream |
-| `source_project_id` | text nullable | catalog project id, when catalog-sourced; the key catalog dependencies are matched against first. A dependency is also present when its project's id or slug equals a manifest id a row provides (`mod_identifier` or `provides`): a jar uploaded by hand has no project id, and that is how it satisfies one (#4742, #4915). An install stores the project's canonical id even when the request named its slug, so the one-version-per-project guard sees an install by slug and one by id as the same project (#4738). A row from an install by slug made before that fix holds the slug; the guard also matches the identifier the request sends, so an install that names that slug is refused against it, while one that names the canonical id still passes and adds a second row, as before the fix |
+| `source_project_id` | text nullable | catalog project id, when catalog-sourced; the key catalog dependencies are matched against first. A dependency is also present when its project's id or slug equals a manifest id a row provides (`mod_identifier` or `provides`): a jar uploaded by hand has no project id, and that is how it satisfies one (#4742, #4915). The Plugins checklist makes no catalog request, so it knows a slug only as a row's `catalog_dependencies` stored it ([`../ui/WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 6.14). An install stores the project's canonical id even when the request named its slug, so the one-version-per-project guard sees an install by slug and one by id as the same project (#4738). A row from an install by slug made before that fix holds the slug; the guard also matches the identifier the request sends, so an install that names that slug is refused against it, while one that names the canonical id still passes and adds a second row, as before the fix |
 | `source_version_id` | text nullable | catalog version id, when catalog-sourced |
 | `version_number` | text nullable | the version string as published: the catalog's label for the version, which can differ from the version the jar declares (`v5.4.113-fabric` for `5.4.113`). A dependency's range is not compared with it but with `provided_versions` (#4743). The one exception is Resolve choosing a catalog version to import: it checks the range against this label, because the jar is not downloaded until it is installed |
 | `checksum_sha512` | text nullable | SHA-512 of the jar bytes at install (Modrinth integrity verification). Indexed (`ix_server_plugin_checksum_sha512`): the download cache maps a published SHA-512 to the cached `sha256`, so the same version is not re-downloaded per server |
@@ -1349,9 +1349,9 @@ prune, not by the schema.
 
 The activity trail (FR-AUD-1): actor, Community, operation, target, outcome,
 timestamp. Written **fire-after-commit, must-not-raise** (FR-AUD-2) by the
-`AuditWriter` Port ([`ARCHITECTURE.md`](ARCHITECTURE.md) Section 5.1) — a row is
-appended only after the business transaction commits, and a failed audit write
-never rolls back or raises into the operation. Append-only.
+`AuditWriter` Port ([`ARCHITECTURE.md`](ARCHITECTURE.md) Section 5.1) — a
+change's row is appended only after the business transaction commits, and a
+failed audit write never rolls back or raises into the operation. Append-only.
 
 | Column | Type | Notes |
 |---|---|---|
@@ -1379,9 +1379,12 @@ caller. Routes that follow this rule:
 - server create, import, and update answering 503 `seed_failed` (#3483);
 - a resource-pack assign answering 503 `seed_failed` (#4496).
 
-A failure raised before the commit records no event, since nothing changed.
-A route that audits a busy lifecycle lock still records one there: `denied` for
-a busy lock and `error` for a lost one (Section 7, #3927).
+Every route that refuses a `deletion_incomplete` server (Section 7) records
+`denied` whenever it refuses the server as not at rest, still assigned to a
+Worker, or `deletion_incomplete`, though nothing changed (#5031); a `HEAD`
+probe of the export records nothing.
+A route that audits a busy lifecycle lock records an event there too: `denied`
+for a busy lock and `error` for a lost one (Section 7, #3927).
 A mutating file route that answers 503 `storage_unavailable` (a file write,
 upload, make-dir, rename, delete or rollback; #3317, #4488) records no event,
 though the store may have applied the change in part or in whole before it

@@ -88,6 +88,7 @@ from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.display_name import fitted_display_name
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    ExportMetadataTooLargeError,
     FileTooLargeError,
     InvalidExportMetadataError,
     InvalidFilePathError,
@@ -153,7 +154,8 @@ _PROPERTIES_FILENAME = "server.properties"
 # server-side jars on Modrinth took 1,543 bytes on average and 12,678 at the
 # most (Create) when issue #5020 measured them (2026-12). So 2 MiB holds about
 # 1,350 rows of the mean size, or 165 of the largest. An export's descriptor
-# past it gives up fields of its largest entries (``_EXPORT_TRIMS``). The cap also
+# past it gives up fields of its largest entries (``_EXPORT_TRIMS``), and one
+# still past it then is refused (issue #5025). The cap also
 # bounds the memory a hostile descriptor takes. The crafted ones measured, each
 # in a process of its own, held at most 88 MiB until the import ended and peaked
 # at 91 MiB while their entries were checked, and ``ADMITTED_ARCHIVE_UPLOADS``
@@ -361,22 +363,30 @@ class ResolveServerExport:
     would save the mint's problem+json under the export's filename instead of
     showing the error.
 
-    Then it lists the working-set root, the store call the export's zip makes
+    Then it builds the descriptor the export would write, so one the import
+    would refuse is the download's :class:`ExportMetadataTooLargeError` here too
+    (issue #5025). The export logs the fields its entries give up, so this does
+    not.
+
+    Last it lists the working-set root, the store call the export's zip makes
     first (issue #4758), so a store outage is the download's
     :class:`ServerFileStorageUnavailableError` here too. It is a listing, not the
     zip: beginning the zip reads its first member's bytes.
     """
 
     uow: UnitOfWork
+    clock: Clock
     file_store: FileStore
 
     async def __call__(self, *, community_id: CommunityId, server_id: ServerId) -> None:
         async with self.uow:
             server = await _load(self.uow, community_id, server_id)
+            plugins = await self.uow.plugins.list_for_server(server_id)
         if server.creation_incomplete:
             raise ServerCreationIncompleteError(str(server_id.value))
         if not server.is_quiescent():
             raise server.not_quiescent_error(ServerFilesUnsettledError)
+        _export_descriptor(server, plugins, now=self.clock.now())
         await self.file_store.list_dir(
             community_id=community_id, server_id=server_id, rel_path="."
         )
@@ -415,8 +425,11 @@ class ExportServer:
     enough.
 
     A descriptor past the ``_MAX_METADATA_BYTES`` the import reads gives up
-    fields of its largest plugin entries, a warning for each, until it fits or
-    they have none left to give up (:func:`_fitted_plugin_entries`, issue #5020).
+    fields of its largest plugin entries, a warning for each, until it fits
+    (:func:`_fitted_plugin_entries`, issue #5020). One that does not fit once
+    they have none left to give up is :class:`ExportMetadataTooLargeError`,
+    raised before the stream exists, so no byte of the archive is sent (issue
+    #5025).
     """
 
     uow: UnitOfWork
@@ -434,21 +447,18 @@ class ExportServer:
         if not server.is_quiescent():
             raise server.not_quiescent_error(ServerFilesUnsettledError)
 
-        metadata = {
-            "format": EXPORT_FORMAT_VERSION,
-            "name": server.name.value,
-            "mc_edition": server.mc_edition,
-            "mc_version": server.mc_version,
-            "server_type": server.server_type.value,
-            "exported_at": serialize_utc(self.clock.now()),
-            "plugins": [_serialize_plugin(p) for p in plugins],
-        }
-        metadata_bytes = json.dumps(metadata, indent=2).encode("utf-8")
-        if len(metadata_bytes) > _MAX_METADATA_BYTES:
-            metadata["plugins"] = _fitted_plugin_entries(
-                metadata, plugins, server_id=server_id
+        metadata_bytes, trims = _export_descriptor(
+            server, plugins, now=self.clock.now()
+        )
+        for plugin, trim in trims:
+            _logger.warning(
+                "the export of server %s leaves out the %s of plugin row %s to fit "
+                "its descriptor in %d bytes",
+                server_id.value,
+                ", ".join(trim),
+                plugin.id.value,
+                _MAX_METADATA_BYTES,
             )
-            metadata_bytes = json.dumps(metadata, indent=2).encode("utf-8")
         return ServerExport(
             server_name=server.name.value,
             stream=self.file_store.export_dir(
@@ -1136,43 +1146,69 @@ def _serialize_plugin(plugin: ServerPlugin) -> dict[str, object]:
     }
 
 
+def _export_descriptor(
+    server: Server, plugins: list[ServerPlugin], *, now: dt.datetime
+) -> tuple[bytes, list[tuple[ServerPlugin, dict[str, object]]]]:
+    """The ``export_metadata.json`` an export of ``server`` writes, and its trims.
+
+    A descriptor past the ``_MAX_METADATA_BYTES`` the import reads gives up
+    fields of its largest plugin entries (:func:`_fitted_plugin_entries`, issue
+    #5020). Each trim is a row of ``plugins`` and the step of
+    :data:`_EXPORT_TRIMS` its entry took. One still past the cap is
+    :class:`ExportMetadataTooLargeError`, since the import would refuse it
+    (issue #5025).
+    """
+
+    metadata = {
+        "format": EXPORT_FORMAT_VERSION,
+        "name": server.name.value,
+        "mc_edition": server.mc_edition,
+        "mc_version": server.mc_version,
+        "server_type": server.server_type.value,
+        "exported_at": serialize_utc(now),
+        "plugins": [_serialize_plugin(p) for p in plugins],
+    }
+    content = json.dumps(metadata, indent=2).encode("utf-8")
+    if len(content) <= _MAX_METADATA_BYTES:
+        return content, []
+    metadata["plugins"], trims = _fitted_plugin_entries(metadata, plugins)
+    content = json.dumps(metadata, indent=2).encode("utf-8")
+    if len(content) > _MAX_METADATA_BYTES:
+        raise ExportMetadataTooLargeError(str(server.id.value))
+    return content, trims
+
+
 def _fitted_plugin_entries(
-    metadata: dict[str, object], plugins: list[ServerPlugin], *, server_id: ServerId
-) -> list[dict[str, object]]:
+    metadata: dict[str, object], plugins: list[ServerPlugin]
+) -> tuple[list[dict[str, object]], list[tuple[ServerPlugin, dict[str, object]]]]:
     """The plugin entries of ``metadata``, trimmed toward ``_MAX_METADATA_BYTES``.
 
     ``metadata`` is the descriptor whose ``plugins`` are the entries of
     ``plugins``, in order, and its dump is past the cap the import reads (issue
     #5020). Each step of :data:`_EXPORT_TRIMS` is taken by the largest entry
     first, then the next largest, and a step is taken by every entry it changes
-    before the next one starts, until the descriptor fits. A warning names each
-    entry trimmed by its row's id, and the fields it gave up. A descriptor still
-    past the cap once every step is taken is returned as it is.
+    before the next one starts, until the descriptor fits. Returned with the
+    entries: each trim taken, as the row and the step. Entries still past the
+    cap once every step is taken are returned as they are.
     """
 
     entries = list(cast(list[dict[str, object]], metadata["plugins"]))
     sizes = [_entry_bytes(entry) for entry in entries]
+    trims: list[tuple[ServerPlugin, dict[str, object]]] = []
     # Past the "[]" of no entries, the list takes 2 bytes more than its entries.
     total = len(json.dumps({**metadata, "plugins": []}, indent=2)) + 2 + sum(sizes)
     for trim in _EXPORT_TRIMS:
         for i in sorted(range(len(entries)), key=lambda i: -sizes[i]):
             if total <= _MAX_METADATA_BYTES:
-                return entries
+                return entries, trims
             if all(entries[i].get(key) == value for key, value in trim.items()):
                 continue
             entries[i] = {**entries[i], **trim}
             size = _entry_bytes(entries[i])
             total -= sizes[i] - size
             sizes[i] = size
-            _logger.warning(
-                "the export of server %s leaves out the %s of plugin row %s to fit "
-                "its descriptor in %d bytes",
-                server_id.value,
-                ", ".join(trim),
-                plugins[i].id.value,
-                _MAX_METADATA_BYTES,
-            )
-    return entries
+            trims.append((plugins[i], trim))
+    return entries, trims
 
 
 def _entry_bytes(entry: dict[str, object]) -> int:

@@ -1516,7 +1516,13 @@ a **hard ceiling** the process cannot exceed:
 
 | Driver | Memory guarantee | Mechanism |
 |---|---|---|
-| `container` | **Hard ceiling — enforced.** The process cannot exceed the limit; the kernel OOM-kills it if it tries. | Docker `Memory` set to the limit, plus the derived `-Xmx`. |
+| `container` | **Hard ceiling — enforced.** The process cannot exceed the limit; the kernel OOM-kills it if it tries. | Docker `Memory` and `MemorySwap` both set to the limit, so the container gets no swap, plus the derived `-Xmx`. |
+
+Without `MemorySwap`, Docker would allow the container as much swap again as its
+limit, and on a host with swap a server over its limit would run on from swap
+instead of being killed (issue #4819). This was verified on Docker 29.5.3 with
+cgroup v2. cgroup version 1, and a daemon whose kernel cannot limit swap, were
+not exercised.
 
 Files in the container's `/tmp`, a tmpfs, are memory and count against the
 limit too ([`SECURITY.md`](SECURITY.md) Section 6, "Container hardening").

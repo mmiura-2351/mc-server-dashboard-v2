@@ -2422,6 +2422,36 @@ describe("ServerDetailPage export (minted grant, #2353)", () => {
     expect(clicks).toHaveLength(0);
   });
 
+  it.each(["actions-bar", "danger-zone"])(
+    "says why when the %s mint refuses a descriptor the import would refuse (#5025)",
+    async (surface) => {
+      routeGet({ srv: released });
+      mockApi.post.mockRejectedValue(
+        new ApiError(409, { reason: "export_metadata_too_large" }),
+      );
+      renderPage();
+
+      await screen.findByText("survival");
+      if (surface === "danger-zone") {
+        openSettings();
+      }
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: t(
+            surface === "danger-zone"
+              ? "serverDetail.danger.exportButton"
+              : "serverDetail.export",
+          ),
+        }),
+      );
+
+      expect(
+        await screen.findByText(t("serverDetail.exportMetadataTooLarge")),
+      ).toBeInTheDocument();
+      expect(clicks).toHaveLength(0);
+    },
+  );
+
   it("mints no grant on render — only on click", async () => {
     routeGet({ srv: released });
     renderPage();

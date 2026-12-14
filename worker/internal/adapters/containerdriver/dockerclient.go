@@ -111,7 +111,13 @@ type hostConfig struct {
 	// Memory is the hard container memory limit in bytes (issue #707). The Engine
 	// translates it to memory.max on cgroup v2; the kernel OOM-kills the container
 	// when it exceeds this. Zero (omitted) leaves the container unconstrained.
-	Memory int64 `json:"Memory,omitempty"`
+	// MemorySwap is memory plus swap, set equal to Memory so the container gets
+	// no swap: left unset, the Engine allows as much swap again as Memory, and a
+	// server over its limit swaps instead of being killed (issue #4819). It is
+	// omitted with Memory, since the Engine refuses a swap limit without a memory
+	// limit.
+	Memory     int64 `json:"Memory,omitempty"`
+	MemorySwap int64 `json:"MemorySwap,omitempty"`
 	// CapDrop lists the capabilities removed from the container's default set
 	// (issue #2600).
 	CapDrop []string `json:"CapDrop,omitempty"`
@@ -151,7 +157,8 @@ func (c *EngineClient) Create(ctx context.Context, spec CreateSpec) (string, err
 		WorkingDir: spec.WorkingDir,
 		Labels:     spec.Labels,
 		HostConfig: hostConfig{
-			Binds: spec.Binds, CPUShares: spec.CPUShares, Memory: spec.MemoryLimitBytes,
+			Binds: spec.Binds, CPUShares: spec.CPUShares,
+			Memory: spec.MemoryLimitBytes, MemorySwap: spec.MemoryLimitBytes,
 			CapDrop: spec.CapDrop, SecurityOpt: spec.SecurityOpt,
 			PidsLimit: spec.PidsLimit, ReadonlyRootfs: spec.ReadonlyRootfs, Tmpfs: spec.Tmpfs,
 			LogConfig: spec.LogConfig,
