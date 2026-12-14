@@ -3525,8 +3525,14 @@ async def test_a_listed_version_carries_the_size_of_its_content(
         (None, None),
         (VersionOrigin(actor_id=uuid.uuid4(), operation="file:write"), None),
         (VersionOrigin(actor_id=uuid.uuid4(), operation="file:write"), b'{"actor'),
+        (VersionOrigin(actor_id=uuid.uuid4(), operation="file:write"), b"[" * 200000),
     ],
-    ids=["captured-without-origin", "sidecar-missing", "sidecar-not-json"],
+    ids=[
+        "captured-without-origin",
+        "sidecar-missing",
+        "sidecar-not-json",
+        "sidecar-nested-too-deep",
+    ],
 )
 async def test_a_version_without_a_readable_origin_lists_with_none(
     harness: StorageHarness, origin: VersionOrigin | None, sidecar: bytes | None
@@ -3565,6 +3571,36 @@ async def test_a_pruned_version_leaves_no_origin_sidecar(
     assert set(harness.version_sidecars(community, server, _CFG)) == {
         version.version_id.value for version in listed
     }
+
+
+# 40 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(40 * 10 + 30)
+async def test_a_file_named_like_a_sidecar_does_not_stop_the_prune(
+    backend: str, tmp_path: Path
+) -> None:
+    # A file named ``<id>.meta`` beside ``cfg``'s old path has its ring where the
+    # sidecar of ``cfg``'s version ``<id>`` would be. Pruning that version removes
+    # the version and leaves the other file's ring.
+    harness = build_harness(backend, tmp_path, version_retention=2)
+    community, server = new_scope()
+    await harness.publish(community, server, {"cfg": b"v0"})
+    await harness.storage.write_file(community, server, _CFG, b"v1")
+    [oldest] = await harness.storage.list_file_versions(community, server, _CFG)
+    await harness.storage.delete_file(community, server, _CFG)
+    namesake = RelPath(f"cfg/{oldest.version_id.value}.meta")
+    await harness.storage.write_file(community, server, namesake, b"a")
+    await harness.storage.write_file(community, server, namesake, b"b")
+    await harness.storage.delete_dir(community, server, _CFG)
+    await harness.storage.write_file(community, server, _CFG, b"v2")
+
+    await harness.storage.write_file(community, server, _CFG, b"v3")
+
+    listed = await harness.storage.list_file_versions(community, server, _CFG)
+    assert len(listed) == 2
+    assert oldest.version_id not in {version.version_id for version in listed}
+    assert (
+        len(await harness.storage.list_file_versions(community, server, namesake)) == 1
+    )
 
 
 async def test_retain_file_version_dedups_repeated_identical_snapshots(

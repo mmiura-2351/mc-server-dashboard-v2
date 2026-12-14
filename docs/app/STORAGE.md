@@ -2309,7 +2309,9 @@ recorded". That covers every version retained before origins were recorded, so
 nothing is migrated. A prune removes the sidecar, then the version, so no
 sidecar outlives its version; server delete removes `versions/` whole. A
 `.meta` name is not a ring member, so no enumerator takes it for a version. On
-the object backend, a capture with an origin costs one more `PUT`, pruning a
+fs, only a regular file at that name is a sidecar. A directory there is the ring
+of a user file named `<version-id>.meta`, so it is neither read nor pruned as a
+sidecar. On the object backend, a capture with an origin costs one more `PUT`, pruning a
 version that has one costs one more `DELETE`, and a history list costs one
 `GET` for each version that has one, issued together, beside its one listing.
 

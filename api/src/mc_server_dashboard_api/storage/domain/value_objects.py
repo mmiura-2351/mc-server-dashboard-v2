@@ -217,7 +217,7 @@ def decode_version_origin(raw: bytes) -> VersionOrigin | None:
 
     try:
         body = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: nested too deep
         return None
     if not isinstance(body, dict):
         return None

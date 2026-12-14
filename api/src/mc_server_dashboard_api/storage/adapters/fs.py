@@ -3542,8 +3542,11 @@ class FsStorage(Storage):
         excess = len(existing) - self._version_retention
         for name in existing[:excess] if excess > 0 else []:
             # The origin first, so a fault between the two leaves no sidecar
-            # without its version (Section 5).
-            (versions / (name + VERSION_ORIGIN_SUFFIX)).unlink(missing_ok=True)
+            # without its version (Section 5). Only a regular file is a sidecar:
+            # a directory there is the ring of a file named ``<id>.meta``.
+            sidecar = versions / (name + VERSION_ORIGIN_SUFFIX)
+            if sidecar.is_file():
+                sidecar.unlink()
             (versions / name).unlink(missing_ok=True)
 
     def _prune_after_edit(
