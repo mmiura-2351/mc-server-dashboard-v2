@@ -695,16 +695,18 @@ export const en = {
   "serverDetail.settings.configRemove": "Remove",
   "serverDetail.settings.configHint":
     "Values are read as JSON: 12 is a number, true a boolean, anything else text. Saving a change to them while the server is stopped writes all of them into server.properties, over a different value the file holds for the same key, such as one the console's /whitelist wrote.",
-  // Per-server memory limit (issue #709). Unset means the operator's max when
-  // one is set (#4772), else the JVM picks its own default heap, so the field
-  // reads as "Default" rather than 0/blank.
+  // Per-server memory limit (issue #709). A blank field saves no limit of its
+  // own: it runs under the operator's max when one is set, and with no limit
+  // otherwise, whatever the operator default (that applies only at create).
+  // The placeholder, hint and range error say which (#4772).
   "serverDetail.settings.memoryLimit": "Memory limit (MiB)",
-  "serverDetail.settings.memoryLimitDefault": "Default",
-  "serverDetail.settings.memoryLimitHint":
-    "Maximum memory for this server, in MiB. Leave blank to use the default.",
-  "serverDetail.settings.memoryLimitRange":
-    "Enter a whole number between 512 and 1048576 MiB, or leave blank for the default.",
-  // With an operator max set, a blank limit runs under it (issue #4772).
+  "serverDetail.settings.memoryLimitPlaceholderNoLimit": "No limit",
+  "serverDetail.settings.memoryLimitHintNoLimit":
+    "Maximum memory for this server, in MiB. Leave blank for no limit.",
+  "serverDetail.settings.memoryLimitRangeNoLimit":
+    "Enter a whole number between 512 and 1048576 MiB, or leave blank for no limit.",
+  "serverDetail.settings.memoryLimitPlaceholderMax":
+    "Platform maximum ({max} MiB)",
   "serverDetail.settings.memoryLimitHintMax":
     "Maximum memory for this server, in MiB. Leave blank to use the platform maximum, {max} MiB.",
   "serverDetail.settings.memoryLimitRangeMax":

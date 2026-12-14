@@ -3439,41 +3439,62 @@ describe("ServerDetailPage settings memory limit", () => {
     return screen.getByLabelText(t("serverDetail.settings.memoryLimit"));
   }
 
-  it("shows the driver-default placeholder when the limit is unset", async () => {
-    routeGet({
-      srv: { observed_state: "stopped", memory_limit_mb: null, config: {} },
-    });
-    renderPage();
+  // A cleared field saves no limit of its own. It runs under the operator max
+  // when one is set, and with no limit otherwise: the operator default applies
+  // only at create (#4772). The placeholder and hint say which.
+  it.each([
+    {
+      setting: "no operator default or max",
+      metaOverrides: {},
+      placeholder: t("serverDetail.settings.memoryLimitPlaceholderNoLimit"),
+      hint: t("serverDetail.settings.memoryLimitHintNoLimit"),
+    },
+    {
+      setting: "an operator default only",
+      metaOverrides: { default_memory_limit_mb: 1024 },
+      placeholder: t("serverDetail.settings.memoryLimitPlaceholderNoLimit"),
+      hint: t("serverDetail.settings.memoryLimitHintNoLimit"),
+    },
+    {
+      setting: "an operator max only",
+      metaOverrides: { max_memory_limit_mb: 2048 },
+      placeholder: t("serverDetail.settings.memoryLimitPlaceholderMax", {
+        max: 2048,
+      }),
+      hint: t("serverDetail.settings.memoryLimitHintMax", { max: 2048 }),
+    },
+    {
+      setting: "an operator default and max",
+      metaOverrides: {
+        default_memory_limit_mb: 1024,
+        max_memory_limit_mb: 2048,
+      },
+      placeholder: t("serverDetail.settings.memoryLimitPlaceholderMax", {
+        max: 2048,
+      }),
+      hint: t("serverDetail.settings.memoryLimitHintMax", { max: 2048 }),
+    },
+  ])(
+    "says what a blank limit does with $setting (#4772)",
+    async ({ metaOverrides, placeholder, hint }) => {
+      routeGet({
+        srv: { observed_state: "stopped", memory_limit_mb: null, config: {} },
+        meta: metaOverrides,
+      });
+      const { queryClient } = renderPage();
 
-    await screen.findByText("survival");
-    openSettings();
+      await screen.findByText("survival");
+      openSettings();
+      await waitFor(() =>
+        expect(queryClient.getQueryData(["meta"])).toBeDefined(),
+      );
 
-    const input = memoryInput() as HTMLInputElement;
-    expect(input.value).toBe("");
-    expect(input).toHaveAttribute(
-      "placeholder",
-      t("serverDetail.settings.memoryLimitDefault"),
-    );
-  });
-
-  it("says a blank limit uses the operator max when one is set (#4772)", async () => {
-    // With memory_limit.max_mb set, a server with no limit of its own runs
-    // under that max, so the hint names it rather than "the default".
-    routeGet({
-      srv: { observed_state: "stopped", memory_limit_mb: null, config: {} },
-      meta: { max_memory_limit_mb: 2048 },
-    });
-    renderPage();
-
-    await screen.findByText("survival");
-    openSettings();
-
-    expect(
-      await screen.findByText(
-        t("serverDetail.settings.memoryLimitHintMax", { max: 2048 }),
-      ),
-    ).toBeInTheDocument();
-  });
+      expect(await screen.findByText(hint)).toBeInTheDocument();
+      const input = memoryInput() as HTMLInputElement;
+      expect(input.value).toBe("");
+      expect(input).toHaveAttribute("placeholder", placeholder);
+    },
+  );
 
   it("shows the current limit when set", async () => {
     routeGet({
@@ -3563,7 +3584,9 @@ describe("ServerDetailPage settings memory limit", () => {
     fireEvent.change(memoryInput(), { target: { value: "256" } });
 
     expect(
-      await screen.findByText(t("serverDetail.settings.memoryLimitRange")),
+      await screen.findByText(
+        t("serverDetail.settings.memoryLimitRangeNoLimit"),
+      ),
     ).toBeInTheDocument();
 
     // Drive a real save so "blocks the save" is asserted, not assumed: the save
@@ -3605,7 +3628,9 @@ describe("ServerDetailPage settings memory limit", () => {
     fireEvent.change(memoryInput(), { target: { value: "1048577" } });
 
     expect(
-      await screen.findByText(t("serverDetail.settings.memoryLimitRange")),
+      await screen.findByText(
+        t("serverDetail.settings.memoryLimitRangeNoLimit"),
+      ),
     ).toBeInTheDocument();
 
     // Drive a real save so "blocks the save" is asserted, not assumed: the save
@@ -3673,7 +3698,9 @@ describe("ServerDetailPage settings memory limit", () => {
     fireEvent.change(memoryInput(), { target: { value: "1024.5" } });
 
     expect(
-      await screen.findByText(t("serverDetail.settings.memoryLimitRange")),
+      await screen.findByText(
+        t("serverDetail.settings.memoryLimitRangeNoLimit"),
+      ),
     ).toBeInTheDocument();
 
     // Drive a real save so "blocks the save" is asserted, not assumed: the save

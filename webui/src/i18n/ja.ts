@@ -560,12 +560,15 @@ export const ja: Record<TranslationKey, string> = {
     "値はJSONとして解釈されます: 12 は数値、true は真偽値、それ以外は文字列です。サーバー停止中にこれらを変更して保存すると、すべての値が server.properties に書き込まれ、同じキーのファイル上の別の値（コンソールの /whitelist が書いた値など）は上書きされます。",
   // Per-server memory limit (issue #709).
   "serverDetail.settings.memoryLimit": "メモリ上限（MiB）",
-  "serverDetail.settings.memoryLimitDefault": "既定値",
-  "serverDetail.settings.memoryLimitHint":
-    "このサーバーに割り当てるメモリの上限（MiB）。空欄にすると既定値を使用します。",
-  "serverDetail.settings.memoryLimitRange":
-    "512〜1048576 MiB の整数を入力するか、空欄にして既定値を使用してください。",
-  // With an operator max set, a blank limit runs under it (issue #4772).
+  // A blank field runs under the operator's max when one is set, and with no
+  // limit otherwise (#4772).
+  "serverDetail.settings.memoryLimitPlaceholderNoLimit": "上限なし",
+  "serverDetail.settings.memoryLimitHintNoLimit":
+    "このサーバーに割り当てるメモリの上限（MiB）。空欄にすると上限なしになります。",
+  "serverDetail.settings.memoryLimitRangeNoLimit":
+    "512〜1048576 MiB の整数を入力するか、空欄にして上限なしにしてください。",
+  "serverDetail.settings.memoryLimitPlaceholderMax":
+    "プラットフォームの上限（{max} MiB）",
   "serverDetail.settings.memoryLimitHintMax":
     "このサーバーに割り当てるメモリの上限（MiB）。空欄にするとプラットフォームの上限（{max} MiB）を使用します。",
   "serverDetail.settings.memoryLimitRangeMax":

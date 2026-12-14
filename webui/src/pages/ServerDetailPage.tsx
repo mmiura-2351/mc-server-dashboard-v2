@@ -1671,9 +1671,9 @@ const HIDDEN_CONFIG_KEYS = new Set([
 ]);
 
 // A non-blank memory-limit input is valid only as a whole number within range;
-// blank means "no limit of its own" (the operator max when one is set, else the
-// driver default; #4772) and is always allowed. The ceiling can be overridden
-// by the operator-configurable max (#1069).
+// blank means "no limit of its own" (the operator max when one is set, else no
+// limit; #4772) and is always allowed. The ceiling can be overridden by the
+// operator-configurable max (#1069).
 function memoryLimitValid(
   value: string,
   ceiling: number = MEMORY_LIMIT_DEFAULT_CEILING_MIB,
@@ -1886,8 +1886,9 @@ function Settings({
     queryKey: ["meta"],
     queryFn: ({ signal }) => api.get("/api/meta", { signal }),
   });
-  // A blank field runs under this ceiling when the operator sets one (#4772),
-  // so the hint and the range error name it.
+  // A blank field runs under this ceiling when the operator sets one, and with
+  // no limit otherwise (#4772), so the placeholder, hint and range error say
+  // which.
   const operatorMaxMemoryLimitMb: number | null =
     typeof metaQuery.data?.max_memory_limit_mb === "number"
       ? metaQuery.data.max_memory_limit_mb
@@ -2155,13 +2156,19 @@ function Settings({
             aria-label={t("serverDetail.settings.memoryLimit")}
             value={memoryLimit}
             disabled={!canUpdate}
-            placeholder={t("serverDetail.settings.memoryLimitDefault")}
+            placeholder={
+              operatorMaxMemoryLimitMb === null
+                ? t("serverDetail.settings.memoryLimitPlaceholderNoLimit")
+                : t("serverDetail.settings.memoryLimitPlaceholderMax", {
+                    max: operatorMaxMemoryLimitMb,
+                  })
+            }
             onChange={(e) => setMemoryLimit(e.target.value)}
           />
           {memoryLimitOk ? (
             <span className="field-hint">
               {operatorMaxMemoryLimitMb === null
-                ? t("serverDetail.settings.memoryLimitHint")
+                ? t("serverDetail.settings.memoryLimitHintNoLimit")
                 : t("serverDetail.settings.memoryLimitHintMax", {
                     max: operatorMaxMemoryLimitMb,
                   })}
@@ -2169,7 +2176,7 @@ function Settings({
           ) : (
             <span className="field-error">
               {operatorMaxMemoryLimitMb === null
-                ? t("serverDetail.settings.memoryLimitRange")
+                ? t("serverDetail.settings.memoryLimitRangeNoLimit")
                 : t("serverDetail.settings.memoryLimitRangeMax", {
                     max: operatorMaxMemoryLimitMb,
                   })}
