@@ -52,7 +52,7 @@ import logging
 import math
 import uuid
 import zipfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Iterable
 from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import PurePosixPath
@@ -68,7 +68,6 @@ from mc_server_dashboard_api.servers.application.files import (
     MAX_DECOMPRESSED_BYTES,
     MAX_EDIT_BYTES,
     ArchiveSpill,
-    SpilledMember,
     _archive_entries,
     _refuse_dir_at_root_properties,
     _refuse_reserved_root_name,
@@ -280,6 +279,55 @@ _MAX_PLUGIN_SHA256_CHARS = 64
 _MAX_PLUGIN_SHA512_BYTES = 2692
 
 
+def refuse_unpublishable_path(file_store: FileStore, path: str) -> None:
+    """Refuse a path the publish of a new server's working set cannot write.
+
+    ``path`` is relative to the working-set root, as an import's archive member
+    is, and so as a modpack's file is (issue #4987). The checks are the ones
+    :func:`_validate_import_archive` documents, which every such path passes
+    before the server row is created.
+    """
+
+    # The PARENT, because the write materializes exactly that as a directory:
+    # ``server.properties`` ITSELF is the legitimate member the platform-key
+    # re-apply handles, and its parent is the root, which matches nothing.
+    _refuse_dir_at_root_properties(str(PurePosixPath(path).parent))
+    # The Worker's generation-marker name (issue #3433): refused, not
+    # dropped, so the operator learns why the archive did not import.
+    _refuse_reserved_root_name(path)
+    # The path rule the publish writes the member under: a C0 or DEL
+    # character passes every check above, and would otherwise fail the write
+    # after the row had committed (issue #4008).
+    try:
+        file_store.validate_rel_path(path)
+    except InvalidFilePathError as exc:
+        raise UnnamableImportMemberError(path) from exc
+    # A name of no component but ``.`` names the root, which is no file: the
+    # write would refuse it after the row had committed (issue #4002).
+    if not PurePosixPath(path).parts:
+        raise UnnamableImportMemberError(path)
+    # The member-name rule (issue #3973), not the characters a files-API door
+    # refuses: the platform's own export of names a running server created
+    # must import again.
+    _refuse_unstorable(path, is_dir=False)
+
+
+def refuse_file_and_directory(paths: Iterable[str]) -> None:
+    """Refuse a path below another of ``paths`` (issue #4255).
+
+    ``paths`` are the normalized paths a publish writes a file at, and a path
+    is a file or a directory, never both. :class:`UnnamableImportMemberError`
+    names the path below.
+    """
+
+    # Each path ending in ``/``, so that only a path below it starts with it.
+    written = {f"{path}/" for path in paths}
+    # Sorted, a path with any below it is followed by one of those.
+    for path, following in pairwise(sorted(written)):
+        if following.startswith(path):
+            raise UnnamableImportMemberError(following)
+
+
 def _validate_import_archive(
     file_store: FileStore, content: BinaryIO, *, max_bytes: int, max_entries: int
 ) -> None:
@@ -325,46 +373,20 @@ def _validate_import_archive(
     files API writes none.
     """
 
-    # Each path the publish writes a file at, ending in ``/`` so that only a
-    # path below it starts with it.
-    written: set[str] = set()
+    written: list[str] = []
     for entry_path, size in _archive_entries(
         EXPORT_METADATA_FILENAME + ".zip",  # route to the zip branch
         content,
         max_bytes=max_bytes,
         max_entries=max_entries,
     ):
-        # The PARENT, because the write materializes exactly that as a directory:
-        # ``server.properties`` ITSELF is the legitimate member the platform-key
-        # re-apply handles, and its parent is the root, which matches nothing.
-        _refuse_dir_at_root_properties(str(PurePosixPath(entry_path).parent))
-        # The Worker's generation-marker name (issue #3433): refused, not
-        # dropped, so the operator learns why the archive did not import.
-        _refuse_reserved_root_name(entry_path)
-        # The path rule the publish writes the member under: a C0 or DEL
-        # character passes every check above, and would otherwise fail the write
-        # after the row had committed (issue #4008).
-        try:
-            file_store.validate_rel_path(entry_path)
-        except InvalidFilePathError as exc:
-            raise UnnamableImportMemberError(entry_path) from exc
-        # A name of no component but ``.`` names the root, which is no file: the
-        # write would refuse it after the row had committed (issue #4002).
-        if not PurePosixPath(entry_path).parts:
-            raise UnnamableImportMemberError(entry_path)
-        # The member-name rule (issue #3973), not the characters a files-API door
-        # refuses: the platform's own export of names a running server created
-        # must import again.
-        _refuse_unstorable(entry_path, is_dir=False)
+        refuse_unpublishable_path(file_store, entry_path)
         path = str(PurePosixPath(entry_path))
         if path == _PROPERTIES_FILENAME and size > MAX_EDIT_BYTES:
             raise FileTooLargeError(str(size))
         if path != EXPORT_METADATA_FILENAME:
-            written.add(f"{path}/")
-    # Sorted, a path with any below it is followed by one of those.
-    for path, following in pairwise(sorted(written)):
-        if following.startswith(path):
-            raise UnnamableImportMemberError(following)
+            written.append(path)
+    refuse_file_and_directory(written)
     # ``_archive_entries`` skips directory headers, so a directory-only member at
     # the marker's name never reaches the loop above; refuse it the same way.
     # A fault reading the spool is the OSError it was: ``zipfile`` takes one
@@ -943,60 +965,20 @@ class ImportServer:
         503, never an unmapped 500.
         """
 
-        try:
+        async def members() -> AsyncIterator[tuple[str, bytes | BinaryIO]]:
             for member in spill.members:
-                # The path the store writes the member at, however the archive
-                # spells it: ``./server.properties`` is the root file too (issue
-                # #4323).
-                path = str(PurePosixPath(member.path))
-                if path == EXPORT_METADATA_FILENAME:
-                    continue
-                data: bytes | BinaryIO = spill.open(member)
-                if path == _PROPERTIES_FILENAME:
-                    # Re-apply every platform-managed key to the archive's
-                    # server.properties (#2623's key set, issue #2621) before it is
-                    # published: the archive carries the SOURCE server's values, and
-                    # nothing downstream re-applies this server's. That covers the
-                    # game port the create just assigned (#243), the RCON keys (#335:
-                    # enable-rcon / rcon.port always enforced, rcon.password only
-                    # filled in when the archive's is missing or empty, so an
-                    # importer's known credential keeps working), and the
-                    # resource-pack keys -- cleared, because the freshly created
-                    # server carries no assignment and the source deployment's pack
-                    # URL means nothing here. The fill-in password reuses
-                    # CreateServer's injected token generator so it is a fresh secret
-                    # (and deterministic under test). The file is read and parsed
-                    # on a thread: a file at the 4 MiB the dry run admits held the
-                    # event loop for about 1.3 s (issue #4988).
-                    data = await asyncio.to_thread(
-                        _with_platform_properties,
-                        spill,
-                        member,
-                        game_port=game_port,
-                        rcon_password=self.create_server.token_generator(),
-                    )
-                # Each member's write relies on the lifecycle lock (issues #3927,
-                # #4045); a loss stops the rest.
-                await lock.ensure_held()
-                await self.file_store.write_file(
-                    community_id=community_id,
-                    server_id=server_id,
-                    rel_path=member.path,
-                    content=data,
-                )
-        except (FileTooLargeError, InvalidFilePathError, UnreadableArchiveError):
-            # Defensive: the pre-commit validate pass already rejected these as an
-            # archive property (413/422) with no row created, so they should not
-            # reach here; re-raise as-is rather than mask them as a seed failure.
-            raise
-        except Exception as exc:
-            _logger.warning(
-                "import working-set publish failed; server row committed but "
-                "working set is unpublished (delete it and create or import it "
-                "again)",
-                extra={"server_id": str(server_id.value)},
-            )
-            raise WorkingSetSeedFailedError(str(server_id.value)) from exc
+                if str(PurePosixPath(member.path)) != EXPORT_METADATA_FILENAME:
+                    yield member.path, spill.open(member)
+
+        await publish_working_set(
+            file_store=self.file_store,
+            community_id=community_id,
+            server_id=server_id,
+            game_port=game_port,
+            files=members(),
+            rcon_password=self.create_server.token_generator,
+            lock=lock,
+        )
 
     async def _import_plugins(
         self,
@@ -1034,57 +1016,155 @@ class ImportServer:
 
         if not plugin_dicts:
             return server
-        uow = self.create_server.uow
-        try:
-            async with uow:
-                # Re-fetch the current row so the whole-entity write-back in
-                # allocate_bedrock_port_if_geyser writes back the row as stored,
-                # not the create-time entity (issue #1587). The creation's hold
-                # keeps a PATCH out until it ends (issue #4045).
-                fresh = await uow.servers.get_by_id(server.id)
-                if fresh is None:
-                    raise ServerNotFoundError(str(server.id.value))
-                for raw in plugin_dicts:
-                    plugin = _deserialize_plugin(raw, server_id=server.id, now=now)
-                    await uow.plugins.add(plugin)
-                    await allocate_bedrock_port_if_geyser(
-                        uow,
-                        server=fresh,
-                        plugin=plugin,
-                        port_range=self.bedrock_port_range,
-                        now=now,
-                    )
-                # The rows rely on the lifecycle lock (issue #3927).
-                await lock.ensure_held()
-                await uow.commit()
-            return fresh
-        except (
-            PortAlreadyTakenError,
-            PortRangeExhaustedError,
-            LifecycleLockLostError,
-            ServerNotFoundError,
-        ) as exc:
-            _logger.warning(
-                "import plugin metadata failed (%s); server row committed but "
-                "plugin rows are unpublished (repairable via the plugins API)",
-                type(exc).__name__,
-                extra={"server_id": str(server.id.value)},
+        return await add_plugin_rows(
+            self.create_server.uow,
+            server=server,
+            plugins=[
+                _deserialize_plugin(raw, server_id=server.id, now=now)
+                for raw in plugin_dicts
+            ],
+            port_range=self.bedrock_port_range,
+            now=now,
+            lock=lock,
+        )
+
+
+async def publish_working_set(
+    *,
+    file_store: FileStore,
+    community_id: CommunityId,
+    server_id: ServerId,
+    game_port: int | None,
+    files: AsyncIterator[tuple[str, bytes | BinaryIO]],
+    rcon_password: Callable[[], str],
+    lock: HeldLifecycleLock,
+) -> None:
+    """Write ``files`` into a new server's first published version, in order.
+
+    Each item of ``files`` is a path relative to the working-set root and the
+    file's bytes, checked by :func:`refuse_unpublishable_path` and
+    :func:`refuse_file_and_directory` before the server row was created, as
+    :meth:`ImportServer._publish_working_set` and the modpack creation (issue
+    #4987) check them. A root ``server.properties`` has the platform's keys
+    re-applied first. A failure, of a write, of the lock ``lock`` or of reading
+    ``files``, is :class:`WorkingSetSeedFailedError`.
+    """
+
+    try:
+        async for rel_path, content in files:
+            data = content
+            # The path the store writes the member at, however the archive
+            # spells it: ``./server.properties`` is the root file too (issue
+            # #4323).
+            if str(PurePosixPath(rel_path)) == _PROPERTIES_FILENAME:
+                # Re-apply every platform-managed key to the archive's
+                # server.properties (#2623's key set, issue #2621) before it is
+                # published: the archive carries the SOURCE server's values, and
+                # nothing downstream re-applies this server's. That covers the
+                # game port the create just assigned (#243), the RCON keys (#335:
+                # enable-rcon / rcon.port always enforced, rcon.password only
+                # filled in when the archive's is missing or empty, so an
+                # importer's known credential keeps working), and the
+                # resource-pack keys -- cleared, because the freshly created
+                # server carries no assignment and the source deployment's pack
+                # URL means nothing here. The fill-in password reuses
+                # CreateServer's injected token generator so it is a fresh secret
+                # (and deterministic under test). The file is read and parsed
+                # on a thread: a file at the 4 MiB the dry run admits held the
+                # event loop for about 1.3 s (issue #4988).
+                data = await asyncio.to_thread(
+                    _with_platform_properties,
+                    content,
+                    game_port=game_port,
+                    rcon_password=rcon_password(),
+                )
+            # Each member's write relies on the lifecycle lock (issues #3927,
+            # #4045); a loss stops the rest.
+            await lock.ensure_held()
+            await file_store.write_file(
+                community_id=community_id,
+                server_id=server_id,
+                rel_path=rel_path,
+                content=data,
             )
-            raise WorkingSetSeedFailedError(str(server.id.value)) from exc
+    except (FileTooLargeError, InvalidFilePathError, UnreadableArchiveError):
+        # Defensive: the pre-commit validate pass already rejected these as an
+        # archive property (413/422) with no row created, so they should not
+        # reach here; re-raise as-is rather than mask them as a seed failure.
+        raise
+    except Exception as exc:
+        _logger.warning(
+            "working-set publish failed; server row committed but working set "
+            "is unpublished (delete it and create or import it again)",
+            extra={"server_id": str(server_id.value)},
+        )
+        raise WorkingSetSeedFailedError(str(server_id.value)) from exc
+
+
+async def add_plugin_rows(
+    uow: UnitOfWork,
+    *,
+    server: Server,
+    plugins: list[ServerPlugin],
+    port_range: PortRange | None,
+    now: dt.datetime,
+    lock: HeldLifecycleLock,
+) -> Server:
+    """Add ``plugins``, the rows of a new server ``server``, in one commit.
+
+    :meth:`ImportServer._import_plugins` documents the Geyser allocation and
+    the failures, each :class:`WorkingSetSeedFailedError`. Returns the server
+    as re-read under the creation's lifecycle lock ``lock``.
+    """
+
+    try:
+        async with uow:
+            # Re-fetch the current row so the whole-entity write-back in
+            # allocate_bedrock_port_if_geyser writes back the row as stored,
+            # not the create-time entity (issue #1587). The creation's hold
+            # keeps a PATCH out until it ends (issue #4045).
+            fresh = await uow.servers.get_by_id(server.id)
+            if fresh is None:
+                raise ServerNotFoundError(str(server.id.value))
+            for plugin in plugins:
+                await uow.plugins.add(plugin)
+                await allocate_bedrock_port_if_geyser(
+                    uow,
+                    server=fresh,
+                    plugin=plugin,
+                    port_range=port_range,
+                    now=now,
+                )
+            # The rows rely on the lifecycle lock (issue #3927).
+            await lock.ensure_held()
+            await uow.commit()
+        return fresh
+    except (
+        PortAlreadyTakenError,
+        PortRangeExhaustedError,
+        LifecycleLockLostError,
+        ServerNotFoundError,
+    ) as exc:
+        _logger.warning(
+            "adding the plugin rows failed (%s); server row committed but "
+            "plugin rows are unpublished (repairable via the plugins API)",
+            type(exc).__name__,
+            extra={"server_id": str(server.id.value)},
+        )
+        raise WorkingSetSeedFailedError(str(server.id.value)) from exc
 
 
 def _with_platform_properties(
-    spill: ArchiveSpill,
-    member: SpilledMember,
+    content: bytes | BinaryIO,
     *,
     game_port: int | None,
     rcon_password: str,
 ) -> bytes:
-    """The spilled ``server.properties`` ``member``, the platform's keys re-applied
-    for a server with no resource pack (:meth:`ImportServer._publish_working_set`)."""
+    """The ``server.properties`` ``content``, the platform's keys re-applied for a
+    server with no resource pack (:func:`publish_working_set`)."""
 
     return apply_platform_properties(
-        spill.read(member),
+        content if isinstance(content, bytes) else content.read(),
         game_port=game_port,
         rcon_password=rcon_password,
         resource_pack=None,
