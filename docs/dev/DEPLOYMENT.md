@@ -1492,7 +1492,7 @@ fresh RCON password, into the server's `server.properties` over whatever the fil
 said, keeping every other line (issue #4769). So a `server-port` written into the
 file by hand, by a plugin or by an installer never decides the published port:
 the server is back on its assigned port at its next start. A restart writes the
-same values again, with the password of the start it relaunches. Players connect
+same values again, with a fresh RCON password of its own. Players connect
 to the host on the server's game port. Because these MC containers are created
 at runtime — not declared in `compose.yaml` — the host firewall must allow
 inbound traffic to whichever game ports your servers use.
@@ -1514,7 +1514,9 @@ the row (below) to bring the server under the rule above.
 A server is covered only once its worker runs this version. An older worker
 writes the seed only when nothing is at `server.properties` and publishes the
 ports the file names, so on it the file's port and RCON password stay in force,
-an RCON password edited at rest included.
+an RCON password edited at rest included. A restart rotates the RCON password
+only once the API runs this version too: an older API's restart carries no seed,
+and the worker relaunches on the one its start carried.
 
 **Distinct ports are assigned at create.** The API tracks each server's game
 port (`server.game_port`, DATABASE.md Section 7) and, at create, assigns the

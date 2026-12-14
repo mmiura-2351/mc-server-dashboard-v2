@@ -558,11 +558,12 @@ class ControlPlane(abc.ABC):
         ``edits`` are written into the working set right before the launch, and a
         write that fails fails the start without launching (issue #3271).
 
-        ``server_properties_seed`` is applied before every launch, a restart's
-        relaunch included: written whole when the working set has no
-        ``server.properties``, and as its port and RCON lines over a regular one,
-        and the launch container publishes its ports (issues #2826, #4769).
-        Empty writes nothing. It holds the RCON password and is never logged.
+        ``server_properties_seed`` is applied before the launch, and before a
+        restart's relaunch when the restart carries none of its own: written
+        whole when the working set has no ``server.properties``, and as its port
+        and RCON lines over a regular one, and the launch container publishes its
+        ports (issues #2826, #4769). Empty writes nothing. It holds the RCON
+        password and is never logged.
 
         The command is queued for the Worker before the first suspension. The
         start's last check is synchronous with that enqueue, so a stop sent later
@@ -582,12 +583,18 @@ class ControlPlane(abc.ABC):
         worker_id: WorkerId,
         server_id: ServerId,
         edits: Sequence[FileEdit] = (),
+        server_properties_seed: bytes = b"",
     ) -> CommandOutcome:
         """Dispatch RestartServer to ``worker_id`` and await the result.
 
         ``edits`` are written into the working set after the stop and before the
         relaunch. A write that fails fails the restart, and the server is left
         stopped rather than relaunched (issue #3271).
+
+        ``server_properties_seed`` is applied before the relaunch as a start's is,
+        instead of the seed its start carried, and replaces that seed for a later
+        restart that carries none (issue #4769). Empty applies the start's. It
+        holds the RCON password and is never logged.
         """
 
     @abc.abstractmethod

@@ -709,10 +709,10 @@ def new_server_properties(*, game_port: int, rcon_password: str) -> bytes:
     writes a shutdown save takes minutes (#3436). That key is a default, not a
     platform-managed one: it is not in :data:`PLATFORM_MANAGED_KEYS`, so the
     user's own value replaces it and no platform write touches it again. This is
-    the seed for a server that has no file yet, and each start's seed (issue
-    #4769): over a file that exists the worker applies only the port and RCON
-    lines, so such a file is never given the key, and an imported or restored
-    server keeps what its file says.
+    the seed for a server that has no file yet, and each start's and restart's
+    seed (issue #4769): over a file that exists the worker applies only the port
+    and RCON lines, so such a file is never given the key, and an imported or
+    restored server keeps what its file says.
     """
 
     content = set_rcon_properties(

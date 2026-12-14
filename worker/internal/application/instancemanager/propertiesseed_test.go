@@ -13,13 +13,16 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/session"
 )
 
-// The seed a start carries is the server.properties the API renders from the
-// server's assigned game port and a fresh RCON password (issue #2826). These
-// tests pin how the Worker applies it at every launch, a restart's relaunch
-// included: whole when nothing is at the name, as its four port and RCON lines
-// over a regular file (issue #4769), and never over anything else.
+// The seed a start or a restart carries is the server.properties the API renders
+// from the server's assigned game port and a fresh RCON password (issues #2826,
+// #4769). These tests pin how the Worker applies it at every launch, a restart's
+// relaunch included: whole when nothing is at the name, as its four port and
+// RCON lines over a regular file (issue #4769), and never over anything else.
 
 const testSeed = "server-port=30001\nenable-rcon=true\nrcon.port=30002\nrcon.password=secret\n"
+
+// restartSeed is a later seed for the same server, with another password.
+const restartSeed = "server-port=30001\nenable-rcon=true\nrcon.port=30002\nrcon.password=rotated\n"
 
 // propertiesProbeDriver records what is at server.properties in the working dir
 // each time an instance is started.
@@ -81,13 +84,22 @@ func markerOnlyScratch(t *testing.T, m *Manager, serverID string) string {
 
 func TestLaunchWritesTheSeedWhenServerPropertiesIsAbsent(t *testing.T) {
 	tests := []struct {
-		name    string
-		restart bool
+		name string
+		// restarts are the seeds of the restarts after the start, in order; an
+		// empty one is a restart that carries none.
+		restarts []string
+		want     []string
 	}{
-		{name: "start"},
-		// The file is lost while the server runs; the restart carries no seed of
-		// its own, so the relaunch writes the one its start recorded.
-		{name: "restart's relaunch", restart: true},
+		{name: "start", want: []string{testSeed}},
+		// The file is lost while the server runs. A restart that carries no seed
+		// of its own (an older API) relaunches on the one its start recorded. One
+		// that carries a seed relaunches on it, and a later restart that carries
+		// none relaunches on that seed, not the start's (issue #4769).
+		{
+			name:     "restart's relaunch",
+			restarts: []string{"", restartSeed, ""},
+			want:     []string{testSeed, testSeed, restartSeed, restartSeed},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -100,19 +112,21 @@ func TestLaunchWritesTheSeedWhenServerPropertiesIsAbsent(t *testing.T) {
 			if res := m.Handle(context.Background(), start); !res.Success {
 				t.Fatalf("start = %+v, want success", res)
 			}
-			want := []string{testSeed}
-			if tt.restart {
+			for _, seed := range tt.restarts {
 				if err := os.Remove(filepath.Join(dir, "server.properties")); err != nil {
 					t.Fatal(err)
 				}
-				if res := m.Handle(context.Background(), restartCmd(nil)); !res.Success {
+				restart := restartCmd(nil)
+				if seed != "" {
+					restart.PropertiesSeed = []byte(seed)
+				}
+				if res := m.Handle(context.Background(), restart); !res.Success {
 					t.Fatalf("restart = %+v, want success", res)
 				}
-				want = append(want, testSeed)
 			}
 
-			if got := d.starts(); !slices.Equal(got, want) {
-				t.Fatalf("server.properties at each start = %q, want %q", got, want)
+			if got := d.starts(); !slices.Equal(got, tt.want) {
+				t.Fatalf("server.properties at each start = %q, want %q", got, tt.want)
 			}
 		})
 	}

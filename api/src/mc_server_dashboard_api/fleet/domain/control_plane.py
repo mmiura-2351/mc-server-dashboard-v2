@@ -256,9 +256,9 @@ class StartServerCommand:
     # Files the Worker writes into the working set right before the launch
     # (issue #3271).
     edits_before_launch: tuple[EditFileCommand, ...] = ()
-    # The server.properties seed the Worker applies before every launch (issues
-    # #2826, #4769); empty writes nothing. It holds the RCON password, so it is
-    # kept out of the repr.
+    # The server.properties seed the Worker applies before the launch, and before
+    # the relaunch of a restart that carries none (issues #2826, #4769); empty
+    # writes nothing. It holds the RCON password, so it is kept out of the repr.
     server_properties_seed: bytes = field(default=b"", repr=False)
 
 
@@ -278,6 +278,10 @@ class RestartServerCommand:
     """
 
     edits_before_launch: tuple[EditFileCommand, ...] = ()
+    # The server.properties seed the relaunch applies instead of its start's
+    # (issue #4769); empty applies the start's. It holds the RCON password, so it
+    # is kept out of the repr.
+    server_properties_seed: bytes = field(default=b"", repr=False)
 
 
 @dataclass(frozen=True)
