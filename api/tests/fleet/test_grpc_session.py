@@ -1260,29 +1260,40 @@ async def test_unset_emitted_at_falls_back_to_none(harness: _Harness) -> None:
     await call.done_writing()
 
 
-async def test_metrics_is_published_to_real_time_events(harness: _Harness) -> None:
+@pytest.mark.parametrize(
+    ("names", "expected"),
+    [(["Alex", "Steve"], ["Alex", "Steve"]), ([], []), (None, None)],
+    ids=["names", "nobody online", "not known"],
+)
+async def test_metrics_is_published_to_real_time_events(
+    harness: _Harness, names: list[str] | None, expected: list[str] | None
+) -> None:
+    """The frame carries ``player_names``: a list when the Worker set the field,
+    ``[]`` when it is set and empty, and ``null`` when it is unset (#4985)."""
+
     stub = await harness.start()
     call = stub.Session(metadata=_auth(_CREDENTIAL))
     await call.write(_register_message())
     await call.read()  # ack
 
+    metrics = pb.Metrics(cpu_millis=1500, memory_bytes=2048, player_count=3)
+    if names is not None:
+        metrics.player_names.SetInParent()
+        metrics.player_names.names.extend(names)
     await call.write(
-        pb.WorkerMessage(
-            event=pb.Event(
-                server_id=_SERVER_ID,
-                metrics=pb.Metrics(cpu_millis=1500, memory_bytes=2048, player_count=3),
-            )
-        )
+        pb.WorkerMessage(event=pb.Event(server_id=_SERVER_ID, metrics=metrics))
     )
     await _wait_for_published(harness, 1)
 
     server_id, event = harness.real_time_events.published[0]
     assert server_id == _SERVER_ID
     assert event.stream is EventStream.METRICS
-    assert event.payload == {
+    # Through JSON, as the socket sends it: a repeated field is not a list.
+    assert json.loads(json.dumps(event.payload)) == {
         "cpu_millis": 1500,
         "memory_bytes": 2048,
         "player_count": 3,
+        "player_names": expected,
     }
     await call.done_writing()
 
@@ -4789,7 +4800,15 @@ async def test_without_a_hold_log_lines_queue_in_order_and_back_pressure_the_rea
         )
         assert [e.payload for _, e in h.real_time_events.published] == [
             {"line": str(i), "stream": "stdout"} for i in range(flood)
-        ] + [{"cpu_millis": i, "memory_bytes": 0, "player_count": 0} for i in range(3)]
+        ] + [
+            {
+                "cpu_millis": i,
+                "memory_bytes": 0,
+                "player_count": 0,
+                "player_names": None,
+            }
+            for i in range(3)
+        ]
         assert sink.observed == [(_SERVER_A, _WORKER_ID, "running")]
         assert _warnings(caplog) == []
         await call.done_writing()

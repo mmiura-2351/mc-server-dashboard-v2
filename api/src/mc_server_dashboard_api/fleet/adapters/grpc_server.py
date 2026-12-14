@@ -1349,7 +1349,12 @@ class WorkerSessionServicer(WorkerServiceServicer):
         )
 
     def _relay_metrics(self, event: pb.Event, emitted_at: dt.datetime | None) -> None:
-        """Relay a runtime-metrics sample to subscribed clients (FR-MON-3)."""
+        """Relay a runtime-metrics sample to subscribed clients (FR-MON-3).
+
+        ``player_names`` is a list when the Worker read the names, ``[]`` when
+        nobody is online, and ``None`` when the Worker could not read them
+        (#4985).
+        """
 
         if not event.server_id:
             return
@@ -1361,6 +1366,9 @@ class WorkerSessionServicer(WorkerServiceServicer):
                     "cpu_millis": event.metrics.cpu_millis,
                     "memory_bytes": event.metrics.memory_bytes,
                     "player_count": event.metrics.player_count,
+                    "player_names": list(event.metrics.player_names.names)
+                    if event.metrics.HasField("player_names")
+                    else None,
                 },
                 emitted_at=emitted_at,
             ),
