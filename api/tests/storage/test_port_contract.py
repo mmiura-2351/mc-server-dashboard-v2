@@ -3164,7 +3164,11 @@ async def test_a_write_in_progress_lists_only_the_names_held_before(
         harness.storage.write_file(community, server, RelPath("world/big.bin"), source)
     )
     try:
-        assert await asyncio.to_thread(source.paused.wait, 60)
+        # The test's own timeout is the only deadline. A write that fails before
+        # its second read ends the wait with its own error.
+        while not await asyncio.to_thread(source.paused.wait, 1):
+            if write.done():
+                await write
         listed = await harness.storage.list_dir(community, server, RelPath("world"))
         async with harness.storage.open_working_set_view(community, server) as view:
             viewed = await view.list_dir(RelPath("world"))
