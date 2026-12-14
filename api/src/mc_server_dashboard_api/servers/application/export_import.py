@@ -210,11 +210,11 @@ MAX_IMPORT_UPLOAD_BYTES = _import_upload_bytes(
 # server-side jars on Modrinth took 1,543 bytes on average and 12,678 at the
 # most (Create) when issue #5020 measured them (2026-12). So 2 MiB holds about
 # 1,350 rows of the mean size, or 165 of the largest, beside a real ``config``
-# of a few hundred bytes. A ``config`` within its bounds adds at most 415,143
-# bytes: 64 KiB of single digits, 8 levels deep (issue #4988). An export's
-# descriptor past the cap gives up fields of its largest plugin entries
-# (``_EXPORT_TRIMS``), never of its ``config``, and one still past it then is
-# refused (issue #5025). The cap also
+# of a few hundred bytes. A ``config`` within its bounds added at most 749,895
+# bytes among the shapes measured: 64 KiB of ``[[[0]]]``, 3 lists deep (issue
+# #4988). An export's descriptor past the cap gives up fields of its largest
+# plugin entries (``_EXPORT_TRIMS``), never of its ``config``, and one still
+# past it then is refused (issue #5025). The cap also
 # bounds the memory a hostile descriptor takes. The crafted ones measured, each
 # in a process of its own, held at most 88 MiB until the import ended and peaked
 # at 91 MiB while their entries were checked, and ``ADMITTED_ARCHIVE_UPLOADS``
@@ -722,7 +722,8 @@ class ImportServer:
     cleared: the freshly created server carries no assignment, so the source
     deployment's pack URL is not its to serve. If the archive has no
     ``server.properties`` at all, the composed :class:`CreateServer` already seeded
-    one with the same platform keys, and only those: it is asked for no new-server
+    one with the same platform keys and the overrides of the descriptor's
+    ``config`` (issue #4988), and only those: it is asked for no new-server
     defaults, so an imported server does not gain the ``sync-chunk-writes=false`` a
     created one starts with (issue #3443).
 

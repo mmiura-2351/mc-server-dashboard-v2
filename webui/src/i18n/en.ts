@@ -777,11 +777,11 @@ export const en = {
   // 409 export_too_many_files / export_too_large from either Export's grant
   // mint (#4988): the zip would pass the import's caps, 10,000 members or 8 GiB,
   // its export_metadata.json counted in both. A backup holds up to 1,000,000
-  // files but 8 GiB too, so only the file count points at it, and only for files
-  // of 8 GiB or less: this reason does not say whether the bytes are over too.
-  // A folder download from the Files tab has no cap.
+  // files and folders but 8 GiB too, so only the file count points at it, and
+  // only on both of a backup's conditions: this reason says neither. A folder
+  // download from the Files tab has no cap.
   "serverDetail.exportTooManyFiles":
-    "Could not export the server: it has more than the 9,999 files an import takes, so nothing was exported. To keep a copy of its files, download its folders from the Files tab, or, if its files take 8 GiB or less, a backup from the Backups tab.",
+    "Could not export the server: it has more than the 9,999 files an import takes, so nothing was exported. To keep a copy of its files, download its folders from the Files tab, or a backup from the Backups tab if its files take 8 GiB or less and number, with its folders, 1,000,000 or fewer.",
   "serverDetail.exportTooLarge":
     "Could not export the server: its files and the export's export_metadata.json total more than the 8 GiB an import takes, so nothing was exported. To keep a copy of its files, download its folders from the Files tab.",
   "serverDetail.deleted": "Server deleted.",

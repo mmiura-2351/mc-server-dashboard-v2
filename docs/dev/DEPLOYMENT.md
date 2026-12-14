@@ -2964,9 +2964,9 @@ A whole server moves in and out as a single ZIP archive:
   (issue #4988). The export and its download grant list the working set to
   count them, at the sizes the listings give, and read no file. A backup
   download keeps a copy of a server of too many files whose files take at most
-  8 GiB, the size a backup is held to, and the Files tab's folder download of
-  any server; neither is importable. A server refused for too many files may
-  be past 8 GiB as well.
+  8 GiB and number, with its folders, at most 1,000,000, a backup's own caps,
+  and the Files tab's folder download of any server; neither is importable. A
+  server refused for too many files may be past a backup's caps as well.
 - **Import** — `POST /api/communities/{community_id}/servers/import` takes a multipart
   ZIP upload, creates a fresh server (auto-assigned game port; EULA is **not**
   implied — the imported working set carries its own `eula.txt` if any), and
@@ -3069,7 +3069,7 @@ larger one (`422 invalid_export_metadata`). It refuses the same way a
 `config` that is not an object, is over 64 KiB, nests more than 8 levels, or
 holds a `null`, a NaN or an infinity, a NUL or a lone surrogate, and a
 `backup_retention` that is not `null` or one of the two policy shapes. A
-`config` takes at most about 0.40 MiB of the 2 MiB.
+`config` within those bounds takes at most about 0.72 MiB of the 2 MiB.
 
 Only archives produced by this system's export (`format: 1`) are importable.
 

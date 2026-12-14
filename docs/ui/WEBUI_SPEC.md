@@ -2391,9 +2391,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   9,999 files or 8 GiB with the `export_metadata.json`, says nothing was
   exported, and points to what keeps a copy: a folder download from the
   Files tab, which has no cap, and, for too many files only, a backup
-  download from the Backups tab when the files take 8 GiB or less, since a
-  backup is held to 8 GiB as well and the reason does not say whether the
-  files are past it too.
+  download from the Backups tab when the files take 8 GiB or less and
+  number, with the folders, 1,000,000 or fewer: a backup is held to both,
+  and the reason says neither.
 - **A start refused by the server's pinned Worker** (#4096), a
   `409 pinned_worker_unavailable`, gets one message per `worker_state`
   instead of the state-changed toast: `not_connected`, `draining` or `full`.
