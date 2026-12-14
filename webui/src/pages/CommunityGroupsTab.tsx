@@ -35,8 +35,9 @@ const KIND_CLASS: Record<string, string> = {
   whitelist: "whitelist",
 };
 
-// Map a create/rename/add-player rejection to a specific message; otherwise the
-// generic one (groups.py: 409 group_name_exists, 422 invalid_player).
+// Map a create/rename/add-player/lookup rejection to a specific message;
+// otherwise the generic one (groups.py: 409 group_name_exists, 422
+// invalid_player, 404 player_not_found, 502 player_lookup_failed).
 function groupErrorMessage(error: unknown): TranslationKey {
   if (error instanceof ApiError) {
     if (error.reason === "group_name_exists") {
@@ -45,9 +46,20 @@ function groupErrorMessage(error: unknown): TranslationKey {
     if (error.reason === "invalid_player") {
       return "communitySettings.groups.errInvalidPlayer";
     }
+    if (error.reason === "player_not_found") {
+      return "communitySettings.groups.errPlayerNotFound";
+    }
+    if (error.reason === "player_lookup_failed") {
+      return "communitySettings.groups.errLookupFailed";
+    }
   }
   return "communitySettings.groups.error";
 }
+
+// The names a Java Edition account can have. Any other name is answered
+// "not found" without a request, which also keeps a name such as `..` out of
+// the URL path (WEBUI_SPEC.md 6.10).
+const JAVA_NAME = /^[A-Za-z0-9_]{1,16}$/;
 
 // Groups tab (WEBUI_SPEC.md 6.10): op/whitelist groups with create/rename/
 // delete; an expandable detail panel per group manages its players (uuid +
@@ -501,7 +513,32 @@ function AddPlayerForm({
   const queryClient = useQueryClient();
   const [uuid, setUuid] = useState("");
   const [username, setUsername] = useState("");
+  // The UUID the last lookup filled in: editing the username clears it, so
+  // Add gets a looked-up pair or a typed one, never a mix. A typed UUID stays.
+  const [lookedUpUuid, setLookedUpUuid] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const lookUp = useMutation({
+    mutationFn: (name: string) =>
+      api.get(
+        apiPath("/api/communities/{community_id}/player-profiles/{username}", {
+          community_id: communityId,
+          username: name,
+        }),
+      ),
+    onSuccess: (player) => {
+      setUuid(player.uuid);
+      setUsername(player.username);
+      setLookedUpUuid(player.uuid);
+      setError(null);
+    },
+    onError: (err) => {
+      if (onForbidden(err)) {
+        return;
+      }
+      setError(t(groupErrorMessage(err)));
+    },
+  });
 
   const add = useMutation({
     mutationFn: (body: { uuid: string; username: string }) =>
@@ -522,6 +559,7 @@ function AddPlayerForm({
       });
       setUuid("");
       setUsername("");
+      setLookedUpUuid(null);
       setError(null);
     },
     onError: (err) => {
@@ -531,6 +569,24 @@ function AddPlayerForm({
       setError(t(groupErrorMessage(err)));
     },
   });
+
+  const changeUsername = (value: string) => {
+    setUsername(value);
+    if (uuid === lookedUpUuid) {
+      setUuid("");
+      setLookedUpUuid(null);
+    }
+  };
+
+  const lookUpPlayer = () => {
+    const trimmedName = username.trim();
+    if (!JAVA_NAME.test(trimmedName)) {
+      setError(t("communitySettings.groups.errPlayerNotFound"));
+      return;
+    }
+    setError(null);
+    lookUp.mutate(trimmedName);
+  };
 
   const submit = () => {
     const trimmedUuid = uuid.trim();
@@ -546,21 +602,29 @@ function AddPlayerForm({
   return (
     <div className="group-add-player">
       <label className="field">
+        {t("communitySettings.groups.usernameLabel")}
+        <input
+          type="text"
+          value={username}
+          placeholder={t("communitySettings.groups.usernamePlaceholder")}
+          onChange={(e) => changeUsername(e.target.value)}
+        />
+      </label>
+      <button
+        type="button"
+        className="btn"
+        disabled={username.trim().length === 0 || lookUp.isPending}
+        onClick={lookUpPlayer}
+      >
+        {t("communitySettings.groups.lookUp")}
+      </button>
+      <label className="field">
         {t("communitySettings.groups.uuidLabel")}
         <input
           type="text"
           value={uuid}
           placeholder={t("communitySettings.groups.uuidPlaceholder")}
           onChange={(e) => setUuid(e.target.value)}
-        />
-      </label>
-      <label className="field">
-        {t("communitySettings.groups.usernameLabel")}
-        <input
-          type="text"
-          value={username}
-          placeholder={t("communitySettings.groups.usernamePlaceholder")}
-          onChange={(e) => setUsername(e.target.value)}
         />
       </label>
       <button

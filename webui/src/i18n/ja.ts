@@ -1768,10 +1768,15 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.groups.uuidPlaceholder": "プレイヤーUUID",
   "communitySettings.groups.usernameLabel": "ユーザー名",
   "communitySettings.groups.usernamePlaceholder": "ユーザー名",
+  "communitySettings.groups.lookUp": "UUIDを検索",
   "communitySettings.groups.playerFieldsEmpty":
-    "UUIDとユーザー名を入力してください。",
+    "ユーザー名とUUIDを入力するか、UUIDを検索してください。",
   "communitySettings.groups.errInvalidPlayer":
     "有効なプレイヤーUUIDではありません。",
+  "communitySettings.groups.errPlayerNotFound":
+    "この名前の Java 版アカウントはありません。オフラインモードと Bedrock 版のプレイヤーはUUIDを入力してください。",
+  "communitySettings.groups.errLookupFailed":
+    "Mojang に接続できませんでした。もう一度試すか、UUIDを入力してください。",
   "communitySettings.groups.playerAdded": "プレイヤーを追加しました。",
   "communitySettings.groups.serversHeading": "適用中のサーバー",
   "communitySettings.groups.serversLoading": "サーバーを読み込んでいます…",

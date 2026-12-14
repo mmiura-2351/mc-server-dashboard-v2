@@ -59,13 +59,18 @@ function server(over: Record<string, unknown> = {}) {
 }
 
 // Route `api.get` by path: the page reads the community, the Groups tab reads
-// the group list, the community server list, and (on expand) a group's servers.
+// the group list, the community server list, (on expand) a group's servers,
+// and (on Look up) a player profile.
 function routeGet(opts: {
   groups?: unknown[];
   servers?: unknown[];
   groupServers?: string[];
+  lookup?: () => Promise<unknown>;
 }) {
   mockApi.get.mockImplementation((path: string) => {
+    if (path.includes("/player-profiles/")) {
+      return opts.lookup?.() ?? Promise.reject(new Error("unrouted lookup"));
+    }
     if (path === `/api/communities/${CID}/groups`) {
       return Promise.resolve(opts.groups ?? []);
     }
@@ -107,6 +112,23 @@ async function openGroupsTab() {
     screen.getByRole("tab", { name: t("communitySettings.tab.groups") }),
   );
 }
+
+// Expand the only group and return its add-player inputs.
+async function openAddPlayerForm() {
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: t("communitySettings.groups.expand"),
+    }),
+  );
+  return {
+    uuid: screen.getByLabelText(t("communitySettings.groups.uuidLabel")),
+    username: screen.getByLabelText(
+      t("communitySettings.groups.usernameLabel"),
+    ),
+  };
+}
+
+const JEB_UUID = "853c80ef-3c37-49fd-aa49-938b674adae6";
 
 describe("CommunityGroupsTab", () => {
   beforeEach(() => {
@@ -344,6 +366,131 @@ describe("CommunityGroupsTab", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("looks a username up, fills the UUID and the account's spelling, and adds that pair", async () => {
+    routeGet({
+      groups: [group({ players: [] })],
+      groupServers: [],
+      lookup: () => Promise.resolve({ uuid: JEB_UUID, username: "jeb_" }),
+    });
+    mockApi.post.mockResolvedValue(group());
+    renderPage();
+    await openGroupsTab();
+    const { uuid, username } = await openAddPlayerForm();
+
+    fireEvent.change(username, { target: { value: " JEB_ " } });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("communitySettings.groups.lookUp"),
+      }),
+    );
+
+    await waitFor(() => expect(uuid).toHaveValue(JEB_UUID));
+    expect(mockApi.get).toHaveBeenCalledWith(
+      `/api/communities/${CID}/player-profiles/JEB_`,
+    );
+    expect(username).toHaveValue("jeb_");
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("communitySettings.groups.addPlayer"),
+      }),
+    );
+    await waitFor(() => {
+      expect(mockApi.post).toHaveBeenCalledWith(
+        `/api/communities/${CID}/groups/g1/players`,
+        { body: JSON.stringify({ uuid: JEB_UUID, username: "jeb_" }) },
+      );
+    });
+  });
+
+  it("clears the looked-up UUID when the username is edited", async () => {
+    routeGet({
+      groups: [group({ players: [] })],
+      groupServers: [],
+      lookup: () => Promise.resolve({ uuid: JEB_UUID, username: "jeb_" }),
+    });
+    renderPage();
+    await openGroupsTab();
+    const { uuid, username } = await openAddPlayerForm();
+
+    fireEvent.change(username, { target: { value: "jeb_" } });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("communitySettings.groups.lookUp"),
+      }),
+    );
+    await waitFor(() => expect(uuid).toHaveValue(JEB_UUID));
+
+    fireEvent.change(username, { target: { value: "jeb" } });
+    expect(uuid).toHaveValue("");
+  });
+
+  it.each([
+    {
+      status: 404,
+      reason: "player_not_found",
+      message: "communitySettings.groups.errPlayerNotFound",
+    },
+    {
+      status: 502,
+      reason: "player_lookup_failed",
+      message: "communitySettings.groups.errLookupFailed",
+    },
+  ] as const)(
+    "shows its own message for a $status $reason lookup and keeps the fields as typed",
+    async ({ status, reason, message }) => {
+      routeGet({
+        groups: [group({ players: [] })],
+        groupServers: [],
+        lookup: () => Promise.reject(new ApiError(status, { reason })),
+      });
+      renderPage();
+      await openGroupsTab();
+      const { uuid, username } = await openAddPlayerForm();
+
+      fireEvent.change(uuid, { target: { value: "uuid-1" } });
+      fireEvent.change(username, { target: { value: " jeb_ " } });
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: t("communitySettings.groups.lookUp"),
+        }),
+      );
+
+      expect(await screen.findByText(t(message))).toBeInTheDocument();
+      expect(uuid).toHaveValue("uuid-1");
+      expect(username).toHaveValue(" jeb_ ");
+    },
+  );
+
+  // `..` is a name apiPath cannot keep in its segment: encodeURIComponent
+  // leaves dots alone, and the browser would resolve it to another route.
+  it("sends no lookup for a name no Java account can have, and says so", async () => {
+    routeGet({
+      groups: [group({ players: [] })],
+      groupServers: [],
+      lookup: () => Promise.resolve({ uuid: JEB_UUID, username: "jeb_" }),
+    });
+    renderPage();
+    await openGroupsTab();
+    const { username } = await openAddPlayerForm();
+
+    fireEvent.change(username, { target: { value: ".." } });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("communitySettings.groups.lookUp"),
+      }),
+    );
+
+    expect(
+      await screen.findByText(t("communitySettings.groups.errPlayerNotFound")),
+    ).toBeInTheDocument();
+    expect(
+      mockApi.get.mock.calls.some(([path]) =>
+        String(path).includes("/player-profiles/"),
+      ),
+    ).toBe(false);
+  });
+
   it("removes a player with a DELETE after confirmation dialog", async () => {
     routeGet({
       groups: [group({ players: [{ uuid: "uuid-1", username: "steve" }] })],
@@ -560,6 +707,11 @@ describe("CommunityGroupsTab", () => {
     expect(
       screen.queryByRole("button", {
         name: t("communitySettings.groups.addPlayer"),
+      }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", {
+        name: t("communitySettings.groups.lookUp"),
       }),
     ).not.toBeInTheDocument();
   });
