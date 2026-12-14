@@ -20,8 +20,14 @@ import pytest
 from mc_server_dashboard_api.identity.adapters.prune_login_attempts_loop import (
     run_prune_login_attempts_loop,
 )
+from mc_server_dashboard_api.identity.adapters.sweep_refresh_tokens_loop import (
+    run_sweep_refresh_tokens_loop,
+)
 from mc_server_dashboard_api.identity.application.prune_login_attempts import (
     PruneLoginAttempts,
+)
+from mc_server_dashboard_api.identity.application.sweep_refresh_tokens import (
+    SweepRefreshTokens,
 )
 from mc_server_dashboard_api.servers.adapters.game_session_prune_loop import (
     run_game_session_prune_loop,
@@ -83,6 +89,12 @@ _EARLY_LOOPS = [
             cast(PruneLoginAttempts, _ticking(on_pass)), tick_seconds=tick
         ),
         id="login-attempt-prune",
+    ),
+    pytest.param(
+        lambda on_pass, tick: run_sweep_refresh_tokens_loop(
+            cast(SweepRefreshTokens, _ticking(on_pass)), tick_seconds=tick
+        ),
+        id="refresh-token-sweep",
     ),
     pytest.param(
         lambda on_pass, tick: run_game_session_prune_loop(

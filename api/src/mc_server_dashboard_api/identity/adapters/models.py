@@ -65,12 +65,6 @@ class RefreshTokenModel(Base):
         Index("ix_refresh_token_user_id", "user_id"),
         # Logout revokes the presented token's whole rotation chain (#3249).
         Index("ix_refresh_token_chain_id", "chain_id"),
-        # Expiry sweeps over still-live tokens (DATABASE.md Section 4).
-        Index(
-            "ix_refresh_token_expires_at",
-            "expires_at",
-            postgresql_where=text("revoked_at IS NULL"),
-        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)

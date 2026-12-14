@@ -182,6 +182,9 @@ class _FakeRefreshTokenRepository(RefreshTokenRepository):
     ) -> None:
         raise NotImplementedError
 
+    async def delete_expired(self, *, now: dt.datetime, limit: int) -> int:
+        raise NotImplementedError
+
 
 class _FakeUnitOfWork(UnitOfWork):
     def __init__(self, users: _FakeUserRepository) -> None:

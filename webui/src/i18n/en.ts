@@ -1568,8 +1568,10 @@ export const en = {
   "serverCreate.genericError": "Could not create the server. Please try again.",
   // Import tab.
   "serverCreate.import.heading": "Import from a ZIP export",
+  // The import's caps (issue #4988). Its descriptor is a member too, so a server
+  // of 10,000 files is one past the 10,000-member cap.
   "serverCreate.import.hint":
-    "Upload a ZIP exported from another instance. The name below applies; the source server's EULA acceptance carries over with its files.",
+    "Upload a ZIP exported from another instance. The name below applies; the source server's EULA acceptance carries over with its files. The server's files may total up to 8 GiB, and must number fewer than 10,000.",
   "serverCreate.import.fileLabel": "Export archive (.zip)",
   "serverCreate.import.submit": "Import server",
   "serverCreate.import.importing": "Importing…",
@@ -1618,7 +1620,8 @@ export const en = {
   // before the import finished, so there is nothing to open or delete.
   "serverCreate.import.error.seed_failed_deleted":
     "The server was created, but it was deleted before the import finished, so nothing is left. Import it again.",
-  "serverCreate.import.tooLarge": "That archive is too large to import.",
+  "serverCreate.import.tooLarge":
+    "That archive is too large to import. An import takes a server whose files total at most 8 GiB and number fewer than 10,000, and whose server.properties is at most 4 MiB.",
 
   // Community settings (WEBUI_SPEC.md 6.10) — one contiguous block to minimise
   // merge conflicts with the sibling Roles/Grants/Groups/Audit tab PRs.

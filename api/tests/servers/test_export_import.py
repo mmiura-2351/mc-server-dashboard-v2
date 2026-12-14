@@ -28,6 +28,7 @@ import io
 import json
 import logging
 import random
+import struct
 import threading
 import tracemalloc
 import uuid
@@ -49,7 +50,10 @@ from mc_server_dashboard_api.servers.application.export_import import (
     ImportServer,
     ResolveServerExport,
 )
-from mc_server_dashboard_api.servers.application.files import _archive_entries
+from mc_server_dashboard_api.servers.application.files import (
+    MAX_EDIT_BYTES,
+    _archive_entries,
+)
 from mc_server_dashboard_api.servers.application.lifecycle import StartServer
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
 from mc_server_dashboard_api.servers.application.plugins import (
@@ -682,6 +686,48 @@ async def test_an_export_leaves_out_a_root_metadata_file_of_its_own_and_says_so(
     ]
 
 
+# A small ``zipfile.ZIP64_LIMIT``, so a small file stands for one of 2 GiB.
+_ZIP64_TEST_LIMIT = 64 * 1024
+
+
+@pytest.mark.parametrize("backend", ["fs", "object"])
+@pytest.mark.parametrize(
+    ("size", "incompressible"),
+    [
+        pytest.param(_ZIP64_TEST_LIMIT + 1, False, id="past-the-limit"),
+        pytest.param(_ZIP64_TEST_LIMIT - 1, True, id="incompressible-short-of-it"),
+    ],
+)
+async def test_an_export_holding_a_file_of_2_gib_or_more_reads_back(
+    backend: str,
+    size: int,
+    incompressible: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # ``zipfile`` refuses at its close a streamed member past ZIP64_LIMIT (2 GiB
+    # less a byte) that was not opened in zip64 form, or one deflate took past
+    # it, and the export broke off after its headers were sent (issue #4988).
+    monkeypatch.setattr(zipfile, "ZIP64_LIMIT", _ZIP64_TEST_LIMIT)
+    store = _storage_file_store(backend, tmp_path)
+    content = random.randbytes(size) if incompressible else bytes(size)
+
+    archive = await _export_from(
+        store,
+        CommunityId(uuid.uuid4()),
+        {"a.txt": b"small", "world/big.bin": content},
+    )
+
+    with zipfile.ZipFile(io.BytesIO(archive)) as zf:
+        assert zf.getinfo("world/big.bin").file_size == size
+        assert zf.read("world/big.bin") == content
+        small = zf.getinfo("a.txt")
+    # The smaller member, written first, carries no zip64 field, in its
+    # directory record or in its local header.
+    assert small.extra == b""
+    assert struct.unpack_from("<H", archive, small.header_offset + 28) == (0,)
+
+
 # --- import validation -----------------------------------------------------
 
 
@@ -917,31 +963,130 @@ async def test_a_fault_reading_the_spool_fails_the_import() -> None:
         assert len(dst_uow.servers.by_id) == 0, fault_on
 
 
-async def test_import_oversized_is_too_large() -> None:
-    community = uuid.uuid4()
-    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
-    archive = _zip(
-        {
-            EXPORT_METADATA_FILENAME: _metadata(),
-            "world/region.bin": b"x" * 64,
-        }
+async def test_an_export_at_the_import_caps_imports_and_one_byte_more_does_not(
+    tmp_path: Path,
+) -> None:
+    # The upload cap follows from the decompressed and entry caps by one rule,
+    # so the export of a working set at both, in data deflate cannot shrink and
+    # under the longest names the member-name rule admits, uploads again (issue
+    # #4988). Small caps are injected; the defaults follow the same rule. One
+    # byte more is refused by the decompressed cap, before the row is created
+    # (#277): a 413 leaves no server row behind.
+    max_decompressed, max_entries = 256 * 1024, 4
+    store = _storage_file_store("fs", tmp_path)
+    community = CommunityId(uuid.uuid4())
+    names = [_exactly(847)[:-1] + str(i) for i in range(max_entries - 1)]
+    # The descriptor is a member too, the same in every export here.
+    with zipfile.ZipFile(
+        io.BytesIO(await _export_from(store, community, dict.fromkeys(names, b"")))
+    ) as zf:
+        descriptor = zf.getinfo(EXPORT_METADATA_FILENAME).file_size
+
+    async def export(total: int) -> bytes:
+        rng = random.Random(4988)
+        data = total - descriptor
+        sizes = [data // len(names)] * len(names)
+        sizes[-1] += data % len(names)
+        return await _export_from(
+            store,
+            community,
+            {
+                name: rng.randbytes(size)
+                for name, size in zip(names, sizes, strict=True)
+            },
+        )
+
+    def importer(uow: FakeUnitOfWork) -> ImportServer:
+        return ImportServer(
+            create_server=_create_server(uow, store),
+            file_store=store,
+            max_decompressed_bytes=max_decompressed,
+            max_entries=max_entries,
+        )
+
+    at_caps = await export(max_decompressed)
+    assert len(at_caps) > max_decompressed
+    uow = FakeUnitOfWork()
+    await importer(uow)(
+        community_id=community, name="fresh", content=io.BytesIO(at_caps)
     )
-    # Tiny caps trip the cumulative-size guard during extraction with a small body.
+    assert len(uow.servers.by_id) == 1
+
+    past = await export(max_decompressed + 1)
+    uow = FakeUnitOfWork()
+    with pytest.raises(FileTooLargeError):
+        await importer(uow)(
+            community_id=community, name="fresh", content=io.BytesIO(past)
+        )
+    assert len(uow.servers.by_id) == 0
+
+
+async def test_import_refuses_a_zip_directory_larger_than_its_members_take() -> None:
+    # Opening a zip reads its directory whole and builds an entry for each of
+    # its records (issue #4988). A directory past 2 KiB for each member the cap
+    # admits is refused before the archive is opened, though it holds no more
+    # records than the cap.
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, mode="w") as zf:
+        for name, content in {
+            EXPORT_METADATA_FILENAME: _metadata(),
+            "a.txt": b"A",
+        }.items():
+            info = zipfile.ZipInfo(name)
+            info.comment = b"c" * 8 * 1024
+            zf.writestr(info, content)
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
         create_server=_create_server(dst_uow, dst_store),
         file_store=dst_store,
-        max_bytes=16,
-        max_entries=100,
+        max_entries=4,
     )
+
     with pytest.raises(FileTooLargeError):
         await imp(
-            community_id=CommunityId(community),
+            community_id=CommunityId(uuid.uuid4()),
             name="fresh",
-            content=io.BytesIO(archive),
+            content=io.BytesIO(buf.getvalue()),
         )
-    # The validate-first pass (#277) rejects the hostile archive BEFORE the row is
-    # created: a 413 leaves no server row behind, unlike the seed-failure posture.
     assert len(dst_uow.servers.by_id) == 0
+
+
+async def test_import_refuses_a_root_server_properties_over_4_mib() -> None:
+    # The publish reads the root server.properties whole and parses it, which
+    # took 32 bytes of memory for each byte of it (issue #4988). One past
+    # 4 MiB, the most the Worker reads, is refused before the row is created.
+    def archive(size: int) -> io.BytesIO:
+        return io.BytesIO(
+            _zip(
+                {
+                    EXPORT_METADATA_FILENAME: _metadata(),
+                    "server.properties": b"#" * (size - 1) + b"\n",
+                }
+            )
+        )
+
+    at_cap_uow, at_cap_store = FakeUnitOfWork(), FakeFileStore()
+    await ImportServer(
+        create_server=_create_server(at_cap_uow, at_cap_store),
+        file_store=at_cap_store,
+    )(
+        community_id=CommunityId(uuid.uuid4()),
+        name="fresh",
+        content=archive(MAX_EDIT_BYTES),
+    )
+    assert len(at_cap_uow.servers.by_id) == 1
+
+    over_uow, over_store = FakeUnitOfWork(), FakeFileStore()
+    with pytest.raises(FileTooLargeError):
+        await ImportServer(
+            create_server=_create_server(over_uow, over_store),
+            file_store=over_store,
+        )(
+            community_id=CommunityId(uuid.uuid4()),
+            name="fresh",
+            content=archive(MAX_EDIT_BYTES + 1),
+        )
+    assert len(over_uow.servers.by_id) == 0
 
 
 async def test_import_counts_directory_members_toward_the_entry_cap() -> None:

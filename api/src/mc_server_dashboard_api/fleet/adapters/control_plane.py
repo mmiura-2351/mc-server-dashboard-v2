@@ -775,7 +775,10 @@ def _to_api_command(command_id: str, server_id: str, command: Command) -> pb.Api
         api.stop.CopyFrom(pb.StopServer(force=command.force))
     elif isinstance(command, RestartServerCommand):
         api.restart.CopyFrom(
-            pb.RestartServer(edits_before_launch=_edits(command.edits_before_launch))
+            pb.RestartServer(
+                edits_before_launch=_edits(command.edits_before_launch),
+                server_properties_seed=command.server_properties_seed,
+            )
         )
     elif isinstance(command, ServerCommandCommand):
         api.server_command.CopyFrom(pb.ServerCommand(line=command.line))

@@ -34,7 +34,7 @@ class PublishPhase(enum.Enum):
         "after_version_capture"  # prior content saved, before overwrite
     )
     AFTER_FILE_TEMP_WRITE = (
-        "after_file_temp_write"  # temp sibling written+fsynced, before rename
+        "after_file_temp_write"  # staged file written+fsynced, before rename
     )
     # Version capture (Section 5): temp copy fsynced, before rename into versions/.
     AFTER_VERSION_TEMP_WRITE = (

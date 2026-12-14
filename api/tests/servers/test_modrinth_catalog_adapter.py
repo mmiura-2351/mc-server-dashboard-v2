@@ -6,7 +6,8 @@ host-allowlist enforcement — these cannot be tested through the FakeCatalogPro
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+import json
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import httpx2
@@ -14,11 +15,13 @@ import pytest
 
 from mc_server_dashboard_api.servers.adapters.modrinth_catalog import (
     _ALLOWED_DOWNLOAD_HOSTS,
+    _LOOKUP_BATCH,
     _MAX_JSON_BYTES,
     _MAX_REDIRECTS,
     _TEAM_OWNER_CACHE,
     ModrinthCatalog,
 )
+from mc_server_dashboard_api.servers.domain.catalog_provider import CatalogFile
 from mc_server_dashboard_api.servers.domain.errors import CatalogUpstreamFailedError
 
 # -- SSRF redirect bypass --
@@ -653,3 +656,274 @@ async def test_list_versions_encodes_slug_in_url_path() -> None:
 
     assert len(captured_urls) == 1
     assert "slug%2Fwith%2Fslashes" in captured_urls[0]
+
+
+# -- Bulk lookups (issue #4987) --
+
+_ESSX_CHAT_SHA512 = (
+    "ca64e1c7833fc01a91241ad4bab8213252047469dd01d330606b2198d5d9a6a0"
+    "83cc2c00489c42c3e4ff14472ec9a45a5a8d9e84d7240e9eb18d3fe10af3e3c4"
+)
+_SODIUM_SHA512 = (
+    "76c151defafcee9aedcdfaee142bc9ca426bd2b2cccd15994e10c5a4ed8d7e0c"
+    "3e2b38466cd3b4810d125908a091576f6e5e9908be016dc62fb6c23843e4f8a0"
+)
+_UNKNOWN_SHA512 = "0" * 128
+
+# Modrinth's answer to ``POST /v2/version_files`` for the three hashes above,
+# recorded on 2026-12-14 and trimmed: the EssentialsX version lists three of
+# its nine files, and long lists and free text are cut. The unknown hash is
+# absent, as Modrinth answered. EssentialsXChat is not its version's primary
+# file, so the test tells the matching file from the primary one.
+_VERSION_FILES_ANSWER: dict[str, Any] = {
+    _ESSX_CHAT_SHA512: {
+        "id": "puUfqBpY",
+        "project_id": "hXiIvTyT",
+        "version_number": "2.20.1",
+        "name": "2.20.1 - The Trails and Tales Update",
+        "version_type": "release",
+        "status": "listed",
+        "changelog": "## Highlights",
+        "game_versions": ["1.20.1", "1.8.8", "1.9.4"],
+        "loaders": ["bukkit", "paper", "spigot"],
+        "date_published": "2023-08-05T20:14:51.163791Z",
+        "dependencies": [],
+        "files": [
+            {
+                "hashes": {
+                    "sha1": "e626f9f250470bcf2feffbc3740f738f9cee50ef",
+                    "sha512": (
+                        "d6453063b8197b96c5f244f5b23bd97abf75c9bd60206e1f9e40ae4bb6e93d01"
+                        "41a3b253dce588a6335a43f8c2c37f02d14563587668edbff0d60daac80b42ca"
+                    ),
+                },
+                "url": "https://cdn.modrinth.com/data/hXiIvTyT/versions/puUfqBpY/EssentialsX-2.20.1.jar",
+                "filename": "EssentialsX-2.20.1.jar",
+                "primary": True,
+                "size": 3070345,
+                "file_type": None,
+            },
+            {
+                "hashes": {
+                    "sha1": "cf5c055984b808512b2f5c23dd7c7de8806f072f",
+                    "sha512": _ESSX_CHAT_SHA512,
+                },
+                "url": "https://cdn.modrinth.com/data/hXiIvTyT/versions/puUfqBpY/EssentialsXChat-2.20.1.jar",
+                "filename": "EssentialsXChat-2.20.1.jar",
+                "primary": False,
+                "size": 17829,
+                "file_type": None,
+            },
+            {
+                "hashes": {
+                    "sha1": "68dfe0e04217ecf27bb255d4a6b993ddd6c7830d",
+                    "sha512": (
+                        "ad12d4b00189a077da9b6b95d0e3f565cf9fba4e5404a2011beccb187816d749"
+                        "093d868b14134f8682082847273d732ae869852f28100b90a8cc21175afef674"
+                    ),
+                },
+                "url": "https://cdn.modrinth.com/data/hXiIvTyT/versions/puUfqBpY/EssentialsXSpawn-2.20.1.jar",
+                "filename": "EssentialsXSpawn-2.20.1.jar",
+                "primary": False,
+                "size": 18122,
+                "file_type": None,
+            },
+        ],
+    },
+    _SODIUM_SHA512: {
+        "id": "P6SEPTir",
+        "project_id": "AANobbMI",
+        "version_number": "mc1.21.1-0.8.15-fabric",
+        "name": "Sodium 0.8.15 for Fabric 1.21.1",
+        "version_type": "release",
+        "status": "listed",
+        "changelog": "",
+        "game_versions": ["1.21.1"],
+        "loaders": ["fabric"],
+        "date_published": "2026-12-08T16:07:21.236082Z",
+        "dependencies": [],
+        "files": [
+            {
+                "hashes": {
+                    "sha1": "b3010f80fdc0d2b152bdf8185a614b55a910a455",
+                    "sha512": _SODIUM_SHA512,
+                },
+                "url": "https://cdn.modrinth.com/data/AANobbMI/versions/P6SEPTir/sodium-fabric-0.8.15%2Bmc1.21.1.jar",
+                "filename": "sodium-fabric-0.8.15+mc1.21.1.jar",
+                "primary": True,
+                "size": 1578370,
+                "file_type": None,
+            }
+        ],
+    },
+}
+
+# Modrinth's answer to ``GET /v2/projects`` for ``P7dR8mSH``, ``AANobbMI`` and
+# the unknown ``zzzzzzzz``, recorded on 2026-12-14 and trimmed: long lists and
+# free text are cut. The unknown id is absent, as Modrinth answered.
+_PROJECTS_ANSWER: list[dict[str, Any]] = [
+    {
+        "id": "P7dR8mSH",
+        "slug": "fabric-api",
+        "project_type": "mod",
+        "team": "BZoBsPo6",
+        "title": "Fabric API",
+        "description": (
+            "Lightweight and modular API providing common hooks and "
+            "intercompatibility measures utilized by mods using the Fabric "
+            "toolchain."
+        ),
+        "body": "# Fabric API\n\nEssential hooks for modding with Fabric.",
+        "client_side": "optional",
+        "server_side": "optional",
+        "downloads": 301498208,
+        "icon_url": "https://cdn.modrinth.com/data/P7dR8mSH/icon.png",
+        "categories": ["library"],
+        "loaders": ["fabric"],
+        "game_versions": ["26.4.1-rc-1", "26w14a"],
+        "versions": ["7GNp109z", "KQPTsS3l"],
+    },
+    {
+        "id": "AANobbMI",
+        "slug": "sodium",
+        "project_type": "mod",
+        "team": "4reLOAKe",
+        "title": "Sodium",
+        "description": (
+            "A high-performance rendering engine replacement for Minecraft, "
+            "which greatly improves frame rates and reduces micro-stutter."
+        ),
+        "body": "**This mod is the result of thousands of hours of development",
+        "client_side": "required",
+        "server_side": "unsupported",
+        "downloads": 264688133,
+        "icon_url": "https://cdn.modrinth.com/data/AANobbMI/295862f4724dc3f78df3447ad6072b2dcd3ef0c9_96.webp",
+        "categories": ["optimization"],
+        "loaders": ["fabric", "neoforge", "quilt"],
+        "game_versions": ["26.4", "26.4-rc-2"],
+        "versions": ["dlZOrj9H", "Q5eO2uNw"],
+    },
+]
+
+
+def _route_to(
+    monkeypatch: pytest.MonkeyPatch,
+    handler: Callable[[httpx2.Request], httpx2.Response],
+) -> None:
+    """Send every request the adapter makes to ``handler``."""
+    real_init = httpx2.AsyncClient.__init__
+
+    def patched_init(self_client: httpx2.AsyncClient, **kwargs: Any) -> None:
+        kwargs["transport"] = httpx2.MockTransport(handler)
+        real_init(self_client, **kwargs)
+
+    monkeypatch.setattr(httpx2.AsyncClient, "__init__", patched_init)
+
+
+async def test_versions_by_sha512_maps_each_known_hash_to_its_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each known hash maps to its project id, its version and the file with
+    that hash, which need not be the version's primary file. An unknown hash is
+    left out."""
+    requests: list[httpx2.Request] = []
+
+    def _handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(200, json=_VERSION_FILES_ANSWER)
+
+    _route_to(monkeypatch, _handler)
+    asked = [_ESSX_CHAT_SHA512, _SODIUM_SHA512, _UNKNOWN_SHA512]
+
+    found = await ModrinthCatalog().versions_by_sha512(asked)
+
+    assert [(r.method, r.url.path) for r in requests] == [("POST", "/v2/version_files")]
+    assert json.loads(requests[0].content) == {"hashes": asked, "algorithm": "sha512"}
+    assert set(found) == {_ESSX_CHAT_SHA512, _SODIUM_SHA512}
+    chat = found[_ESSX_CHAT_SHA512]
+    assert chat.project_id == "hXiIvTyT"
+    assert chat.version.version_id == "puUfqBpY"
+    assert chat.version.version_number == "2.20.1"
+    assert len(chat.version.files) == 3
+    assert chat.file == CatalogFile(
+        url="https://cdn.modrinth.com/data/hXiIvTyT/versions/puUfqBpY/EssentialsXChat-2.20.1.jar",
+        filename="EssentialsXChat-2.20.1.jar",
+        size=17829,
+        sha512=_ESSX_CHAT_SHA512,
+        primary=False,
+        sha1="cf5c055984b808512b2f5c23dd7c7de8806f072f",
+    )
+    sodium = found[_SODIUM_SHA512]
+    assert sodium.project_id == "AANobbMI"
+    assert sodium.version.version_id == "P6SEPTir"
+    assert sodium.file.filename == "sodium-fabric-0.8.15+mc1.21.1.jar"
+    assert sodium.file.sha1 == "b3010f80fdc0d2b152bdf8185a614b55a910a455"
+
+
+async def test_get_projects_returns_each_project_with_its_title_and_sides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each known project is returned under its id with its title and its two
+    sides. An unknown id is left out, and no author lookup is made."""
+    requests: list[httpx2.Request] = []
+
+    def _handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(200, json=_PROJECTS_ANSWER)
+
+    _route_to(monkeypatch, _handler)
+    asked = ["P7dR8mSH", "AANobbMI", "zzzzzzzz"]
+
+    found = await ModrinthCatalog().get_projects(asked)
+
+    assert [(r.method, r.url.path) for r in requests] == [("GET", "/v2/projects")]
+    assert json.loads(requests[0].url.params["ids"]) == asked
+    assert {
+        project_id: (p.title, p.client_side, p.server_side, p.author)
+        for project_id, p in found.items()
+    } == {
+        "P7dR8mSH": ("Fabric API", "optional", "optional", None),
+        "AANobbMI": ("Sodium", "required", "unsupported", None),
+    }
+
+
+async def test_bulk_lookups_send_a_long_list_in_batches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A list longer than one batch is sent as several requests and answered
+    as one result."""
+    batches: dict[str, list[list[str]]] = {"hashes": [], "ids": []}
+
+    def _handler(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "POST":
+            hashes = json.loads(request.content)["hashes"]
+            batches["hashes"].append(hashes)
+            return httpx2.Response(
+                200,
+                json={
+                    h: {
+                        "id": f"v-{h[-8:]}",
+                        "project_id": f"p-{h[-8:]}",
+                        "files": [{"hashes": {"sha512": h}}],
+                    }
+                    for h in hashes
+                },
+            )
+        ids = json.loads(request.url.params["ids"])
+        batches["ids"].append(ids)
+        return httpx2.Response(200, json=[{"id": i} for i in ids])
+
+    _route_to(monkeypatch, _handler)
+    hashes = [f"{i:0128x}" for i in range(_LOOKUP_BATCH + 1)]
+    ids = [f"id{i:06d}" for i in range(_LOOKUP_BATCH + 1)]
+    catalog = ModrinthCatalog()
+
+    by_hash = await catalog.versions_by_sha512(hashes)
+    projects = await catalog.get_projects(ids)
+
+    assert batches == {
+        "hashes": [hashes[:_LOOKUP_BATCH], hashes[_LOOKUP_BATCH:]],
+        "ids": [ids[:_LOOKUP_BATCH], ids[_LOOKUP_BATCH:]],
+    }
+    assert sorted(by_hash) == hashes
+    assert sorted(projects) == ids

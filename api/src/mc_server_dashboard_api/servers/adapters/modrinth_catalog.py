@@ -21,6 +21,7 @@ from mc_server_dashboard_api.servers.adapters.catalog_ssrf import (
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogDependency,
     CatalogFile,
+    CatalogFileMatch,
     CatalogProject,
     CatalogProvider,
     CatalogSearchResponse,
@@ -52,6 +53,11 @@ _ALLOWED_DOWNLOAD_HOSTS = frozenset(
         "objects.githubusercontent.com",
     }
 )
+
+# Hashes or project ids sent in one bulk lookup. A project in an answer measured
+# 14-22 KB and a version 1-12 KB (issue #4987), so this keeps an answer far
+# below _MAX_JSON_BYTES.
+_LOOKUP_BATCH = 100
 
 # Resolved team-owner usernames, keyed by opaque Modrinth team ID (issue #2163).
 # Team membership rarely changes, so a project's author is resolved once and
@@ -114,21 +120,40 @@ class ModrinthCatalog(CatalogProvider):
         data = await self._get_json(f"/project/{quote(project_id_or_slug, safe='')}")
         with wrap_shape_errors("modrinth"):
             author = await self._resolve_author(data.get("team"))
-            return CatalogProject(
-                project_id=data["id"],
-                slug=data.get("slug", ""),
-                title=data.get("title", ""),
-                description=data.get("description", ""),
-                body=data.get("body", ""),
-                author=author,
-                icon_url=data.get("icon_url"),
-                downloads=data.get("downloads", 0),
-                categories=data.get("categories", []),
-                game_versions=data.get("game_versions", []),
-                loaders=data.get("loaders", []),
-                client_side=data.get("client_side", "unknown"),
-                server_side=data.get("server_side", "unknown"),
-            )
+            return self._parse_project(data, author=author)
+
+    async def versions_by_sha512(
+        self, sha512s: list[str]
+    ) -> dict[str, CatalogFileMatch]:
+        found: dict[str, CatalogFileMatch] = {}
+        for start in range(0, len(sha512s), _LOOKUP_BATCH):
+            body = {
+                "hashes": sha512s[start : start + _LOOKUP_BATCH],
+                "algorithm": "sha512",
+            }
+            # The answer leaves out a hash Modrinth does not know.
+            data = await self._send("POST", "/version_files", body=body)
+            with wrap_shape_errors("modrinth"):
+                for sha512, v in data.items():
+                    version = self._parse_version(v)
+                    found[sha512] = CatalogFileMatch(
+                        project_id=v["project_id"],
+                        version=version,
+                        file=[f for f in version.files if f.sha512 == sha512][0],
+                    )
+        return found
+
+    async def get_projects(self, project_ids: list[str]) -> dict[str, CatalogProject]:
+        found: dict[str, CatalogProject] = {}
+        for start in range(0, len(project_ids), _LOOKUP_BATCH):
+            ids = json.dumps(project_ids[start : start + _LOOKUP_BATCH])
+            # The answer leaves out an id Modrinth does not know.
+            data = await self._get_json("/projects", params={"ids": ids})
+            with wrap_shape_errors("modrinth"):
+                for p in data:
+                    project = self._parse_project(p, author=None)
+                    found[project.project_id] = project
+        return found
 
     async def list_versions(
         self,
@@ -304,6 +329,24 @@ class ModrinthCatalog(CatalogProvider):
             raise CatalogUpstreamFailedError(str(exc)) from exc
 
     @staticmethod
+    def _parse_project(data: dict, *, author: str | None) -> CatalogProject:  # type: ignore[type-arg]
+        return CatalogProject(
+            project_id=data["id"],
+            slug=data.get("slug", ""),
+            title=data.get("title", ""),
+            description=data.get("description", ""),
+            body=data.get("body", ""),
+            author=author,
+            icon_url=data.get("icon_url"),
+            downloads=data.get("downloads", 0),
+            categories=data.get("categories", []),
+            game_versions=data.get("game_versions", []),
+            loaders=data.get("loaders", []),
+            client_side=data.get("client_side", "unknown"),
+            server_side=data.get("server_side", "unknown"),
+        )
+
+    @staticmethod
     def _parse_version(v: dict) -> CatalogVersion:  # type: ignore[type-arg]
         files = [
             CatalogFile(
@@ -312,6 +355,7 @@ class ModrinthCatalog(CatalogProvider):
                 size=f.get("size", 0),
                 sha512=f.get("hashes", {}).get("sha512", ""),
                 primary=f.get("primary", False),
+                sha1=f.get("hashes", {}).get("sha1", ""),
             )
             for f in v.get("files", [])
         ]

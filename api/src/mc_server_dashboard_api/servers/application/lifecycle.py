@@ -2006,8 +2006,8 @@ class StartServer:
         # its default weight. No derivation (unlike the memory -> -Xmx path).
         cpu_millis = cpu_allocation_from_config(server.config) or 0
         # The server.properties seed, from the row's assigned game port and a
-        # fresh RCON password (issues #2826, #4769). The Worker applies it at
-        # every launch: whole when the working set has none, and as its port and
+        # fresh RCON password (issues #2826, #4769). The Worker applies it before
+        # the launch: whole when the working set has none, and as its port and
         # RCON lines over an existing file, so the server binds the row's port
         # and the password rotates. The launch container publishes its ports. A
         # row with no assigned port (#310) has nothing to seed.
@@ -4726,6 +4726,9 @@ class RestartServer:
     uow: UnitOfWork
     control_plane: ControlPlane
     clock: Clock
+    # The RCON password of the server.properties seed each restart carries
+    # (issue #4769).
+    token_generator: Callable[[], str] = field(default=new_rcon_password)
 
     async def __call__(
         self, *, community_id: CommunityId, server_id: ServerId
@@ -4759,11 +4762,25 @@ class RestartServer:
             )
             await self.uow.commit()
 
+        # A fresh seed, as a start's (``StartServer._launch``), so the restart
+        # rotates the RCON password too (issue #4769). The Worker applies it
+        # instead of the one its start carried. A row with no assigned port
+        # (#310) has nothing to seed, and the relaunch applies the start's.
+        seed = (
+            new_server_properties(
+                game_port=server.game_port, rcon_password=self.token_generator()
+            )
+            if server.game_port is not None
+            else b""
+        )
         # The relaunch is not noted as a sent start (issue #3766). In-process, the
         # entry the server's own start left covers it; after an API restart it is
         # not covered (issue #3854).
         outcome = await self.control_plane.restart(
-            worker_id=worker_id, server_id=server_id, edits=owed_edits
+            worker_id=worker_id,
+            server_id=server_id,
+            edits=owed_edits,
+            server_properties_seed=seed,
         )
         if is_working_set_absent_refusal(outcome):
             # The Worker refused the RELAUNCH because the id's working set is not on

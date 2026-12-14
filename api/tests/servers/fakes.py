@@ -44,6 +44,7 @@ from mc_server_dashboard_api.servers.domain.backup_store import (
 )
 from mc_server_dashboard_api.servers.domain.bedrock_tunnel import BedrockTunnelSync
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
+    CatalogFileMatch,
     CatalogProject,
     CatalogProvider,
     CatalogSearchResponse,
@@ -2736,8 +2737,10 @@ class FakeControlPlane(ControlPlane):
         worker_id: WorkerId,
         server_id: ServerId,
         edits: Sequence[FileEdit] = (),
+        server_properties_seed: bytes = b"",
     ) -> CommandOutcome:
         self.restart_edits.append(tuple(edits))
+        self.restart_server_properties_seed = server_properties_seed
         return await self._record("restart", worker_id, server_id)
 
     async def command(
@@ -3198,6 +3201,45 @@ class FakeCatalogProvider(CatalogProvider):
         if project is None:
             raise CatalogProjectNotFoundError(project_id_or_slug)
         return project
+
+    async def versions_by_sha512(
+        self, sha512s: list[str]
+    ) -> dict[str, CatalogFileMatch]:
+        """Answer each hash with the seeded version holding a file with that
+        SHA-512, and that file. A hash no seeded file has is left out."""
+        from mc_server_dashboard_api.servers.domain.errors import (
+            CatalogUpstreamFailedError,
+        )
+
+        if self._unavailable:
+            raise CatalogUpstreamFailedError("fake unavailable")
+        wanted = set(sha512s)
+        found: dict[str, CatalogFileMatch] = {}
+        # Each project is seeded under its id and its slug; its id keys both.
+        for project_id in {p.project_id for p in self.projects.values()}:
+            for version in self.versions.get(project_id, []):
+                for file in version.files:
+                    if file.sha512 in wanted:
+                        found[file.sha512] = CatalogFileMatch(
+                            project_id=project_id, version=version, file=file
+                        )
+        return found
+
+    async def get_projects(self, project_ids: list[str]) -> dict[str, CatalogProject]:
+        """Answer each seeded project under its id, with no author, as the
+        adapter does. An id no project has is left out."""
+        from mc_server_dashboard_api.servers.domain.errors import (
+            CatalogUpstreamFailedError,
+        )
+
+        if self._unavailable:
+            raise CatalogUpstreamFailedError("fake unavailable")
+        found: dict[str, CatalogProject] = {}
+        for project_id in project_ids:
+            project = self.projects.get(project_id)
+            if project is not None:
+                found[project.project_id] = replace(project, author=None)
+        return found
 
     async def list_versions(
         self,

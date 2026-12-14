@@ -1111,17 +1111,17 @@ class StartServer(_message.Message):
     server_properties_seed: _builtins.bytes
     """server_properties_seed is the server.properties the API renders for each
     start from the server's assigned game port and a fresh RCON password
-    (issues #2826, #4769). The Worker applies it at every launch, before the
-    driver starts the process. With nothing at server.properties it writes the
-    seed whole. Over a regular file it replaces the file's server-port,
-    enable-rcon, rcon.port and rcon.password lines with the seed's and keeps
-    every other line. Anything else at the name (a link, a FIFO, a directory, a
+    (issues #2826, #4769). The Worker applies it before the driver starts the
+    process. With nothing at server.properties it writes the seed whole. Over a
+    regular file it replaces the file's server-port, enable-rcon, rcon.port and
+    rcon.password lines with the seed's and keeps every other line. Anything else at the name (a link, a FIFO, a directory, a
     file over the edit cap) refuses the start SERVER_PROPERTIES_UNREADABLE and is
     left as it is. The launch container is created with the seed's server-port
     and rcon.port, whatever the file names by then. The Worker records it with
-    the start, so a RestartServer's relaunch applies it on the same terms. Empty
-    means nothing is written and the ports are read from the file: a server with
-    no assigned port. It holds the RCON password, so neither side logs it.
+    the start, so a RestartServer that carries no seed of its own applies it on
+    its relaunch. Empty means nothing is written and the ports are read from the
+    file: a server with no assigned port. It holds the RCON password, so neither
+    side logs it.
     """
     @_builtins.property
     def edits_before_launch(self) -> _containers.RepeatedCompositeFieldContainer[Global___EditFile]:
@@ -1186,6 +1186,17 @@ class RestartServer(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
 
     EDITS_BEFORE_LAUNCH_FIELD_NUMBER: _builtins.int
+    SERVER_PROPERTIES_SEED_FIELD_NUMBER: _builtins.int
+    server_properties_seed: _builtins.bytes
+    """server_properties_seed is the server.properties seed the API renders for
+    each restart, as for a start, from the server's assigned game port and a
+    fresh RCON password (issue #4769). The relaunch applies it on
+    StartServer.server_properties_seed's terms instead of the seed recorded
+    with the start, and the Worker records it in that seed's place, so a later
+    restart that carries none applies it. Empty means the relaunch applies the
+    seed recorded with the start. It holds the RCON password, so neither side
+    logs it.
+    """
     @_builtins.property
     def edits_before_launch(self) -> _containers.RepeatedCompositeFieldContainer[Global___EditFile]:
         """edits_before_launch are files the Worker writes into the server's working
@@ -1199,10 +1210,11 @@ class RestartServer(_message.Message):
         self,
         *,
         edits_before_launch: _abc.Iterable[Global___EditFile] | None = ...,
+        server_properties_seed: _builtins.bytes = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["edits_before_launch", b"edits_before_launch"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["edits_before_launch", b"edits_before_launch", "server_properties_seed", b"server_properties_seed"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 

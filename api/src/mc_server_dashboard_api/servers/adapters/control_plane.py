@@ -470,11 +470,15 @@ class FleetControlPlaneAdapter(ControlPlane):
         worker_id: WorkerId,
         server_id: ServerId,
         edits: Sequence[FileEdit] = (),
+        server_properties_seed: bytes = b"",
     ) -> CommandOutcome:
         return await self._dispatch(
             worker_id,
             server_id,
-            RestartServerCommand(edits_before_launch=_edit_commands(edits)),
+            RestartServerCommand(
+                edits_before_launch=_edit_commands(edits),
+                server_properties_seed=server_properties_seed,
+            ),
             timeout_override=self._restart_timeout_seconds,
         )
 
