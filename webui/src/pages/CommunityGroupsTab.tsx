@@ -526,19 +526,28 @@ function AddPlayerForm({
           username: name,
         }),
       ),
-    onSuccess: (player) => {
+    onSuccess: (player, name) => {
+      if (isStale(name)) {
+        return;
+      }
       setUuid(player.uuid);
       setUsername(player.username);
       setLookedUpUuid(player.uuid);
       setError(null);
     },
-    onError: (err) => {
-      if (onForbidden(err)) {
+    onError: (err, name) => {
+      if (onForbidden(err) || isStale(name)) {
         return;
       }
       setError(t(groupErrorMessage(err)));
     },
   });
+
+  // An answer for a name the user has since edited is dropped: filling it
+  // would overwrite the edit with another account. The callbacks that run are
+  // the latest render's (useMutation passes its options on to a pending
+  // mutation), so `username` here is the field's current value.
+  const isStale = (name: string) => name !== username.trim();
 
   const add = useMutation({
     mutationFn: (body: { uuid: string; username: string }) =>

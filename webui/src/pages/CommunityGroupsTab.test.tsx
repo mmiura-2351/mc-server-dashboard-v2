@@ -425,6 +425,34 @@ describe("CommunityGroupsTab", () => {
     expect(uuid).toHaveValue("");
   });
 
+  it("drops a lookup answer for a name the user has since changed", async () => {
+    let answer: (player: unknown) => void = () => {};
+    routeGet({
+      groups: [group({ players: [] })],
+      groupServers: [],
+      lookup: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    });
+    renderPage();
+    await openGroupsTab();
+    const { uuid, username } = await openAddPlayerForm();
+    const lookUp = screen.getByRole("button", {
+      name: t("communitySettings.groups.lookUp"),
+    });
+
+    fireEvent.change(username, { target: { value: "jeb" } });
+    fireEvent.click(lookUp);
+    await waitFor(() => expect(lookUp).toBeDisabled());
+    fireEvent.change(username, { target: { value: "jeb_" } });
+    answer({ uuid: JEB_UUID, username: "jeb" });
+
+    await waitFor(() => expect(lookUp).toBeEnabled());
+    expect(username).toHaveValue("jeb_");
+    expect(uuid).toHaveValue("");
+  });
+
   it.each([
     {
       status: 404,
