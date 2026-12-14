@@ -638,7 +638,7 @@ async def _check_one(
                 loader=loader,
                 game_versions=[mc_version],
             )
-        except CatalogUpstreamFailedError:
+        except (CatalogUpstreamFailedError, CatalogProjectNotFoundError):
             return PluginUpdateInfo(plugin=plugin, latest_version=None)
         latest = versions[0] if versions else None
         if latest and latest.version_id != plugin.source_version_id:
