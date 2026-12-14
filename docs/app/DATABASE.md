@@ -256,8 +256,19 @@ revocation/expiry record.
 | `revoked_reason` | text nullable | why revoked (`rotated` / `family` / `logout` / `user_revoked` / `superseded`); null exactly when `revoked_at` is null. **No CHECK constraint** — unlike other enum-like columns (Section 2), this column is a plain `text` validated in application code, a bare `String` column. The null-exactly-when pairing is an application invariant, not a DB constraint |
 
 Constraints: `UNIQUE(token_hash)`. Index on `(user_id)` for "revoke all sessions",
-an index on `(chain_id)` for logout, and a partial index on `expires_at` for
-expiry sweeps. A token is valid iff `revoked_at IS NULL AND expires_at > now()`.
+and an index on `(chain_id)` for logout and the session endpoints. A token is
+valid iff `revoked_at IS NULL AND expires_at > now()`.
+
+**Expiry sweep.** A lifespan task on every API process deletes the rows whose
+`expires_at` has passed, revoked or not, once an hour (the first pass within ten
+minutes of start), in batches of 10,000 rows, each in its own transaction. No
+endpoint's answer depends on it: a token past its `expires_at` is an unknown
+token everywhere. Refresh and restore refuse it, logout and a superseded cookie
+revoke nothing for it, and the session list and single-session revoke see only
+active tokens (AUTH_API.md Section 7). The sweep reads the table without an
+index, so logins and refreshes pay no index write for it. It takes no session
+lock, and it skips a row another transaction holds (`FOR UPDATE SKIP LOCKED`)
+and deletes it on a later pass.
 
 Logout revokes the presented token's whole chain, not just that token: a refresh
 rotated while its response was still in flight would otherwise leave a valid
@@ -278,7 +289,9 @@ takes the lock as well, and stores its new chain only if the user re-read under
 it still has the password hash it verified and is still active. The lock
 order it takes part in — `user` rows, then session locks in ascending key
 order, then `refresh_token` rows — is defined in one place, the
-`RefreshTokenRepository` Port (`identity/domain/repositories.py`).
+`RefreshTokenRepository` Port (`identity/domain/repositories.py`). The expiry
+sweep stands outside that order: it never waits on a lock, so it cannot close
+a wait cycle.
 
 Tokens issued before the column existed carry no record of which token was
 rotated from which, so a rotated predecessor and its live successor look like two
