@@ -1383,8 +1383,8 @@ Every route that refuses a `deletion_incomplete` server (Section 7) records
 `denied` whenever it refuses the server as not at rest, still assigned to a
 Worker, or `deletion_incomplete`, though nothing changed (#5031); a `HEAD`
 probe of the export records nothing.
-A route that audits a busy lifecycle lock still records one there: `denied` for
-a busy lock and `error` for a lost one (Section 7, #3927).
+A route that audits a busy lifecycle lock records an event there too: `denied`
+for a busy lock and `error` for a lost one (Section 7, #3927).
 A mutating file route that answers 503 `storage_unavailable` (a file write,
 upload, make-dir, rename, delete or rollback; #3317, #4488) records no event,
 though the store may have applied the change in part or in whole before it
