@@ -47,12 +47,12 @@ def _token(
     expires_at: dt.datetime | None = None,
     revoked_at: dt.datetime | None = None,
     revoked_reason: str | None = None,
-    token_id: RefreshTokenId | None = None,
+    chain_id: RotationChainId | None = None,
 ) -> RefreshToken:
     return RefreshToken(
-        id=token_id or RefreshTokenId.new(),
+        id=RefreshTokenId.new(),
         user_id=user_id,
-        chain_id=RotationChainId.new(),
+        chain_id=chain_id or RotationChainId.new(),
         token_hash=f"hash::{secret}",
         issued_at=issued_at,
         expires_at=expires_at or (issued_at + _TTL),
@@ -113,7 +113,7 @@ async def test_revoke_one_revokes_only_the_target_with_user_reason() -> None:
     uow.refresh_tokens.seed(other)
 
     revoked = await RevokeSession(uow=uow, clock=FakeClock(_NOW))(
-        user_id=alice, session_id=target.id
+        user_id=alice, session_id=target.chain_id
     )
 
     assert revoked is True
@@ -123,13 +123,41 @@ async def test_revoke_one_revokes_only_the_target_with_user_reason() -> None:
     assert uow.commits == 1
 
 
+async def test_revoke_one_with_a_listed_id_ends_the_session_a_refresh_extended() -> (
+    None
+):
+    # The listed id names the session, not its token row: a refresh after the
+    # listing changes nothing about what it ends (issue #4829).
+    uow = FakeUnitOfWork()
+    alice = UserId.new()
+    uow.refresh_tokens.seed(_token(user_id=alice, secret="login"))
+    (listed,) = await ListSessions(uow=uow, clock=FakeClock(_NOW))(user_id=alice)
+    tokens = FakeTokenService()
+    refresh = RefreshSession(
+        uow=uow,
+        tokens=tokens,
+        clock=FakeClock(_NOW),
+        refresh_ttl=_TTL,
+        reuse_grace=dt.timedelta(seconds=60),
+    )
+    newest = (await refresh(refresh_token="login")).refresh_token
+
+    revoked = await RevokeSession(uow=uow, clock=FakeClock(_NOW))(
+        user_id=alice, session_id=listed.chain_id
+    )
+
+    assert revoked is True
+    with pytest.raises(RefreshTokenReuseError):
+        await refresh(refresh_token=newest)
+
+
 async def test_revoke_one_unknown_id_reports_miss() -> None:
     uow = FakeUnitOfWork()
     alice = UserId.new()
     uow.refresh_tokens.seed(_token(user_id=alice, secret="alice"))
 
     revoked = await RevokeSession(uow=uow, clock=FakeClock(_NOW))(
-        user_id=alice, session_id=RefreshTokenId.new()
+        user_id=alice, session_id=RotationChainId.new()
     )
 
     assert revoked is False
@@ -145,7 +173,7 @@ async def test_revoke_one_other_users_session_reports_miss_and_keeps_it() -> Non
     # Alice tries to revoke Bob's session by its real id: a miss, and Bob's
     # session stays active (cross-user isolation).
     revoked = await RevokeSession(uow=uow, clock=FakeClock(_NOW))(
-        user_id=alice, session_id=bobs.id
+        user_id=alice, session_id=bobs.chain_id
     )
 
     assert revoked is False
@@ -223,12 +251,12 @@ async def test_revoked_session_can_no_longer_refresh() -> None:
 
 
 async def test_revoke_others_by_session_id_keeps_that_session() -> None:
-    """keep_session_id identifies the session to spare by its row id (issue #606)."""
+    """keep_session_id identifies the session to spare by its id (issue #606)."""
     uow = FakeUnitOfWork()
     alice = UserId.new()
     bob = UserId.new()
-    current_id = RefreshTokenId.new()
-    current = _token(user_id=alice, secret="current", token_id=current_id)
+    current_id = RotationChainId.new()
+    current = _token(user_id=alice, secret="current", chain_id=current_id)
     other = _token(user_id=alice, secret="other")
     bobs = _token(user_id=bob, secret="bobs")
     for tok in (current, other, bobs):
@@ -252,8 +280,8 @@ async def test_revoke_others_keep_session_id_without_refresh_token_revokes_rest(
     """keep_session_id alone (no refresh token) keeps only the named session."""
     uow = FakeUnitOfWork()
     alice = UserId.new()
-    keep_id = RefreshTokenId.new()
-    kept = _token(user_id=alice, secret="kept", token_id=keep_id)
+    keep_id = RotationChainId.new()
+    kept = _token(user_id=alice, secret="kept", chain_id=keep_id)
     gone1 = _token(user_id=alice, secret="gone1")
     gone2 = _token(user_id=alice, secret="gone2")
     for tok in (kept, gone1, gone2):

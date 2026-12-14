@@ -13,6 +13,8 @@ from typing import Any
 from mc_server_dashboard_api.servers.adapters.catalog_router import RoutingCatalog
 from mc_server_dashboard_api.servers.adapters.geysermc_catalog import GeyserMcCatalog
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
+    CatalogFile,
+    CatalogFileMatch,
     CatalogProject,
     CatalogProvider,
     CatalogSearchResponse,
@@ -28,6 +30,7 @@ class _RecordingCatalog(CatalogProvider):
         self.project_calls: list[str] = []
         self.version_calls: list[str] = []
         self.download_calls: list[str] = []
+        self.bulk_calls: list[tuple[str, list[str]]] = []
 
     async def search(
         self,
@@ -69,6 +72,33 @@ class _RecordingCatalog(CatalogProvider):
             loaders=[],
         )
 
+    async def versions_by_sha512(
+        self, sha512s: list[str]
+    ) -> dict[str, CatalogFileMatch]:
+        self.bulk_calls.append(("versions_by_sha512", sha512s))
+        file = CatalogFile(
+            url="https://cdn.modrinth.com/data/x.jar",
+            filename="x.jar",
+            size=1,
+            sha512=sha512s[0],
+            primary=True,
+        )
+        version = CatalogVersion(
+            version_id="v1",
+            version_number="1.0",
+            name="",
+            game_versions=[],
+            loaders=[],
+            files=[file],
+            date_published="",
+        )
+        match = CatalogFileMatch(project_id="p1", version=version, file=file)
+        return {sha512s[0]: match}
+
+    async def get_projects(self, project_ids: list[str]) -> dict[str, CatalogProject]:
+        self.bulk_calls.append(("get_projects", project_ids))
+        return {pid: await self.get_project(pid) for pid in project_ids}
+
     async def list_versions(
         self,
         project_id_or_slug: str,
@@ -78,6 +108,11 @@ class _RecordingCatalog(CatalogProvider):
     ) -> list[CatalogVersion]:
         self.version_calls.append(project_id_or_slug)
         return []
+
+    async def latest_versions_by_sha512(
+        self, sha512s: list[str], *, loader: str, game_versions: list[str]
+    ) -> dict[str, CatalogVersion]:
+        return {}
 
     async def download_file(self, url: str) -> bytes:
         self.download_calls.append(url)
@@ -241,6 +276,23 @@ async def test_get_project_other_routes_to_default() -> None:
     router, default = _router()
     await router.get_project("sodium")
     assert default.project_calls == ["sodium"]
+
+
+async def test_bulk_lookups_route_to_default() -> None:
+    """Both bulk lookups are the default catalog's: GeyserMC publishes no
+    SHA-512, and the ids come from the default catalog's answers (#4987)."""
+    router, default = _router()
+    sha512 = "a" * 128
+
+    matches = await router.versions_by_sha512([sha512])
+    projects = await router.get_projects(["sodium"])
+
+    assert default.bulk_calls == [
+        ("versions_by_sha512", [sha512]),
+        ("get_projects", ["sodium"]),
+    ]
+    assert matches[sha512].project_id == "p1"
+    assert list(projects) == ["sodium"]
 
 
 async def test_list_versions_synthetic_id_routes_to_geyser() -> None:

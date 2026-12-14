@@ -146,12 +146,12 @@ class RefreshSession:
             # the body token and was overwritten in the browser jar, so no client
             # holds it any more. End its session as a benign *superseded* one --
             # never the reuse/family path -- so it can no longer refresh while the
-            # successor just issued above stays active (issue #384). An unknown
-            # cookie revokes nothing.
+            # successor just issued above stays active (issue #384). An unknown or
+            # expired cookie revokes nothing (issue #4829).
             superseded = (
                 locked.get(superseded_hash) if superseded_hash is not None else None
             )
-            if superseded is not None:
+            if superseded is not None and superseded.expires_at > now:
                 await self._revoke_superseded(superseded, stored, now)
             await self.uow.commit()
         return pair

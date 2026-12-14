@@ -548,11 +548,14 @@ async def _current_properties(
         return b""
 
 
-async def _refuse_platform_key_change(current: bytes, incoming: bytes) -> None:
+async def _refuse_platform_key_change(
+    current: bytes, incoming: bytes, *, at_rest: bool
+) -> None:
     """Raise when *incoming* changes a platform-managed key relative to *current*.
 
     The first offending key (sorted) names the refusal so the edge can say which
-    one is off limits.
+    one is off limits. *at_rest* says *current* is the Storage copy, where
+    ``rcon.password`` is not compared (:func:`changed_platform_managed_keys`).
 
     *incoming* past :data:`MAX_EDIT_BYTES` is :class:`FileTooLargeError` (413)
     instead of a comparison. The comparison is a full parse of the whole body, so
@@ -578,7 +581,9 @@ async def _refuse_platform_key_change(current: bytes, incoming: bytes) -> None:
 
     if len(incoming) > MAX_EDIT_BYTES:
         raise FileTooLargeError(str(len(incoming)))
-    changed = await asyncio.to_thread(changed_platform_managed_keys, current, incoming)
+    changed = await asyncio.to_thread(
+        changed_platform_managed_keys, current, incoming, at_rest=at_rest
+    )
     if changed:
         raise PlatformManagedKeyError(changed[0])
 
@@ -608,7 +613,9 @@ async def _guard_at_rest_properties(
     if not _is_root_server_properties(rel_path):
         return
     await _refuse_platform_key_change(
-        await _current_properties(file_store, community_id, server_id), incoming
+        await _current_properties(file_store, community_id, server_id),
+        incoming,
+        at_rest=True,
     )
 
 
@@ -916,7 +923,7 @@ class WriteFile:
             # nothing is republished from this — it only makes every platform key
             # in the incoming text an addition, which is refused below.
             current = b""
-        await _refuse_platform_key_change(current, content)
+        await _refuse_platform_key_change(current, content, at_rest=False)
 
     async def _snapshot_authoritative(
         self, community_id: CommunityId, server_id: ServerId, rel_path: str
@@ -1053,8 +1060,9 @@ class RollbackFile:
                 _refuse_unstorable(rel_path, is_dir=False)
             if _is_root_server_properties(rel_path):
                 # Republishing a retained version is a write of those bytes, so a
-                # version predating a re-port or an RCON rotation would reinstate
-                # the stale value behind the DB's back (issue #2809). The version
+                # version predating a re-port would reinstate the stale value
+                # behind the DB's back (issue #2809). An older rcon.password is not
+                # refused: the next start replaces it (issue #4769). The version
                 # is read first, so an unknown version stays the 404 the rollback
                 # itself would have raised.
                 version_content = await self.file_store.read_version(
@@ -1066,6 +1074,7 @@ class RollbackFile:
                 await _refuse_platform_key_change(
                     await _current_properties(self.file_store, community_id, server_id),
                     version_content,
+                    at_rest=True,
                 )
             # The republish relies on the lifecycle lock (issue #3927).
             await lock.ensure_held()
@@ -1640,7 +1649,7 @@ class UploadFile:
                                 spill.read, member, MAX_EDIT_BYTES + 1
                             )
                             await _refuse_platform_key_change(
-                                properties_baseline, incoming
+                                properties_baseline, incoming, at_rest=True
                             )
                     # A member landing on the root or a directory, or below a file,
                     # is refused by the store only at its own write: judge them all

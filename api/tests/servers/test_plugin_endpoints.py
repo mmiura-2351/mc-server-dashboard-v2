@@ -19,6 +19,7 @@ import random
 import uuid
 import zipfile
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
@@ -71,6 +72,7 @@ from mc_server_dashboard_api.servers.application.archive_validation import (
     ArchiveUploadAdmission,
 )
 from mc_server_dashboard_api.servers.application.catalog import (
+    CheckUpdates,
     InstallFromCatalog,
     PluginDependencyInfo,
     PluginUpdateInfo,
@@ -782,6 +784,47 @@ def test_check_updates_returns_200() -> None:
     resp = client.get(_url(uuid.uuid4(), uuid.uuid4(), "/updates"))
     assert resp.status_code == 200
     assert len(resp.json()["updates"]) == 1
+
+
+def test_check_updates_upstream_failure_is_502() -> None:
+    # A failed Modrinth lookup answered 200 with no update on every row, so the
+    # documented 502 was never sent (#4860).
+    community_id, server_id = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        Server(
+            id=ServerId(server_id),
+            community_id=ServersCommunityId(community_id),
+            name=ServerName("survival"),
+            mc_edition="java",
+            mc_version="1.21.1",
+            server_type=ServerType.FABRIC,
+            config={},
+            desired_state=DesiredState.STOPPED,
+            observed_state=ObservedState.STOPPED,
+            observed_at=_NOW,
+            assigned_worker_id=None,
+            created_at=_NOW,
+            updated_at=_NOW,
+        )
+    )
+    uow.plugins.seed(
+        replace(
+            _plugin(server_id=server_id),
+            source=PluginSource.MODRINTH,
+            source_project_id="P7dR8mSH",
+            source_version_id="ver-1",
+        )
+    )
+    app = _app(member=True, allow=True)
+    app.dependency_overrides[get_check_updates] = lambda: CheckUpdates(  # type: ignore[attr-defined]
+        uow=uow, catalog=FakeCatalogProvider(unavailable=True)
+    )
+
+    resp = _client(app).get(_url(community_id, server_id, "/updates"))
+
+    assert resp.status_code == 502
+    assert resp.json()["reason"] == "catalog_upstream_failed"
 
 
 # --- check single plugin update -------------------------------------------

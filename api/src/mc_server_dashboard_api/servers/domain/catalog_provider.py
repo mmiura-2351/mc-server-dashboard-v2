@@ -61,8 +61,10 @@ class CatalogFile:
 
     ``sha512`` is the integrity hash Modrinth publishes; ``sha256`` is the hash
     GeyserMC's download API publishes per build (issue #1905). A catalog file
-    carries whichever its source serves -- exactly one is populated -- and the
-    install path verifies the downloaded bytes against the one present.
+    carries whichever of the two its source serves -- exactly one is populated
+    -- and the install path verifies the downloaded bytes against the one
+    present. A Modrinth file also carries ``sha1``, which a ``.mrpack`` index
+    lists beside the SHA-512 (issue #4990).
     """
 
     url: str
@@ -71,6 +73,7 @@ class CatalogFile:
     sha512: str
     primary: bool
     sha256: str = ""
+    sha1: str = ""
 
 
 @dataclass(frozen=True)
@@ -94,6 +97,19 @@ class CatalogVersion:
     files: list[CatalogFile]
     date_published: str
     dependencies: list[CatalogDependency] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class CatalogFileMatch:
+    """A file the catalog knows by its hash, with its version and project.
+
+    ``file`` is the version's file with that hash, which need not be the
+    version's primary file.
+    """
+
+    project_id: str
+    version: CatalogVersion
+    file: CatalogFile
 
 
 @dataclass(frozen=True)
@@ -124,6 +140,18 @@ class CatalogProvider(abc.ABC):
     async def get_project(self, project_id_or_slug: str) -> CatalogProject: ...
 
     @abc.abstractmethod
+    async def versions_by_sha512(
+        self, sha512s: list[str]
+    ) -> dict[str, CatalogFileMatch]:
+        """The file with each SHA-512, keyed by that SHA-512. A hash the
+        catalog does not know is left out."""
+
+    @abc.abstractmethod
+    async def get_projects(self, project_ids: list[str]) -> dict[str, CatalogProject]:
+        """Each project, keyed by its id. An id the catalog does not know is
+        left out. ``author`` is ``None``: resolving it costs a call a project."""
+
+    @abc.abstractmethod
     async def list_versions(
         self,
         project_id_or_slug: str,
@@ -131,6 +159,14 @@ class CatalogProvider(abc.ABC):
         loader: str | None = None,
         game_versions: list[str] | None = None,
     ) -> list[CatalogVersion]: ...
+
+    @abc.abstractmethod
+    async def latest_versions_by_sha512(
+        self, sha512s: list[str], *, loader: str, game_versions: list[str]
+    ) -> dict[str, CatalogVersion]:
+        """The newest version for loader and game_versions of each file's project,
+        keyed by the file's SHA-512. A file the catalog does not know, or whose
+        project has no such version, is left out."""
 
     @abc.abstractmethod
     async def download_file(self, url: str) -> bytes: ...

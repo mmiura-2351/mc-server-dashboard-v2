@@ -14,7 +14,6 @@ from collections.abc import Sequence
 from mc_server_dashboard_api.identity.domain.entities import RefreshToken, User
 from mc_server_dashboard_api.identity.domain.value_objects import (
     EmailAddress,
-    RefreshTokenId,
     RotationChainId,
     UserId,
     Username,
@@ -305,24 +304,31 @@ class RefreshTokenRepository(abc.ABC):
     @abc.abstractmethod
     async def revoke_by_id(
         self,
-        token_id: RefreshTokenId,
+        session_id: RotationChainId,
         user_id: UserId,
         *,
         revoked_at: dt.datetime,
         reason: str,
     ) -> bool:
-        """End the session of ``user_id``'s token ``token_id`` (issues #387, #3254).
+        """End ``user_id``'s session ``session_id`` (issues #387, #3254, #4829).
 
-        The session is the token's whole rotation chain, revoked as
-        :meth:`revoke_chain` does, under ``user_id``'s session lock: the id a
-        caller holds may belong to a token a rotation has replaced since it was
-        listed, or is replacing now, and the session lives on in the successor.
+        A session's id is its rotation chain's id, stable across every rotation.
+        The chain is revoked as :meth:`revoke_chain` does, under ``user_id``'s
+        session lock, so a successor a rotation is minting ends with it.
 
-        Scoped to ``user_id`` so a caller can only revoke their own session: a
-        ``token_id`` owned by another user matches no row. Returns whether the
-        chain still had an unrevoked token, so the caller maps a miss to 404 (the
-        id is unknown, belongs to someone else, or its session already ended —
-        no existence leak).
+        A hit only when ``user_id`` has an active token in the chain at
+        ``revoked_at`` (unrevoked and unexpired): exactly the sessions
+        :meth:`list_active_for_user` reports. Scoped to ``user_id`` so a caller
+        can only revoke their own session: another user's chain matches no row.
+        Returns whether it was a hit, so the caller maps a miss to 404 (the id is
+        unknown, belongs to someone else, or its session already ended or
+        expired — no existence leak).
+
+        ``user_id``'s rows of the chain are revoked on a miss too. A refresh
+        that read its clock before they expired may be waiting on the session
+        lock, and must find the session ended rather than rotate it on (#4829).
+        No other request reads an expired token as a session, so a miss ends
+        none.
         """
 
     @abc.abstractmethod
@@ -331,7 +337,7 @@ class RefreshTokenRepository(abc.ABC):
         user_id: UserId,
         *,
         keep_token_hash: str | None,
-        keep_session_id: RefreshTokenId | None = None,
+        keep_session_id: RotationChainId | None = None,
         revoked_at: dt.datetime,
         reason: str,
     ) -> None:
@@ -349,12 +355,12 @@ class RefreshTokenRepository(abc.ABC):
         - ``keep_token_hash`` — the hash of the refresh token the caller presented
           (original mechanism). Only that row is spared: a successor that a
           rotation of it minted is another row, and is revoked.
-        - ``keep_session_id`` — the id of a token of the session to spare (issue
-          #606), usable by clients that know their session id but cannot present
-          the refresh token (e.g. the SPA whose cookie is ``/api/auth``-confined).
-          The token's whole rotation chain is spared, as :meth:`revoke_by_id`
-          finds it: the id may belong to a token a rotation has replaced since
-          it was listed (issue #4534). An id the user does not own spares
+        - ``keep_session_id`` — the id of the session to spare, its rotation
+          chain's (issues #606, #4829), usable by clients that know their
+          session id but cannot present the refresh token (e.g. the SPA whose
+          cookie is ``/api/auth``-confined). The whole chain is spared, tokens a
+          rotation minted after the listing included (issue #4534). A chain
+          that is not the user's matches none of their rows, so it spares
           nothing.
 
         With both ``None`` no row is spared (the caller could not identify its

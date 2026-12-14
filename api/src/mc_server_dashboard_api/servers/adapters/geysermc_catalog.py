@@ -30,6 +30,7 @@ from mc_server_dashboard_api.servers.adapters.catalog_ssrf import (
 )
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogFile,
+    CatalogFileMatch,
     CatalogProject,
     CatalogProvider,
     CatalogSearchResponse,
@@ -151,6 +152,17 @@ class GeyserMcCatalog(CatalogProvider):
             source=_SOURCE,
         )
 
+    async def versions_by_sha512(
+        self, sha512s: list[str]
+    ) -> dict[str, CatalogFileMatch]:
+        # GeyserMC publishes a SHA-256 for each build, never a SHA-512.
+        return {}
+
+    async def get_projects(self, project_ids: list[str]) -> dict[str, CatalogProject]:
+        # A bulk lookup serves the ids of versions_by_sha512, which knows none
+        # here; the router sends both to the default catalog.
+        return {}
+
     async def list_versions(
         self,
         project_id_or_slug: str,
@@ -168,6 +180,12 @@ class GeyserMcCatalog(CatalogProvider):
         )
         with wrap_shape_errors("geysermc"):
             return [self._parse_latest_build(build)]
+
+    async def latest_versions_by_sha512(
+        self, sha512s: list[str], *, loader: str, game_versions: list[str]
+    ) -> dict[str, CatalogVersion]:
+        # GeyserMC publishes a SHA-256 for each build, never a SHA-512.
+        return {}
 
     async def download_file(self, url: str) -> bytes:
         logical_url = url

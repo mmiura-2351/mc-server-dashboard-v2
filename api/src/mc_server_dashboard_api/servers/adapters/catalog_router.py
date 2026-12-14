@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from mc_server_dashboard_api.servers.adapters.geysermc_catalog import GeyserMcCatalog
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
+    CatalogFileMatch,
     CatalogProject,
     CatalogProvider,
     CatalogSearchResponse,
@@ -94,6 +95,16 @@ class RoutingCatalog(CatalogProvider):
         catalog = self._route(project_id_or_slug)
         return await catalog.get_project(project_id_or_slug)
 
+    async def versions_by_sha512(
+        self, sha512s: list[str]
+    ) -> dict[str, CatalogFileMatch]:
+        # Only the default catalog publishes SHA-512s; GeyserMC publishes SHA-256.
+        return await self._default.versions_by_sha512(sha512s)
+
+    async def get_projects(self, project_ids: list[str]) -> dict[str, CatalogProject]:
+        # The ids come from versions_by_sha512, so they are the default's.
+        return await self._default.get_projects(project_ids)
+
     async def list_versions(
         self,
         project_id_or_slug: str,
@@ -104,6 +115,14 @@ class RoutingCatalog(CatalogProvider):
         catalog = self._route(project_id_or_slug)
         return await catalog.list_versions(
             project_id_or_slug, loader=loader, game_versions=game_versions
+        )
+
+    async def latest_versions_by_sha512(
+        self, sha512s: list[str], *, loader: str, game_versions: list[str]
+    ) -> dict[str, CatalogVersion]:
+        # Only the default catalog publishes SHA-512s; GeyserMC publishes SHA-256.
+        return await self._default.latest_versions_by_sha512(
+            sha512s, loader=loader, game_versions=game_versions
         )
 
     async def download_file(self, url: str) -> bytes:

@@ -650,8 +650,12 @@ async def _check_one(
 class CheckUpdates:
     """Batch check for newer catalog versions of all catalog-sourced plugins.
 
-    Covers both Modrinth- and GeyserMC-sourced plugins (issue #1916): each
-    resolves its latest version through the routing catalog.
+    Covers both Modrinth- and GeyserMC-sourced plugins (issue #1916). The
+    Modrinth plugins are looked up together by their files' SHA-512 (issue
+    #4773), so the check costs a few catalog requests rather than one per
+    plugin. A failure of that lookup propagates. A plugin the lookup does not
+    answer (a GeyserMC plugin, a row with no SHA-512, a file the catalog no
+    longer lists) is checked on its own through the routing catalog.
     """
 
     uow: UnitOfWork
@@ -668,13 +672,37 @@ class CheckUpdates:
             loader = modrinth_loader_for_server_type(server.server_type)
             plugins = await self.uow.plugins.list_catalog_plugins(server_id)
 
-        sem = asyncio.Semaphore(_CATALOG_CONCURRENCY)
-        results = await asyncio.gather(
-            *(
-                _check_one(self.catalog, plugin, loader, server.mc_version, sem)
-                for plugin in plugins
-            )
+        sha512s = sorted(
+            {
+                p.checksum_sha512
+                for p in plugins
+                if p.source is PluginSource.MODRINTH and p.checksum_sha512
+            }
         )
+        answered = (
+            await self.catalog.latest_versions_by_sha512(
+                sha512s, loader=loader, game_versions=[server.mc_version]
+            )
+            if sha512s
+            else {}
+        )
+        sem = asyncio.Semaphore(_CATALOG_CONCURRENCY)
+
+        async def _check(plugin: ServerPlugin) -> PluginUpdateInfo:
+            latest = (
+                answered.get(plugin.checksum_sha512)
+                if plugin.source is PluginSource.MODRINTH and plugin.checksum_sha512
+                else None
+            )
+            if latest is None:
+                return await _check_one(
+                    self.catalog, plugin, loader, server.mc_version, sem
+                )
+            if latest.version_id != plugin.source_version_id:
+                return PluginUpdateInfo(plugin=plugin, latest_version=latest)
+            return PluginUpdateInfo(plugin=plugin, latest_version=None)
+
+        results = await asyncio.gather(*(_check(plugin) for plugin in plugins))
         return list(results)
 
 

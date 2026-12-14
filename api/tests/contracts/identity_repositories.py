@@ -510,16 +510,26 @@ class RefreshTokenRepositoryContract:
     async def test_revoke_by_id_ends_the_whole_session_of_a_replaced_token(
         self, refresh_token_repository_harness: RefreshTokenRepositoryHarness
     ) -> None:
-        # The listed id may be a token a rotation has replaced since: its
-        # session lives on in the successor, which must end with it (#3254).
+        # The session id is the chain's: a rotation since the listing replaced
+        # its token, and the session lives on in the successor, which must end
+        # with it (#3254, #4829). Another user's session is a miss and keeps its
+        # tokens. One whose tokens have all expired is a miss too, and its
+        # tokens are revoked for a refresh with an earlier clock to find.
         harness = refresh_token_repository_harness
         chain = RotationChainId.new()
         earlier = _NOW - dt.timedelta(minutes=5)
         replaced = _token(harness, "replaced", chain_id=chain)
         successor = _token(harness, "successor", chain_id=chain)
         strangers = _token(harness, "strangers", user_id=harness.other_user_id)
+        lapsed = replace(_token(harness, "lapsed"), expires_at=_NOW)
         async with harness.open() as transaction:
-            for token in (replaced, successor, strangers, _token(harness, "other")):
+            for token in (
+                replaced,
+                successor,
+                strangers,
+                lapsed,
+                _token(harness, "other"),
+            ):
                 await transaction.repository.add(token)
             await transaction.commit()
         async with harness.open() as transaction:
@@ -530,22 +540,34 @@ class RefreshTokenRepositoryContract:
 
         async with harness.open() as transaction:
             ended = await transaction.repository.revoke_by_id(
-                replaced.id, harness.user_id, revoked_at=_NOW, reason=REVOKED_USER
+                chain, harness.user_id, revoked_at=_NOW, reason=REVOKED_USER
             )
             foreign = await transaction.repository.revoke_by_id(
-                strangers.id, harness.user_id, revoked_at=_NOW, reason=REVOKED_USER
+                strangers.chain_id,
+                harness.user_id,
+                revoked_at=_NOW,
+                reason=REVOKED_USER,
+            )
+            expired = await transaction.repository.revoke_by_id(
+                lapsed.chain_id, harness.user_id, revoked_at=_NOW, reason=REVOKED_USER
             )
             await transaction.commit()
         async with harness.open() as transaction:
             again = await transaction.repository.revoke_by_id(
-                successor.id, harness.user_id, revoked_at=_NOW, reason=REVOKED_USER
+                chain, harness.user_id, revoked_at=_NOW, reason=REVOKED_USER
             )
             states = {
                 token_hash: await transaction.repository.get_by_token_hash(token_hash)
-                for token_hash in ("replaced", "successor", "strangers", "other")
+                for token_hash in (
+                    "replaced",
+                    "successor",
+                    "strangers",
+                    "lapsed",
+                    "other",
+                )
             }
 
-        assert (ended, foreign, again) == (True, False, False)
+        assert (ended, foreign, expired, again) == (True, False, False, False)
         revocations = {
             token_hash: (token.revoked_at, token.revoked_reason)
             for token_hash, token in states.items()
@@ -555,5 +577,6 @@ class RefreshTokenRepositoryContract:
             "replaced": (earlier, REVOKED_USER),
             "successor": (_NOW, REVOKED_USER),
             "strangers": (None, None),
+            "lapsed": (_NOW, REVOKED_USER),
             "other": (None, None),
         }

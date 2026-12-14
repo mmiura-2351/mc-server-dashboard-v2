@@ -44,6 +44,7 @@ from mc_server_dashboard_api.servers.domain.backup_store import (
 )
 from mc_server_dashboard_api.servers.domain.bedrock_tunnel import BedrockTunnelSync
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
+    CatalogFileMatch,
     CatalogProject,
     CatalogProvider,
     CatalogSearchResponse,
@@ -3199,6 +3200,45 @@ class FakeCatalogProvider(CatalogProvider):
             raise CatalogProjectNotFoundError(project_id_or_slug)
         return project
 
+    async def versions_by_sha512(
+        self, sha512s: list[str]
+    ) -> dict[str, CatalogFileMatch]:
+        """Answer each hash with the seeded version holding a file with that
+        SHA-512, and that file. A hash no seeded file has is left out."""
+        from mc_server_dashboard_api.servers.domain.errors import (
+            CatalogUpstreamFailedError,
+        )
+
+        if self._unavailable:
+            raise CatalogUpstreamFailedError("fake unavailable")
+        wanted = set(sha512s)
+        found: dict[str, CatalogFileMatch] = {}
+        # Each project is seeded under its id and its slug; its id keys both.
+        for project_id in {p.project_id for p in self.projects.values()}:
+            for version in self.versions.get(project_id, []):
+                for file in version.files:
+                    if file.sha512 in wanted:
+                        found[file.sha512] = CatalogFileMatch(
+                            project_id=project_id, version=version, file=file
+                        )
+        return found
+
+    async def get_projects(self, project_ids: list[str]) -> dict[str, CatalogProject]:
+        """Answer each seeded project under its id, with no author, as the
+        adapter does. An id no project has is left out."""
+        from mc_server_dashboard_api.servers.domain.errors import (
+            CatalogUpstreamFailedError,
+        )
+
+        if self._unavailable:
+            raise CatalogUpstreamFailedError("fake unavailable")
+        found: dict[str, CatalogProject] = {}
+        for project_id in project_ids:
+            project = self.projects.get(project_id)
+            if project is not None:
+                found[project.project_id] = replace(project, author=None)
+        return found
+
     async def list_versions(
         self,
         project_id_or_slug: str,
@@ -3213,6 +3253,26 @@ class FakeCatalogProvider(CatalogProvider):
         if self._unavailable:
             raise CatalogUpstreamFailedError("fake unavailable")
         return self.versions.get(project_id_or_slug, [])
+
+    async def latest_versions_by_sha512(
+        self, sha512s: list[str], *, loader: str, game_versions: list[str]
+    ) -> dict[str, CatalogVersion]:
+        """Answer each hash with the first seeded version of the project that
+        has a file with that SHA-512, as :meth:`list_versions` answers (no
+        filters). A hash no seeded file has is left out."""
+        from mc_server_dashboard_api.servers.domain.errors import (
+            CatalogUpstreamFailedError,
+        )
+
+        if self._unavailable:
+            raise CatalogUpstreamFailedError("fake unavailable")
+        found: dict[str, CatalogVersion] = {}
+        for sha512 in sha512s:
+            for versions in self.versions.values():
+                if any(f.sha512 == sha512 for v in versions for f in v.files):
+                    found[sha512] = versions[0]
+                    break
+        return found
 
     async def download_file(self, url: str) -> bytes:
         from mc_server_dashboard_api.servers.domain.errors import (

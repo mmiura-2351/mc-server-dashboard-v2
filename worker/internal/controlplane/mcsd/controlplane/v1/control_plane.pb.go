@@ -1683,15 +1683,19 @@ type StartServer struct {
 	// EditFile is. A write that fails fails the start, and nothing is launched.
 	// Empty means nothing is written.
 	EditsBeforeLaunch []*EditFile `protobuf:"bytes,7,rep,name=edits_before_launch,json=editsBeforeLaunch,proto3" json:"edits_before_launch,omitempty"`
-	// server_properties_seed is the server.properties a newly created server is
-	// seeded with, rendered by the API from the server's assigned game port and a
-	// fresh RCON password (issue #2826). The Worker writes it into the working set
-	// before the launch only when nothing is at server.properties, so the server
-	// binds its assigned port with RCON on instead of Minecraft's defaults. A file,
-	// link or anything else at the name is left as it is. The Worker records it
-	// with the start, so a RestartServer's relaunch writes it on the same terms.
-	// Empty means nothing is written: a server with no assigned port. It holds the
-	// RCON password, so neither side logs it.
+	// server_properties_seed is the server.properties the API renders for each
+	// start from the server's assigned game port and a fresh RCON password
+	// (issues #2826, #4769). The Worker applies it at every launch, before the
+	// driver starts the process. With nothing at server.properties it writes the
+	// seed whole. Over a regular file it replaces the file's server-port,
+	// enable-rcon, rcon.port and rcon.password lines with the seed's and keeps
+	// every other line. Anything else at the name (a link, a FIFO, a directory, a
+	// file over the edit cap) refuses the start SERVER_PROPERTIES_UNREADABLE and is
+	// left as it is. The launch container is created with the seed's server-port
+	// and rcon.port, whatever the file names by then. The Worker records it with
+	// the start, so a RestartServer's relaunch applies it on the same terms. Empty
+	// means nothing is written and the ports are read from the file: a server with
+	// no assigned port. It holds the RCON password, so neither side logs it.
 	ServerPropertiesSeed []byte `protobuf:"bytes,8,opt,name=server_properties_seed,json=serverPropertiesSeed,proto3" json:"server_properties_seed,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
