@@ -1688,6 +1688,63 @@ async def test_check_updates_looks_modrinth_rows_up_100_hashes_a_request(
     } == answered
 
 
+async def test_check_updates_shows_a_gone_project_with_no_update(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # One row whose project Modrinth answers 404 for made the whole check raise,
+    # so the route answered 500 and no row got its update status (#4859).
+    uow = FakeUnitOfWork()
+    server = _server()
+    uow.servers.seed(server)
+    hashes = {}
+    for name in ("a", "b", "gone"):
+        hashes[name] = hashlib.sha512(f"jar-{name}".encode()).hexdigest()
+        uow.plugins.seed(
+            _plugin(
+                server_id=server.id,
+                source_project_id=f"proj-{name}",
+                source_version_id=f"old-{name}",
+                rel_path=f"mods/mod-{name}.jar",
+                filename=f"mod-{name}.jar",
+                display_name=f"Mod {name}",
+                checksum_sha512=hashes[name],
+            )
+        )
+    sent: list[httpx2.Request] = []
+
+    def _upstream(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request)
+        if request.method != "POST":
+            return httpx2.Response(404)
+        # The batch leaves out the file whose project is gone.
+        return httpx2.Response(
+            200,
+            json={
+                hashes[name]: {"id": f"new-{name}", "version_number": "2.0.0"}
+                for name in ("a", "b")
+            },
+        )
+
+    real_init = httpx2.AsyncClient.__init__
+
+    def _mock_init(self: httpx2.AsyncClient, **kwargs: Any) -> None:
+        real_init(self, transport=httpx2.MockTransport(_upstream), **kwargs)
+
+    monkeypatch.setattr(httpx2.AsyncClient, "__init__", _mock_init)
+
+    uc = CheckUpdates(uow=uow, catalog=get_catalog_provider())
+    results = await uc(community_id=_COMMUNITY, server_id=server.id)
+
+    assert [(r.method, r.url.path) for r in sent] == [
+        ("POST", "/v2/version_files/update"),
+        ("GET", "/v2/project/proj-gone/version"),
+    ]
+    assert {
+        r.plugin.display_name: r.latest_version and r.latest_version.version_id
+        for r in results
+    } == {"Mod a": "new-a", "Mod b": "new-b", "Mod gone": None}
+
+
 # -- CheckPluginUpdate --
 
 
