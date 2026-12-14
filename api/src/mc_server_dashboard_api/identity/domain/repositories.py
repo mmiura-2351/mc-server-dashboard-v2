@@ -212,6 +212,10 @@ class RefreshTokenRepository(abc.ABC):
     user row after step 2 with a plain ``SELECT``, which takes no row lock and
     so waits for no step-1 holder. Taking a session lock the transaction
     already holds (a rotation's theft response) does not block.
+
+    The expiry sweep (:meth:`delete_expired`) stands outside this order: it
+    takes no session lock and skips a row another transaction holds rather than
+    wait for it, so it never waits and cannot close a wait cycle.
     """
 
     @abc.abstractmethod
@@ -324,11 +328,13 @@ class RefreshTokenRepository(abc.ABC):
         unknown, belongs to someone else, or its session already ended or
         expired — no existence leak).
 
-        ``user_id``'s rows of the chain are revoked on a miss too. A refresh
-        that read its clock before they expired may be waiting on the session
-        lock, and must find the session ended rather than rotate it on (#4829).
-        No other request reads an expired token as a session, so a miss ends
-        none.
+        ``user_id``'s rows of the chain are revoked on a miss too, as on a hit.
+        A refresh that read its clock before they expired may be waiting on the
+        session lock, and must find the session ended rather than rotate it on
+        (#4829). So a miss still ends what is left of the named session: its
+        expired tokens are stamped, and a ``'rotated'`` predecessor still inside
+        the reuse grace window is re-stamped and can no longer be graced.
+        Another user's rows are untouched.
         """
 
     @abc.abstractmethod
@@ -365,4 +371,18 @@ class RefreshTokenRepository(abc.ABC):
 
         With both ``None`` no row is spared (the caller could not identify its
         current session).
+        """
+
+    @abc.abstractmethod
+    async def delete_expired(self, *, now: dt.datetime, limit: int) -> int:
+        """Delete at most ``limit`` tokens with ``expires_at <= now`` (#4829).
+
+        Revoked or not: every reader treats such a token as unknown. Refresh and
+        restore refuse it, logout and a superseded cookie revoke nothing for it,
+        and the session list and :meth:`revoke_by_id` see only active tokens. So
+        deleting it changes no answer.
+
+        Takes no session lock, and skips a row another transaction holds locked
+        instead of waiting for it; a later call deletes it. Returns the number
+        of rows deleted.
         """
