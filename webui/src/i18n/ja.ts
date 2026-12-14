@@ -1281,7 +1281,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.typeSub.paper": "高性能フォーク",
   "serverCreate.typeSub.fabric": "軽量Mod",
   "serverCreate.typeSub.forge": "本格Mod",
-  "serverCreate.typeSub.neoforge": "次世代Forge",
+  "serverCreate.typeSub.neoforge": "Forgeフォーク",
   // Step 2 — config & EULA (port field is direct-mode only).
   "serverCreate.portLabel": "ゲームポート",
   "serverCreate.portHint": "空いている次のポートを自動入力しました。",
