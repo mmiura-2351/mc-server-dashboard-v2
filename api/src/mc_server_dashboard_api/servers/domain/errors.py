@@ -867,6 +867,18 @@ class InvalidExportMetadataError(ServerError):
     """
 
 
+class ExportMetadataTooLargeError(ServerError):
+    """The server's export descriptor would pass the cap the import reads.
+
+    Its plugin entries have given up every manifest field the export may leave
+    out, and the descriptor is still past the 2 MiB the import reads, so the
+    import would refuse the archive (issue #5025). The export refuses it instead,
+    before it streams anything, and so does its download grant's pre-flight. The
+    owner decided an export never drops plugin rows to fit. The edge maps it to
+    409 ``export_metadata_too_large``.
+    """
+
+
 class InvalidGroupNameError(ServerError):
     """A player-group name failed its validation rules (e.g. blank, issue #276)."""
 

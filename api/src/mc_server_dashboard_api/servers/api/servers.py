@@ -172,6 +172,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     CommandDispatchError,
     CommunityNotFoundError,
     EulaNotAcceptedError,
+    ExportMetadataTooLargeError,
     FileTooLargeError,
     FinalSnapshotRefusedError,
     InvalidCpuAllocationError,
@@ -1118,7 +1119,9 @@ async def export_server(
     copy is only well-defined at rest). A server whose create seed or import did
     not finish is 409 ``creation_incomplete`` (issue #4069): its archive would
     import as a whole server that can start. The zip carries the working set plus
-    an ``export_metadata.json`` descriptor. Recorded under ``server:export``.
+    an ``export_metadata.json`` descriptor. One the import would refuse as past
+    its 2 MiB cap is 409 ``export_metadata_too_large``, before any byte is sent
+    (issue #5025). Recorded under ``server:export``.
 
     The zip is built incrementally, so it carries no ``Content-Length`` and a
     browser cannot cap it up front; a multi-GB export is therefore fetched as a
@@ -1184,6 +1187,13 @@ async def export_server(
                 recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
             )
         raise server_assigned() from exc
+    except ExportMetadataTooLargeError as exc:
+        # Its descriptor would pass the cap the import reads (issue #5025).
+        if not probing:
+            await _record_denied(
+                recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
+            )
+        raise _conflict("export_metadata_too_large") from exc
     headers = {
         "Content-Disposition": content_disposition(f"{export.server_name}.zip"),
         # A per-user body is never stored, whichever credential fetched it
@@ -1276,9 +1286,11 @@ async def issue_export_download_grant(
     same 404 / 409 the download returns is returned here instead, and the 409
     records the DENIED ``server:export`` row the download would have recorded —
     once the Web UI mints first the download is never reached, and the denial
-    would otherwise vanish from the audit log. The pre-flight also lists the
-    working-set root, the zip's first store call, so a store outage is the
-    download's 503 ``storage_unavailable`` (issue #4758).
+    would otherwise vanish from the audit log. The pre-flight also builds the
+    descriptor, so one the import would refuse is the download's 409
+    ``export_metadata_too_large`` (issue #5025), and lists the working-set root,
+    the zip's first store call, so a store outage is the download's 503
+    ``storage_unavailable`` (issue #4758).
 
     Nothing is audited on success: bytes leave the system at redemption, which
     records ``server:export`` with this same subject as actor.
@@ -1314,6 +1326,12 @@ async def issue_export_download_grant(
             recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
         )
         raise server_assigned() from exc
+    except ExportMetadataTooLargeError as exc:
+        # The pre-flight answers what the export would (issue #5025).
+        await _record_denied(
+            recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
+        )
+        raise _conflict("export_metadata_too_large") from exc
     except ServerFileNotFoundError as exc:
         raise _not_found() from exc
     except ServerFileStorageUnavailableError as exc:
