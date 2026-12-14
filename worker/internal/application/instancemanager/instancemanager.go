@@ -3337,16 +3337,18 @@ func (m *Manager) launchReserved(ctx context.Context, cmd session.Command, drive
 		return res
 	}
 
-	// Apply the start's server.properties seed at every launch (issues #2826,
-	// #4769). The API renders it for each start from the server's assigned game
-	// port and a fresh RCON password, and the driver is given its two ports, so
-	// the launch container publishes them whatever the file names when it is
-	// created. The file is the server's own code's to rewrite, so the launch
-	// never trusts its port or RCON lines. It is written past the guard above,
-	// so only into a working set the Worker holds, and past endLeftovers, so no
-	// process of the server runs and no RCON connection spans the new password.
-	// An empty seed, a server with no assigned port, writes nothing, and the
-	// driver reads the ports from the file.
+	// Apply the server.properties seed at every launch (issues #2826, #4769):
+	// the start's, or on a restart's relaunch the restart's own when it carries
+	// one (handleRestart). The API renders one for each start and each restart
+	// from the server's assigned game port and a fresh RCON password, and the
+	// driver is given its two ports, so the launch container publishes them
+	// whatever the file names when it is created. The file is the server's own
+	// code's to rewrite, so the launch never trusts its port or RCON lines. It
+	// is written past the guard above, so only into a working set the Worker
+	// holds, and past endLeftovers, so no process of the server runs and no RCON
+	// connection spans the new password. An empty seed, a server with no
+	// assigned port, writes nothing, and the driver reads the ports from the
+	// file.
 	var gamePort, rconPort int
 	if len(cmd.PropertiesSeed) > 0 {
 		var res session.CommandResult
@@ -3421,13 +3423,13 @@ func (m *Manager) launchReserved(ctx context.Context, cmd session.Command, drive
 // working set (serverproperties.FileName, an adapter this layer does not import).
 const serverPropertiesFile = "server.properties"
 
-// seededKeys are the server.properties keys a launch takes from the start's seed
-// (issue #4769): the port the platform assigned the server and the RCON triple
+// seededKeys are the server.properties keys a launch takes from its seed (issue
+// #4769): the port the platform assigned the server and the RCON triple
 // the Worker reaches it with. The seed's other line, sync-chunk-writes, is a
 // default for a new file and is never applied to an existing one.
 var seededKeys = []string{"server-port", "enable-rcon", "rcon.port", "rcon.password"}
 
-// applyPropertiesSeed writes the start's seed into the working set's
+// applyPropertiesSeed writes the launch's seed into the working set's
 // server.properties and returns the game and RCON ports the seed names. With
 // nothing at the name the seed is written whole, as a newly created server's
 // file. Over a regular file the seed's seededKeys lines replace the file's, and
@@ -3484,7 +3486,7 @@ func (m *Manager) applyPropertiesSeed(ctx context.Context, cmd session.Command, 
 	return gamePort, rconPort, session.CommandResult{CommandID: cmd.CommandID, Success: true}
 }
 
-// seedPort reads a port of the start's seed: a decimal integer in 1-65535.
+// seedPort reads a port of the launch's seed: a decimal integer in 1-65535.
 func seedPort(value string) (int, bool) {
 	p, err := strconv.Atoi(value)
 	return p, err == nil && p >= 1 && p <= 65535
@@ -4404,6 +4406,14 @@ func (m *Manager) handleRestart(ctx context.Context, cmd session.Command) sessio
 	m.mu.Lock()
 	m.reserved[cmd.ServerID] = reservation{leg: legStarting}
 	m.mu.Unlock()
+	// A restart that carries its own server.properties seed, with a fresh RCON
+	// password, relaunches on it instead of the start's (issue #4769), and
+	// launchReserved records it with the spec, so a later restart that carries
+	// none applies it rather than an older password. One that carries none
+	// relaunches on the recorded seed.
+	if len(cmd.PropertiesSeed) > 0 {
+		start.PropertiesSeed = cmd.PropertiesSeed
+	}
 	// Relaunch with the original StartServer spec under the still-held reservation;
 	// RestartServer carries no driver/jar/version of its own. Its edits are its
 	// own, written by the relaunch now that the stop has confirmed (issue #3271).

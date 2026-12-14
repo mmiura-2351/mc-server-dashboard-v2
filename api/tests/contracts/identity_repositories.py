@@ -580,3 +580,49 @@ class RefreshTokenRepositoryContract:
             "lapsed": (_NOW, REVOKED_USER),
             "other": (None, None),
         }
+
+    async def test_delete_expired_deletes_up_to_limit_tokens_past_their_expiry(
+        self, refresh_token_repository_harness: RefreshTokenRepositoryHarness
+    ) -> None:
+        # Revoked or not, any user's token at or past its expiry goes. A live
+        # one stays, a rotated predecessor still in its grace window included.
+        harness = refresh_token_repository_harness
+        expired = [
+            replace(_token(harness, "at-expiry"), expires_at=_NOW),
+            replace(
+                _token(harness, "rotated"),
+                expires_at=_NOW - dt.timedelta(days=1),
+                revoked_at=_NOW - dt.timedelta(days=2),
+                revoked_reason=REVOKED_ROTATED,
+            ),
+            replace(
+                _token(harness, "strangers", user_id=harness.other_user_id),
+                expires_at=_NOW - dt.timedelta(seconds=1),
+            ),
+        ]
+        live = [
+            _token(harness, "live"),
+            replace(
+                _token(harness, "graced"),
+                revoked_at=_NOW - dt.timedelta(seconds=5),
+                revoked_reason=REVOKED_ROTATED,
+            ),
+        ]
+        async with harness.open() as transaction:
+            for token in (*expired, *live):
+                await transaction.repository.add(token)
+            await transaction.commit()
+
+        async with harness.open() as transaction:
+            first = await transaction.repository.delete_expired(now=_NOW, limit=2)
+            second = await transaction.repository.delete_expired(now=_NOW, limit=2)
+            await transaction.commit()
+        async with harness.open() as transaction:
+            left = [
+                token.token_hash
+                for token in (*expired, *live)
+                if await transaction.repository.get_by_token_hash(token.token_hash)
+            ]
+
+        assert (first, second) == (2, 1)
+        assert left == ["live", "graced"]

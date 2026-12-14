@@ -102,6 +102,15 @@ func TestToCommandMapsPayload(t *testing.T) {
 			want: session.Command{Kind: "RestartServer", LaunchEdits: []session.FileEdit{{Path: "ops.json", Content: []byte("[]")}}},
 		},
 		{
+			// The seed a restart's relaunch applies instead of its start's (issue
+			// #4769).
+			name: "restart with a server.properties seed",
+			cmd: &controlplanev1.ApiCommand{Command: &controlplanev1.ApiCommand_Restart{Restart: &controlplanev1.RestartServer{
+				ServerPropertiesSeed: []byte("rcon.password=fresh\n"),
+			}}},
+			want: session.Command{Kind: "RestartServer", PropertiesSeed: []byte("rcon.password=fresh\n")},
+		},
+		{
 			name: "server command",
 			cmd:  &controlplanev1.ApiCommand{Command: &controlplanev1.ApiCommand_ServerCommand{ServerCommand: &controlplanev1.ServerCommand{Line: "say hi"}}},
 			want: session.Command{Kind: "ServerCommand", Line: "say hi"},
