@@ -20,6 +20,7 @@ import tarfile
 import tempfile
 import threading
 import tracemalloc
+import uuid
 import zlib
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
@@ -44,14 +45,17 @@ from mc_server_dashboard_api.storage.domain.errors import (
 from mc_server_dashboard_api.storage.domain.port import (
     API_EDIT_PUBLISHER,
     RESTORE_PUBLISHER,
+    Storage,
     SubtreeExtent,
 )
 from mc_server_dashboard_api.storage.domain.value_objects import (
     BackupKey,
     CommunityId,
+    FileVersion,
     JarKey,
     RelPath,
     ServerId,
+    VersionOrigin,
 )
 from mc_server_dashboard_api.storage.integrity.region import ReasonCode
 from tests import gzip_shapes
@@ -3441,6 +3445,126 @@ async def test_rollback_restores_and_is_reversible(
         community, server, RelPath("cfg"), versions_after[0].version_id
     )
     assert latest == b"second"
+
+
+# --- a version's origin and size (issue #4989) -----------------------------
+
+_CFG = RelPath("cfg")
+
+
+async def _rollback_to_oldest(
+    storage: Storage, community: CommunityId, server: ServerId, origin: VersionOrigin
+) -> None:
+    *_, oldest = await storage.list_file_versions(community, server, _CFG)
+    await storage.rollback_file(
+        community, server, _CFG, oldest.version_id, origin=origin
+    )
+
+
+# Each operation that captures a version, called with an origin on a ``cfg``
+# whose current content differs from its newest version.
+_CAPTURES: dict[
+    str, Callable[[Storage, CommunityId, ServerId, VersionOrigin], Awaitable[None]]
+] = {
+    "write_file": lambda storage, community, server, origin: storage.write_file(
+        community, server, _CFG, b"v3", origin=origin
+    ),
+    "delete_file": lambda storage, community, server, origin: storage.delete_file(
+        community, server, _CFG, origin=origin
+    ),
+    "retain_file_version": lambda storage, community, server, origin: (
+        storage.retain_file_version(community, server, _CFG, origin=origin)
+    ),
+    "rollback_file": _rollback_to_oldest,
+}
+
+
+# 20 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(20 * 10 + 30)
+@pytest.mark.parametrize("capture", sorted(_CAPTURES))
+async def test_a_capture_given_an_origin_lists_it_on_its_version(
+    harness: StorageHarness, capture: str
+) -> None:
+    community, server = new_scope()
+    await harness.publish(community, server, {"cfg": b"v1"})
+    await harness.storage.write_file(community, server, _CFG, b"v2")
+    origin = VersionOrigin(actor_id=uuid.uuid4(), operation="file:write")
+
+    await _CAPTURES[capture](harness.storage, community, server, origin)
+
+    newest, older = await harness.storage.list_file_versions(community, server, _CFG)
+    assert newest.origin == origin
+    assert older.origin is None
+
+
+# 18 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(18 * 10 + 30)
+async def test_a_listed_version_carries_the_size_of_its_content(
+    harness: StorageHarness,
+) -> None:
+    community, server = new_scope()
+    await harness.publish(community, server, {"cfg": b"a"})
+    await harness.storage.write_file(community, server, _CFG, b"bbb")
+    await harness.storage.write_file(community, server, _CFG, b"cc")
+
+    versions = await harness.storage.list_file_versions(community, server, _CFG)
+
+    held = [
+        await harness.storage.read_file_version(community, server, _CFG, v.version_id)
+        for v in versions
+    ]
+    assert held == [b"bbb", b"a"]
+    assert [v.size for v in versions] == [len(content) for content in held]
+
+
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(14 * 10 + 30)
+@pytest.mark.parametrize(
+    ("origin", "sidecar"),
+    [
+        (None, None),
+        (VersionOrigin(actor_id=uuid.uuid4(), operation="file:write"), None),
+        (VersionOrigin(actor_id=uuid.uuid4(), operation="file:write"), b'{"actor'),
+    ],
+    ids=["captured-without-origin", "sidecar-missing", "sidecar-not-json"],
+)
+async def test_a_version_without_a_readable_origin_lists_with_none(
+    harness: StorageHarness, origin: VersionOrigin | None, sidecar: bytes | None
+) -> None:
+    community, server = new_scope()
+    await harness.publish(community, server, {"cfg": b"v1"})
+    await harness.storage.write_file(community, server, _CFG, b"v2", origin=origin)
+    [version] = await harness.storage.list_file_versions(community, server, _CFG)
+    if origin is not None:
+        harness.put_version_sidecar(
+            community, server, _CFG, version.version_id.value, sidecar
+        )
+
+    assert await harness.storage.list_file_versions(community, server, _CFG) == [
+        FileVersion(version_id=version.version_id, size=2, origin=None)
+    ]
+
+
+# 38 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(38 * 10 + 30)
+async def test_a_pruned_version_leaves_no_origin_sidecar(
+    backend: str, tmp_path: Path
+) -> None:
+    harness = build_harness(backend, tmp_path, version_retention=2)
+    community, server = new_scope()
+    await harness.publish(community, server, {"cfg": b"v0"})
+    origin = VersionOrigin(actor_id=uuid.uuid4(), operation="file:write")
+    for n in range(1, 5):
+        await harness.storage.write_file(
+            community, server, _CFG, f"v{n}".encode(), origin=origin
+        )
+
+    listed = await harness.storage.list_file_versions(community, server, _CFG)
+
+    assert len(listed) == 2
+    assert set(harness.version_sidecars(community, server, _CFG)) == {
+        version.version_id.value for version in listed
+    }
 
 
 async def test_retain_file_version_dedups_repeated_identical_snapshots(
