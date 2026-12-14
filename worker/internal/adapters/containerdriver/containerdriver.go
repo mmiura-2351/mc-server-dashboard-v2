@@ -2727,8 +2727,8 @@ func parsePlayerList(reply string) playerList {
 	if end <= 0 {
 		return playerList{}
 	}
-	countText, _, _ := strings.Cut(rest[:end], "/")
-	n, err := strconv.ParseUint(countText, 10, 32)
+	count, _, _ := strings.Cut(rest[:end], "/")
+	n, err := strconv.ParseUint(count, 10, 32)
 	if err != nil {
 		return playerList{}
 	}
@@ -2744,9 +2744,8 @@ func parsePlayerList(reply string) playerList {
 // maxPlayerNameBytes bytes of valid UTF-8 without a control character. That one
 // rule turns away a plugin's own format, a multi-line reply and a team prefix
 // that contains ", ", and lets no text through that gRPC would refuse to send.
-// An empty text is no names. It keeps the first maxPlayerNames names, stops at
-// the first piece that fails, and allocates nothing for the rest, so a reply as
-// large as the RCON cap costs one pass over it.
+// An empty text is no names. It stops at the first piece that fails and keeps
+// only the first maxPlayerNames names, however long the reply.
 func splitPlayerNames(text string, count uint32) ([]string, bool) {
 	names := []string{}
 	var seen uint32

@@ -232,7 +232,7 @@ type MetricsSample struct {
 	MemoryBytes uint64
 	PlayerCount uint32
 	// PlayerNames are the connected players' names, at most 100, when
-	// PlayerNamesKnown is set. Unset, the driver could not read them.
+	// PlayerNamesKnown is set. It is unset when the driver could not read them.
 	PlayerNames      []string
 	PlayerNamesKnown bool
 }
