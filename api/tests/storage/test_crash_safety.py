@@ -808,8 +808,9 @@ class _CopyStoreAt(FailureSeam):
 async def test_a_write_killed_before_its_rename_leaves_the_working_set_as_it_was(
     tmp_path: Path,
 ) -> None:
-    """A process killed between a write's staging and its rename leaves no new
-    name in the working set, and the sweep reclaims what it left (issue #3989)."""
+    """A process killed between a write's staging and its rename leaves the
+    target's directory as it was, and the sweep reclaims what it left (issue
+    #3989)."""
 
     root = tmp_path / "store"
     killed = tmp_path / "killed"

@@ -1513,21 +1513,28 @@ it; the passes then refuse until this reset.
 file granularity: write to a file staged under the server's `incoming/`, fsync
 it, atomically rename it over the target, then fsync the target's directory
 (fs / remote-fs), or PUT the new object then update the pointer (object). This
-keeps a concurrent `read_file` from ever seeing a torn file, and a listing, an
-export, a folder download, a hydrate or a backup sees the target's old content
-or its new one, and no other name. Capturing the prior version into `versions/`
-(Section 5) happens **before** the overwrite, so a crash mid-write leaves both
-the old `current/` content and the retained version consistent.
+keeps a concurrent `read_file` from ever seeing a torn file, and a listing from
+ever showing the write's bytes under a name other than the target's. Capturing
+the prior version into `versions/` (Section 5) happens **before** the overwrite,
+so a crash mid-write leaves both the old `current/` content and the retained
+version consistent.
 
-**A write never shows in the working set before it lands** (issue #3989). On
-fs the new content is written to `incoming/write-<id>` under the server's
-root, outside `current/`, and only the rename puts a name in the working
-set: the target's. So a listing, an export, a folder download, a hydrate or
-a backup taken during a write holds the old state. A write that fails
-removes its staged file. A process that dies between the file's creation and
-the rename leaves it in `incoming/`, and the sweep reclaims it like any
-staging leftover (Section 4.3): at the next startup before the API serves,
-and on each periodic pass. A live write's staged file is pinned by the same
+**A write's staged bytes stay out of the working set** (issue #3989). On fs
+the new content is written to `incoming/write-<id>` under the server's root,
+outside `current/`. Before it stages anything, the write creates in
+`current/` the target's parent directories that do not exist yet; after
+that, only the rename puts a name in the working set: the target's. So a
+listing, an export, a folder download or a backup taken during a write sees
+those new parent directories, empty, and the target's old content or its new
+one, and never a staged file. A hydrate takes its lease under the per-server
+lock, which the write holds (issue #1954), so it waits for the write to end
+and holds what the write left. A write that fails removes its staged file. A
+process that dies between the file's creation and the rename leaves it in
+`incoming/`, and the sweep reclaims it like any staging leftover (Section
+4.3): at the next startup before the API serves, and on each periodic pass.
+The parent directories that a failed or killed write created stay in
+`current/`, empty: they are ordinary directories, and the Files API deletes
+them. A live write's staged file is pinned by the same
 in-process lease as a transfer's staging directory, so a pass that overlaps
 the write leaves it alone. `incoming/` and the live snapshot are on one
 filesystem, since every snapshot is renamed out of `incoming/` (Section

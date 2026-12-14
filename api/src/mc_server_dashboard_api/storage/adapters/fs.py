@@ -3364,9 +3364,11 @@ class FsStorage(Storage):
         """Stage under ``incoming/`` + fsync + atomic rename (Section 4.4).
 
         The bytes go to ``incoming/write-<id>`` under the server's root, outside
-        the working set, so the rename is the only name a write puts there: a
-        listing, an export, a hydrate or a backup taken meanwhile holds the old
-        state (issue #3989). The stage is leased before it exists, since the sweep
+        the working set, so the rename is the only name this puts in ``target``'s
+        tree; the caller has already created its parent directories. A listing, an
+        export or a backup taken meanwhile sees the target's old content or its new
+        one, and never the stage (issue #3989); a hydrate waits for the per-server
+        lock the caller holds. The stage is leased before it exists, since the sweep
         removes every unleased entry of ``incoming/``; a stage that a dead process
         left is the sweep's to reclaim. Its name is not built from the target's
         (issue #3973), so a target name of 255 bytes, ``NAME_MAX``, is written as
