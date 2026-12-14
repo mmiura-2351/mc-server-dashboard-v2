@@ -4762,11 +4762,25 @@ class RestartServer:
             )
             await self.uow.commit()
 
+        # A fresh seed, as a start's (``StartServer._launch``), so the restart
+        # rotates the RCON password too (issue #4769). The Worker applies it
+        # instead of the one its start carried. A row with no assigned port
+        # (#310) has nothing to seed, and the relaunch applies the start's.
+        seed = (
+            new_server_properties(
+                game_port=server.game_port, rcon_password=self.token_generator()
+            )
+            if server.game_port is not None
+            else b""
+        )
         # The relaunch is not noted as a sent start (issue #3766). In-process, the
         # entry the server's own start left covers it; after an API restart it is
         # not covered (issue #3854).
         outcome = await self.control_plane.restart(
-            worker_id=worker_id, server_id=server_id, edits=owed_edits
+            worker_id=worker_id,
+            server_id=server_id,
+            edits=owed_edits,
+            server_properties_seed=seed,
         )
         if is_working_set_absent_refusal(outcome):
             # The Worker refused the RELAUNCH because the id's working set is not on

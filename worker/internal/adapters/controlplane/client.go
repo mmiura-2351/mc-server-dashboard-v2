@@ -632,6 +632,7 @@ func toCommand(cmd *controlplanev1.ApiCommand) session.Command {
 		out.Force = c.Stop.GetForce()
 	case *controlplanev1.ApiCommand_Restart:
 		out.LaunchEdits = toFileEdits(c.Restart.GetEditsBeforeLaunch())
+		out.PropertiesSeed = c.Restart.GetServerPropertiesSeed()
 	case *controlplanev1.ApiCommand_ServerCommand:
 		out.Line = c.ServerCommand.GetLine()
 	case *controlplanev1.ApiCommand_Hydrate:
