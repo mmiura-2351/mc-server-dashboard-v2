@@ -23,7 +23,8 @@ Both reuse the C1 machinery rather than re-implementing it:
 
 Failure posture (import): the archive is fully validated (metadata shape AND the
 hardened entry checks — zip-slip, size, entry-count, the root
-``server.properties`` path of issue #2869, each member's name under the path rule
+``server.properties`` path of issue #2869 and its size, issue #4988, each
+member's name under the path rule
 and the member-name rule, issue #4008, and no path both a file and a directory,
 issue #4255) BEFORE the row commits, so a hostile archive is rejected (413/422)
 with NO server row created (issue #277).
@@ -64,8 +65,10 @@ from mc_server_dashboard_api.servers.application.archive_validation import (
 from mc_server_dashboard_api.servers.application.files import (
     _ZIP_READ_ERRORS,
     MAX_ARCHIVE_ENTRIES,
-    MAX_UPLOAD_BYTES,
+    MAX_DECOMPRESSED_BYTES,
+    MAX_EDIT_BYTES,
     ArchiveSpill,
+    SpilledMember,
     _archive_entries,
     _refuse_dir_at_root_properties,
     _refuse_reserved_root_name,
@@ -81,7 +84,9 @@ from mc_server_dashboard_api.servers.application.plugins import (
 )
 from mc_server_dashboard_api.servers.application.spooled_upload import size_of
 from mc_server_dashboard_api.servers.application.zip_entries import (
+    directory_bytes,
     file_faults_kept_apart,
+    has_more_entries_than,
     open_member,
 )
 from mc_server_dashboard_api.servers.domain.clock import Clock
@@ -148,6 +153,40 @@ EXPORT_METADATA_FILENAME = "export_metadata.json"
 # server binds its own tracked port and its console / graceful-stop path works out
 # of the box, just like a created one.
 _PROPERTIES_FILENAME = "server.properties"
+
+# What one member adds to the archive the export writes, at most, beyond its
+# own bytes (issue #4988): its name twice, in its local header and in its
+# directory record, each at most 847 bytes (the member-name rule), the fixed
+# fields and zip64 extras of both, its data descriptor, and the 5 bytes of the
+# deflate block its last bytes start: 1,847 bytes. The end records add 98
+# bytes once, which the rest of the 2 KiB covers.
+_MEMBER_ZIP_BYTES = 2 * 1024
+
+
+def _import_upload_bytes(max_decompressed_bytes: int, max_entries: int) -> int:
+    """The largest archive an import with these caps reads (issue #4988).
+
+    The archive the export writes of a working set at both caps, in data
+    deflate cannot shrink, as world region files are, so that such an export
+    uploads again: its members' bytes, what deflate adds to them, 5 bytes a
+    stored block of 16 KiB, which a 1,024th of them covers as it does for a
+    backup's gzip (``MAX_BACKUP_UPLOAD_BYTES``), and :data:`_MEMBER_ZIP_BYTES`
+    for each member.
+    """
+
+    return (
+        max_decompressed_bytes
+        + max_decompressed_bytes // 1024
+        + max_entries * _MEMBER_ZIP_BYTES
+    )
+
+
+# The largest archive the import reads (issue #4988): 8 GiB, the size a backup
+# is held to, plus 8 MiB, plus 2 KiB for each of 10,000 members, which is
+# 8,618,803,200 bytes. The import route's body limit is this and the envelope.
+MAX_IMPORT_UPLOAD_BYTES = _import_upload_bytes(
+    MAX_DECOMPRESSED_BYTES, MAX_ARCHIVE_ENTRIES
+)
 
 # The cap on the (decompressed) metadata descriptor (issue #4836). The export
 # writes an entry for each plugin row, and the entries of the 388 most-downloaded
@@ -278,12 +317,18 @@ def _validate_import_archive(
     ``a`` (issue #4255): a path is a file or a directory, never both. Only what
     the publish writes is compared, by the path it writes: the metadata member
     and the directory headers are left out, as the publish skips them.
+
+    A root ``server.properties`` over :data:`MAX_EDIT_BYTES` (4 MiB) is
+    :class:`FileTooLargeError` (issue #4988). The publish reads that member
+    whole and parses it to re-apply the platform's keys, which took about 32
+    bytes of memory for each byte of it; the Worker reads no larger one, and the
+    files API writes none.
     """
 
     # Each path the publish writes a file at, ending in ``/`` so that only a
     # path below it starts with it.
     written: set[str] = set()
-    for entry_path, _size in _archive_entries(
+    for entry_path, size in _archive_entries(
         EXPORT_METADATA_FILENAME + ".zip",  # route to the zip branch
         content,
         max_bytes=max_bytes,
@@ -312,6 +357,8 @@ def _validate_import_archive(
         # must import again.
         _refuse_unstorable(entry_path, is_dir=False)
         path = str(PurePosixPath(entry_path))
+        if path == _PROPERTIES_FILENAME and size > MAX_EDIT_BYTES:
+            raise FileTooLargeError(str(size))
         if path != EXPORT_METADATA_FILENAME:
             written.add(f"{path}/")
     # Sorted, a path with any below it is followed by one of those.
@@ -326,6 +373,31 @@ def _validate_import_archive(
         for info in zf.infolist():
             if info.is_dir():
                 _refuse_reserved_root_name(info.filename)
+
+
+def _refuse_a_costly_directory(content: BinaryIO, *, max_entries: int) -> None:
+    """Refuse a zip directory larger than ``max_entries`` members' (issue #4988).
+
+    Opening a zip reads its central directory whole and builds an entry for
+    each record in it, before any cap on the members can be checked: a crafted
+    directory of 2,000,000 records in 90 MiB took 7.3 s and 692 MiB, and the
+    cost grows with its size. The import opens its archive four times, and the
+    archive may be as large as :data:`MAX_IMPORT_UPLOAD_BYTES`. So the end
+    record is read first, and a directory of more bytes than
+    :data:`_MEMBER_ZIP_BYTES` for each member the cap admits, or of more records
+    than the cap, is :class:`FileTooLargeError`, the answer more members than
+    the cap get. A body that is no zip is left to the metadata read, which
+    refuses it.
+    """
+
+    with file_faults_kept_apart(content) as archive:
+        if not zipfile.is_zipfile(archive):
+            return
+        size = directory_bytes(archive)
+        if size > max_entries * _MEMBER_ZIP_BYTES or has_more_entries_than(
+            archive, max_entries
+        ):
+            raise FileTooLargeError(str(size))
 
 
 async def _load(
@@ -530,8 +602,11 @@ class ImportServer:
     owns. Each read takes it where it lies, and the read of the entries to
     publish decompresses them into an :class:`~.files.ArchiveSpill`, from which
     the publish writes each one. So what an import holds in memory does not grow
-    with its size, but for the archive's ``server.properties``, read whole to
-    re-apply the platform's keys.
+    with its size, but for the archive's root ``server.properties``, read whole
+    to re-apply the platform's keys. The dry run refuses one over
+    :data:`MAX_EDIT_BYTES`, and the publish reads and parses it on a thread
+    (issue #4988): on the event loop, one of 4 MiB held every other request for
+    about 1.3 s.
 
     On publish, the imported ``server.properties`` has every platform-managed key
     re-applied (issue #2621) via :func:`apply_platform_properties`: the archive
@@ -561,9 +636,18 @@ class ImportServer:
     import cancelled before its last member, leaves a server that cannot start,
     while a failure of the plugin rows leaves its whole working set startable.
 
-    The caps are fields (not bare constants) so a test can inject tiny caps and
-    trip the size / entry-count guards with a small archive; production wiring uses
-    the defaults.
+    The archive may decompress to :data:`MAX_DECOMPRESSED_BYTES` (8 GiB), the
+    size a backup is held to, in at most :data:`MAX_ARCHIVE_ENTRIES` (10,000)
+    members, directories included, so a server that can be backed up can be
+    exported and imported (issue #4988); the files upload's extract keeps its
+    512 MiB. The upload may be as large as the export of a working set at both
+    caps (:attr:`max_upload_bytes`), and a zip directory larger than that many
+    members' is refused before the archive is opened
+    (:func:`_refuse_a_costly_directory`). All three are
+    :class:`FileTooLargeError`. The two caps are fields (not bare constants) so a
+    test can inject tiny caps and trip the guards with a small archive, and the
+    upload cap follows from them by the rule the defaults follow; production
+    wiring uses the defaults.
 
     Import is a Bedrock enablement path like the two install paths (issue #1551):
     re-creating the exported plugin set runs the SAME Geyser detection and
@@ -574,9 +658,16 @@ class ImportServer:
 
     create_server: CreateServer
     file_store: FileStore
-    max_bytes: int = MAX_UPLOAD_BYTES
+    max_decompressed_bytes: int = MAX_DECOMPRESSED_BYTES
     max_entries: int = MAX_ARCHIVE_ENTRIES
     bedrock_port_range: PortRange | None = None
+
+    @property
+    def max_upload_bytes(self) -> int:
+        """The largest archive this import reads: what its caps let the export
+        write (:func:`_import_upload_bytes`)."""
+
+        return _import_upload_bytes(self.max_decompressed_bytes, self.max_entries)
 
     async def __call__(
         self,
@@ -589,14 +680,17 @@ class ImportServer:
         # first (issue #3988).
         ServerName(name)
         size = size_of(content)
-        if size > self.max_bytes:
+        if size > self.max_upload_bytes:
             raise FileTooLargeError(str(size))
 
         # Every read of the archive runs on the archive-validation pool: on the
         # event loop it would stall every other request (issue #1620), and on the
         # default executor a few such imports would starve everything else that
         # runs there (issue #3912). Opening the zip parses its whole directory,
-        # so even the metadata read costs seconds for a crafted archive.
+        # so the directory's size and records are judged before it is opened.
+        await run_archive_validation(
+            _refuse_a_costly_directory, content, max_entries=self.max_entries
+        )
         metadata = await run_archive_validation(_parse_metadata, content)
         # The plugin entries are checked there too: a descriptor at its caps
         # takes about 200 ms to check (issue #4836).
@@ -611,7 +705,7 @@ class ImportServer:
             _validate_import_archive,
             self.file_store,
             content,
-            max_bytes=self.max_bytes,
+            max_bytes=self.max_decompressed_bytes,
             max_entries=self.max_entries,
         )
         with ArchiveSpill() as spill:
@@ -641,7 +735,7 @@ class ImportServer:
             spill.fill,
             EXPORT_METADATA_FILENAME + ".zip",  # route to the zip branch
             content,
-            max_bytes=self.max_bytes,
+            max_bytes=self.max_decompressed_bytes,
             max_entries=self.max_entries,
         )
 
@@ -871,12 +965,15 @@ class ImportServer:
                     # server carries no assignment and the source deployment's pack
                     # URL means nothing here. The fill-in password reuses
                     # CreateServer's injected token generator so it is a fresh secret
-                    # (and deterministic under test).
-                    data = apply_platform_properties(
-                        await asyncio.to_thread(spill.read, member),
+                    # (and deterministic under test). The file is read and parsed
+                    # on a thread: a file at the 4 MiB the dry run admits held the
+                    # event loop for about 1.3 s (issue #4988).
+                    data = await asyncio.to_thread(
+                        _with_platform_properties,
+                        spill,
+                        member,
                         game_port=game_port,
                         rcon_password=self.create_server.token_generator(),
-                        resource_pack=None,
                     )
                 # Each member's write relies on the lifecycle lock (issues #3927,
                 # #4045); a loss stops the rest.
@@ -974,6 +1071,24 @@ class ImportServer:
                 extra={"server_id": str(server.id.value)},
             )
             raise WorkingSetSeedFailedError(str(server.id.value)) from exc
+
+
+def _with_platform_properties(
+    spill: ArchiveSpill,
+    member: SpilledMember,
+    *,
+    game_port: int | None,
+    rcon_password: str,
+) -> bytes:
+    """The spilled ``server.properties`` ``member``, the platform's keys re-applied
+    for a server with no resource pack (:meth:`ImportServer._publish_working_set`)."""
+
+    return apply_platform_properties(
+        spill.read(member),
+        game_port=game_port,
+        rcon_password=rcon_password,
+        resource_pack=None,
+    )
 
 
 @dataclass(frozen=True)

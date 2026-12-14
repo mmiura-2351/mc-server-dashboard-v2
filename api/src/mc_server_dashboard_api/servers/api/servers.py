@@ -120,12 +120,12 @@ from mc_server_dashboard_api.servers.application.command_dispatch import (
     WORKER_UNAVAILABLE_REASON,
 )
 from mc_server_dashboard_api.servers.application.export_import import (
+    MAX_IMPORT_UPLOAD_BYTES,
     ExportServer,
     ImportServer,
     ResolveServerExport,
     export_download_grant_resource,
 )
-from mc_server_dashboard_api.servers.application.files import MAX_UPLOAD_BYTES
 from mc_server_dashboard_api.servers.application.game_sessions import ListGameSessions
 from mc_server_dashboard_api.servers.application.lifecycle import (
     RestartServer,
@@ -725,7 +725,9 @@ async def create_server(
     status_code=status.HTTP_201_CREATED,
 )
 @request_body_limit(
-    MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES, reason="file_too_large", upload=True
+    MAX_IMPORT_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES,
+    reason="file_too_large",
+    upload=True,
 )
 async def import_server(
     community_id: uuid.UUID,
@@ -755,6 +757,17 @@ async def import_server(
     ``server_id`` only while the row still exists: once the import's lifecycle
     lock is lost, a delete can remove the server, which leaves nothing to delete
     (issue #4416).
+
+    **The caps (issue #4988).** An archive whose members decompress to more than
+    8 GiB in all, the size a backup is held to, or that holds more than 10,000
+    members, directories and ``export_metadata.json`` included, is 413
+    ``file_too_large``, refused before the row is created. So is a file part over
+    8,618,803,200 bytes, which is what the export writes of a working set at both
+    caps whose data deflate cannot shrink: 8 GiB, plus 8 MiB, plus 2 KiB for each
+    member. The request body limit is that plus 1 MiB of multipart envelope. A
+    zip directory larger than 10,000 members' (2 KiB each) is refused the same
+    way, before the archive is opened, and so is a root ``server.properties``
+    over 4 MiB, the most the Worker reads.
 
     **An archive that does not read (issue #3769).** A body the zip reader fails
     on — not a zip at all, cut short, damage the reader detects in a member, or an
@@ -870,8 +883,9 @@ async def import_server(
         # on ``reason`` exactly as the files-API doors do.
         raise _unprocessable(exc.reason) from exc
     except FileTooLargeError as exc:
-        # The uploaded archive (or its cumulative extracted size / entry count)
-        # exceeded the caps reused from the upload path (issue #262).
+        # The uploaded archive, its zip directory, its cumulative extracted size,
+        # its entry count or its root server.properties exceeded the import's
+        # caps (issues #262, #4988).
         raise _too_large() from exc
     except PortAlreadyTakenError as exc:
         # Import assigns the game port itself (#243), but the assignment is a
@@ -1132,6 +1146,10 @@ async def export_server(
     download cookie, which authenticates the browser's retry of an interrupted
     transfer once the grant's own window has closed (issue #2373). Every
     credential runs the same ``file:read`` gate, and the response is identical.
+
+    A file of 2 GiB or more is written in zip64 form, as is one deflate could
+    take past 2 GiB, a twentieth short of it; every smaller one is written as
+    before. Without it the zip broke off once such a file was sent (issue #4988).
 
     The response names itself ``{server name}.zip`` via ``Content-Disposition``
     (issue #2357), so a client that navigates the URL without supplying a filename

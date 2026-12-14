@@ -137,6 +137,20 @@ def file_faults_kept_apart(archive: IO[bytes]) -> Iterator[BinaryIO]:
         raise fault.error from None
 
 
+def directory_bytes(archive: BinaryIO) -> int:
+    """The size of ``archive``'s central directory, as its end record says.
+
+    ``archive`` is an archive :func:`zipfile.is_zipfile` accepts. ``ZipFile``
+    reads that many bytes whole when it opens the archive, before it parses a
+    record of them, and so does :func:`has_more_entries_than`. Only the end
+    record is read here, with zipfile's own reader, so a zip64 record overrides
+    the classic one.
+    """
+
+    size: int = zipfile._EndRecData(archive)[_DIRECTORY_SIZE]  # type: ignore[attr-defined]
+    return size
+
+
 def has_more_entries_than(archive: BinaryIO, cap: int) -> bool:
     """Whether ``ZipFile`` would build more than ``cap`` entries for ``archive``.
 

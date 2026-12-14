@@ -64,6 +64,9 @@ from mc_server_dashboard_api.servers.api.files import (
 from mc_server_dashboard_api.servers.application.backups import (
     MAX_BACKUP_UPLOAD_BYTES,
 )
+from mc_server_dashboard_api.servers.application.export_import import (
+    MAX_IMPORT_UPLOAD_BYTES,
+)
 from mc_server_dashboard_api.servers.application.files import (
     MAX_EDIT_BYTES,
     MAX_UPLOAD_BYTES,
@@ -881,6 +884,7 @@ def test_a_limit_must_be_positive() -> None:
 # whose refusals are logged (issue #3365).
 _API = "/api/communities/{community_id}/servers"
 _UPLOAD_LIMIT = MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES
+_IMPORT_LIMIT = MAX_IMPORT_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES
 _EXPECTED_OVERRIDES: dict[tuple[str, str], tuple[int, str, bool]] = {
     ("PUT", f"{_API}/{{server_id}}/files"): (
         MAX_WRITE_BODY_BYTES,
@@ -892,7 +896,7 @@ _EXPECTED_OVERRIDES: dict[tuple[str, str], tuple[int, str, bool]] = {
         "file_too_large",
         True,
     ),
-    ("POST", f"{_API}/import"): (_UPLOAD_LIMIT, "file_too_large", True),
+    ("POST", f"{_API}/import"): (_IMPORT_LIMIT, "file_too_large", True),
     ("POST", f"{_API}/{{server_id}}/backups/upload"): (
         MAX_BACKUP_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES,
         "too_large",
@@ -1070,6 +1074,51 @@ async def test_the_real_app_refuses_an_endless_file_write_within_its_limit(
     # An ordinary response: it went out through every middleware.
     assert result.headers["x-correlation-id"]
     assert result.headers["x-content-type-options"] == "nosniff"
+
+
+@pytest.mark.parametrize(
+    ("declared", "status", "reason"),
+    [
+        pytest.param(_IMPORT_LIMIT, 422, "invalid_archive", id="at-the-limit"),
+        pytest.param(_IMPORT_LIMIT + 1, 413, "file_too_large", id="one-byte-past"),
+    ],
+)
+async def test_the_real_app_reads_an_import_declared_at_its_limit(
+    shared_app: FastAPI,
+    body_credential: dict[str, str],
+    declared: int,
+    status: int,
+    reason: str,
+) -> None:
+    # The import takes an export of up to 8 GiB (issue #4988). A body declared
+    # at its limit is read, and answered by the import itself, which finds no
+    # zip in it; one byte past is refused before a byte is read.
+    _sign_in(shared_app)
+    boundary = "import-limit"
+    body = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="name"\r\n\r\n'
+        f"imported\r\n--{boundary}\r\n"
+        'Content-Disposition: form-data; name="file"; filename="export.zip"\r\n'
+        "Content-Type: application/zip\r\n\r\n"
+        f"not a zip\r\n--{boundary}--\r\n"
+    ).encode()
+
+    async with shared_app.router.lifespan_context(shared_app):
+        result = await _request(
+            shared_app,
+            "POST",
+            "/api/communities/00000000-0000-0000-0000-000000000001/servers/import",
+            iter([body]),
+            headers={
+                "content-type": f"multipart/form-data; boundary={boundary}",
+                "content-length": str(declared),
+                **body_credential,
+            },
+        )
+
+    assert (result.status, result.json()["reason"]) == (status, reason)
+    assert result.consumed == (len(body) if status == 422 else 0)
 
 
 async def test_the_real_app_refuses_an_endless_anonymous_json_body(
