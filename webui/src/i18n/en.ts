@@ -780,6 +780,15 @@ export const en = {
   // clears it; fewer plugin rows do.
   "serverDetail.exportMetadataTooLarge":
     "Could not export the server: the details of its plugins or mods are too large for an import to read, so nothing was exported. Remove some plugins or mods, then export again.",
+  // 409 export_too_many_files / export_too_large from either Export's grant
+  // mint (#4988): the zip would pass the import's caps, 10,000 members or 8 GiB,
+  // its export_metadata.json counted in both. A backup holds up to 1,000,000
+  // files but 8 GiB too, so only the file count points at it; a folder download
+  // from the Files tab has no cap.
+  "serverDetail.exportTooManyFiles":
+    "Could not export the server: it has more than the 9,999 files an import takes, so nothing was exported. To keep a copy of its files, download a backup from the Backups tab, or its folders from the Files tab.",
+  "serverDetail.exportTooLarge":
+    "Could not export the server: its files and the export's export_metadata.json total more than the 8 GiB an import takes, so nothing was exported. To keep a copy of its files, download its folders from the Files tab.",
   "serverDetail.deleted": "Server deleted.",
   "serverDetail.error.notStopped": "Stop the server before making this change.",
   // The at-rest precondition (409 server_unsettled). Shared by the danger-zone
@@ -1575,9 +1584,10 @@ export const en = {
   // Import tab.
   "serverCreate.import.heading": "Import from a ZIP export",
   // The import's caps (issue #4988). Its descriptor is a member too, so a server
-  // of 10,000 files is one past the 10,000-member cap.
+  // of 10,000 files is one past the 10,000-member cap, and its bytes count
+  // toward the 8 GiB.
   "serverCreate.import.hint":
-    "Upload a ZIP exported from another instance. The name below applies; the source server's EULA acceptance carries over with its files. The server's files may total up to 8 GiB, and must number fewer than 10,000.",
+    "Upload a ZIP exported from another instance. The name below applies; the source server's EULA acceptance carries over with its files. The server's files, with the archive's export_metadata.json, may total up to 8 GiB, and must number fewer than 10,000.",
   "serverCreate.import.fileLabel": "Export archive (.zip)",
   "serverCreate.import.submit": "Import server",
   "serverCreate.import.importing": "Importing…",
@@ -1627,7 +1637,7 @@ export const en = {
   "serverCreate.import.error.seed_failed_deleted":
     "The server was created, but it was deleted before the import finished, so nothing is left. Import it again.",
   "serverCreate.import.tooLarge":
-    "That archive is too large to import. An import takes a server whose files total at most 8 GiB and number fewer than 10,000, and whose server.properties is at most 4 MiB.",
+    "That archive is too large to import. An import takes a server whose files, with the archive's export_metadata.json, total at most 8 GiB and number fewer than 10,000, and whose server.properties is at most 4 MiB.",
 
   // Community settings (WEBUI_SPEC.md 6.10) — one contiguous block to minimise
   // merge conflicts with the sibling Roles/Grants/Groups/Audit tab PRs.

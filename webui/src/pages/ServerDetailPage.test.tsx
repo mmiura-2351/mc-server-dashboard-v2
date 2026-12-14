@@ -2422,13 +2422,23 @@ describe("ServerDetailPage export (minted grant, #2353)", () => {
     expect(clicks).toHaveLength(0);
   });
 
-  it.each(["actions-bar", "danger-zone"])(
-    "says why when the %s mint refuses a descriptor the import would refuse (#5025)",
-    async (surface) => {
+  it.each(
+    (["actions-bar", "danger-zone"] as const).flatMap((surface) =>
+      (
+        [
+          // A descriptor past the 2 MiB the import reads (#5025).
+          ["export_metadata_too_large", "serverDetail.exportMetadataTooLarge"],
+          // A zip past the import's member or byte cap (#4988).
+          ["export_too_many_files", "serverDetail.exportTooManyFiles"],
+          ["export_too_large", "serverDetail.exportTooLarge"],
+        ] as const
+      ).map(([reason, key]) => [surface, reason, key] as const),
+    ),
+  )(
+    "says why when the %s mint refuses an archive the import would refuse (%s)",
+    async (surface, reason, key) => {
       routeGet({ srv: released });
-      mockApi.post.mockRejectedValue(
-        new ApiError(409, { reason: "export_metadata_too_large" }),
-      );
+      mockApi.post.mockRejectedValue(new ApiError(409, { reason }));
       renderPage();
 
       await screen.findByText("survival");
@@ -2445,9 +2455,7 @@ describe("ServerDetailPage export (minted grant, #2353)", () => {
         }),
       );
 
-      expect(
-        await screen.findByText(t("serverDetail.exportMetadataTooLarge")),
-      ).toBeInTheDocument();
+      expect(await screen.findByText(t(key))).toBeInTheDocument();
       expect(clicks).toHaveLength(0);
     },
   );

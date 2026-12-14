@@ -630,6 +630,12 @@ export const ja: Record<TranslationKey, string> = {
   // 409 export_metadata_too_large on either Export's grant mint (#5025); see en.ts.
   "serverDetail.exportMetadataTooLarge":
     "サーバーをエクスポートできませんでした: プラグインやModの情報が大きすぎてインポートで読み込めないため、何もエクスポートしていません。プラグインやModをいくつか削除してから、もう一度エクスポートしてください。",
+  // 409 export_too_many_files / export_too_large on either Export's grant mint
+  // (#4988); see en.ts.
+  "serverDetail.exportTooManyFiles":
+    "サーバーをエクスポートできませんでした: ファイル数がインポートで扱える 9,999 個を超えているため、何もエクスポートしていません。ファイルのコピーを残すには、バックアップタブからバックアップをダウンロードするか、ファイルタブからフォルダをダウンロードしてください。",
+  "serverDetail.exportTooLarge":
+    "サーバーをエクスポートできませんでした: ファイルとエクスポートの export_metadata.json の合計が、インポートで扱える 8 GiB を超えているため、何もエクスポートしていません。ファイルのコピーを残すには、ファイルタブからフォルダをダウンロードしてください。",
   "serverDetail.deleted": "サーバーを削除しました。",
   "serverDetail.error.notStopped":
     "この変更を行う前にサーバーを停止してください。",
@@ -1356,7 +1362,7 @@ export const ja: Record<TranslationKey, string> = {
   // Import tab.
   "serverCreate.import.heading": "ZIPエクスポートからインポート",
   "serverCreate.import.hint":
-    "別のインスタンスからエクスポートしたZIPをアップロードします。下記の名前が適用されます。元のサーバーのEULAへの同意は、そのファイルとともに引き継がれます。サーバーのファイルは合計 8 GiB まで、数は 10,000 未満である必要があります。",
+    "別のインスタンスからエクスポートしたZIPをアップロードします。下記の名前が適用されます。元のサーバーのEULAへの同意は、そのファイルとともに引き継がれます。サーバーのファイルは、アーカイブの export_metadata.json を含めて合計 8 GiB まで、数は 10,000 未満である必要があります。",
   "serverCreate.import.fileLabel": "エクスポートアーカイブ（.zip）",
   "serverCreate.import.submit": "サーバーをインポート",
   "serverCreate.import.importing": "インポートしています…",
@@ -1385,7 +1391,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.import.error.seed_failed_deleted":
     "サーバーは作成されましたが、インポートが完了する前に削除されたため、何も残っていません。もう一度インポートしてください。",
   "serverCreate.import.tooLarge":
-    "そのアーカイブはインポートするには大きすぎます。インポートできるのは、ファイルの合計が 8 GiB 以下、ファイル数が 10,000 未満、server.properties が 4 MiB 以下のサーバーです。",
+    "そのアーカイブはインポートするには大きすぎます。インポートできるのは、ファイルの合計がアーカイブの export_metadata.json を含めて 8 GiB 以下、ファイル数が 10,000 未満、server.properties が 4 MiB 以下のサーバーです。",
 
   // Community settings (WEBUI_SPEC.md 6.10).
   "communitySettings.loading": "読み込み中…",

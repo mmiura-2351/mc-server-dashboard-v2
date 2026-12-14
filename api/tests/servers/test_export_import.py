@@ -32,6 +32,7 @@ import struct
 import threading
 import tracemalloc
 import uuid
+import warnings
 import zipfile
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import replace
@@ -63,6 +64,8 @@ from mc_server_dashboard_api.servers.application.plugins import (
 from mc_server_dashboard_api.servers.domain.display_name import checked_display_name
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    ExportTooLargeError,
+    ExportTooManyFilesError,
     FileTooLargeError,
     InvalidExportMetadataError,
     InvalidFilePathError,
@@ -1021,6 +1024,81 @@ async def test_an_export_at_the_import_caps_imports_and_one_byte_more_does_not(
     assert len(uow.servers.by_id) == 0
 
 
+@pytest.mark.parametrize("backend", ["fs", "object"])
+async def test_an_export_at_its_limits_imports_and_one_past_either_is_refused(
+    backend: str, tmp_path: Path
+) -> None:
+    # The descriptor is a member, so the export's limits are the import's caps
+    # less it: one file fewer than the member cap, and the byte cap less the
+    # descriptor's bytes (issue #4988). Small caps are injected into both doors
+    # and the import. At the limits the export goes ahead and imports; one file
+    # or one byte more is refused by both doors.
+    max_decompressed, max_entries = 64 * 1024, 4
+    store = _storage_file_store(backend, tmp_path)
+    community = CommunityId(uuid.uuid4())
+    server_id = ServerId(uuid.uuid4())
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_server(community_id=community.value, server_id=server_id.value))
+    resolve = ResolveServerExport(
+        uow=uow,
+        clock=FakeClock(_NOW),
+        file_store=store,
+        max_decompressed_bytes=max_decompressed,
+        max_entries=max_entries,
+    )
+    export = ExportServer(
+        uow=uow,
+        clock=FakeClock(_NOW),
+        file_store=store,
+        max_decompressed_bytes=max_decompressed,
+        max_entries=max_entries,
+    )
+
+    async def exported() -> bytes:
+        started = await export(community_id=community, server_id=server_id)
+        return await _drain(started.stream)
+
+    async def write(path: str, size: int) -> None:
+        await store.write_file(
+            community_id=community,
+            server_id=server_id,
+            rel_path=path,
+            content=bytes(size),
+        )
+
+    with zipfile.ZipFile(io.BytesIO(await exported())) as zf:
+        descriptor = zf.getinfo(EXPORT_METADATA_FILENAME).file_size
+
+    # Nested, so the count descends as the zip's walk does.
+    data = max_decompressed - descriptor
+    await write("a.txt", data - 2)
+    await write("world/b.dat", 1)
+    await write("world/region/c.mca", 1)
+    await resolve(community_id=community, server_id=server_id)
+    archive = await exported()
+    dst_uow = FakeUnitOfWork()
+    await ImportServer(
+        create_server=_create_server(dst_uow, store),
+        file_store=store,
+        max_decompressed_bytes=max_decompressed,
+        max_entries=max_entries,
+    )(community_id=community, name="fresh", content=io.BytesIO(archive))
+    assert len(dst_uow.servers.by_id) == 1
+
+    await write("a.txt", data - 1)
+    with pytest.raises(ExportTooLargeError):
+        await resolve(community_id=community, server_id=server_id)
+    with pytest.raises(ExportTooLargeError):
+        await export(community_id=community, server_id=server_id)
+
+    await write("a.txt", data - 2)
+    await write("world/d.txt", 0)
+    with pytest.raises(ExportTooManyFilesError):
+        await resolve(community_id=community, server_id=server_id)
+    with pytest.raises(ExportTooManyFilesError):
+        await export(community_id=community, server_id=server_id)
+
+
 async def test_import_refuses_a_zip_directory_larger_than_its_members_take() -> None:
     # Opening a zip reads its directory whole and builds an entry for each of
     # its records (issue #4988). A directory past 2 KiB for each member the cap
@@ -1087,6 +1165,34 @@ async def test_import_refuses_a_root_server_properties_over_4_mib() -> None:
             content=archive(MAX_EDIT_BYTES + 1),
         )
     assert len(over_uow.servers.by_id) == 0
+
+
+async def test_import_reads_only_the_last_of_several_root_server_properties() -> None:
+    # Members of one name are admitted, and the last one wins, as on the files
+    # upload's extract. The import parsed every root server.properties, about
+    # 1.45 s a copy at 4 MiB, and 8 GiB holds about 2,000 copies (issue #4988).
+    # It now reads and writes only the one it publishes.
+    buf = io.BytesIO()
+    with warnings.catch_warnings():
+        # zipfile warns of a duplicate name, and writes it.
+        warnings.simplefilter("ignore", UserWarning)
+        with zipfile.ZipFile(buf, mode="w") as zf:
+            zf.writestr(EXPORT_METADATA_FILENAME, _metadata())
+            for motd in ("first", "second", "last"):
+                zf.writestr("server.properties", f"motd={motd}\n")
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    server = await ImportServer(
+        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+    )(community_id=CommunityId(uuid.uuid4()), name="fresh", content=buf)
+
+    published = [
+        _parse_properties(content)
+        for path, content in dst_store.writes
+        if path == "server.properties"
+    ]
+    # The create's seed, then the archive's last copy, its keys re-applied.
+    assert [props.get("motd") for props in published][1:] == ["last"]
+    assert published[-1]["server-port"] == str(server.game_port)
 
 
 async def test_import_counts_directory_members_toward_the_entry_cap() -> None:
