@@ -526,7 +526,7 @@ here when it is added, so the blob does not accumulate undocumented keys.
 | `resolved_jar_source` | string (source fingerprint) | **system** — written by the start use case alongside `resolved_jar_sha256`; records the catalog's published digest or URL so a subsequent start can detect upstream updates without re-downloading. Format: `"{algorithm}:{hash}"` (e.g. `sha1:ab…`, `sha256:cd…`) or `"url:{download_url}"` (Fabric) |
 | `delivered_jar_sha256` | string (JAR content hash) | **system** — written by a start once its hydrate, which carried `resolved_jar_sha256`, has landed on the Worker; the JAR-change warning of a start that skips the hydrate compares against it ([`STORAGE.md`](STORAGE.md) Section 8, "JAR posture") |
 | `snapshot_interval_seconds` | integer seconds | **operator** — per-server snapshot-cadence override (FR-DATA-7), clamped up to the configured floor; at most 31,536,000 (one year), and a larger value is refused (`422`, issue #4940) |
-| `memory_limit_mb` | integer mebibytes (MiB) | **operator** — per-server memory limit; absent means no limit (the JVM heap stays at its default). The worker derives the JVM heap from it; the `container` driver also enforces it as a *hard* ceiling (see [`CONFIGURATION.md`](CONFIGURATION.md) Section 6.3) |
+| `memory_limit_mb` | integer mebibytes (MiB) | **operator** — per-server memory limit; absent means the operator's `memory_limit.max_mb` when one is set, read at each start ([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.9, issue #4772), and no limit otherwise (the JVM heap stays at its default); a stored value above a later-lowered `max_mb` runs at `max_mb` and is not rewritten (issue #5042). A running server keeps the limit it started with until it is stopped and started (a Restart does not apply a new ceiling), while after an API restart placement counts it as if it had started under the new ceiling. The worker derives the JVM heap from it; the `container` driver also enforces it as a *hard* ceiling (see [`CONFIGURATION.md`](CONFIGURATION.md) Section 6.3) |
 | `cpu_millis` | integer millicores (1000 = one core) | **operator** — per-server CPU allocation; absent means no allocation (the driver's default share). A **soft, rough relative share** (owner decision), not a hard cap; the `container` driver translates it to a relative weight `CPUShares` that bites only under contention (see [`CONFIGURATION.md`](CONFIGURATION.md) Section 6.3) |
 
 The operator-settable keys are validated on write (a bad value is `422`), and
@@ -978,7 +978,7 @@ by the `plugin:read` / `plugin:manage` permission codes (Appendix A).
 | `description` | text nullable | optional description |
 | `loader_type` | text | `mod` / `plugin` (CHECK enum) — the loader family the jar targets |
 | `source` | text | `local` / `modrinth` / `geyser` / `unknown` (CHECK enum). `geyser` is GeyserMC's own download API, the only publisher of the Floodgate-Spigot build Modrinth does not carry for Paper ([`BEDROCK.md`](BEDROCK.md)). `unknown` is provenance lost in a backup restore: a jar re-ingested against the restored filesystem is matched by `checksum_sha512` against catalog installs elsewhere to recover its origin, and marked `unknown` only when no match is found — so the loss is recorded honestly instead of asserting a `local` manual upload. `modrinth` / `geyser` are the catalog sources whose latest version is re-resolvable, so only they support an in-place update check; a `local` upload or an `unknown` row has no upstream |
-| `source_project_id` | text nullable | catalog project id, when catalog-sourced; the key catalog dependencies are matched against first. A dependency is also present when its project's id or slug equals a manifest id a row provides (`mod_identifier` or `provides`): a jar uploaded by hand has no project id, and that is how it satisfies one (#4742, #4915). An install stores the project's canonical id even when the request named its slug, so the one-version-per-project guard sees an install by slug and one by id as the same project (#4738). A row from an install by slug made before that fix holds the slug; the guard also matches the identifier the request sends, so an install that names that slug is refused against it, while one that names the canonical id still passes and adds a second row, as before the fix |
+| `source_project_id` | text nullable | catalog project id, when catalog-sourced; the key catalog dependencies are matched against first. A dependency is also present when its project's id or slug equals a manifest id a row provides (`mod_identifier` or `provides`): a jar uploaded by hand has no project id, and that is how it satisfies one (#4742, #4915). The Plugins checklist makes no catalog request, so it knows a slug only as a row's `catalog_dependencies` stored it ([`../ui/WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 6.14). An install stores the project's canonical id even when the request named its slug, so the one-version-per-project guard sees an install by slug and one by id as the same project (#4738). A row from an install by slug made before that fix holds the slug; the guard also matches the identifier the request sends, so an install that names that slug is refused against it, while one that names the canonical id still passes and adds a second row, as before the fix |
 | `source_version_id` | text nullable | catalog version id, when catalog-sourced |
 | `version_number` | text nullable | the version string as published: the catalog's label for the version, which can differ from the version the jar declares (`v5.4.113-fabric` for `5.4.113`). A dependency's range is not compared with it but with `provided_versions` (#4743). The one exception is Resolve choosing a catalog version to import: it checks the range against this label, because the jar is not downloaded until it is installed |
 | `checksum_sha512` | text nullable | SHA-512 of the jar bytes at install (Modrinth integrity verification). Indexed (`ix_server_plugin_checksum_sha512`): the download cache maps a published SHA-512 to the cached `sha256`, so the same version is not re-downloaded per server |
@@ -1349,9 +1349,9 @@ prune, not by the schema.
 
 The activity trail (FR-AUD-1): actor, Community, operation, target, outcome,
 timestamp. Written **fire-after-commit, must-not-raise** (FR-AUD-2) by the
-`AuditWriter` Port ([`ARCHITECTURE.md`](ARCHITECTURE.md) Section 5.1) — a row is
-appended only after the business transaction commits, and a failed audit write
-never rolls back or raises into the operation. Append-only.
+`AuditWriter` Port ([`ARCHITECTURE.md`](ARCHITECTURE.md) Section 5.1) — a
+change's row is appended only after the business transaction commits, and a
+failed audit write never rolls back or raises into the operation. Append-only.
 
 | Column | Type | Notes |
 |---|---|---|
@@ -1379,9 +1379,12 @@ caller. Routes that follow this rule:
 - server create, import, and update answering 503 `seed_failed` (#3483);
 - a resource-pack assign answering 503 `seed_failed` (#4496).
 
-A failure raised before the commit records no event, since nothing changed.
-A route that audits a busy lifecycle lock still records one there: `denied` for
-a busy lock and `error` for a lost one (Section 7, #3927).
+Every route that refuses a `deletion_incomplete` server (Section 7) records
+`denied` whenever it refuses the server as not at rest, still assigned to a
+Worker, or `deletion_incomplete`, though nothing changed (#5031); a `HEAD`
+probe of the export records nothing.
+A route that audits a busy lifecycle lock records an event there too: `denied`
+for a busy lock and `error` for a lost one (Section 7, #3927).
 A mutating file route that answers 503 `storage_unavailable` (a file write,
 upload, make-dir, rename, delete or rollback; #3317, #4488) records no event,
 though the store may have applied the change in part or in whole before it

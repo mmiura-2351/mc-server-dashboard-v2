@@ -2942,6 +2942,12 @@ A whole server moves in and out as a single ZIP archive:
   written, and the archive would import as a whole server that can start. Such
   a server can only be deleted and created or imported again. Its files stay
   readable, so download them through the files API or back them up first.
+  A server whose `export_metadata.json` would still pass the 2 MiB the import
+  reads once its plugin rows have given up what they may give up (both below)
+  is refused as well (409 `export_metadata_too_large`, issue #5025), before
+  any byte is sent, and so is its download grant. The import would refuse the
+  archive, and the export never leaves a plugin row out to fit it. Removing
+  some of the server's plugins or mods makes it exportable again.
 - **Import** — `POST /api/communities/{community_id}/servers/import` takes a multipart
   ZIP upload, creates a fresh server (auto-assigned game port; EULA is **not**
   implied — the imported working set carries its own `eula.txt` if any), and
@@ -2953,8 +2959,10 @@ its plugin rows (below). A server made by import does not get these from the
 source server:
 
 - the source's `config` settings: `memory_limit_mb` becomes the deployment
-  default (`memory_limit.default_mb`, CONFIGURATION.md Section 5.9; unset means
-  no limit), and `cpu_millis` and `snapshot_interval_seconds` are unset. The
+  default (`memory_limit.default_mb`, CONFIGURATION.md Section 5.9; with no
+  default it stays unset, and the server runs under `memory_limit.max_mb` when
+  that is set and with no limit otherwise), and `cpu_millis` and
+  `snapshot_interval_seconds` are unset. The
   server.properties overrides the source's `config` recorded are not in the new
   server's `config` either, though their values stay in the `server.properties`
   the archive carries;
@@ -2984,7 +2992,7 @@ source server:
   missing, and what matches a row by its mod id, Geyser detection among it,
   no longer matches that row. The export logs a `WARNING` for each row and
   step, naming the row by its id (issue #5020). A descriptor still past 2 MiB
-  once every row has given these up is written as it is.
+  once every row has given these up is refused (above).
 
 ### Export format (`format: 1`)
 

@@ -480,7 +480,9 @@ def test_export_of_a_server_whose_creation_did_not_finish_is_409_and_exports_not
         export = ExportServer(uow=uow, clock=ServersFakeClock(_NOW), file_store=store)
         app = _app(member=True, allow=True, export=export, recorder=recorder)
     else:
-        resolve = ResolveServerExport(uow=uow, file_store=store)
+        resolve = ResolveServerExport(
+            uow=uow, clock=ServersFakeClock(_NOW), file_store=store
+        )
         app = _app(member=True, allow=True, resolve_export=resolve, recorder=recorder)
     client = _client(app)
     if route == "export":
@@ -514,7 +516,9 @@ def test_export_of_a_server_whose_delete_did_not_finish_is_409_and_audits_denied
         export = ExportServer(uow=uow, clock=ServersFakeClock(_NOW), file_store=store)
         app = _app(member=True, allow=True, export=export, recorder=recorder)
     else:
-        resolve = ResolveServerExport(uow=uow, file_store=store)
+        resolve = ResolveServerExport(
+            uow=uow, clock=ServersFakeClock(_NOW), file_store=store
+        )
         app = _app(member=True, allow=True, resolve_export=resolve, recorder=recorder)
     client = _client(app)
     if route == "export":
@@ -527,6 +531,106 @@ def test_export_of_a_server_whose_delete_did_not_finish_is_409_and_audits_denied
     assert resp.status_code == 409
     assert resp.headers["content-type"] == "application/problem+json"
     assert resp.json()["reason"] == "deletion_incomplete"
+    assert [(e.operation, e.outcome) for e in recorder.events] == [
+        (ops.SERVER_EXPORT, Outcome.DENIED)
+    ]
+
+
+def _issue_5025_plugins(case: str) -> list[dict[str, object]]:
+    # The plugin entries of the crafted descriptors issue #5025 imported. Each
+    # passes every cap the import reads, and the export of the server made from
+    # it did not.
+    def entry(i: int, **fields: object) -> dict[str, object]:
+        return {"rel_path": f"mods/m{i}.jar", "filename": f"m{i}.jar", **fields}
+
+    if case == "a 1,000,000 x e-acute description":
+        return [entry(0, description="é" * 1_000_000)]
+    if case == "50,000 catalog dependencies":
+        dependency = {"project_id": "p", "required": True}
+        return [entry(0, catalog_dependencies=[dependency] * 50_000)]
+    if case == "3,900 rows":
+        return [entry(i) for i in range(3_900)]
+    # Named in 200 astral letters each, with the digests an upload stores.
+    return [
+        entry(
+            i,
+            display_name="\U0001d400" * 200,
+            checksum_sha512="a" * 128,
+            sha256="b" * 64,
+            size_bytes=1024,
+        )
+        for i in range(700)
+    ]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "a 1,000,000 x e-acute description",
+        "50,000 catalog dependencies",
+        "3,900 rows",
+        "700 rows named in 200 astral letters",
+    ],
+)
+@pytest.mark.parametrize("route", ["export", "download-grant"])
+def test_export_whose_descriptor_the_import_would_refuse_is_409_and_audits_denied(
+    route: str, case: str, body_credential: dict[str, str]
+) -> None:
+    # The descriptor stays past the 2 MiB the import reads once its entries have
+    # given up their manifest fields, so the export is refused before any byte
+    # is sent, rather than written for its own import to refuse (issue #5025).
+    # The grant's pre-flight answers what the export would.
+    community = uuid.uuid4()
+    uow, store = ServersFakeUnitOfWork(), FakeFileStore()
+    recorder = RecordingAuditRecorder()
+    app = _app(
+        member=True,
+        allow=True,
+        import_=_real_import(uow, store),
+        export=ExportServer(uow=uow, clock=ServersFakeClock(_NOW), file_store=store),
+        resolve_export=ResolveServerExport(
+            uow=uow, clock=ServersFakeClock(_NOW), file_store=store
+        ),
+        recorder=recorder,
+    )
+    client = _client(app)
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, mode="w") as zf:
+        zf.writestr(
+            EXPORT_METADATA_FILENAME,
+            json.dumps(
+                {
+                    "format": EXPORT_FORMAT_VERSION,
+                    "name": "crafted",
+                    "mc_edition": "java",
+                    "mc_version": "1.21.1",
+                    "server_type": "fabric",
+                    "exported_at": _NOW.isoformat(),
+                    "plugins": _issue_5025_plugins(case),
+                },
+                ensure_ascii=False,
+            ).encode("utf-8"),
+        )
+    imported = client.post(
+        f"/api/communities/{community}/servers/import",
+        files={"file": ("server.zip", archive.getvalue(), "application/zip")},
+        data={"name": "imported"},
+        headers=body_credential,
+    )
+    assert imported.status_code == 201, imported.json()
+    server_id = uuid.UUID(imported.json()["id"])
+    recorder.events.clear()
+
+    if route == "export":
+        probe = client.head(_export_url(community, server_id), headers=_bearer())
+        assert probe.status_code == 409
+        assert recorder.events == []
+        resp = client.get(_export_url(community, server_id), headers=_bearer())
+    else:
+        resp = _mint(client, community, server_id)
+    assert resp.status_code == 409
+    assert resp.headers["content-type"] == "application/problem+json"
+    assert resp.json()["reason"] == "export_metadata_too_large"
     assert [(e.operation, e.outcome) for e in recorder.events] == [
         (ops.SERVER_EXPORT, Outcome.DENIED)
     ]
@@ -1028,7 +1132,9 @@ def test_export_whose_store_fails_on_open_answers_a_status(
         uow = ServersFakeUnitOfWork()
         uow.servers.seed(server)
         resolve = ResolveServerExport(
-            uow=uow, file_store=_UnlistableFileStore(stream_error)
+            uow=uow,
+            clock=ServersFakeClock(_NOW),
+            file_store=_UnlistableFileStore(stream_error),
         )
         app = _app(member=True, allow=True, resolve_export=resolve, recorder=recorder)
         resp = _mint(_client(app), community, server.id.value)

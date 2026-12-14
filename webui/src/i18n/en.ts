@@ -695,14 +695,22 @@ export const en = {
   "serverDetail.settings.configRemove": "Remove",
   "serverDetail.settings.configHint":
     "Values are read as JSON: 12 is a number, true a boolean, anything else text. Saving a change to them while the server is stopped writes all of them into server.properties, over a different value the file holds for the same key, such as one the console's /whitelist wrote.",
-  // Per-server memory limit (issue #709). Unset means the JVM picks its own
-  // default heap, so the field reads as "Default" rather than 0/blank.
+  // Per-server memory limit (issue #709). A blank field saves no limit of its
+  // own: it runs under the operator's max when one is set, and with no limit
+  // otherwise, whatever the operator default (that applies only at create).
+  // The placeholder, hint and range error say which (#4772).
   "serverDetail.settings.memoryLimit": "Memory limit (MiB)",
-  "serverDetail.settings.memoryLimitDefault": "Default",
-  "serverDetail.settings.memoryLimitHint":
-    "Maximum memory for this server, in MiB. Leave blank to use the default.",
-  "serverDetail.settings.memoryLimitRange":
-    "Enter a whole number between 512 and 1048576 MiB, or leave blank for the default.",
+  "serverDetail.settings.memoryLimitPlaceholderNoLimit": "No limit",
+  "serverDetail.settings.memoryLimitHintNoLimit":
+    "Maximum memory for this server, in MiB. Leave blank for no limit.",
+  "serverDetail.settings.memoryLimitRangeNoLimit":
+    "Enter a whole number between 512 and 1048576 MiB, or leave blank for no limit.",
+  "serverDetail.settings.memoryLimitPlaceholderMax":
+    "Platform maximum ({max} MiB)",
+  "serverDetail.settings.memoryLimitHintMax":
+    "Maximum memory for this server, in MiB. Leave blank to use the platform maximum, {max} MiB.",
+  "serverDetail.settings.memoryLimitRangeMax":
+    "Enter a whole number between 512 and {max} MiB, or leave blank for the platform maximum.",
   // Per-server CPU allocation (issue #726). A soft, relative share of host CPU
   // in millicores (1000 = one core), not a hard cap; unset reads as "auto".
   "serverDetail.settings.cpuAllocation": "CPU allocation (millicores)",
@@ -760,6 +768,12 @@ export const en = {
   // before any download starts. Not the start's wording (#4885).
   "serverDetail.exportStorageUnavailable":
     "Could not prepare the export: the storage that holds the server's files is unavailable right now. Try again shortly. If it keeps failing, ask a platform administrator to check the storage.",
+  // 409 export_metadata_too_large from either Export's grant mint (#5025): the
+  // archive's plugin descriptor would pass the 2 MiB an import reads, so the
+  // export is refused rather than written for its import to refuse. No retry
+  // clears it; fewer plugin rows do.
+  "serverDetail.exportMetadataTooLarge":
+    "Could not export the server: the details of its plugins or mods are too large for an import to read, so nothing was exported. Remove some plugins or mods, then export again.",
   "serverDetail.deleted": "Server deleted.",
   "serverDetail.error.notStopped": "Stop the server before making this change.",
   // The at-rest precondition (409 server_unsettled). Shared by the danger-zone
@@ -1473,7 +1487,9 @@ export const en = {
   "serverCreate.nameTooLong": "A server name can be at most {max} characters.",
   // Per-server resource allocation in the create wizard (issue #715), mirroring
   // the Settings tab: a memory limit (MiB) and a soft CPU share (millicores).
-  // Both are optional — blank means the default / auto.
+  // Both are optional. A blank memory limit takes the operator default when one
+  // is set (these three texts); otherwise it means the platform maximum or no
+  // limit, worded by the Settings tab's texts (#4772).
   "serverCreate.memoryLimitLabel": "Memory limit (MiB)",
   "serverCreate.memoryLimitDefault": "Default",
   "serverCreate.memoryLimitHint":
