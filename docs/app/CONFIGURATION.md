@@ -179,8 +179,9 @@ checked IP address and its tests verify (`ssrf_guard.py`, issues #1598, #1989).
 The path through a proxy is untested, and httpcore2 2.13.1 changed how
 `sni_hostname` is handled over an HTTP proxy (issue #3329). A host that reaches
 the internet only through an egress proxy cannot install versions or catalog
-plugins, and its operators type a player's UUID instead of looking it up. The store capacity probe's GET to
-`storage.object.seaweedfs_volume_url` ignores them too. The object store client
+plugins, and its operators type a player's UUID instead of looking it up. The
+store capacity probe's GET to `storage.object.seaweedfs_volume_url` ignores
+them too. The object store client
 (`storage.object.endpoint`) is not covered by this rule.
 
 The tables below give the **logical key name**. The environment-variable form
