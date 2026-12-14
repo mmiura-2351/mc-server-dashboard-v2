@@ -508,10 +508,11 @@ export const en = {
   "serverDetail.crashBanner.viewConsole": "View Console",
   // Forge install diagnostics (#1093): the explanation of a crash the Worker
   // classified, and the install-log viewer the crash banner offers for it.
+  // `{loader}` is the server's loader, Forge or NeoForge (#4986).
   "serverDetail.crashReason.forgeInstallOutOfMemory":
-    "The Forge installer ran out of memory. Stop the server, raise its memory limit in Settings, then start it again.",
+    "The {loader} installer ran out of memory. Stop the server, raise its memory limit in Settings, then start it again.",
   "serverDetail.crashReason.forgeInstallJavaIncompatible":
-    "The Forge installer cannot run on the Java version this server's Minecraft version selects: it is older than this Forge build needs. Restarting will not help. Ask a platform administrator to check the Java image configured for this Minecraft version, or recreate the server with a different Minecraft or Forge version.",
+    "The {loader} installer cannot run on the Java version this server's Minecraft version selects: it is older than this {loader} build needs. Restarting will not help. Ask a platform administrator to check the Java image configured for this Minecraft version, or recreate the server with a different Minecraft or {loader} version.",
   // A crash of the server process the Worker classified (#3283). The Java the
   // server needs, when it said, is in the crash reason shown above.
   "serverDetail.crashReason.javaIncompatible":
@@ -520,7 +521,7 @@ export const en = {
     "The server ran out of memory and was stopped by the system. To keep this from happening again, stop the server, raise its memory limit in Settings, then start it again.",
   "serverDetail.installLog.view": "View install log",
   "serverDetail.installLog.hide": "Hide install log",
-  "serverDetail.installLog.label": "Forge install log",
+  "serverDetail.installLog.label": "{loader} install log",
   "serverDetail.installLog.loading": "Loading the install log…",
   "serverDetail.installLog.truncated":
     "Showing the last {count} lines. The full log is logs/forge-install.log in the Files tab.",

@@ -351,6 +351,15 @@ const FORGE_INSTALL_CRASH_REASONS: ReadonlySet<string> = new Set([
   "forge_install_java_incompatible",
 ]);
 
+/**
+ * The loader an install crash's explanation and install log name. A NeoForge
+ * install crashes under the same `forge_install_*` reasons as a Forge one
+ * (#4986), so the reason alone does not say which installer ran.
+ */
+function installLoader(serverType: string): string {
+  return serverType === "neoforge" ? "NeoForge" : "Forge";
+}
+
 /** The reasons specific enough to say what the operator should do. */
 const CRASH_REASON_MESSAGE = {
   forge_install_out_of_memory:
@@ -399,6 +408,7 @@ function Header({
   // it into the server (issue #3281), so a reload explains it too.
   const crashDetail = server.crash_detail ?? "";
   const crashReason = server.crash_reason ?? "";
+  const loader = installLoader(server.server_type);
   // A crash under a running intent that the reconciler leaves crashed, as the
   // next attempt fails the same way (issue #3281). The API decides it, by the
   // reconciler's own rule: until an operator start, or any other write to the
@@ -484,7 +494,9 @@ function Header({
             )}
             {crashReason in CRASH_REASON_MESSAGE && (
               <div>
-                {t(CRASH_REASON_MESSAGE[crashReason as SpecificCrashReason])}
+                {t(CRASH_REASON_MESSAGE[crashReason as SpecificCrashReason], {
+                  loader,
+                })}
               </div>
             )}
             <div>
@@ -507,6 +519,7 @@ function Header({
                 <ForgeInstallLog
                   communityId={communityId}
                   serverId={server.id}
+                  loader={loader}
                 />
               )}
           </div>

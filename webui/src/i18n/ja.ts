@@ -413,16 +413,16 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーがクラッシュしました。次に試しても同じ理由で失敗するため、自動では再起動されません。サーバーを停止し、原因を解消してから、もう一度起動してください。詳細はコンソールで確認してください。",
   "serverDetail.crashBanner.viewConsole": "コンソールを表示",
   "serverDetail.crashReason.forgeInstallOutOfMemory":
-    "Forge インストーラーがメモリ不足で終了しました。サーバーを停止し、設定でメモリ上限を引き上げてから、もう一度起動してください。",
+    "{loader} インストーラーがメモリ不足で終了しました。サーバーを停止し、設定でメモリ上限を引き上げてから、もう一度起動してください。",
   "serverDetail.crashReason.forgeInstallJavaIncompatible":
-    "このサーバーの Minecraft バージョンに対して選択される Java では Forge インストーラーを実行できません（この Forge ビルドが必要とするバージョンより古い Java です）。再起動しても解決しません。プラットフォーム管理者に、この Minecraft バージョン用の Java イメージ設定の確認を依頼するか、別の Minecraft / Forge バージョンでサーバーを作り直してください。",
+    "このサーバーの Minecraft バージョンに対して選択される Java では {loader} インストーラーを実行できません（この {loader} ビルドが必要とするバージョンより古い Java です）。再起動しても解決しません。プラットフォーム管理者に、この Minecraft バージョン用の Java イメージ設定の確認を依頼するか、別の Minecraft / {loader} バージョンでサーバーを作り直してください。",
   "serverDetail.crashReason.javaIncompatible":
     "このサーバーの Minecraft バージョンに対して選択される Java ではサーバーを実行できません（より新しい Java が必要です）。サーバーが報告した場合は、必要なバージョンが上のクラッシュ理由に記載されています。サーバーを停止し、プラットフォーム管理者にこの Minecraft バージョン用の Java イメージ設定の確認を依頼してください。",
   "serverDetail.crashReason.outOfMemory":
     "サーバーがメモリ不足になり、システムによって停止されました。再発を防ぐには、サーバーを停止し、設定でメモリ上限を引き上げてから、もう一度起動してください。",
   "serverDetail.installLog.view": "インストールログを表示",
   "serverDetail.installLog.hide": "インストールログを隠す",
-  "serverDetail.installLog.label": "Forge インストールログ",
+  "serverDetail.installLog.label": "{loader} インストールログ",
   "serverDetail.installLog.loading": "インストールログを読み込み中…",
   "serverDetail.installLog.truncated":
     "末尾の {count} 行を表示しています。ログ全体は「ファイル」タブの logs/forge-install.log で確認できます。",
