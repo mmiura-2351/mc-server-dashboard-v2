@@ -255,8 +255,20 @@ class FakeRefreshTokenRepository(RefreshTokenRepository):
     async def revoke_chain(
         self, chain_id: RotationChainId, *, revoked_at: dt.datetime, reason: str
     ) -> None:
+        self._revoke_chain(chain_id, revoked_at=revoked_at, reason=reason)
+
+    def _revoke_chain(
+        self,
+        chain_id: RotationChainId,
+        *,
+        revoked_at: dt.datetime,
+        reason: str,
+        user_id: UserId | None = None,
+    ) -> None:
         for token_hash, token in list(self.by_hash.items()):
             if token.chain_id != chain_id:
+                continue
+            if user_id is not None and token.user_id != user_id:
                 continue
             if token.revoked_at is None:
                 self.by_hash[token_hash] = _with_revoked(token, revoked_at, reason)
@@ -309,15 +321,18 @@ class FakeRefreshTokenRepository(RefreshTokenRepository):
         revoked_at: dt.datetime,
         reason: str,
     ) -> bool:
-        if not any(
+        active = any(
             token.chain_id == session_id
             and token.user_id == user_id
             and token.is_active(now=revoked_at)
             for token in self.by_hash.values()
-        ):
-            return False
-        await self.revoke_chain(session_id, revoked_at=revoked_at, reason=reason)
-        return True
+        )
+        # As the SQL adapter: the caller's rows of the chain are revoked on a
+        # miss too.
+        self._revoke_chain(
+            session_id, revoked_at=revoked_at, reason=reason, user_id=user_id
+        )
+        return active
 
     async def revoke_all_for_user_except(
         self,

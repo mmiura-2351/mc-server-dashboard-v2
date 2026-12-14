@@ -512,8 +512,9 @@ class RefreshTokenRepositoryContract:
     ) -> None:
         # The session id is the chain's: a rotation since the listing replaced
         # its token, and the session lives on in the successor, which must end
-        # with it (#3254, #4829). Another user's session, and one whose tokens
-        # have all expired, are a miss and keep their tokens.
+        # with it (#3254, #4829). Another user's session is a miss and keeps its
+        # tokens. One whose tokens have all expired is a miss too, and its
+        # tokens are revoked for a refresh with an earlier clock to find.
         harness = refresh_token_repository_harness
         chain = RotationChainId.new()
         earlier = _NOW - dt.timedelta(minutes=5)
@@ -576,6 +577,6 @@ class RefreshTokenRepositoryContract:
             "replaced": (earlier, REVOKED_USER),
             "successor": (_NOW, REVOKED_USER),
             "strangers": (None, None),
-            "lapsed": (None, None),
+            "lapsed": (_NOW, REVOKED_USER),
             "other": (None, None),
         }

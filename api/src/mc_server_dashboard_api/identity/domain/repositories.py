@@ -323,6 +323,12 @@ class RefreshTokenRepository(abc.ABC):
         Returns whether it was a hit, so the caller maps a miss to 404 (the id is
         unknown, belongs to someone else, or its session already ended or
         expired — no existence leak).
+
+        ``user_id``'s rows of the chain are revoked on a miss too. A refresh
+        that read its clock before they expired may be waiting on the session
+        lock, and must find the session ended rather than rotate it on (#4829).
+        No other request reads an expired token as a session, so a miss ends
+        none.
         """
 
     @abc.abstractmethod
