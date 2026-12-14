@@ -3456,6 +3456,25 @@ describe("ServerDetailPage settings memory limit", () => {
     );
   });
 
+  it("says a blank limit uses the operator max when one is set (#4772)", async () => {
+    // With memory_limit.max_mb set, a server with no limit of its own runs
+    // under that max, so the hint names it rather than "the default".
+    routeGet({
+      srv: { observed_state: "stopped", memory_limit_mb: null, config: {} },
+      meta: { max_memory_limit_mb: 2048 },
+    });
+    renderPage();
+
+    await screen.findByText("survival");
+    openSettings();
+
+    expect(
+      await screen.findByText(
+        t("serverDetail.settings.memoryLimitHintMax", { max: 2048 }),
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("shows the current limit when set", async () => {
     routeGet({
       srv: {
@@ -3621,7 +3640,9 @@ describe("ServerDetailPage settings memory limit", () => {
     fireEvent.change(memoryInput(), { target: { value: "8192" } });
 
     expect(
-      await screen.findByText(t("serverDetail.settings.memoryLimitRange")),
+      await screen.findByText(
+        t("serverDetail.settings.memoryLimitRangeMax", { max: 4096 }),
+      ),
     ).toBeInTheDocument();
 
     // Drive a real save so "blocks the save" is asserted, not assumed: the save

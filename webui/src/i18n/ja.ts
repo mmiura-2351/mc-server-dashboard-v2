@@ -565,6 +565,11 @@ export const ja: Record<TranslationKey, string> = {
     "このサーバーに割り当てるメモリの上限（MiB）。空欄にすると既定値を使用します。",
   "serverDetail.settings.memoryLimitRange":
     "512〜1048576 MiB の整数を入力するか、空欄にして既定値を使用してください。",
+  // With an operator max set, a blank limit runs under it (issue #4772).
+  "serverDetail.settings.memoryLimitHintMax":
+    "このサーバーに割り当てるメモリの上限（MiB）。空欄にするとプラットフォームの上限（{max} MiB）を使用します。",
+  "serverDetail.settings.memoryLimitRangeMax":
+    "512〜{max} MiB の整数を入力するか、空欄にしてプラットフォームの上限を使用してください。",
   // Per-server CPU allocation (issue #726).
   "serverDetail.settings.cpuAllocation": "CPU割り当て（ミリコア）",
   "serverDetail.settings.cpuAllocationDefault": "自動",
@@ -1275,6 +1280,12 @@ export const ja: Record<TranslationKey, string> = {
     "このサーバーに割り当てるメモリの上限（MiB）。空欄にすると既定値を使用します。",
   "serverCreate.memoryLimitRange":
     "512〜1048576 MiB の整数を入力するか、空欄にして既定値を使用してください。",
+  // With an operator max and no operator default, a blank limit runs under the
+  // max (issue #4772).
+  "serverCreate.memoryLimitHintMax":
+    "このサーバーに割り当てるメモリの上限（MiB）。空欄にするとプラットフォームの上限（{max} MiB）を使用します。",
+  "serverCreate.memoryLimitRangeMax":
+    "512〜{max} MiB の整数を入力するか、空欄にしてプラットフォームの上限を使用してください。",
   "serverCreate.cpuAllocationLabel": "CPU割り当て（ミリコア）",
   "serverCreate.cpuAllocationDefault": "自動",
   "serverCreate.cpuAllocationHint":

@@ -1671,8 +1671,9 @@ const HIDDEN_CONFIG_KEYS = new Set([
 ]);
 
 // A non-blank memory-limit input is valid only as a whole number within range;
-// blank means "unset → driver default" and is always allowed. The ceiling can
-// be overridden by the operator-configurable max (#1069).
+// blank means "no limit of its own" (the operator max when one is set, else the
+// driver default; #4772) and is always allowed. The ceiling can be overridden
+// by the operator-configurable max (#1069).
 function memoryLimitValid(
   value: string,
   ceiling: number = MEMORY_LIMIT_DEFAULT_CEILING_MIB,
@@ -1885,10 +1886,14 @@ function Settings({
     queryKey: ["meta"],
     queryFn: ({ signal }) => api.get("/api/meta", { signal }),
   });
-  const maxMemoryLimitMb: number =
+  // A blank field runs under this ceiling when the operator sets one (#4772),
+  // so the hint and the range error name it.
+  const operatorMaxMemoryLimitMb: number | null =
     typeof metaQuery.data?.max_memory_limit_mb === "number"
       ? metaQuery.data.max_memory_limit_mb
-      : MEMORY_LIMIT_DEFAULT_CEILING_MIB;
+      : null;
+  const maxMemoryLimitMb: number =
+    operatorMaxMemoryLimitMb ?? MEMORY_LIMIT_DEFAULT_CEILING_MIB;
 
   // Relay mode is signalled by a non-null join_hostname (the API exposes it only
   // when relay.enabled). In relay mode the game port is hidden and API-managed
@@ -2155,11 +2160,19 @@ function Settings({
           />
           {memoryLimitOk ? (
             <span className="field-hint">
-              {t("serverDetail.settings.memoryLimitHint")}
+              {operatorMaxMemoryLimitMb === null
+                ? t("serverDetail.settings.memoryLimitHint")
+                : t("serverDetail.settings.memoryLimitHintMax", {
+                    max: operatorMaxMemoryLimitMb,
+                  })}
             </span>
           ) : (
             <span className="field-error">
-              {t("serverDetail.settings.memoryLimitRange")}
+              {operatorMaxMemoryLimitMb === null
+                ? t("serverDetail.settings.memoryLimitRange")
+                : t("serverDetail.settings.memoryLimitRangeMax", {
+                    max: operatorMaxMemoryLimitMb,
+                  })}
             </span>
           )}
         </label>

@@ -703,6 +703,11 @@ export const en = {
     "Maximum memory for this server, in MiB. Leave blank to use the default.",
   "serverDetail.settings.memoryLimitRange":
     "Enter a whole number between 512 and 1048576 MiB, or leave blank for the default.",
+  // With an operator max set, a blank limit runs under it (issue #4772).
+  "serverDetail.settings.memoryLimitHintMax":
+    "Maximum memory for this server, in MiB. Leave blank to use the platform maximum, {max} MiB.",
+  "serverDetail.settings.memoryLimitRangeMax":
+    "Enter a whole number between 512 and {max} MiB, or leave blank for the platform maximum.",
   // Per-server CPU allocation (issue #726). A soft, relative share of host CPU
   // in millicores (1000 = one core), not a hard cap; unset reads as "auto".
   "serverDetail.settings.cpuAllocation": "CPU allocation (millicores)",
@@ -1480,6 +1485,12 @@ export const en = {
     "Maximum memory for this server, in MiB. Leave blank to use the default.",
   "serverCreate.memoryLimitRange":
     "Enter a whole number between 512 and 1048576 MiB, or leave blank for the default.",
+  // With an operator max and no operator default, a blank limit runs under the
+  // max (issue #4772).
+  "serverCreate.memoryLimitHintMax":
+    "Maximum memory for this server, in MiB. Leave blank to use the platform maximum, {max} MiB.",
+  "serverCreate.memoryLimitRangeMax":
+    "Enter a whole number between 512 and {max} MiB, or leave blank for the platform maximum.",
   "serverCreate.cpuAllocationLabel": "CPU allocation (millicores)",
   "serverCreate.cpuAllocationDefault": "Auto",
   "serverCreate.cpuAllocationHint":

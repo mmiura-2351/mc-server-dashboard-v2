@@ -596,7 +596,25 @@ describe("Step 2 — resource allocation (#715)", () => {
       ).toBeDisabled(),
     );
     expect(
-      screen.getByText(t("serverCreate.memoryLimitRange")),
+      screen.getByText(t("serverCreate.memoryLimitRangeMax", { max: 4096 })),
+    ).toBeInTheDocument();
+  });
+
+  it("says a blank limit uses the operator max when no default is set (#4772)", async () => {
+    // With memory_limit.max_mb set and no default_mb, a server created with the
+    // field blank runs under that max, so the hint names it.
+    mockApi.get.mockImplementation((path: string) => {
+      if (path === "/api/meta") {
+        return Promise.resolve(meta({ max_memory_limit_mb: 2048 }));
+      }
+      return defaultGet(path);
+    });
+    renderPage();
+    await reachConfigStep();
+    expect(
+      await screen.findByText(
+        t("serverCreate.memoryLimitHintMax", { max: 2048 }),
+      ),
     ).toBeInTheDocument();
   });
 

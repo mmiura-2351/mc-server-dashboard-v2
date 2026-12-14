@@ -59,7 +59,8 @@ const CPU_ALLOCATION_FLOOR_MILLIS = 100;
 const CPU_ALLOCATION_CEILING_MILLIS = 128_000;
 
 // A non-blank input is valid only as a whole number within range; blank is
-// always allowed (the key is omitted so the server falls back to the default).
+// always allowed (the key is omitted, so the server gets the operator default,
+// else runs under the operator max, else with no limit; #4772).
 // The ceiling can be overridden by the operator-configurable max (#1069).
 function memoryLimitValid(
   value: string,
@@ -269,10 +270,16 @@ function NewServerWizard({ communityId }: { communityId: string }) {
     typeof metaQuery.data?.default_memory_limit_mb === "number"
       ? metaQuery.data.default_memory_limit_mb
       : null;
-  const maxMemoryLimitMb: number =
+  const operatorMaxMemoryLimitMb: number | null =
     typeof metaQuery.data?.max_memory_limit_mb === "number"
       ? metaQuery.data.max_memory_limit_mb
-      : MEMORY_LIMIT_DEFAULT_CEILING_MIB;
+      : null;
+  const maxMemoryLimitMb: number =
+    operatorMaxMemoryLimitMb ?? MEMORY_LIMIT_DEFAULT_CEILING_MIB;
+  // With no operator default, a blank field runs under the operator max when
+  // one is set (#4772), so the hint and the range error name it.
+  const blankMemoryLimitMaxMb: number | null =
+    defaultMemoryLimitMb === null ? operatorMaxMemoryLimitMb : null;
 
   const versionsQuery = useQuery({
     queryKey: ["versions", type],
@@ -574,10 +581,20 @@ function NewServerWizard({ communityId }: { communityId: string }) {
               }}
             />
             {memoryLimitOk ? (
-              <div className="hint">{t("serverCreate.memoryLimitHint")}</div>
+              <div className="hint">
+                {blankMemoryLimitMaxMb === null
+                  ? t("serverCreate.memoryLimitHint")
+                  : t("serverCreate.memoryLimitHintMax", {
+                      max: blankMemoryLimitMaxMb,
+                    })}
+              </div>
             ) : (
               <div className="error" role="alert">
-                {t("serverCreate.memoryLimitRange")}
+                {blankMemoryLimitMaxMb === null
+                  ? t("serverCreate.memoryLimitRange")
+                  : t("serverCreate.memoryLimitRangeMax", {
+                      max: blankMemoryLimitMaxMb,
+                    })}
               </div>
             )}
           </div>
