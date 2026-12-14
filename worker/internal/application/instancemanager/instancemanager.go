@@ -6006,6 +6006,8 @@ func (m *Manager) metricsPump(serverID string, inst execution.Instance, done cha
 				sample.CPUMillis = s.CPUMillis
 				sample.MemoryBytes = s.MemoryBytes
 				sample.PlayerCount = s.PlayerCount
+				sample.PlayerNames = s.PlayerNames
+				sample.PlayerNamesKnown = s.PlayerNamesKnown
 			} else {
 				m.logger.Debug("metrics sample failed; emitting up-only", "server_id", serverID, "error", err)
 			}
@@ -6026,7 +6028,7 @@ func (m *Manager) metricsPump(serverID string, inst execution.Instance, done cha
 // reportDroppedMetrics emits the aggregated summary for one metrics
 // sink-congestion episode: a single WARN with the drop count, the metrics
 // counterpart of reportDroppedLogs. Unlike logs, no in-band marker is sent:
-// MetricsEvent carries only numeric fields, so a marker would have to be a
+// MetricsEvent has no field for a marker, so a marker would have to be a
 // fabricated sample, and a gap in a periodic series is already visible to
 // consumers as missing points.
 func (m *Manager) reportDroppedMetrics(serverID string, dropped int) {
