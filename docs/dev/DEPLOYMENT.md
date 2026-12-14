@@ -495,7 +495,8 @@ the flag sits at the `/` path SeaweedFS made of it, and stays there. Listings,
 hydrates and reads show it under that `/` name, and a read by its old `\`
 name now answers not found. Data that the rewrite already changed is not
 repaired: a server imported from such an archive before the flag keeps the
-archive's port and RCON settings in its `server.properties`.
+archive's port and RCON settings in its `server.properties` until its next
+start, which writes its tracked port and RCON settings (Section 7).
 
 ### A long name in an object key
 
@@ -1481,22 +1482,37 @@ accumulate until the worker process exits.
 
 ## 7. How Minecraft server ports reach clients
 
-The worker's container driver reads each server's `server.properties` and
-publishes its `server-port` (Minecraft default 25565) from the MC container to
-the host. Players connect to the host on the server's game port. Because these MC
-containers are created at runtime — not declared in `compose.yaml` — the host
-firewall must allow inbound traffic to whichever game ports your servers use.
+The worker's container driver publishes each server's assigned game port
+(`server.game_port`) from the MC container to the host. Every start carries that
+port in the `server.properties` seed the API sends, and before the container is
+created the worker writes the seed's `server-port` and RCON settings, with a
+fresh RCON password, into the server's `server.properties` over whatever the file
+said, keeping every other line (issue #4769). So a `server-port` written into the
+file by hand, by a plugin or by an installer never decides the published port:
+the server is back on its assigned port at its next start. A restart writes the
+same values again, with the password of the start it relaunches. Players connect
+to the host on the server's game port. Because these MC containers are created
+at runtime — not declared in `compose.yaml` — the host firewall must allow
+inbound traffic to whichever game ports your servers use.
 
-A server whose working set has **no** `server.properties` at launch does not
-take Minecraft's 25565 default: the worker first writes the file a new server
-is created with, the server's assigned game port and its RCON settings, which
-the API sends with the start. Only a server with no assigned port takes the
-25565 default. A file that
-exists but cannot be read — a link or another entry that is not a regular file,
-one larger than 4 MiB, a permission problem — fails the start with an error
-naming the file instead: 25565 is the
-relay's port, so a silent fallback turns a correctly tracked server into a
-host-port collision that never starts.
+A server whose working set has **no** `server.properties` at launch gets the
+whole file a new server is created with. Anything else at the name — a link or
+another entry that is not a regular file, one larger than 4 MiB, a permission
+problem — fails the start with an error naming the file, and nothing is written.
+
+**The exception: a server with no assigned port.** A row with `game_port = NULL`
+(see below) has no seed, so its start writes nothing. The worker publishes the
+`server-port` its `server.properties` names, or Minecraft's 25565 when the file
+names none, and the file's RCON password stays in force, one edited at rest in
+the file editor included. A file that exists but cannot be read fails such a
+start too, instead of falling back: 25565 is the relay's port, so a silent
+fallback turns the server into a host-port collision that never starts. Backfill
+the row (below) to bring the server under the rule above.
+
+A server is covered only once its worker runs this version. An older worker
+writes the seed only when nothing is at `server.properties` and publishes the
+ports the file names, so on it the file's port and RCON password stay in force,
+an RCON password edited at rest included.
 
 **Distinct ports are assigned at create.** The API tracks each server's game
 port (`server.game_port`, DATABASE.md Section 7) and, at create, assigns the
@@ -1526,6 +1542,9 @@ tracked port, not the archive's. A restore whose backup carries no
 `server.properties` at all gets one holding just those keys, the same platform
 keys a create seeds; if that rewrite fails, the restore answers 503
 `seed_failed` (the world data is restored, the seed is not — retry the restore).
+Every start writes the tracked port and the RCON settings again, with a fresh
+RCON password, so a password an archive or a backup carried stops working at the
+server's first start.
 
 **Residual drift modes.** Three remain, all recoverable:
 
@@ -1533,7 +1552,9 @@ keys a create seeds; if that rewrite fails, the restore answers 503
   running container — is invisible to the platform until the next write path runs.
   The DB keeps the tracked port and the file keeps the edit; the next `PATCH`
   that carries `game_port` or `config` while the server is at rest and no
-  Worker holds it, or a restore, overwrites it. A `PATCH` whose `config`
+  Worker holds it, or a restore, overwrites it. An edit to `server-port` or to
+  the RCON settings is also overwritten at the server's next start, and never
+  decides the published port. A `PATCH` whose `config`
   changes the overrides or equals the stored config writes every stored
   override back over a different value the file holds for its key, so an edit
   made in the file editor, or by the console (`/whitelist on|off` writes
@@ -1543,11 +1564,13 @@ keys a create seeds; if that rewrite fails, the restore answers 503
 - The `PATCH`'s file write and DB commit are not atomic. The file is
   rewritten *after* the commit, so the drift is one-way: a failure in that
   rewrite (response 503 `seed_failed`) leaves the row on the new port or
-  overrides while `server.properties` keeps the old ones. A commit that fails
-  never reaches the rewrite, so the file cannot run ahead of the row.
+  overrides while `server.properties` keeps the old ones. The port heals at the
+  server's next start, which writes the row's port; the overrides stay until
+  repaired as described below. A commit that fails never reaches the rewrite, so
+  the file cannot run ahead of the row.
 - A row with `game_port = NULL` tracks no port, so nothing is re-applied to its
-  file (a restore leaves `server-port` as it found it); backfill it as
-  described below.
+  file (a restore leaves `server-port` as it found it, and a start writes
+  nothing); backfill it as described below.
 
 A drift you find in the field is fixed by sending the `PATCH` again. To a
 server at rest that no Worker holds, a `PATCH` rewrites `server.properties` to
