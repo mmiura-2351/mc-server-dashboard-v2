@@ -2758,7 +2758,8 @@ func splitPlayerNames(text string, count uint32) ([]string, bool) {
 		}
 		seen++
 		if len(names) < maxPlayerNames {
-			names = append(names, name)
+			// A copy, so a kept name does not hold the whole reply in memory.
+			names = append(names, strings.Clone(name))
 		}
 	}
 	if seen != count {
