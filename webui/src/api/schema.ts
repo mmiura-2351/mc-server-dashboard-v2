@@ -688,6 +688,17 @@ export interface paths {
          *     lock is lost, a delete can remove the server, which leaves nothing to delete
          *     (issue #4416).
          *
+         *     **The caps (issue #4988).** An archive whose members decompress to more than
+         *     8 GiB in all, the size a backup is held to, or that holds more than 10,000
+         *     members, directories and ``export_metadata.json`` included, is 413
+         *     ``file_too_large``, refused before the row is created. So is a file part over
+         *     8,618,803,200 bytes, which is what the export writes of a working set at both
+         *     caps whose data deflate cannot shrink: 8 GiB, plus 8 MiB, plus 2 KiB for each
+         *     member. The request body limit is that plus 1 MiB of multipart envelope. A
+         *     zip directory larger than 10,000 members' (2 KiB each) is refused the same
+         *     way, before the archive is opened, and so is a root ``server.properties``
+         *     over 4 MiB, the most the Worker reads.
+         *
          *     **An archive that does not read (issue #3769).** A body the zip reader fails
          *     on — not a zip at all, cut short, damage the reader detects in a member, or an
          *     encrypted member, the metadata included — is 422 ``invalid_archive``, refused
@@ -1404,6 +1415,11 @@ export interface paths {
          *     transfer once the grant's own window has closed (issue #2373). Every
          *     credential runs the same ``file:read`` gate, and the response is identical.
          *
+         *     A file of 2 GiB or more is written in zip64 form, and so is one up to about
+         *     a twentieth smaller, which deflate could take past 2 GiB; every smaller one
+         *     is written as before. Without it the zip broke off once such a file was
+         *     sent (issue #4988).
+         *
          *     The response names itself ``{server name}.zip`` via ``Content-Disposition``
          *     (issue #2357), so a client that navigates the URL without supplying a filename
          *     -- a pasted grant link, a CLI fetch -- does not save the last path segment,
@@ -1449,6 +1465,11 @@ export interface paths {
          *     download cookie, which authenticates the browser's retry of an interrupted
          *     transfer once the grant's own window has closed (issue #2373). Every
          *     credential runs the same ``file:read`` gate, and the response is identical.
+         *
+         *     A file of 2 GiB or more is written in zip64 form, and so is one up to about
+         *     a twentieth smaller, which deflate could take past 2 GiB; every smaller one
+         *     is written as before. Without it the zip broke off once such a file was
+         *     sent (issue #4988).
          *
          *     The response names itself ``{server name}.zip`` via ``Content-Disposition``
          *     (issue #2357), so a client that navigates the URL without supplying a filename

@@ -149,6 +149,21 @@ def _is_utf8(name: str) -> bool:
     return True
 
 
+def _needs_zip64(size: int) -> bool:
+    """Whether a member of ``size`` bytes, as listed, is written in zip64 form.
+
+    ``zipfile`` writes a streamed member without zip64 unless asked, and
+    refuses it at its close once its size, or its size deflated, passes
+    ``zipfile.ZIP64_LIMIT`` (2 GiB less a byte). By then the response is under
+    way, so a member of 2 GiB or more broke the zip off (issue #4988). Deflate
+    makes incompressible data a little longer, so a member is given the margin
+    ``zipfile`` gives one whose size it knows: a twentieth. Every smaller member
+    is written as before.
+    """
+
+    return size * 1.05 > zipfile.ZIP64_LIMIT
+
+
 def _left_out_of_export(
     rel_path: str, arcname: str, extra: list[tuple[str, bytes]]
 ) -> str | None:
@@ -528,7 +543,7 @@ class StorageFileStoreAdapter(FileStore):
                     self._walk_files(view, server_id, rel_path)
                 )
                 owned.push_async_callback(_aclose, members)
-                async for arcname, member_stream in members:
+                async for arcname, size, member_stream in members:
                     # Only an export passes ``extra``. Left out before its first
                     # read, so a member it leaves out is never opened.
                     if extra is not None and (
@@ -578,7 +593,9 @@ class StorageFileStoreAdapter(FileStore):
                             exc.reason,
                         )
                         continue
-                    with zf.open(arcname, mode="w") as member:
+                    with zf.open(
+                        arcname, mode="w", force_zip64=_needs_zip64(size)
+                    ) as member:
                         member.write(first)
                         for out in sink.drain():
                             yield out
@@ -596,8 +613,8 @@ class StorageFileStoreAdapter(FileStore):
                 yield out
 
     async def _closing_members(
-        self, walk: AsyncIterator[tuple[str, AsyncIterator[bytes]]]
-    ) -> AsyncIterator[tuple[str, AsyncIterator[bytes]]]:
+        self, walk: AsyncIterator[tuple[str, int, AsyncIterator[bytes]]]
+    ) -> AsyncIterator[tuple[str, int, AsyncIterator[bytes]]]:
         """Yield the walk's members, closing each one's stream when it is done with.
 
         The zip loop reads a member through a stream it may leave early — a
@@ -608,9 +625,9 @@ class StorageFileStoreAdapter(FileStore):
         """
 
         try:
-            async for arcname, member_stream in walk:
+            async for arcname, size, member_stream in walk:
                 try:
-                    yield arcname, member_stream
+                    yield arcname, size, member_stream
                 finally:
                     await _aclose(member_stream)
         finally:
@@ -618,11 +635,12 @@ class StorageFileStoreAdapter(FileStore):
 
     async def _walk_files(
         self, view: WorkingSetView, server_id: ServerId, rel_path: str
-    ) -> AsyncIterator[tuple[str, AsyncIterator[bytes]]]:
-        """Yield ``(arcname, byte_stream)`` for every file under ``rel_path``.
+    ) -> AsyncIterator[tuple[str, int, AsyncIterator[bytes]]]:
+        """Yield ``(arcname, size, byte_stream)`` for every file under ``rel_path``.
 
         Depth-first. Arcnames are relative to ``rel_path`` so the zip contains the
-        subtree itself, not the path leading to it. Each file is handed back as
+        subtree itself, not the path leading to it. ``size`` is the file's size
+        as its listing gives it. Each file is handed back as
         the view's per-file stream so the caller copies it into the zip
         chunk-by-chunk (bounded memory, issue #265). All reads go through the
         pinned :class:`WorkingSetView` so a concurrent publish cannot tear the walk
@@ -682,6 +700,7 @@ class StorageFileStoreAdapter(FileStore):
                 arcname = child[len(base) + 1 :] if base else child
                 yield (
                     arcname,
+                    entry.size,
                     self._view_file_stream(view, child),
                 )
 

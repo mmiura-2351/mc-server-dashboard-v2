@@ -1350,7 +1350,7 @@ export const ja: Record<TranslationKey, string> = {
   // Import tab.
   "serverCreate.import.heading": "ZIPエクスポートからインポート",
   "serverCreate.import.hint":
-    "別のインスタンスからエクスポートしたZIPをアップロードします。下記の名前が適用されます。元のサーバーのEULAへの同意は、そのファイルとともに引き継がれます。",
+    "別のインスタンスからエクスポートしたZIPをアップロードします。下記の名前が適用されます。元のサーバーのEULAへの同意は、そのファイルとともに引き継がれます。サーバーのファイルは合計 8 GiB まで、数は 10,000 未満である必要があります。",
   "serverCreate.import.fileLabel": "エクスポートアーカイブ（.zip）",
   "serverCreate.import.submit": "サーバーをインポート",
   "serverCreate.import.importing": "インポートしています…",
@@ -1379,7 +1379,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.import.error.seed_failed_deleted":
     "サーバーは作成されましたが、インポートが完了する前に削除されたため、何も残っていません。もう一度インポートしてください。",
   "serverCreate.import.tooLarge":
-    "そのアーカイブはインポートするには大きすぎます。",
+    "そのアーカイブはインポートするには大きすぎます。インポートできるのは、ファイルの合計が 8 GiB 以下、ファイル数が 10,000 未満、server.properties が 4 MiB 以下のサーバーです。",
 
   // Community settings (WEBUI_SPEC.md 6.10).
   "communitySettings.loading": "読み込み中…",
