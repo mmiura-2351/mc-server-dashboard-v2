@@ -130,6 +130,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerBusyError,
     ServerNotFoundError,
     ServerNotStoppedError,
+    ServerPartlyDeletedError,
     UploadBusyError,
     WorkingSetSeedFailedError,
 )
@@ -338,6 +339,16 @@ async def create_backup(
             server_id,
         )
         raise server_assigned() from exc
+    except ServerPartlyDeletedError as exc:
+        await _record_failure(
+            recorder,
+            ops.BACKUP_CREATE,
+            Outcome.DENIED,
+            authorized,
+            community_id,
+            server_id,
+        )
+        raise _conflict("deletion_incomplete") from exc
     except ServerBusyError as exc:
         # A concurrent lifecycle op held the per-server lock past the acquire
         # budget (issue #876): a transient 409 the caller retries.
@@ -732,6 +743,17 @@ async def restore_backup(
             target_type=ops.TARGET_BACKUP,
         )
         raise server_assigned() from exc
+    except ServerPartlyDeletedError as exc:
+        await _record_failure(
+            recorder,
+            ops.BACKUP_RESTORE,
+            Outcome.DENIED,
+            authorized,
+            community_id,
+            backup_id,
+            target_type=ops.TARGET_BACKUP,
+        )
+        raise _conflict("deletion_incomplete") from exc
     except BackupUnreadableError as exc:
         # The backup's recorded verdict is UNREADABLE (issue #2374), or this
         # restore just found its archive unreadable or missing and recorded that

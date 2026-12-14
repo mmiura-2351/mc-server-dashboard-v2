@@ -116,6 +116,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
     ServerNotFoundError,
+    ServerPartlyDeletedError,
     UnsupportedPluginServerTypeError,
     UploadBusyError,
 )
@@ -600,6 +601,16 @@ async def install_plugin(
             target_type=ops.TARGET_SERVER,
         )
         raise server_assigned() from exc
+    except ServerPartlyDeletedError as exc:
+        await _record_plugin_failure(
+            recorder,
+            ops.PLUGIN_INSTALL,
+            authorized,
+            community_id,
+            server_id,
+            target_type=ops.TARGET_SERVER,
+        )
+        raise _conflict("deletion_incomplete") from exc
     except ServerBusyError as exc:
         await _record_plugin_failure(
             recorder,
@@ -824,6 +835,16 @@ async def apply_plugin_resolution(
             target_type=ops.TARGET_SERVER,
         )
         raise server_assigned() from exc
+    except ServerPartlyDeletedError as exc:
+        await _record_plugin_failure(
+            recorder,
+            ops.PLUGIN_RESOLVE,
+            authorized,
+            community_id,
+            server_id,
+            target_type=ops.TARGET_SERVER,
+        )
+        raise _conflict("deletion_incomplete") from exc
     except ServerBusyError as exc:
         await _record_plugin_failure(
             recorder,
@@ -1009,6 +1030,11 @@ async def update_plugin(
             recorder, ops.PLUGIN_UPDATE, authorized, community_id, plugin_id
         )
         raise server_assigned() from exc
+    except ServerPartlyDeletedError as exc:
+        await _record_plugin_failure(
+            recorder, ops.PLUGIN_UPDATE, authorized, community_id, plugin_id
+        )
+        raise _conflict("deletion_incomplete") from exc
     except ServerBusyError as exc:
         await _record_plugin_failure(
             recorder, ops.PLUGIN_UPDATE, authorized, community_id, plugin_id
@@ -1141,6 +1167,11 @@ async def remove_plugin(
             recorder, ops.PLUGIN_REMOVE, authorized, community_id, plugin_id
         )
         raise server_assigned() from exc
+    except ServerPartlyDeletedError as exc:
+        await _record_plugin_failure(
+            recorder, ops.PLUGIN_REMOVE, authorized, community_id, plugin_id
+        )
+        raise _conflict("deletion_incomplete") from exc
     except ServerBusyError as exc:
         await _record_plugin_failure(
             recorder, ops.PLUGIN_REMOVE, authorized, community_id, plugin_id
@@ -1235,6 +1266,11 @@ async def enable_plugin(
             recorder, ops.PLUGIN_ENABLE, authorized, community_id, plugin_id
         )
         raise server_assigned() from exc
+    except ServerPartlyDeletedError as exc:
+        await _record_plugin_failure(
+            recorder, ops.PLUGIN_ENABLE, authorized, community_id, plugin_id
+        )
+        raise _conflict("deletion_incomplete") from exc
     except ServerBusyError as exc:
         await _record_plugin_failure(
             recorder, ops.PLUGIN_ENABLE, authorized, community_id, plugin_id
@@ -1343,6 +1379,11 @@ async def disable_plugin(
             recorder, ops.PLUGIN_DISABLE, authorized, community_id, plugin_id
         )
         raise server_assigned() from exc
+    except ServerPartlyDeletedError as exc:
+        await _record_plugin_failure(
+            recorder, ops.PLUGIN_DISABLE, authorized, community_id, plugin_id
+        )
+        raise _conflict("deletion_incomplete") from exc
     except ServerBusyError as exc:
         await _record_plugin_failure(
             recorder, ops.PLUGIN_DISABLE, authorized, community_id, plugin_id
@@ -1456,6 +1497,11 @@ async def set_plugin_side(
             recorder, ops.PLUGIN_SET_SIDE, authorized, community_id, plugin_id
         )
         raise server_assigned() from exc
+    except ServerPartlyDeletedError as exc:
+        await _record_plugin_failure(
+            recorder, ops.PLUGIN_SET_SIDE, authorized, community_id, plugin_id
+        )
+        raise _conflict("deletion_incomplete") from exc
     except ServerBusyError as exc:
         await _record_plugin_failure(
             recorder, ops.PLUGIN_SET_SIDE, authorized, community_id, plugin_id

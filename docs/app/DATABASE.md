@@ -1349,9 +1349,9 @@ prune, not by the schema.
 
 The activity trail (FR-AUD-1): actor, Community, operation, target, outcome,
 timestamp. Written **fire-after-commit, must-not-raise** (FR-AUD-2) by the
-`AuditWriter` Port ([`ARCHITECTURE.md`](ARCHITECTURE.md) Section 5.1) — a row is
-appended only after the business transaction commits, and a failed audit write
-never rolls back or raises into the operation. Append-only.
+`AuditWriter` Port ([`ARCHITECTURE.md`](ARCHITECTURE.md) Section 5.1) — a
+change's row is appended only after the business transaction commits, and a
+failed audit write never rolls back or raises into the operation. Append-only.
 
 | Column | Type | Notes |
 |---|---|---|
@@ -1379,7 +1379,10 @@ caller. Routes that follow this rule:
 - server create, import, and update answering 503 `seed_failed` (#3483);
 - a resource-pack assign answering 503 `seed_failed` (#4496).
 
-A failure raised before the commit records no event, since nothing changed.
+Every route that refuses a `deletion_incomplete` server (Section 7) records
+`denied` whenever it refuses the server as not at rest, still assigned to a
+Worker, or `deletion_incomplete`, though nothing changed (#5031); a `HEAD`
+probe of the export records nothing.
 A route that audits a busy lifecycle lock still records one there: `denied` for
 a busy lock and `error` for a lost one (Section 7, #3927).
 A mutating file route that answers 503 `storage_unavailable` (a file write,

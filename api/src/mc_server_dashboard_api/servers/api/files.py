@@ -193,6 +193,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerFilesUnsettledError,
     ServerNotFoundError,
     ServerNotStoppedError,
+    ServerPartlyDeletedError,
     UnreadableArchiveError,
     UploadBusyError,
 )
@@ -534,6 +535,11 @@ async def write_file(
             recorder, ops.FILE_WRITE, authorized, community_id, server_id
         )
         raise server_assigned() from exc
+    except ServerPartlyDeletedError as exc:
+        await _record_file_failure(
+            recorder, ops.FILE_WRITE, authorized, community_id, server_id
+        )
+        raise _conflict("deletion_incomplete") from exc
     except ServerBusyError as exc:
         await _record_file_failure(
             recorder, ops.FILE_WRITE, authorized, community_id, server_id
@@ -745,6 +751,11 @@ async def rollback_file(
             recorder, ops.FILE_ROLLBACK, authorized, community_id, server_id
         )
         raise server_assigned() from exc
+    except ServerPartlyDeletedError as exc:
+        await _record_file_failure(
+            recorder, ops.FILE_ROLLBACK, authorized, community_id, server_id
+        )
+        raise _conflict("deletion_incomplete") from exc
     except ServerBusyError as exc:
         await _record_file_failure(
             recorder, ops.FILE_ROLLBACK, authorized, community_id, server_id
@@ -946,6 +957,11 @@ async def upload_file(
             recorder, ops.FILE_UPLOAD, authorized, community_id, server_id
         )
         raise server_assigned() from exc
+    except ServerPartlyDeletedError as exc:
+        await _record_file_failure(
+            recorder, ops.FILE_UPLOAD, authorized, community_id, server_id
+        )
+        raise _conflict("deletion_incomplete") from exc
     except ServerBusyError as exc:
         await _record_file_failure(
             recorder, ops.FILE_UPLOAD, authorized, community_id, server_id
@@ -1370,6 +1386,11 @@ async def rename_file(
             recorder, ops.FILE_RENAME, authorized, community_id, server_id
         )
         raise server_assigned() from exc
+    except ServerPartlyDeletedError as exc:
+        await _record_file_failure(
+            recorder, ops.FILE_RENAME, authorized, community_id, server_id
+        )
+        raise _conflict("deletion_incomplete") from exc
     except ServerBusyError as exc:
         await _record_file_failure(
             recorder, ops.FILE_RENAME, authorized, community_id, server_id
@@ -1457,6 +1478,11 @@ async def delete_file(
             recorder, ops.FILE_DELETE, authorized, community_id, server_id
         )
         raise server_assigned() from exc
+    except ServerPartlyDeletedError as exc:
+        await _record_file_failure(
+            recorder, ops.FILE_DELETE, authorized, community_id, server_id
+        )
+        raise _conflict("deletion_incomplete") from exc
     except ServerBusyError as exc:
         await _record_file_failure(
             recorder, ops.FILE_DELETE, authorized, community_id, server_id
@@ -1565,6 +1591,11 @@ async def make_directory(
             recorder, ops.FILE_MKDIR, authorized, community_id, server_id
         )
         raise server_assigned() from exc
+    except ServerPartlyDeletedError as exc:
+        await _record_file_failure(
+            recorder, ops.FILE_MKDIR, authorized, community_id, server_id
+        )
+        raise _conflict("deletion_incomplete") from exc
     except ServerBusyError as exc:
         await _record_file_failure(
             recorder, ops.FILE_MKDIR, authorized, community_id, server_id
