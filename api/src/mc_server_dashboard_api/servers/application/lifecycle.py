@@ -2006,8 +2006,8 @@ class StartServer:
         # its default weight. No derivation (unlike the memory -> -Xmx path).
         cpu_millis = cpu_allocation_from_config(server.config) or 0
         # The server.properties seed, from the row's assigned game port and a
-        # fresh RCON password (issues #2826, #4769). The Worker applies it at
-        # every launch: whole when the working set has none, and as its port and
+        # fresh RCON password (issues #2826, #4769). The Worker applies it before
+        # the launch: whole when the working set has none, and as its port and
         # RCON lines over an existing file, so the server binds the row's port
         # and the password rotates. The launch container publishes its ports. A
         # row with no assigned port (#310) has nothing to seed.

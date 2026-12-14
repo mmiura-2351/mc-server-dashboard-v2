@@ -1111,11 +1111,10 @@ class StartServer(_message.Message):
     server_properties_seed: _builtins.bytes
     """server_properties_seed is the server.properties the API renders for each
     start from the server's assigned game port and a fresh RCON password
-    (issues #2826, #4769). The Worker applies it at every launch, before the
-    driver starts the process. With nothing at server.properties it writes the
-    seed whole. Over a regular file it replaces the file's server-port,
-    enable-rcon, rcon.port and rcon.password lines with the seed's and keeps
-    every other line. Anything else at the name (a link, a FIFO, a directory, a
+    (issues #2826, #4769). The Worker applies it before the driver starts the
+    process. With nothing at server.properties it writes the seed whole. Over a
+    regular file it replaces the file's server-port, enable-rcon, rcon.port and
+    rcon.password lines with the seed's and keeps every other line. Anything else at the name (a link, a FIFO, a directory, a
     file over the edit cap) refuses the start SERVER_PROPERTIES_UNREADABLE and is
     left as it is. The launch container is created with the seed's server-port
     and rcon.port, whatever the file names by then. The Worker records it with
