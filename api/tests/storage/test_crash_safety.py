@@ -13,6 +13,7 @@ sweep is a no-op (recovery is idempotent).
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -20,6 +21,7 @@ import pytest
 
 from mc_server_dashboard_api.storage.adapters.failure_seam import (
     CrashAt,
+    FailureSeam,
     InjectedCrash,
     PublishPhase,
 )
@@ -779,6 +781,53 @@ async def test_publish_fsyncs_snapshots_dir_after_move(
         "no dir fsync between staging move and current flip — "
         "the rename entry into snapshots/ is not durable"
     )
+
+
+# --- Single-file write crash safety (issue #3989) --------------------------
+
+
+class _CopyStoreAt(FailureSeam):
+    """Copy the store's root, links kept, the first time ``phase`` is reached.
+
+    The copy is the disk a process killed at that point leaves. :class:`CrashAt`
+    cannot stand in for the kill: its exception runs the write's cleanup.
+    """
+
+    def __init__(self, phase: PublishPhase, root: Path, copy: Path) -> None:
+        self._phase = phase
+        self._root = root
+        self._copy = copy
+
+    def reach(self, phase: PublishPhase) -> None:
+        if phase is self._phase and not self._copy.exists():
+            shutil.copytree(self._root, self._copy, symlinks=True)
+
+
+# 11 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(11 * 10 + 30)
+async def test_a_write_killed_before_its_rename_leaves_the_working_set_as_it_was(
+    tmp_path: Path,
+) -> None:
+    """A process killed between a write's staging and its rename leaves no new
+    name in the working set, and the sweep reclaims what it left (issue #3989)."""
+
+    root = tmp_path / "store"
+    killed = tmp_path / "killed"
+    community, server = new_scope()
+    storage = FsStorage(
+        root,
+        failure_seam=_CopyStoreAt(PublishPhase.AFTER_FILE_TEMP_WRITE, root, killed),
+    )
+    await publish(storage, community, server, {"world/keep.txt": b"keep"})
+    await storage.write_file(community, server, RelPath("world/big.bin"), b"big")
+
+    restarted = FsStorage(killed)
+    entries = await restarted.list_dir(community, server, RelPath("world"))
+    assert [entry.name for entry in entries] == ["keep.txt"]
+    incoming = snapshot_dir(killed, community, server).parent.parent / "incoming"
+    assert len(list(incoming.iterdir())) == 1
+    restarted.sweep()
+    assert list(incoming.iterdir()) == []
 
 
 # --- Version capture crash safety (issue #1955) ----------------------------

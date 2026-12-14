@@ -3125,6 +3125,64 @@ async def test_write_file_writes_a_file_read_to_its_end(
     assert len(versions) == (1 if published else 0)
 
 
+class _PausingSource(io.BytesIO):
+    """A file whose second read signals ``paused``, then waits for ``resume``.
+
+    Both backends read a binary file on a worker thread, a chunk at a time, so
+    the write is held mid-copy whatever size each read asks for.
+    """
+
+    def __init__(self, data: bytes) -> None:
+        super().__init__(data)
+        self.paused = threading.Event()
+        self.resume = threading.Event()
+        self._reads = 0
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        self._reads += 1
+        if self._reads == 2:
+            self.paused.set()
+            self.resume.wait()
+        return super().read(size)
+
+
+# 11 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(11 * 10 + 30)
+async def test_a_write_in_progress_lists_only_the_names_held_before(
+    harness: StorageHarness,
+) -> None:
+    """While a write is still reading its source, the target's directory lists
+    the names it held before (issue #3989), through the listing and through the
+    view an export and a folder download walk. A sweep pass run then leaves the
+    write alone."""
+
+    community, server = new_scope()
+    await harness.publish(community, server, {"world/keep.txt": b"keep"})
+    data = os.urandom(128 * 1024)
+    source = _PausingSource(data)
+    write = asyncio.create_task(
+        harness.storage.write_file(community, server, RelPath("world/big.bin"), source)
+    )
+    try:
+        assert await asyncio.to_thread(source.paused.wait, 60)
+        listed = await harness.storage.list_dir(community, server, RelPath("world"))
+        async with harness.storage.open_working_set_view(community, server) as view:
+            viewed = await view.list_dir(RelPath("world"))
+        await harness.sweep()
+    finally:
+        source.resume.set()
+    await write
+
+    assert [entry.name for entry in listed] == ["keep.txt"]
+    assert [entry.name for entry in viewed] == ["keep.txt"]
+    after = await harness.storage.list_dir(community, server, RelPath("world"))
+    assert sorted(entry.name for entry in after) == ["big.bin", "keep.txt"]
+    assert (
+        await harness.storage.read_file(community, server, RelPath("world/big.bin"))
+        == data
+    )
+
+
 async def test_a_255_byte_name_is_written_on_both_backends(
     harness: StorageHarness,
 ) -> None:
