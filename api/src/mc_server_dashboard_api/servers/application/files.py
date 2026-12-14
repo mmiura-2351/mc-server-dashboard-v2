@@ -1245,6 +1245,20 @@ class ArchiveSpill:
             offset += size
         self._file.flush()
 
+    def add(self, path: str, data: bytes) -> SpilledMember:
+        """Append ``data`` to the spill, after the archive's members, as a file
+        to write at ``path`` (a modpack's download, issue #4987).
+
+        The member is returned, not listed in :attr:`members`, which stay the
+        archive's.
+        """
+
+        with self._lock:
+            offset = self._file.seek(0, os.SEEK_END)
+            self._file.write(data)
+            self._file.flush()
+        return SpilledMember(path, offset, len(data))
+
     def open(self, member: SpilledMember) -> BinaryIO:
         """``member``'s bytes as a file, read from its start to its end."""
 

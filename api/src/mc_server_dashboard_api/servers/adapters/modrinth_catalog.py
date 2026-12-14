@@ -131,8 +131,12 @@ class ModrinthCatalog(CatalogProvider):
                 "hashes": sha512s[start : start + _LOOKUP_BATCH],
                 "algorithm": "sha512",
             }
-            # The answer leaves out a hash Modrinth does not know.
-            data = await self._send("POST", "/version_files", body=body)
+            # The answer leaves out a hash Modrinth does not know, so a 404 means
+            # the endpoint itself failed.
+            try:
+                data = await self._send("POST", "/version_files", body=body)
+            except CatalogProjectNotFoundError as exc:
+                raise CatalogUpstreamFailedError(str(exc)) from exc
             with wrap_shape_errors("modrinth"):
                 for sha512, v in data.items():
                     version = self._parse_version(v)
@@ -147,8 +151,12 @@ class ModrinthCatalog(CatalogProvider):
         found: dict[str, CatalogProject] = {}
         for start in range(0, len(project_ids), _LOOKUP_BATCH):
             ids = json.dumps(project_ids[start : start + _LOOKUP_BATCH])
-            # The answer leaves out an id Modrinth does not know.
-            data = await self._get_json("/projects", params={"ids": ids})
+            # The answer leaves out an id Modrinth does not know, so a 404 means
+            # the endpoint itself failed.
+            try:
+                data = await self._get_json("/projects", params={"ids": ids})
+            except CatalogProjectNotFoundError as exc:
+                raise CatalogUpstreamFailedError(str(exc)) from exc
             with wrap_shape_errors("modrinth"):
                 for p in data:
                     project = self._parse_project(p, author=None)
