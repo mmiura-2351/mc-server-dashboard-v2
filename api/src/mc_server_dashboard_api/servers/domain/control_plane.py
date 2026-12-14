@@ -582,12 +582,18 @@ class ControlPlane(abc.ABC):
         worker_id: WorkerId,
         server_id: ServerId,
         edits: Sequence[FileEdit] = (),
+        server_properties_seed: bytes = b"",
     ) -> CommandOutcome:
         """Dispatch RestartServer to ``worker_id`` and await the result.
 
         ``edits`` are written into the working set after the stop and before the
         relaunch. A write that fails fails the restart, and the server is left
         stopped rather than relaunched (issue #3271).
+
+        ``server_properties_seed`` is applied before the relaunch as a start's is,
+        instead of the seed its start carried, and replaces that seed for a later
+        restart that carries none (issue #4769). Empty applies the start's. It
+        holds the RCON password and is never logged.
         """
 
     @abc.abstractmethod

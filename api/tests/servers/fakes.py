@@ -2736,8 +2736,10 @@ class FakeControlPlane(ControlPlane):
         worker_id: WorkerId,
         server_id: ServerId,
         edits: Sequence[FileEdit] = (),
+        server_properties_seed: bytes = b"",
     ) -> CommandOutcome:
         self.restart_edits.append(tuple(edits))
+        self.restart_server_properties_seed = server_properties_seed
         return await self._record("restart", worker_id, server_id)
 
     async def command(

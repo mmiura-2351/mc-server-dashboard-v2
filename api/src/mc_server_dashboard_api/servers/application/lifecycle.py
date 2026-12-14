@@ -4726,6 +4726,9 @@ class RestartServer:
     uow: UnitOfWork
     control_plane: ControlPlane
     clock: Clock
+    # The RCON password of the server.properties seed each restart carries
+    # (issue #4769).
+    token_generator: Callable[[], str] = field(default=new_rcon_password)
 
     async def __call__(
         self, *, community_id: CommunityId, server_id: ServerId

@@ -118,3 +118,12 @@ def test_start_carries_its_server_properties_seed_in_proto() -> None:
         ),
     )
     assert api.start.server_properties_seed == b"server-port=30001\n"
+
+
+def test_restart_carries_its_server_properties_seed_in_proto() -> None:
+    # The relaunch applies the restart's own seed, with a fresh RCON password
+    # (issue #4769). The password stays out of the command's repr.
+    command = RestartServerCommand(server_properties_seed=b"rcon.password=fresh\n")
+    api = _to_api_command("cmd-10", "server-10", command)
+    assert api.restart.server_properties_seed == b"rcon.password=fresh\n"
+    assert "fresh" not in repr(command)

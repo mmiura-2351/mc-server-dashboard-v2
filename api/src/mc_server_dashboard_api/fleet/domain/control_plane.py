@@ -278,6 +278,10 @@ class RestartServerCommand:
     """
 
     edits_before_launch: tuple[EditFileCommand, ...] = ()
+    # The server.properties seed the relaunch applies instead of its start's
+    # (issue #4769); empty applies the start's. It holds the RCON password, so it
+    # is kept out of the repr.
+    server_properties_seed: bytes = field(default=b"", repr=False)
 
 
 @dataclass(frozen=True)
