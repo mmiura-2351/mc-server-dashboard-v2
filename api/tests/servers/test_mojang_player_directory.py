@@ -53,7 +53,7 @@ def _install_transport(
     return sent
 
 
-def _answer(status_code: int, body: bytes = b"") -> _Handler:
+def _answer(status_code: int, body: bytes) -> _Handler:
     return lambda _request: httpx2.Response(status_code, content=body)
 
 
@@ -75,9 +75,10 @@ _OVERSIZED = b'{"id":"%s","name":"jeb_","pad":"%s"}' % (
     [
         pytest.param(_answer(200, _JEB_BODY), _JEB, id="200"),
         pytest.param(_answer(404, b'{"errorMessage":"none"}'), None, id="404"),
-        pytest.param(_answer(403), PlayerLookupFailedError, id="403"),
-        pytest.param(_answer(429), PlayerLookupFailedError, id="429"),
-        pytest.param(_answer(500), PlayerLookupFailedError, id="500"),
+        # The status alone fails these: each carries a profile body.
+        pytest.param(_answer(403, _JEB_BODY), PlayerLookupFailedError, id="403"),
+        pytest.param(_answer(429, _JEB_BODY), PlayerLookupFailedError, id="429"),
+        pytest.param(_answer(500, _JEB_BODY), PlayerLookupFailedError, id="500"),
         pytest.param(
             _raise(httpx2.ConnectError), PlayerLookupFailedError, id="connect"
         ),
