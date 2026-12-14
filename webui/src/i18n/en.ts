@@ -1484,10 +1484,12 @@ export const en = {
   "serverCreate.type.paper": "Paper",
   "serverCreate.type.fabric": "Fabric",
   "serverCreate.type.forge": "Forge",
+  "serverCreate.type.neoforge": "NeoForge",
   "serverCreate.typeSub.vanilla": "official",
   "serverCreate.typeSub.paper": "performance fork",
   "serverCreate.typeSub.fabric": "light modding",
   "serverCreate.typeSub.forge": "heavy modding",
+  "serverCreate.typeSub.neoforge": "modern Forge fork",
   // Step 2 — config & EULA (port field is direct-mode only).
   "serverCreate.portLabel": "Game port",
   "serverCreate.portHint": "Auto-suggested from the next free port.",
