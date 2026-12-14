@@ -19,7 +19,9 @@ Both reuse the C1 machinery rather than re-implementing it:
   ``export_metadata.json`` member itself is NOT written into the working set. The
   name comes from the request, not the metadata (uniqueness 409 as usual);
   ``accept_eula`` is never implied (the imported working set may carry its own
-  eula.txt).
+  eula.txt). The source's ``config``, less the keys only a start writes, and
+  its backup retention travel in the descriptor and become the new row's
+  (issue #4988).
 
 Failure posture (import): the archive is fully validated (metadata shape AND the
 hardened entry checks — zip-slip, size, entry-count, the root
@@ -56,7 +58,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import PurePosixPath
-from typing import BinaryIO, cast, get_args
+from typing import Any, BinaryIO, cast, get_args
 
 from mc_server_dashboard_api.rfc3339 import serialize_utc
 from mc_server_dashboard_api.servers.application.archive_validation import (
@@ -89,7 +91,18 @@ from mc_server_dashboard_api.servers.application.zip_entries import (
     has_more_entries_than,
     open_member,
 )
+from mc_server_dashboard_api.servers.domain.backup_retention import (
+    MAX_RETENTION_COUNT,
+    RetentionPolicy,
+)
 from mc_server_dashboard_api.servers.domain.clock import Clock
+from mc_server_dashboard_api.servers.domain.config_bounds import (
+    MAX_CONFIG_DEPTH,
+    ConfigInvalidShapeError,
+    ConfigNullValueError,
+    ConfigTooLargeError,
+    validate_config,
+)
 from mc_server_dashboard_api.servers.domain.display_name import fitted_display_name
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
@@ -99,6 +112,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     FileTooLargeError,
     InvalidExportMetadataError,
     InvalidFilePathError,
+    InvalidRetentionPolicyError,
     LifecycleLockLostError,
     PortAlreadyTakenError,
     PortRangeExhaustedError,
@@ -131,6 +145,7 @@ from mc_server_dashboard_api.servers.domain.server_properties import (
 )
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
+    SYSTEM_JAR_CONFIG_FIELDS,
     CommunityId,
     ServerId,
     ServerName,
@@ -194,9 +209,12 @@ MAX_IMPORT_UPLOAD_BYTES = _import_upload_bytes(
 # writes an entry for each plugin row, and the entries of the 388 most-downloaded
 # server-side jars on Modrinth took 1,543 bytes on average and 12,678 at the
 # most (Create) when issue #5020 measured them (2026-12). So 2 MiB holds about
-# 1,350 rows of the mean size, or 165 of the largest. An export's descriptor
-# past it gives up fields of its largest entries (``_EXPORT_TRIMS``), and one
-# still past it then is refused (issue #5025). The cap also
+# 1,350 rows of the mean size, or 165 of the largest, beside a real ``config``
+# of a few hundred bytes. A ``config`` within its bounds adds at most 415,143
+# bytes: 64 KiB of single digits, 8 levels deep (issue #4988). An export's
+# descriptor past the cap gives up fields of its largest plugin entries
+# (``_EXPORT_TRIMS``), never of its ``config``, and one still past it then is
+# refused (issue #5025). The cap also
 # bounds the memory a hostile descriptor takes. The crafted ones measured, each
 # in a process of its own, held at most 88 MiB until the import ended and peaked
 # at 91 MiB while their entries were checked, and ``ADMITTED_ARCHIVE_UPLOADS``
@@ -537,7 +555,9 @@ class ExportServer:
     is only well-defined at rest. The zip is the working-set root (built
     incrementally over the #262 streaming sink) plus a single
     ``export_metadata.json`` descriptor whose ``exported_at`` is read from the
-    :class:`Clock` seam.
+    :class:`Clock` seam. The descriptor carries the row's ``config``, less the
+    keys only a start writes (``SYSTEM_JAR_CONFIG_FIELDS``), and its
+    ``backup_retention`` (issue #4988).
 
     A server whose create seed or import did not finish is
     :class:`ServerCreationIncompleteError` (issue #4069): its working set is only
@@ -624,6 +644,17 @@ class ImportServer:
     the #267 validator, edition, name uniqueness) and the #243 port auto-assign
     apply -- ``accept_eula`` is left false (the imported working set carries its
     own eula.txt if any).
+
+    The descriptor's ``config`` and ``backup_retention``, both optional, become
+    the new row's (issue #4988). A ``config`` that is no object within the
+    config bounds, or that carries a NUL or a lone surrogate
+    (:func:`_checked_config`), and a ``backup_retention`` that is no policy
+    (:func:`_checked_retention`), are :class:`InvalidExportMetadataError`,
+    before the row. A config value this deployment refuses, and a retention
+    count past the bound a policy write holds, are dropped with a ``WARNING``
+    instead, so its default applies: the archive may come from a deployment
+    that takes them. The keys only a start writes are stripped, as a create
+    strips them, so a descriptor cannot pin a pooled JAR.
 
     The whole archive is then validated in a dry-run pass
     (:func:`_validate_import_archive`: the hardened ``_archive_entries`` checks —
@@ -829,14 +860,18 @@ class ImportServer:
         # (unknown-version -> 422), assigns the game port (#243), and
         # enforces name uniqueness (409). accept_eula stays false on purpose. The
         # publish runs inside its lifecycle-lock hold (issue #4045), and the
-        # creation ends after it, before the plugin rows (issue #4065).
+        # creation ends after it, before the plugin rows (issue #4065). The
+        # source's config and backup retention carry over, and a config value
+        # this deployment refuses is dropped, not refused (issue #4988).
         return await self.create_server(
             community_id=community_id,
             name=name,
             mc_edition=metadata.mc_edition,
             mc_version=metadata.mc_version,
             server_type=metadata.server_type,
-            config={},
+            config=metadata.config,
+            backup_retention=metadata.backup_retention,
+            drop_refused_config=True,
             accept_eula=False,
             new_server_defaults=False,
             populate=populate,
@@ -1177,6 +1212,8 @@ class _Metadata:
     mc_version: str
     server_type: str
     plugins: list[dict[str, object]] = field(default_factory=list)
+    config: dict[str, Any] = field(default_factory=dict)
+    backup_retention: dict[str, int] | None = None
 
 
 def _parse_metadata(content: BinaryIO) -> _Metadata:
@@ -1247,12 +1284,68 @@ def _parse_metadata(content: BinaryIO) -> _Metadata:
         raise InvalidExportMetadataError("plugins is not a list")
     if len(plugins) > _MAX_PLUGIN_ENTRIES:
         raise InvalidExportMetadataError("too many plugin entries")
+    # Optional too (issue #4988): an older archive carries neither, and its
+    # copy gets this deployment's defaults.
     return _Metadata(
         mc_edition=mc_edition,
         mc_version=mc_version,
         server_type=server_type,
         plugins=plugins,
+        config=_checked_config(parsed.get("config", {})),
+        backup_retention=_checked_retention(parsed.get("backup_retention")),
     )
+
+
+def _checked_config(config: object) -> dict[str, Any]:
+    """The descriptor's ``config``, held to what a create's is (issue #4988).
+
+    It must be an object within the config bounds (:func:`validate_config`:
+    64 KiB, 8 levels, no ``null``, finite numbers), with no NUL or lone
+    surrogate in any string, keys included, which the row's JSON column cannot
+    hold. A create's request is refused a lone surrogate before it reaches the
+    bounds, and this one is not, so it is checked here first; so is its depth,
+    by a walk that keeps its own stack, as the bounds' own walk recurses and
+    fails at fewer levels than ``json.loads`` reads. Anything else is
+    :class:`InvalidExportMetadataError`. A value this deployment refuses, such
+    as a memory limit over its max, is the create's to drop
+    (``CreateServer._drop_refused_config``).
+    """
+
+    if not _storable(config) or not _nests_within(config, MAX_CONFIG_DEPTH):
+        raise InvalidExportMetadataError("config holds what no row can hold")
+    try:
+        return validate_config(config)
+    except (ConfigTooLargeError, ConfigInvalidShapeError, ConfigNullValueError) as exc:
+        raise InvalidExportMetadataError(f"config: {exc}") from exc
+
+
+def _checked_retention(retention: object) -> dict[str, int] | None:
+    """The descriptor's ``backup_retention``, as a policy write stores it (#4988).
+
+    ``null`` is no policy. Anything else must be one
+    (:meth:`RetentionPolicy.from_json`), or it is
+    :class:`InvalidExportMetadataError`. A policy with a count over
+    :data:`MAX_RETENTION_COUNT`, which a policy write refuses, is dropped with a
+    ``WARNING``, as a config value this deployment refuses is: a row written
+    before that bound (issue #4519) may hold one, and a larger count costs
+    every prune of the server more time on the event loop.
+    """
+
+    if retention is None:
+        return None
+    try:
+        policy = RetentionPolicy.from_json(retention)
+    except InvalidRetentionPolicyError as exc:
+        raise InvalidExportMetadataError("backup_retention is no policy") from exc
+    counts = (policy.keep_last or 0, policy.daily, policy.weekly, policy.monthly)
+    if max(counts) > MAX_RETENTION_COUNT:
+        _logger.warning(
+            "dropped the backup_retention, whose counts pass the %d a policy "
+            "takes: the server has no retention policy",
+            MAX_RETENTION_COUNT,
+        )
+        return None
+    return policy.to_json()
 
 
 # --- plugin serialization (issue #1335) --------------------------------------
@@ -1287,9 +1380,9 @@ def _storable(value: object) -> bool:
     return True
 
 
-def _nests_within(value: object) -> bool:
-    """Whether ``value`` nests at most :data:`_MAX_PLUGIN_FIELD_DEPTH` levels, a
-    scalar counted as one (issue #4332).
+def _nests_within(value: object, levels: int = _MAX_PLUGIN_FIELD_DEPTH) -> bool:
+    """Whether ``value`` nests at most ``levels`` levels, a scalar counted as one
+    (issue #4332).
 
     The walk keeps its own stack, as :func:`_storable`'s does.
     """
@@ -1297,7 +1390,7 @@ def _nests_within(value: object) -> bool:
     stack = [(value, 1)]
     while stack:
         item, depth = stack.pop()
-        if depth > _MAX_PLUGIN_FIELD_DEPTH:
+        if depth > levels:
             return False
         if isinstance(item, dict):
             stack.extend((child, depth + 1) for child in item.values())
@@ -1361,6 +1454,14 @@ def _export_descriptor(
         "mc_version": server.mc_version,
         "server_type": server.server_type.value,
         "exported_at": serialize_utc(now),
+        # The row's settings, less the keys only the start path writes, and its
+        # backup retention (issue #4988).
+        "config": {
+            key: value
+            for key, value in server.config.items()
+            if key not in SYSTEM_JAR_CONFIG_FIELDS
+        },
+        "backup_retention": server.backup_retention,
         "plugins": [_serialize_plugin(p) for p in plugins],
     }
     content = json.dumps(metadata, indent=2).encode("utf-8")

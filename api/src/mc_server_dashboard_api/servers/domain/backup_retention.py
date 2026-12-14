@@ -60,6 +60,12 @@ from mc_server_dashboard_api.servers.domain.errors import (
 )
 
 _KEEP_LAST_KEYS = frozenset({"keep_last"})
+
+# The largest retention count a policy write takes (issue #4519): the API's and
+# an import's (issue #4988). It is a sanity bound, not a product limit: no real
+# policy comes near it (10,000 days is about 27 years), and at it the day and
+# week windows stay inside the ``date`` range.
+MAX_RETENTION_COUNT = 10_000
 _TIERED_KEYS = frozenset({"daily", "weekly", "monthly"})
 
 
