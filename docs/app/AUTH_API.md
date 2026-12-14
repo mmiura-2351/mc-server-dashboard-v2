@@ -466,7 +466,9 @@ download of a running server is 409 `server_unsettled`. The backup and export
 mints also make the store call their downloads make first: the backup mint
 reads the archive's size, a stat or `HEAD`, and the export mint lists the
 working-set root. So a backup whose archive is missing is 404, and a store
-outage is 503 `storage_unavailable` at either mint. Issuance is
+outage is 503 `storage_unavailable` at either mint. The export mint also
+builds the export's `export_metadata.json`, so one the import would refuse is
+409 `export_metadata_too_large` (issue #5025). Issuance is
 not audited on success: bytes leave the system at redemption, which records the
 download's own operation with the grant's subject as actor. A mint that *fails*
 its pre-flight does record the DENIED row the download would have recorded —
