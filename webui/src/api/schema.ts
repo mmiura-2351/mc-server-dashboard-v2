@@ -1404,7 +1404,12 @@ export interface paths {
          *     import as a whole server that can start. The zip carries the working set plus
          *     an ``export_metadata.json`` descriptor. One the import would refuse as past
          *     its 2 MiB cap is 409 ``export_metadata_too_large``, before any byte is sent
-         *     (issue #5025). Recorded under ``server:export``.
+         *     (issue #5025). So is a zip past the import's archive caps (issue #4988): more
+         *     than 10,000 members, the descriptor among them, so more than 9,999 files, is
+         *     409 ``export_too_many_files``, and members that decompress to more than 8 GiB,
+         *     the descriptor's bytes included, are 409 ``export_too_large``. The working set
+         *     is listed to count them, and no file is read. Recorded under
+         *     ``server:export``.
          *
          *     The zip is built incrementally, so it carries no ``Content-Length`` and a
          *     browser cannot cap it up front; a multi-GB export is therefore fetched as a
@@ -1433,9 +1438,10 @@ export interface paths {
          *
          *     **Status before bytes** (issue #3317): the ``GET`` begins its zip stream
          *     before the response headers are written, so a storage outage is a 503
-         *     ``storage_unavailable``, not a 200 whose body never arrives. A failure once
-         *     the body is flowing closes the connection with the body unfinished (issue
-         *     #3321).
+         *     ``storage_unavailable``, not a 200 whose body never arrives. The count of the
+         *     archive's members runs before that, and answers the same 503 (issue #4988).
+         *     A failure once the body is flowing closes the connection with the body
+         *     unfinished (issue #3321).
          */
         get: operations["export_server_api_communities__community_id__servers__server_id__export_get"];
         put?: never;
@@ -1455,7 +1461,12 @@ export interface paths {
          *     import as a whole server that can start. The zip carries the working set plus
          *     an ``export_metadata.json`` descriptor. One the import would refuse as past
          *     its 2 MiB cap is 409 ``export_metadata_too_large``, before any byte is sent
-         *     (issue #5025). Recorded under ``server:export``.
+         *     (issue #5025). So is a zip past the import's archive caps (issue #4988): more
+         *     than 10,000 members, the descriptor among them, so more than 9,999 files, is
+         *     409 ``export_too_many_files``, and members that decompress to more than 8 GiB,
+         *     the descriptor's bytes included, are 409 ``export_too_large``. The working set
+         *     is listed to count them, and no file is read. Recorded under
+         *     ``server:export``.
          *
          *     The zip is built incrementally, so it carries no ``Content-Length`` and a
          *     browser cannot cap it up front; a multi-GB export is therefore fetched as a
@@ -1484,9 +1495,10 @@ export interface paths {
          *
          *     **Status before bytes** (issue #3317): the ``GET`` begins its zip stream
          *     before the response headers are written, so a storage outage is a 503
-         *     ``storage_unavailable``, not a 200 whose body never arrives. A failure once
-         *     the body is flowing closes the connection with the body unfinished (issue
-         *     #3321).
+         *     ``storage_unavailable``, not a 200 whose body never arrives. The count of the
+         *     archive's members runs before that, and answers the same 503 (issue #4988).
+         *     A failure once the body is flowing closes the connection with the body
+         *     unfinished (issue #3321).
          */
         head: operations["export_server_api_communities__community_id__servers__server_id__export_head"];
         patch?: never;
@@ -1519,9 +1531,11 @@ export interface paths {
          *     once the Web UI mints first the download is never reached, and the denial
          *     would otherwise vanish from the audit log. The pre-flight also builds the
          *     descriptor, so one the import would refuse is the download's 409
-         *     ``export_metadata_too_large`` (issue #5025), and lists the working-set root,
-         *     the zip's first store call, so a store outage is the download's 503
-         *     ``storage_unavailable`` (issue #4758).
+         *     ``export_metadata_too_large`` (issue #5025), and counts the zip's members,
+         *     so one past the import's archive caps is the download's 409
+         *     ``export_too_many_files`` or ``export_too_large`` (issue #4988). The count
+         *     lists the working set, which the zip does first, so a store outage is the
+         *     download's 503 ``storage_unavailable`` (issue #4758).
          *
          *     Nothing is audited on success: bytes leave the system at redemption, which
          *     records ``server:export`` with this same subject as actor.
