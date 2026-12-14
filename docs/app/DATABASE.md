@@ -248,7 +248,7 @@ revocation/expiry record.
 |---|---|---|
 | `id` | uuid PK | |
 | `user_id` | uuid FK → `user.id` | `ON DELETE CASCADE` |
-| `chain_id` | uuid | the **rotation chain** (one sign-in session): login starts a new chain, and every rotation's successor inherits the presented token's. Not a foreign key — the chain has no row of its own |
+| `chain_id` | uuid | the **rotation chain** (one sign-in session): login starts a new chain, and every rotation's successor inherits the presented token's. It is the session id the session endpoints expose (AUTH_API.md Section 7). Not a foreign key — the chain has no row of its own |
 | `token_hash` | text | the token is stored **hashed**, never in plaintext |
 | `issued_at` | timestamptz | |
 | `expires_at` | timestamptz | |
@@ -286,7 +286,8 @@ separate sign-ins. Migration `0040_refresh_token_chain` therefore puts each
 user's pre-upgrade tokens into one shared **legacy chain** (an id derived from
 `user_id`) rather than one chain per row, which would split a rotation spanning
 the upgrade and let its successor survive a logout. A logout of any legacy
-session thus revokes all of that user's legacy sessions — failing closed.
+session thus revokes all of that user's legacy sessions — failing closed — and
+the session listing shows them as one session.
 Rotations inherit the legacy chain, so the coupling lasts until the user's legacy
 sessions end and they sign in afresh; sessions started after the upgrade have
 chains of their own.
