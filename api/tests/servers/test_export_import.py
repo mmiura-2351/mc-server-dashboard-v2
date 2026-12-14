@@ -278,7 +278,7 @@ async def test_export_refuses_a_server_a_worker_still_holds(
                 community_id=CommunityId(community), server_id=ServerId(server_id)
             )
         else:
-            await ResolveServerExport(uow=uow, file_store=store)(
+            await ResolveServerExport(uow=uow, clock=FakeClock(_NOW), file_store=store)(
                 community_id=CommunityId(community), server_id=ServerId(server_id)
             )
 
