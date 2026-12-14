@@ -1365,8 +1365,8 @@ class SqlAlchemyServerRepository(ServerRepository):
     ) -> dict[str, int]:
         # Also read each server's config blob so the rebuild restores committed
         # memory, not just the count (#843); the limit is derived as the placement
-        # path derives it, the operator's max for a server with none of its own
-        # (issue #4772), 0 when neither is set.
+        # path derives it: capped at the operator's max (issue #5042), that max for
+        # a server with none of its own (issue #4772), 0 when neither is set.
         stmt = select(ServerModel.id, ServerModel.config).where(
             ServerModel.assigned_worker_id == worker_id.value,
             ServerModel.desired_state == DesiredState.RUNNING.value,

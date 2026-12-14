@@ -830,7 +830,7 @@ clients via `GET /api/meta` so the create wizard can pre-fill and cap the value.
 | Key | Default | Secret | Meaning |
 |---|---|---|---|
 | `memory_limit.default_mb` | *unset* | | Application-wide default memory allocation (MiB) for new servers when the create request omits `memory_limit_mb`. `None` (unset) leaves the server's limit unset, so it runs under `max_mb` when that is set and with no limit otherwise. Must be at least 512 MiB; must not exceed `max_mb` when both are set; must not exceed the built-in ceiling (1 TiB) when `max_mb` is unset. |
-| `memory_limit.max_mb` | *unset* | | Operator-configurable ceiling that overrides the built-in 1 TiB maximum. A server with no `memory_limit_mb` of its own runs under it, and placement counts it at it (issue #4772). That is read at each start, not stored on the server, so a change of `max_mb` reaches such a server at its next start. `None` (unset) keeps the built-in ceiling, and such a server runs with no limit. Must be at least 512 MiB. |
+| `memory_limit.max_mb` | *unset* | | Operator-configurable ceiling that overrides the built-in 1 TiB maximum. A server with no `memory_limit_mb` of its own runs under it, and placement counts it at it (issue #4772). A stored `memory_limit_mb` above it, saved before it was lowered, runs and counts at it too: the stored value is kept, and the API logs a WARNING naming the server, the stored value and the ceiling at each such start (issue #5042). That is read at each start, not stored on the server, so a change of `max_mb` reaches every server at its next start. `None` (unset) keeps the built-in ceiling, and such a server runs with no limit. Must be at least 512 MiB. |
 
 ### 5.10 Observability
 

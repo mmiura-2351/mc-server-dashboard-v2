@@ -1124,8 +1124,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     create_session_factory(engine), clock=AuditSystemClock()
                 )
             ),
-            # A server with no memory limit of its own counts at the operator's
-            # max in the tally a reconnecting Worker is rebuilt from (#4772).
+            # A server with no memory limit of its own (#4772), or one above the
+            # operator's max (#5042), counts at that max in the tally a
+            # reconnecting Worker is rebuilt from.
             max_memory_limit_mb=settings.memory_limit.max_mb,
         )
         # A final-snapshot result that arrives after its dispatch timed out — a

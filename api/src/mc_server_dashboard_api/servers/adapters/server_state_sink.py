@@ -112,8 +112,9 @@ class ServersServerStateSink(ServerStateSink):
         self._session_factory = session_factory
         self._clock = clock
         # The operator's ``memory_limit.max_mb``: a server with no limit of its
-        # own counts at it in the committed-memory tally (issue #4772), as its
-        # placement counted it. ``None``: no ceiling, so such a server counts 0.
+        # own (issue #4772), or with one above it (issue #5042), counts at it in
+        # the committed-memory tally, as its placement counted it. ``None``: no
+        # ceiling, so a server with no limit counts 0.
         self._max_memory_limit_mb = max_memory_limit_mb
         # Where a ``running`` report that adopts a live instance is recorded
         # (issue #4728). Production wires the real recorder; left unset, nothing

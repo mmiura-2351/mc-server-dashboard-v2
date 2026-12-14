@@ -128,12 +128,13 @@ class ServerStateSink(abc.ABC):
     async def running_assignment_ids(self, *, worker_id: str) -> dict[str, int]:
         """Return ``worker_id``'s desired=running assignments, id -> declared memory.
 
-        Maps each assigned server id to its declared ``memory_limit_mb`` (#843), the
-        operator's ``memory_limit.max_mb`` for a server with none of its own (issue
-        #4772), 0 when neither is set. The registry resets assignments on
-        (re)registration; the lifecycle layer rebuilds them from this authoritative
-        tally so both placement load and committed memory are correct after a
-        reconnect (epic #7 reconciliation obligation). The ids (not just a count)
+        Maps each assigned server id to its declared ``memory_limit_mb`` (#843)
+        capped at the operator's ``memory_limit.max_mb`` (issue #5042), that max for
+        a server with none of its own (issue #4772), 0 when neither is set. The
+        registry resets assignments on (re)registration; the lifecycle layer
+        rebuilds them from this authoritative tally so both placement load and
+        committed memory are correct after a reconnect (epic #7 reconciliation
+        obligation). The ids (not just a count)
         let the registry reconcile against reserved-but-uncommitted placements: a
         reservation whose server is already in this map is dropped (the commit
         landed and is counted here), while one not yet in the map stays pending so

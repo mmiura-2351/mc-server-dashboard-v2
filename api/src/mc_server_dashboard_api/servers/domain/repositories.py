@@ -672,10 +672,11 @@ class ServerRepository(abc.ABC):
     ) -> dict[str, int]:
         """Return ``worker_id``'s desired=running assignments, id -> declared memory.
 
-        Maps each assigned server id to its declared ``memory_limit_mb`` (#843), or
-        to ``max_memory_limit_mb`` for a server with none of its own (issue #4772),
-        or to 0 when neither is set. The placement tally used to rebuild a
-        reconnected Worker's assignments (epic #7 reconciliation obligation).
+        Maps each assigned server id to its declared ``memory_limit_mb`` (#843)
+        capped at ``max_memory_limit_mb`` (issue #5042), or to that max for a server
+        with none of its own (issue #4772), or to 0 when neither is set. The
+        placement tally used to rebuild a reconnected Worker's assignments (epic #7
+        reconciliation obligation).
         Returns ids (not just a count) so the registry can reconcile the rebuild
         against reserved-but-uncommitted placements (#778) and restore committed
         memory; the count is ``len`` of this mapping.

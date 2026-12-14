@@ -18,7 +18,8 @@ MiB is the natural granularity for a container/cgroup memory ceiling.
 runs under the operator's ``memory_limit.max_mb`` when one is set (issue #4772,
 :func:`effective_memory_limit_mb`), and with no limit otherwise — the worker driver
 then picks a proportionate default via its ``InstanceSpec.MemoryLimitMB == 0``
-path. The key is never retro-written.
+path. A stored limit above a later-lowered ``max_mb`` runs at ``max_mb`` (issue
+#5042). The key is never retro-written.
 
 **Range.** Validation here is only the value's shape/range, not host capacity
 (that is the deferred placement sub-issue #710).
@@ -85,14 +86,20 @@ def effective_memory_limit_mb(
     config: dict[str, Any],
     max_mb: int | None,
 ) -> int | None:
-    """The memory limit (MiB) a server runs under (issue #4772).
+    """The memory limit (MiB) a server runs under (issues #4772, #5042).
 
     The server's own ``memory_limit_mb`` when its config carries one, else the
     operator's ``memory_limit.max_mb``: a blank limit means the ceiling, not "no
-    limit". ``None`` only when neither is set. The ceiling is read here, at each
-    use, rather than stored on the row, so a later change of ``max_mb`` reaches
-    every blank server at its next start.
+    limit". An own limit above ``max_mb`` (stored before the operator lowered it)
+    is clamped to it; the stored value is left as it is. ``None`` only when
+    neither is set. The ceiling is read here, at each use, rather than stored on
+    the row, so a later change of ``max_mb`` reaches every server at its next
+    start.
     """
 
     own = memory_limit_from_config(config)
-    return own if own is not None else max_mb
+    if own is None:
+        return max_mb
+    if max_mb is not None and own > max_mb:
+        return max_mb
+    return own
