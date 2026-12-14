@@ -10,14 +10,14 @@ import (
 	"testing"
 
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/execution"
+	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/session"
 )
 
-// The seed a start carries is the server.properties a newly created server is
-// given, which the API renders from the server's assigned game port (issue
-// #2826). Without it a working set with no server.properties launches on
-// Minecraft's 25565 with RCON off. These tests pin when the Worker writes it:
-// before the launch, again on a restart's relaunch, and only when nothing is at
-// the name.
+// The seed a start carries is the server.properties the API renders from the
+// server's assigned game port and a fresh RCON password (issue #2826). These
+// tests pin how the Worker applies it at every launch, a restart's relaunch
+// included: whole when nothing is at the name, as its four port and RCON lines
+// over a regular file (issue #4769), and never over anything else.
 
 const testSeed = "server-port=30001\nenable-rcon=true\nrcon.port=30002\nrcon.password=secret\n"
 
@@ -118,32 +118,40 @@ func TestLaunchWritesTheSeedWhenServerPropertiesIsAbsent(t *testing.T) {
 	}
 }
 
-func TestLaunchNeverReplacesWhatIsAtServerProperties(t *testing.T) {
+func TestLaunchAppliesTheSeedToWhatIsAtServerProperties(t *testing.T) {
 	tests := []struct {
 		name  string
 		plant func(t *testing.T, path string)
-		want  string
+		// seen is what the driver's start finds at the name; empty when the
+		// start is refused before the driver.
+		seen     []string
+		wantCode session.CommandErrorCode
+		after    string
 	}{
 		{
+			// A file the last run left, with a port and a password of its own: the
+			// seed's four lines replace them, and the server's own keys stay.
 			name: "regular file",
 			plant: func(t *testing.T, path string) {
-				if err := os.WriteFile(path, []byte("server-port=26000\n"), 0o640); err != nil {
+				if err := os.WriteFile(path, []byte("motd=mine\nserver-port=26000\nrcon.password=learned\n"), 0o640); err != nil {
 					t.Fatal(err)
 				}
 			},
-			want: "server-port=26000\n",
+			seen:  []string{testSeed + "motd=mine\n"},
+			after: testSeed + "motd=mine\n",
 		},
 		{
 			// What the server's own code can put at the name (issue #3431). The
-			// driver refuses it when it reads the ports; the seed does not paper
-			// over it.
+			// seed cannot be applied to it, so the start is refused and the link
+			// is left as it is.
 			name: "symlink",
 			plant: func(t *testing.T, path string) {
 				if err := os.Symlink("elsewhere", path); err != nil {
 					t.Fatal(err)
 				}
 			},
-			want: "link:elsewhere",
+			wantCode: session.CommandErrorServerPropertiesUnreadable,
+			after:    "link:elsewhere",
 		},
 	}
 	for _, tt := range tests {
@@ -155,16 +163,43 @@ func TestLaunchNeverReplacesWhatIsAtServerProperties(t *testing.T) {
 
 			start := startCmd()
 			start.PropertiesSeed = []byte(testSeed)
-			if res := m.Handle(context.Background(), start); !res.Success {
-				t.Fatalf("start = %+v, want success", res)
+			res := m.Handle(context.Background(), start)
+			if res.Success != (tt.wantCode == 0) || res.ErrorCode != tt.wantCode {
+				t.Fatalf("start = %+v, want error code %v", res, tt.wantCode)
 			}
 
-			if got, want := d.starts(), []string{tt.want}; !slices.Equal(got, want) {
-				t.Fatalf("server.properties at the start = %q, want %q", got, want)
+			if got := d.starts(); !slices.Equal(got, tt.seen) {
+				t.Fatalf("server.properties at the start = %q, want %q", got, tt.seen)
 			}
-			if got := describeProperties(dir); got != tt.want {
-				t.Fatalf("server.properties after the start = %q, want %q", got, tt.want)
+			if got := describeProperties(dir); got != tt.after {
+				t.Fatalf("server.properties after the start = %q, want %q", got, tt.after)
 			}
 		})
+	}
+}
+
+// The driver is given the seed's ports, so the container publishes them whatever
+// the file it reads names (issue #4769).
+func TestLaunchStartsTheDriverOnTheSeedPorts(t *testing.T) {
+	d := &propertiesProbeDriver{}
+	m := newManager(t, d, nil)
+	dir := markerOnlyScratch(t, m, s1)
+	if err := os.WriteFile(filepath.Join(dir, "server.properties"), []byte("server-port=26000\nrcon.port=26001\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+
+	start := startCmd()
+	start.PropertiesSeed = []byte(testSeed)
+	if res := m.Handle(context.Background(), start); !res.Success {
+		t.Fatalf("start = %+v, want success", res)
+	}
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.started) != 1 {
+		t.Fatalf("driver starts = %d, want 1", len(d.started))
+	}
+	if got := d.started[0]; got.GamePort != 30001 || got.RCONPort != 30002 {
+		t.Fatalf("spec ports = %d, %d, want the seed's 30001, 30002", got.GamePort, got.RCONPort)
 	}
 }
