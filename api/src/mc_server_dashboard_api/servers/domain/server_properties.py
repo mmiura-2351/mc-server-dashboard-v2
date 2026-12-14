@@ -686,10 +686,11 @@ def set_rcon_properties(content: bytes, *, password: str) -> bytes:
     place or appended), so a fresh or imported ``server.properties`` with RCON off
     or a stray port is corrected. ``rcon.password`` is set to ``password`` only when
     the file has no live password line or its value is empty: a non-empty existing
-    password is preserved, so an importer's known credential keeps working -- in
-    whatever spelling the file used, since "what the file already says" is read
-    with the same Java rules the worker reads it with. Other lines and their order
-    are preserved; the result ends with a single trailing newline.
+    password is preserved -- in whatever spelling the file used, since "what the
+    file already says" is read with the same Java rules the worker reads it with.
+    It works only until the server's next start, which writes a fresh one (issue
+    #4769). Other lines and their order are preserved; the result ends with a
+    single trailing newline.
     """
 
     content = _set_property(content, _ENABLE_RCON_KEY, "true")
@@ -708,8 +709,10 @@ def new_server_properties(*, game_port: int, rcon_password: str) -> bytes:
     writes a shutdown save takes minutes (#3436). That key is a default, not a
     platform-managed one: it is not in :data:`PLATFORM_MANAGED_KEYS`, so the
     user's own value replaces it and no platform write touches it again. This is
-    the seed for a server that has no file yet; a file that exists is never
-    given the key, so an imported or restored server keeps what its file says.
+    the seed for a server that has no file yet, and each start's seed (issue
+    #4769): over a file that exists the worker applies only the port and RCON
+    lines, so such a file is never given the key, and an imported or restored
+    server keeps what its file says.
     """
 
     content = set_rcon_properties(
@@ -965,9 +968,9 @@ def apply_platform_properties(
       file's own value is left alone rather than replaced by a guess.
     - The RCON triple goes through :func:`set_rcon_properties`: ``enable-rcon`` and
       ``rcon.port`` are enforced, while a non-empty ``rcon.password`` already in
-      *content* is preserved -- the file is that credential's only source of truth
-      (#335), so a republished file that carries a working one keeps it, and
-      ``rcon_password`` only fills in a missing or empty one.
+      *content* is preserved (#335) until the server's next start writes a fresh
+      one (issue #4769), and ``rcon_password`` only fills in a missing or empty
+      one.
     - The resource-pack keys come from the assignment: ``None`` clears all four
       (the server has no pack), and a ``prompt`` of ``None`` removes just the
       prompt key, since "no prompt" is what the assignment row then says.
