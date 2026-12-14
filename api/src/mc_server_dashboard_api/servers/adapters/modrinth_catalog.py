@@ -55,7 +55,7 @@ _ALLOWED_DOWNLOAD_HOSTS = frozenset(
 )
 
 # Hashes or project ids sent in one bulk lookup. A project in an answer measured
-# 14-22 KB and a version 1-11 KB (issue #4987), so this keeps an answer far
+# 14-22 KB and a version 1-12 KB (issue #4987), so this keeps an answer far
 # below _MAX_JSON_BYTES.
 _LOOKUP_BATCH = 100
 
