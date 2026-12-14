@@ -131,11 +131,13 @@ _DRIVER_TO_PROTO: dict[DriverKind, "pb.ExecutionDriverKind.ValueType"] = {
     DriverKind.CONTAINER: pb.EXECUTION_DRIVER_KIND_CONTAINER,
 }
 
-# Map the domain launch mode to the wire enum (issue #307). FORGE_ARGSFILE drives
-# the Worker's supervised-installer-then-args-file launch (issue #305/#306).
+# Map the domain launch mode to the wire enum (issue #307). FORGE_ARGSFILE and
+# NEOFORGE_ARGSFILE drive the Worker's supervised-installer-then-args-file launch
+# (issues #305/#306, #4986).
 _LAUNCH_MODE_TO_PROTO: dict[LaunchMode, "pb.LaunchMode.ValueType"] = {
     LaunchMode.JAR: pb.LAUNCH_MODE_JAR,
     LaunchMode.FORGE_ARGSFILE: pb.LAUNCH_MODE_FORGE_ARGSFILE,
+    LaunchMode.NEOFORGE_ARGSFILE: pb.LAUNCH_MODE_NEOFORGE_ARGSFILE,
 }
 
 # Map the wire failure code onto the domain result code (CONTROL_PLANE.md 7).

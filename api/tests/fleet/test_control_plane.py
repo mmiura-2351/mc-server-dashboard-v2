@@ -475,7 +475,16 @@ def test_to_result_reads_a_failed_transfers_named_reason(
     assert result.transfer_failure_reason is read
 
 
-async def test_start_carries_forge_launch_mode_on_the_wire(harness: _Harness) -> None:
+@pytest.mark.parametrize(
+    ("mode", "wire"),
+    [
+        (LaunchMode.FORGE_ARGSFILE, pb.LAUNCH_MODE_FORGE_ARGSFILE),
+        (LaunchMode.NEOFORGE_ARGSFILE, pb.LAUNCH_MODE_NEOFORGE_ARGSFILE),
+    ],
+)
+async def test_start_carries_an_installer_launch_mode_on_the_wire(
+    harness: _Harness, mode: LaunchMode, wire: pb.LaunchMode.ValueType
+) -> None:
     stub = await harness.start()
     call = await _registered_call(harness, stub)
     received: list[pb.StartServer] = []
@@ -498,12 +507,12 @@ async def test_start_carries_forge_launch_mode_on_the_wire(harness: _Harness) ->
             driver=DriverKind.CONTAINER,
             jar_relpath="server.jar",
             minecraft_version="1.21.8",
-            launch_mode=LaunchMode.FORGE_ARGSFILE,
+            launch_mode=mode,
         ),
     )
     await echo
 
-    assert received[0].launch_mode == pb.LAUNCH_MODE_FORGE_ARGSFILE
+    assert received[0].launch_mode == wire
     await call.done_writing()
 
 

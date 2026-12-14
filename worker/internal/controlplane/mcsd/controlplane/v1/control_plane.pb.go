@@ -97,6 +97,11 @@ const (
 	// so the Worker first runs `java -jar <jar_relpath> --installServer` as a
 	// supervised phase of the start, then launches via the now-present args file.
 	LaunchMode_LAUNCH_MODE_FORGE_ARGSFILE LaunchMode = 2
+	// NeoForgeArgsfile is ForgeArgsfile for NeoForge: the same supervised
+	// `--installServer` phase, then the launch via the args file NeoForge
+	// generates under libraries/net/neoforged/neoforge/*/unix_args.txt. It has no
+	// legacy-jar fallback.
+	LaunchMode_LAUNCH_MODE_NEOFORGE_ARGSFILE LaunchMode = 3
 )
 
 // Enum value maps for LaunchMode.
@@ -105,11 +110,13 @@ var (
 		0: "LAUNCH_MODE_UNSPECIFIED",
 		1: "LAUNCH_MODE_JAR",
 		2: "LAUNCH_MODE_FORGE_ARGSFILE",
+		3: "LAUNCH_MODE_NEOFORGE_ARGSFILE",
 	}
 	LaunchMode_value = map[string]int32{
-		"LAUNCH_MODE_UNSPECIFIED":    0,
-		"LAUNCH_MODE_JAR":            1,
-		"LAUNCH_MODE_FORGE_ARGSFILE": 2,
+		"LAUNCH_MODE_UNSPECIFIED":       0,
+		"LAUNCH_MODE_JAR":               1,
+		"LAUNCH_MODE_FORGE_ARGSFILE":    2,
+		"LAUNCH_MODE_NEOFORGE_ARGSFILE": 3,
 	}
 )
 
@@ -484,10 +491,10 @@ func (CommandErrorCode) EnumDescriptor() ([]byte, []int) {
 }
 
 // CrashReason classifies a SERVER_STATE_CRASHED transition (issue #1093). The
-// FORGE_INSTALL_* values are crashes of the supervised Forge install phase — the
-// launch never started, and the installer's output is in logs/forge-install.log
-// in the working set. The other values are crashes of the server process itself
-// (issue #3283).
+// FORGE_INSTALL_* values are crashes of the supervised Forge or NeoForge install
+// phase — the launch never started, and the installer's output is in
+// logs/forge-install.log in the working set. The other values are crashes of the
+// server process itself (issue #3283).
 type CrashReason int32
 
 const (
@@ -1649,10 +1656,10 @@ type StartServer struct {
 	// rcon.password (issue #3116).
 	MinecraftVersion string `protobuf:"bytes,3,opt,name=minecraft_version,json=minecraftVersion,proto3" json:"minecraft_version,omitempty"`
 	// launch_mode selects how the Worker launches the server (a vanilla/Paper JAR
-	// launch vs a Forge args-file launch with a supervised installer step). It is
-	// carried explicitly on the command, never inferred from the working-set
-	// contents. LAUNCH_MODE_UNSPECIFIED is treated as LAUNCH_MODE_JAR for
-	// backwards compatibility: a Worker launching it behaves exactly as it did
+	// launch vs a Forge or NeoForge args-file launch with a supervised installer
+	// step). It is carried explicitly on the command, never inferred from the
+	// working-set contents. LAUNCH_MODE_UNSPECIFIED is treated as LAUNCH_MODE_JAR
+	// for backwards compatibility: a Worker launching it behaves exactly as it did
 	// before this field existed (a `java -jar <jar> nogui` launch).
 	LaunchMode LaunchMode `protobuf:"varint,4,opt,name=launch_mode,json=launchMode,proto3,enum=mcsd.controlplane.v1.LaunchMode" json:"launch_mode,omitempty"`
 	// memory_limit_bytes is the per-server memory ceiling (the container/process
@@ -3476,12 +3483,13 @@ const file_mcsd_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\tHeartbeat*\x8b\x01\n" +
 	"\x13ExecutionDriverKind\x12%\n" +
 	"!EXECUTION_DRIVER_KIND_UNSPECIFIED\x10\x00\x12#\n" +
-	"\x1fEXECUTION_DRIVER_KIND_CONTAINER\x10\x02\"\x04\b\x01\x10\x01*\"EXECUTION_DRIVER_KIND_HOST_PROCESS*^\n" +
+	"\x1fEXECUTION_DRIVER_KIND_CONTAINER\x10\x02\"\x04\b\x01\x10\x01*\"EXECUTION_DRIVER_KIND_HOST_PROCESS*\x81\x01\n" +
 	"\n" +
 	"LaunchMode\x12\x1b\n" +
 	"\x17LAUNCH_MODE_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fLAUNCH_MODE_JAR\x10\x01\x12\x1e\n" +
-	"\x1aLAUNCH_MODE_FORGE_ARGSFILE\x10\x02*\xa1\x01\n" +
+	"\x1aLAUNCH_MODE_FORGE_ARGSFILE\x10\x02\x12!\n" +
+	"\x1dLAUNCH_MODE_NEOFORGE_ARGSFILE\x10\x03*\xa1\x01\n" +
 	"\rFileEntryKind\x12\x1f\n" +
 	"\x1bFILE_ENTRY_KIND_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14FILE_ENTRY_KIND_FILE\x10\x01\x12\x1d\n" +
