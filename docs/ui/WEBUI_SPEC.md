@@ -881,7 +881,8 @@ tiles (community WS); community rename/delete.
 **Server operations** — create (wizard: type/version → config/EULA),
 import ZIP, export ZIP, start/stop/force-stop/restart, delete,
 live status & uptime via WS, RCON console with command history, live log
-viewer (follow/pause/filter), metrics strip (CPU/mem/players).
+viewer (follow/pause/filter), metrics strip (CPU/mem/players), online
+players' names.
 
 **File management** — directory browser, text-file editor (base64 transport),
 upload, ZIP extract (a `.zip` file's "Extract here"), download, rename,
@@ -1267,6 +1268,15 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   again, until a snapshot publish commits.
 - Metrics strip: CPU / memory / players from the `metrics` stream (sparkline,
   last N samples, client-side only).
+- Online players: a card under the metrics strip, drawn from the latest
+  sample's `player_names` (Section 2.6). It lists the names in the server's
+  order, and `+N more` when `player_count` is larger than the list. Each name
+  is plain text with its `§` formatting codes removed, isolated so that its
+  text direction cannot reorder the others, and cut to the card's width with
+  the full name as its tooltip. `[]` shows "No players online". `null` shows
+  the count and a line saying the server did not report the names, or no card
+  when the count is 0. With no sample, at rest or still collecting, there is
+  no card.
 - Log tail: last ~200 lines, link to Console tab.
 - Single `WS …/{sid}/events` connection shared by all tabs of this page;
   `gap` frames render as an inline "missed events" divider.
