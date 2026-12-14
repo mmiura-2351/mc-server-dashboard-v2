@@ -2957,7 +2957,14 @@ A whole server moves in and out as a single ZIP archive:
   is refused as well (409 `export_metadata_too_large`, issue #5025), before
   any byte is sent, and so is its download grant. The import would refuse the
   archive, and the export never leaves a plugin row out to fit it. Removing
-  some of the server's plugins or mods makes it exportable again.
+  some of the server's plugins or mods makes it exportable again. A server
+  whose archive would pass the import's caps (below) is refused the same way:
+  more than 9,999 files is 409 `export_too_many_files`, and files that with
+  the `export_metadata.json` take more than 8 GiB are 409 `export_too_large`
+  (issue #4988). The export and its download grant list the working set to
+  count them, at the sizes the listings give, and read no file. A backup
+  download keeps a copy of a server of too many files, and the Files tab's
+  folder download of any server; neither is importable.
 - **Import** — `POST /api/communities/{community_id}/servers/import` takes a multipart
   ZIP upload, creates a fresh server (auto-assigned game port; EULA is **not**
   implied — the imported working set carries its own `eula.txt` if any), and
@@ -2966,16 +2973,18 @@ A whole server moves in and out as a single ZIP archive:
 
 The import reads an archive whose members decompress to at most 8 GiB in all,
 the size a backup is held to, in at most 10,000 members, directories and
-`export_metadata.json` included. So a server of up to 8 GiB of files, fewer
-than 10,000 of them, exports and imports again. The upload may be as large as
-the export of such a server in data deflate cannot shrink: 8 GiB, plus 8 MiB,
-plus 2 KiB for each member, 8,618,803,200 bytes. A larger upload, an archive
-past either cap, one whose zip directory is larger than 10,000 members' (2 KiB
-each), and one whose root `server.properties` is over 4 MiB, the most the
-Worker reads, are refused (`413 file_too_large`) before the server is created
-(issue #4988). The files upload's extract keeps its 512 MiB. The export writes
-a file of 2 GiB or more, and one deflate could take past 2 GiB, in zip64 form;
-before, the download broke off at such a file, and so did a folder download.
+`export_metadata.json` included. So a server of at most 9,999 files, which
+take at most 8 GiB less its `export_metadata.json` (at most 2 MiB), exports
+and imports again, and the export refuses a larger one (above). The upload
+may be as large as the export of such a server in data deflate cannot shrink:
+8 GiB, plus 8 MiB, plus 2 KiB for each member, 8,618,803,200 bytes. A larger
+upload, an archive past either cap, one whose zip directory is larger than
+10,000 members' (2 KiB each), and one whose root `server.properties` is over
+4 MiB, the most the Worker reads, are refused (`413 file_too_large`) before
+the server is created (issue #4988). The files upload's extract keeps its
+512 MiB. The export writes a file of 2 GiB or more, and one deflate could take
+past 2 GiB, in zip64 form; before, the download broke off at such a file, and
+so did a folder download.
 
 An export carries the working set's files, the server's type and version, and
 its plugin rows (below). A server made by import does not get these from the

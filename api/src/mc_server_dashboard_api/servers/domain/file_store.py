@@ -78,6 +78,17 @@ class SubtreeExtent:
     longest: int
 
 
+@dataclass(frozen=True)
+class ArchiveTally:
+    """How many members an export's zip holds, and their bytes (issue #4988).
+
+    ``size`` is the bytes the members decompress to, as an import counts them.
+    """
+
+    members: int
+    size: int
+
+
 class FileStore(abc.ABC):
     """Port: the file layer's seam to the authoritative-copy file store."""
 
@@ -306,6 +317,29 @@ class FileStore(abc.ABC):
         warning logged (issue #4539): one at, or under, a working-set root name
         carrying the Worker's generation-marker prefix, and one at the name of an
         ``extra`` entry. Raises the same errors as :meth:`download_dir`.
+        """
+
+    @abc.abstractmethod
+    async def tally_export(
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        extra: list[tuple[str, bytes]],
+        max_members: int,
+        max_bytes: int,
+    ) -> ArchiveTally:
+        """Count what :meth:`export_dir` with these arguments would zip (#4988).
+
+        The export's own walk, over listings only, with no file read: each file
+        it would write counts at the size its listing gives, and each ``extra``
+        entry at its own. The count stops at the first member that takes it
+        past ``max_members`` or ``max_bytes``, so a tally within both is exact,
+        and one past either is past it by that member. A file the export only
+        finds unreadable when it reads it, a link an older fs store holds or a
+        name with a C0 control character, is counted. Raises what
+        :meth:`export_dir` raises before its first byte.
         """
 
     @abc.abstractmethod

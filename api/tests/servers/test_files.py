@@ -92,6 +92,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     UnreadableArchiveError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import (
+    ArchiveTally,
     FileEntry,
     FileEntryKind,
     FileStore,
@@ -558,6 +559,21 @@ class FakeFileStore(FileStore):
         extra: list[tuple[str, bytes]],
     ) -> AsyncIterator[bytes]:
         return self._download_dir_gen(community_id, server_id, rel_path, extra=extra)
+
+    async def tally_export(
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        extra: list[tuple[str, bytes]],
+        max_members: int,
+        max_bytes: int,
+    ) -> ArchiveTally:
+        # Only the export counts its archive, and its tests use the shared fake.
+        raise AssertionError(
+            "tally_export is pinned on tests.servers.fakes.FakeFileStore"
+        )
 
     async def _download_dir_gen(
         self,

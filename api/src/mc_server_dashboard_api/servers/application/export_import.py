@@ -94,6 +94,8 @@ from mc_server_dashboard_api.servers.domain.display_name import fitted_display_n
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     ExportMetadataTooLargeError,
+    ExportTooLargeError,
+    ExportTooManyFilesError,
     FileTooLargeError,
     InvalidExportMetadataError,
     InvalidFilePathError,
@@ -409,6 +411,39 @@ async def _load(
     return server
 
 
+async def _refuse_past_the_import_caps(
+    file_store: FileStore,
+    *,
+    community_id: CommunityId,
+    server_id: ServerId,
+    extra: list[tuple[str, bytes]],
+    max_entries: int,
+    max_decompressed_bytes: int,
+) -> None:
+    """Refuse an export whose archive its import would refuse (issue #4988).
+
+    The import reads at most ``max_entries`` members, decompressing to at most
+    ``max_decompressed_bytes``, and ``extra``, the descriptor, is a member too.
+    So the files of the working set may be one fewer than the first cap, and
+    take the second less the descriptor's bytes. One past either is
+    :class:`ExportTooManyFilesError` or :class:`ExportTooLargeError`, whichever
+    cap the count passed: it stops there (:meth:`FileStore.tally_export`).
+    """
+
+    tally = await file_store.tally_export(
+        community_id=community_id,
+        server_id=server_id,
+        rel_path=".",
+        extra=extra,
+        max_members=max_entries,
+        max_bytes=max_decompressed_bytes,
+    )
+    if tally.members > max_entries:
+        raise ExportTooManyFilesError(str(server_id.value))
+    if tally.size > max_decompressed_bytes:
+        raise ExportTooLargeError(str(server_id.value))
+
+
 def export_download_grant_resource(
     community_id: uuid.UUID, server_id: uuid.UUID
 ) -> str:
@@ -440,15 +475,22 @@ class ResolveServerExport:
     (issue #5025). The export logs the fields its entries give up, so this does
     not.
 
-    Last it lists the working-set root, the store call the export's zip makes
-    first (issue #4758), so a store outage is the download's
-    :class:`ServerFileStorageUnavailableError` here too. It is a listing, not the
-    zip: beginning the zip reads its first member's bytes.
+    Last it counts the members of the archive the export would write and their
+    bytes, so one past the import's caps is the download's
+    :class:`ExportTooManyFilesError` or :class:`ExportTooLargeError` here too
+    (issue #4988). The count makes the store calls the export's zip makes
+    first, pinning the working set and listing it (issue #4758), so a store
+    outage is the download's :class:`ServerFileStorageUnavailableError` here
+    too. It lists, and reads no file: beginning the zip reads its first
+    member's bytes. The caps are the import's, fields so a test can inject
+    small ones.
     """
 
     uow: UnitOfWork
     clock: Clock
     file_store: FileStore
+    max_decompressed_bytes: int = MAX_DECOMPRESSED_BYTES
+    max_entries: int = MAX_ARCHIVE_ENTRIES
 
     async def __call__(self, *, community_id: CommunityId, server_id: ServerId) -> None:
         async with self.uow:
@@ -458,9 +500,16 @@ class ResolveServerExport:
             raise ServerCreationIncompleteError(str(server_id.value))
         if not server.is_quiescent():
             raise server.not_quiescent_error(ServerFilesUnsettledError)
-        _export_descriptor(server, plugins, now=self.clock.now())
-        await self.file_store.list_dir(
-            community_id=community_id, server_id=server_id, rel_path="."
+        metadata_bytes, _trims = _export_descriptor(
+            server, plugins, now=self.clock.now()
+        )
+        await _refuse_past_the_import_caps(
+            self.file_store,
+            community_id=community_id,
+            server_id=server_id,
+            extra=[(EXPORT_METADATA_FILENAME, metadata_bytes)],
+            max_entries=self.max_entries,
+            max_decompressed_bytes=self.max_decompressed_bytes,
         )
 
 
@@ -502,11 +551,22 @@ class ExportServer:
     they have none left to give up is :class:`ExportMetadataTooLargeError`,
     raised before the stream exists, so no byte of the archive is sent (issue
     #5025).
+
+    So is an archive past the import's caps (issue #4988): more than
+    ``max_entries`` members, the descriptor among them, is
+    :class:`ExportTooManyFilesError`, and members that decompress to more than
+    ``max_decompressed_bytes`` are :class:`ExportTooLargeError`
+    (:func:`_refuse_past_the_import_caps`). The caps are the import's, fields
+    so a test can inject small ones. Its count makes the zip's first store
+    calls, so a store outage, or a requested root that does not list, raises
+    from this call too, before the stream exists.
     """
 
     uow: UnitOfWork
     clock: Clock
     file_store: FileStore
+    max_decompressed_bytes: int = MAX_DECOMPRESSED_BYTES
+    max_entries: int = MAX_ARCHIVE_ENTRIES
 
     async def __call__(
         self, *, community_id: CommunityId, server_id: ServerId
@@ -521,6 +581,15 @@ class ExportServer:
 
         metadata_bytes, trims = _export_descriptor(
             server, plugins, now=self.clock.now()
+        )
+        extra = [(EXPORT_METADATA_FILENAME, metadata_bytes)]
+        await _refuse_past_the_import_caps(
+            self.file_store,
+            community_id=community_id,
+            server_id=server_id,
+            extra=extra,
+            max_entries=self.max_entries,
+            max_decompressed_bytes=self.max_decompressed_bytes,
         )
         for plugin, trim in trims:
             _logger.warning(
@@ -537,7 +606,7 @@ class ExportServer:
                 community_id=community_id,
                 server_id=server_id,
                 rel_path=".",
-                extra=[(EXPORT_METADATA_FILENAME, metadata_bytes)],
+                extra=extra,
             ),
         )
 
@@ -943,6 +1012,15 @@ class ImportServer:
         503, never an unmapped 500.
         """
 
+        # Members of one path are admitted, and the last one wins, as on the
+        # files upload's extract. Of the root server.properties only that one is
+        # read and written: each copy is parsed, about 1.45 s at 4 MiB, and
+        # 8 GiB holds about 2,000 of them (issue #4988).
+        properties = [
+            member
+            for member in spill.members
+            if str(PurePosixPath(member.path)) == _PROPERTIES_FILENAME
+        ]
         try:
             for member in spill.members:
                 # The path the store writes the member at, however the archive
@@ -950,6 +1028,8 @@ class ImportServer:
                 # #4323).
                 path = str(PurePosixPath(member.path))
                 if path == EXPORT_METADATA_FILENAME:
+                    continue
+                if path == _PROPERTIES_FILENAME and member is not properties[-1]:
                     continue
                 data: bytes | BinaryIO = spill.open(member)
                 if path == _PROPERTIES_FILENAME:

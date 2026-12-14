@@ -32,6 +32,9 @@ const SETTINGS_ERROR_KEY: Record<string, TranslationKey> = {
   deletion_incomplete: "common.deletionIncomplete",
   // An export whose descriptor the import would refuse (#5025).
   export_metadata_too_large: "serverDetail.exportMetadataTooLarge",
+  // An export whose zip the import would refuse for its size (#4988).
+  export_too_many_files: "serverDetail.exportTooManyFiles",
+  export_too_large: "serverDetail.exportTooLarge",
   // A rename the server-name rule refuses (#3957). The save sends the name
   // only when it changed (#3988), so a server stored with such a name before
   // the rule still saves its other settings.

@@ -47,6 +47,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerFileStorageUnavailableError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import (
+    ArchiveTally,
     FileEntry,
     FileEntryKind,
     FileStore,
@@ -186,6 +187,23 @@ def _left_out_of_export(
     if any(name == arcname for name, _content in extra):
         return "the name of an entry the export writes itself"
     return None
+
+
+async def _check_zip_root(
+    view: WorkingSetView, server_id: ServerId, rel_path: str
+) -> None:
+    """Refuse a zip of a directory the pinned ``view`` does not list.
+
+    Checked through the PINNED view so the check and the walk see the same
+    snapshot (issue #1966 review finding 1).
+    """
+
+    try:
+        await view.list_dir(_rel_path(rel_path))
+    except _PATH_REFUSED as exc:
+        raise _refused(rel_path, exc) from exc
+    except NotFoundError as exc:
+        raise ServerFileNotFoundError(str(server_id.value)) from exc
 
 
 def _scope(
@@ -476,6 +494,40 @@ class StorageFileStoreAdapter(FileStore):
         # #274) appended after the subtree's files.
         return self._download_dir_gen(community_id, server_id, rel_path, extra=extra)
 
+    async def tally_export(
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        extra: list[tuple[str, bytes]],
+        max_members: int,
+        max_bytes: int,
+    ) -> ArchiveTally:
+        # The zip's own steps up to its first read: the pinned view, the check
+        # of the requested root and the walk, with what the export leaves out
+        # left out here too (issue #4988).
+        community, server = _scope(community_id, server_id)
+        members = len(extra)
+        size = sum(len(content) for _name, content in extra)
+        try:
+            async with self._storage.open_working_set_view(community, server) as view:
+                await _check_zip_root(view, server_id, rel_path)
+                walk = self._walk_files(view, server_id, rel_path)
+                try:
+                    async for arcname, _path, file_size in walk:
+                        if _left_out_of_export(rel_path, arcname, extra):
+                            continue
+                        members += 1
+                        size += file_size
+                        if members > max_members or size > max_bytes:
+                            break
+                finally:
+                    await _aclose(walk)
+        except StorageUnavailableError as exc:
+            raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
+        return ArchiveTally(members=members, size=size)
+
     async def _download_dir_gen(
         self,
         community_id: CommunityId,
@@ -521,14 +573,7 @@ class StorageFileStoreAdapter(FileStore):
         # Pin one snapshot for the entire walk via the active-reader lease so a
         # concurrent restore/publish cannot tear the zip mid-stream (issue #1966).
         async with self._storage.open_working_set_view(community, server) as view:
-            # Verify the directory exists through the PINNED view so the check
-            # and the walk see the same snapshot (issue #1966 review finding 1).
-            try:
-                await view.list_dir(_rel_path(rel_path))
-            except _PATH_REFUSED as exc:
-                raise _refused(rel_path, exc) from exc
-            except NotFoundError as exc:
-                raise ServerFileNotFoundError(str(server_id.value)) from exc
+            await _check_zip_root(view, server_id, rel_path)
             # An unseekable sink drives zipfile's streaming mode (data
             # descriptors, no seek-back to patch headers), so each entry's
             # bytes can be flushed out as soon as they are written. Peak memory
@@ -540,7 +585,7 @@ class StorageFileStoreAdapter(FileStore):
                 sink, mode="w", compression=zipfile.ZIP_DEFLATED
             ) as zf:
                 members = self._closing_members(
-                    self._walk_files(view, server_id, rel_path)
+                    view, self._walk_files(view, server_id, rel_path)
                 )
                 owned.push_async_callback(_aclose, members)
                 async for arcname, size, member_stream in members:
@@ -613,11 +658,13 @@ class StorageFileStoreAdapter(FileStore):
                 yield out
 
     async def _closing_members(
-        self, walk: AsyncIterator[tuple[str, int, AsyncIterator[bytes]]]
+        self, view: WorkingSetView, walk: AsyncIterator[tuple[str, str, int]]
     ) -> AsyncIterator[tuple[str, int, AsyncIterator[bytes]]]:
-        """Yield the walk's members, closing each one's stream when it is done with.
+        """Yield the walk's members, each with a stream closed when done with.
 
-        The zip loop reads a member through a stream it may leave early — a
+        Each file is handed back as the view's per-file stream, so the caller
+        copies it into the zip chunk-by-chunk (bounded memory, issue #265). The
+        zip loop reads a member through a stream it may leave early — a
         skipped member, a failure, or the whole download being closed while one
         is open. When the loop moves on to the next member, or this generator is
         closed, the member's stream (and the client it holds) is closed, and so
@@ -625,7 +672,8 @@ class StorageFileStoreAdapter(FileStore):
         """
 
         try:
-            async for arcname, size, member_stream in walk:
+            async for arcname, path, size in walk:
+                member_stream = self._view_file_stream(view, path)
                 try:
                     yield arcname, size, member_stream
                 finally:
@@ -635,16 +683,15 @@ class StorageFileStoreAdapter(FileStore):
 
     async def _walk_files(
         self, view: WorkingSetView, server_id: ServerId, rel_path: str
-    ) -> AsyncIterator[tuple[str, int, AsyncIterator[bytes]]]:
-        """Yield ``(arcname, size, byte_stream)`` for every file under ``rel_path``.
+    ) -> AsyncIterator[tuple[str, str, int]]:
+        """Yield ``(arcname, path, size)`` for every file under ``rel_path``.
 
         Depth-first. Arcnames are relative to ``rel_path`` so the zip contains the
-        subtree itself, not the path leading to it. ``size`` is the file's size
-        as its listing gives it. Each file is handed back as
-        the view's per-file stream so the caller copies it into the zip
-        chunk-by-chunk (bounded memory, issue #265). All reads go through the
-        pinned :class:`WorkingSetView` so a concurrent publish cannot tear the walk
-        (issue #1966).
+        subtree itself, not the path leading to it. ``path`` is the file's path
+        in the working set, and ``size`` its size as its listing gives it. The
+        walk only lists: a file is read by whoever opens it. All listings go
+        through the pinned :class:`WorkingSetView` so a concurrent publish cannot
+        tear the walk (issue #1966).
         """
 
         base = "" if rel_path in ("", ".") else rel_path.rstrip("/")
@@ -698,11 +745,7 @@ class StorageFileStoreAdapter(FileStore):
                     stack.append(child)
                     continue
                 arcname = child[len(base) + 1 :] if base else child
-                yield (
-                    arcname,
-                    entry.size,
-                    self._view_file_stream(view, child),
-                )
+                yield arcname, child, entry.size
 
     def _view_file_stream(
         self, view: WorkingSetView, rel_path: str
