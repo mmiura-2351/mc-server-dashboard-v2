@@ -879,6 +879,28 @@ class ExportMetadataTooLargeError(ServerError):
     """
 
 
+class ExportTooManyFilesError(ServerError):
+    """The server's export would hold more members than the import reads.
+
+    The import reads at most 10,000 members, its ``export_metadata.json``
+    among them, so the export of more than 9,999 files would be refused at
+    import (issue #4988). The export refuses it instead, before it streams
+    anything, and so does its download grant's pre-flight. The edge maps it to
+    409 ``export_too_many_files``.
+    """
+
+
+class ExportTooLargeError(ServerError):
+    """The server's export would decompress to more bytes than the import reads.
+
+    The import reads members that decompress to at most 8 GiB, its
+    ``export_metadata.json`` among them, so the export of files that take more
+    than 8 GiB less the descriptor would be refused at import (issue #4988).
+    The export refuses it instead, before it streams anything, and so does its
+    download grant's pre-flight. The edge maps it to 409 ``export_too_large``.
+    """
+
+
 class InvalidGroupNameError(ServerError):
     """A player-group name failed its validation rules (e.g. blank, issue #276)."""
 
