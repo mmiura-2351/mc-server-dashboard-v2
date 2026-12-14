@@ -79,7 +79,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     UnreadableArchiveError,
     WorkingSetSeedFailedError,
 )
-from mc_server_dashboard_api.servers.domain.file_store import FileStore
+from mc_server_dashboard_api.servers.domain.file_store import FileStore, VersionOrigin
 from mc_server_dashboard_api.servers.domain.plugin import (
     LoaderType,
     PluginId,
@@ -1248,7 +1248,9 @@ async def test_import_publish_failure_is_seed_failed() -> None:
         # Let create's own seeding (server.properties / eula.txt) succeed, but fail
         # the import publish of a working-set file, so the failure exercises the
         # import publish posture rather than create's seeding posture.
-        async def write_file(self, *, community_id, server_id, rel_path, content):  # type: ignore[no-untyped-def]
+        async def write_file(  # type: ignore[no-untyped-def]
+            self, *, community_id, server_id, rel_path, content, origin=None
+        ):
             if rel_path.startswith("world/"):
                 raise RuntimeError("forced storage write failure")
             await super().write_file(
@@ -1256,6 +1258,7 @@ async def test_import_publish_failure_is_seed_failed() -> None:
                 server_id=server_id,
                 rel_path=rel_path,
                 content=content,
+                origin=origin,
             )
 
     failing_store = _FailWorldStore()
@@ -1288,6 +1291,7 @@ class _FailingWriteStore(FakeFileStore):
         server_id: ServerId,
         rel_path: str,
         content: bytes | BinaryIO,
+        origin: VersionOrigin | None = None,
     ) -> None:
         if rel_path == self._fail_at:
             raise OSError("forced storage write failure")
@@ -1296,6 +1300,7 @@ class _FailingWriteStore(FakeFileStore):
             server_id=server_id,
             rel_path=rel_path,
             content=content,
+            origin=origin,
         )
 
 
@@ -1378,6 +1383,7 @@ async def test_a_cancelled_import_cannot_start() -> None:
             server_id: ServerId,
             rel_path: str,
             content: bytes | BinaryIO,
+            origin: VersionOrigin | None = None,
         ) -> None:
             if rel_path == "world/region/r.0.0.mca":
                 parked.set()
@@ -1387,6 +1393,7 @@ async def test_a_cancelled_import_cannot_start() -> None:
                 server_id=server_id,
                 rel_path=rel_path,
                 content=content,
+                origin=origin,
             )
 
     store = _ParkingStore()

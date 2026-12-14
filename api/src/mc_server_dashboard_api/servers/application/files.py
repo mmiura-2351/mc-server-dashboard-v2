@@ -108,6 +108,7 @@ from mc_server_dashboard_api.servers.domain.file_store import (
     FileEntry,
     FileEntryKind,
     FileStore,
+    FileVersion,
 )
 from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     LifecycleLock,
@@ -972,7 +973,7 @@ class ListFileVersions:
 
     async def __call__(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
-    ) -> list[str]:
+    ) -> list[FileVersion]:
         async with self.uow:
             await _load(self.uow, community_id, server_id)
         return await self.file_store.list_versions(

@@ -1249,7 +1249,7 @@ async def _edit_rollback_file(
         community, server, RelPath("a.txt")
     )
     await harness.storage.rollback_file(
-        community, server, RelPath("a.txt"), versions[0]
+        community, server, RelPath("a.txt"), versions[0].version_id
     )
     return 2
 
@@ -3087,7 +3087,7 @@ async def test_write_file_overwrites_and_retains_prior_version(
     assert len(versions) == 1
     assert (
         await harness.storage.read_file_version(
-            community, server, RelPath("cfg"), versions[0]
+            community, server, RelPath("cfg"), versions[0].version_id
         )
         == b"v1"
     )
@@ -3406,7 +3406,9 @@ async def test_version_retention_is_count_bounded(backend: str, tmp_path: Path) 
     )
     assert len(versions) == 3  # bounded; oldest pruned (Section 5)
     contents = [
-        await harness.storage.read_file_version(community, server, RelPath("cfg"), v)
+        await harness.storage.read_file_version(
+            community, server, RelPath("cfg"), v.version_id
+        )
         for v in versions
     ]
     assert contents[0] == b"v6"  # newest-first
@@ -3425,7 +3427,9 @@ async def test_rollback_restores_and_is_reversible(
     versions = await harness.storage.list_file_versions(
         community, server, RelPath("cfg")
     )
-    await harness.storage.rollback_file(community, server, RelPath("cfg"), versions[0])
+    await harness.storage.rollback_file(
+        community, server, RelPath("cfg"), versions[0].version_id
+    )
     assert (
         await harness.storage.read_file(community, server, RelPath("cfg")) == b"first"
     )
@@ -3434,7 +3438,7 @@ async def test_rollback_restores_and_is_reversible(
         community, server, RelPath("cfg")
     )
     latest = await harness.storage.read_file_version(
-        community, server, RelPath("cfg"), versions_after[0]
+        community, server, RelPath("cfg"), versions_after[0].version_id
     )
     assert latest == b"second"
 
@@ -3458,7 +3462,7 @@ async def test_retain_file_version_dedups_repeated_identical_snapshots(
     assert len(versions) == 1
     assert (
         await harness.storage.read_file_version(
-            community, server, RelPath("cfg"), versions[0]
+            community, server, RelPath("cfg"), versions[0].version_id
         )
         == b"frozen"
     )
@@ -3489,7 +3493,7 @@ async def test_retain_file_version_retains_again_when_content_changes(
     # newest-first: the second retain captured the now-current b"bb".
     assert (
         await harness.storage.read_file_version(
-            community, server, RelPath("cfg"), versions[0]
+            community, server, RelPath("cfg"), versions[0].version_id
         )
         == b"bb"
     )
@@ -3531,7 +3535,9 @@ async def test_retain_file_version_does_not_evict_distinct_at_rest_versions(
     # The ring is unchanged across the 20 repeats: every identical snapshot deduped.
     assert after == baseline
     contents = [
-        await harness.storage.read_file_version(community, server, RelPath("cfg"), v)
+        await harness.storage.read_file_version(
+            community, server, RelPath("cfg"), v.version_id
+        )
         for v in after
     ]
     # current/ (b"v2") was retained once, leaving two distinct earlier versions; the
@@ -3607,7 +3613,9 @@ async def test_file_history_isolated_from_same_named_directory_children(
     )
     assert len(parent_versions) == 2
     parent_contents = [
-        await harness.storage.read_file_version(community, server, RelPath("config"), v)
+        await harness.storage.read_file_version(
+            community, server, RelPath("config"), v.version_id
+        )
         for v in parent_versions
     ]
     assert b"v2" in parent_contents
@@ -3620,7 +3628,7 @@ async def test_file_history_isolated_from_same_named_directory_children(
     assert len(child_versions) == 1
     assert (
         await harness.storage.read_file_version(
-            community, server, RelPath("config/paper.yml"), child_versions[0]
+            community, server, RelPath("config/paper.yml"), child_versions[0].version_id
         )
         == b"child-v1"
     )
@@ -3668,7 +3676,9 @@ async def test_child_ring_does_not_count_against_parent_retention(
     )
     assert len(parent_versions) == 3
     parent_contents = [
-        await harness.storage.read_file_version(community, server, RelPath("config"), v)
+        await harness.storage.read_file_version(
+            community, server, RelPath("config"), v.version_id
+        )
         for v in parent_versions
     ]
     # Newest-first: p4, p3, p2 (the edits that produced retained versions are
@@ -3721,7 +3731,7 @@ async def test_retain_dedup_ignores_child_ring_versions(
     assert len(parent_versions) == 1
     assert (
         await harness.storage.read_file_version(
-            community, server, RelPath("config"), parent_versions[0]
+            community, server, RelPath("config"), parent_versions[0].version_id
         )
         == b"shared"
     )
@@ -3751,7 +3761,7 @@ async def test_delete_file_removes_and_retains_prior_content(
     assert len(versions) == 1
     assert (
         await harness.storage.read_file_version(
-            community, server, RelPath("cfg"), versions[0]
+            community, server, RelPath("cfg"), versions[0].version_id
         )
         == b"keep-me"
     )
