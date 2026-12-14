@@ -48,6 +48,7 @@ def _seed(
     secret: str,
     user_id: UserId | None = None,
     chain_id: RotationChainId | None = None,
+    issued_at: dt.datetime = _NOW,
     revoked_at: dt.datetime | None = None,
     revoked_reason: str | None = None,
 ) -> str:
@@ -58,8 +59,8 @@ def _seed(
             user_id=user_id or UserId.new(),
             chain_id=chain_id or RotationChainId.new(),
             token_hash=token_hash,
-            issued_at=_NOW,
-            expires_at=_NOW + dt.timedelta(days=14),
+            issued_at=issued_at,
+            expires_at=issued_at + dt.timedelta(days=14),
             revoked_at=revoked_at,
             revoked_reason=revoked_reason,
         )
@@ -249,3 +250,43 @@ async def test_no_token_of_a_logged_out_chain_refreshes(
         await _refresh(uow)(refresh_token=presented_after)
 
     assert await uow.refresh_tokens.list_active_for_user(user, now=_NOW) == []
+
+
+@pytest.mark.parametrize(
+    "presented_by",
+    ["logout", "logout-superseded-cookie", "refresh-superseded-cookie"],
+)
+async def test_an_expired_token_leaves_its_sessions_live_successor_refreshable(
+    presented_by: str,
+) -> None:
+    # A token past its expires_at names no session, as it does on refresh, so
+    # presenting it ends nothing, though its session went on in a live
+    # successor (issue #4829).
+    uow = FakeUnitOfWork()
+    user, chain = UserId.new(), RotationChainId.new()
+    _seed(
+        uow,
+        secret="expired",
+        user_id=user,
+        chain_id=chain,
+        issued_at=_NOW - dt.timedelta(days=15),
+        revoked_at=_NOW - dt.timedelta(days=2),
+        revoked_reason=REVOKED_ROTATED,
+    )
+    _seed(
+        uow,
+        secret="successor",
+        user_id=user,
+        chain_id=chain,
+        issued_at=_NOW - dt.timedelta(days=2),
+    )
+    _seed(uow, secret="other-device", user_id=user)
+
+    if presented_by == "logout":
+        await _logout(uow)(refresh_token="expired")
+    elif presented_by == "logout-superseded-cookie":
+        await _logout(uow)(refresh_token="other-device", superseded_token="expired")
+    else:
+        await _refresh(uow)(refresh_token="other-device", superseded_token="expired")
+
+    await _refresh(uow)(refresh_token="successor")

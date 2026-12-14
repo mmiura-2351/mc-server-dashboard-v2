@@ -368,10 +368,9 @@ async def test_restore_with_revoked_token_does_not_revoke_family(
 async def test_revoke_others_keeps_a_listed_session_its_refresh_replaced(
     engine: AsyncEngine,
 ) -> None:
-    # Issue #4534: a listed session id names the row the session had when it was
-    # listed, and a refresh replaces that row. Keeping the id keeps the session,
-    # so the caller's next refresh still works, as revoke-one ends the whole
-    # session since #3267.
+    # Issue #4534: a refresh replaces the row the session had when it was
+    # listed. The listed id names the session itself (issue #4829), so keeping
+    # it keeps the session, and the caller's next refresh still works.
     user = await _seed_user(engine)
     factory = create_session_factory(engine)
     login = Login(
@@ -393,7 +392,7 @@ async def test_revoke_others_keeps_a_listed_session_its_refresh_replaced(
         user_id=user.id
     )
     (this_id,) = [
-        session.id
+        session.chain_id
         for session in listed
         if session.token_hash == _tokens().hash_refresh_token(this_device.refresh_token)
     ]

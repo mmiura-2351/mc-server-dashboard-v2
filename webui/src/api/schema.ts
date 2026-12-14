@@ -4982,9 +4982,11 @@ export interface components {
          * SessionResponse
          * @description Safe metadata for one active refresh-token session (issue #387).
          *
-         *     Addressed by the row ``id`` (an opaque session id); the token hash/secret is
-         *     deliberately never exposed. No client-hint field is included because none is
-         *     stored on the row.
+         *     Addressed by ``id``, an opaque session id that stays the same across every
+         *     refresh of the session (issue #4829). ``created_at`` and ``expires_at`` are
+         *     those of the session's newest active refresh token, so a refresh moves them.
+         *     The token hash/secret is deliberately never exposed. No client-hint field is
+         *     included because none is stored.
          */
         SessionResponse: {
             /**

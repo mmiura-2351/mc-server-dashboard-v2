@@ -10,8 +10,10 @@ logout with a rotation, so a successor still being minted is revoked too. The
 user's other sessions (other chains) are untouched.
 
 Logout is idempotent and does not leak whether the token existed: an unknown or
-already-revoked token is accepted silently (no enumeration signal). Access tokens
-are short-lived and not persisted, so nothing else needs revoking here.
+already-revoked token is accepted silently (no enumeration signal). A token past
+its ``expires_at`` is an unknown one, as on refresh, and revokes nothing even
+when its session went on in a successor (issue #4829). Access tokens are
+short-lived and not persisted, so nothing else needs revoking here.
 """
 
 from __future__ import annotations
@@ -53,7 +55,7 @@ class Logout:
                 locked_hashes
             )
             stored = locked.get(token_hash)
-            if stored is not None:
+            if stored is not None and stored.expires_at > now:
                 await self.uow.refresh_tokens.revoke_chain(
                     stored.chain_id, revoked_at=now, reason=REVOKED_LOGOUT
                 )
@@ -62,12 +64,12 @@ class Logout:
             # while the browser jar already overwrote it -- a dangling session no
             # client holds (issue #384). Its whole chain is revoked, so a
             # successor that a rotation of the cookie is minting dies with it
-            # (issue #3251). An unknown cookie revokes nothing, and a cookie of
-            # the body token's own chain finds it already revoked above.
+            # (issue #3251). An unknown or expired cookie revokes nothing, and a
+            # cookie of the body token's own chain finds it already revoked above.
             superseded = (
                 locked.get(superseded_hash) if superseded_hash is not None else None
             )
-            if superseded is not None:
+            if superseded is not None and superseded.expires_at > now:
                 await self.uow.refresh_tokens.revoke_chain(
                     superseded.chain_id, revoked_at=now, reason=REVOKED_SUPERSEDED
                 )

@@ -16,6 +16,7 @@ from typing import Any, cast
 
 from sqlalchemy import (
     CursorResult,
+    Update,
     and_,
     delete,
     exists,
@@ -27,7 +28,6 @@ from sqlalchemy import (
 )
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 
 from mc_server_dashboard_api.identity.adapters.integrity import (
     translate_integrity_error,
@@ -97,6 +97,25 @@ def _to_refresh_token(row: RefreshTokenModel) -> RefreshToken:
         expires_at=row.expires_at,
         revoked_at=row.revoked_at,
         revoked_reason=row.revoked_reason,
+    )
+
+
+def _chain_revocation(
+    chain_id: RotationChainId, *, revoked_at: dt.datetime, reason: str
+) -> Update:
+    """Revoke the chain's live tokens and re-stamp its rotated ones to ``reason``."""
+
+    return (
+        update(RefreshTokenModel)
+        .where(
+            RefreshTokenModel.chain_id == chain_id.value,
+            (RefreshTokenModel.revoked_at.is_(None))
+            | (RefreshTokenModel.revoked_reason == REVOKED_ROTATED),
+        )
+        .values(
+            revoked_at=func.coalesce(RefreshTokenModel.revoked_at, revoked_at),
+            revoked_reason=reason,
+        )
     )
 
 
@@ -377,19 +396,9 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
     async def revoke_chain(
         self, chain_id: RotationChainId, *, revoked_at: dt.datetime, reason: str
     ) -> None:
-        stmt = (
-            update(RefreshTokenModel)
-            .where(
-                RefreshTokenModel.chain_id == chain_id.value,
-                (RefreshTokenModel.revoked_at.is_(None))
-                | (RefreshTokenModel.revoked_reason == REVOKED_ROTATED),
-            )
-            .values(
-                revoked_at=func.coalesce(RefreshTokenModel.revoked_at, revoked_at),
-                revoked_reason=reason,
-            )
+        await self._session.execute(
+            _chain_revocation(chain_id, revoked_at=revoked_at, reason=reason)
         )
-        await self._session.execute(stmt)
 
     async def revoke_all_for_user(
         self, user_id: UserId, *, revoked_at: dt.datetime
@@ -426,40 +435,44 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
 
     async def revoke_by_id(
         self,
-        token_id: RefreshTokenId,
+        session_id: RotationChainId,
         user_id: UserId,
         *,
         revoked_at: dt.datetime,
         reason: str,
     ) -> bool:
         # Under the lock no rotation of the chain is in flight, so the chain read
-        # here is the session as it is. Scoped to (id, user_id) so a caller can
-        # only end their own session; a chain with no unrevoked token left is a
-        # miss (else 404, no existence leak).
+        # here is the session as it is. Scoped to user_id, because a legacy
+        # chain's id is derived from its user's (migration 0040): a caller can
+        # only end their own session. A chain with no active token is a miss
+        # (else 404, no existence leak), as it is absent from the listing.
         await self._lock_sessions([user_id.value])
-        unrevoked = aliased(RefreshTokenModel)
-        stmt = select(RefreshTokenModel.chain_id).where(
-            RefreshTokenModel.id == token_id.value,
-            RefreshTokenModel.user_id == user_id.value,
+        stmt = select(
             exists().where(
-                unrevoked.chain_id == RefreshTokenModel.chain_id,
-                unrevoked.revoked_at.is_(None),
-            ),
+                RefreshTokenModel.chain_id == session_id.value,
+                RefreshTokenModel.user_id == user_id.value,
+                RefreshTokenModel.revoked_at.is_(None),
+                RefreshTokenModel.expires_at > revoked_at,
+            )
         )
-        chain_id = (await self._session.execute(stmt)).scalar_one_or_none()
-        if chain_id is None:
-            return False
-        await self.revoke_chain(
-            RotationChainId(chain_id), revoked_at=revoked_at, reason=reason
+        active = (await self._session.execute(stmt)).scalar_one()
+        # The caller's rows of the chain are revoked on a miss too. A refresh
+        # that read its clock before they expired may be waiting on the lock,
+        # and must find the session ended, not rotate it on. No other request
+        # reads an expired token as a session, so a miss still ends none.
+        await self._session.execute(
+            _chain_revocation(session_id, revoked_at=revoked_at, reason=reason).where(
+                RefreshTokenModel.user_id == user_id.value
+            )
         )
-        return True
+        return bool(active)
 
     async def revoke_all_for_user_except(
         self,
         user_id: UserId,
         *,
         keep_token_hash: str | None,
-        keep_session_id: RefreshTokenId | None = None,
+        keep_session_id: RotationChainId | None = None,
         revoked_at: dt.datetime,
         reason: str,
     ) -> None:
@@ -472,18 +485,9 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
         if keep_token_hash is not None:
             stmt = stmt.where(RefreshTokenModel.token_hash != keep_token_hash)
         if keep_session_id is not None:
-            # The session is the id's whole chain, read under the lock as
-            # revoke_by_id reads it. An unknown or foreign id spares nothing.
-            kept_chain = (
-                await self._session.execute(
-                    select(RefreshTokenModel.chain_id).where(
-                        RefreshTokenModel.id == keep_session_id.value,
-                        RefreshTokenModel.user_id == user_id.value,
-                    )
-                )
-            ).scalar_one_or_none()
-            if kept_chain is not None:
-                stmt = stmt.where(RefreshTokenModel.chain_id != kept_chain)
+            # The session is the whole chain. Another user's chain matches none
+            # of this user's rows, so it spares nothing.
+            stmt = stmt.where(RefreshTokenModel.chain_id != keep_session_id.value)
         stmt = stmt.values(
             revoked_at=func.coalesce(RefreshTokenModel.revoked_at, revoked_at),
             revoked_reason=reason,
