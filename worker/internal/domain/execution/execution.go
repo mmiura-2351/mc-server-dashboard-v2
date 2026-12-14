@@ -140,6 +140,14 @@ type InstanceSpec struct {
 	// LaunchMode selects the launch command shape (JAR vs Forge args file). The
 	// zero value is the historical JAR launch (issue #305).
 	LaunchMode LaunchMode
+	// GamePort and RCONPort are the ports the launch container is created with:
+	// the server-port and rcon.port of the start's server.properties seed, which
+	// the instance manager has just written into the file (issue #4769). Whatever
+	// the file says when the container is created, an installer's rewrite
+	// included, these are the ports published. Zero means the start carried no
+	// seed, and the driver reads both from the file.
+	GamePort int
+	RCONPort int
 	// MemoryLimitMB is the per-server memory ceiling in mebibytes (the
 	// operator-declared limit carried from StartServer, issue #706). It is the
 	// LIMIT, not the heap: the JVM heap (`-Xmx`) is derived from it (limit minus

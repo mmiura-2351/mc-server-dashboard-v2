@@ -13,7 +13,9 @@
 // considerably more than that, so a respelled line ("rcon.password:evil",
 // "server-port 25599", an escaped or \uXXXX-spelled key, a backslash
 // continuation) read one way here and another way in the server. This package is
-// the single reader all three share.
+// the single reader all three share. Its one writer, ReplaceKeys, walks the same
+// grammar, so the start replaces exactly the lines the server would read as the
+// platform's keys (issue #4769).
 //
 // The grammar, following the reference implementation:
 //
@@ -44,6 +46,7 @@ package javaproperties
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -73,12 +76,62 @@ func ParseUTF8(data []byte) map[string]string {
 	return parse(data)
 }
 
-// parse runs the grammar over text, which is UTF-8. Every byte the grammar acts
-// on is ASCII and no byte of a UTF-8 multi-byte sequence is, so this byte-wise
-// walk splits text exactly where Java's char-wise one splits the decoded file.
+// parse runs the grammar over text, which is UTF-8.
 func parse(data []byte) map[string]string {
 	out := map[string]string{}
+	walk(data, func(logical []byte, _, _ int) {
+		key, value := splitKeyValue(logical)
+		out[key] = value
+	})
+	return out
+}
+
+// ReplaceKeys returns data with the lines that set keys replaced by seed's
+// (issue #4769): first seed's lines for keys, copied verbatim, then data without
+// any logical line whose key Java reads as one of keys, however it is spelled --
+// respelled, escaped, continued or repeated. Every other byte of data is kept in
+// order: comments, blank lines, line endings, and values in either charset.
+// Seed's lines go first, so nothing follows data's own last line, which may end
+// in a continuation or in no newline at all. A seed line with no newline is given
+// one. Seed's lines for other keys are not copied.
+//
+// Both charsets read the same lines as the same keys: the walk acts on ASCII
+// bytes only, and a non-ASCII byte can be no part of an ASCII key in either.
+func ReplaceKeys(data, seed []byte, keys []string) []byte {
+	isReplaced := func(logical []byte) bool {
+		key, _ := splitKeyValue(logical)
+		return slices.Contains(keys, key)
+	}
+	out := make([]byte, 0, len(seed)+len(data))
+	walk(seed, func(logical []byte, start, end int) {
+		if isReplaced(logical) {
+			out = append(out, seed[start:end]...)
+			if last := out[len(out)-1]; last != '\n' && last != '\r' {
+				out = append(out, '\n')
+			}
+		}
+	})
+	kept := 0
+	walk(data, func(logical []byte, start, end int) {
+		if isReplaced(logical) {
+			out = append(out, data[kept:start]...)
+			kept = end
+		}
+	})
+	return append(out, data[kept:]...)
+}
+
+// walk calls yield for each logical line of data that holds a key, in order,
+// with its text, continuations joined, and the span data[start:end] it was read
+// from: from its first natural line, a lone backslash that led into it
+// included, through its last line's terminator. Comments and blank lines are
+// not yielded. Every byte the grammar acts on is ASCII and no byte of a UTF-8
+// multi-byte sequence is, so this byte-wise walk splits UTF-8 text exactly where
+// Java's char-wise one splits the decoded file, and raw bytes at the same places
+// in either charset.
+func walk(data []byte, yield func(logical []byte, start, end int)) {
 	for i := 0; i < len(data); {
+		start := i
 		line, next := naturalLine(data, i)
 		line = trimLeadingBlanks(line)
 		i = next
@@ -115,10 +168,8 @@ func parse(data []byte) map[string]string {
 			// quadratic on a file of backslash-run lines.
 			continued = endsWithOddBackslash(line)
 		}
-		key, value := splitKeyValue(logical)
-		out[key] = value
+		yield(logical, start, i)
 	}
-	return out
 }
 
 // latin1ToUTF8 decodes data as latin-1 (ISO-8859-1) into UTF-8 text: every byte

@@ -2005,11 +2005,12 @@ class StartServer:
         # carry it as-is on the wire (#723). Unset -> 0, so the Worker driver applies
         # its default weight. No derivation (unlike the memory -> -Xmx path).
         cpu_millis = cpu_allocation_from_config(server.config) or 0
-        # The server.properties a new server is seeded with, from the row's
-        # assigned game port and a fresh RCON password (issue #2826). The Worker
-        # writes it only when the working set has none, which would otherwise
-        # launch on Minecraft's 25565 with RCON off. A row with no assigned port
-        # (#310) has nothing to seed.
+        # The server.properties seed, from the row's assigned game port and a
+        # fresh RCON password (issues #2826, #4769). The Worker applies it at
+        # every launch: whole when the working set has none, and as its port and
+        # RCON lines over an existing file, so the server binds the row's port
+        # and the password rotates. The launch container publishes its ports. A
+        # row with no assigned port (#310) has nothing to seed.
         seed = (
             new_server_properties(
                 game_port=current.game_port, rcon_password=self.token_generator()
