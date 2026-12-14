@@ -56,6 +56,7 @@ from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogVersion,
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
+from mc_server_dashboard_api.servers.domain.errors import FileTooLargeError
 from mc_server_dashboard_api.servers.domain.plugin import (
     LoaderType,
     PluginId,
@@ -660,15 +661,26 @@ def test_a_malformed_index_is_422_invalid_modpack_index(
     assert env.uow.servers.by_id == {}
 
 
-@pytest.mark.parametrize("limit", ["index", "files", "declared", "downloaded"])
-def test_a_pack_past_a_modpack_limit_is_413_modpack_too_large(limit: str) -> None:
+@pytest.mark.parametrize(
+    "limit", ["index", "files", "declared", "downloaded", "one-file"]
+)
+def test_a_pack_past_a_modpack_limit_is_413_modpack_too_large(
+    limit: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     caps = {
         "index": {"max_index_bytes": 64},
         "files": {"max_files": 1},
         "declared": {"max_download_bytes": 15},
         "downloaded": {"max_download_bytes": 15},
+        "one-file": {},
     }[limit]
     env = _env(**caps)
+    if limit == "one-file":
+        # The adapter stops a download past its 512 MiB, one file's limit.
+        async def too_large(url: str) -> bytes:
+            raise FileTooLargeError(url)
+
+        monkeypatch.setattr(env.catalog, "download_file", too_large)
     # The downloaded case declares one byte a file and sends ten: the bytes
     # received are what is counted.
     size = {"fileSize": 1} if limit == "downloaded" else {}
@@ -682,8 +694,22 @@ def test_a_pack_past_a_modpack_limit_is_413_modpack_too_large(limit: str) -> Non
     assert resp.status_code == 413
     assert resp.json()["reason"] == "modpack_too_large"
     assert env.uow.servers.by_id == {}
-    if limit != "downloaded":
+    if limit not in ("downloaded", "one-file"):
         assert env.catalog.downloads == []
+
+
+def test_a_fetch_past_its_time_limit_is_502_and_creates_nothing() -> None:
+    # The fetch and the publish are bounded at 45 minutes together, inside the
+    # plugin-cache GC's hour; a limit already past stops the first download.
+    env = _env(time_limit_seconds=-1)
+    entry = _served(env, "config/a.txt", b"a")
+
+    resp = _post(_client(env), _mrpack(_index([entry])))
+
+    assert resp.status_code == 502
+    assert resp.json()["reason"] == "catalog_upstream_failed"
+    assert env.uow.servers.by_id == {}
+    assert env.catalog.downloads == []
 
 
 @pytest.mark.parametrize(
