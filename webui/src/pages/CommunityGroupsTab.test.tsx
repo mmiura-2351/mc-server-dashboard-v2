@@ -453,6 +453,48 @@ describe("CommunityGroupsTab", () => {
     expect(uuid).toHaveValue("");
   });
 
+  it("clears the looked-up UUID for an edit that lands before the answer renders", async () => {
+    let answer: (player: unknown) => void = () => {};
+    routeGet({
+      groups: [group({ players: [] })],
+      groupServers: [],
+      lookup: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    });
+    renderPage();
+    await openGroupsTab();
+    const { uuid, username } = await openAddPlayerForm();
+    const lookUp = screen.getByRole("button", {
+      name: t("communitySettings.groups.lookUp"),
+    });
+
+    fireEvent.change(username, { target: { value: "jeb" } });
+    fireEvent.click(lookUp);
+    await waitFor(() => expect(lookUp).toBeDisabled());
+    // Let the answer's callbacks run, but not the render they schedule (a
+    // macrotask), and edit the name inside that window.
+    answer({ uuid: JEB_UUID, username: "jeb" });
+    for (let i = 0; i < 20; i += 1) {
+      await Promise.resolve();
+    }
+    fireEvent.change(username, { target: { value: "jeb_" } });
+
+    await waitFor(() => expect(lookUp).toBeEnabled());
+    expect(username).toHaveValue("jeb_");
+    expect(uuid).toHaveValue("");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("communitySettings.groups.addPlayer"),
+      }),
+    );
+    expect(
+      await screen.findByText(t("communitySettings.groups.playerFieldsEmpty")),
+    ).toBeInTheDocument();
+    expect(mockApi.post).not.toHaveBeenCalled();
+  });
+
   it.each([
     {
       status: 404,

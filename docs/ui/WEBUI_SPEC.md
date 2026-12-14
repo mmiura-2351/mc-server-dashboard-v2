@@ -1573,7 +1573,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   `404 player_not_found`, show "no Java Edition account has this name", which
   adds that offline-mode and Bedrock players need their UUID typed. A
   `502 player_lookup_failed` shows "Mojang could not be reached". Either way
-  the fields stay as typed.
+  the fields stay as typed. A lookup whose name was changed before the answer
+  fills nothing and shows no 404 or 502 message.
 - **Audit**: filterable table (operation, actor, since/until, paging).
 - **General**: rename (a name over 100 characters shows an inline error and
   holds Save, #4521); delete (typed confirm; admin/owner only). A delete

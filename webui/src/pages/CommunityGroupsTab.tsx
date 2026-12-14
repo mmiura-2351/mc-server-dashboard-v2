@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { useReducer, useState } from "react";
 import { ApiError, api } from "../api/client.ts";
 import { attachmentsKeys, groupsKeys } from "../api/communityQueryKeys.ts";
 import { MAX_NAME_LENGTH, nameFits } from "../api/limits.ts";
@@ -501,6 +501,67 @@ function PlayerRow({
   );
 }
 
+type PlayerForm = {
+  username: string;
+  uuid: string;
+  // The UUID the last lookup filled in: editing the username clears it, so
+  // Add gets a looked-up pair or a typed one, never a mix. A typed UUID stays.
+  lookedUpUuid: string | null;
+  error: string | null;
+};
+
+type PlayerFormAction =
+  | { type: "editUsername"; value: string }
+  | { type: "editUuid"; value: string }
+  | { type: "lookedUp"; name: string; player: PlayerResponse }
+  | { type: "lookUpFailed"; name: string; error: string }
+  | { type: "error"; error: string | null }
+  | { type: "added" };
+
+const EMPTY_PLAYER_FORM: PlayerForm = {
+  username: "",
+  uuid: "",
+  lookedUpUuid: null,
+  error: null,
+};
+
+// One reducer holds the add-player form, so a lookup answer and an edit apply
+// in the order they happened, whatever the render timing. An answer for a
+// name the user has since edited is dropped, with no message: filling it
+// would overwrite the edit with another account.
+function playerFormReducer(
+  state: PlayerForm,
+  action: PlayerFormAction,
+): PlayerForm {
+  switch (action.type) {
+    case "editUsername":
+      return state.uuid === state.lookedUpUuid
+        ? { ...state, username: action.value, uuid: "", lookedUpUuid: null }
+        : { ...state, username: action.value };
+    case "editUuid":
+      return { ...state, uuid: action.value };
+    case "lookedUp":
+      if (action.name !== state.username.trim()) {
+        return state;
+      }
+      return {
+        username: action.player.username,
+        uuid: action.player.uuid,
+        lookedUpUuid: action.player.uuid,
+        error: null,
+      };
+    case "lookUpFailed":
+      if (action.name !== state.username.trim()) {
+        return state;
+      }
+      return { ...state, error: action.error };
+    case "error":
+      return { ...state, error: action.error };
+    case "added":
+      return EMPTY_PLAYER_FORM;
+  }
+}
+
 function AddPlayerForm({
   communityId,
   groupId,
@@ -511,12 +572,10 @@ function AddPlayerForm({
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
   const queryClient = useQueryClient();
-  const [uuid, setUuid] = useState("");
-  const [username, setUsername] = useState("");
-  // The UUID the last lookup filled in: editing the username clears it, so
-  // Add gets a looked-up pair or a typed one, never a mix. A typed UUID stays.
-  const [lookedUpUuid, setLookedUpUuid] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [{ username, uuid, error }, dispatch] = useReducer(
+    playerFormReducer,
+    EMPTY_PLAYER_FORM,
+  );
 
   const lookUp = useMutation({
     mutationFn: (name: string) =>
@@ -526,28 +585,18 @@ function AddPlayerForm({
           username: name,
         }),
       ),
-    onSuccess: (player, name) => {
-      if (isStale(name)) {
-        return;
-      }
-      setUuid(player.uuid);
-      setUsername(player.username);
-      setLookedUpUuid(player.uuid);
-      setError(null);
-    },
+    onSuccess: (player, name) => dispatch({ type: "lookedUp", name, player }),
     onError: (err, name) => {
-      if (onForbidden(err) || isStale(name)) {
+      if (onForbidden(err)) {
         return;
       }
-      setError(t(groupErrorMessage(err)));
+      dispatch({
+        type: "lookUpFailed",
+        name,
+        error: t(groupErrorMessage(err)),
+      });
     },
   });
-
-  // An answer for a name the user has since edited is dropped: filling it
-  // would overwrite the edit with another account. The callbacks that run are
-  // the latest render's (useMutation passes its options on to a pending
-  // mutation), so `username` here is the field's current value.
-  const isStale = (name: string) => name !== username.trim();
 
   const add = useMutation({
     mutationFn: (body: { uuid: string; username: string }) =>
@@ -566,34 +615,26 @@ function AddPlayerForm({
       queryClient.invalidateQueries({
         queryKey: attachmentsKeys.all(communityId),
       });
-      setUuid("");
-      setUsername("");
-      setLookedUpUuid(null);
-      setError(null);
+      dispatch({ type: "added" });
     },
     onError: (err) => {
       if (onForbidden(err)) {
         return;
       }
-      setError(t(groupErrorMessage(err)));
+      dispatch({ type: "error", error: t(groupErrorMessage(err)) });
     },
   });
-
-  const changeUsername = (value: string) => {
-    setUsername(value);
-    if (uuid === lookedUpUuid) {
-      setUuid("");
-      setLookedUpUuid(null);
-    }
-  };
 
   const lookUpPlayer = () => {
     const trimmedName = username.trim();
     if (!JAVA_NAME.test(trimmedName)) {
-      setError(t("communitySettings.groups.errPlayerNotFound"));
+      dispatch({
+        type: "error",
+        error: t("communitySettings.groups.errPlayerNotFound"),
+      });
       return;
     }
-    setError(null);
+    dispatch({ type: "error", error: null });
     lookUp.mutate(trimmedName);
   };
 
@@ -601,10 +642,13 @@ function AddPlayerForm({
     const trimmedUuid = uuid.trim();
     const trimmedName = username.trim();
     if (trimmedUuid.length === 0 || trimmedName.length === 0) {
-      setError(t("communitySettings.groups.playerFieldsEmpty"));
+      dispatch({
+        type: "error",
+        error: t("communitySettings.groups.playerFieldsEmpty"),
+      });
       return;
     }
-    setError(null);
+    dispatch({ type: "error", error: null });
     add.mutate({ uuid: trimmedUuid, username: trimmedName });
   };
 
@@ -616,7 +660,9 @@ function AddPlayerForm({
           type="text"
           value={username}
           placeholder={t("communitySettings.groups.usernamePlaceholder")}
-          onChange={(e) => changeUsername(e.target.value)}
+          onChange={(e) =>
+            dispatch({ type: "editUsername", value: e.target.value })
+          }
         />
       </label>
       <button
@@ -633,7 +679,9 @@ function AddPlayerForm({
           type="text"
           value={uuid}
           placeholder={t("communitySettings.groups.uuidPlaceholder")}
-          onChange={(e) => setUuid(e.target.value)}
+          onChange={(e) =>
+            dispatch({ type: "editUuid", value: e.target.value })
+          }
         />
       </label>
       <button
