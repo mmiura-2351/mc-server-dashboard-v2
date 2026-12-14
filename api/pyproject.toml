@@ -57,7 +57,7 @@ dependencies = [
     # Persistence adapter: async SQLAlchemy over asyncpg, migrations via Alembic.
     "sqlalchemy[asyncio]>=2.1.9,<3",   # 2026-05-24
     "asyncpg>=0.32.0,<0.33",            # 2025-11-24
-    "alembic>=1.18.4,<2",               # 2026-02-10
+    "alembic>=1.20.1,<2",               # 2026-02-10
     # Password-hashing adapters behind the PasswordHasher Port (FR-AUTH-3,
     # CONFIGURATION.md Section 5.3). argon2 is the default selector; bcrypt is
     # the alternative. Both released well outside the 7-day cooldown (Section 3).
