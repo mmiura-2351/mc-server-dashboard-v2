@@ -95,6 +95,7 @@ but not built.
 - Runtime data staging between authoritative storage and stateless Workers.
 - File management (including extended file operations) and server ZIP
   import/export.
+- Creating a server from a Modrinth modpack (FR-SRV-6).
 - Backup management, including backup upload/download (off-host).
 - OP / whitelist player groups synced to the server.
 - Version management, version-catalog admin, and JAR pool garbage collection.
@@ -326,6 +327,11 @@ Requirements:
   state.
 - FR-SRV-5: Server commands (e.g. RCON) issued via the API are forwarded to the
   owning Worker over the control plane.
+- FR-SRV-6: A member with the permission to create a server can create one from
+  an uploaded Modrinth modpack (`.mrpack`) for Fabric or Forge. The server takes
+  the pack's type and version, the pack's mods become its plugins, and the
+  pack's files are downloaded from Modrinth's CDN and checked against the
+  SHA-512 the pack gives (docs/dev/DEPLOYMENT.md Section 13).
 
 ### 6.6 Execution Backends & ExecutionDriver
 
