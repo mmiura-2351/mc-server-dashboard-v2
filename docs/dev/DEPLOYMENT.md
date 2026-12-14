@@ -3394,6 +3394,7 @@ so the proxy variables are ignored for them too (CONFIGURATION.md Section 2).
 | A root `server.properties` | 4 MiB | `413 file_too_large` |
 | `modrinth.index.json` | 2 MiB | `413 modpack_too_large` |
 | Files the index lists | 2,000 | `413 modpack_too_large` |
+| A download URL | 8,192 characters | `422 modpack_host_not_allowed` |
 | One downloaded file | 512 MiB | `413 modpack_too_large` |
 | All downloaded files | 2 GiB | `413 modpack_too_large` |
 | The downloads and the publish together | 45 minutes | `502 catalog_upstream_failed` before the server is created, `503 seed_failed` after |

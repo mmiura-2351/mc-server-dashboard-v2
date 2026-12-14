@@ -61,6 +61,16 @@ _LOADER_SERVER_TYPES = {
 # file of the 14 packs measured was on it.
 ALLOWED_DOWNLOAD_HOST = "cdn.modrinth.com"
 
+# The longest download URL taken. A CDN URL is under 1,000 characters even for
+# a file name of 255 bytes, each percent-encoded. The HTTP client refuses a URL
+# over 65,536, and the download sends the URL with the CDN's address in it.
+MAX_DOWNLOAD_URL_CHARS = 8192
+
+# The longest download URL taken. A CDN URL is under 1,000 characters even for
+# a file name of 255 bytes, each percent-encoded. The HTTP client refuses a URL
+# over 65,536, and the download sends the URL with the CDN's address in it.
+MAX_DOWNLOAD_URL_CHARS = 8192
+
 _SHA512 = re.compile(r"[0-9a-fA-F]{128}")
 _DRIVE = re.compile(r"[A-Za-z]:")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -221,12 +231,13 @@ def download_url(file: MrpackFile) -> str:
     """The first of the file's URLs that is HTTPS on the allowed host.
 
     A file with none is :class:`ModpackHostNotAllowedError`, naming the host
-    of its first URL. A URL with a control character, or one whose host or
-    port does not parse, is none: the download could not send it.
+    of its first URL. A URL over :data:`MAX_DOWNLOAD_URL_CHARS`, one with a
+    control character, or one whose host or port does not parse, is none: the
+    download could not send it.
     """
 
     for url in file.urls:
-        if _CONTROL.search(url):
+        if len(url) > MAX_DOWNLOAD_URL_CHARS or _CONTROL.search(url):
             continue
         try:
             parts = urlsplit(url)

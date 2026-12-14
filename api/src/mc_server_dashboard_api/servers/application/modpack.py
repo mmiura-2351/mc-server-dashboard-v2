@@ -435,6 +435,10 @@ class CreateServerFromModpack:
                 lock=lock,
             )
 
+        # A limit passed during the last download stops the creation here, so
+        # it leaves no row, as one passed in an earlier download does.
+        if time.monotonic() > deadline:
+            raise CatalogUpstreamFailedError("the fetch ran out of time")
         server = await self.create_server(
             community_id=community_id,
             name=name,

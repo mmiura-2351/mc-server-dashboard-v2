@@ -42,6 +42,7 @@ from mc_server_dashboard_api.dependencies import (
     get_permission_checker,
     get_servers_file_store,
 )
+from mc_server_dashboard_api.servers.application import modpack
 from mc_server_dashboard_api.servers.application.archive_validation import (
     ArchiveUploadAdmission,
 )
@@ -50,6 +51,7 @@ from mc_server_dashboard_api.servers.application.manage_server import CreateServ
 from mc_server_dashboard_api.servers.application.modpack import (
     CreateServerFromModpack,
 )
+from mc_server_dashboard_api.servers.application.mrpack import MAX_DOWNLOAD_URL_CHARS
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogFile,
     CatalogProject,
@@ -534,6 +536,11 @@ def test_a_download_with_another_sha512_is_502_and_creates_nothing(
         pytest.param(
             "https://cdn.modrinth.com/a\x00.jar", "cdn.modrinth.com", id="nul"
         ),
+        pytest.param(
+            "https://cdn.modrinth.com/" + "a" * MAX_DOWNLOAD_URL_CHARS,
+            "cdn.modrinth.com",
+            id="too-long",
+        ),
     ],
 )
 def test_a_file_with_no_allowed_url_is_422_before_any_download(
@@ -698,18 +705,43 @@ def test_a_pack_past_a_modpack_limit_is_413_modpack_too_large(
         assert env.catalog.downloads == []
 
 
-def test_a_fetch_past_its_time_limit_is_502_and_creates_nothing() -> None:
+class _Monotonic:
+    """A clock for ``modpack``'s ``time.monotonic``, moved by hand."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+@pytest.mark.parametrize("when", ["before-the-first-download", "in-the-last"])
+def test_a_fetch_past_its_time_limit_is_502_and_creates_nothing(
+    when: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # The fetch and the publish are bounded at 45 minutes together, inside the
-    # plugin-cache GC's hour; a limit already past stops the first download.
-    env = _env(time_limit_seconds=-1)
+    # plugin-cache GC's hour. A limit passed before the first download stops
+    # it; one passed in the last download stops the creation before the row.
+    clock = _Monotonic()
+    monkeypatch.setattr(modpack, "time", clock)
+    env = _env(time_limit_seconds=-1 if when == "before-the-first-download" else 60)
     entry = _served(env, "config/a.txt", b"a")
+    download = env.catalog.download_file
+
+    async def slow(url: str) -> bytes:
+        clock.now += 61
+        return await download(url)
+
+    monkeypatch.setattr(env.catalog, "download_file", slow)
 
     resp = _post(_client(env), _mrpack(_index([entry])))
 
     assert resp.status_code == 502
     assert resp.json()["reason"] == "catalog_upstream_failed"
     assert env.uow.servers.by_id == {}
-    assert env.catalog.downloads == []
+    assert len(env.catalog.downloads) == (
+        0 if when == "before-the-first-download" else 1
+    )
 
 
 @pytest.mark.parametrize(
