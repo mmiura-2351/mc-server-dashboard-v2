@@ -1072,8 +1072,12 @@ function PluginResolveModal({
   const imports = entries.filter(
     (e) => e.status === "needs_import" && !e.blocked && e.will_import !== null,
   );
-  const satisfied = entries.filter((e) => e.status === "already_satisfied");
-  const conflicts = entries.filter((e) => e.blocked);
+  // An entry blocked only because blocked imports require it (#1304) shows in
+  // no list: only a conflict of its own lists a blocked entry (#5028).
+  const satisfied = entries.filter(
+    (e) => e.status === "already_satisfied" && !e.blocked,
+  );
+  const conflicts = entries.filter((e) => e.conflicting);
   const unresolvable = entries.filter(
     (e) => e.status === "unresolvable" && !e.blocked,
   );
