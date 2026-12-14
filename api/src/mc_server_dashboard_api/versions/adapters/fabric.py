@@ -104,6 +104,7 @@ class FabricCatalog(VersionCatalog):
             url=_server_jar_url(version, loader, installer),
             expected_hash=None,
             hash_algorithm=None,
+            loader_version=loader,
         )
 
 

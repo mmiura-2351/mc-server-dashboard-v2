@@ -57,13 +57,16 @@ class ObjectPluginCacheStore(PluginCacheStore):
     def __init__(self, client_factory: S3ClientFactory) -> None:
         self._client_factory = client_factory
 
-    async def put(self, sha256: str, stream: AsyncIterator[bytes]) -> None:
+    async def put(
+        self, sha256: str, stream: AsyncIterator[bytes], *, rewrite: bool = False
+    ) -> None:
         key = _key(sha256)
         try:
             async with self._client_factory() as client:
                 # Dedup-on-ingest: identical content addresses the same key, so
-                # skip the upload when the blob is already cached.
-                if await client.head_object(key) is None:
+                # skip the upload when the blob is already cached, unless asked
+                # to write it again to restart its store time (issue #4987).
+                if rewrite or await client.head_object(key) is None:
                     await client.upload_multipart(key, stream)
         except ObjectStoreUnavailableError as exc:
             raise PluginCacheStorageUnavailableError(key) from exc

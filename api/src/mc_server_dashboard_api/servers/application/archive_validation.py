@@ -1,24 +1,25 @@
 """The pool the upload doors validate archives on, and its admission (issue #3843).
 
-Three doors take an uploaded archive, of up to 512 MiB, a server import's 8 GiB
+Four doors take an uploaded archive, of up to 512 MiB, a server import's 8 GiB
 plus 28 MiB or a backup's 8 GiB plus 8 MiB, and decompress it to judge it before
-anything is stored, written or
-created: the backup upload (:class:`~.backups.UploadBackup`), the files upload
-with ``extract``
-(:class:`~.files.UploadFile`) and the server import
-(:class:`~.export_import.ImportServer`, issue #3912). That work is CPU-bound, and
-the caps do not bound all of it: a crafted archive costs minutes near the body
-cap (issue #3835). On asyncio's shared default executor, a few such uploads took
-every worker, and so starved everything else that runs there, every fs Storage
-call and the storage sweep among them.
+anything is stored, written or created: the backup upload
+(:class:`~.backups.UploadBackup`), the files upload with ``extract``
+(:class:`~.files.UploadFile`), the server import
+(:class:`~.export_import.ImportServer`, issue #3912) and the creation from a
+modpack (:class:`~.modpack.CreateServerFromModpack`, issue #4987). That work
+is CPU-bound, and the caps do not bound all of it: a crafted archive costs
+minutes near the body cap (issue #3835). On asyncio's shared default
+executor, a few such uploads took every worker, and so starved everything else
+that runs there, every fs Storage call and the storage sweep among them.
 
-So the three doors validate on :data:`ARCHIVE_VALIDATION_WORKERS` threads of
+So the four doors validate on :data:`ARCHIVE_VALIDATION_WORKERS` threads of
 their own, as the password KDF does on its own pool (issue #1696). They admit at
 most :data:`ADMITTED_ARCHIVE_UPLOADS` archive uploads at a time between them
 through one :class:`ArchiveUploadAdmission`: as many as the pool validates at
 once, and as many again waiting for it. Each door reads an upload where the
-request spooled it (issue #3365). The files upload's extract and the server
-import decompress an admitted upload's members into a temporary file, so that
+request spooled it (issue #3365). The files upload's extract, the server
+import and the modpack decompress an admitted upload's members into a temporary
+file, so that
 also bounds how many of those files there are at once. Both sizes are
 constants, as the KDF pool's and the data-plane transfer limit's are.
 
@@ -77,7 +78,7 @@ class ArchiveUploadAdmission:
 
     An upload past the limit is refused at once with :class:`UploadBusyError`
     rather than queued, so it holds no memory while it waits. The process has two:
-    one for the three archive doors (``dependencies.get_archive_upload_admission``)
+    one for the four archive doors (``dependencies.get_archive_upload_admission``)
     and one for the plugin and resource-pack uploads
     (``dependencies.get_plugin_and_pack_upload_admission``, issue #3917).
     """
