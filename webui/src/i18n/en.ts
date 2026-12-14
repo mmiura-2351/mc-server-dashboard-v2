@@ -1481,19 +1481,15 @@ export const en = {
   "serverCreate.nameTooLong": "A server name can be at most {max} characters.",
   // Per-server resource allocation in the create wizard (issue #715), mirroring
   // the Settings tab: a memory limit (MiB) and a soft CPU share (millicores).
-  // Both are optional — blank means the default / auto.
+  // Both are optional. A blank memory limit takes the operator default when one
+  // is set (these three texts); otherwise it means the platform maximum or no
+  // limit, worded by the Settings tab's texts (#4772).
   "serverCreate.memoryLimitLabel": "Memory limit (MiB)",
   "serverCreate.memoryLimitDefault": "Default",
   "serverCreate.memoryLimitHint":
     "Maximum memory for this server, in MiB. Leave blank to use the default.",
   "serverCreate.memoryLimitRange":
     "Enter a whole number between 512 and 1048576 MiB, or leave blank for the default.",
-  // With an operator max and no operator default, a blank limit runs under the
-  // max (issue #4772).
-  "serverCreate.memoryLimitHintMax":
-    "Maximum memory for this server, in MiB. Leave blank to use the platform maximum, {max} MiB.",
-  "serverCreate.memoryLimitRangeMax":
-    "Enter a whole number between 512 and {max} MiB, or leave blank for the platform maximum.",
   "serverCreate.cpuAllocationLabel": "CPU allocation (millicores)",
   "serverCreate.cpuAllocationDefault": "Auto",
   "serverCreate.cpuAllocationHint":

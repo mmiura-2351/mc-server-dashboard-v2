@@ -276,10 +276,36 @@ function NewServerWizard({ communityId }: { communityId: string }) {
       : null;
   const maxMemoryLimitMb: number =
     operatorMaxMemoryLimitMb ?? MEMORY_LIMIT_DEFAULT_CEILING_MIB;
-  // With no operator default, a blank field runs under the operator max when
-  // one is set (#4772), so the hint and the range error name it.
-  const blankMemoryLimitMaxMb: number | null =
-    defaultMemoryLimitMb === null ? operatorMaxMemoryLimitMb : null;
+  // What a blank field does at create (#4772): it takes the operator default
+  // when one is set, else it runs under the operator max, else with no limit.
+  // The placeholder, hint and range error say which; the last two cases use the
+  // Settings tab's texts.
+  const memoryLimitBlankText =
+    defaultMemoryLimitMb !== null
+      ? {
+          placeholder: t("serverCreate.memoryLimitDefault"),
+          hint: t("serverCreate.memoryLimitHint"),
+          range: t("serverCreate.memoryLimitRange"),
+        }
+      : operatorMaxMemoryLimitMb !== null
+        ? {
+            placeholder: t("serverDetail.settings.memoryLimitPlaceholderMax", {
+              max: operatorMaxMemoryLimitMb,
+            }),
+            hint: t("serverDetail.settings.memoryLimitHintMax", {
+              max: operatorMaxMemoryLimitMb,
+            }),
+            range: t("serverDetail.settings.memoryLimitRangeMax", {
+              max: operatorMaxMemoryLimitMb,
+            }),
+          }
+        : {
+            placeholder: t(
+              "serverDetail.settings.memoryLimitPlaceholderNoLimit",
+            ),
+            hint: t("serverDetail.settings.memoryLimitHintNoLimit"),
+            range: t("serverDetail.settings.memoryLimitRangeNoLimit"),
+          };
 
   const versionsQuery = useQuery({
     queryKey: ["versions", type],
@@ -574,27 +600,17 @@ function NewServerWizard({ communityId }: { communityId: string }) {
               id="memory-limit-input"
               type="number"
               value={memoryLimit}
-              placeholder={t("serverCreate.memoryLimitDefault")}
+              placeholder={memoryLimitBlankText.placeholder}
               onChange={(e) => {
                 setMemoryLimitTouched(true);
                 setMemoryLimit(e.target.value);
               }}
             />
             {memoryLimitOk ? (
-              <div className="hint">
-                {blankMemoryLimitMaxMb === null
-                  ? t("serverCreate.memoryLimitHint")
-                  : t("serverCreate.memoryLimitHintMax", {
-                      max: blankMemoryLimitMaxMb,
-                    })}
-              </div>
+              <div className="hint">{memoryLimitBlankText.hint}</div>
             ) : (
               <div className="error" role="alert">
-                {blankMemoryLimitMaxMb === null
-                  ? t("serverCreate.memoryLimitRange")
-                  : t("serverCreate.memoryLimitRangeMax", {
-                      max: blankMemoryLimitMaxMb,
-                    })}
+                {memoryLimitBlankText.range}
               </div>
             )}
           </div>

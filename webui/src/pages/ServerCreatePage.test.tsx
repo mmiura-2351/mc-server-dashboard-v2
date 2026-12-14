@@ -555,7 +555,7 @@ describe("Step 2 — resource allocation (#715)", () => {
       { target: { value: "256" } },
     );
     expect(
-      screen.getByText(t("serverCreate.memoryLimitRange")),
+      screen.getByText(t("serverDetail.settings.memoryLimitRangeNoLimit")),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: t("serverCreate.create") }),
@@ -596,27 +596,62 @@ describe("Step 2 — resource allocation (#715)", () => {
       ).toBeDisabled(),
     );
     expect(
-      screen.getByText(t("serverCreate.memoryLimitRangeMax", { max: 4096 })),
-    ).toBeInTheDocument();
-  });
-
-  it("says a blank limit uses the operator max when no default is set (#4772)", async () => {
-    // With memory_limit.max_mb set and no default_mb, a server created with the
-    // field blank runs under that max, so the hint names it.
-    mockApi.get.mockImplementation((path: string) => {
-      if (path === "/api/meta") {
-        return Promise.resolve(meta({ max_memory_limit_mb: 2048 }));
-      }
-      return defaultGet(path);
-    });
-    renderPage();
-    await reachConfigStep();
-    expect(
-      await screen.findByText(
-        t("serverCreate.memoryLimitHintMax", { max: 2048 }),
+      screen.getByText(
+        t("serverDetail.settings.memoryLimitRangeMax", { max: 4096 }),
       ),
     ).toBeInTheDocument();
   });
+
+  // A blank field takes the operator default at create when one is set, else
+  // runs under the operator max, else with no limit (#4772). The placeholder
+  // and hint say which.
+  it.each([
+    {
+      setting: "no operator default or max",
+      metaOverrides: {},
+      placeholder: t("serverDetail.settings.memoryLimitPlaceholderNoLimit"),
+      hint: t("serverDetail.settings.memoryLimitHintNoLimit"),
+    },
+    {
+      setting: "an operator default only",
+      metaOverrides: { default_memory_limit_mb: 1024 },
+      placeholder: t("serverCreate.memoryLimitDefault"),
+      hint: t("serverCreate.memoryLimitHint"),
+    },
+    {
+      setting: "an operator max only",
+      metaOverrides: { max_memory_limit_mb: 2048 },
+      placeholder: t("serverDetail.settings.memoryLimitPlaceholderMax", {
+        max: 2048,
+      }),
+      hint: t("serverDetail.settings.memoryLimitHintMax", { max: 2048 }),
+    },
+    {
+      setting: "an operator default and max",
+      metaOverrides: {
+        default_memory_limit_mb: 1024,
+        max_memory_limit_mb: 2048,
+      },
+      placeholder: t("serverCreate.memoryLimitDefault"),
+      hint: t("serverCreate.memoryLimitHint"),
+    },
+  ])(
+    "says what a blank limit does with $setting (#4772)",
+    async ({ metaOverrides, placeholder, hint }) => {
+      mockApi.get.mockImplementation((path: string) => {
+        if (path === "/api/meta") {
+          return Promise.resolve(meta(metaOverrides));
+        }
+        return defaultGet(path);
+      });
+      renderPage();
+      await reachConfigStep();
+      expect(await screen.findByText(hint)).toBeInTheDocument();
+      expect(
+        screen.getByLabelText(t("serverCreate.memoryLimitLabel")),
+      ).toHaveAttribute("placeholder", placeholder);
+    },
+  );
 
   it("blocks submit on a non-integer memory limit", async () => {
     renderPage();
