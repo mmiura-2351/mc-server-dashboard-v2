@@ -133,4 +133,12 @@ class CatalogProvider(abc.ABC):
     ) -> list[CatalogVersion]: ...
 
     @abc.abstractmethod
+    async def latest_versions_by_sha512(
+        self, sha512s: list[str], *, loader: str, game_versions: list[str]
+    ) -> dict[str, CatalogVersion]:
+        """The newest version for loader and game_versions of each file's project,
+        keyed by the file's SHA-512. A file the catalog does not know, or whose
+        project has no such version, is left out."""
+
+    @abc.abstractmethod
     async def download_file(self, url: str) -> bytes: ...

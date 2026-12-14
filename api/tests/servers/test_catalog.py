@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import json
 import threading
 import uuid
 from dataclasses import replace
 from types import SimpleNamespace
+from typing import Any
 
+import httpx2
 import pytest
 
+from mc_server_dashboard_api.dependencies import get_catalog_provider
 from mc_server_dashboard_api.servers.application import catalog as catalog_module
 from mc_server_dashboard_api.servers.application.catalog import (
     CheckPluginUpdate,
@@ -1449,7 +1453,11 @@ async def test_check_updates_update_available() -> None:
     server = _server()
     uow.servers.seed(server)
 
-    plugin = _plugin(server_id=server.id, source_version_id="ver-1")
+    plugin = _plugin(
+        server_id=server.id,
+        source_version_id="ver-1",
+        checksum_sha512=hashlib.sha512(b"fake-jar-bytes").hexdigest(),
+    )
     uow.plugins.seed(plugin)
 
     project = _project()
@@ -1471,7 +1479,11 @@ async def test_check_updates_no_update() -> None:
     server = _server()
     uow.servers.seed(server)
 
-    plugin = _plugin(server_id=server.id, source_version_id="ver-1")
+    plugin = _plugin(
+        server_id=server.id,
+        source_version_id="ver-1",
+        checksum_sha512=hashlib.sha512(b"fake-jar-bytes").hexdigest(),
+    )
     uow.plugins.seed(plugin)
 
     project = _project()
@@ -1608,6 +1620,72 @@ async def test_check_updates_includes_geyser() -> None:
     assert results[0].plugin.source is PluginSource.GEYSER
     assert results[0].latest_version is not None
     assert results[0].latest_version.version_id == "2.2.5-139"
+
+
+async def test_check_updates_looks_modrinth_rows_up_100_hashes_a_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The check sent one Modrinth request per row, so a few views of one large
+    # server spent the deployment's rate limit for every community (#4773).
+    uow = FakeUnitOfWork()
+    server = _server()
+    uow.servers.seed(server)
+    hashes = [hashlib.sha512(f"jar-{i}".encode()).hexdigest() for i in range(150)]
+    for i, sha512 in enumerate(hashes):
+        uow.plugins.seed(
+            _plugin(
+                server_id=server.id,
+                source_project_id=f"proj-{i}",
+                source_version_id=f"old-{i}",
+                rel_path=f"mods/mod-{i}.jar",
+                filename=f"mod-{i}.jar",
+                display_name=f"Mod {i:03d}",
+                checksum_sha512=sha512,
+            )
+        )
+    answered = {sha512: f"new-{i}" for i, sha512 in enumerate(hashes)}
+    sent: list[httpx2.Request] = []
+
+    def _upstream(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request)
+        if request.method != "POST":
+            return httpx2.Response(200, json=[])
+        return httpx2.Response(
+            200,
+            json={
+                sha512: {"id": answered[sha512], "version_number": "2.0.0"}
+                for sha512 in json.loads(request.content)["hashes"]
+            },
+        )
+
+    real_init = httpx2.AsyncClient.__init__
+
+    def _mock_init(self: httpx2.AsyncClient, **kwargs: Any) -> None:
+        real_init(self, transport=httpx2.MockTransport(_upstream), **kwargs)
+
+    monkeypatch.setattr(httpx2.AsyncClient, "__init__", _mock_init)
+
+    uc = CheckUpdates(uow=uow, catalog=get_catalog_provider())
+    results = await uc(community_id=_COMMUNITY, server_id=server.id)
+
+    assert [(r.method, r.url.path) for r in sent] == [
+        ("POST", "/v2/version_files/update"),
+        ("POST", "/v2/version_files/update"),
+    ]
+    in_order = sorted(hashes)
+    assert [json.loads(r.content) for r in sent] == [
+        {
+            "hashes": chunk,
+            "algorithm": "sha512",
+            "loaders": ["fabric"],
+            "game_versions": ["1.20.4"],
+        }
+        for chunk in (in_order[:100], in_order[100:])
+    ]
+    assert {
+        r.plugin.checksum_sha512: r.latest_version and r.latest_version.version_id
+        for r in results
+    } == answered
 
 
 # -- CheckPluginUpdate --

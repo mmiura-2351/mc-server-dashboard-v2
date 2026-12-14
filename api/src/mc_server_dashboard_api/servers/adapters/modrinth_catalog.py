@@ -41,6 +41,9 @@ _DOWNLOAD_TIMEOUT = httpx2.Timeout(120.0)
 _MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024  # 512 MiB
 _MAX_JSON_BYTES = 10 * 1024 * 1024  # 10 MiB
 _MAX_REDIRECTS = 5
+# Files per ``POST /version_files/update``. The answer carries each version's
+# changelog, so this keeps it well under _MAX_JSON_BYTES (issue #4773).
+_UPDATE_BATCH = 100
 
 _ALLOWED_DOWNLOAD_HOSTS = frozenset(
     {
@@ -145,6 +148,31 @@ class ModrinthCatalog(CatalogProvider):
         with wrap_shape_errors("modrinth"):
             return [self._parse_version(v) for v in data]
 
+    async def latest_versions_by_sha512(
+        self, sha512s: list[str], *, loader: str, game_versions: list[str]
+    ) -> dict[str, CatalogVersion]:
+        # One request answers up to _UPDATE_BATCH files, and costs one unit of
+        # Modrinth's per-IP rate limit however many it carries (issue #4773).
+        found: dict[str, CatalogVersion] = {}
+        for start in range(0, len(sha512s), _UPDATE_BATCH):
+            body = {
+                "hashes": sha512s[start : start + _UPDATE_BATCH],
+                "algorithm": "sha512",
+                "loaders": [loader],
+                "game_versions": game_versions,
+            }
+            try:
+                data = await self._send("POST", "/version_files/update", body=body)
+            except CatalogProjectNotFoundError as exc:
+                # A batch with no known hash answers 200 {}, so a 404 means the
+                # endpoint itself failed.
+                raise CatalogUpstreamFailedError(str(exc)) from exc
+            with wrap_shape_errors("modrinth"):
+                found.update(
+                    {sha512: self._parse_version(v) for sha512, v in data.items()}
+                )
+        return found
+
     async def download_file(self, url: str) -> bytes:
         logical_url = url
         pinned = await pin_download_url(logical_url, _ALLOWED_DOWNLOAD_HOSTS)
@@ -235,6 +263,16 @@ class ModrinthCatalog(CatalogProvider):
     async def _get_json(
         self, path: str, *, params: dict[str, str | int] | None = None
     ) -> Any:
+        return await self._send("GET", path, params=params)
+
+    async def _send(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, str | int] | None = None,
+        body: Any = None,
+    ) -> Any:
         try:
             async with httpx2.AsyncClient(
                 base_url=self._base_url,
@@ -242,7 +280,9 @@ class ModrinthCatalog(CatalogProvider):
                 headers=self._headers(),
                 trust_env=False,
             ) as client:
-                async with client.stream("GET", path, params=params) as response:
+                async with client.stream(
+                    method, path, params=params, json=body
+                ) as response:
                     if response.status_code == 404:
                         raise CatalogProjectNotFoundError(path)
                     response.raise_for_status()
