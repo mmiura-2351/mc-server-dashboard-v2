@@ -458,8 +458,10 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
         active = (await self._session.execute(stmt)).scalar_one()
         # The caller's rows of the chain are revoked on a miss too. A refresh
         # that read its clock before they expired may be waiting on the lock,
-        # and must find the session ended, not rotate it on. No other request
-        # reads an expired token as a session, so a miss still ends none.
+        # and must find the session ended, not rotate it on. A rotated
+        # predecessor still in its grace window is re-stamped with them, so a
+        # miss ends what is left of the session; another user's rows are
+        # untouched.
         await self._session.execute(
             _chain_revocation(session_id, revoked_at=revoked_at, reason=reason).where(
                 RefreshTokenModel.user_id == user_id.value
@@ -493,3 +495,20 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
             revoked_reason=reason,
         )
         await self._session.execute(stmt)
+
+    async def delete_expired(self, *, now: dt.datetime, limit: int) -> int:
+        # SKIP LOCKED: a revocation may hold an expired row under its session
+        # lock. Waiting for it while holding the rows already chosen could
+        # close a wait cycle, so the row is left for a later sweep.
+        batch = (
+            select(RefreshTokenModel.id)
+            .where(RefreshTokenModel.expires_at <= now)
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+        result = await self._session.execute(
+            delete(RefreshTokenModel)
+            .where(RefreshTokenModel.id.in_(batch))
+            .execution_options(synchronize_session=False)
+        )
+        return cast("CursorResult[Any]", result).rowcount

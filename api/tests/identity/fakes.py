@@ -360,6 +360,13 @@ class FakeRefreshTokenRepository(RefreshTokenRepository):
                     token, token.revoked_at, reason
                 )
 
+    async def delete_expired(self, *, now: dt.datetime, limit: int) -> int:
+        # No competitor holds a row in-memory, so none is skipped.
+        expired = [h for h, t in self.by_hash.items() if t.expires_at <= now][:limit]
+        for token_hash in expired:
+            del self.by_hash[token_hash]
+        return len(expired)
+
 
 def _with_revoked(
     token: RefreshToken, revoked_at: dt.datetime, reason: str
