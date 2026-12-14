@@ -106,6 +106,14 @@ class RoutingCatalog(CatalogProvider):
             project_id_or_slug, loader=loader, game_versions=game_versions
         )
 
+    async def latest_versions_by_sha512(
+        self, sha512s: list[str], *, loader: str, game_versions: list[str]
+    ) -> dict[str, CatalogVersion]:
+        # Only the default catalog publishes SHA-512s; GeyserMC publishes SHA-256.
+        return await self._default.latest_versions_by_sha512(
+            sha512s, loader=loader, game_versions=game_versions
+        )
+
     async def download_file(self, url: str) -> bytes:
         catalog = self._geyser if self._geyser.handles_url(url) else self._default
         return await catalog.download_file(url)

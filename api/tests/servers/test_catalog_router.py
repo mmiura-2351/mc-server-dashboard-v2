@@ -79,6 +79,11 @@ class _RecordingCatalog(CatalogProvider):
         self.version_calls.append(project_id_or_slug)
         return []
 
+    async def latest_versions_by_sha512(
+        self, sha512s: list[str], *, loader: str, game_versions: list[str]
+    ) -> dict[str, CatalogVersion]:
+        return {}
+
     async def download_file(self, url: str) -> bytes:
         self.download_calls.append(url)
         return b"default-bytes"

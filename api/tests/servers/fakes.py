@@ -3209,6 +3209,26 @@ class FakeCatalogProvider(CatalogProvider):
             raise CatalogUpstreamFailedError("fake unavailable")
         return self.versions.get(project_id_or_slug, [])
 
+    async def latest_versions_by_sha512(
+        self, sha512s: list[str], *, loader: str, game_versions: list[str]
+    ) -> dict[str, CatalogVersion]:
+        """Answer each hash with the first seeded version of the project that
+        has a file with that SHA-512, as :meth:`list_versions` answers (no
+        filters). A hash no seeded file has is left out."""
+        from mc_server_dashboard_api.servers.domain.errors import (
+            CatalogUpstreamFailedError,
+        )
+
+        if self._unavailable:
+            raise CatalogUpstreamFailedError("fake unavailable")
+        found: dict[str, CatalogVersion] = {}
+        for sha512 in sha512s:
+            for versions in self.versions.values():
+                if any(f.sha512 == sha512 for v in versions for f in v.files):
+                    found[sha512] = versions[0]
+                    break
+        return found
+
     async def download_file(self, url: str) -> bytes:
         from mc_server_dashboard_api.servers.domain.errors import (
             CatalogProjectNotFoundError,
