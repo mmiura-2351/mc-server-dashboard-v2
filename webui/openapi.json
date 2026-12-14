@@ -3928,7 +3928,7 @@
         "type": "object"
       },
       "SessionResponse": {
-        "description": "Safe metadata for one active refresh-token session (issue #387).\n\nAddressed by the row ``id`` (an opaque session id); the token hash/secret is\ndeliberately never exposed. No client-hint field is included because none is\nstored on the row.",
+        "description": "Safe metadata for one active refresh-token session (issue #387).\n\nAddressed by ``id``, an opaque session id that stays the same across every\nrefresh of the session (issue #4829). ``created_at`` and ``expires_at`` are\nthose of the session's newest refresh token, so a refresh moves them. The\ntoken hash/secret is deliberately never exposed. No client-hint field is\nincluded because none is stored.",
         "properties": {
           "created_at": {
             "format": "date-time",
