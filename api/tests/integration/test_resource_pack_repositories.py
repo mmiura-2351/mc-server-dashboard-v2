@@ -68,6 +68,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerNotFoundError,
     WorkingSetSeedFailedError,
 )
+from mc_server_dashboard_api.servers.domain.file_store import VersionOrigin
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.resource_pack import (
     ResourcePack,
@@ -368,12 +369,14 @@ class _LandThenFailFileStore(FakeFileStore):
         server_id: ServerId,
         rel_path: str,
         content: bytes | BinaryIO,
+        origin: VersionOrigin | None = None,
     ) -> None:
         await super().write_file(
             community_id=community_id,
             server_id=server_id,
             rel_path=rel_path,
             content=content,
+            origin=origin,
         )
         if self.outage:
             raise ServerFileStorageUnavailableError(str(server_id.value))

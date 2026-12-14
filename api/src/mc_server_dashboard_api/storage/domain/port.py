@@ -32,11 +32,13 @@ from typing import BinaryIO
 from mc_server_dashboard_api.storage.domain.value_objects import (
     BackupKey,
     CommunityId,
+    FileVersion,
     GenerationStamp,
     JarKey,
     RelPath,
     ServerId,
     VersionId,
+    VersionOrigin,
 )
 from mc_server_dashboard_api.storage.integrity.region import WorkingSetReport
 
@@ -1068,13 +1070,15 @@ class FileStore(abc.ABC):
         server_id: ServerId,
         rel_path: RelPath,
         data: bytes | BinaryIO,
+        *,
+        origin: VersionOrigin | None = None,
     ) -> None:
         """Edit one file in ``current/``, retaining the prior version first.
 
         Captures the previous content into ``versions/`` (Section 5) *before*
         overwriting, then writes atomically (Section 4.4) so a concurrent read never
         sees a torn file, nor a listing the write's bytes under any name but the
-        target's.
+        target's. A captured version records ``origin`` when one is given.
 
         ``data`` is the file's bytes, or a binary file read once, from where it
         stands to its end, a chunk at a time (issue #3365): an upload hands over
@@ -1086,13 +1090,19 @@ class FileStore(abc.ABC):
 
     @abc.abstractmethod
     async def delete_file(
-        self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        *,
+        origin: VersionOrigin | None = None,
     ) -> None:
         """Delete one file from ``current/``, retaining the prior content first.
 
         Captures the current content into ``versions/`` (Section 5) *before*
         removing the file, so a delete is reversible the same way an edit is
-        (rollback restores the captured version). Raises
+        (rollback restores the captured version). The version records ``origin``
+        when one is given. Raises
         :class:`~.errors.NotFoundError` for a missing path so a no-op delete is
         not silently reported as a success.
 
@@ -1245,12 +1255,21 @@ class FileVersionStore(abc.ABC):
     @abc.abstractmethod
     async def list_file_versions(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
-    ) -> list[VersionId]:
-        """List retained prior versions of a file, newest-first."""
+    ) -> list[FileVersion]:
+        """List retained prior versions of a file, newest-first.
+
+        Each with its size and the origin its capture recorded, or ``None`` when
+        it recorded none or its record does not read (Section 5).
+        """
 
     @abc.abstractmethod
     async def retain_file_version(
-        self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        *,
+        origin: VersionOrigin | None = None,
     ) -> None:
         """Retain the current ``current/`` bytes of a file as a version, deduped.
 
@@ -1268,7 +1287,8 @@ class FileVersionStore(abc.ABC):
         unversioned. A leaf SYMLINK is likewise a no-op (issue #2429): a link has no
         Port-readable content to retain, matching the read refusal, so the link's
         target is never captured. Unlike :meth:`FileStore.write_file`, this never
-        mutates ``current/`` — it only manages the version ring.
+        mutates ``current/`` — it only manages the version ring. A capture records
+        ``origin`` when one is given; a skipped capture records nothing.
         """
 
     @abc.abstractmethod
@@ -1288,11 +1308,14 @@ class FileVersionStore(abc.ABC):
         server_id: ServerId,
         rel_path: RelPath,
         version_id: VersionId,
+        *,
+        origin: VersionOrigin | None = None,
     ) -> None:
         """Restore a file to a retained version.
 
         Implemented as a :meth:`FileStore.write_file` of the old content, so the
-        pre-rollback content is itself retained (rollback is reversible).
+        pre-rollback content is itself retained (rollback is reversible), with
+        ``origin`` recorded.
         """
 
 

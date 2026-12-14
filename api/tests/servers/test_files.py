@@ -96,7 +96,9 @@ from mc_server_dashboard_api.servers.domain.file_store import (
     FileEntry,
     FileEntryKind,
     FileStore,
+    FileVersion,
     SubtreeExtent,
+    VersionOrigin,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
@@ -366,6 +368,7 @@ class FakeFileStore(FileStore):
         server_id: ServerId,
         rel_path: str,
         content: bytes | BinaryIO,
+        origin: VersionOrigin | None = None,
     ) -> None:
         if self.bad_path:
             raise InvalidFilePathError(rel_path)
@@ -396,7 +399,12 @@ class FakeFileStore(FileStore):
         self.writes.append((rel_path, content))
 
     async def retain_if_changed(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        origin: VersionOrigin | None = None,
     ) -> None:
         if self.bad_path:
             raise InvalidFilePathError(rel_path)
@@ -427,7 +435,12 @@ class FakeFileStore(FileStore):
         self.retained.append((rel_path, self.files[key]))
 
     async def delete_file(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        origin: VersionOrigin | None = None,
     ) -> None:
         if self.bad_path:
             raise InvalidFilePathError(rel_path)
@@ -720,8 +733,16 @@ class FakeFileStore(FileStore):
 
     async def list_versions(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
-    ) -> list[str]:
-        return self._history(_canonical(rel_path))
+    ) -> list[FileVersion]:
+        path = _canonical(rel_path)
+        return [
+            FileVersion(
+                version_id=version_id,
+                size=len(self._retained(path, version_id) or b""),
+                origin=None,
+            )
+            for version_id in self._history(path)
+        ]
 
     async def read_version(
         self,
@@ -745,6 +766,7 @@ class FakeFileStore(FileStore):
         server_id: ServerId,
         rel_path: str,
         version_id: str,
+        origin: VersionOrigin | None = None,
     ) -> None:
         self.rollbacks.append((rel_path, version_id))
         # Restore the retained bytes through write_file so rollback is itself
@@ -1208,11 +1230,14 @@ async def test_file_store_write_file_lands_on_the_file_a_spelling_names() -> Non
     )
 
     assert store.files == {"./notes.txt": b"new"}
-    assert await store.list_versions(
-        community_id=CommunityId(community),
-        server_id=ServerId(server_id),
-        rel_path="./notes.txt",
-    ) == ["v1"]
+    assert [
+        version.version_id
+        for version in await store.list_versions(
+            community_id=CommunityId(community),
+            server_id=ServerId(server_id),
+            rel_path="./notes.txt",
+        )
+    ] == ["v1"]
     # The observation list records the argument as passed, unchanged by any of it.
     assert store.writes == [("notes.txt", b"new")]
 
@@ -1349,11 +1374,14 @@ async def test_file_store_version_reads_answer_every_spelling() -> None:
     store.versions["f"] = ["v1"]
     store.version_bytes[("f", "v1")] = b"old-content"
 
-    assert await store.list_versions(
-        community_id=CommunityId(community),
-        server_id=ServerId(server_id),
-        rel_path="./f",
-    ) == ["v1"]
+    assert [
+        version.version_id
+        for version in await store.list_versions(
+            community_id=CommunityId(community),
+            server_id=ServerId(server_id),
+            rel_path="./f",
+        )
+    ] == ["v1"]
     assert (
         await store.read_version(
             community_id=CommunityId(community),
@@ -1387,11 +1415,14 @@ async def test_file_store_retain_if_changed_dedups_across_spellings() -> None:
     )
 
     assert store.retained == []
-    assert await store.list_versions(
-        community_id=CommunityId(community),
-        server_id=ServerId(server_id),
-        rel_path="f",
-    ) == ["v1"]
+    assert [
+        version.version_id
+        for version in await store.list_versions(
+            community_id=CommunityId(community),
+            server_id=ServerId(server_id),
+            rel_path="f",
+        )
+    ] == ["v1"]
 
 
 async def test_file_store_version_reads_span_the_spellings_of_one_history() -> None:
@@ -1426,11 +1457,14 @@ async def test_file_store_version_reads_span_the_spellings_of_one_history() -> N
     # And the listing answers an alias spelling with that ring. The order asserted
     # is the seeded list's own, not a merge of two seeds, so it holds however the
     # seeds are written.
-    assert await store.list_versions(
-        community_id=CommunityId(community),
-        server_id=ServerId(server_id),
-        rel_path="f//",
-    ) == ["v1", "v2"]
+    assert [
+        version.version_id
+        for version in await store.list_versions(
+            community_id=CommunityId(community),
+            server_id=ServerId(server_id),
+            rel_path="f//",
+        )
+    ] == ["v1", "v2"]
 
 
 @pytest.mark.parametrize("spellings", [("f", "./f"), ("./f", "f")])
@@ -2657,7 +2691,7 @@ async def test_write_running_versions_prior_authoritative_content() -> None:
         community_id=CommunityId(community),
         server_id=ServerId(server_id),
         rel_path="ops.json",
-        version_id=versions[0],
+        version_id=versions[0].version_id,
     )
     assert store.files["ops.json"] == b"rcon=old"
 
@@ -3258,11 +3292,14 @@ async def test_history_lists_versions() -> None:
     store = FakeFileStore()
     store.versions["f"] = ["v2", "v1"]
     use_case = ListFileVersions(uow=uow, file_store=store)
-    assert await use_case(
-        community_id=CommunityId(community),
-        server_id=ServerId(server_id),
-        rel_path="f",
-    ) == ["v2", "v1"]
+    assert [
+        version.version_id
+        for version in await use_case(
+            community_id=CommunityId(community),
+            server_id=ServerId(server_id),
+            rel_path="f",
+        )
+    ] == ["v2", "v1"]
 
 
 async def test_read_version_returns_retained_bytes() -> None:

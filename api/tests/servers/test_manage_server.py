@@ -67,6 +67,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     UnsupportedEditionError,
     WorkingSetSeedFailedError,
 )
+from mc_server_dashboard_api.servers.domain.file_store import VersionOrigin
 from mc_server_dashboard_api.servers.domain.memory_limit import (
     MEMORY_LIMIT_CONFIG_KEY,
 )
@@ -1058,6 +1059,7 @@ class _FailingWriteStore(FakeFileStore):
         server_id: ServerId,
         rel_path: str,
         content: bytes | BinaryIO,
+        origin: VersionOrigin | None = None,
     ) -> None:
         if rel_path == self.fail_at:
             raise OSError("forced storage write failure")
@@ -1066,6 +1068,7 @@ class _FailingWriteStore(FakeFileStore):
             server_id=server_id,
             rel_path=rel_path,
             content=content,
+            origin=origin,
         )
 
 
