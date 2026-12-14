@@ -686,20 +686,33 @@ def test_a_pack_past_a_modpack_limit_is_413_modpack_too_large(limit: str) -> Non
         assert env.catalog.downloads == []
 
 
-@pytest.mark.parametrize("cap", ["max_unpacked_bytes", "max_entries", "max_jar_bytes"])
+@pytest.mark.parametrize(
+    "cap", ["max_unpacked_bytes", "max_entries", "max_jar_bytes", "directory"]
+)
 def test_an_archive_past_its_unpacked_member_or_jar_cap_is_413_file_too_large(
     cap: str,
 ) -> None:
     # The archive and entry bombs: the extraction the import runs, with the
     # pack's own caps. And an override jar, which is read whole to ingest it.
-    env = _env(**{cap: 3})
-    # Four members, one a jar of four bytes, and more than three bytes in all.
-    members = {
-        "overrides/mods/a.jar": b"jar!",
-        "overrides/b": b"b",
-        "overrides/c": b"c",
-    }
-    pack = _mrpack(_index(), members)
+    if cap == "directory":
+        # A zip directory past 2 KiB for each member the cap admits, refused
+        # before the archive is opened, as the import refuses it.
+        env = _env(max_entries=4)
+        buf = io.BytesIO(_mrpack(_index()))
+        with zipfile.ZipFile(buf, mode="a") as zf:
+            info = zipfile.ZipInfo("overrides/a")
+            info.comment = b"c" * 8 * 1024
+            zf.writestr(info, b"a")
+        pack = buf.getvalue()
+    else:
+        env = _env(**{cap: 3})
+        # Four members, one a jar of four bytes, and more than three bytes in all.
+        members = {
+            "overrides/mods/a.jar": b"jar!",
+            "overrides/b": b"b",
+            "overrides/c": b"c",
+        }
+        pack = _mrpack(_index(), members)
 
     resp = _post(_client(env), pack)
 

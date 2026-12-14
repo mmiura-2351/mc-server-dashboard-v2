@@ -48,6 +48,7 @@ from mc_server_dashboard_api.servers.application.catalog import (
     side_from_modrinth,
 )
 from mc_server_dashboard_api.servers.application.export_import import (
+    _refuse_a_costly_directory,
     add_plugin_rows,
     publish_working_set,
     refuse_file_and_directory,
@@ -130,8 +131,9 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerName,
 )
 
-# The most a pack's archive may unpack to. The import's 512 MiB would refuse
-# one of the 14 packs measured, whose largest unpacks to 602 MiB.
+# The most a pack's archive may unpack to. The 512 MiB the files upload's
+# extract keeps would refuse one of the 14 packs measured, whose largest unpacks
+# to 602 MiB.
 MAX_MODPACK_UNPACKED_BYTES = 1024 * 1024 * 1024
 
 # The most a creation downloads. The 14 packs measured list at most 1.14 GiB.
@@ -206,7 +208,8 @@ class CreateServerFromModpack:
        checked as create checks it.
     3. Every file must have an HTTPS URL on ``cdn.modrinth.com``.
     4. The archive is unpacked into an :class:`ArchiveSpill` through the
-       hardened extraction (zip-slip, symlink, size and member caps), and every
+       hardened extraction (zip-slip, symlink, size and member caps, and the
+       zip directory judged before the archive is opened), and every
        path the pack writes is checked as the import checks its members, plus
        the format's own rule and no path at or below a jar's name in the
        content directory. A root ``server.properties`` over
@@ -271,6 +274,11 @@ class CreateServerFromModpack:
         if size > self.max_upload_bytes:
             raise FileTooLargeError(str(size))
 
+        # The zip directory is judged before the archive is opened, as the
+        # import judges it (issue #4988).
+        await run_archive_validation(
+            _refuse_a_costly_directory, content, max_entries=self.max_entries
+        )
         raw = await run_archive_validation(
             read_index, content, max_bytes=self.max_index_bytes
         )

@@ -171,7 +171,8 @@ async def create_server_from_modpack(
     503 ``upload_busy`` when four archive uploads are admitted, the limit the
     import shares; 503 ``plugin_cache_store_unavailable`` on a storage backend
     with no plugin cache; 413 ``file_too_large`` for a body over 512 MiB, more
-    than 10,000 archive members, more than 1 GiB unpacked, a jar of the
+    than 10,000 archive members or a zip directory larger than 10,000 members'
+    (2 KiB each), more than 1 GiB unpacked, a jar of the
     overrides over 512 MiB, or a root ``server.properties`` over 4 MiB; 413
     ``modpack_too_large`` for an index over 2 MiB, more than 2,000 files or more
     than 2 GiB to download; 422 ``invalid_archive`` for a body the zip reader
