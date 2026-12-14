@@ -674,9 +674,11 @@ class MemoryLimitSettings(_Section):
 
     ``default_mb`` is the application-wide default memory allocation (MiB) for
     new servers when the create request omits ``memory_limit_mb``. ``None``
-    preserves the current behavior (blank / driver default). ``max_mb`` replaces
-    the hardcoded 1 TiB ceiling; ``None`` preserves it. Both must be at least
-    the validation floor (512 MiB) and ``default_mb <= max_mb`` when both are set.
+    leaves the server's limit blank. ``max_mb`` replaces the hardcoded 1 TiB
+    ceiling, and a server with a blank limit runs under it (issue #4772);
+    ``None`` preserves the 1 TiB ceiling, and a blank limit means no limit. Both
+    must be at least the validation floor (512 MiB) and ``default_mb <= max_mb``
+    when both are set.
     """
 
     default_mb: int | None = None

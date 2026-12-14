@@ -415,8 +415,9 @@ class ServerResponse(BaseModel):
     config: dict[str, Any]
     # The per-server memory limit in mebibytes (#705), surfaced as a typed field
     # for clients that should not parse the reserved config key themselves. It is
-    # derived from ``config['memory_limit_mb']`` (None when unset); the full blob
-    # still carries the raw key for round-tripping.
+    # derived from ``config['memory_limit_mb']`` (None when unset: the server then
+    # runs under the operator's ``memory_limit.max_mb`` when set, #4772); the full
+    # blob still carries the raw key for round-tripping.
     memory_limit_mb: int | None
     # The per-server CPU allocation in millicores (#722; 1000 = one core), surfaced
     # as a typed field for clients that should not parse the reserved config key
