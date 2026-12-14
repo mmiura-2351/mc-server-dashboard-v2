@@ -77,7 +77,9 @@ Notable contract points, each verifiable in the router:
   response has not reached the client yet — and leaves the user's other sessions
   alone (Section 4). With no token in either transport it returns `204`, not
   `422`. Logout is idempotent: with nothing to revoke it is a clean `204` and
-  emits no enumeration signal. A malformed body (e.g. a present-but-empty
+  emits no enumeration signal. A token past its `expires_at` is an unknown one
+  here too, as on refresh and restore: it revokes nothing, even when its
+  session went on in a successor. A malformed body (e.g. a present-but-empty
   `refresh_token`, which violates `min_length=1`) does fail validation with
   `422`.
 
@@ -277,8 +279,8 @@ router — the security posture, not knobs.
   keep it. The one exception is a refresh whose cookie token belongs to the
   *body* token's own chain: that session goes on in the successor just issued,
   so only the cookie token itself is retired. A cookie that carried the *same*
-  token as the body, or an unknown one, revokes nothing more, and the request
-  still succeeds.
+  token as the body, or an unknown or expired one, revokes nothing more, and
+  the request still succeeds.
 - **Cookie emission follows cookie *presence*, not which token was used.**
   Refresh re-sets (rotates) the cookie, and logout clears it,
   **only when the request itself carried the cookie**. A body-only request
@@ -516,6 +518,10 @@ logged-out user. Logout itself touches no other chain, so the user's other
 sessions stay signed in; re-presenting a token of the logged-out chain to
 `/auth/refresh` is a `logout`-revoked token in the table above, and that theft
 response does revoke them, while `/auth/session` answers it with a plain `401`.
+A token past its `expires_at` names no session on any endpoint: as the table's
+last row treats it on refresh, logout treats it as unknown and revokes nothing,
+and so does a both-transports request whose superseded cookie has expired
+(Section 3). Its session, if it went on in a successor, stays signed in.
 A rotation serializes with logout, with a single-session revoke (Section 7) and
 with every bulk revocation of the user's sessions (password change,
 deactivation, account deletion, the theft response, "revoke all other
@@ -641,8 +647,9 @@ against an idle victim's cookie even though restore never revokes the family
 
 ## 7. Session management endpoints
 
-A refresh token is a persisted **session** (`refresh_token` row). These endpoints
-let the authenticated caller see and revoke their own sessions. They
+A **session** is one sign-in: the rotation chain of refresh tokens (Section 4)
+that rotation makes from a login, each a persisted `refresh_token` row. These
+endpoints let the authenticated caller see and revoke their own sessions. They
 are on `/api/users/me/sessions`, so — unlike `/auth/*` — they authenticate by the
 **access token** (`Authorization: Bearer <access token>`), the same as the rest of
 `/users/me`. Code:
@@ -651,22 +658,23 @@ are on `/api/users/me/sessions`, so — unlike `/auth/*` — they authenticate b
 | Endpoint | Success | Body | Failure |
 |---|---|---|---|
 | `GET /api/users/me/sessions` | `200` | JSON array of the caller's active sessions | — (empty array if none) |
-| `DELETE /api/users/me/sessions/{id}` | `204` | empty | `404` `session_not_found` (unknown / malformed id, **or** owned by another user) |
+| `DELETE /api/users/me/sessions/{id}` | `204` | empty | `404` `session_not_found` (unknown / malformed id, a session that has ended or expired, **or** one owned by another user) |
 | `DELETE /api/users/me/sessions` | `204` | empty | — |
 
 Which of these three responses declares `Cache-Control: no-store` is stated with
 the rest of this document's caching contract in Section 3.
 
-**List** returns only **active** (non-revoked, non-expired) sessions of the
-caller, newest-first. Each item is safe metadata only — an opaque `id` that
-addresses a revoke, plus `created_at` and `expires_at`. All three are the values
-of the session's current refresh token, so every refresh of the session
-(Section 4) changes them: `id` becomes the new token's id, `created_at` the time
-of that refresh, and `expires_at` that time plus the refresh-token lifetime. An
-`id` listed before a refresh still addresses the whole session (below). Both
-timestamps — like every UTC datetime field on the HTTP surface — serialize as
-canonical RFC 3339 with the `Z` suffix and are pinned `format: date-time` in the
-OpenAPI schema:
+**List** returns the caller's **active** sessions, those holding a non-revoked,
+non-expired token, newest-first, one item per session. Each item is safe
+metadata only — an opaque `id` that addresses a revoke, plus `created_at` and
+`expires_at`. The `id` names the session and stays the same for its whole life,
+across every refresh. `created_at` and `expires_at` are those of the session's
+newest active refresh token, so every refresh of the session (Section 4) moves
+them:
+`created_at` to the time of that refresh, and `expires_at` to that time plus the
+refresh-token lifetime. Both timestamps — like every UTC datetime field on the
+HTTP surface — serialize as canonical RFC 3339 with the `Z` suffix and are
+pinned `format: date-time` in the OpenAPI schema:
 
 ```json
 [
@@ -678,17 +686,16 @@ The raw refresh-token secret and its stored hash are **never** exposed. There is
 no client-hint field because no such metadata is stored on the row.
 
 **Revoke one** (`DELETE /users/me/sessions/{id}`) revokes a single session the
-caller owns, stamping `revoked_reason = 'user_revoked'`. The session is the
-listed token's whole rotation chain (Section 4), and the revoke serializes with
-a refresh of it: a session whose token was rotated after it was listed — so the
-id now names a replaced row — is still found and ended, successor included,
-rather than answered with a `404` while it lives on. The operation is scoped
-to the caller's user id, so an id that is unknown, malformed, **or** owned by
-another user all return the same `404 session_not_found` — never `403` — so the
-endpoint leaks neither the session's existence nor its owner; a session that
-has already ended is a `404` too. A revoked session
-cannot refresh (a `user_revoked` token is never graced in the reuse window;
-Section 4).
+caller owns, stamping `revoked_reason = 'user_revoked'`. It takes the `id`
+**List** returned, and serializes with a refresh of the session: a successor a
+refresh minted after the listing, or is minting now, is ended with it. It
+answers `204` for exactly the sessions **List** returns. The
+operation is scoped to the caller's user id, so an id that is unknown,
+malformed, **or** owned by another user all return the same
+`404 session_not_found` — never `403` — so the endpoint leaks neither the
+session's existence nor its owner; a session that has already ended, or whose
+tokens have all expired, is a `404` too. A revoked session cannot refresh (a
+`user_revoked` token is never graced in the reuse window; Section 4).
 
 **Revoke all others** (`DELETE /users/me/sessions`) is everywhere-else logout. It
 keeps the caller's **current** session alive and revokes the rest, also stamping
@@ -702,9 +709,8 @@ optional JSON body, in one of two ways:
   the spared token is still active, so the refresh that waited rotates it and its
   new token stays valid.
 - `{ "keep_session_id": "<id>" }` — a session `id` from **List**. The whole
-  session is kept, as **Revoke one** finds it: an `id` listed before a refresh of
-  the session still keeps it, the refreshed token included. An `id` that is
-  unknown, malformed, or owned by another user keeps nothing.
+  session is kept, tokens a refresh minted after the listing included. An `id`
+  that is unknown, malformed, or owned by another user keeps nothing.
 
 With neither, the current session cannot be identified, so **all** the caller's
 active sessions are revoked. This is the safe choice — it never revokes another

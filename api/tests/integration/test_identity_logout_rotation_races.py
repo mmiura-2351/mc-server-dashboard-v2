@@ -170,7 +170,7 @@ class _PausingRefreshTokenRepository(SqlAlchemyRefreshTokenRepository):
         user_id: UserId,
         *,
         keep_token_hash: str | None,
-        keep_session_id: RefreshTokenId | None = None,
+        keep_session_id: RotationChainId | None = None,
         revoked_at: dt.datetime,
         reason: str,
     ) -> None:
@@ -185,14 +185,14 @@ class _PausingRefreshTokenRepository(SqlAlchemyRefreshTokenRepository):
 
     async def revoke_by_id(
         self,
-        token_id: RefreshTokenId,
+        session_id: RotationChainId,
         user_id: UserId,
         *,
         revoked_at: dt.datetime,
         reason: str,
     ) -> bool:
         revoked = await super().revoke_by_id(
-            token_id, user_id, revoked_at=revoked_at, reason=reason
+            session_id, user_id, revoked_at=revoked_at, reason=reason
         )
         await self._pause.hold()
         return revoked
@@ -614,13 +614,13 @@ async def test_rotation_of_the_cookie_racing_a_paused_both_transports_logout(
     assert await _active_secrets(engine, user) == spared
 
 
-async def _session_id(engine: AsyncEngine, secret: str) -> RefreshTokenId:
+async def _session_id(engine: AsyncEngine, secret: str) -> RotationChainId:
     """The session id the session listing reports for the token ``secret``."""
 
     async with SqlAlchemyUnitOfWork(create_session_factory(engine)) as uow:
         token = await uow.refresh_tokens.get_by_token_hash(f"hash::{secret}")
     assert token is not None
-    return token.id
+    return token.chain_id
 
 
 @pytest.mark.parametrize("refreshed", _REFRESHED, ids=_REFRESHED_IDS)
@@ -672,6 +672,54 @@ async def test_rotation_racing_a_paused_single_session_revoke_mints_no_successor
     assert revoked is True
     assert isinstance(refresh_outcome, InvalidRefreshTokenError)
     assert await _active_secrets(engine, user) <= {_OTHER_DEVICE}
+
+
+@pytest.mark.parametrize("first", ["refresh", "revoke"])
+async def test_single_session_revoke_racing_a_refresh_across_the_expiry_ends_it(
+    engine: AsyncEngine, first: str
+) -> None:
+    # The session's only token expires between the two requests' clock reads:
+    # the refresh read its clock a second before, the revoke a second after. The
+    # revoke finds no active session, so it answers 404 unless the refresh minted
+    # one first, but either way the session ends (#4829).
+    user = make_user()
+    chain = RotationChainId.new()
+    expires_at = _NOW + dt.timedelta(seconds=1)
+    factory = create_session_factory(engine)
+    async with SqlAlchemyUnitOfWork(factory) as uow:
+        await uow.users.add(user)
+        await uow.commit()
+    async with SqlAlchemyUnitOfWork(factory) as uow:
+        await uow.refresh_tokens.add(
+            RefreshToken(
+                id=RefreshTokenId.new(),
+                user_id=user.id,
+                chain_id=chain,
+                token_hash="hash::current",
+                issued_at=expires_at - _REFRESH_TTL,
+                expires_at=expires_at,
+            )
+        )
+        await uow.commit()
+
+    async def rotate(uow: SqlAlchemyUnitOfWork) -> object:
+        return await _refresh(uow)(refresh_token="current")
+
+    async def revoke(uow: SqlAlchemyUnitOfWork) -> object:
+        clock = FakeClock(_NOW + dt.timedelta(seconds=2))
+        return await RevokeSession(uow=uow, clock=clock)(
+            user_id=user.id, session_id=chain
+        )
+
+    if first == "refresh":
+        pair, revoked = await _interleave(engine, rotate, revoke)
+        assert revoked is True
+        await _assert_refused(engine, pair)
+    else:
+        revoked, pair = await _interleave(engine, revoke, rotate)
+        assert revoked is False
+        assert isinstance(pair, InvalidRefreshTokenError)
+    assert await _active_secrets(engine, user.id) == set()
 
 
 def _login(uow: SqlAlchemyUnitOfWork) -> Login:
