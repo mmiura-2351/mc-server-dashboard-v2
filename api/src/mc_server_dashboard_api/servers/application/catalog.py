@@ -655,7 +655,8 @@ class CheckUpdates:
     #4773), so the check costs a few catalog requests rather than one per
     plugin. A failure of that lookup propagates. A plugin the lookup does not
     answer (a GeyserMC plugin, a row with no SHA-512, a file the catalog no
-    longer lists) is checked on its own through the routing catalog.
+    longer lists, a file Modrinth knows but with no version for this server's
+    loader and game version) is checked on its own through the routing catalog.
     """
 
     uow: UnitOfWork
