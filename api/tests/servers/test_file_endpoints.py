@@ -131,6 +131,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerFilesUnsettledError,
     ServerNotFoundError,
     ServerNotStoppedError,
+    ServerPartlyDeletedError,
     UnreadableArchiveError,
     UploadBusyError,
 )
@@ -1951,18 +1952,26 @@ def test_a_lost_lifecycle_lock_is_503_and_audited_as_an_error(
         ("mkdir", ops.FILE_MKDIR),
     ],
 )
-def test_a_server_a_worker_still_holds_is_409_server_assigned_and_denied(
-    route: str, operation: str
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (ServerAssignedError, "server_assigned"),
+        (ServerPartlyDeletedError, "deletion_incomplete"),
+    ],
+)
+def test_a_held_or_partly_deleted_server_is_409_and_denied(
+    route: str, operation: str, error: type[Exception], reason: str
 ) -> None:
     # At rest, but the stop still holds its Worker for the final snapshot, which
-    # would publish over the write (issue #3998): refused like an unsettled
-    # server, under its own reason.
+    # would publish over the write (issue #3998); or its delete got past its
+    # prune (issue #4813). Each is refused and audited like an unsettled server,
+    # under its own reason (issue #5031).
     recorder = RecordingAuditRecorder()
-    error = ServerAssignedError("x")
+    raised = error("x")
     use_case: dict[str, Any] = {
-        route: _FakeUpload(error=error)
+        route: _FakeUpload(error=raised)
         if route == "upload"
-        else _FakeUseCase(error=error)
+        else _FakeUseCase(error=raised)
     }
     app = _app(member=True, allow=True, recorder=recorder, **use_case)
     client = _client(app)
@@ -1985,7 +1994,7 @@ def test_a_server_a_worker_still_holds_is_409_server_assigned_and_denied(
         resp = client.post(f"{base}/directories", params={"path": "p"})
 
     assert resp.status_code == 409
-    assert resp.json()["reason"] == "server_assigned"
+    assert resp.json()["reason"] == reason
     assert [e.operation for e in recorder.events] == [operation]
     assert recorder.events[0].outcome is Outcome.DENIED
 

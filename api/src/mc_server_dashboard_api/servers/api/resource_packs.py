@@ -94,6 +94,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
     ServerNotFoundError,
+    ServerPartlyDeletedError,
     UploadBusyError,
     WorkingSetSeedFailedError,
 )
@@ -622,6 +623,27 @@ def _service_unavailable(reason: str) -> ProblemException:
     return problem(status.HTTP_503_SERVICE_UNAVAILABLE, reason)
 
 
+async def _record_denied(
+    recorder: AuditRecorder,
+    operation: str,
+    auth_user: AuthUser,
+    community_id: uuid.UUID,
+    server_id: uuid.UUID,
+) -> None:
+    """Record an assignment change refused for the server's state (issue #5031)."""
+
+    await recorder.record(
+        AuditEvent(
+            operation=operation,
+            outcome=Outcome.DENIED,
+            actor_id=auth_user.user_id.value,
+            community_id=community_id,
+            target_type=ops.TARGET_SERVER,
+            target_id=server_id,
+        )
+    )
+
+
 # ---------------------------------------------------------------------------
 # Assignment routes (issue #1177)
 # ---------------------------------------------------------------------------
@@ -685,11 +707,22 @@ async def assign_resource_pack(
     except ResourcePackNotFoundError as exc:
         raise _not_found() from exc
     except ServerFilesUnsettledError as exc:
+        await _record_denied(
+            recorder, ops.RESOURCE_PACK_ASSIGN, auth_user, community_id, server_id
+        )
         raise _conflict("server_unsettled") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker for the final snapshot,
         # which would publish over the server.properties rewrite (issue #3998).
+        await _record_denied(
+            recorder, ops.RESOURCE_PACK_ASSIGN, auth_user, community_id, server_id
+        )
         raise server_assigned() from exc
+    except ServerPartlyDeletedError as exc:
+        await _record_denied(
+            recorder, ops.RESOURCE_PACK_ASSIGN, auth_user, community_id, server_id
+        )
+        raise _conflict("deletion_incomplete") from exc
     except ServerBusyError as exc:
         raise _conflict("server_busy") from exc
     except WorkingSetSeedFailedError as exc:
@@ -771,11 +804,22 @@ async def unassign_resource_pack(
     except ResourcePackNotFoundError as exc:
         raise _not_found() from exc
     except ServerFilesUnsettledError as exc:
+        await _record_denied(
+            recorder, ops.RESOURCE_PACK_UNASSIGN, auth_user, community_id, server_id
+        )
         raise _conflict("server_unsettled") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker for the final snapshot,
         # which would publish over the server.properties rewrite (issue #3998).
+        await _record_denied(
+            recorder, ops.RESOURCE_PACK_UNASSIGN, auth_user, community_id, server_id
+        )
         raise server_assigned() from exc
+    except ServerPartlyDeletedError as exc:
+        await _record_denied(
+            recorder, ops.RESOURCE_PACK_UNASSIGN, auth_user, community_id, server_id
+        )
+        raise _conflict("deletion_incomplete") from exc
     except ServerBusyError as exc:
         raise _conflict("server_busy") from exc
     except ServerFileStorageUnavailableError as exc:

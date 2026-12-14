@@ -1469,11 +1469,22 @@ async def update_server(
     except ServerNotFoundError as exc:
         raise _not_found() from exc
     except ServerNotStoppedError as exc:
+        await _record_denied(
+            recorder, ops.SERVER_UPDATE, authorized, community_id, server_id
+        )
         raise _conflict("server_not_stopped") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker for the final snapshot,
         # which would publish over the server.properties rewrite (issue #3998).
+        await _record_denied(
+            recorder, ops.SERVER_UPDATE, authorized, community_id, server_id
+        )
         raise server_assigned() from exc
+    except ServerPartlyDeletedError as exc:
+        await _record_denied(
+            recorder, ops.SERVER_UPDATE, authorized, community_id, server_id
+        )
+        raise _conflict("deletion_incomplete") from exc
     except ServerBusyError as exc:
         # A concurrent lifecycle op held the per-server lock past the acquire
         # budget (issue #876): a transient 409 the caller retries.
@@ -1626,9 +1637,20 @@ async def set_server_worker(
     except PermissionDeniedError as exc:
         raise _forbidden(exc.permission) from exc
     except ServerNotStoppedError as exc:
+        await _record_denied(
+            recorder, ops.SERVER_SET_WORKER, authz.auth_user, community_id, server_id
+        )
         raise _conflict("server_not_stopped") from exc
     except ServerAssignedError as exc:
+        await _record_denied(
+            recorder, ops.SERVER_SET_WORKER, authz.auth_user, community_id, server_id
+        )
         raise server_assigned() from exc
+    except ServerPartlyDeletedError as exc:
+        await _record_denied(
+            recorder, ops.SERVER_SET_WORKER, authz.auth_user, community_id, server_id
+        )
+        raise _conflict("deletion_incomplete") from exc
     except ServerBusyError as exc:
         raise _conflict("server_busy") from exc
     await _record(

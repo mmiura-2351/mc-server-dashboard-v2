@@ -98,6 +98,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerBusyError,
     ServerNotFoundError,
     ServerNotStoppedError,
+    ServerPartlyDeletedError,
     ServerPropertiesMissingError,
     UnknownServerTypeError,
     UnsupportedEditionError,
@@ -991,11 +992,25 @@ def test_create_game_port_out_of_schema_bound_is_422() -> None:
     assert use_case.calls == []
 
 
-def test_update_while_running_is_409() -> None:
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (ServerNotStoppedError, "server_not_stopped"),
+        (ServerAssignedError, "server_assigned"),
+        (ServerPartlyDeletedError, "deletion_incomplete"),
+    ],
+)
+def test_update_of_a_server_that_is_not_quiescent_is_409_and_denied(
+    error: type[Exception], reason: str
+) -> None:
+    # Running, still held by its stop's Worker (issue #3998), or past a failed
+    # delete's prune (issue #4813): each refusal is audited (issue #5031).
+    recorder = RecordingAuditRecorder()
     app = _app(
         member=True,
         allow=True,
-        update=_FakeUseCase(error=ServerNotStoppedError("x")),
+        update=_FakeUseCase(error=error("x")),
+        recorder=recorder,
     )
     client = _client(app)
     resp = client.patch(
@@ -1003,7 +1018,10 @@ def test_update_while_running_is_409() -> None:
         json={"name": "creative"},
     )
     assert resp.status_code == 409
-    assert resp.json()["reason"] == "server_not_stopped"
+    assert resp.json()["reason"] == reason
+    assert [(e.operation, e.outcome) for e in recorder.events] == [
+        (ops.SERVER_UPDATE, Outcome.DENIED)
+    ]
 
 
 _SERVER_ASSIGNED_DETAIL = (

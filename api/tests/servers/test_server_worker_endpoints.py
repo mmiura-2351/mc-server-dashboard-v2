@@ -110,6 +110,7 @@ def _server(
     observed: ObservedState = ObservedState.STOPPED,
     assigned: WorkerId | None = None,
     pinned: WorkerId | None = None,
+    deletion_incomplete: bool = False,
 ) -> Server:
     return Server(
         id=ServerId(uuid.uuid4()),
@@ -126,6 +127,7 @@ def _server(
         created_at=_NOW,
         updated_at=_NOW,
         pinned_worker_id=pinned,
+        deletion_incomplete=deletion_incomplete,
     )
 
 
@@ -176,8 +178,9 @@ def test_a_member_without_the_admin_flag_is_refused_naming_worker_manage() -> No
             "server_not_stopped",
         ),
         (_server(assigned=WorkerId(uuid.uuid4())), "server_assigned"),
+        (_server(deletion_incomplete=True), "deletion_incomplete"),
     ],
-    ids=["running", "stopped-still-assigned"],
+    ids=["running", "stopped-still-assigned", "partly-deleted"],
 )
 def test_the_pin_changes_only_while_the_server_is_stopped_and_released(
     server: Server, reason: str
@@ -188,4 +191,8 @@ def test_the_pin_changes_only_while_the_server_is_stopped_and_released(
 
     assert (resp.status_code, resp.json()["reason"]) == (409, reason)
     assert env.pin() is None
-    assert env.recorder.events == []
+    # Each refusal is audited, as at every door that refuses the server for its
+    # state (issue #5031).
+    assert [(e.operation, e.outcome) for e in env.recorder.events] == [
+        (ops.SERVER_SET_WORKER, Outcome.DENIED)
+    ]

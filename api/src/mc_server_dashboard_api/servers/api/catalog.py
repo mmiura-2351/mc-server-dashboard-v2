@@ -63,6 +63,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
     ServerNotFoundError,
+    ServerPartlyDeletedError,
     UnsupportedPluginServerTypeError,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
@@ -376,6 +377,14 @@ async def install_from_catalog(
             server_id,
         )
         raise server_assigned() from exc
+    except ServerPartlyDeletedError as exc:
+        await _record_failure(
+            recorder,
+            authorized,
+            community_id,
+            server_id,
+        )
+        raise _conflict("deletion_incomplete") from exc
     except ServerBusyError as exc:
         await _record_failure(
             recorder,
