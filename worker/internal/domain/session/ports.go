@@ -455,6 +455,10 @@ type MetricsEvent struct {
 	CPUMillis   uint32
 	MemoryBytes uint64
 	PlayerCount uint32
+	// PlayerNames are the connected players' names, at most 100, when
+	// PlayerNamesKnown is set. It is unset when the Worker could not read them.
+	PlayerNames      []string
+	PlayerNamesKnown bool
 }
 
 // CommandHandler executes the lifecycle/console commands and surfaces observed
