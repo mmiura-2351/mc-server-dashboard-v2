@@ -1693,9 +1693,10 @@ type StartServer struct {
 	// file over the edit cap) refuses the start SERVER_PROPERTIES_UNREADABLE and is
 	// left as it is. The launch container is created with the seed's server-port
 	// and rcon.port, whatever the file names by then. The Worker records it with
-	// the start, so a RestartServer's relaunch applies it on the same terms. Empty
-	// means nothing is written and the ports are read from the file: a server with
-	// no assigned port. It holds the RCON password, so neither side logs it.
+	// the start, so a RestartServer that carries no seed of its own applies it on
+	// its relaunch. Empty means nothing is written and the ports are read from the
+	// file: a server with no assigned port. It holds the RCON password, so neither
+	// side logs it.
 	ServerPropertiesSeed []byte `protobuf:"bytes,8,opt,name=server_properties_seed,json=serverPropertiesSeed,proto3" json:"server_properties_seed,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
@@ -1842,8 +1843,17 @@ type RestartServer struct {
 	// restart, and the server is left stopped rather than relaunched on the
 	// files the edits were to replace.
 	EditsBeforeLaunch []*EditFile `protobuf:"bytes,1,rep,name=edits_before_launch,json=editsBeforeLaunch,proto3" json:"edits_before_launch,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// server_properties_seed is the server.properties seed the API renders for
+	// each restart, as for a start, from the server's assigned game port and a
+	// fresh RCON password (issue #4769). The relaunch applies it on
+	// StartServer.server_properties_seed's terms instead of the seed recorded
+	// with the start, and the Worker records it in that seed's place, so a later
+	// restart that carries none applies it. Empty means the relaunch applies the
+	// seed recorded with the start. It holds the RCON password, so neither side
+	// logs it.
+	ServerPropertiesSeed []byte `protobuf:"bytes,2,opt,name=server_properties_seed,json=serverPropertiesSeed,proto3" json:"server_properties_seed,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *RestartServer) Reset() {
@@ -1879,6 +1889,13 @@ func (*RestartServer) Descriptor() ([]byte, []int) {
 func (x *RestartServer) GetEditsBeforeLaunch() []*EditFile {
 	if x != nil {
 		return x.EditsBeforeLaunch
+	}
+	return nil
+}
+
+func (x *RestartServer) GetServerPropertiesSeed() []byte {
+	if x != nil {
+		return x.ServerPropertiesSeed
 	}
 	return nil
 }
@@ -3315,9 +3332,10 @@ const file_mcsd_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x16server_properties_seed\x18\b \x01(\fR\x14serverPropertiesSeed\"\"\n" +
 	"\n" +
 	"StopServer\x12\x14\n" +
-	"\x05force\x18\x01 \x01(\bR\x05force\"_\n" +
+	"\x05force\x18\x01 \x01(\bR\x05force\"\x95\x01\n" +
 	"\rRestartServer\x12N\n" +
-	"\x13edits_before_launch\x18\x01 \x03(\v2\x1e.mcsd.controlplane.v1.EditFileR\x11editsBeforeLaunch\"#\n" +
+	"\x13edits_before_launch\x18\x01 \x03(\v2\x1e.mcsd.controlplane.v1.EditFileR\x11editsBeforeLaunch\x124\n" +
+	"\x16server_properties_seed\x18\x02 \x01(\fR\x14serverPropertiesSeed\"#\n" +
 	"\rServerCommand\x12\x12\n" +
 	"\x04line\x18\x01 \x01(\tR\x04line\"Z\n" +
 	"\x0eHydrateTrigger\x12!\n" +
