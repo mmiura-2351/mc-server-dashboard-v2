@@ -65,6 +65,11 @@ class JarSource:
     meta API generates the server launcher JAR on demand and publishes no digest
     for it, so both fields are ``None`` and the download is stored unverified
     (still content-addressed by its own SHA-256 in the pool).
+
+    ``loader_version`` is the mod loader build the JAR runs: Fabric's loader
+    version, or Forge's build number without the MC version (``47.3.0``, not
+    ``1.20.1-47.3.0``), the form a ``.mrpack`` index names (issue #4990). It is
+    ``None`` for vanilla and Paper, which run no mod loader.
     """
 
     server_type: ServerType
@@ -72,3 +77,4 @@ class JarSource:
     url: str
     expected_hash: str | None
     hash_algorithm: HashAlgorithm | None
+    loader_version: str | None = None

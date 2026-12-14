@@ -127,6 +127,7 @@ async def test_resolves_recommended_build_with_sha1() -> None:
     assert source.expected_hash == _RECOMMENDED_SHA1
     assert source.hash_algorithm is HashAlgorithm.SHA1
     assert source.version == "1.21.8"
+    assert source.loader_version == "58.1.0"
 
 
 @pytest.mark.asyncio
@@ -238,6 +239,7 @@ async def test_resolve_names_the_installer_as_the_metadata_spells_the_build(
     assert source.url == _installer_url(published)
     assert source.expected_hash == "c" * 40
     assert source.version == mc
+    assert source.loader_version == build
 
 
 @pytest.mark.asyncio
