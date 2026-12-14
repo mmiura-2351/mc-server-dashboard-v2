@@ -21,6 +21,7 @@ from mc_server_dashboard_api.servers.adapters.catalog_ssrf import (
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogDependency,
     CatalogFile,
+    CatalogFileMatch,
     CatalogProject,
     CatalogProvider,
     CatalogSearchResponse,
@@ -41,6 +42,9 @@ _DOWNLOAD_TIMEOUT = httpx2.Timeout(120.0)
 _MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024  # 512 MiB
 _MAX_JSON_BYTES = 10 * 1024 * 1024  # 10 MiB
 _MAX_REDIRECTS = 5
+# Files per ``POST /version_files/update``. The answer carries each version's
+# changelog, so this keeps it well under _MAX_JSON_BYTES (issue #4773).
+_UPDATE_BATCH = 100
 
 _ALLOWED_DOWNLOAD_HOSTS = frozenset(
     {
@@ -49,6 +53,11 @@ _ALLOWED_DOWNLOAD_HOSTS = frozenset(
         "objects.githubusercontent.com",
     }
 )
+
+# Hashes or project ids sent in one bulk lookup. A project in an answer measured
+# 14-22 KB and a version 1-12 KB (issue #4987), so this keeps an answer far
+# below _MAX_JSON_BYTES.
+_LOOKUP_BATCH = 100
 
 # Resolved team-owner usernames, keyed by opaque Modrinth team ID (issue #2163).
 # Team membership rarely changes, so a project's author is resolved once and
@@ -111,21 +120,40 @@ class ModrinthCatalog(CatalogProvider):
         data = await self._get_json(f"/project/{quote(project_id_or_slug, safe='')}")
         with wrap_shape_errors("modrinth"):
             author = await self._resolve_author(data.get("team"))
-            return CatalogProject(
-                project_id=data["id"],
-                slug=data.get("slug", ""),
-                title=data.get("title", ""),
-                description=data.get("description", ""),
-                body=data.get("body", ""),
-                author=author,
-                icon_url=data.get("icon_url"),
-                downloads=data.get("downloads", 0),
-                categories=data.get("categories", []),
-                game_versions=data.get("game_versions", []),
-                loaders=data.get("loaders", []),
-                client_side=data.get("client_side", "unknown"),
-                server_side=data.get("server_side", "unknown"),
-            )
+            return self._parse_project(data, author=author)
+
+    async def versions_by_sha512(
+        self, sha512s: list[str]
+    ) -> dict[str, CatalogFileMatch]:
+        found: dict[str, CatalogFileMatch] = {}
+        for start in range(0, len(sha512s), _LOOKUP_BATCH):
+            body = {
+                "hashes": sha512s[start : start + _LOOKUP_BATCH],
+                "algorithm": "sha512",
+            }
+            # The answer leaves out a hash Modrinth does not know.
+            data = await self._send("POST", "/version_files", body=body)
+            with wrap_shape_errors("modrinth"):
+                for sha512, v in data.items():
+                    version = self._parse_version(v)
+                    found[sha512] = CatalogFileMatch(
+                        project_id=v["project_id"],
+                        version=version,
+                        file=[f for f in version.files if f.sha512 == sha512][0],
+                    )
+        return found
+
+    async def get_projects(self, project_ids: list[str]) -> dict[str, CatalogProject]:
+        found: dict[str, CatalogProject] = {}
+        for start in range(0, len(project_ids), _LOOKUP_BATCH):
+            ids = json.dumps(project_ids[start : start + _LOOKUP_BATCH])
+            # The answer leaves out an id Modrinth does not know.
+            data = await self._get_json("/projects", params={"ids": ids})
+            with wrap_shape_errors("modrinth"):
+                for p in data:
+                    project = self._parse_project(p, author=None)
+                    found[project.project_id] = project
+        return found
 
     async def list_versions(
         self,
@@ -144,6 +172,31 @@ class ModrinthCatalog(CatalogProvider):
         )
         with wrap_shape_errors("modrinth"):
             return [self._parse_version(v) for v in data]
+
+    async def latest_versions_by_sha512(
+        self, sha512s: list[str], *, loader: str, game_versions: list[str]
+    ) -> dict[str, CatalogVersion]:
+        # One request answers up to _UPDATE_BATCH files, and costs one unit of
+        # Modrinth's per-IP rate limit however many it carries (issue #4773).
+        found: dict[str, CatalogVersion] = {}
+        for start in range(0, len(sha512s), _UPDATE_BATCH):
+            body = {
+                "hashes": sha512s[start : start + _UPDATE_BATCH],
+                "algorithm": "sha512",
+                "loaders": [loader],
+                "game_versions": game_versions,
+            }
+            try:
+                data = await self._send("POST", "/version_files/update", body=body)
+            except CatalogProjectNotFoundError as exc:
+                # A batch with no known hash answers 200 {}, so a 404 means the
+                # endpoint itself failed.
+                raise CatalogUpstreamFailedError(str(exc)) from exc
+            with wrap_shape_errors("modrinth"):
+                found.update(
+                    {sha512: self._parse_version(v) for sha512, v in data.items()}
+                )
+        return found
 
     async def download_file(self, url: str) -> bytes:
         logical_url = url
@@ -235,6 +288,16 @@ class ModrinthCatalog(CatalogProvider):
     async def _get_json(
         self, path: str, *, params: dict[str, str | int] | None = None
     ) -> Any:
+        return await self._send("GET", path, params=params)
+
+    async def _send(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, str | int] | None = None,
+        body: Any = None,
+    ) -> Any:
         try:
             async with httpx2.AsyncClient(
                 base_url=self._base_url,
@@ -242,7 +305,9 @@ class ModrinthCatalog(CatalogProvider):
                 headers=self._headers(),
                 trust_env=False,
             ) as client:
-                async with client.stream("GET", path, params=params) as response:
+                async with client.stream(
+                    method, path, params=params, json=body
+                ) as response:
                     if response.status_code == 404:
                         raise CatalogProjectNotFoundError(path)
                     response.raise_for_status()
@@ -264,6 +329,24 @@ class ModrinthCatalog(CatalogProvider):
             raise CatalogUpstreamFailedError(str(exc)) from exc
 
     @staticmethod
+    def _parse_project(data: dict, *, author: str | None) -> CatalogProject:  # type: ignore[type-arg]
+        return CatalogProject(
+            project_id=data["id"],
+            slug=data.get("slug", ""),
+            title=data.get("title", ""),
+            description=data.get("description", ""),
+            body=data.get("body", ""),
+            author=author,
+            icon_url=data.get("icon_url"),
+            downloads=data.get("downloads", 0),
+            categories=data.get("categories", []),
+            game_versions=data.get("game_versions", []),
+            loaders=data.get("loaders", []),
+            client_side=data.get("client_side", "unknown"),
+            server_side=data.get("server_side", "unknown"),
+        )
+
+    @staticmethod
     def _parse_version(v: dict) -> CatalogVersion:  # type: ignore[type-arg]
         files = [
             CatalogFile(
@@ -272,6 +355,7 @@ class ModrinthCatalog(CatalogProvider):
                 size=f.get("size", 0),
                 sha512=f.get("hashes", {}).get("sha512", ""),
                 primary=f.get("primary", False),
+                sha1=f.get("hashes", {}).get("sha1", ""),
             )
             for f in v.get("files", [])
         ]

@@ -38,7 +38,6 @@ from mc_server_dashboard_api.identity.domain.repositories import (
 from mc_server_dashboard_api.identity.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.identity.domain.value_objects import (
     EmailAddress,
-    RefreshTokenId,
     RotationChainId,
     UserId,
     Username,
@@ -164,7 +163,7 @@ class _FakeRefreshTokenRepository(RefreshTokenRepository):
 
     async def revoke_by_id(
         self,
-        token_id: RefreshTokenId,
+        session_id: RotationChainId,
         user_id: UserId,
         *,
         revoked_at: dt.datetime,
@@ -177,7 +176,7 @@ class _FakeRefreshTokenRepository(RefreshTokenRepository):
         user_id: UserId,
         *,
         keep_token_hash: str | None,
-        keep_session_id: RefreshTokenId | None = None,
+        keep_session_id: RotationChainId | None = None,
         revoked_at: dt.datetime,
         reason: str,
     ) -> None:

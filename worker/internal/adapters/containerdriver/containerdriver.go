@@ -543,11 +543,11 @@ func (d *Driver) Start(ctx context.Context, spec execution.InstanceSpec) (execut
 }
 
 // launchContainer creates and starts the server launch container, returning its
-// id. It publishes the game (and, off-network, RCON) ports and runs the launch
-// argv in exec form. It heals the deterministic-name conflict via createContainer
-// (the #233 wait-for-name-free loop).
+// id. It publishes the game (and, off-network, RCON) ports specPorts gives and
+// runs the launch argv in exec form. It heals the deterministic-name conflict via
+// createContainer (the #233 wait-for-name-free loop).
 func (d *Driver) launchContainer(ctx context.Context, spec execution.InstanceSpec, image string, launchArgs []string) (string, error) {
-	gamePort, rconPort, err := ports(spec.WorkingDir)
+	gamePort, rconPort, err := specPorts(spec)
 	if err != nil {
 		return "", err
 	}
@@ -2268,9 +2268,10 @@ func (i *instance) stopWasRequested() bool {
 // fields, and returns the game and RCON container ports it was created with.
 // Starting is deferred to the latch-guarded critical section so a Stop can
 // abort the launch before it starts (issue #306). It publishes the ports as
-// launchContainer does.
+// launchContainer does: the spec's, not what the installer, which ran the
+// server's own code with the working set mounted, left in server.properties.
 func (i *instance) createLaunchContainer(launchArgs []string) (id string, gamePort, rconPort int, err error) {
-	gamePort, rconPort, err = ports(i.spec.WorkingDir)
+	gamePort, rconPort, err = specPorts(i.spec)
 	if err != nil {
 		return "", 0, 0, err
 	}
@@ -3901,15 +3902,29 @@ var (
 	_ execution.StatsSource = (*instance)(nil)
 )
 
+// specPorts returns the game and RCON ports a launch container is created
+// with. They are the spec's when it carries them: the ports of the start's
+// server.properties seed, which the instance manager wrote into the file before
+// the start (issue #4769). The file is the server's own code's to rewrite, a
+// Forge installer's run included, so it is not read for them. A start that
+// carried no seed, a server with no assigned port, reads them from the file.
+func specPorts(spec execution.InstanceSpec) (game, rcon int, err error) {
+	if spec.GamePort != 0 {
+		return spec.GamePort, spec.RCONPort, nil
+	}
+	return ports(spec.WorkingDir)
+}
+
 // ports reads the server's game and RCON ports from its working-dir
-// server.properties, falling back to the Minecraft defaults when the file is
-// absent or a key is unset or not an integer, as the server does (an
-// out-of-range one is an error). Start publishes the game port on the configured host
-// interface at the same host port, and RCON on loopback (with no network) at a
-// host port the daemon assigns, and records where each is dialed: the relay
-// tunnel and every RCON connection dial the recorded ports, never the file again
-// (issue #4513). The no-network RCON dial uses the host port the daemon reports
-// after the start, not the container port read here (issue #4746).
+// server.properties, for a start that carried no seed (specPorts), falling
+// back to the Minecraft defaults when the file is absent or a key is unset or
+// not an integer, as the server does (an out-of-range one is an error). Start
+// publishes the game port on the configured host interface at the same host
+// port, and RCON on loopback (with no network) at a host port the daemon
+// assigns, and records where each is dialed: the relay tunnel and every RCON
+// connection dial the recorded ports, never the file again (issue #4513). The
+// no-network RCON dial uses the host port the daemon reports after the start,
+// not the container port read here (issue #4746).
 // The file itself is read by the shared no-follow reader
 // (adapters/serverproperties) and parsed by the shared Java-compatible parser
 // (internal/javaproperties).

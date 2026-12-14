@@ -248,7 +248,7 @@ revocation/expiry record.
 |---|---|---|
 | `id` | uuid PK | |
 | `user_id` | uuid FK → `user.id` | `ON DELETE CASCADE` |
-| `chain_id` | uuid | the **rotation chain** (one sign-in session): login starts a new chain, and every rotation's successor inherits the presented token's. Not a foreign key — the chain has no row of its own |
+| `chain_id` | uuid | the **rotation chain** (one sign-in session): login starts a new chain, and every rotation's successor inherits the presented token's. It is the session id the session endpoints expose (AUTH_API.md Section 7). Not a foreign key — the chain has no row of its own |
 | `token_hash` | text | the token is stored **hashed**, never in plaintext |
 | `issued_at` | timestamptz | |
 | `expires_at` | timestamptz | |
@@ -286,7 +286,8 @@ separate sign-ins. Migration `0040_refresh_token_chain` therefore puts each
 user's pre-upgrade tokens into one shared **legacy chain** (an id derived from
 `user_id`) rather than one chain per row, which would split a rotation spanning
 the upgrade and let its successor survive a logout. A logout of any legacy
-session thus revokes all of that user's legacy sessions — failing closed.
+session thus revokes all of that user's legacy sessions — failing closed — and
+the session listing shows them as one session.
 Rotations inherit the legacy chain, so the coupling lasts until the user's legacy
 sessions end and they sign in afresh; sessions started after the upgrade have
 chains of their own.
@@ -526,7 +527,7 @@ here when it is added, so the blob does not accumulate undocumented keys.
 | `resolved_jar_source` | string (source fingerprint) | **system** — written by the start use case alongside `resolved_jar_sha256`; records the catalog's published digest or URL so a subsequent start can detect upstream updates without re-downloading. Format: `"{algorithm}:{hash}"` (e.g. `sha1:ab…`, `sha256:cd…`) or `"url:{download_url}"` (Fabric) |
 | `delivered_jar_sha256` | string (JAR content hash) | **system** — written by a start once its hydrate, which carried `resolved_jar_sha256`, has landed on the Worker; the JAR-change warning of a start that skips the hydrate compares against it ([`STORAGE.md`](STORAGE.md) Section 8, "JAR posture") |
 | `snapshot_interval_seconds` | integer seconds | **operator** — per-server snapshot-cadence override (FR-DATA-7), clamped up to the configured floor; at most 31,536,000 (one year), and a larger value is refused (`422`, issue #4940) |
-| `memory_limit_mb` | integer mebibytes (MiB) | **operator** — per-server memory limit; absent means no limit (the JVM heap stays at its default). The worker derives the JVM heap from it; the `container` driver also enforces it as a *hard* ceiling (see [`CONFIGURATION.md`](CONFIGURATION.md) Section 6.3) |
+| `memory_limit_mb` | integer mebibytes (MiB) | **operator** — per-server memory limit; absent means the operator's `memory_limit.max_mb` when one is set, read at each start ([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.9, issue #4772), and no limit otherwise (the JVM heap stays at its default); a stored value above a later-lowered `max_mb` runs at `max_mb` and is not rewritten (issue #5042). A running server keeps the limit it started with until it is stopped and started (a Restart does not apply a new ceiling), while after an API restart placement counts it as if it had started under the new ceiling. The worker derives the JVM heap from it; the `container` driver also enforces it as a *hard* ceiling (see [`CONFIGURATION.md`](CONFIGURATION.md) Section 6.3) |
 | `cpu_millis` | integer millicores (1000 = one core) | **operator** — per-server CPU allocation; absent means no allocation (the driver's default share). A **soft, rough relative share** (owner decision), not a hard cap; the `container` driver translates it to a relative weight `CPUShares` that bites only under contention (see [`CONFIGURATION.md`](CONFIGURATION.md) Section 6.3) |
 
 The operator-settable keys are validated on write (a bad value is `422`), and

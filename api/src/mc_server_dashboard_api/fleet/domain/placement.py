@@ -32,9 +32,11 @@ deliberately asymmetric, mirroring how they are enforced:
 
 **Unset resources are unaccounted.** A server (committed or requested) without a
 declared ``memory_limit_mb``/``cpu_millis`` contributes ``0`` to the relevant
-sum: its real footprint is unknown, the worker driver later picks a default, and
-inventing a placeholder would either spuriously exclude hosts (too high) or be a
-no-op (zero) — so zero is the honest, documented choice. A request whose memory
+sum. (A server with no memory limit of its own reaches here as the operator's
+``memory_limit.max_mb`` when one is set, issue #4772.) Its real footprint is
+unknown, the worker driver later picks a default, and inventing a placeholder
+would either spuriously exclude hosts (too high) or be a no-op (zero) — so zero
+is the honest, documented choice. A request whose memory
 is unset is likewise not memory-gated (there is nothing to fit). Hosts that
 advertise no memory capacity (``0``) are not memory-gated either (no capacity to
 reason about), preserving the count-only behavior for workers that do not
