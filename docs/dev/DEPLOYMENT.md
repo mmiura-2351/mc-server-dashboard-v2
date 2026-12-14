@@ -2963,8 +2963,10 @@ A whole server moves in and out as a single ZIP archive:
   the `export_metadata.json` take more than 8 GiB are 409 `export_too_large`
   (issue #4988). The export and its download grant list the working set to
   count them, at the sizes the listings give, and read no file. A backup
-  download keeps a copy of a server of too many files, and the Files tab's
-  folder download of any server; neither is importable.
+  download keeps a copy of a server of too many files whose files take at most
+  8 GiB, the size a backup is held to, and the Files tab's folder download of
+  any server; neither is importable. A server refused for too many files may
+  be past 8 GiB as well.
 - **Import** — `POST /api/communities/{community_id}/servers/import` takes a multipart
   ZIP upload, creates a fresh server (auto-assigned game port; EULA is **not**
   implied — the imported working set carries its own `eula.txt` if any), and
@@ -2974,8 +2976,11 @@ A whole server moves in and out as a single ZIP archive:
 The import reads an archive whose members decompress to at most 8 GiB in all,
 the size a backup is held to, in at most 10,000 members, directories and
 `export_metadata.json` included. So a server of at most 9,999 files, which
-take at most 8 GiB less its `export_metadata.json` (at most 2 MiB), exports
-and imports again, and the export refuses a larger one (above). The upload
+take at most 8 GiB less its `export_metadata.json` (at most 2 MiB), and whose
+root `server.properties` is at most 4 MiB, exports and imports again, and the
+export refuses one of more files or bytes (above). It does not check
+`server.properties`: a server whose file is larger, which a backup restore can
+leave (issue #5065), exports, and the import refuses that archive. The upload
 may be as large as the export of such a server in data deflate cannot shrink:
 8 GiB, plus 8 MiB, plus 2 KiB for each member, 8,618,803,200 bytes. A larger
 upload, an archive past either cap, one whose zip directory is larger than
@@ -2986,19 +2991,29 @@ the server is created (issue #4988). The files upload's extract keeps its
 past 2 GiB, in zip64 form; before, the download broke off at such a file, and
 so did a folder download.
 
-An export carries the working set's files, the server's type and version, and
-its plugin rows (below). A server made by import does not get these from the
-source server:
+An export carries the working set's files, the server's type and version, its
+`config` settings and backup retention policy, and its plugin rows (below).
 
-- the source's `config` settings: `memory_limit_mb` becomes the deployment
-  default (`memory_limit.default_mb`, CONFIGURATION.md Section 5.9; with no
-  default it stays unset, and the server runs under `memory_limit.max_mb` when
-  that is set and with no limit otherwise), and `cpu_millis` and
-  `snapshot_interval_seconds` are unset. The
-  server.properties overrides the source's `config` recorded are not in the new
-  server's `config` either, though their values stay in the `server.properties`
-  the archive carries;
-- the backup retention policy;
+The new server's `config` is the source's (issue #4988): `memory_limit_mb`,
+`cpu_millis`, `snapshot_interval_seconds` and the server.properties overrides,
+whose values the archive's `server.properties` holds as well. The keys only a
+start writes (`resolved_jar_sha256`, `resolved_jar_source`,
+`delivered_jar_sha256`) are not carried. A value this deployment refuses, where
+a create would answer 422, is dropped, and the import logs a `WARNING` naming
+the key: a `memory_limit_mb` over `memory_limit.max_mb`, a
+`snapshot_interval_seconds` under `snapshot.min_interval_seconds`, and any
+`backup_interval_hours`, `memory_limit_mb`, `cpu_millis` or
+`snapshot_interval_seconds` of a bad shape or out of range. A dropped
+`memory_limit_mb`, or one the source never had, becomes the deployment default
+(`memory_limit.default_mb`, CONFIGURATION.md Section 5.9; with no default it
+stays unset, and the server runs under `memory_limit.max_mb` when that is set
+and with no limit otherwise), and a dropped `cpu_millis` or
+`snapshot_interval_seconds` is unset. A backup retention policy with a count
+over 10,000, the most a policy write takes, is dropped the same way, and the
+new server has none. An archive from before these keys gets the defaults.
+
+A server made by import does not get these from the source server:
+
 - the resource-pack assignment (import clears the resource-pack keys in
   `server.properties`);
 - schedules;
@@ -3038,6 +3053,8 @@ source server:
 | `mc_version`  | the Minecraft version                                |
 | `server_type` | the server type (`vanilla` / `paper` / `fabric` / `forge`) |
 | `exported_at` | the export timestamp (ISO 8601, UTC)                 |
+| `config`      | the server's `config`, less the keys only a start writes; optional, `{}` when absent |
+| `backup_retention` | the server's backup retention policy (`{"keep_last": N}` or `{"daily": D, "weekly": W, "monthly": M}`), or `null`; optional |
 | `plugins`     | the server's plugin and mod rows (file path, name, source, version, checksums, enabled state, metadata); import creates a row for each |
 
 On import the `format` field must equal `1`, and `server_type` / `mc_version` are
@@ -3048,7 +3065,11 @@ itself is never written into the new working set. The import reads at most
 most-downloaded server-side mods and plugins on Modrinth, or 165 of the
 largest (issue #5020), and at most 4,000 plugin rows,
 more than 2 MiB holds at the smallest row the export writes. It refuses a
-larger one (`422 invalid_export_metadata`).
+larger one (`422 invalid_export_metadata`). It refuses the same way a
+`config` that is not an object, is over 64 KiB, nests more than 8 levels, or
+holds a `null`, a NaN or an infinity, a NUL or a lone surrogate, and a
+`backup_retention` that is not `null` or one of the two policy shapes. A
+`config` takes at most about 0.40 MiB of the 2 MiB.
 
 Only archives produced by this system's export (`format: 1`) are importable.
 
