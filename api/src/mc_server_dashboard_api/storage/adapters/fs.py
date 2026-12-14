@@ -3030,7 +3030,7 @@ class FsStorage(Storage):
             self._bump_marker(
                 self._server_root(community_id, server_id), API_EDIT_PUBLISHER
             )
-            self._atomic_write(target, data)
+            self._atomic_write(community_id, server_id, target, data)
         if captured:
             self._prune_after_edit(community_id, server_id, rel_path)
 
@@ -3061,7 +3061,7 @@ class FsStorage(Storage):
         try:
             target = staging.joinpath(*rel_path.parts)
             target.parent.mkdir(parents=True, exist_ok=True)
-            self._atomic_write(target, data)
+            self._atomic_write(community_id, server_id, target, data)
             # The first published version of a never-snapshotted server is still an
             # authoritative edit (issue #889): bump past generation 0 and stamp the
             # API_EDIT_PUBLISHER sentinel so the same staleness reasoning applies.
@@ -3348,35 +3348,48 @@ class FsStorage(Storage):
             target.mkdir(exist_ok=True)
         _fsync_dir(target.parent)
 
-    def _atomic_write(self, target: Path, data: bytes | BinaryIO) -> None:
-        """temp-sibling + fsync + atomic rename (Section 4.4).
+    def _atomic_write(
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        target: Path,
+        data: bytes | BinaryIO,
+    ) -> None:
+        """Stage under ``incoming/`` + fsync + atomic rename (Section 4.4).
 
-        The temp's name is not built from the target's (issue #3973): a name of
-        255 bytes, ``NAME_MAX``, is one the object backend holds, so fs must write
-        it too, and a temp named after it would be past ``NAME_MAX`` itself. A
-        file ``data`` is copied a chunk at a time (issue #3365). A process that
-        dies before the rename leaves the temp, which no sweep removes: STORAGE.md
-        Section 4.4 says why that is harmless (issue #3989).
+        The bytes go to ``incoming/write-<id>`` under the server's root, outside
+        the working set, so the rename is the only name a write puts there: a
+        listing, an export, a hydrate or a backup taken meanwhile holds the old
+        state (issue #3989). The stage is leased before it exists, since the sweep
+        removes every unleased entry of ``incoming/``; a stage that a dead process
+        left is the sweep's to reclaim. Its name is not built from the target's
+        (issue #3973), so a target name of 255 bytes, ``NAME_MAX``, is written as
+        on the object backend. A file ``data`` is copied a chunk at a time (issue
+        #3365). ``incoming/`` is not fsynced after the rename: a staged name that
+        a host crash brings back is a leftover the sweep reclaims.
         """
 
-        fd, tmp_name = tempfile.mkstemp(
-            dir=str(target.parent), prefix=".", suffix=".tmp"
-        )
-        tmp = Path(tmp_name)
+        stage = self._staging_dir(community_id, server_id, f"write-{uuid.uuid4().hex}")
+        self._register_staging(stage)
         try:
-            with os.fdopen(fd, "wb") as out:
-                if isinstance(data, bytes):
-                    out.write(data)
-                else:
-                    shutil.copyfileobj(data, out)
-                out.flush()
-                os.fsync(out.fileno())
-            self._seam.reach(PublishPhase.AFTER_FILE_TEMP_WRITE)
-            os.replace(tmp, target)
-            _fsync_dir(target.parent)
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
+            try:
+                stage.parent.mkdir(exist_ok=True)
+                fd = os.open(stage, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "wb") as out:
+                    if isinstance(data, bytes):
+                        out.write(data)
+                    else:
+                        shutil.copyfileobj(data, out)
+                    out.flush()
+                    os.fsync(out.fileno())
+                self._seam.reach(PublishPhase.AFTER_FILE_TEMP_WRITE)
+                os.replace(stage, target)
+                _fsync_dir(target.parent)
+            except BaseException:
+                stage.unlink(missing_ok=True)
+                raise
+        finally:
+            self._release_staging(stage)
 
     def _atomic_copy(self, source: Path, target: Path) -> None:
         """temp-sibling + copyfileobj + fsync + atomic rename (Section 4.4/5)."""
