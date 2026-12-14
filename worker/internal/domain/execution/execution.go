@@ -231,6 +231,10 @@ type MetricsSample struct {
 	CPUMillis   uint32
 	MemoryBytes uint64
 	PlayerCount uint32
+	// PlayerNames are the connected players' names, at most 100, when
+	// PlayerNamesKnown is set. Unset, the driver could not read them.
+	PlayerNames      []string
+	PlayerNamesKnown bool
 }
 
 // LogSource is an optional capability an Instance may implement to stream its
