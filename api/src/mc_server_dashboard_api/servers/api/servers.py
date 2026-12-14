@@ -1147,9 +1147,10 @@ async def export_server(
     transfer once the grant's own window has closed (issue #2373). Every
     credential runs the same ``file:read`` gate, and the response is identical.
 
-    A file of 2 GiB or more is written in zip64 form, as is one deflate could
-    take past 2 GiB, a twentieth short of it; every smaller one is written as
-    before. Without it the zip broke off once such a file was sent (issue #4988).
+    A file of 2 GiB or more is written in zip64 form, and so is one up to about
+    a twentieth smaller, which deflate could take past 2 GiB; every smaller one
+    is written as before. Without it the zip broke off once such a file was
+    sent (issue #4988).
 
     The response names itself ``{server name}.zip`` via ``Content-Disposition``
     (issue #2357), so a client that navigates the URL without supplying a filename

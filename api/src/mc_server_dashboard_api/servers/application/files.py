@@ -164,7 +164,8 @@ _DIR_MARKER_NAME = ".dir"
 # requested); document if it ever needs tuning.
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024
 
-# The decompressed-size cap for an uploaded/restored backup archive. The
+# The decompressed-size cap for an uploaded/restored backup archive, and for a
+# server import's archive (issue #4988). The
 # compressed body is bounded by the upload's cap (MAX_UPLOAD_BYTES, 512 MiB, or a
 # backup's MAX_BACKUP_UPLOAD_BYTES, 8 GiB plus 8 MiB), but a gzip member can
 # expand ~1000x, so the compressed cap alone does not bound how much a hostile

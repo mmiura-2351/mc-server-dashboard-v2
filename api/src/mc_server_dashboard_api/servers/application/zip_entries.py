@@ -4,7 +4,10 @@ Opening an archive with :class:`zipfile.ZipFile` builds a ``ZipInfo`` for every
 record in its central directory, about 2.7 µs each, roughly 15 s for a crafted
 512 MiB archive. An entry cap checked on ``infolist()`` fires
 only after all of that, so the jar and resource-pack readers check theirs with
-:func:`has_more_entries_than` before they open the archive.
+:func:`has_more_entries_than` before they open the archive. So does the server
+import, whose archive may hold 8 GiB, after it has held the directory's size,
+which :func:`directory_bytes` reads from the end record, to what its members
+may take (issue #4988).
 
 ``ZipFile`` takes the directory's size and location from the end-of-central-
 directory record and parses every record in those bytes. It never reads the
