@@ -2447,17 +2447,19 @@ async def test_write_properties_compares_the_start_the_server_gets(
 
 
 @pytest.mark.parametrize(
-    ("password_length", "size", "refused"),
-    [(6, MAX_EDIT_BYTES, True), (43, MAX_EDIT_BYTES - 1024, False)],
-    ids=["a_start_takes_it_past_4_mib", "fits"],
+    ("past", "refused"),
+    [(0, False), (1, True)],
+    ids=["a_start_leaves_it_at_4_mib", "a_start_takes_it_a_byte_past_4_mib"],
 )
 async def test_write_properties_a_start_would_take_past_4_mib_is_too_large(
-    password_length: int, size: int, refused: bool
+    past: int, refused: bool
 ) -> None:
     # The edit is at most 4 MiB, but each start of a server with a port writes
-    # its seed over the file, a 43-character password over a shorter one
-    # (issue #4769). One that seed would take past the 4 MiB the Worker reads
-    # is refused, as one past 4 MiB is, and the file stays as it was (#5125).
+    # its port and RCON lines, 109 bytes on port 25565, both before and after
+    # the file's other lines (issues #4769, #5050). A file that already holds
+    # those lines grows by 109 bytes. One that start would take past the 4 MiB
+    # the Worker reads is refused, as one past 4 MiB is, and the file stays as
+    # it was (#5125).
     community, server_id = uuid.uuid4(), uuid.uuid4()
     use_case, store, _ = _props_writer(
         community=community,
@@ -2465,9 +2467,8 @@ async def test_write_properties_a_start_would_take_past_4_mib_is_too_large(
         current=_CURRENT_PROPS,
         game_port=25565,
     )
-    keys = _CURRENT_PROPS.replace(
-        b"rcon.password=tok", b"rcon.password=" + b"p" * password_length
-    )
+    keys = _CURRENT_PROPS.replace(b"rcon.password=tok", b"rcon.password=" + b"p" * 43)
+    size = MAX_EDIT_BYTES - 109 + past
     incoming = keys + b"#" * (size - len(keys) - 1) + b"\n"
 
     async def _write() -> None:
