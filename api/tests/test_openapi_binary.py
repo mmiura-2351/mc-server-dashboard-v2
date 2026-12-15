@@ -16,6 +16,7 @@ _DOWNLOADS = {
     # A directory streams as a zip, a file as its own bytes.
     f"{_SERVER}/files/download": ["application/zip", "application/octet-stream"],
     f"{_SERVER}/client-mods/download": ["application/zip"],
+    f"{_SERVER}/client-mods/mrpack": ["application/x-modrinth-modpack+zip"],
     "/api/resource-packs/{resource_pack_id}/download": ["application/zip"],
     "/api/public/resource-packs/{resource_pack_id}/{filename}": ["application/zip"],
 }

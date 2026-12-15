@@ -959,6 +959,17 @@ class ExportTooLargeError(ServerError):
     """
 
 
+class ExportTooManySchedulesError(ServerError):
+    """The server has more schedules than the import re-creates.
+
+    The import reads at most 1,000 schedule entries from the descriptor, so the
+    export of a server with more would be refused at import (issue #4988). The
+    export refuses it instead, before it streams anything, and so does its
+    download grant's pre-flight. The edge maps it to 409
+    ``export_too_many_schedules``.
+    """
+
+
 class InvalidGroupNameError(ServerError):
     """A player-group name failed its validation rules (e.g. blank, issue #276)."""
 

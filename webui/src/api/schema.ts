@@ -789,6 +789,18 @@ export interface paths {
          *     the key, and this deployment's default applies. So is a
          *     ``backup_retention`` with a count over 10,000, which leaves no policy.
          *
+         *     **The source's schedules (issue #4988).** Each of the metadata's
+         *     ``schedules`` becomes one of the new server's, created **disabled**, so the
+         *     copy runs nothing on the source's timetable until someone enables it. Each
+         *     is held to every rule a schedule create holds its request to: the cadence,
+         *     the cron expression in its timezone, the action and its payload, the
+         *     name's length, and no two with one name. An entry that fails, or more than
+         *     1,000 entries, is 422 ``invalid_export_metadata``, refused before the row is
+         *     created. The schedules are added in the transaction that adds the row, so
+         *     a failure leaves neither. An entry's ``enabled``, and any id, author or run
+         *     time it carries, are not read. The caller needs ``server:create`` only: the
+         *     schedules are the new server's own, and disabled.
+         *
          *     **An archive that does not read (issue #3769).** A body the zip reader fails
          *     on — not a zip at all, cut short, damage the reader detects in a member, or an
          *     encrypted member, the metadata included — is 422 ``invalid_archive``, refused
@@ -1558,6 +1570,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/communities/{community_id}/servers/{server_id}/client-mods/mrpack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Client Mrpack
+         * @description Download a server's client mods as a Modrinth modpack (plugin:read, #4990).
+         *
+         *     The mods of ``mods.zip``, as ``<server name>.mrpack``: an index naming the
+         *     Minecraft version and the loader build a start resolves, which lists each
+         *     jar Modrinth hosts for the launcher to download, and embeds the others. A
+         *     Paper or vanilla server is ``422`` ``unsupported_server_type``.
+         *
+         *     The ``GET`` begins the pack before the headers, as the ``mods.zip`` download
+         *     does, so these answer a status and no pack: ``502``
+         *     ``catalog_upstream_failed`` when the Modrinth lookup fails, ``503``
+         *     ``catalog_unavailable`` when the loader version cannot be resolved, and, for
+         *     the first embedded jar, ``409`` ``plugin_jar_missing`` and ``503``
+         *     ``storage_unavailable``. A later embedded jar missing or unreachable closes
+         *     the connection before the pack's final chunk.
+         *
+         *     **Probe**: a ``HEAD`` answers with the ``GET``'s headers and no body. It
+         *     resolves no loader, looks nothing up and opens no jar. Neither declares a
+         *     ``Content-Length``, and neither is audited, as for ``mods.zip``.
+         */
+        get: operations["download_client_mrpack_api_communities__community_id__servers__server_id__client_mods_mrpack_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        /**
+         * Download Client Mrpack
+         * @description Download a server's client mods as a Modrinth modpack (plugin:read, #4990).
+         *
+         *     The mods of ``mods.zip``, as ``<server name>.mrpack``: an index naming the
+         *     Minecraft version and the loader build a start resolves, which lists each
+         *     jar Modrinth hosts for the launcher to download, and embeds the others. A
+         *     Paper or vanilla server is ``422`` ``unsupported_server_type``.
+         *
+         *     The ``GET`` begins the pack before the headers, as the ``mods.zip`` download
+         *     does, so these answer a status and no pack: ``502``
+         *     ``catalog_upstream_failed`` when the Modrinth lookup fails, ``503``
+         *     ``catalog_unavailable`` when the loader version cannot be resolved, and, for
+         *     the first embedded jar, ``409`` ``plugin_jar_missing`` and ``503``
+         *     ``storage_unavailable``. A later embedded jar missing or unreachable closes
+         *     the connection before the pack's final chunk.
+         *
+         *     **Probe**: a ``HEAD`` answers with the ``GET``'s headers and no body. It
+         *     resolves no loader, looks nothing up and opens no jar. Neither declares a
+         *     ``Content-Length``, and neither is audited, as for ``mods.zip``.
+         */
+        head: operations["download_client_mrpack_api_communities__community_id__servers__server_id__client_mods_mrpack_head"];
+        patch?: never;
+        trace?: never;
+    };
     "/api/communities/{community_id}/servers/{server_id}/command": {
         parameters: {
             query?: never;
@@ -1595,9 +1665,14 @@ export interface paths {
          *     import as a whole server that can start. The zip carries the working set plus
          *     an ``export_metadata.json`` descriptor, which holds the server's ``config``,
          *     less the keys only a start writes, and its ``backup_retention`` (issue
-         *     #4988). One the import would refuse as past
-         *     its 2 MiB cap is 409 ``export_metadata_too_large``, before any byte is sent
-         *     (issue #5025). So is a zip past the import's archive caps (issue #4988): more
+         *     #4988). It holds the server's schedules, which an import creates disabled,
+         *     only when the caller also holds ``schedule:read`` on the server: they carry
+         *     console commands and warning text. Without it the descriptor has none, and
+         *     the import creates none (issue #4988). One the import
+         *     would refuse as past its 2 MiB cap is 409 ``export_metadata_too_large``,
+         *     before any byte is sent (issue #5025), and one of more than the 1,000
+         *     schedules an import re-creates is 409 ``export_too_many_schedules`` (issue
+         *     #4988). So is a zip past the import's archive caps (issue #4988): more
          *     than 10,000 members, the descriptor among them, so more than 9,999 files, is
          *     409 ``export_too_many_files``, and members that decompress to more than 8 GiB,
          *     the descriptor's bytes included, are 409 ``export_too_large``. The working set
@@ -1654,9 +1729,14 @@ export interface paths {
          *     import as a whole server that can start. The zip carries the working set plus
          *     an ``export_metadata.json`` descriptor, which holds the server's ``config``,
          *     less the keys only a start writes, and its ``backup_retention`` (issue
-         *     #4988). One the import would refuse as past
-         *     its 2 MiB cap is 409 ``export_metadata_too_large``, before any byte is sent
-         *     (issue #5025). So is a zip past the import's archive caps (issue #4988): more
+         *     #4988). It holds the server's schedules, which an import creates disabled,
+         *     only when the caller also holds ``schedule:read`` on the server: they carry
+         *     console commands and warning text. Without it the descriptor has none, and
+         *     the import creates none (issue #4988). One the import
+         *     would refuse as past its 2 MiB cap is 409 ``export_metadata_too_large``,
+         *     before any byte is sent (issue #5025), and one of more than the 1,000
+         *     schedules an import re-creates is 409 ``export_too_many_schedules`` (issue
+         *     #4988). So is a zip past the import's archive caps (issue #4988): more
          *     than 10,000 members, the descriptor among them, so more than 9,999 files, is
          *     409 ``export_too_many_files``, and members that decompress to more than 8 GiB,
          *     the descriptor's bytes included, are 409 ``export_too_large``. The working set
@@ -1726,8 +1806,12 @@ export interface paths {
          *     once the Web UI mints first the download is never reached, and the denial
          *     would otherwise vanish from the audit log. The pre-flight also builds the
          *     descriptor, so one the import would refuse is the download's 409
-         *     ``export_metadata_too_large`` (issue #5025), and counts the zip's members,
-         *     so one past the import's archive caps is the download's 409
+         *     ``export_metadata_too_large`` (issue #5025), and one of more schedules
+         *     than the import re-creates is the download's 409
+         *     ``export_too_many_schedules`` (issue #4988). It holds the schedules, as the
+         *     download's does, only when the caller holds ``schedule:read`` on the server.
+         *     It also counts the zip's
+         *     members, so one past the import's archive caps is the download's 409
          *     ``export_too_many_files`` or ``export_too_large`` (issue #4988). The count
          *     lists the working set, which the zip does first, so a store outage is the
          *     download's 503 ``storage_unavailable`` (issue #4758).
@@ -2391,11 +2475,21 @@ export interface paths {
          * Resolve Plugin Dependencies
          * @description Plan dependency auto-resolution (plugin:read, issue #1309).
          *
-         *     Computes the transitive closure of the server's required deps: each is
-         *     classified already-satisfied (present in range), needs-import (a Modrinth
-         *     project@version to install), or unresolvable (no Modrinth match). A dep is
-         *     blocked when it is conflicting (it conflicts with another plugin) or only
-         *     blocked imports require it. Read-only: nothing is downloaded or installed.
+         *     Computes the transitive closure of the server's required deps. Each entry's
+         *     ``status`` is one of:
+         *
+         *     * ``already_satisfied`` -- present in range.
+         *     * ``needs_enable`` -- only disabled plugins provide it, and an enabled plugin
+         *       or an import requires it; ``disabled_providers`` names them.
+         *     * ``needs_import`` -- a Modrinth project@version to install
+         *       (``will_import``).
+         *     * ``unresolvable`` -- no Modrinth match.
+         *     * ``depth_exceeded`` -- missing at ``depth`` 10 or deeper, so it is
+         *       reported rather than looked up.
+         *
+         *     A dep is blocked when it is conflicting (it conflicts with another plugin)
+         *     or only blocked imports require it. Read-only: nothing is downloaded or
+         *     installed.
          */
         post: operations["resolve_plugin_dependencies_api_communities__community_id__servers__server_id__plugins_resolve_post"];
         delete?: never;
@@ -9314,6 +9408,106 @@ export interface operations {
                 };
                 content: {
                     "application/zip": string;
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    download_client_mrpack_api_communities__community_id__servers__server_id__client_mods_mrpack_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                community_id: string;
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-modrinth-modpack+zip": string;
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    download_client_mrpack_api_communities__community_id__servers__server_id__client_mods_mrpack_head: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                community_id: string;
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-modrinth-modpack+zip": string;
                 };
             };
             /** @description No valid credential */

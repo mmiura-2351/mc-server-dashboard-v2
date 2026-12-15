@@ -646,6 +646,7 @@ export function ServerPluginsTab({
           communityId={communityId}
           serverId={serverId}
           serverAtRest={serverAtRest}
+          noun={noun}
           nameOf={(modId) => nameOfPlugin(plugins, modId)}
           onApplied={() => {
             setResolveOpen(false);
@@ -1001,6 +1002,7 @@ function PluginResolveModal({
   communityId,
   serverId,
   serverAtRest,
+  noun,
   nameOf,
   onApplied,
   onClose,
@@ -1009,6 +1011,7 @@ function PluginResolveModal({
   communityId: string;
   serverId: string;
   serverAtRest: boolean;
+  noun: ContentNoun;
   nameOf: (modId: string) => string;
   onApplied: () => void;
   onClose: () => void;
@@ -1138,7 +1141,7 @@ function PluginResolveModal({
                     key={`conflict-${e.kind}-${e.dep_identifier}`}
                     className="field-error"
                   >
-                    {t("plugins.resolve.conflictItem").replace(
+                    {applyNoun(t("plugins.resolve.conflictItem"), noun).replace(
                       "{dependency}",
                       () =>
                         dependencyLabel(

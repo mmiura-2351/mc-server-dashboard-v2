@@ -234,6 +234,9 @@ from mc_server_dashboard_api.servers.adapters.jar_provisioner import (
     CatalogJarProvisioner,
 )
 from mc_server_dashboard_api.servers.adapters.lifecycle_lock import PgLifecycleLock
+from mc_server_dashboard_api.servers.adapters.loader_versions import (
+    CatalogLoaderVersions,
+)
 from mc_server_dashboard_api.servers.adapters.mojang_player_directory import (
     MojangPlayerDirectory,
 )
@@ -274,6 +277,7 @@ from mc_server_dashboard_api.servers.application.catalog import (
 )
 from mc_server_dashboard_api.servers.application.client_modpack import (
     DownloadClientModpack,
+    DownloadClientMrpack,
     ListClientMods,
 )
 from mc_server_dashboard_api.servers.application.export_import import (
@@ -2625,12 +2629,15 @@ def get_import_server(
     the file seam so the archive contents publish as the new working set through
     the hardened extraction. ``bedrock_port_range`` wires the same Bedrock
     deployment gate as the two install paths (issue #1551), so a re-created
-    Geyser plugin allocates the imported server's ``bedrock_port``.
+    Geyser plugin allocates the imported server's ``bedrock_port``. The cronsim
+    calculator checks each imported schedule's cron expression, as a schedule
+    create checks one (issue #4988).
     """
 
     return ImportServer(
         create_server=create_server,
         file_store=file_store,
+        calculator=CronsimNextRunCalculator(),
         bedrock_port_range=_bedrock_port_range(request),
     )
 
@@ -3121,6 +3128,28 @@ def get_catalog_provider() -> CatalogProvider:
     )
 
     return RoutingCatalog(default=ModrinthCatalog(), geyser=GeyserMcCatalog())
+
+
+def get_download_client_mrpack(
+    request: Request,
+    cache: Annotated[PluginCacheStore, Depends(get_plugin_cache_store)],
+    catalog: Annotated[CatalogProvider, Depends(get_catalog_provider)],
+    versions: Annotated[VersionCatalog, Depends(get_version_catalog)],
+) -> DownloadClientMrpack:
+    """Assemble the :class:`DownloadClientMrpack` use case (plugin:read, #4990).
+
+    Binds the loader-version seam to the global version catalog, so the pack
+    names the loader build a start resolves.
+    """
+
+    session_factory = create_session_factory(get_engine(request))
+    return DownloadClientMrpack(
+        uow=ServersUnitOfWork(session_factory),
+        cache=cache,
+        catalog=catalog,
+        loader_versions=CatalogLoaderVersions(catalog=versions),
+        clock=ServersSystemClock(),
+    )
 
 
 def get_search_catalog(
