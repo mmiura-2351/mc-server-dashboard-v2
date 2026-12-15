@@ -775,8 +775,15 @@ export interface paths {
          *     world from elsewhere, and the optional ``server_type`` and ``mc_version``
          *     fields name what it is: the edition is ``java``, and both pass the create's
          *     validators (422 ``invalid_server_type``, 422 ``unknown_version``, 503
-         *     ``catalog_unavailable``). Without ``server_type`` it is 422
-         *     ``missing_server_type``, and with it but without ``mc_version`` 422
+         *     ``catalog_unavailable``). A field left out is detected from the archive,
+         *     and passes the same validators: the type from the names of a server
+         *     folder's files below R (forge, fabric or paper by the files their
+         *     installers or first start write, vanilla with no jar in ``mods/`` or
+         *     ``plugins/``; a world, and a NeoForge or Quilt folder, give none), and the
+         *     version from ``Data.Version.Name`` in the ``level.dat`` of the world
+         *     ``level-name`` names (``world`` without one), read within bounds: 16 MiB,
+         *     512 levels of nesting and 1,000,000 tags. A field sent is used as it is.
+         *     One neither sent nor detected is 422 ``missing_server_type`` or 422
          *     ``missing_mc_version``. An archive with a descriptor sent with either field
          *     is 422 ``descriptor_present``: the descriptor names them. With
          *     ``server.properties`` at R it is a server folder, written as it is; else
@@ -790,7 +797,8 @@ export interface paths {
          *     413 ``file_too_large``. An empty field is taken as an absent one. Each of
          *     these is refused before the row is created. The answers come in this
          *     order: an archive that does not read, the descriptor and the fields, the
-         *     layout, then every member.
+         *     layout, the type, every member, then the version, which is read from the
+         *     members once they are judged.
          *
          *     **The caps (issue #4988).** An archive whose members decompress to more than
          *     8 GiB in all, the size a backup is held to, or that holds more than 10,000
