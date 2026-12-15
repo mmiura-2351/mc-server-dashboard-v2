@@ -1030,6 +1030,60 @@ describe("import tab", () => {
     expect(form.get("file")).toBeInstanceOf(File);
   });
 
+  // An archive from elsewhere is given its type and version; an export names
+  // its own, and the API refuses the fields beside it (issue #4988).
+  it("sends the type and version for an archive from elsewhere, and neither for an export", async () => {
+    // The first import is refused, so the form stays for the second.
+    mockPostFormWithProgress
+      .mockRejectedValueOnce(
+        new ApiError(422, { reason: "unrecognized_archive_layout" }),
+      )
+      .mockResolvedValue({ id: "s-imported" });
+    renderPage();
+    fireEvent.click(await screen.findByText(t("serverCreate.tab.import")));
+    fireEvent.change(
+      await screen.findByLabelText(t("serverCreate.nameLabel")),
+      { target: { value: "restored" } },
+    );
+    fireEvent.change(
+      screen.getByLabelText(t("serverCreate.import.fileLabel")),
+      { target: { files: [new File(["zip"], "server.zip")] } },
+    );
+    const submit = screen.getByRole("button", {
+      name: t("serverCreate.import.submit"),
+    });
+
+    fireEvent.click(
+      screen.getByLabelText(t("serverCreate.import.sourceElsewhere")),
+    );
+    expect(submit).toBeDisabled();
+    fireEvent.click(await screen.findByText(t("serverCreate.type.paper")));
+    const version = await screen.findByLabelText(
+      t("serverCreate.versionLabel"),
+    );
+    fireEvent.change(version, { target: { value: "1.21.5" } });
+    fireEvent.click(submit);
+    await waitFor(() => {
+      expect(mockPostFormWithProgress).toHaveBeenCalledTimes(1);
+    });
+    const elsewhere = mockPostFormWithProgress.mock.calls[0][1] as FormData;
+    expect(elsewhere.get("server_type")).toBe("paper");
+    expect(elsewhere.get("mc_version")).toBe("1.21.5");
+    await waitFor(() => expect(submit).toBeEnabled());
+
+    // Back to an export, with the type still picked: neither field is sent.
+    fireEvent.click(
+      screen.getByLabelText(t("serverCreate.import.sourceExport")),
+    );
+    fireEvent.click(submit);
+    await waitFor(() => {
+      expect(mockPostFormWithProgress).toHaveBeenCalledTimes(2);
+    });
+    const exported = mockPostFormWithProgress.mock.calls[1][1] as FormData;
+    expect(exported.has("server_type")).toBe(false);
+    expect(exported.has("mc_version")).toBe(false);
+  });
+
   // An export of a server that accepted the EULA holds its eula.txt, and the
   // import publishes it, so the first start passes the EULA check (#4828).
   it("says the source server's EULA acceptance carries over (#4828)", async () => {

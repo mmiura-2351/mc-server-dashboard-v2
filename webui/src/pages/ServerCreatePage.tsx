@@ -29,7 +29,8 @@ import { handleTabKeyDown, panelId, tabId, useTabHash } from "./urlState.ts";
 
 // Server create wizard (WEBUI_SPEC.md 6.3). Two steps for a fresh server
 // (type & version → config & EULA) plus an "Import ZIP" tab that uploads a
-// prior export. The whole page is gated on `server:create`; the server stays
+// prior export, or a server folder or world from elsewhere given its type and
+// version (issue #4988). The whole page is gated on `server:create`; the server stays
 // authoritative (any 403/422/409 is surfaced honestly).
 
 // The catalogued types `GET /versions` can resolve
@@ -215,6 +216,142 @@ function Wizard({ communityId }: { communityId: string }) {
 }
 
 // ---------------------------------------------------------------------------
+// Server type and version (shared by the wizard and the Import tab)
+// ---------------------------------------------------------------------------
+
+// The type and version a server is created as, or an archive from elsewhere is
+// imported as (issue #4988): the catalog's types and the chosen type's versions,
+// with the latest preselected. Its state lives in the form that calls it, so the
+// wizard keeps the choice while step 2 unmounts the picker. `enabled` holds the
+// catalog read back until the picker is shown.
+function useTypeVersionChoice(enabled = true) {
+  const [type, setType] = useState<CatalogType | null>(null);
+  const [version, setVersion] = useState("");
+
+  const typesQuery = useQuery({
+    queryKey: ["versions"],
+    queryFn: ({ signal }) => api.get("/api/versions", { signal }),
+    enabled,
+  });
+
+  const versionsQuery = useQuery({
+    queryKey: ["versions", type],
+    queryFn: ({ signal }) =>
+      api.get(
+        apiPath("/api/versions/{server_type}", { server_type: type as string }),
+        { signal },
+      ),
+    enabled: type !== null,
+  });
+  const versions = versionsQuery.data?.versions ?? [];
+
+  // Preselect the latest version (catalogs list newest first) whenever the list
+  // for the selected type loads or changes.
+  useEffect(() => {
+    if (versions.length > 0) {
+      setVersion(versions[0]);
+    }
+  }, [versions]);
+
+  return {
+    type,
+    version,
+    setVersion,
+    chooseType: (next: CatalogType) => {
+      setType(next);
+      setVersion("");
+    },
+    typesState: classifyQueryResult(typesQuery),
+    catalogTypes: typesQuery.data?.server_types ?? [],
+    versionsState: classifyQueryResult(versionsQuery),
+    versions,
+  };
+}
+
+type TypeVersionChoice = ReturnType<typeof useTypeVersionChoice>;
+
+function TypeVersionPicker({
+  choice,
+  versionSelectId,
+}: {
+  choice: TypeVersionChoice;
+  versionSelectId: string;
+}) {
+  const {
+    type,
+    version,
+    setVersion,
+    chooseType,
+    typesState,
+    catalogTypes,
+    versionsState,
+    versions,
+  } = choice;
+  return typesState.kind === "pending" ? (
+    <p className="sub">{t("serverCreate.typeLoading")}</p>
+  ) : /* Error only when there is nothing to show (initial load
+       failed). A failed background refetch retains `data`, so
+       the cached types keep rendering through transient API
+       blips (#1805). */
+  typesState.kind === "error" ? (
+    <p className="field-error">{t("serverCreate.typeLoadError")}</p>
+  ) : (
+    <>
+      <div className="type-cards">
+        {catalogTypes.map((typeOption) => (
+          <button
+            key={typeOption}
+            type="button"
+            className={`type-card${type === typeOption ? " selected" : ""}`}
+            onClick={() => chooseType(typeOption as CatalogType)}
+          >
+            <div className="t-name">
+              {TYPE_LABEL[typeOption] !== undefined
+                ? t(TYPE_LABEL[typeOption])
+                : typeOption}
+            </div>
+            <div className="t-sub">
+              {TYPE_SUB[typeOption] !== undefined
+                ? t(TYPE_SUB[typeOption])
+                : ""}
+            </div>
+          </button>
+        ))}
+      </div>
+      {type !== null && (
+        <div className="field">
+          <label htmlFor={versionSelectId}>
+            {t("serverCreate.versionLabel")}
+          </label>
+          {versionsState.kind === "pending" ? (
+            <p className="sub">{t("serverCreate.versionLoading")}</p>
+          ) : /* Error only when there is nothing to show
+               (initial load failed). A failed background
+               refetch retains `data`, so the cached versions
+               keep rendering through transient blips
+               (#1805). */
+          versionsState.kind === "error" ? (
+            <p className="field-error">{t("serverCreate.versionLoadError")}</p>
+          ) : (
+            <select
+              id={versionSelectId}
+              value={version}
+              onChange={(e) => setVersion(e.target.value)}
+            >
+              {versions.map((v) => (
+                <option key={v} value={v}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // New-server wizard (2 steps)
 // ---------------------------------------------------------------------------
 
@@ -228,8 +365,8 @@ function NewServerWizard({ communityId }: { communityId: string }) {
   const { showToast } = useToast();
 
   const [step, setStep] = useState(1);
-  const [type, setType] = useState<CatalogType | null>(null);
-  const [version, setVersion] = useState("");
+  const choice = useTypeVersionChoice();
+  const { type, version } = choice;
   const [port, setPort] = useState("");
   // Once the user edits the port, the auto-suggest must never overwrite it.
   const [portTouched, setPortTouched] = useState(false);
@@ -246,13 +383,6 @@ function NewServerWizard({ communityId }: { communityId: string }) {
   const [nameError, setNameError] = useState<string | undefined>();
   const [slugError, setSlugError] = useState<string | undefined>();
   const [portError, setPortError] = useState<string | undefined>();
-
-  const typesQuery = useQuery({
-    queryKey: ["versions"],
-    queryFn: ({ signal }) => api.get("/api/versions", { signal }),
-  });
-  const typesState = classifyQueryResult(typesQuery);
-  const catalogTypes = typesQuery.data?.server_types ?? [];
 
   // In relay mode the game port is hidden and API-managed: players join port-less
   // via the slug hostname, so the create form surfaces no port control (#1002).
@@ -309,26 +439,6 @@ function NewServerWizard({ communityId }: { communityId: string }) {
             hint: t("serverDetail.settings.memoryLimitHintNoLimit"),
             range: t("serverDetail.settings.memoryLimitRangeNoLimit"),
           };
-
-  const versionsQuery = useQuery({
-    queryKey: ["versions", type],
-    queryFn: ({ signal }) =>
-      api.get(
-        apiPath("/api/versions/{server_type}", { server_type: type as string }),
-        { signal },
-      ),
-    enabled: type !== null,
-  });
-  const versionsState = classifyQueryResult(versionsQuery);
-  const versions = versionsQuery.data?.versions ?? [];
-
-  // Preselect the latest version (catalogs list newest first) whenever the list
-  // for the selected type loads or changes.
-  useEffect(() => {
-    if (versions.length > 0) {
-      setVersion(versions[0]);
-    }
-  }, [versions]);
 
   // Pre-fill the memory-limit field with the operator default when the meta
   // response arrives and the user has not yet typed a value (#1069).
@@ -438,73 +548,7 @@ function NewServerWizard({ communityId }: { communityId: string }) {
       {step === 1 && (
         <div className="card">
           <h2>{t("serverCreate.typeHeading")}</h2>
-          {typesState.kind === "pending" ? (
-            <p className="sub">{t("serverCreate.typeLoading")}</p>
-          ) : /* Error only when there is nothing to show (initial load
-               failed). A failed background refetch retains `data`, so
-               the cached types keep rendering through transient API
-               blips (#1805). */
-          typesState.kind === "error" ? (
-            <p className="field-error">{t("serverCreate.typeLoadError")}</p>
-          ) : (
-            <>
-              <div className="type-cards">
-                {catalogTypes.map((typeOption) => (
-                  <button
-                    key={typeOption}
-                    type="button"
-                    className={`type-card${type === typeOption ? " selected" : ""}`}
-                    onClick={() => {
-                      setType(typeOption as CatalogType);
-                      setVersion("");
-                    }}
-                  >
-                    <div className="t-name">
-                      {TYPE_LABEL[typeOption] !== undefined
-                        ? t(TYPE_LABEL[typeOption])
-                        : typeOption}
-                    </div>
-                    <div className="t-sub">
-                      {TYPE_SUB[typeOption] !== undefined
-                        ? t(TYPE_SUB[typeOption])
-                        : ""}
-                    </div>
-                  </button>
-                ))}
-              </div>
-              {type !== null && (
-                <div className="field">
-                  <label htmlFor="version-select">
-                    {t("serverCreate.versionLabel")}
-                  </label>
-                  {versionsState.kind === "pending" ? (
-                    <p className="sub">{t("serverCreate.versionLoading")}</p>
-                  ) : /* Error only when there is nothing to show
-                       (initial load failed). A failed background
-                       refetch retains `data`, so the cached versions
-                       keep rendering through transient blips
-                       (#1805). */
-                  versionsState.kind === "error" ? (
-                    <p className="field-error">
-                      {t("serverCreate.versionLoadError")}
-                    </p>
-                  ) : (
-                    <select
-                      id="version-select"
-                      value={version}
-                      onChange={(e) => setVersion(e.target.value)}
-                    >
-                      {versions.map((v) => (
-                        <option key={v} value={v}>
-                          {v}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
-              )}
-            </>
-          )}
+          <TypeVersionPicker choice={choice} versionSelectId="version-select" />
           <div className="wizard-foot">
             <button
               type="button"
@@ -869,10 +913,16 @@ function PortFeedback({ state }: { state: PortState }) {
 // Import tab (POST .../servers/import, multipart)
 // ---------------------------------------------------------------------------
 
+// Where an imported archive comes from (issue #4988): an export of this system
+// names its own type and version, and an archive from elsewhere is given them.
+type ImportSource = "export" | "elsewhere";
+
 function ImportForm({ communityId }: { communityId: string }) {
   const navigate = useNavigate();
   const { showToast } = useToast();
   const [name, setName] = useState("");
+  const [source, setSource] = useState<ImportSource>("export");
+  const choice = useTypeVersionChoice(source === "elsewhere");
   const [file, setFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [nameError, setNameError] = useState<string | undefined>();
@@ -890,6 +940,12 @@ function ImportForm({ communityId }: { communityId: string }) {
     const form = new FormData();
     form.append("file", file);
     form.append("name", name);
+    // An export sends neither field: the API refuses them beside its
+    // descriptor (`descriptor_present`).
+    if (source === "elsewhere" && choice.type !== null) {
+      form.append("server_type", choice.type);
+      form.append("mc_version", choice.version);
+    }
     const signal = progress.start(file.size);
     try {
       const server = await postFormWithProgress(
@@ -921,7 +977,38 @@ function ImportForm({ communityId }: { communityId: string }) {
   return (
     <form className="card" onSubmit={onSubmit}>
       <h2>{t("serverCreate.import.heading")}</h2>
-      <p className="hint">{t("serverCreate.import.hint")}</p>
+      <fieldset className="field">
+        <legend>{t("serverCreate.import.sourceLabel")}</legend>
+        <label>
+          <input
+            type="radio"
+            name="import-source"
+            checked={source === "export"}
+            onChange={() => setSource("export")}
+          />
+          {t("serverCreate.import.sourceExport")}
+        </label>
+        <label>
+          <input
+            type="radio"
+            name="import-source"
+            checked={source === "elsewhere"}
+            onChange={() => setSource("elsewhere")}
+          />
+          {t("serverCreate.import.sourceElsewhere")}
+        </label>
+      </fieldset>
+      <p className="hint">
+        {source === "export"
+          ? t("serverCreate.import.hint")
+          : t("serverCreate.import.hintElsewhere")}
+      </p>
+      {source === "elsewhere" && (
+        <TypeVersionPicker
+          choice={choice}
+          versionSelectId="import-version-select"
+        />
+      )}
       <div className="field">
         <label htmlFor="import-name">{t("serverCreate.nameLabel")}</label>
         <input
@@ -968,7 +1055,13 @@ function ImportForm({ communityId }: { communityId: string }) {
         <button
           type="submit"
           className="btn primary"
-          disabled={submitting || serverNameBlank(name) || !nameOk}
+          disabled={
+            submitting ||
+            serverNameBlank(name) ||
+            !nameOk ||
+            (source === "elsewhere" &&
+              (choice.type === null || choice.version === ""))
+          }
         >
           {submitting
             ? t("serverCreate.import.importing")

@@ -72,6 +72,14 @@ const CREATE_ERROR_FIELD: Record<string, "name" | "slug"> = {
 // Import-only reasons, consulted before the shared create reasons.
 const IMPORT_ERROR_KEY: Record<string, TranslationKey> = {
   invalid_export_metadata: "serverCreate.import.error.invalid_export_metadata",
+  // The archive's descriptor and the request's server_type/mc_version disagree,
+  // or it is neither a server folder nor a world (issue #4988). Refused before
+  // the row is created.
+  descriptor_present: "serverCreate.import.error.descriptor_present",
+  missing_server_type: "serverCreate.import.error.missing_server_type",
+  missing_mc_version: "serverCreate.import.error.missing_mc_version",
+  unrecognized_archive_layout:
+    "serverCreate.import.error.unrecognized_archive_layout",
   // A body the zip reader cannot read: not a zip, truncated, or a damaged or
   // encrypted member (issue #3769), or a member whose name carries a control
   // character no server file may carry (issue #4008), or a member below another
