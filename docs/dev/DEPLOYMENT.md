@@ -2981,7 +2981,9 @@ A whole server moves in and out as a single ZIP archive:
   ZIP upload, creates a fresh server (auto-assigned game port; EULA is **not**
   implied — the imported working set carries its own `eula.txt` if any), and
   publishes the archive contents as the new server's initial working set. The new
-  server's `name` comes from the request, not the archive.
+  server's `name` comes from the request, not the archive. The archive is an
+  export, or a server folder or world from elsewhere given its type and version
+  ([An archive from elsewhere](#an-archive-from-elsewhere), issue #4988).
 
 The import reads an archive whose members decompress to at most 8 GiB in all,
 the size a backup is held to, in at most 10,000 members, directories and
@@ -3046,7 +3048,8 @@ each would: the schedules are the new server's own, and disabled.
 A schedule saved before one of those rules existed still exports, and the
 import then refuses the whole archive (`422 invalid_export_metadata`). Such a
 schedule has a name over 100 characters, a warning at or past its interval, a
-warning message over 1,442 bytes, or a cron expression that never fires. No
+warning message over 1,442 bytes, a command over 1,446 bytes, one console line,
+saved before issue #3364 bounded it, or a cron expression that never fires. No
 request can save one today. Editing the schedule on the source server so that
 it meets the rule, or deleting it, and exporting again fixes it.
 
@@ -3081,7 +3084,11 @@ A server made by import does not get these from the source server:
 
 ### Export format (`format: 1`)
 
-`export_metadata.json` lives at the root of the ZIP and carries:
+`export_metadata.json` lives at the root of the ZIP and carries the fields
+below. An export extracted and zipped again inside one folder still imports as
+an export: the import reads the server from that folder
+([An archive from elsewhere](#an-archive-from-elsewhere)).
+
 
 | field         | meaning                                              |
 | ------------- | ---------------------------------------------------- |
@@ -3118,7 +3125,68 @@ one console line), or
 that shares its name with another (issue #4988). 1,000 schedules took about
 0.06 ms each of the import's event loop on PostgreSQL.
 
-Only archives produced by this system's export (`format: 1`) are importable.
+### An archive from elsewhere
+
+The import also takes a ZIP of a server folder or of a world that this system
+did not export (issue #4988). Such an archive has no `export_metadata.json`,
+so the request names what it is in two more multipart fields, `server_type`
+and `mc_version`, which pass the same checks a create's do. The edition is
+Java's.
+
+**Where the server is.** The import reads the server from R: the ZIP's single
+top-level folder when the ZIP's root holds no file and exactly one folder
+other than `__MACOSX`, and the ZIP's root otherwise. A folder entry counts, and
+names are compared byte for byte. Every member below R is written at its path
+relative to R, and every member outside R is left out. The descriptor is the
+`export_metadata.json` at R. So a folder zipped with the Finder or Explorer,
+which puts the folder at the top, imports as the same folder zipped from
+inside, and so does an export zipped again that way.
+
+**What it is.** With no descriptor at R:
+
+| R holds | The import |
+|---|---|
+| `server.properties` | writes the server folder as it is |
+| `level.dat`, and no `server.properties` | writes it under `world/`, the default `level-name` |
+| neither | refuses it, `422 unrecognized_archive_layout` |
+
+A root `__MACOSX/` is left out of either. An archive with no descriptor and no
+`server_type` is `422 missing_server_type`, and one with `server_type` and no
+`mc_version` is `422 missing_mc_version`. An archive with a descriptor sent
+with either field is `422 descriptor_present`: an export names its own type
+and version. Each is refused before the server is created, after an archive
+that does not read and before any member is judged.
+
+**The guards.** Every check the import makes on a member is made on the path
+it is written at, below R and under `world/` for a world: the root
+`server.properties` path, the reserved `.mcsd_generation` names, the path and
+member-name rules (`docs/app/STORAGE.md` Section 6), and no path both a file
+and a folder. A link or special member, an absolute path and a `..` are
+refused as before, wherever they are in the ZIP.
+
+**What it keeps.** Every file below R is kept, `eula.txt`, `server.jar` and
+`libraries/` included: the Worker replaces `server.jar` at every start and
+installs Forge again when its installer differs. The `server.properties` gets
+this server's port and RCON keys and loses the resource-pack keys, as an
+export's does, and a world gets one holding the platform's keys only, as an
+export with none does. The new server's `config` is that of an export from
+before the `config` key: the deployment's default memory limit, if one is set,
+and nothing else. It gets no schedules and no backup retention policy.
+
+**Plugin rows.** Each `.jar` or `.jar.disabled` directly in the type's content
+directory (`mods/` or `plugins/`) gets a row, as a backup restore gives a jar
+with none (issue #1336): its manifest parsed, its enabled state from its name,
+and its catalog origin found by its SHA-512 among the rows of this deployment,
+or `unknown` when none matches. A Geyser among them gets a Bedrock port. A
+client-only mod's jar is removed from the working set when the plugin cache
+holds a copy, as a side change to client removes it. Each jar is read whole,
+so one over 512 MiB, the plugin upload's cap, is refused
+(`413 file_too_large`) before the server is created. A jar that cannot be read
+once the files are written is `503 seed_failed`, and the server can start.
+
+**Known limits.** The import does not detect the type or the version: the
+request names them. It takes a Java server only, and a world in its folder
+only, not a world's own ZIP of a different shape such as a Bedrock world.
 
 ## 12. Relay (game ingress)
 
