@@ -1568,16 +1568,54 @@ def test_update_non_member_gets_404() -> None:
     assert resp.status_code == 404
 
 
-def test_delete_while_running_is_409() -> None:
+@pytest.mark.parametrize(
+    ("route", "operation"),
+    [
+        ("/api/communities/{c}/servers/{s}", ops.SERVER_DELETE),
+        ("/api/admin/communities/{c}/servers/{s}", ops.SERVER_ADMIN_DELETE),
+    ],
+    ids=["member", "admin"],
+)
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (ServerNotStoppedError, "server_not_stopped"),
+        (ServerAssignedError, "server_assigned"),
+    ],
+)
+def test_delete_of_a_running_or_assigned_server_is_409_and_denied(
+    route: str, operation: str, error: type[Exception], reason: str
+) -> None:
+    # Running, or still held by its stop's Worker (issue #3852): the member and
+    # the admin route both audit the refusal (issue #5043).
+    admin = make_user(is_platform_admin=True)
+    community = uuid.uuid4()
+    server_id = uuid.uuid4()
+    recorder = RecordingAuditRecorder()
     app = _app(
         member=True,
         allow=True,
-        delete=_FakeUseCase(error=ServerNotStoppedError("x")),
+        delete=_FakeUseCase(error=error("x")),
+        recorder=recorder,
     )
+    _shared_app.dependency_overrides[get_current_user] = lambda: admin
     client = _client(app)
-    resp = client.delete(f"/api/communities/{uuid.uuid4()}/servers/{uuid.uuid4()}")
+    resp = client.delete(route.format(c=community, s=server_id))
     assert resp.status_code == 409
-    assert resp.json()["reason"] == "server_not_stopped"
+    assert resp.json()["reason"] == reason
+    assert [
+        (e.operation, e.outcome, e.actor_id, e.community_id, e.target_type, e.target_id)
+        for e in recorder.events
+    ] == [
+        (
+            operation,
+            Outcome.DENIED,
+            admin.id.value,
+            community,
+            ops.TARGET_SERVER,
+            server_id,
+        )
+    ]
 
 
 def test_read_missing_server_is_404() -> None:
