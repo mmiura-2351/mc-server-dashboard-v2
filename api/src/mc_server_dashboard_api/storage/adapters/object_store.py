@@ -99,6 +99,7 @@ from mc_server_dashboard_api.storage.adapters.object_key import (
 from mc_server_dashboard_api.storage.domain.errors import (
     ArchiveTooLargeError,
     ArchiveUnreadableError,
+    FileTooLargeToReadError,
     IncompleteTransferError,
     IntegrityCheckError,
     MissingRegionsError,
@@ -2172,7 +2173,12 @@ class ObjectStorage(Storage):
     # --- file read / edit on the authoritative copy (Section 3.4) ----------
 
     async def read_file(
-        self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        *,
+        max_bytes: int | None = None,
     ) -> bytes:
         # Lease the live snapshot so a concurrent publish's post-flip GC cannot
         # delete the resolved prefix between resolve and get_object (issue #1953),
@@ -2184,8 +2190,10 @@ class ObjectStorage(Storage):
             )
             try:
                 key = _key(snapshot_prefix, sub)
-                if await client.head_object(key) is None:
+                size = await client.head_object(key)
+                if size is None:
                     raise NotFoundError(f"file not found: {rel_path.value!r}")
+                _refuse_over(size, max_bytes, rel_path.value)
                 return await _read_all(client, key)
             finally:
                 self._release_lease(snapshot_prefix)
@@ -2855,12 +2863,16 @@ class ObjectStorage(Storage):
         server_id: ServerId,
         rel_path: RelPath,
         version_id: VersionId,
+        *,
+        max_bytes: int | None = None,
     ) -> bytes:
         versions = self._versions_prefix(community_id, server_id, rel_path)
         key = versions + version_id.value
         async with self._client_factory() as client:
-            if await client.head_object(key) is None:
+            size = await client.head_object(key)
+            if size is None:
                 raise NotFoundError(f"version not found: {version_id.value}")
+            _refuse_over(size, max_bytes, version_id.value)
             return await _read_all(client, key)
 
     async def rollback_file(
@@ -2928,6 +2940,13 @@ def _region_names_by_dir(prefix: str, objs: list[S3Object]) -> dict[Path, set[st
         rel = PurePosixPath(name)
         by_dir.setdefault(Path(rel.parent), set()).add(rel.name)
     return by_dir
+
+
+def _refuse_over(size: int, max_bytes: int | None, name: str) -> None:
+    """Refuse an object whose ``HEAD`` size is past ``max_bytes`` (issue #5044)."""
+
+    if max_bytes is not None and size > max_bytes:
+        raise FileTooLargeToReadError(f"{name!r} is over {max_bytes} bytes")
 
 
 async def _read_all(client: S3Client, key: str) -> bytes:

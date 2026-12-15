@@ -770,11 +770,14 @@ async def test_a_stopped_read_past_the_edit_cap_is_refused_before_it_is_read(
     app.dependency_overrides[get_read_file_version] = lambda: ReadFileVersion(
         uow=uow, file_store=file_store
     )
-    suffix = "/version" if route == "version" else ""
+    url = _url(community, server, "/version" if route == "version" else "")
 
     async with shared_app.router.lifespan_context(shared_app):
+        # The app's first request builds what later ones reuse, about 2 MiB: an
+        # untraced one first, so the peak is this request's own.
+        await _request(app, "GET", url, iter(()), query="path=absent&version_id=1")
         result, peak = await traced_peak(
-            _request(app, "GET", _url(community, server, suffix), iter(()), query=query)
+            _request(app, "GET", url, iter(()), query=query)
         )
 
     assert result.status == 413, result.body
