@@ -1736,6 +1736,62 @@
         "title": "FileEntryKind",
         "type": "string"
       },
+      "FileVersionResponse": {
+        "description": "One retained version: the content from before a change, with who made\nthat change and how (issue #4989).",
+        "properties": {
+          "changed_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed By"
+          },
+          "changed_by_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed By Username"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "version_id": {
+            "title": "Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version_id",
+          "size",
+          "changed_by",
+          "changed_by_username",
+          "operation"
+        ],
+        "title": "FileVersionResponse",
+        "type": "object"
+      },
       "FileVersionsResponse": {
         "properties": {
           "path": {
@@ -1744,7 +1800,7 @@
           },
           "versions": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/FileVersionResponse"
             },
             "title": "Versions",
             "type": "array"
@@ -11176,7 +11232,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/files/history": {
       "get": {
-        "description": "List retained prior versions of a file (file:history).",
+        "description": "List retained prior versions of a file, newest first (file:history).\n\nEach version is the content from before a change, with its size and the\nchange that replaced it: the user who made it, their username, and its\naudit operation code (issue #4989). The three are null when nothing was\nrecorded, and the username is null when the user no longer exists.",
         "operationId": "list_file_history_api_communities__community_id__servers__server_id__files_history_get",
         "parameters": [
           {
