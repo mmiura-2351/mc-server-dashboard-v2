@@ -659,8 +659,8 @@ async def create_server(
     except InvalidServerNameError as exc:
         raise _unprocessable("invalid_server_name") from exc
     except ConfigTooLargeError as exc:
-        # The config fits as sent, but not with the default memory limit added
-        # (issue #5082).
+        # The config fits as sent, but not with the memory limit added, from
+        # the memory_limit_mb alias or the default (issue #5082).
         raise _unprocessable("config_too_large") from exc
     except RetiredConfigKeyError as exc:
         # The request carried a retired platform key (``backup_interval_hours``,
