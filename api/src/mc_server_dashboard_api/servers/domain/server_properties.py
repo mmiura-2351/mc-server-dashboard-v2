@@ -797,15 +797,19 @@ def remove_keys(content: bytes, keys: AbstractSet[str]) -> bytes:
 # - Java 7, 8 and 11 complete an escape cut off by the end of a key or value
 #   from what an earlier line left in the reader's line buffer. Java 16
 #   refuses the file instead.
+# - Where loadConvert throws, on a \u without its four hex digits, _parse reads
+#   the escape as text. A server up to Minecraft 1.13.2 starts with the
+#   properties read before the throw, and one from 1.14 refuses to start.
 #
 # changed_platform_managed_keys must see a change any of them reads, so
 # _older_java_readings reads a file as each of them does: a port of their
 # LineReader, load0 and loadConvert, the line buffer included, that walks a
-# natural line at a time. Every difference needs a backslash at the end of a
-# line or of the file, or a \u cut off there, so a file with neither is read
-# as _parse reads it and not walked again. Java 7 reads the file as Java 8
-# does but for its last line, so one walk serves both, and Java 11 reads it as
-# _parse does unless a \u lacks its four hex digits.
+# natural line at a time and stops where load throws. Every difference needs a
+# backslash at the end of a line or of the file, or a \u without its four hex
+# digits, so a file with neither is read as _parse reads it and not walked
+# again. Java 7 reads the file as Java 8 does but for its last line, so one walk
+# serves both, and Java 11 reads it as _parse does unless a \u lacks its four
+# hex digits.
 
 # The Java versions the product runs a server on whose Properties.load reads
 # some file differently from _parse.
@@ -815,13 +819,14 @@ _OLDER_JAVA_VERSIONS = (7, 8, 11)
 # time a line fills it.
 _JAVA_LINE_BUFFER = 1024
 
-# A backslash ending a line or the file, or a "\u" whose hex digits are cut
-# off by the end of one: what a file needs before an older Java reads it
-# otherwise than _parse does.
-_OLDER_JAVA_DIFFERS = re.compile(rb"\\(?:u[0-9a-fA-F]{0,3}+)?+(?:[\r\n]|\Z)")
+# A backslash ending a line or the file, or a "\u" not followed by four hex
+# digits: what a file needs before Java 7 or 8 reads it otherwise than _parse
+# does.
+_OLDER_JAVA_DIFFERS = re.compile(rb"\\(?:[\r\n]|\Z)|\\u(?![0-9a-fA-F]{4})")
 
-# A "\u" not followed by four hex digits. Java 11 reads a file as _parse does
-# unless one is cut off by the end of a key or value, which needs this.
+# A "\u" not followed by four hex digits: what a file needs before Java 11
+# reads it otherwise than _parse does, by completing one cut off by the end of a
+# key or value or by throwing on one.
 _SHORT_UNICODE_ESCAPE = re.compile(rb"\\u(?![0-9a-fA-F]{4})")
 
 # The escape a key or value ends inside: an unpaired backslash, or one with
@@ -944,37 +949,34 @@ def _java_convert(buf: bytearray, start: int, end: int) -> str:
 
 def _older_java_load(
     content: bytes, *, legacy: bool
-) -> tuple[dict[str, str] | None, dict[str, str] | None]:
+) -> tuple[dict[str, str], dict[str, str]]:
     """Return what ``Properties.load`` reads with the reader *legacy* picks.
 
     With it, Java 8's reading and then Java 7's; without it, Java 11's, which
-    is the first (:func:`_older_java_lines`). Each key's last value, or ``None``
-    where it throws.
+    is the first (:func:`_older_java_lines`). Each key's last value, up to the
+    line load throws on where it throws: the properties a server up to
+    Minecraft 1.13.2 starts with then.
     """
 
     props: dict[str, str] = {}
-    try:
-        for buf, length, java7_length in _older_java_lines(content, legacy=legacy):
-            if java7_length != length:  # the file's last line
-                return _with_line(props, buf, length), _with_line(
-                    props, buf, java7_length
-                )
+    for buf, length, java7_length in _older_java_lines(content, legacy=legacy):
+        if java7_length != length:  # the file's last line
+            return _with_line(props, buf, length), _with_line(props, buf, java7_length)
+        try:
             key, value = _java_property(buf, length)
-            props[key] = value
-    except _Refused:
-        return None, None
+        except _Refused:
+            break
+        props[key] = value
     return props, props
 
 
-def _with_line(
-    props: dict[str, str], buf: bytearray, length: int
-) -> dict[str, str] | None:
-    """Return *props* with the property of ``buf[:length]``, or ``None`` if refused."""
+def _with_line(props: dict[str, str], buf: bytearray, length: int) -> dict[str, str]:
+    """Return *props* with the property ``buf[:length]`` holds, unless load throws."""
 
     try:
         key, value = _java_property(buf, length)
     except _Refused:
-        return None
+        return props
     return {**props, key: value}
 
 
@@ -984,22 +986,19 @@ def _older_java_readings(
     """Return what ``Properties.load`` of Java 7, 8 and 11 reads, by version.
 
     Each key's last value, as each reads *content* through an ``InputStream``,
-    as a server before Minecraft 1.20 does. *props* is :func:`_parse`'s reading
-    of *content*, which is theirs too where the file gives them no line to read
-    otherwise, and where one of them throws, as everywhere in this module.
+    as a server before Minecraft 1.20 does, up to the line it throws on where
+    it throws (:func:`_older_java_load`). *props* is :func:`_parse`'s reading of
+    *content*, which is theirs too where the file gives them no line to read
+    otherwise.
     """
 
     parsed = {prop.key: prop.value for prop in props}
     readings = dict.fromkeys(_OLDER_JAVA_VERSIONS, parsed)
     if not _OLDER_JAVA_DIFFERS.search(content):
         return readings
-    java8, java7 = _older_java_load(content, legacy=True)
-    java11 = None
+    readings[8], readings[7] = _older_java_load(content, legacy=True)
     if _SHORT_UNICODE_ESCAPE.search(content):
-        java11, _ = _older_java_load(content, legacy=False)
-    for java, reading in ((7, java7), (8, java8), (11, java11)):
-        if reading is not None:
-            readings[java] = reading
+        readings[11], _ = _older_java_load(content, legacy=False)
     return readings
 
 
@@ -1043,8 +1042,12 @@ def changed_platform_managed_keys(
     reported. Respelling a line without changing the value it parses to is not a
     change, because the server reads the same thing either way (issue #2811).
     A change only the Java 7, 8 or 11 of an older Minecraft reads, where its
-    ``Properties.load`` reads a line otherwise than :func:`_parse` does, is
-    reported too (:func:`_older_java_readings`, issue #5050).
+    ``Properties.load`` reads a line otherwise than :func:`_parse` does or throws
+    where :func:`_parse` reads on, is reported too (:func:`_older_java_readings`,
+    issue #5050). Where it throws, it is the properties read before the throw
+    that count: a server up to Minecraft 1.13.2 starts with them. A change that
+    leaves such a Java reading a key as :func:`_parse` reads it is not reported,
+    so a write that repairs a file it throws on is never refused.
 
     Never decodes as UTF-8: a ``server.properties`` is not required to be valid
     UTF-8 (a latin-1 ``motd`` is ordinary), and a guard that raised on one would
@@ -1081,11 +1084,12 @@ def changed_platform_managed_keys(
     if _OLDER_JAVA_DIFFERS.search(current) or _OLDER_JAVA_DIFFERS.search(incoming):
         before = _older_java_readings(current, current_props)
         after = _older_java_readings(incoming, incoming_props)
+        parsed = {prop.key: prop.value for prop in incoming_props}
         for java in _OLDER_JAVA_VERSIONS:
             changed.update(
                 key
                 for key in PLATFORM_MANAGED_KEYS
-                if before[java].get(key) != after[java].get(key)
+                if after[java].get(key) not in (before[java].get(key), parsed.get(key))
             )
     if at_rest:
         changed.discard(_RCON_PASSWORD_KEY)

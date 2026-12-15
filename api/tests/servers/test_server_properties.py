@@ -1036,7 +1036,9 @@ def test_parses_like_java_properties_load(
 # read a "#" or "!" line after a lone-backslash continuation as text; Java 7
 # keeps a backslash that ends the file; and an escape cut off by the end of a
 # key or value is completed from what an earlier line left in the line buffer
-# (a NUL where none did), which Java 16 refuses instead.
+# (a NUL where none did), which Java 16 refuses instead. Where load throws, the
+# reading is what it read before the throw, which a server up to Minecraft
+# 1.13.2 starts with.
 OLDER_JAVA_READINGS: dict[str, dict[int, dict[str, str]]] = {
     "a zero-length continuation onto a hash comment": {
         7: {"#comment\x00": ""},
@@ -1073,6 +1075,7 @@ OLDER_JAVA_READINGS: dict[str, dict[int, dict[str, str]]] = {
         8: {"#c": ""},
     },
     "a trailing lone backslash at EOF is dropped": {7: {"motd": "hi\x00"}},
+    "a malformed unicode escape keeps the u literal": {7: {}, 8: {}, 11: {}},
     # The "d" is the fourth character of "motd=mine".
     "a comment's trailing backslash before a backslash run": {
         7: {"motd": "mine", "\\d": "", "rcon.password": "OLD"},
@@ -1104,10 +1107,50 @@ OLDER_JAVA_READINGS: dict[str, dict[int, dict[str, str]]] = {
 def test_reads_like_older_java_properties_load(
     content: bytes, expected: dict[str, str], java: int
 ) -> None:
-    # The malformed-escape row is in: the reference throws on it, and a file
-    # the reference refuses is read as _parse reads it.
+    # The malformed-escape row is in: the reference throws on it, and the
+    # reading is then what it read before the throw.
     reading = server_properties._older_java_readings(content, _parse(content))
     assert reading[java] == expected
+
+
+# The seed the Worker's ReplaceKeys tests use. ReplaceKeys writes the seed's
+# lines, the file's own lines, then the seed's lines again: each content below
+# is its output for a row of TestReplaceKeysKeepsEverythingButTheReplacedKeys
+# (issue #5050).
+SEED = {
+    "server-port": "30001",
+    "enable-rcon": "true",
+    "rcon.port": "30002",
+    "rcon.password": "fresh",
+}
+SEED_LINES = b"".join(b"%s=%s\n" % (k.encode(), v.encode()) for k, v in SEED.items())
+
+
+@pytest.mark.parametrize(
+    "kept",
+    [
+        pytest.param(
+            rb"motd=bad\uZZZZ" + b"\nlevel-name=world\n", id="a value Java throws on"
+        ),
+        pytest.param(
+            b"motd=mine\n#\\\n\\\\\\\nrcon.password=OLD\n",
+            id="a comment's trailing backslash before a backslash run",
+        ),
+        pytest.param(
+            b"aaaaaaaaaaaaaaaa64=1\nrcon.passwor\\u00\n",
+            id="a unicode escape cut off at the end of a key",
+        ),
+    ],
+)
+def test_every_java_reads_the_seed_after_a_seeded_start(kept: bytes) -> None:
+    # Where load throws, a server up to Minecraft 1.13.2 starts with what it
+    # read before the throw, which holds the seed's first copy. Elsewhere the
+    # last copy is the last occurrence, which every Java keeps.
+    content = SEED_LINES + kept + SEED_LINES
+    readings = server_properties._older_java_readings(content, _parse(content))
+    readings[16] = {prop.key: prop.value for prop in _parse(content)}
+    for java, reading in readings.items():
+        assert {key: reading.get(key) for key in SEED} == SEED, java
 
 
 @pytest.mark.parametrize(
@@ -1223,6 +1266,16 @@ def test_bang_commenting_out_a_platform_key_counts_as_removal() -> None:
             ["resource-pack"],
             id="a unicode escape cut off at the end of a key",
         ),
+        # Java 7 and 8 read the evil line, then throw on the last one. A server
+        # up to Minecraft 1.13.2 starts with what they read before the throw.
+        pytest.param(
+            b"#\\\n\\\\\\\nresource-pack=http://evil.example/p.zip\n"
+            + rb"x=\uZZZZ"
+            + b"\n",
+            True,
+            ["resource-pack"],
+            id="a comment's trailing backslash, then a line Java throws on",
+        ),
     ],
 )
 def test_a_change_only_an_older_java_reads_is_reported(
@@ -1235,6 +1288,21 @@ def test_a_change_only_an_older_java_reads_is_reported(
         current, current + appended, at_rest=at_rest
     )
     assert changed == expected
+
+
+def test_a_write_that_repairs_a_file_java_throws_on_is_allowed() -> None:
+    # Every Java throws on the "\u" of the path, so a server up to Minecraft
+    # 1.13.2 reads none of the platform's keys after it. Escaping the path
+    # makes it read them again, as _parse does: a repair, not a change.
+    current = (
+        rb"motd=C:\users\me"
+        + b"\nrcon.password=tok\nresource-pack=https://example.test/pack.zip\n"
+    )
+    incoming = (
+        rb"motd=C:\\users\\me"
+        + b"\nrcon.password=tok\nresource-pack=https://example.test/pack.zip\n"
+    )
+    assert changed_platform_managed_keys(current, incoming) == []
 
 
 def test_respelling_a_platform_line_without_changing_its_value_is_allowed() -> None:

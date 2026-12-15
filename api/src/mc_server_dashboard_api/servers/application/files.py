@@ -41,6 +41,7 @@ one at rest, and a retained version, from its stored size before reading it
 from __future__ import annotations
 
 import asyncio
+import functools
 import gzip
 import logging
 import lzma
@@ -52,6 +53,7 @@ import uuid
 import zipfile
 import zlib
 from collections.abc import AsyncGenerator, AsyncIterator, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
@@ -151,6 +153,16 @@ MAX_EDIT_BYTES = 4 * 1024 * 1024
 # The one ``server.properties`` Mojang's server reads (issue #2623). A write to
 # this path is checked against the platform-managed key set before it lands.
 _PROPERTIES_REL_PATH = "server.properties"
+
+# The thread that check runs on. A pool of its own, as a large request body's
+# parse has (http_request_text), so a storm of crafted files, each seconds of
+# parsing for every Java the guard reads it as (issue #5050), queues only behind
+# itself and never fills asyncio's default executor, which the fs Storage and
+# the sweep run on. One thread, so the storm takes no more of the GIL than one
+# check does.
+_PROPERTIES_GUARD_EXECUTOR = ThreadPoolExecutor(
+    max_workers=1, thread_name_prefix="properties-guard"
+)
 
 # The Worker's generation marker (worker scratchformat.GenerationMarkerFile). The
 # Worker stamps it at the working-set root on every hydrate and treats every root
@@ -593,8 +605,11 @@ async def _refuse_platform_key_change(
 
     if len(incoming) > MAX_EDIT_BYTES:
         raise FileTooLargeError(str(len(incoming)))
-    changed = await asyncio.to_thread(
-        changed_platform_managed_keys, current, incoming, at_rest=at_rest
+    changed = await asyncio.get_running_loop().run_in_executor(
+        _PROPERTIES_GUARD_EXECUTOR,
+        functools.partial(
+            changed_platform_managed_keys, current, incoming, at_rest=at_rest
+        ),
     )
     if changed:
         raise PlatformManagedKeyError(changed[0])
