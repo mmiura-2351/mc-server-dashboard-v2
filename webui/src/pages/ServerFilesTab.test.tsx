@@ -2392,9 +2392,9 @@ describe("ServerFilesTab history + rollback", () => {
   });
 
   // A version over 4 MiB has no preview to show after its rollback (#4097), so
-  // the text from before it stays in view until the read lands: what is typed
-  // into it then is not kept, and the read's 413 leaves nothing to save.
-  it("saves nothing typed while a rollback's read is in flight (#5044)", async () => {
+  // the text from before it leaves the view until the read lands (#5117), and
+  // the read's 413 leaves nothing to save.
+  it("offers no old text to type into while a rollback's read is in flight (#5044)", async () => {
     let reads = 0;
     let refuse: (error: unknown) => void = () => {};
     mockApi.get.mockImplementation((path: string) => {
@@ -2438,7 +2438,7 @@ describe("ServerFilesTab history + rollback", () => {
     await screen.findByText(t("files.rolledBack"));
     await waitFor(() => expect(reads).toBe(2));
     fireEvent.keyDown(document, { key: "Escape" });
-    fireEvent.change(editor, { target: { value: "small current\ntyped\n" } });
+    expect(editor).not.toBeInTheDocument();
     await act(async () => {
       refuse(new ApiError(413, { reason: "file_too_large" }));
     });

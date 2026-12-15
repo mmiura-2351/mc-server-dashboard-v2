@@ -2597,6 +2597,12 @@ function Viewer({
         { signal },
       ) as Promise<FileContent>,
   });
+  // A draft is an edit of the cached content, so it goes when a rollback drops
+  // that content (#5117): one typed into a viewer reopened before the rollback
+  // answered, or into the old text as it answered, included.
+  if (content.data === undefined && draft !== null) {
+    setDraft(null);
+  }
 
   const save = useMutation({
     // Written back in the charset the file was read in (issue #2851).
@@ -2656,13 +2662,6 @@ function Viewer({
   const contentTooLarge =
     draft === null &&
     (contentState.kind === "pending" ? settledTooLarge : refusedForSize);
-  // When the last rollback landed. Until a read settles after it, the text in
-  // view may be from before it, unless a preview put the version's own there
-  // (#4097): the editor takes no typing then, so nothing typed into that text
-  // is saved over the rollback (#5044).
-  const [rolledBackAt, setRolledBackAt] = useState(0);
-  const rereading =
-    Math.max(content.dataUpdatedAt, content.errorUpdatedAt) < rolledBackAt;
 
   // A 403 read means the cached capabilities are stale (#3361).
   useEffect(() => {
@@ -2671,7 +2670,15 @@ function Viewer({
     }
   }, [content.isError, content.error, onForbidden]);
 
-  if (contentState.kind === "pending" && !contentTooLarge) {
+  // Whether a read has put the file's content in view. A rollback drops the
+  // cached content, so the read after it is pending again (#5117): the head,
+  // and an open History drawer, stay through it.
+  const [shown, setShown] = useState(false);
+  if (contentState.kind === "data" && !shown) {
+    setShown(true);
+  }
+
+  if (contentState.kind === "pending" && !contentTooLarge && !shown) {
     return <p className="sub">{t("files.loading")}</p>;
   }
   // Error when there is nothing to show (initial load failed) or the file is
@@ -2684,7 +2691,8 @@ function Viewer({
     );
   }
 
-  // The current file's content (base64), or `null` when it is too large.
+  // The current file's content (base64), or `null` when it is too large or
+  // read again after a rollback.
   const current =
     contentState.kind === "data" && !contentTooLarge
       ? contentState.data.content_base64
@@ -2779,16 +2787,21 @@ function Viewer({
           heldReason={heldReason}
           onClose={() => setHistoryOpen(false)}
           onRolledBack={(versionId) => {
-            setRolledBackAt(Date.now());
-            // A previewed version's text is known: it replaces the cached one
-            // before the draft goes, as a save's does (#4097).
+            // A version's text the drawer read, for a preview or a diff, is
+            // known: it replaces the cached one before the draft goes, as a
+            // save's does (#4097). Any other drops the cached text, which is
+            // from before the rollback: the viewer, this one or one reopened,
+            // waits for the read and shows its text or its error, so no text
+            // from before the rollback is offered to a Save (#5117).
             const restored = queryClient.getQueryData<FileContent>(
               versionContentKey(communityId, serverId, path, versionId),
             );
             if (restored !== undefined) {
               queryClient.setQueryData(contentKey, restored);
+              queryClient.invalidateQueries({ queryKey: contentKey });
+            } else {
+              queryClient.resetQueries({ queryKey: contentKey });
             }
-            queryClient.invalidateQueries({ queryKey: contentKey });
             setDraft(null);
           }}
           onChangeError={(error, refresh) =>
@@ -2802,9 +2815,13 @@ function Viewer({
         />
       )}
       {current === null ? (
-        <p className="field-error">
-          {t(fileTooLargePresentation(running).key)}
-        </p>
+        contentTooLarge ? (
+          <p className="field-error">
+            {t(fileTooLargePresentation(running).key)}
+          </p>
+        ) : (
+          <p className="sub">{t("files.loading")}</p>
+        )
       ) : isText ? (
         <>
           {running && canEdit && (
@@ -2818,10 +2835,10 @@ function Viewer({
           <textarea
             className="file-editor"
             spellCheck={false}
-            readOnly={!canEdit || rereading}
+            readOnly={!canEdit}
             aria-label={t("files.editorLabel")}
             value={draft ?? decoded.text}
-            onChange={rereading ? undefined : (e) => setDraft(e.target.value)}
+            onChange={(e) => setDraft(e.target.value)}
           />
         </>
       ) : (

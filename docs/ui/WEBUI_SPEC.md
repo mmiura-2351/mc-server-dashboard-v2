@@ -1377,13 +1377,14 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   first, since a download needs it stopped. The read's `413 file_too_large`
   decides, whatever size the listing shows. One that answers a refetch drops
   the cached text as a `404` does, unless the editor holds a draft, which
-  stays to be saved. After a rollback without a preview of the version
-  (#4097), as for one over 4 MiB, the text in view may be from before the
-  rollback: while the rollback's re-read is in flight in the open viewer, the
-  editor is read-only. Three paths still let that text be saved over the
-  rollback (#5117): a re-read that fails, which frees the editor with no
-  error shown; a viewer closed and reopened before the re-read lands; and
-  input in the render before read-only takes effect. The history drawer's
+  stays to be saved. After a rollback that succeeds, the editor shows the
+  version's text at once if the history drawer has read it, for its preview
+  or for "Show changes" (#4097). Otherwise, as always for a version over
+  4 MiB, which has no preview, the tab drops the text it held for the file
+  and any draft over it: the viewer, still open or closed and reopened, says
+  "Loading…" in place of the editor until the file is read again, then shows
+  the new text or the read's error. So none of the text from before the
+  rollback is offered to a Save over it (#5117). The history drawer's
   preview of a version over 4 MiB says it is too large to preview, from the
   same `413`.
 - A folder whose listing answers 404 is gone: on the object backend a folder
