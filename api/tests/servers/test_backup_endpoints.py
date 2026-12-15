@@ -1000,6 +1000,81 @@ def test_a_restore_refused_for_a_large_server_properties_says_why(
     assert read_tar(live) == {"keep.txt": b"prior"}
 
 
+def _restore_properties_through_the_route(
+    backend: str, tmp_path: Path, properties: bytes
+) -> tuple[httpx2.Response, BackupHealth | None, dict[str, bytes]]:
+    """Restore a backup holding ``properties`` over a working set holding only
+    ``keep.txt``; return the answer, the backup's recorded health, and the
+    working set after it."""
+
+    community_id, server_id = uuid.uuid4(), uuid.uuid4()
+    storage: Storage = (
+        FsStorage(tmp_path)
+        if backend == "fs"
+        else ObjectStorage(faulty_s3_factory(FakeS3Store(), Faults()))
+    )
+    scope = (StorageCommunityId(community_id), StorageServerId(server_id))
+
+    async def _seed() -> str:
+        handle = await storage.begin_snapshot(*scope)
+        await storage.write_snapshot(handle, tar_stream({"keep.txt": b"prior"}))
+        await storage.commit_snapshot(handle)
+        archive = region_targz({"server.properties": properties})
+        key = await storage.put_backup(*scope, stream_of(archive))
+        return key.value
+
+    resp, _, backups, backup = _force_restore_through_the_route(
+        backup_store=StorageBackupStoreAdapter(storage=storage),
+        file_store=StorageFileStoreAdapter(storage=storage),
+        storage_ref=asyncio.run(_seed()),
+        community_id=community_id,
+        server_id=server_id,
+        force=False,
+    )
+    persisted = asyncio.run(backups.get_by_id(backup.id))
+    live = asyncio.run(drain(storage.open_hydrate_source(*scope)))
+    return resp, None if persisted is None else persisted.health, read_tar(live)
+
+
+@pytest.mark.parametrize("backend", ["fs", "object"])
+def test_a_restore_the_platform_keys_would_take_past_4_mib_is_refused(
+    backend: str, tmp_path: Path
+) -> None:
+    # A root server.properties of 4 MiB, which a backup may hold (issue
+    # #5065), grows past it once the restore re-applies the platform keys
+    # (issue #5115), and the Worker would refuse to start the server. Refused
+    # before the publish, so the working set is the prior one. The cause is
+    # this server's keys, not the archive, so the backup is not marked.
+    resp, health, live = _restore_properties_through_the_route(
+        backend, tmp_path, b"#" * (4 * 1024 * 1024)
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "backup_unreadable"
+    assert "server.properties" in resp.json()["detail"]
+    assert "4194304 bytes" in resp.json()["detail"]
+    assert health is BackupHealth.HEALTHY
+    assert live == {"keep.txt": b"prior"}
+
+
+@pytest.mark.parametrize("backend", ["fs", "object"])
+def test_a_restore_whose_server_properties_stays_at_4_mib_publishes_it(
+    backend: str, tmp_path: Path
+) -> None:
+    # A file that already carries this server's keys (it has no game port)
+    # stays at 4 MiB once they are re-applied, so it restores (issue #5115).
+    keys = b"enable-rcon=true\nrcon.port=25575\nrcon.password=secret\n"
+    properties = keys + b"#" * (4 * 1024 * 1024 - len(keys) - 1) + b"\n"
+
+    resp, health, live = _restore_properties_through_the_route(
+        backend, tmp_path, properties
+    )
+
+    assert resp.status_code == 204
+    assert health is BackupHealth.HEALTHY
+    assert live == {"server.properties": properties}
+
+
 @pytest.mark.parametrize(
     ("step", "status"),
     [("quarantine", 500), ("properties", 503), ("plugin_listing", 500)],
