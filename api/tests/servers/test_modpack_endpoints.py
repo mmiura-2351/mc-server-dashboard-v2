@@ -1,8 +1,10 @@
-"""Endpoint tests for creating a server from an uploaded ``.mrpack`` (#4987).
+"""Endpoint tests for creating a server from a ``.mrpack`` (#4987), uploaded
+or picked from Modrinth.
 
 Each request runs the real :class:`CreateServerFromModpack` over in-memory
 fakes: the catalog, the CDN, the plugin cache, the file store and the unit of
-work. No test reaches Modrinth or its CDN.
+work. A test of a catalog route that runs the real catalog adapters answers
+their requests with a mock transport. No test reaches Modrinth or its CDN.
 """
 
 from __future__ import annotations
@@ -13,7 +15,8 @@ import io
 import json
 import uuid
 import zipfile
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, replace
 from typing import Any
 
 import httpx2
@@ -77,6 +80,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerName,
     ServerType,
 )
+from mc_server_dashboard_api.versions.adapters import ssrf_guard
 from tests.client_utils import enter_client
 from tests.identity.fakes import make_user
 from tests.servers.fakes import (
@@ -974,3 +978,430 @@ def test_a_jar_already_in_the_cache_is_written_to_it_again(
     assert env.catalog.downloads == (
         [] if named_by_a_row else [_url("mods/cached.jar", jar)]
     )
+
+
+# --- Picking a pack from Modrinth (PR 3): the three catalog routes ----------
+
+_CATALOG_URL = f"/api/communities/{_COMMUNITY}/servers/modpack/catalog"
+_SEARCH_URL = f"/api/communities/{_COMMUNITY}/modpacks/search"
+_PROJECT_URL = f"/api/communities/{_COMMUNITY}/modpacks/projects"
+_PACK_URL = "https://cdn.modrinth.com/data/PackProj/versions/pack-v1/pack.mrpack"
+_CATALOG_BODY = {"name": "pack-server", "project_id": "a-pack", "version_id": "pack-v1"}
+
+
+def _modrinth(
+    monkeypatch: pytest.MonkeyPatch,
+    handler: Callable[[httpx2.Request], httpx2.Response],
+) -> list[httpx2.Request]:
+    """Answer every request of the real catalog adapters with ``handler``,
+    each download host resolving to a public address. Returns the requests
+    sent, which go to Modrinth's API or, pinned, to its CDN."""
+
+    async def _public(_host: str) -> list[str]:
+        return ["93.184.216.34"]
+
+    monkeypatch.setattr(ssrf_guard, "_async_resolve_host", _public)
+    sent: list[httpx2.Request] = []
+
+    def _record(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request)
+        return handler(request)
+
+    real_init = httpx2.AsyncClient.__init__
+
+    def patched_init(self_client: httpx2.AsyncClient, **kwargs: Any) -> None:
+        kwargs["transport"] = httpx2.MockTransport(_record)
+        real_init(self_client, **kwargs)
+
+    monkeypatch.setattr(httpx2.AsyncClient, "__init__", patched_init)
+    return sent
+
+
+def _version_json(
+    version_id: str, *, loaders: list[str], game_versions: list[str]
+) -> dict[str, object]:
+    return {
+        "id": version_id,
+        "project_id": "PackProj",
+        "version_number": version_id,
+        "name": version_id,
+        "game_versions": game_versions,
+        "loaders": loaders,
+        "date_published": "2026-01-01T00:00:00Z",
+        "dependencies": [],
+        "files": [
+            {
+                "url": _PACK_URL,
+                "filename": "pack.mrpack",
+                "size": 1024,
+                "primary": True,
+                "hashes": {"sha1": "0" * 40, "sha512": "0" * 128},
+            }
+        ],
+    }
+
+
+def _pack_version(
+    env: _Env,
+    pack: bytes,
+    *,
+    sha512: str | None = None,
+    files: list[CatalogFile] | None = None,
+) -> None:
+    """Seed the modpack project ``a-pack`` with the version ``pack-v1``, whose
+    ``.mrpack`` is ``pack`` on the fake CDN, unless ``files`` replace it."""
+
+    env.catalog.seed_file(_PACK_URL, pack)
+    pack_file = CatalogFile(
+        url=_PACK_URL,
+        filename="pack.mrpack",
+        size=len(pack),
+        sha512=hashlib.sha512(pack).hexdigest() if sha512 is None else sha512,
+        primary=True,
+    )
+    env.catalog.seed_project(
+        CatalogProject(
+            project_id="PackProj",
+            slug="a-pack",
+            title="A Pack",
+            description="",
+            body="",
+            author="someone",
+            icon_url=None,
+            downloads=0,
+            categories=["fabric"],
+            game_versions=["1.20.1"],
+            loaders=["fabric"],
+        ),
+        [
+            CatalogVersion(
+                version_id="pack-v1",
+                version_number="1.2.3",
+                name="1.2.3",
+                game_versions=["1.20.1"],
+                loaders=["fabric"],
+                files=[pack_file] if files is None else files,
+                date_published="2026-01-01T00:00:00Z",
+            )
+        ],
+    )
+
+
+def test_the_search_asks_for_fabric_and_forge_modpacks_and_returns_the_hits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hit = {
+        "project_id": "PackProj",
+        "project_type": "modpack",
+        "slug": "a-pack",
+        "title": "A Pack",
+        "description": "About a pack",
+        "author": "someone",
+        "icon_url": None,
+        "downloads": 7,
+        "categories": ["fabric"],
+        "versions": ["1.20.1"],
+    }
+    sent = _modrinth(
+        monkeypatch,
+        lambda request: httpx2.Response(
+            200, json={"hits": [hit], "total_hits": 31, "offset": 30, "limit": 10}
+        ),
+    )
+
+    # The catalog the route assembles: the router over the real adapters.
+    resp = _client(_env()).get(
+        _SEARCH_URL, params={"q": "pack", "limit": 10, "offset": 30}
+    )
+
+    assert resp.status_code == 200, resp.text
+    [request] = sent
+    assert (request.url.host, request.url.path) == ("api.modrinth.com", "/v2/search")
+    params = request.url.params
+    assert json.loads(params["facets"]) == [
+        ["project_type:modpack"],
+        ["categories:fabric", "categories:forge"],
+    ]
+    assert (params["query"], params["limit"], params["offset"]) == ("pack", "10", "30")
+    assert resp.json() == {
+        "hits": [
+            {
+                "project_id": "PackProj",
+                "slug": "a-pack",
+                "title": "A Pack",
+                "description": "About a pack",
+                "author": "someone",
+                "icon_url": None,
+                "downloads": 7,
+                "categories": ["fabric"],
+                "latest_game_versions": ["1.20.1"],
+            }
+        ],
+        "total_hits": 31,
+        "offset": 30,
+        "limit": 10,
+    }
+
+
+def test_the_project_route_returns_the_project_and_every_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project = {
+        "id": "PackProj",
+        "slug": "a-pack",
+        "title": "A Pack",
+        "description": "About a pack",
+        "body": "",
+        "downloads": 7,
+        "categories": ["fabric"],
+        "game_versions": ["1.20.1", "1.21.1"],
+        "loaders": ["fabric", "quilt"],
+    }
+    versions = [
+        _version_json("v2", loaders=["quilt"], game_versions=["1.21.1"]),
+        _version_json("v1", loaders=["fabric"], game_versions=["1.20.1"]),
+    ]
+    answers = {"/v2/project/a-pack": project, "/v2/project/a-pack/version": versions}
+    sent = _modrinth(
+        monkeypatch,
+        lambda request: httpx2.Response(200, json=answers[request.url.path]),
+    )
+
+    resp = _client(_env()).get(f"{_PROJECT_URL}/a-pack")
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert (body["project"]["project_id"], body["project"]["title"]) == (
+        "PackProj",
+        "A Pack",
+    )
+    assert [
+        (v["version_id"], v["loaders"], v["game_versions"]) for v in body["versions"]
+    ] == [("v2", ["quilt"], ["1.21.1"]), ("v1", ["fabric"], ["1.20.1"])]
+    # The versions are not narrowed to a loader or a game version.
+    [listing] = [r for r in sent if r.url.path == "/v2/project/a-pack/version"]
+    assert dict(listing.url.params) == {}
+
+
+def test_the_catalog_route_creates_the_server_the_upload_of_its_pack_creates() -> None:
+    files = [
+        ("mods/a.jar", b"jar a", None),
+        ("mods/b.jar", b"jar b", {"server": "unsupported"}),
+        ("config/c.json", b"{}", None),
+        ("resourcepacks/r.zip", b"rp", {"server": "unsupported"}),
+    ]
+    pack = _mrpack(
+        _index(
+            [
+                _entry(path, data, environment=environment)
+                for path, data, environment in files
+            ]
+        ),
+        {"overrides/config/d.toml": b"d", "overrides/mods/e.jar": b"jar e"},
+    )
+
+    def seeded() -> _Env:
+        env = _env()
+        _known(env, b"jar a", project_id="proj-a")
+        for path, data, _environment in files:
+            env.catalog.seed_file(_url(path, data), data)
+        return env
+
+    uploaded = seeded()
+    upload = _post(_client(uploaded), pack)
+    picked = seeded()
+    _pack_version(picked, pack)
+
+    resp = _client(picked).post(_CATALOG_URL, json=_CATALOG_BODY)
+
+    assert upload.status_code == 201, upload.text
+    assert resp.status_code == 201, resp.text
+
+    def server(body: dict[str, Any]) -> tuple[object, ...]:
+        s = body["server"]
+        return (s["name"], s["server_type"], s["mc_version"], s["game_port"])
+
+    def rows(env: _Env) -> list[tuple[object, ...]]:
+        return sorted(
+            (
+                row.rel_path,
+                row.source,
+                row.source_project_id,
+                row.source_version_id,
+                row.checksum_sha512,
+                row.sha256,
+                row.side,
+                row.enabled,
+            )
+            for row in env.uow.plugins.by_id.values()
+        )
+
+    assert server(resp.json()) == server(upload.json())
+    assert resp.json()["modpack"] == upload.json()["modpack"]
+    assert rows(picked) == rows(uploaded)
+    assert len(rows(picked)) == 3
+    assert picked.file_store.files == uploaded.file_store.files
+    assert picked.catalog.downloads == [_PACK_URL, *uploaded.catalog.downloads]
+
+
+def test_a_pack_whose_sha512_is_not_the_catalogs_is_502_and_creates_nothing() -> None:
+    env = _env()
+    pack = _mrpack(_index([_served(env, "config/c.json", b"{}")]))
+    _pack_version(env, pack, sha512=hashlib.sha512(b"another pack").hexdigest())
+
+    resp = _client(env).post(_CATALOG_URL, json=_CATALOG_BODY)
+
+    assert resp.status_code == 502
+    assert resp.json()["reason"] == "checksum_mismatch"
+    assert env.uow.servers.by_id == {}
+    assert env.catalog.downloads == [_PACK_URL]
+
+
+def test_a_version_with_no_mrpack_file_is_404() -> None:
+    env = _env()
+    url = "https://cdn.modrinth.com/data/PackProj/versions/pack-v1/bundle.zip"
+    _pack_version(
+        env,
+        b"",
+        files=[
+            CatalogFile(
+                url=url,
+                filename="bundle.zip",
+                size=1,
+                sha512=hashlib.sha512(b"z").hexdigest(),
+                primary=True,
+            )
+        ],
+    )
+
+    resp = _client(env).post(_CATALOG_URL, json=_CATALOG_BODY)
+
+    assert resp.status_code == 404
+    assert resp.json()["reason"] == "catalog_project_not_found"
+    assert env.uow.servers.by_id == {}
+    assert env.catalog.downloads == []
+
+
+def test_a_pack_over_the_body_limit_stops_its_download_and_is_413(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cap, chunk = 64 * 1024, 16 * 1024
+    chunks_sent = 0
+
+    class _Endless(httpx2.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            nonlocal chunks_sent
+            while chunks_sent < 1000:
+                chunks_sent += 1
+                yield b"x" * chunk
+
+    def _answer(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/v2/project/a-pack/version":
+            versions = [_version_json("pack-v1", loaders=["fabric"], game_versions=[])]
+            return httpx2.Response(200, json=versions)
+        # The CDN, reached at its pinned address under its own name.
+        assert request.headers["host"] == "cdn.modrinth.com"
+        return httpx2.Response(200, stream=_Endless())
+
+    _modrinth(monkeypatch, _answer)
+    env = _env(max_upload_bytes=cap)
+    client = _client(env)
+    # The creation over the catalog the route assembles: the router over the
+    # real adapters.
+    use_case = replace(env.use_case, catalog=get_catalog_provider())
+    _shared_app.dependency_overrides[get_create_server_from_modpack] = lambda: use_case
+
+    resp = client.post(_CATALOG_URL, json=_CATALOG_BODY)
+
+    assert resp.status_code == 413
+    assert resp.json()["reason"] == "file_too_large"
+    # Stopped once the bytes received passed the cap, not at the body's end.
+    assert chunks_sent == cap // chunk + 1
+    assert env.uow.servers.by_id == {}
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("filename", None),
+        ("filename", 5),
+        ("url", 5),
+        ("url", None),
+        ("url", [_PACK_URL]),
+        ("url", _PACK_URL + "\ud800"),
+    ],
+    ids=[
+        "filename-null",
+        "filename-number",
+        "url-number",
+        "url-null",
+        "url-list",
+        "url-lone-surrogate",
+    ],
+)
+def test_a_malformed_version_file_is_502_and_fetches_nothing(
+    monkeypatch: pytest.MonkeyPatch, field: str, value: object
+) -> None:
+    version: dict[str, Any] = _version_json(
+        "pack-v1", loaders=["fabric"], game_versions=[]
+    )
+    version["files"][0][field] = value
+    # A lone surrogate goes on the wire escaped, as ``\ud800``.
+    answer = json.dumps([version]).encode()
+    sent = _modrinth(monkeypatch, lambda request: httpx2.Response(200, content=answer))
+    env = _env()
+    client = _client(env)
+    use_case = replace(env.use_case, catalog=get_catalog_provider())
+    _shared_app.dependency_overrides[get_create_server_from_modpack] = lambda: use_case
+
+    resp = client.post(_CATALOG_URL, json=_CATALOG_BODY)
+
+    assert resp.status_code == 502
+    assert resp.json()["reason"] == "catalog_upstream_failed"
+    assert [request.url.path for request in sent] == ["/v2/project/a-pack/version"]
+    assert env.uow.servers.by_id == {}
+
+
+@pytest.mark.parametrize(
+    "url",
+    [f"{_SEARCH_URL}?q={'a' * 257}", f"{_PROJECT_URL}/{'a' * 65}"],
+    ids=["search-query", "project-id"],
+)
+def test_a_query_or_project_id_over_its_cap_is_422_before_modrinth_is_asked(
+    monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    sent = _modrinth(monkeypatch, lambda request: httpx2.Response(500))
+
+    resp = _client(_env()).get(url)
+
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == "validation_error"
+    assert sent == []
+
+
+@pytest.mark.parametrize(
+    ("method", "url", "body"),
+    [
+        ("GET", _SEARCH_URL, None),
+        ("GET", f"{_PROJECT_URL}/a-pack", None),
+        ("POST", _CATALOG_URL, _CATALOG_BODY),
+    ],
+    ids=["search", "project", "create"],
+)
+def test_a_member_without_server_create_is_403_on_each_catalog_route(
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    url: str,
+    body: dict[str, str] | None,
+) -> None:
+    sent = _modrinth(monkeypatch, lambda request: httpx2.Response(500))
+    env = _env()
+    pack = _mrpack(_index())
+    _pack_version(env, pack)
+
+    resp = _client(env, allow=False).request(method, url, json=body)
+
+    assert resp.status_code == 403
+    assert sent == []
+    assert env.catalog.downloads == []
+    assert env.uow.servers.by_id == {}
