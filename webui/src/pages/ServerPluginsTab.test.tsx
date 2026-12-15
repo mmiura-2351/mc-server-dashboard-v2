@@ -744,6 +744,34 @@ describe("ServerPluginsTab .mrpack download (#4990)", () => {
   });
 });
 
+describe("ServerPluginsTab client-modpack download of a deleted server (#5102)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  // The client-mods routes answer 404 not_found for a server that is gone.
+  it.each(["Download client modpack", "Download .mrpack"])(
+    "%s on a 404 says the server no longer exists, not a mod",
+    async (label) => {
+      mockDownload.downloadFile.mockRejectedValue(
+        new ApiError(404, { reason: "not_found" }),
+      );
+      mockGets({
+        plugins: [plugin({ side: "client" })],
+        validation: EMPTY_VALIDATION,
+      });
+      renderTab();
+      fireEvent.click(await screen.findByText(label));
+      expect(
+        await screen.findByText(t("plugins.error.serverGone")),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText("Mod not found. It may have been removed."),
+      ).not.toBeInTheDocument();
+    },
+  );
+});
+
 describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
   beforeEach(() => {
     vi.clearAllMocks();

@@ -2535,6 +2535,9 @@ export const en = {
   "plugins.error.bedrockPortTaken":
     "The Bedrock port is already in use. Please try again.",
   "plugins.error.notFound": "{Noun} not found. It may have been removed.",
+  // 404 not_found from a client-mods download (#5102): those routes answer it
+  // for a server that is gone, not for a mod.
+  "plugins.error.serverGone": "This server no longer exists.",
   // 409 plugin_jar_missing (#3323): a row whose stored jar is gone. An enable,
   // disable or side change is already saved when this is answered.
   "plugins.error.jarMissing":
