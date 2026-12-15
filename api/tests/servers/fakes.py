@@ -3259,6 +3259,19 @@ class FakeCatalogProvider(CatalogProvider):
             hits=page, total_hits=len(hits), offset=offset, limit=limit
         )
 
+    async def search_modpacks(
+        self,
+        *,
+        query: str,
+        loaders: list[str],
+        limit: int = 20,
+        offset: int = 0,
+    ) -> CatalogSearchResponse:
+        """Answer as :meth:`search` does: every seeded project."""
+        return await self.search(
+            query=query, loader="", game_versions=[], limit=limit, offset=offset
+        )
+
     async def get_project(self, project_id_or_slug: str) -> CatalogProject:
         from mc_server_dashboard_api.servers.domain.errors import (
             CatalogProjectNotFoundError,
@@ -3359,6 +3372,18 @@ class FakeCatalogProvider(CatalogProvider):
         if content is None:
             raise CatalogProjectNotFoundError(url)
         return content
+
+    async def download_file_to(
+        self, url: str, out: BinaryIO, *, max_bytes: int
+    ) -> None:
+        """Write the seeded bytes, refused past ``max_bytes`` as the adapter
+        refuses them."""
+        from mc_server_dashboard_api.servers.domain.errors import FileTooLargeError
+
+        content = await self.download_file(url)
+        if len(content) > max_bytes:
+            raise FileTooLargeError(url)
+        out.write(content)
 
 
 class FakeResourcePackStore(ResourcePackStore):

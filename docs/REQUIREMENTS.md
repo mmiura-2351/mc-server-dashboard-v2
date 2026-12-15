@@ -328,10 +328,11 @@ Requirements:
 - FR-SRV-5: Server commands (e.g. RCON) issued via the API are forwarded to the
   owning Worker over the control plane.
 - FR-SRV-6: A member with the permission to create a server can create one from
-  an uploaded Modrinth modpack (`.mrpack`) for Fabric or Forge. The server takes
-  the pack's type and version, the pack's mods become its plugins, and the
-  pack's files are downloaded from Modrinth's CDN and checked against the
-  SHA-512 the pack gives (docs/dev/DEPLOYMENT.md Section 13).
+  a Modrinth modpack (`.mrpack`) for Fabric or Forge, uploaded or picked from a
+  search of Modrinth. The server takes the pack's type and version, the pack's
+  mods become its plugins, and the pack's files are downloaded from Modrinth's
+  CDN and checked against the SHA-512 the pack gives (docs/dev/DEPLOYMENT.md
+  Section 13).
 
 ### 6.6 Execution Backends & ExecutionDriver
 
