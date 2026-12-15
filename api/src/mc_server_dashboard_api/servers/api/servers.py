@@ -658,6 +658,11 @@ async def create_server(
         raise _service_unavailable("catalog_unavailable") from exc
     except InvalidServerNameError as exc:
         raise _unprocessable("invalid_server_name") from exc
+    except ConfigTooLargeError as exc:
+        # The config fits as sent, but not with a memory limit of more than 7
+        # digits added, from the memory_limit_mb alias or the default (issue
+        # #5082).
+        raise _unprocessable("config_too_large") from exc
     except RetiredConfigKeyError as exc:
         # The request carried a retired platform key (``backup_interval_hours``,
         # #1840): the backup cadence moved to the general scheduler.
@@ -785,8 +790,15 @@ async def import_server(
     world from elsewhere, and the optional ``server_type`` and ``mc_version``
     fields name what it is: the edition is ``java``, and both pass the create's
     validators (422 ``invalid_server_type``, 422 ``unknown_version``, 503
-    ``catalog_unavailable``). Without ``server_type`` it is 422
-    ``missing_server_type``, and with it but without ``mc_version`` 422
+    ``catalog_unavailable``). A field left out is detected from the archive,
+    and passes the same validators: the type from the names of a server
+    folder's files below R (forge, fabric or paper by the files their
+    installers or first start write, vanilla with no jar in ``mods/`` or
+    ``plugins/``; a world, and a NeoForge or Quilt folder, give none), and the
+    version from ``Data.Version.Name`` in the ``level.dat`` of the world
+    ``level-name`` names (``world`` without one), read within bounds: 16 MiB,
+    512 levels of nesting and 1,000,000 tags. A field sent is used as it is.
+    One neither sent nor detected is 422 ``missing_server_type`` or 422
     ``missing_mc_version``. An archive with a descriptor sent with either field
     is 422 ``descriptor_present``: the descriptor names them. With
     ``server.properties`` at R it is a server folder, written as it is; else
@@ -800,7 +812,8 @@ async def import_server(
     413 ``file_too_large``. An empty field is taken as an absent one. Each of
     these is refused before the row is created. The answers come in this
     order: an archive that does not read, the descriptor and the fields, the
-    layout, then every member.
+    layout, the type, every member, then the version, which is read from the
+    members once they are judged.
 
     **The caps (issue #4988).** An archive whose members decompress to more than
     8 GiB in all, the size a backup is held to, or that holds more than 10,000
@@ -928,6 +941,10 @@ async def import_server(
     except UploadBusyError as exc:
         raise _service_unavailable("upload_busy") from exc
     except InvalidExportMetadataError as exc:
+        raise _unprocessable("invalid_export_metadata") from exc
+    except ConfigTooLargeError as exc:
+        # The descriptor's config fits, but not with this deployment's default
+        # memory limit of more than 7 digits added (issue #5082).
         raise _unprocessable("invalid_export_metadata") from exc
     except ImportSourceError as exc:
         # The archive and the fields do not say what to import (issue #4988).
@@ -1692,6 +1709,10 @@ async def update_server(
         raise _unprocessable("invalid_server_name") from exc
     except InvalidSnapshotIntervalError as exc:
         raise _unprocessable("invalid_snapshot_interval") from exc
+    except ConfigTooLargeError as exc:
+        # The config fits as sent, but not with a memory_limit_mb alias of more
+        # than 7 digits merged in (issue #5082).
+        raise _unprocessable("config_too_large") from exc
     except RetiredConfigKeyError as exc:
         # The PATCH carried a retired platform key (``backup_interval_hours``,
         # #1840): the backup cadence moved to the general scheduler.

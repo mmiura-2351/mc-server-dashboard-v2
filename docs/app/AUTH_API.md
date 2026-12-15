@@ -191,13 +191,17 @@ branches on exactly one contract:
     `extract=true`, only for a tar.gz past the header limits or the gzip
     member cap, naming the limit. Other `invalid_archive` answers, a server
     import's among them, carry none.
+  - `409 backup_unreadable` from a restore (`POST …/backups/{id}/restore`)
+    whose read found the backup's root `server.properties` past 4 MiB: that it
+    is, and the cap (issue #5065). Other `backup_unreadable` answers carry none.
   - `409 store_not_owned` from `POST /versions/jar-pool/gc`: the store owner
     marker and both installations ([`STORAGE.md`](STORAGE.md) Section 4.3).
   - The held-stop `503 worker_unavailable` above.
 - A `503` with `reason: "seed_failed"` from a server create or import adds a
   `server_id` extension member naming the server the request created: its row
   committed, but its working set or, for an import, its plugin rows did not
-  finish. The member tells the caller which server it created, as a `201`
+  finish, or, for an import of an archive from elsewhere, the rows did and the
+  removal of a client-only mod's jar after them did not. The member tells the caller which server it created, as a `201`
   would have, so the Web UI can open it (issue #4068). It is absent when a
   delete removed that server before the request ended, which leaves nothing
   to open (issue #4416). The same reason on other routes does not carry it.

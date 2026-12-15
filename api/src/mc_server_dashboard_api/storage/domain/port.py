@@ -725,8 +725,9 @@ class BackupStore(abc.ABC):
         :class:`~.errors.ArchiveUnreadableError` — ``force`` or not, ``current``
         untouched — when the archive's bytes do not read back as a ``tar.gz``
         (truncated, or damaged gzip / tar framing; issue #3230), and when the
-        archive holds a member the extraction refuses: an unsafe path on both
-        backends (issue #3237), and on the fs backend a link (issue #3371). An
+        archive holds a member the extraction refuses: an unsafe path or a root
+        ``server.properties`` past 4 MiB on both backends (issues #3237, #5065),
+        and on the fs backend a link (issue #3371). An
         archive inflating past the decompressed-size cap raises
         :class:`~.errors.ArchiveTooLargeError`, ``force`` or not.
 

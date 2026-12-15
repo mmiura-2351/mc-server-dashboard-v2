@@ -59,10 +59,17 @@ from mc_server_dashboard_api.servers.application.files import (
     _archive_entries,
 )
 from mc_server_dashboard_api.servers.application.lifecycle import StartServer
-from mc_server_dashboard_api.servers.application.manage_server import CreateServer
+from mc_server_dashboard_api.servers.application.manage_server import (
+    CreateServer,
+    UpdateServer,
+)
 from mc_server_dashboard_api.servers.application.plugins import (
     InstallPlugin,
     TogglePlugin,
+)
+from mc_server_dashboard_api.servers.domain.config_bounds import (
+    MAX_CONFIG_BYTES,
+    ConfigTooLargeError,
 )
 from mc_server_dashboard_api.servers.domain.display_name import checked_display_name
 from mc_server_dashboard_api.servers.domain.entities import Server
@@ -84,6 +91,10 @@ from mc_server_dashboard_api.servers.domain.errors import (
     WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import FileStore, VersionOrigin
+from mc_server_dashboard_api.servers.domain.memory_limit import (
+    MEMORY_LIMIT_CEILING_MB,
+    MEMORY_LIMIT_CONFIG_KEY,
+)
 from mc_server_dashboard_api.servers.domain.plugin import (
     LoaderType,
     PluginId,
@@ -521,6 +532,67 @@ async def test_import_drops_a_value_this_deployment_refuses(
     warned = [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert len(warned) == 1
     assert dropped in warned[0].getMessage()
+
+
+async def test_a_config_a_patch_takes_imports_where_a_default_applies() -> None:
+    # A PATCH adds no default memory limit, and the import adds this
+    # deployment's, as wide as the built-in ceiling's 7 digits allows. So a
+    # config without one is measured as if it carried the widest, and the
+    # export of the widest a PATCH takes still imports (issue #5082).
+    community, src_id = uuid.uuid4(), uuid.uuid4()
+    src_uow = FakeUnitOfWork()
+    src_uow.servers.seed(_server(community_id=community, server_id=src_id))
+    src_store = FakeFileStore()
+    src_store.files["server.properties"] = b"motd=hi\n"
+    widest = len(f', "{MEMORY_LIMIT_CONFIG_KEY}": {MEMORY_LIMIT_CEILING_MB}')
+    fill = MAX_CONFIG_BYTES - len('{"pad": ""}') - widest
+
+    async def patch(pad: int) -> None:
+        async def allow(_permission: str) -> bool:
+            return True
+
+        await UpdateServer(
+            uow=src_uow,
+            clock=FakeClock(_NOW),
+            file_store=src_store,
+            port_range=_PORT_RANGE,
+        )(
+            community_id=CommunityId(community),
+            server_id=ServerId(src_id),
+            config={"pad": "a" * pad},
+            authorize=allow,
+        )
+
+    with pytest.raises(ConfigTooLargeError):
+        await patch(fill + 1)
+    await patch(fill)
+    export = ExportServer(uow=src_uow, clock=FakeClock(_NOW), file_store=src_store)
+    archive = await _drain(
+        (
+            await export(
+                community_id=CommunityId(community), server_id=ServerId(src_id)
+            )
+        ).stream
+    )
+
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    server = await ImportServer(
+        create_server=replace(
+            _create_server(dst_uow, dst_store),
+            default_memory_limit_mb=MEMORY_LIMIT_CEILING_MB,
+        ),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
+    )(
+        community_id=CommunityId(community),
+        name="imported",
+        content=io.BytesIO(archive),
+    )
+
+    assert dst_uow.servers.by_id[server.id].config == {
+        "pad": "a" * fill,
+        MEMORY_LIMIT_CONFIG_KEY: MEMORY_LIMIT_CEILING_MB,
+    }
 
 
 # --- schedules (issue #4988) -----------------------------------------------
@@ -1170,8 +1242,18 @@ async def test_import_of_an_unreadable_archive_creates_nothing(content: bytes) -
 @pytest.mark.parametrize(
     ("members", "fields", "reason"),
     [
-        # An archive this system did not export says nothing of what it is.
-        ({"server.properties": b"motd=hi"}, {}, "missing_server_type"),
+        # A world does not say what ran it, though it says its version
+        # (issue #4988).
+        (
+            {
+                "level.dat": (
+                    Path(__file__).parent / "import_fixtures" / "level-1.20.4.dat"
+                ).read_bytes(),
+                "region/r.0.0.mca": b"r",
+            },
+            {},
+            "missing_server_type",
+        ),
         (
             {"server.properties": b"motd=hi"},
             {"server_type": "paper"},

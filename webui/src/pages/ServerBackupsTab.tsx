@@ -981,8 +981,16 @@ function RestoreDialog({
         onClose();
       }
       showToast(
-        t(backupRestoreErrorPresentation(problem?.status, problem?.reason)),
+        t(
+          backupRestoreErrorPresentation(
+            problem?.status,
+            problem?.reason,
+            problem?.detail,
+          ),
+        ),
         "error",
+        undefined,
+        backupErrorDetail(problem?.reason, problem?.detail),
       );
     },
   });
