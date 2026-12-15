@@ -1240,6 +1240,13 @@ are `Storage` Port operations (`list_file_versions`, `read_file_version`,
 retention count is bounded by `storage.version_retention` (CONFIGURATION.md
 Section 5.2). There is no `file_edit_history` table in the migration set.
 
+Who changed the file away from a version, and how, is stored beside the
+version too: a `<version-id>.meta` sidecar holds the acting user's id and the
+audit operation code of the change (STORAGE.md Section 5, issue #4989). The
+user id is a soft reference, as `backups.created_by` is: the history resolves
+it to a username at read time, and a deleted user's id stays until its version
+is pruned.
+
 ### Game sessions
 
 Relay-originated player session records (RELAY.md Section 8, Section 14). One row
