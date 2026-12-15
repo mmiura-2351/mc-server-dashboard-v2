@@ -3454,7 +3454,7 @@ class FsStorage(Storage):
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
     ) -> Path:
         return self._server_root(community_id, server_id).joinpath(
-            "versions", *rel_path.parts
+            "versions", *map(_ring_dir_name, rel_path.parts)
         )
 
     def _capture_version(
@@ -3592,7 +3592,8 @@ class FsStorage(Storage):
         for name in existing[:excess] if excess > 0 else []:
             # The origin first, so a fault between the two leaves no sidecar
             # without its version (Section 5). Only a regular file is a sidecar:
-            # a directory there is the ring of a file named ``<id>.meta``.
+            # a directory there is the ring of a file named ``<id>.meta`` from
+            # before such a name took a leading DEL (issue #5084).
             sidecar = versions / (name + VERSION_ORIGIN_SUFFIX)
             if sidecar.is_file():
                 sidecar.unlink()
@@ -3774,11 +3775,28 @@ def _new_version_id() -> str:
     return f"{time.time_ns():020d}-{uuid.uuid4().hex[:8]}"
 
 
+def _ring_dir_name(part: str) -> str:
+    """The name path component ``part`` takes below ``versions/`` (issue #5084).
+
+    A ring keeps its versions and their origin sidecars as files named ``<id>``
+    and ``<id>.meta``, beside the rings of the paths below its file. So a
+    component with one of those names takes a leading DEL, which no
+    ``RelPath`` component holds: otherwise the ring of ``cfg/<id>`` would be
+    the directory where ``cfg``'s version ``<id>`` is a file. Any other
+    component keeps its name.
+    """
+
+    if is_version_ring_member(part.removesuffix(VERSION_ORIGIN_SUFFIX)):
+        return "\x7f" + part
+    return part
+
+
 def _ring_members(versions_dir: Path) -> list[str]:
     """Return sorted names of direct-child files matching the version-id format.
 
-    Excludes child directories (whose names may collide with the prefix scan)
-    and dotfiles (temp files), preventing cross-ring pollution (issue #1952).
+    Excludes child directories (a ring kept under a version-id name from before
+    issue #5084) and dotfiles (temp files), preventing cross-ring pollution
+    (issue #1952).
     """
 
     return sorted(
