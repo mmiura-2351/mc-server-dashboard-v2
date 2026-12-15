@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import re
 import secrets
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import NamedTuple
@@ -783,18 +783,238 @@ def remove_keys(content: bytes, keys: AbstractSet[str]) -> bytes:
     return _normalize(_rewrite(content, _parse(content), {}, keys))
 
 
-def _platform_managed_values(content: bytes) -> dict[str, list[str]]:
-    """Return the values *content* gives each :data:`PLATFORM_MANAGED_KEYS` key.
+# --- what Java 7, 8 and 11 read (issue #5050) ---------------------------------
+#
+# _parse reads a file as Properties.load of Java 16 and later does. The server
+# of an older Minecraft runs on Java 7, 8 or 11 (the Worker's
+# javaruntime.MajorsFor), and their Properties.load reads some files otherwise:
+#
+# - Java 7 and 8 keep the backslash state of a comment's last character into
+#   the line after it, so a run of backslashes there ends or continues the
+#   other way round. After a lone-backslash continuation they read a "#" or "!"
+#   line as text, not as a comment.
+# - Java 7 keeps a backslash that ends the file.
+# - Java 7, 8 and 11 complete an escape cut off by the end of a key or value
+#   from what an earlier line left in the reader's line buffer. Java 16
+#   refuses the file instead.
+#
+# changed_platform_managed_keys must see a change any of them reads, so
+# _older_java_readings reads a file as each of them does: a port of their
+# LineReader, load0 and loadConvert, the line buffer included, that walks a
+# natural line at a time. Every difference needs a backslash at the end of a
+# line or of the file, or a \u cut off there, so a file with neither is read
+# as _parse reads it and not walked again. Java 7 reads the file as Java 8
+# does but for its last line, so one walk serves both, and Java 11 reads it as
+# _parse does unless a \u lacks its four hex digits.
 
-    Same lists :func:`_raw_values` returns per key, collected in ONE
-    :func:`_parse` pass instead of one pass per key -- sixteen walks over the two
-    files for a single comparison, each of them byte by byte (issue #2831). A key
-    the file never mentions is absent from the mapping rather than mapped to an
-    empty list, which is why the caller reads it with a default.
+# The Java versions the product runs a server on whose Properties.load reads
+# some file differently from _parse.
+_OLDER_JAVA_VERSIONS = (7, 8, 11)
+
+# The first length of LineReader.lineBuf in Java 7, 8 and 11. It doubles each
+# time a line fills it.
+_JAVA_LINE_BUFFER = 1024
+
+# A backslash ending a line or the file, or a "\u" whose hex digits are cut
+# off by the end of one: what a file needs before an older Java reads it
+# otherwise than _parse does.
+_OLDER_JAVA_DIFFERS = re.compile(rb"\\(?:u[0-9a-fA-F]{0,3}+)?+(?:[\r\n]|\Z)")
+
+# A "\u" not followed by four hex digits. Java 11 reads a file as _parse does
+# unless one is cut off by the end of a key or value, which needs this.
+_SHORT_UNICODE_ESCAPE = re.compile(rb"\\u(?![0-9a-fA-F]{4})")
+
+# The escape a key or value ends inside: an unpaired backslash, or one with
+# the "u" and the hex digits so far of a \uXXXX escape. loadConvert of Java 7,
+# 8 and 11 reads its rest from the line buffer past the key or value.
+_CUT_ESCAPE = re.compile(rb"(?<!\\)(?:\\\\)*+\\(u[0-9a-fA-F]{0,3}+)?+\Z")
+
+# Text up to an escape "\u" without four hex digits after it, which loadConvert
+# refuses. Every other escape is passed over whole, so a "\u" this reaches is
+# one the backslash before it does not escape.
+_MALFORMED_ESCAPE = re.compile(rb"(?:[^\\]++|\\[^u]|\\u[0-9a-fA-F]{4})*+\\u", re.DOTALL)
+
+
+class _Refused(Exception):
+    """``Properties.load`` throws on the file."""
+
+
+def _older_java_lines(
+    content: bytes, *, legacy: bool
+) -> Iterator[tuple[bytearray, int, int]]:
+    """Yield each logical line ``Properties.LineReader`` reads from *content*.
+
+    *legacy* is the reader of Java 7 and 8, otherwise it is Java 11's. Each is
+    ``(buf, length, java7_length)``: the reader's line buffer, which still holds
+    whatever earlier lines wrote past the line's *length*, and the length Java 7
+    reads. The two differ only on the last line of a file that ends in a
+    backslash, which Java 8 and later drop and Java 7 keeps.
+    """
+
+    buf = bytearray(_JAVA_LINE_BUFFER)
+    lines = content.splitlines(keepends=True)
+    # The index of a last line whose terminator ends the file. The reader looks
+    # for the end of the file after a terminator's first character, so it is
+    # not there yet after the "\r" of a last "\r\n".
+    last = len(lines)
+    if content.endswith((b"\n", b"\r")) and not content.endswith(b"\r\n"):
+        last -= 1
+    length = 0
+    backslash = appended = comment = False
+    new_line = True  # Java 7 and 8: nothing of this logical line read yet
+    for index, raw in enumerate(lines):
+        terminated = raw[-1] in b"\r\n"
+        line = raw.rstrip(b"\r\n") if terminated else raw
+        text = line.lstrip(_BLANKS)
+        if text:
+            appended = False
+            if (new_line if legacy else not length) and text[0] in b"#!":
+                if not legacy:
+                    continue  # Java 9 and later skip a comment whole
+                # Java 7 and 8 write a comment's text and track its backslashes.
+                comment = True
+                text = text[1:]
+            new_line = False
+            end = length + len(text)
+            while end >= len(buf):
+                buf += bytes(len(buf))
+            buf[length:end] = text
+            length = end
+            body = text.rstrip(b"\\")
+            if body:
+                backslash = (len(text) - len(body)) % 2 == 1
+            elif len(text) % 2:
+                backslash = not backslash
+        elif terminated and not appended:
+            continue  # a blank line is skipped whole
+        else:
+            appended = False
+        if not terminated or index == last:
+            break  # the end of the file
+        if comment or not length:
+            comment = False
+            new_line = True
+            length = 0
+        elif backslash:
+            length -= 1
+            backslash = False
+            appended = True
+        else:
+            yield buf, length, length
+            length = 0
+            new_line = True
+    if length and not comment:
+        yield buf, length - backslash, length
+
+
+def _java_property(buf: bytearray, length: int) -> tuple[str, str]:
+    """``load0`` of Java 7, 8 or 11: the key and value of ``buf[:length]``."""
+
+    split = _KEY_SEPARATOR.match(buf, 0, length)
+    assert split is not None  # the pattern matches the empty key
+    return _java_convert(buf, 0, split.end(1)), _java_convert(buf, split.end(), length)
+
+
+def _java_convert(buf: bytearray, start: int, end: int) -> str:
+    """``loadConvert`` of Java 7, 8 or 11 over ``buf[start:end]``.
+
+    An escape cut off by *end* takes the rest of its characters from past it,
+    as theirs does, and one that runs past the buffer, or a \\u escape without
+    four hex digits, is :class:`_Refused`.
+    """
+
+    raw = bytes(buf[start:end])
+    if b"\\" not in raw:
+        return raw.decode("latin-1")  # no escape to resolve, cut off or not
+    cut = _CUT_ESCAPE.search(raw)
+    if cut is not None:
+        if cut[1] is None:
+            end += 1
+            if end <= len(buf) and buf[end - 1] == ord("u"):
+                end += 4
+        else:
+            end += 5 - len(cut[1])
+        if end > len(buf):
+            raise _Refused
+        raw = bytes(buf[start:end])
+    if _MALFORMED_ESCAPE.match(raw):
+        raise _Refused
+    return _load_convert(raw)
+
+
+def _older_java_load(
+    content: bytes, *, legacy: bool
+) -> tuple[dict[str, str] | None, dict[str, str] | None]:
+    """Return what ``Properties.load`` reads with the reader *legacy* picks.
+
+    With it, Java 8's reading and then Java 7's; without it, Java 11's, which
+    is the first (:func:`_older_java_lines`). Each key's last value, or ``None``
+    where it throws.
+    """
+
+    props: dict[str, str] = {}
+    try:
+        for buf, length, java7_length in _older_java_lines(content, legacy=legacy):
+            if java7_length != length:  # the file's last line
+                return _with_line(props, buf, length), _with_line(
+                    props, buf, java7_length
+                )
+            key, value = _java_property(buf, length)
+            props[key] = value
+    except _Refused:
+        return None, None
+    return props, props
+
+
+def _with_line(
+    props: dict[str, str], buf: bytearray, length: int
+) -> dict[str, str] | None:
+    """Return *props* with the property of ``buf[:length]``, or ``None`` if refused."""
+
+    try:
+        key, value = _java_property(buf, length)
+    except _Refused:
+        return None
+    return {**props, key: value}
+
+
+def _older_java_readings(
+    content: bytes, props: list[_Property]
+) -> dict[int, dict[str, str]]:
+    """Return what ``Properties.load`` of Java 7, 8 and 11 reads, by version.
+
+    Each key's last value, as each reads *content* through an ``InputStream``,
+    as a server before Minecraft 1.20 does. *props* is :func:`_parse`'s reading
+    of *content*, which is theirs too where the file gives them no line to read
+    otherwise, and where one of them throws, as everywhere in this module.
+    """
+
+    parsed = {prop.key: prop.value for prop in props}
+    readings = dict.fromkeys(_OLDER_JAVA_VERSIONS, parsed)
+    if not _OLDER_JAVA_DIFFERS.search(content):
+        return readings
+    java8, java7 = _older_java_load(content, legacy=True)
+    java11 = None
+    if _SHORT_UNICODE_ESCAPE.search(content):
+        java11, _ = _older_java_load(content, legacy=False)
+    for java, reading in ((7, java7), (8, java8), (11, java11)):
+        if reading is not None:
+            readings[java] = reading
+    return readings
+
+
+def _platform_managed_values(props: list[_Property]) -> dict[str, list[str]]:
+    """Return the values *props* gives each :data:`PLATFORM_MANAGED_KEYS` key.
+
+    *props* is a file's :func:`_parse`. Same lists :func:`_raw_values` returns
+    per key, collected in ONE pass instead of one pass per key -- sixteen walks
+    over the two files for a single comparison, each of them byte by byte (issue
+    #2831). A key the file never mentions is absent from the mapping rather than
+    mapped to an empty list, which is why the caller reads it with a default.
     """
 
     values: dict[str, list[str]] = {}
-    for prop in _parse(content):
+    for prop in props:
         if prop.key in PLATFORM_MANAGED_KEYS:
             values.setdefault(prop.key, []).append(prop.value)
     return values
@@ -822,6 +1042,9 @@ def changed_platform_managed_keys(
     over a backslash -- each is the change the server would read, so each is
     reported. Respelling a line without changing the value it parses to is not a
     change, because the server reads the same thing either way (issue #2811).
+    A change only the Java 7, 8 or 11 of an older Minecraft reads, where its
+    ``Properties.load`` reads a line otherwise than :func:`_parse` does, is
+    reported too (:func:`_older_java_readings`, issue #5050).
 
     Never decodes as UTF-8: a ``server.properties`` is not required to be valid
     UTF-8 (a latin-1 ``motd`` is ordinary), and a guard that raised on one would
@@ -847,14 +1070,26 @@ def changed_platform_managed_keys(
 
     if current == incoming:
         return []
-    current_values = _platform_managed_values(current)
-    incoming_values = _platform_managed_values(incoming)
-    return sorted(
+    current_props, incoming_props = _parse(current), _parse(incoming)
+    current_values = _platform_managed_values(current_props)
+    incoming_values = _platform_managed_values(incoming_props)
+    changed = {
         key
         for key in PLATFORM_MANAGED_KEYS
         if current_values.get(key, []) != incoming_values.get(key, [])
-        and not (at_rest and key == _RCON_PASSWORD_KEY)
-    )
+    }
+    if _OLDER_JAVA_DIFFERS.search(current) or _OLDER_JAVA_DIFFERS.search(incoming):
+        before = _older_java_readings(current, current_props)
+        after = _older_java_readings(incoming, incoming_props)
+        for java in _OLDER_JAVA_VERSIONS:
+            changed.update(
+                key
+                for key in PLATFORM_MANAGED_KEYS
+                if before[java].get(key) != after[java].get(key)
+            )
+    if at_rest:
+        changed.discard(_RCON_PASSWORD_KEY)
+    return sorted(changed)
 
 
 _RELEASE_VERSION = re.compile(

@@ -813,6 +813,8 @@ def test_platform_writes_keep_a_user_set_sync_chunk_writes(
 # byte differently, so such an input has no row here. An UNPAIRED surrogate
 # escape has no row either: a Python string holds the lone surrogate Java keeps,
 # while a Go string cannot, so the Worker reads U+FFFD there (issue #3120).
+# Each row is what Properties.load of Java 11 and later reads, as _parse does;
+# OLDER_JAVA_READINGS holds what Java 7, 8 and 11 read where it differs.
 PARITY_CASES: list[tuple[str, bytes, dict[str, str]]] = [
     ("equals separator", b"server-port=25599\n", {"server-port": "25599"}),
     ("colon separator", b"server-port:25599\n", {"server-port": "25599"}),
@@ -989,6 +991,18 @@ PARITY_CASES: list[tuple[str, bytes, dict[str, str]]] = [
         rb"motd=a\uZZZZb" + b"\n",
         {"motd": "auZZZZb"},
     ),
+    # Java 7 and 8 read the next two otherwise, and Java 11 the second, which
+    # Java 16 and later refuse (issue #5050): OLDER_JAVA_READINGS.
+    (
+        "a comment's trailing backslash before a backslash run",
+        b"motd=mine\n#\\\n\\\\\\\nrcon.password=OLD\n",
+        {"motd": "mine", "\\rcon.password": "OLD"},
+    ),
+    (
+        "a unicode escape cut off at the end of a key keeps the u literal",
+        b"aaaaaaaaaaaaaaaa64=1\nrcon.passwor\\u00\n",
+        {"aaaaaaaaaaaaaaaa64": "1", "rcon.passworu00": ""},
+    ),
     (
         "a surrogate pair escape is one character",
         rb"motd=\uD83D\uDE00" + b"\n",
@@ -1010,6 +1024,90 @@ def test_parses_like_java_properties_load(
 ) -> None:
     # Last occurrence wins, matching java.util.Properties.load.
     assert {prop.key: prop.value for prop in _parse(content)} == expected
+
+
+# What Properties.load of Java 7, 8 and 11 reads from a PARITY_CASES row, where
+# it is not the row's reading (issue #5050). The product runs Minecraft 1.7.9
+# and older on Java 7, and up to 1.16.5 on Java 8 or 11. Recorded 2026-12-15 by
+# loading every row with java.util.Properties in each runtime image compose.yaml
+# configures (azul/zulu-openjdk:7, eclipse-temurin:8-jre and 11-jre); 16, 17,
+# 21 and 25 read every row as PARITY_CASES says, the two rows Java refuses
+# aside. Java 7 and 8 read a comment's last backslash into the line after it and
+# read a "#" or "!" line after a lone-backslash continuation as text; Java 7
+# keeps a backslash that ends the file; and an escape cut off by the end of a
+# key or value is completed from what an earlier line left in the line buffer
+# (a NUL where none did), which Java 16 refuses instead.
+OLDER_JAVA_READINGS: dict[str, dict[int, dict[str, str]]] = {
+    "a zero-length continuation onto a hash comment": {
+        7: {"#comment\x00": ""},
+        8: {"#comment": ""},
+    },
+    "a zero-length continuation onto a bang comment": {
+        7: {"!bang": ""},
+        8: {"!bang": ""},
+    },
+    "a zero-length continuation onto a blank-led comment": {
+        7: {"#c": "", "k": "v"},
+        8: {"#c": "", "k": "v"},
+    },
+    "a zero-length continuation onto a property": {
+        7: {"#cresource-pack": "old"},
+        8: {"#cresource-pack": "old"},
+    },
+    "a zero-length continuation is an empty key at EOF": {7: {"\x00": ""}},
+    "a zero-length continuation before a lone CR at EOF": {7: {"\x00": ""}},
+    "a lone backslash after a hash comment is an empty key": {
+        7: {"#c\x00": ""},
+        8: {"#c": ""},
+    },
+    "a lone backslash after a bang comment is an empty key": {
+        7: {"!c\x00": ""},
+        8: {"!c": ""},
+    },
+    "a lone backslash after two comments is an empty key": {
+        7: {"#a!b\x00": ""},
+        8: {"#a!b": ""},
+    },
+    "a lone backslash after a comment ending in CRLF is nothing": {
+        7: {"#c": ""},
+        8: {"#c": ""},
+    },
+    "a trailing lone backslash at EOF is dropped": {7: {"motd": "hi\x00"}},
+    # The "d" is the fourth character of "motd=mine".
+    "a comment's trailing backslash before a backslash run": {
+        7: {"motd": "mine", "\\d": "", "rcon.password": "OLD"},
+        8: {"motd": "mine", "\\d": "", "rcon.password": "OLD"},
+    },
+    # "64", the escape's last two digits, are the line before's 17th and 18th
+    # characters.
+    "a unicode escape cut off at the end of a key keeps the u literal": {
+        7: {"aaaaaaaaaaaaaaaa64": "1", "rcon.password": ""},
+        8: {"aaaaaaaaaaaaaaaa64": "1", "rcon.password": ""},
+        11: {"aaaaaaaaaaaaaaaa64": "1", "rcon.password": ""},
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("content", "expected", "java"),
+    [
+        pytest.param(
+            content,
+            OLDER_JAVA_READINGS.get(name, {}).get(java, expected),
+            java,
+            id=f"{name} on Java {java}",
+        )
+        for name, content, expected in PARITY_CASES
+        for java in (7, 8, 11)
+    ],
+)
+def test_reads_like_older_java_properties_load(
+    content: bytes, expected: dict[str, str], java: int
+) -> None:
+    # The malformed-escape row is in: the reference throws on it, and a file
+    # the reference refuses is read as _parse reads it.
+    reading = server_properties._older_java_readings(content, _parse(content))
+    assert reading[java] == expected
 
 
 @pytest.mark.parametrize(
@@ -1104,6 +1202,39 @@ def test_bang_commenting_out_a_platform_key_counts_as_removal() -> None:
     current = b"rcon.password=tok\n"
     incoming = b"!rcon.password=tok\n"
     assert changed_platform_managed_keys(current, incoming) == ["rcon.password"]
+
+
+@pytest.mark.parametrize(
+    ("appended", "at_rest", "expected"),
+    [
+        # Java 7 and 8 read the comment's backslash into the run after it, so
+        # the run is a line of its own and the key line after it is read.
+        pytest.param(
+            b"#\\\n\\\\\\\nrcon.password=evil\n",
+            False,
+            ["rcon.password"],
+            id="a comment's trailing backslash before a backslash run",
+        ),
+        # Java 7, 8 and 11 complete the escape with the "6b" of the line before
+        # and read resource-pack as empty.
+        pytest.param(
+            b"aaaaaaaaaaaaaaaa6b=1\nresource-pac\\u00\n",
+            True,
+            ["resource-pack"],
+            id="a unicode escape cut off at the end of a key",
+        ),
+    ],
+)
+def test_a_change_only_an_older_java_reads_is_reported(
+    appended: bytes, at_rest: bool, expected: list[str]
+) -> None:
+    # The server of an older Minecraft runs on Java 7, 8 or 11, which read
+    # these lines as a platform key where _parse does not (issue #5050).
+    current = b"rcon.password=tok\nresource-pack=https://example.test/pack.zip\n"
+    changed = changed_platform_managed_keys(
+        current, current + appended, at_rest=at_rest
+    )
+    assert changed == expected
 
 
 def test_respelling_a_platform_line_without_changing_its_value_is_allowed() -> None:
@@ -1441,12 +1572,17 @@ def test_writes_read_back_through_java_properties_load(tmp_path: Path) -> None:
 def test_parity_cases_are_what_java_properties_load_reads(tmp_path: Path) -> None:
     # PARITY_CASES pins what _parse reads; this pins that every row is what the
     # reference reads too, so the table cannot drift from Java along with _parse
-    # (issue #3041). The malformed-escape row is left out: the reference throws
-    # on it, which is the one place _parse deliberately reads a file Java refuses.
+    # (issue #3041). The two malformed-escape rows are left out: the reference
+    # throws on them, which is the one place _parse deliberately reads a file
+    # Java refuses (Java 11 and older read the cut-off one, issue #5050).
+    refused = {
+        "a malformed unicode escape keeps the u literal",
+        "a unicode escape cut off at the end of a key keeps the u literal",
+    }
     cases = [
         (name, content, expected)
         for name, content, expected in PARITY_CASES
-        if name != "a malformed unicode escape keeps the u literal"
+        if name not in refused
     ]
     cases_dir = tmp_path / "cases"
     cases_dir.mkdir()

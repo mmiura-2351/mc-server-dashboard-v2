@@ -307,8 +307,10 @@ func splitKeyValue(line []byte) (key, value string) {
 // mirroring Properties.loadConvert. A malformed \uXXXX -- which the reference
 // implementation rejects with an exception -- yields the literal 'u' followed by
 // whatever came after it, so a hand-mangled file is read rather than turning
-// every caller into an error path (the Minecraft server refuses such a file
-// outright, so no value we could return would match it anyway).
+// every caller into an error path (Properties.load throws on such a file, so no
+// value we could return would match it anyway). Java 7, 8 and 11 complete an
+// escape cut off by the end of a key or value from what an earlier line left in
+// their line buffer, which this package does not follow (issue #5050).
 //
 // A \uD800-\uDFFF escape spells one UTF-16 unit of a surrogate pair. Two such
 // escapes side by side -- a high half then a low half -- spell one supplementary

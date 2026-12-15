@@ -17,9 +17,10 @@ import (
 // UNPAIRED surrogate escape has no row either: a Go string cannot hold the lone
 // UTF-16 unit Java keeps, so it is U+FFFD here while the API's Python string
 // holds the surrogate itself (issue #3120); TestParseSurrogateEscapes pins it.
-// The wants are what Properties.load of Java 11 and later reads, which is what
-// this package reads. Java 7 and 8 read some rows otherwise, and Java 11 one of
-// them; the API's table records those readings too (issue #5050).
+// The wants are what this package reads, which is what Properties.load of Java
+// 16 and later reads where it does not throw. Java 7 and 8 read some rows
+// otherwise, and Java 11 one of them; the API's table records those readings
+// too (issue #5050).
 var parityCases = []struct {
 	name  string
 	input string
