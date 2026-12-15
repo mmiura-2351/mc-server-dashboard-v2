@@ -1,8 +1,9 @@
 """The client modpack as a Modrinth modpack, ``.mrpack`` (issue #4990).
 
 Each request runs the real :class:`DownloadClientMrpack` over in-memory fakes:
-the unit of work, the catalog, the plugin cache and the loader versions. No
-test reaches Modrinth or a version catalog.
+the unit of work, the catalog, the plugin cache and the loader versions. Where
+the answer's shape matters, the catalog is the real Modrinth adapter over a mock
+transport. No test reaches Modrinth or a version catalog.
 """
 
 from __future__ import annotations
@@ -13,9 +14,11 @@ import io
 import json
 import uuid
 import zipfile
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from typing import Any
 
+import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -37,6 +40,7 @@ from mc_server_dashboard_api.dependencies import (
     get_membership_visibility,
     get_permission_checker,
 )
+from mc_server_dashboard_api.servers.adapters.modrinth_catalog import ModrinthCatalog
 from mc_server_dashboard_api.servers.application.client_modpack import (
     DownloadClientMrpack,
 )
@@ -78,6 +82,7 @@ from tests.servers.fakes import (
     FakePluginCacheStore,
     FakeUnitOfWork,
 )
+from tests.servers.test_modrinth_catalog_adapter import _route_to
 
 _NOW = dt.datetime(2026, 12, 15, 12, 0, tzinfo=dt.UTC)
 _MEDIA_TYPE = "application/x-modrinth-modpack+zip"
@@ -376,6 +381,49 @@ async def test_a_url_off_the_allowed_host_and_a_row_with_no_sha512_are_embedded(
         "client-overrides/mods/unhashed.jar",
         "modrinth.index.json",
     ]
+
+
+# A file of Modrinth's lookup answer, changed one field at a time (R1 of #5088).
+_MALFORMED_FILES: dict[str, Callable[[dict[str, Any]], object]] = {
+    "size null": lambda file: file.update(size=None),
+    "no size": lambda file: file.pop("size"),
+    "no sha1": lambda file: file["hashes"].pop("sha1"),
+    "url not a string": lambda file: file.update(url=123),
+}
+
+
+@pytest.mark.parametrize("change", list(_MALFORMED_FILES), ids=list(_MALFORMED_FILES))
+def test_a_lookup_file_the_index_cannot_list_is_embedded_or_502(
+    monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    env = _env()
+    jar = b"mod-bytes"
+    _mod(env, 1, "mod.jar", jar, side="both")
+    sha512 = hashlib.sha512(jar).hexdigest()
+    file: dict[str, Any] = {
+        "url": f"{_CDN}/mod.jar",
+        "filename": "mod.jar",
+        "size": len(jar),
+        "hashes": {"sha1": hashlib.sha1(jar).hexdigest(), "sha512": sha512},
+        "primary": True,
+    }
+    _MALFORMED_FILES[change](file)
+    answer = {sha512: {"id": "v", "project_id": "p", "files": [file]}}
+    _route_to(monkeypatch, lambda _request: httpx2.Response(200, json=answer))
+    env.use_case = replace(env.use_case, catalog=ModrinthCatalog())
+
+    resp = _client(env).get(env.url)
+
+    if change == "url not a string":
+        # The adapter refuses the answer's shape (#5085), as for any lookup.
+        assert resp.status_code == 502
+        assert resp.json()["reason"] == "catalog_upstream_failed"
+        return
+    assert resp.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(resp.content)) as pack:
+        raw = pack.read("modrinth.index.json")
+        assert pack.read("overrides/mods/mod.jar") == jar
+    assert parse_index(raw).files == []
 
 
 # --- Done when 4: one name space, named as mods.zip names it ----------------

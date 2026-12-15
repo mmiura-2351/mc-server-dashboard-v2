@@ -72,6 +72,7 @@ ALLOWED_DOWNLOAD_HOST = "cdn.modrinth.com"
 MAX_DOWNLOAD_URL_CHARS = 8192
 
 _SHA512 = re.compile(r"[0-9a-fA-F]{128}")
+_SHA1 = re.compile(r"[0-9a-fA-F]{40}")
 _DRIVE = re.compile(r"[A-Za-z]:")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -344,11 +345,11 @@ def write_client_pack(
     """The pack of a server's client ``jars``, for its loader at ``loader_version``.
 
     ``hosted`` is Modrinth's file of each SHA-512 it knows. A jar whose row's
-    SHA-512 is there, at a URL :func:`is_download_url` takes, is listed in the
-    index's ``files``: the launcher downloads it and checks both hashes. Any
-    other jar is embedded, under the folder its side gives it, at the path it
-    takes in the instance. Either way the path is the jar's, so a listed and an
-    embedded jar never land on one path.
+    SHA-512 is there, as a file the index can list (:func:`_listable`), is
+    listed in the index's ``files``: the launcher downloads it and checks both
+    hashes. Any other jar is embedded, under the folder its side gives it, at
+    the path it takes in the instance. Either way the path is the jar's, so a
+    listed and an embedded jar never land on one path.
     """
 
     files: list[dict[str, object]] = []
@@ -357,7 +358,7 @@ def write_client_pack(
         env, folder = _CLIENT_SIDES[jar.plugin.side]
         sha512 = jar.plugin.checksum_sha512
         file = hosted.get(sha512) if sha512 is not None else None
-        if file is not None and is_download_url(file.url):
+        if file is not None and _listable(file):
             files.append(
                 {
                     "path": jar.path,
@@ -381,3 +382,21 @@ def write_client_pack(
         },
     }
     return ClientPack(index=json.dumps(index).encode(), embedded=embedded)
+
+
+def _listable(file: CatalogFile) -> bool:
+    """Whether the index can list ``file``: at a URL :func:`is_download_url`
+    takes, with a size above 0 and both hashes, which a launcher checks.
+
+    The catalog's answer is not checked for these fields, so an answer that
+    lacks one embeds the jar rather than writing an entry no reader takes.
+    """
+
+    return (
+        is_download_url(file.url)
+        and type(file.size) is int
+        and file.size > 0
+        and isinstance(file.sha1, str)
+        and _SHA1.fullmatch(file.sha1) is not None
+        and _SHA512.fullmatch(file.sha512) is not None
+    )
