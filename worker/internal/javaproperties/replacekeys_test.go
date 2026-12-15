@@ -16,16 +16,19 @@ var (
 
 // ReplaceKeys copies the file byte for byte, minus every line Java reads as one
 // of the four keys, in whatever spelling, and puts the seed's lines for the four
-// after it. Both readers then read the seed's four values and the file's own
-// value for every other key. The seed's lines are the last occurrence of each
-// key, which every Java keeps, so the Java 7, 8 and 11 of an old server read the
-// seed's too where they read a line of the file differently (issue #5050).
+// before and after it. Both readers then read the seed's four values and the
+// file's own value for every other key. The last copy is the last occurrence of
+// each key, which every Java keeps, so the Java 7, 8 and 11 of an old server read
+// the seed's too where they read a line of the file differently. The first copy
+// is what a server up to Minecraft 1.13.2 starts with when a line of the file
+// makes Properties.load throw (issue #5050); the API's table reads these outputs
+// as each Java does.
 func TestReplaceKeysKeepsEverythingButTheReplacedKeys(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		input string
-		// kept is the output before the seed's lines: the input outside the
-		// removed lines, a newline if it does not end in one, and a line that
+		// kept is the output between the seed's two copies: the input outside
+		// the removed lines, a newline if it does not end in one, and a line that
 		// ends a continuation if its last line ends in a backslash.
 		kept string
 	}{
@@ -118,8 +121,8 @@ func TestReplaceKeysKeepsEverythingButTheReplacedKeys(t *testing.T) {
 		{
 			// Java 7 and 8 read the comment's backslash into the run after it,
 			// so they read that run as a line of its own and the next line as
-			// rcon.password (issue #5050). The seed's line after it is the one
-			// they keep.
+			// rcon.password (issue #5050). The seed's last copy is the one they
+			// keep.
 			name:  "a comment's trailing backslash before a backslash run",
 			input: "motd=mine\n#\\\n\\\\\\\nrcon.password=OLD\n",
 			kept:  "motd=mine\n#\\\n\\\\\\\nrcon.password=OLD\n",
@@ -140,6 +143,14 @@ func TestReplaceKeysKeepsEverythingButTheReplacedKeys(t *testing.T) {
 			kept:  "#\\\n\\\\\\\\\n\n",
 		},
 		{
+			// Every Java throws on the malformed escape. A server up to
+			// Minecraft 1.13.2 then starts with the seed's first copy, read
+			// before it.
+			name:  "a value Java throws on",
+			input: "motd=bad\\uZZZZ\nlevel-name=world\n",
+			kept:  "motd=bad\\uZZZZ\nlevel-name=world\n",
+		},
+		{
 			name:  "empty file",
 			input: "",
 			kept:  "",
@@ -147,7 +158,7 @@ func TestReplaceKeysKeepsEverythingButTheReplacedKeys(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := ReplaceKeys([]byte(tc.input), []byte(replaceSeed), replacedKeys)
-			if want := tc.kept + seedLines; string(got) != want {
+			if want := seedLines + tc.kept + seedLines; string(got) != want {
 				t.Fatalf("ReplaceKeys(%q) = %q, want %q", tc.input, got, want)
 			}
 			for _, reader := range []struct {
