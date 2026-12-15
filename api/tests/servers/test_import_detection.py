@@ -328,7 +328,11 @@ _MIB = 1024 * 1024
             id="inflates-past-16-mib",
         ),
         pytest.param(_level_dat(_TOO_DEEP), id="nests-past-512"),
-        pytest.param(_level_dat(_named(7, b"x", _length(-1))), id="negative-length"),
+        pytest.param(
+            # A list of compounds, which would otherwise read as empty.
+            _level_dat(_named(9, b"x", b"\x0a" + _length(-1))),
+            id="negative-length",
+        ),
         pytest.param(
             _level_dat(_named(12, b"x", _length(2**31 - 1))), id="length-of-16-gib"
         ),
