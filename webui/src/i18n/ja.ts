@@ -1045,7 +1045,8 @@ export const ja: Record<TranslationKey, string> = {
   "files.history.error": "バージョン履歴を読み込めませんでした。",
   "files.history.empty": "以前のバージョンはまだ保存されていません。",
   "files.history.hint":
-    "最新のバージョンのみが保持され（既定で10件）、古いものは破棄されます。",
+    "各行はファイルへの1回の変更で、変更した日時と人、変更直前の内容を示します。ある行にロールバックすると、その変更とそれ以降の変更がすべて取り消されます。ファイルを作成した人と、保持されている最も古い内容を書いた人は表示されません。最新のバージョンのみが保持され（既定で10件）、古いものは破棄されます。",
+  "files.history.notRecorded": "記録なし",
   "files.history.rollback": "ロールバック",
   "files.history.close": "閉じる",
   "files.history.preview.title": "バージョンのプレビュー",

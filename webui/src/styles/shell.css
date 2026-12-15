@@ -2330,6 +2330,13 @@ button.file-empty-menu:focus-visible {
 .files-history-date {
   font-size: 13px;
 }
+.files-history-origin {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
 
 /* Players tab — attached op/whitelist groups (issue #453, WEBUI_SPEC.md 6.8). */
 .players .card + .card {
