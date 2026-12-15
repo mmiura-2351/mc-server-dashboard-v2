@@ -1050,10 +1050,12 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    request with no answer (a lost connection, or a proxy's error page such as
    the tunnel's 524 after 125 seconds) says the server may still be being
    created and appears in the server list once it is done: the API runs a
-   creation to its end. An upload that stops before the whole pack is sent
-   says the upload failed and nothing was created, and points to the search
-   for a large pack. A 503 `seed_failed` opens the server, as for a create or
-   import.
+   creation to its end. An upload whose progress stops before the whole pack
+   is sent (or before any progress) says the upload stopped and to check the
+   server list before trying again, since the browser's own retry of a
+   dropped request may still have sent the API the whole pack, and points to
+   the search for a large pack. A 503 `seed_failed` opens the server, as for
+   a create or import.
 
 ### 6.4 Server detail — Overview
 - Header: name, state pill (+ `detail` from last status event, e.g. crash

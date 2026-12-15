@@ -1373,14 +1373,14 @@ describe("modpack tab (#4987)", () => {
     );
   }
 
-  async function submitUpload() {
+  async function submitUpload(file = new File(["pack"], "pack.mrpack")) {
     renderPage(`/communities/${CID}/servers/new#modpack`);
     fireEvent.click(
       await screen.findByLabelText(t("serverCreate.modpack.sourceUpload")),
     );
     fireEvent.change(
       screen.getByLabelText(t("serverCreate.modpack.fileLabel")),
-      { target: { files: [new File(["pack"], "pack.mrpack")] } },
+      { target: { files: [file] } },
     );
     fireEvent.change(screen.getByLabelText(t("serverCreate.nameLabel")), {
       target: { value: "packed" },
@@ -1480,18 +1480,34 @@ describe("modpack tab (#4987)", () => {
     },
   );
 
-  // Only a whole body can start a creation, so an upload cut short is a
-  // failed upload, not a creation that may still run.
+  // An upload cut short says so. It does not say nothing was created: the
+  // browser re-sends a request whose reused connection drops, so the API may
+  // hold the whole pack while the last progress event was partial.
   it("says the upload failed when the connection drops before the pack is sent", async () => {
     failUploadAfter(10, 100, new ApiError(0, undefined));
     await submitUpload();
 
     const message = t("serverCreate.modpack.error.uploadFailed");
     expect((await screen.findByText(message)).closest(".toast")).not.toBeNull();
+    expect(message).toMatch(/Check the server list/);
+    expect(message).not.toMatch(/nothing was created/);
     expect(
       screen.queryByText(t("serverCreate.modpack.error.noAnswer")),
     ).toBeNull();
     expect(lastPath).toBe(`/communities/${CID}/servers/new`);
+  });
+
+  // No progress event means no byte is known to have gone out, whatever the
+  // file's size.
+  it("says the upload failed when a 0-byte pack fails before any progress", async () => {
+    mockPostFormWithProgress.mockRejectedValue(new ApiError(0, undefined));
+    await submitUpload(new File([], "empty.mrpack"));
+
+    expect(
+      (
+        await screen.findByText(t("serverCreate.modpack.error.uploadFailed"))
+      ).closest(".toast"),
+    ).not.toBeNull();
   });
 
   it("has every message in English and in Japanese", () => {

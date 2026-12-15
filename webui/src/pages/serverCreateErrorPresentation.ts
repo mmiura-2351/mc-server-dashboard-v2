@@ -238,8 +238,8 @@ function quoted(value: string): string {
 /**
  * Select where and how the Modpack tab shows a failed creation (issue #4987).
  * `status` is undefined when the request got no HTTP answer at all; `body` is
- * the problem body; `bodySent` is false for an upload that stopped before its
- * whole body was sent.
+ * the problem body; `bodySent` is false for an upload no progress event
+ * reported as whole.
  */
 export function serverModpackErrorPresentation(
   status: number | undefined,
@@ -254,8 +254,9 @@ export function serverModpackErrorPresentation(
   // in transit (no status, or 0 for an upload), or a proxy answered with an
   // error page of its own, such as the tunnel's 524 once 125 seconds pass.
   // The API runs a creation to its end when the connection is lost, so the
-  // server may still appear. Only a whole body can start one, so an upload
-  // cut short failed.
+  // server may still appear. An upload cut short says so instead, and still
+  // points to the server list: the browser re-sends a request whose reused
+  // connection drops, so the API may hold the whole pack after all.
   if (
     status === undefined ||
     status === 0 ||

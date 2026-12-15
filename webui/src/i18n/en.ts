@@ -1682,10 +1682,11 @@ export const en = {
   // A 413 with no problem body: a proxy in front of the API refused the body.
   "serverCreate.modpack.error.uploadTooLarge":
     "The upload was refused as too large before it reached the dashboard. If the pack is on Modrinth, pick it from the search instead: the dashboard then downloads it itself.",
-  // An upload that stopped before its whole body was sent: the API never got
-  // the pack, so it created nothing.
+  // An upload no progress event reported as whole. The browser re-sends a
+  // request whose reused connection drops, so the API may still hold the
+  // whole pack and be creating the server.
   "serverCreate.modpack.error.uploadFailed":
-    "The upload stopped before the whole pack was sent, so nothing was created. Check the connection and try again. For a large pack on Modrinth, pick it from the search instead: the dashboard then downloads it itself.",
+    "The upload stopped before it finished. Check the server list before you try again. For a large pack on Modrinth, pick it from the search instead: the dashboard then downloads it itself.",
   "serverCreate.modpack.error.file_too_large":
     "That modpack is too large. A .mrpack may be at most 512 MiB, hold at most 10,000 entries and unpack to at most 1 GiB; a jar among its overrides may be at most 512 MiB, and its server.properties at most 4 MiB. Nothing was created.",
   "serverCreate.modpack.error.modpack_too_large":

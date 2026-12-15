@@ -34,8 +34,8 @@ import {
 // A creation is one request that runs until every file of the pack is
 // downloaded and written, minutes for a large pack, so a proxy can give up on
 // it first. The API still finishes it, so a request with no answer says the
-// server may still appear, unless the upload stopped before the whole pack
-// was sent (serverModpackErrorPresentation).
+// server may still appear, and an upload cut short says it stopped
+// (serverModpackErrorPresentation).
 
 type CatalogSearchResultResponse =
   components["schemas"]["CatalogSearchResultResponse"];
@@ -138,15 +138,16 @@ export function ModpackForm({ communityId }: { communityId: string }) {
     }
     setSubmitting(true);
     setNameError(undefined);
-    // The bytes of the upload sent so far, counted as the progress bar counts
-    // them: only a whole body can start a creation. The catalog door's body is
-    // a few bytes of JSON, so it counts as sent.
-    let loaded = 0;
+    // Whether the whole body went out: only a whole body can start a
+    // creation. The catalog door's body is a few bytes of JSON, so it counts
+    // as sent; an upload counts once a progress event reports every byte,
+    // counted as the progress bar counts them.
+    let bodySent = pick.source === "search";
     let total = pick.source === "upload" ? pick.file.size : 0;
     try {
       const created = await send(pick, (sent, size) => {
-        loaded = sent;
         total = size > 0 ? size : total;
+        bodySent = sent >= total;
         progress.onProgress(sent, size);
       });
       if (pick.source === "upload") {
@@ -176,7 +177,7 @@ export function ModpackForm({ communityId }: { communityId: string }) {
           problem?.status,
           problem?.reason,
           problem?.body,
-          loaded >= total,
+          bodySent,
         );
         if (target === "name") {
           setNameError(t(key, params));
