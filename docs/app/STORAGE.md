@@ -95,7 +95,7 @@ across servers (FR-VER-3) and contain no Community data.
 │               │   ├── restore-<backup-id>/  # a backup being extracted before publish (Section 4.1)
 │               │   └── write-<id>            # the staged bytes of one single-file write (Section 4.4)
 │               ├── versions/                 # retained per-file versions for rollback (Section 5)
-│               │   └── <relative-file-path>/
+│               │   └── <relative-file-path>/ # fs: a component named <version-id> or <version-id>.meta is led by DEL (Section 5)
 │               │       ├── <version-id>      # an immutable prior content of that file
 │               │       ├── <version-id>.meta # optional: who changed the file away from that version, and how (Section 5)
 │               │       └── ...
@@ -2342,11 +2342,25 @@ removed, as the retain's own prune does at a retention of 0, or one the file
 never held, gets none. A
 `.meta` name is not a ring member, so no enumerator takes it for a version. On
 fs, only a regular file at that name is a sidecar. A directory there is the ring
-of a user file named `<version-id>.meta`, so it is neither read nor pruned as a
-sidecar. On the object backend, a capture with an origin costs one more `PUT`,
+of a user file named `<version-id>.meta` from before such a name took a leading
+DEL (below), so it is neither read nor pruned as a sidecar. On the object
+backend, a capture with an origin costs one more `PUT`,
 a running edit's record costs a `HEAD` and a `PUT`, pruning a
 version that has one costs one more `DELETE`, and a history list costs one
 `GET` for each version that has one, issued together, beside its one listing.
+
+**On fs, a ring's path never names a ring entry** (issue #5084). A file's ring
+directory holds its versions and sidecars beside the rings of the paths below
+that name, which exist once the file is replaced by a directory. So in the
+path of a ring, a component named `<version-id>` or `<version-id>.meta` takes a
+leading DEL (0x7F), which no `rel_path` component holds (Section 6). Without
+it, after `cfg` was deleted, the ring of a file `cfg/<id>` was the name where
+`cfg`'s version `<id>` is a file: its second write answered 409, and its
+retain and delete a raw error. Every other component keeps its name, so no
+other ring moved. A ring kept before this for a path with such a component
+stays under its old name and no longer lists. Only a user who typed a version
+id as a name made one. The object backend needs no escape, since a key and a
+prefix of the same name coexist.
 
 **An edit prunes only once it has landed** (issue #4475). `write_file` and
 `delete_file` capture the prior content before the generation bump, but prune
