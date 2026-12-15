@@ -855,8 +855,9 @@ class RestoredPropertiesTooLargeError(BackupUnreadableError):
 
     The backup's own file is at most 4 MiB, but the platform keys the restore
     re-applies (this server's port, its RCON keys and its resource pack), or
-    the fresh RCON password the server's next start writes over one the
-    restore kept (issue #4769), would take it past 4 MiB, the most the Worker
+    the port and RCON lines the server's next start writes before and after
+    its other lines, with a fresh RCON password (issues #4769, #5050), would
+    take it past 4 MiB, the most the Worker
     reads and writes at start. The restore refuses
     it before anything is published, with the answer and the ``refusal`` an
     unreadable backup's past-4-MiB file gets. Unlike that one, it is not marked

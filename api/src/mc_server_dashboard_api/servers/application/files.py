@@ -813,8 +813,9 @@ class WriteFile:
 
     The root ``server.properties`` of a server with a port must still be at
     most 4 MiB, the most the Worker reads at start, once the next start has
-    written its seed over it, a 43-character password over a shorter one
-    (:func:`properties_fit`, issues #4769, #5125). A file that would not be is
+    written its seed over it, before and after the file's other lines with a
+    43-character password (:func:`properties_fit`, issues #4769, #5050,
+    #5125). A file that would not be is
     :class:`FileTooLargeError`, as one past 4 MiB is, before either branch.
     """
 

@@ -781,8 +781,9 @@ read, and with no `detail`.
 A root `server.properties` the rule takes can still leave a server that cannot
 start: after the publish, the servers restore re-applies this server's port,
 RCON keys and resource pack to it (issue #2621), and the server's next start
-writes a fresh 43-character RCON password over one the file kept (issue
-#4769). Either can take a file near 4 MiB past it. So `restore_backup` hands
+writes its port and RCON lines before and after the file's other lines, with
+a fresh 43-character RCON password (issues #4769, #5050). Either can take a
+file near 4 MiB past it. So `restore_backup` hands
 the staged file to the caller's `check_properties` before it publishes, and
 `RestoreBackup` measures the file those keys would give, as published and
 after that start. One past 4 MiB is `RestoredPropertiesTooLargeError`,

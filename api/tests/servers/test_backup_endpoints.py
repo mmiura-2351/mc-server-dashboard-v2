@@ -1078,8 +1078,8 @@ def test_a_restore_the_platform_keys_would_take_past_4_mib_is_refused(
 ) -> None:
     # A root server.properties of 4 MiB, which a backup may hold (issue
     # #5065), grows past it once the restore re-applies the platform keys
-    # (issue #5115), or once the first start writes its 43-character RCON
-    # password over a shorter one the restore kept (issue #4769), and the
+    # (issue #5115), or once the first start writes its port and RCON lines
+    # before and after the file's other lines (issues #4769, #5050), and the
     # Worker would refuse to start the server. Refused before the publish, so
     # the working set is the prior one. The cause is this server's keys, not
     # the archive, so the backup is not marked.
