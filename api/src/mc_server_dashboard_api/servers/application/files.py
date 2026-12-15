@@ -1644,11 +1644,12 @@ class UploadFile:
         actor_id: uuid.UUID | None = None,
     ) -> None:
         size = size_of(content)
-        origin = VersionOrigin(actor_id=actor_id, operation=ops.FILE_UPLOAD)
         if size > self.max_bytes:
             raise FileTooLargeError(str(size))
         self.file_store.validate_rel_path(dir_path)
         _check_entry_path(filename)
+        # Every file the upload writes records the same origin (issue #4989).
+        origin = VersionOrigin(actor_id=actor_id, operation=ops.FILE_UPLOAD)
 
         # Another community's server is not found before the lock (issue #4220).
         async with self.uow:

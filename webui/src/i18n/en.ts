@@ -1225,7 +1225,7 @@ export const en = {
   "files.history.error": "Could not load version history.",
   "files.history.empty": "No prior versions retained yet.",
   "files.history.hint":
-    "Each row is one change to the file: when it was made, who made it, and the content from just before it. Rolling back to a row undoes that change and every later one. Who created the file, and who wrote the oldest kept content, is not shown. Only the most recent versions are kept (10 by default); older ones are discarded.",
+    "Each row is one change to the file: when it was made, who made it, and the content from just before it. Rolling back to a row undoes that change and every later one. Who created the file, and who wrote the oldest kept content, are not shown. Only the most recent versions are kept (10 by default); older ones are discarded.",
   "files.history.notRecorded": "Not recorded",
   "files.history.rollback": "Roll back",
   "files.history.close": "Close",
