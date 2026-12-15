@@ -746,19 +746,29 @@ only when it is then:
 - at a canonical name, with no empty or `.` segment — `world//level.dat`,
   `world/./level.dat` and `././level.dat` (a second `./` once the root prefix
   is gone) are refused (issue #3574). The one trailing `/` tar writes on a
-  directory member is fine; and
+  directory member is fine;
 - at a name with no NUL — no file system holds one in a name, so no backup the
   platform writes has one. Only a PAX record can carry one, `path` or
   `GNU.sparse.name`, and the rule refuses either. The reason is
   `has a NUL character` (issue #4387). Other control characters
-  stay: a running server can create a name with one.
+  stay: a running server can create a name with one; and
+- for the root `server.properties` file, at most 4 MiB
+  (`archive_member.MAX_SERVER_PROPERTIES_BYTES`, issue #5065), the most the
+  Worker reads at start and the cap the import and the files API hold the file
+  to. A restore of a larger one would leave a server that cannot start. The
+  size is the one the member header gives, which is what a restore writes.
+  Every root `server.properties` member is judged, so of several the one a
+  restore keeps, the last, is judged too. A same-named file deeper in the
+  tree is ordinary user data.
 
 An archive holding a refused member reads fine, but nothing can be restored
 from it, so restore and the probe both raise `ArchiveUnreadableError` whatever
 `force` says, with `current/` untouched. The servers seam answers restore with
 `409 backup_unreadable`, and the sweep records `UNREADABLE` (Section 7.3). The
 platform's own producers never emit such a member: the Worker's pack and the fs
-writer name members after real directory entries. An object snapshot can still
+writer name members after real directory entries. The one exception is a root
+`server.properties` past 4 MiB, which a backup holds when its working set did.
+An object snapshot can still
 hold two kinds of legacy key, and the backup and `final.tar.gz` writers leave
 both out (issue #3574):
 

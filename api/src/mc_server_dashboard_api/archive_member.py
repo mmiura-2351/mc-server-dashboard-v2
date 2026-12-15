@@ -115,6 +115,13 @@ _ZERO_PIECE = bytes(_GZIP_PIECE_BYTES)
 # How much of its source a GzipReader reads at a time.
 _GZIP_SOURCE_BYTES = 1024 * 1024
 
+# The largest root ``server.properties`` a backup member may be (issue #5065): the
+# Worker reads no larger one at start (``serverproperties.MaxSize``). It is the
+# file-edit cap, ``max_file_bytes`` in ``proto/contract/control_plane_limits.json``
+# (the servers ``MAX_EDIT_BYTES``), which the import and the files API hold the
+# file to as well.
+MAX_SERVER_PROPERTIES_BYTES = 4 * 1024 * 1024
+
 # How MemberPaths holds a path's bytes, so that they sort as its components do:
 # ``/`` becomes the lowest byte, and each byte below it moves up one.
 _PATH_ORDER = bytes.maketrans(bytes(range(0x30)), bytes(range(1, 0x30)) + b"\0")
@@ -240,6 +247,12 @@ def unrestorable_reason(member: tarfile.TarInfo) -> str | None:
     that follows the member's name.
     ``member`` is the one :func:`without_tar_root_prefix` returned, so a leading
     ``./`` is already gone.
+
+    So does a root ``server.properties`` file larger than
+    :data:`MAX_SERVER_PROPERTIES_BYTES` (issue #5065): a restore of it would
+    leave a server the Worker refuses to start. Its size is the one the header
+    gives, which is what a restore writes. Every such member is judged, so of
+    several at the root the one a restore keeps, the last, is judged too.
     """
 
     if not (member.isfile() or member.isdir()):
@@ -251,6 +264,12 @@ def unrestorable_reason(member: tarfile.TarInfo) -> str | None:
         return "has an empty or '.' segment"
     if "\0" in member.name:
         return "has a NUL character"
+    if (
+        member.isfile()
+        and member.name == "server.properties"
+        and member.size > MAX_SERVER_PROPERTIES_BYTES
+    ):
+        return f"is larger than {MAX_SERVER_PROPERTIES_BYTES} bytes"
     return None
 
 

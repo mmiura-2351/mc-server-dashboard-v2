@@ -2541,6 +2541,52 @@ async def test_archive_member_rule_admits_the_clean_control_on_both_backends(
     assert read_tar(blob) == _CLEAN_MEMBERS
 
 
+# The largest server.properties the Worker reads at start (issue #5065).
+_PROPERTIES_CAP = 4 * 1024 * 1024
+
+
+def _properties_targz(size: int) -> bytes:
+    """A backup of one root ``server.properties`` of ``size`` bytes."""
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        info = tarfile.TarInfo("server.properties")
+        info.size = size
+        tar.addfile(info, io.BytesIO(b"#" * size))
+    return buf.getvalue()
+
+
+# 10 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(10 * 10 + 30)
+async def test_a_root_server_properties_past_4_mib_is_refused_on_both_backends(
+    harness: StorageHarness,
+) -> None:
+    """A backup whose root ``server.properties`` is one byte past 4 MiB is
+    ``ArchiveUnreadableError`` at restore and in the health probe, the live
+    snapshot untouched; one of exactly 4 MiB restores (issue #5065)."""
+
+    community, server = new_scope()
+    live = {"world/region/r.0.0.mca": healthy_region_bytes()}
+    await harness.publish(community, server, live)
+    over = await harness.storage.put_backup(
+        community, server, stream_of(_properties_targz(_PROPERTIES_CAP + 1))
+    )
+    at_cap = await harness.storage.put_backup(
+        community, server, stream_of(_properties_targz(_PROPERTIES_CAP))
+    )
+
+    with pytest.raises(ArchiveUnreadableError):
+        await harness.storage.restore_backup(community, server, over)
+    with pytest.raises(ArchiveUnreadableError):
+        await harness.storage.check_backup_health(community, server, over)
+    blob = await drain(harness.storage.open_hydrate_source(community, server))
+    assert read_tar(blob) == live
+
+    await harness.storage.restore_backup(community, server, at_cap)
+    blob = await drain(harness.storage.open_hydrate_source(community, server))
+    assert read_tar(blob) == {"server.properties": b"#" * _PROPERTIES_CAP}
+
+
 def _nul_named_targz() -> bytes:
     """One file member whose name carries a NUL (issue #4387), in a PAX ``path``
     record. Only a PAX record can carry one, ``path`` or ``GNU.sparse.name``: a
