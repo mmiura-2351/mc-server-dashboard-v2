@@ -25,6 +25,7 @@ import {
 } from "vitest";
 import { ApiError } from "../api/client.ts";
 import { DownloadTooLargeError } from "../api/download.ts";
+import { MAX_EDIT_BYTES } from "../api/limits.ts";
 import type { components } from "../api/schema.ts";
 import { setAccessToken } from "../auth/tokenStore.ts";
 import { ToastProvider } from "../components/Toast.tsx";
@@ -36,6 +37,7 @@ import { ja } from "../i18n/ja.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { createQueryClient } from "../queryClient.ts";
 import { installMockWebSocket, MockWebSocket } from "../test/mockWebSocket.ts";
+import { MAX_DIFF_EDIT_LENGTH } from "./fileDiff.ts";
 import { encodeUtf8Base64 } from "./fileText.ts";
 import { ServerDetailPage } from "./ServerDetailPage.tsx";
 import { ServerFilesTab, versionDate } from "./ServerFilesTab.tsx";
@@ -2561,6 +2563,196 @@ describe("ServerFilesTab history + rollback", () => {
     expect(
       await screen.findByText(t("common.serverAssigned")),
     ).toBeInTheDocument();
+  });
+});
+
+describe("ServerFilesTab history diff view (#4989)", () => {
+  // The drawer's reads for a.txt: the history, each version's content by id,
+  // and the current file.
+  function mockHistory(
+    versions: FileVersion[],
+    contents: Record<string, string>,
+    current: string,
+  ) {
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files/version")) {
+        const id = path.split("version_id=")[1];
+        return Promise.resolve({
+          path: "a.txt",
+          content_base64: encodeUtf8Base64(contents[id]),
+        });
+      }
+      if (path.includes("/files/history")) {
+        return Promise.resolve({ path: "a.txt", versions });
+      }
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        return Promise.resolve({
+          path: "a.txt",
+          content_base64: encodeUtf8Base64(current),
+        });
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(listing([{ name: "a.txt", kind: "file" }]));
+      }
+      return Promise.resolve(server());
+    });
+  }
+
+  // Opens "Show changes" on the drawer's row `row` and returns its dialog.
+  async function showChanges(row: number) {
+    renderPage();
+    await openFiles();
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
+    const drawer = await screen.findByRole("dialog", {
+      name: t("files.history.title"),
+    });
+    const rows = await within(drawer).findAllByRole("listitem");
+    fireEvent.click(
+      within(rows[row]).getByRole("button", {
+        name: t("files.history.showChanges"),
+      }),
+    );
+    const dialogs = await screen.findAllByRole("dialog");
+    return dialogs[dialogs.length - 1];
+  }
+
+  it("shows the lines a change removed and added, up to the next version or the current file", async () => {
+    mockHistory(
+      [version(VID2), version(VID1)],
+      { [VID1]: "alpha\nbeta\ngamma\n", [VID2]: "alpha\nBETA\ngamma\n" },
+      "alpha\nBETA\ngamma\ndelta\n",
+    );
+    const older = await showChanges(1);
+    expect(older).toHaveAccessibleName(
+      t("files.history.diff.titleToVersion", {
+        from: versionDate(VID1).toLocaleString(),
+        to: versionDate(VID2).toLocaleString(),
+      }),
+    );
+    expect(await within(older).findByText("-beta")).toBeInTheDocument();
+    expect(within(older).getByText("+BETA")).toBeInTheDocument();
+    expect(within(older).queryByText("+delta")).not.toBeInTheDocument();
+    fireEvent.click(
+      within(older).getByRole("button", {
+        name: t("files.history.diff.close"),
+      }),
+    );
+
+    const drawer = screen.getByRole("dialog", {
+      name: t("files.history.title"),
+    });
+    fireEvent.click(
+      within(within(drawer).getAllByRole("listitem")[0]).getByRole("button", {
+        name: t("files.history.showChanges"),
+      }),
+    );
+    const newest = await screen.findByRole("dialog", {
+      name: t("files.history.diff.titleToCurrent", {
+        from: versionDate(VID2).toLocaleString(),
+      }),
+    });
+    expect(await within(newest).findByText("+delta")).toBeInTheDocument();
+    expect(within(newest).queryByText("-beta")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["this version", 1, 0],
+    ["the next version", 0, 1],
+  ])(
+    "reads nothing and says too large when %s is over the edit cap",
+    async (_side, olderExtra, newerExtra) => {
+      const olderSize = MAX_EDIT_BYTES + olderExtra;
+      const newerSize = MAX_EDIT_BYTES + newerExtra;
+      mockHistory(
+        [
+          version(VID2, { size: newerSize }),
+          version(VID1, { size: olderSize }),
+        ],
+        {},
+        "current\n",
+      );
+      const dialog = await showChanges(1);
+
+      expect(
+        await within(dialog).findByText(
+          t("files.history.diff.tooLarge", {
+            limit: humanizeBytes(MAX_EDIT_BYTES),
+          }),
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).getByText(
+          t("files.history.diff.sizes", {
+            before: humanizeBytes(olderSize),
+            after: humanizeBytes(newerSize),
+          }),
+        ),
+      ).toBeInTheDocument();
+      expect(mockApi.get).not.toHaveBeenCalledWith(
+        expect.stringContaining("/files/version"),
+        expect.anything(),
+      );
+    },
+  );
+
+  it("says binary with both sizes, and shows no lines, when a side is binary", async () => {
+    mockHistory(
+      [version(VID1, { size: 7 })],
+      { [VID1]: "\u0000binary" },
+      "current\n",
+    );
+    const dialog = await showChanges(0);
+
+    expect(
+      await within(dialog).findByText(t("files.history.diff.binary")),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        t("files.history.diff.sizes", {
+          before: humanizeBytes(7),
+          after: humanizeBytes(8),
+        }),
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText("+current")).not.toBeInTheDocument();
+  });
+
+  it("says too different when the edit bound is reached", async () => {
+    // Every line differs, so the edit length is twice the line count.
+    const lines = MAX_DIFF_EDIT_LENGTH / 2 + 1;
+    const text = (word: string) =>
+      Array.from({ length: lines }, (_, i) => `${word} ${i}\n`).join("");
+    mockHistory([version(VID1)], { [VID1]: text("old") }, text("new"));
+    const dialog = await showChanges(0);
+
+    expect(
+      await within(dialog).findByText(t("files.history.diff.tooDifferent")),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText("+new 0")).not.toBeInTheDocument();
+  });
+
+  it("says No differences when both sides are the same", async () => {
+    mockHistory([version(VID1)], { [VID1]: "same\n" }, "same\n");
+    const dialog = await showChanges(0);
+
+    expect(
+      await within(dialog).findByText(t("files.history.diff.identical")),
+    ).toBeInTheDocument();
+  });
+
+  it("says only the bytes differ when a change drops a byte order mark", async () => {
+    // The charset rule drops the BOM, so the two texts are equal.
+    mockHistory([version(VID1)], { [VID1]: "﻿key: 1\n" }, "key: 1\n");
+    const dialog = await showChanges(0);
+
+    expect(
+      await within(dialog).findByText(t("files.history.diff.bytesOnly")),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).queryByText(t("files.history.diff.identical")),
+    ).not.toBeInTheDocument();
   });
 });
 
