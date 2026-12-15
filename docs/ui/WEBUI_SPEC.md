@@ -1328,7 +1328,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   cleared, the corrupt notice of a condition the server still carries shows
   again, until a snapshot publish commits.
 - Metrics strip: CPU / memory / players from the `metrics` stream (sparkline,
-  last N samples, client-side only).
+  last N samples, client-side only). The samples are dropped once the server
+  is at rest, whichever says so first: a status frame, the snapshot, or a
+  read of the server, the only one while the socket is down (7.2).
 - Online players: a card under the metrics strip, drawn from the latest
   sample's `player_names` (Section 2.6). It lists the names in the server's
   order, and `+N more` when `player_count` is larger than the list. Each name
