@@ -2490,7 +2490,7 @@ export const en = {
   "plugins.resolve.needsEnableItem": "{plugin} — enable it in the list.",
   "plugins.resolve.conflictsHeading": "Blocked by conflicts",
   "plugins.resolve.conflictItem":
-    "{dependency} cannot be installed — it conflicts with another plugin.",
+    "{dependency} cannot be installed — it conflicts with another {noun}.",
   "plugins.resolve.unresolvableHeading": "Cannot be resolved",
   "plugins.resolve.unresolvableItem":
     "{dependency} — no compatible Modrinth version found.",

@@ -627,6 +627,31 @@ class PluginDependencyInfo:
 _CATALOG_CONCURRENCY = 5  # Max parallel Modrinth API calls
 
 
+async def _latest_update(
+    catalog: CatalogProvider,
+    plugin: ServerPlugin,
+    loader: str,
+    mc_version: str,
+) -> PluginUpdateInfo:
+    """Look *plugin*'s catalog project up for a newer version.
+
+    A project the catalog does not find has no update (issues #4859, #5058).
+    An upstream failure propagates.
+    """
+    try:
+        versions = await catalog.list_versions(
+            plugin.source_project_id or "",
+            loader=loader,
+            game_versions=[mc_version],
+        )
+    except CatalogProjectNotFoundError:
+        return PluginUpdateInfo(plugin=plugin, latest_version=None)
+    latest = versions[0] if versions else None
+    if latest and latest.version_id != plugin.source_version_id:
+        return PluginUpdateInfo(plugin=plugin, latest_version=latest)
+    return PluginUpdateInfo(plugin=plugin, latest_version=None)
+
+
 async def _check_one(
     catalog: CatalogProvider,
     plugin: ServerPlugin,
@@ -634,20 +659,15 @@ async def _check_one(
     mc_version: str,
     sem: asyncio.Semaphore,
 ) -> PluginUpdateInfo:
-    """Check a single plugin for updates, bounded by *sem*."""
+    """Check a single plugin for updates, bounded by *sem*.
+
+    An upstream failure shows the plugin with no update.
+    """
     async with sem:
         try:
-            versions = await catalog.list_versions(
-                plugin.source_project_id or "",
-                loader=loader,
-                game_versions=[mc_version],
-            )
-        except (CatalogUpstreamFailedError, CatalogProjectNotFoundError):
+            return await _latest_update(catalog, plugin, loader, mc_version)
+        except CatalogUpstreamFailedError:
             return PluginUpdateInfo(plugin=plugin, latest_version=None)
-        latest = versions[0] if versions else None
-        if latest and latest.version_id != plugin.source_version_id:
-            return PluginUpdateInfo(plugin=plugin, latest_version=latest)
-        return PluginUpdateInfo(plugin=plugin, latest_version=None)
 
 
 @dataclass(frozen=True)
@@ -736,15 +756,7 @@ class CheckPluginUpdate:
             return PluginUpdateInfo(plugin=plugin, latest_version=None)
 
         loader = modrinth_loader_for_server_type(server.server_type)
-        versions = await self.catalog.list_versions(
-            plugin.source_project_id or "",
-            loader=loader,
-            game_versions=[server.mc_version],
-        )
-        latest = versions[0] if versions else None
-        if latest and latest.version_id != plugin.source_version_id:
-            return PluginUpdateInfo(plugin=plugin, latest_version=latest)
-        return PluginUpdateInfo(plugin=plugin, latest_version=None)
+        return await _latest_update(self.catalog, plugin, loader, server.mc_version)
 
 
 @dataclass(frozen=True)

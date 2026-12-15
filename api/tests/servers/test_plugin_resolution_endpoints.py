@@ -9,6 +9,7 @@ mapping (server_unsettled 409, catalog_upstream_failed 502).
 from __future__ import annotations
 
 import datetime as dt
+import typing
 import uuid
 
 import pytest
@@ -36,6 +37,7 @@ from mc_server_dashboard_api.dependencies import (
 from mc_server_dashboard_api.servers.application.plugin_resolution import (
     ResolutionEntry,
     ResolutionPlan,
+    ResolutionStatus,
     WillImport,
 )
 from mc_server_dashboard_api.servers.domain.errors import (
@@ -207,6 +209,19 @@ def test_plan_catalog_upstream_failure_is_502() -> None:
     resp = client.post(_url(uuid.uuid4(), uuid.uuid4(), "/resolve"))
     assert resp.status_code == 502
     assert resp.json()["reason"] == "catalog_upstream_failed"
+
+
+def test_openapi_describes_every_resolution_status() -> None:
+    # ``status`` is a plain string in the schema, so the description is the only
+    # list a client gets; it named three of the five values (#5038).
+    description = _shared_app.openapi()["paths"][
+        "/api/communities/{community_id}/servers/{server_id}/plugins/resolve"
+    ]["post"]["description"]
+    assert [
+        status
+        for status in typing.get_args(ResolutionStatus)
+        if f"``{status}``" not in description
+    ] == []
 
 
 # --- apply -----------------------------------------------------------------

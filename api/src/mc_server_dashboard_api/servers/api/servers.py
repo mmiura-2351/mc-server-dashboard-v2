@@ -1270,8 +1270,8 @@ async def export_server(
             )
         raise _conflict("creation_incomplete") from exc
     except ServerPartlyDeletedError as exc:
-        # Mapped here, not by the app-level handler, to keep the audit row
-        # (issue #5013).
+        # Mapped here, as at every door that refuses it, to keep the audit row
+        # (issues #5013, #5045).
         if not probing:
             await _record_denied(
                 recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
@@ -1885,12 +1885,14 @@ async def _delete(
     except ServerNotFoundError as exc:
         raise _not_found() from exc
     except ServerNotStoppedError as exc:
+        await _record_denied(recorder, operation, authorized, community_id, server_id)
         raise _conflict("server_not_stopped") from exc
     except ServerAssignedError as exc:
         # At rest, but the stop still holds its Worker until the final snapshot
         # and the release (#1704). Not the retry-soon ``server_busy``: the hold can
         # last until the reconciler's release, so the detail names the remedy
         # (issue #3852).
+        await _record_denied(recorder, operation, authorized, community_id, server_id)
         raise server_assigned() from exc
     except ServerBusyError as exc:
         # A concurrent lifecycle op held the per-server lock past the acquire
