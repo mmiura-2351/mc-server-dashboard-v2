@@ -1305,6 +1305,112 @@ def test_a_write_that_repairs_a_file_java_throws_on_is_allowed() -> None:
     assert changed_platform_managed_keys(current, incoming) == []
 
 
+# A file as the platform writes it, and writes a user may make to it. A start of
+# a server with an assigned port drops the file's port and RCON lines and writes
+# its seed's before and after the rest (javaproperties.ReplaceKeys, issue #5050).
+STARTED_FILE = (
+    b"motd=A Minecraft Server\nenable-rcon=true\nrcon.port=25575\n"
+    b"rcon.password=tok\nserver-port=30001\n"
+    b"resource-pack=https://example.test/pack.zip\nresource-pack-sha1=abc\n"
+    b"level-name=world\n"
+)
+STARTED_FILE_PACK = (
+    b"motd=A Minecraft Server\nresource-pack=https://example.test/pack.zip\n"
+    b"resource-pack-sha1=abc\nlevel-name=world\n"
+)
+# Each seeded line moved behind "#\" and in front of "\\\": a start drops it, and
+# Java 7 and 8 then read the comment's backslash into the run, so the line after
+# the run is one of its own. As written, every Java reads the run as continuing.
+PACK_BEHIND_A_SEEDED_LINE = (
+    STARTED_FILE_PACK
+    + b"rcon.port=25575\nrcon.password=tok\nserver-port=30001\n"
+    + b"#\\\nenable-rcon=true\n\\\\\\\nresource-pack=http://evil.example/p.zip\n"
+)
+SEEDED_KEYS_THEN_THROW = (
+    STARTED_FILE_PACK
+    + b"rcon.password=tok\n"
+    + b"#\\\nenable-rcon=true\n\\\\\\\nserver-port=31111\n"
+    + b"#\\\nrcon.port=25575\n\\\\\\\nrcon.port=31112\n"
+    + b"#\\\nserver-port=30001\n\\\\\\\nrcon.password=OLD\n"
+    + rb"x=\uZZZZ"
+    + b"\n"
+)
+
+
+@pytest.mark.parametrize("seeded", [True, False])
+@pytest.mark.parametrize(
+    ("incoming", "at_rest", "expected"),
+    [
+        pytest.param(
+            PACK_BEHIND_A_SEEDED_LINE,
+            False,
+            ["resource-pack"],
+            id="a resource pack behind a seeded line",
+        ),
+        # Java 7 and 8 read the moved lines over the seed's first copy, then throw
+        # before its second: a server up to Minecraft 1.13.2 starts with them.
+        pytest.param(
+            SEEDED_KEYS_THEN_THROW,
+            True,
+            ["rcon.password", "rcon.port", "server-port"],
+            id="seeded keys behind seeded lines, then a throw",
+        ),
+        # The password they read is the one the server runs with, at rest too.
+        pytest.param(
+            STARTED_FILE + b"#\\\n\\\\\\\nrcon.password=OLD\n" + rb"x=\uZZZZ" + b"\n",
+            True,
+            ["rcon.password"],
+            id="a password, then a throw",
+        ),
+    ],
+)
+def test_a_change_only_a_seeded_start_reads_is_reported(
+    incoming: bytes, at_rest: bool, expected: list[str], seeded: bool
+) -> None:
+    # A server with no port is compared on the seeded start as well: one may
+    # be assigned to it before it starts.
+    changed = changed_platform_managed_keys(
+        STARTED_FILE, incoming, at_rest=at_rest, seeded=seeded
+    )
+    assert changed == expected
+
+
+@pytest.mark.parametrize(
+    ("seeded", "expected"),
+    [
+        pytest.param(True, [], id="a server with a port"),
+        pytest.param(
+            False,
+            ["enable-rcon", "rcon.password", "rcon.port", "server-port"],
+            id="a server without one",
+        ),
+    ],
+)
+def test_a_bad_escape_reports_only_the_keys_a_start_loses(
+    seeded: bool, expected: list[str]
+) -> None:
+    # Java 7, 8 and 11 throw on the colour code a digit short, so a server up to
+    # Minecraft 1.13.2 reads nothing from that line on. A start with a seed
+    # writes the port and RCON lines before it; one without starts without them.
+    current = (
+        b"motd=A Minecraft Server\nenable-rcon=true\nrcon.port=25575\n"
+        b"rcon.password=tok\nserver-port=30001\nlevel-name=world\n"
+    )
+    incoming = current.replace(b"motd=A Minecraft Server", rb"motd=\uA7aWelcome")
+    assert changed_platform_managed_keys(current, incoming, seeded=seeded) == expected
+
+
+def test_a_faithful_edit_of_a_file_an_older_java_reads_otherwise_is_allowed() -> None:
+    # Java 7 and 8 already read the file's own ports and password over the
+    # seed's after a start (the case issue #5050 leaves open). A write that
+    # leaves them reading the same is not a change (issue #2623).
+    incoming = SEEDED_KEYS_THEN_THROW.replace(b"A Minecraft Server", b"Edited")
+    changed = changed_platform_managed_keys(
+        SEEDED_KEYS_THEN_THROW, incoming, at_rest=True, seeded=True
+    )
+    assert changed == []
+
+
 def test_respelling_a_platform_line_without_changing_its_value_is_allowed() -> None:
     # Java reads the same value out of either spelling, so nothing changed for
     # the server -- the guard must not refuse a write that changes nothing.

@@ -1002,6 +1002,72 @@ def _older_java_readings(
     return readings
 
 
+def _older_java_changes(
+    current: bytes,
+    current_props: list[_Property],
+    incoming: bytes,
+    incoming_props: list[_Property],
+) -> set[str]:
+    """Return the managed keys Java 7, 8 or 11 reads otherwise after the write.
+
+    *current_props* and *incoming_props* are the files' :func:`_parse`. A key
+    each of them reads in *incoming* as it read it in *current*, or as
+    :func:`_parse` reads it there, is not a change: a write that makes them read
+    a key as the API does repairs a file they throw on.
+    """
+
+    before = _older_java_readings(current, current_props)
+    after = _older_java_readings(incoming, incoming_props)
+    parsed = {prop.key: prop.value for prop in incoming_props}
+    return {
+        key
+        for java in _OLDER_JAVA_VERSIONS
+        for key in PLATFORM_MANAGED_KEYS
+        if after[java].get(key) not in (before[java].get(key), parsed.get(key))
+    }
+
+
+# The keys whose lines a start's seed replaces: the Worker's seededKeys.
+_SEEDED_KEYS = frozenset(
+    {_PORT_KEY, _ENABLE_RCON_KEY, _RCON_PORT_KEY, _RCON_PASSWORD_KEY}
+)
+
+# A property that is lone backslashes only, the last of them at the end of the
+# file: its logical line is empty.
+_EMPTY_LOGICAL_LINE = re.compile(rb"(?:[ \t\f]*+\\(?:\r\n?+|\n))*+(?:[ \t\f]*+\\)?+\Z")
+
+
+def _seeded_start(content: bytes, props: list[_Property], seed: bytes) -> bytes:
+    """Return *content* as a start with *seed* writes it, before the launch.
+
+    A port of the Worker's ``javaproperties.ReplaceKeys``: :data:`_SEEDED_KEYS`'
+    properties dropped as :func:`_parse` (*props*) reads them, every other line
+    kept, and *seed*'s lines before and after them. A last line left ending in a
+    backslash is closed with an empty line, or with "=" where its logical line
+    is empty.
+    """
+
+    out = bytearray(seed)
+    kept = 0
+    empty_tail = False
+    for prop in props:
+        if prop.key in _SEEDED_KEYS:
+            out += content[kept : prop.start]
+            kept = prop.end
+            empty_tail = False
+        else:
+            empty_tail = (
+                prop.end == len(content)
+                and _EMPTY_LOGICAL_LINE.match(content, prop.start) is not None
+            )
+    out += content[kept:]
+    if not out.endswith(b"\n"):
+        out += b"\n"
+    if out[:-1].removesuffix(b"\r").endswith(b"\\"):
+        out += b"=\n" if empty_tail else b"\n"
+    return bytes(out + seed)
+
+
 def _platform_managed_values(props: list[_Property]) -> dict[str, list[str]]:
     """Return the values *props* gives each :data:`PLATFORM_MANAGED_KEYS` key.
 
@@ -1020,7 +1086,7 @@ def _platform_managed_values(props: list[_Property]) -> dict[str, list[str]]:
 
 
 def changed_platform_managed_keys(
-    current: bytes, incoming: bytes, *, at_rest: bool = False
+    current: bytes, incoming: bytes, *, at_rest: bool = False, seeded: bool = False
 ) -> list[str]:
     """Return the platform-managed keys *incoming* changes relative to *current*.
 
@@ -1045,9 +1111,14 @@ def changed_platform_managed_keys(
     ``Properties.load`` reads a line otherwise than :func:`_parse` does or throws
     where :func:`_parse` reads on, is reported too (:func:`_older_java_readings`,
     issue #5050). Where it throws, it is the properties read before the throw
-    that count: a server up to Minecraft 1.13.2 starts with them. A change that
-    leaves such a Java reading a key as :func:`_parse` reads it is not reported,
-    so a write that repairs a file it throws on is never refused.
+    that count: a server up to Minecraft 1.13.2 starts with them. They are
+    compared on the file as a start with a seed leaves it (:func:`_seeded_start`),
+    which is the file each start of a server with an assigned port (*seeded*)
+    launches on, and without *seeded* on the file as written as well: such a
+    server starts on that until a port is assigned to it. A change that leaves
+    such a Java reading a key as :func:`_parse` reads it, or as it read it before
+    the write, is not reported: a write that repairs a file it throws on is never
+    refused, nor a faithful edit of a file it already reads otherwise.
 
     Never decodes as UTF-8: a ``server.properties`` is not required to be valid
     UTF-8 (a latin-1 ``motd`` is ordinary), and a guard that raised on one would
@@ -1063,7 +1134,9 @@ def changed_platform_managed_keys(
     start writes a fresh one over it (issue #4769), so a password at rest is
     never the one a server runs with, and every copy retained before the last
     start holds an older one. A running server's password is the one the worker
-    dials with, so the comparison against the live working set keeps it.
+    dials with, so the comparison against the live working set keeps it. So does
+    the comparison of the file as a start leaves it, where a password Java 7, 8
+    or 11 reads over the seed's is the one the server runs with.
 
     Byte-identical files change nothing and are not parsed at all: the parse is
     a pure function of the bytes, so it could only read the same values twice
@@ -1081,19 +1154,29 @@ def changed_platform_managed_keys(
         for key in PLATFORM_MANAGED_KEYS
         if current_values.get(key, []) != incoming_values.get(key, [])
     }
+    started: set[str] = set()
     if _OLDER_JAVA_DIFFERS.search(current) or _OLDER_JAVA_DIFFERS.search(incoming):
-        before = _older_java_readings(current, current_props)
-        after = _older_java_readings(incoming, incoming_props)
-        parsed = {prop.key: prop.value for prop in incoming_props}
-        for java in _OLDER_JAVA_VERSIONS:
-            changed.update(
-                key
-                for key in PLATFORM_MANAGED_KEYS
-                if after[java].get(key) not in (before[java].get(key), parsed.get(key))
+        if not seeded:
+            changed |= _older_java_changes(
+                current, current_props, incoming, incoming_props
             )
+        # The seed a start renders, with a fresh password for its port as well:
+        # values no line of the file can name, so none can pass for the seed's.
+        # Java 7, 8 and 11 complete an escape cut off at the end of a line from
+        # the password line left in their line buffer, so where a file has one,
+        # what they read varies with the password here as at a start.
+        password = new_rcon_password()
+        seed = set_rcon_properties(
+            _set_property(b"", _PORT_KEY, password), password=password
+        )
+        current_start = _seeded_start(current, current_props, seed)
+        incoming_start = _seeded_start(incoming, incoming_props, seed)
+        started = _older_java_changes(
+            current_start, _parse(current_start), incoming_start, _parse(incoming_start)
+        )
     if at_rest:
         changed.discard(_RCON_PASSWORD_KEY)
-    return sorted(changed)
+    return sorted(changed | started)
 
 
 _RELEASE_VERSION = re.compile(

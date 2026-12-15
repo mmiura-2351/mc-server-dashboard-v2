@@ -6417,7 +6417,7 @@ async def test_platform_key_comparison_does_not_block_the_event_loop(
     release = threading.Event()
 
     def blocking_compare(
-        current: bytes, incoming: bytes, *, at_rest: bool
+        current: bytes, incoming: bytes, *, at_rest: bool, seeded: bool
     ) -> list[str]:
         comparing.set()
         assert release.wait(timeout=10), "the event loop never ran while comparing"
@@ -6526,7 +6526,9 @@ async def test_delete_root_properties_over_the_edit_cap_is_allowed(
     store.files["server.properties"] = oversized
     compared: list[tuple[bytes, bytes]] = []
 
-    def record_compare(current: bytes, incoming: bytes, *, at_rest: bool) -> list[str]:
+    def record_compare(
+        current: bytes, incoming: bytes, *, at_rest: bool, seeded: bool
+    ) -> list[str]:
         compared.append((current, incoming))
         return []
 

@@ -572,13 +572,15 @@ async def _current_properties(
 
 
 async def _refuse_platform_key_change(
-    current: bytes, incoming: bytes, *, at_rest: bool
+    current: bytes, incoming: bytes, *, at_rest: bool, seeded: bool
 ) -> None:
     """Raise when *incoming* changes a platform-managed key relative to *current*.
 
     The first offending key (sorted) names the refusal so the edge can say which
     one is off limits. *at_rest* says *current* is the Storage copy, where
-    ``rcon.password`` is not compared (:func:`changed_platform_managed_keys`).
+    ``rcon.password`` is not compared, and *seeded* that the server has an
+    assigned port, so each of its starts writes its seed over the file first
+    (:func:`changed_platform_managed_keys`).
 
     *incoming* past :data:`MAX_EDIT_BYTES` is :class:`FileTooLargeError` (413)
     instead of a comparison. The comparison is a full parse of the whole body, so
@@ -608,7 +610,11 @@ async def _refuse_platform_key_change(
     changed = await asyncio.get_running_loop().run_in_executor(
         _PROPERTIES_GUARD_EXECUTOR,
         functools.partial(
-            changed_platform_managed_keys, current, incoming, at_rest=at_rest
+            changed_platform_managed_keys,
+            current,
+            incoming,
+            at_rest=at_rest,
+            seeded=seeded,
         ),
     )
     if changed:
@@ -622,6 +628,7 @@ async def _guard_at_rest_properties(
     server_id: ServerId,
     rel_path: str,
     incoming: bytes,
+    seeded: bool,
 ) -> None:
     """Refuse an at-rest write that changes a platform-managed key (#2623, #2809).
 
@@ -634,7 +641,8 @@ async def _guard_at_rest_properties(
 
     A path that is not the root file returns before any Storage read, so an
     ordinary delete/rename/upload costs no extra I/O. Oversized *incoming* bytes
-    are 413 rather than compared (see :func:`_refuse_platform_key_change`).
+    are 413 rather than compared (see :func:`_refuse_platform_key_change`, which
+    *seeded* is passed to).
     """
 
     if not _is_root_server_properties(rel_path):
@@ -643,6 +651,7 @@ async def _guard_at_rest_properties(
         await _current_properties(file_store, community_id, server_id),
         incoming,
         at_rest=True,
+        seeded=seeded,
     )
 
 
@@ -854,6 +863,7 @@ class WriteFile:
                     worker_id=None,
                     rel_path=rel_path,
                     content=content,
+                    seeded=server.game_port is not None,
                 )
                 # The at-rest write relies on the lifecycle lock (issue #3927).
                 await lock.ensure_held()
@@ -872,6 +882,7 @@ class WriteFile:
                     worker_id=server.assigned_worker_id,
                     rel_path=rel_path,
                     content=content,
+                    seeded=server.game_port is not None,
                 )
                 # Version the authoritative copy before the worker overwrites the
                 # live working set, so a running edit is as recoverable as an
@@ -924,6 +935,7 @@ class WriteFile:
         worker_id: WorkerId | None,
         rel_path: str,
         content: bytes,
+        seeded: bool,
     ) -> None:
         """Refuse a ``server.properties`` write that changes a platform key (#2623).
 
@@ -961,6 +973,7 @@ class WriteFile:
                 server_id=server_id,
                 rel_path=rel_path,
                 incoming=content,
+                seeded=seeded,
             )
             return
         if not _is_root_server_properties(rel_path):
@@ -979,7 +992,9 @@ class WriteFile:
             # nothing is republished from this — it only makes every platform key
             # in the incoming text an addition, which is refused below.
             current = b""
-        await _refuse_platform_key_change(current, content, at_rest=False)
+        await _refuse_platform_key_change(
+            current, content, at_rest=False, seeded=seeded
+        )
 
     async def _snapshot_authoritative(
         self,
@@ -1192,6 +1207,7 @@ class RollbackFile:
                     await _current_properties(self.file_store, community_id, server_id),
                     version_content,
                     at_rest=True,
+                    seeded=server.game_port is not None,
                 )
             # The republish relies on the lifecycle lock (issue #3927).
             await lock.ensure_held()
@@ -1792,7 +1808,10 @@ class UploadFile:
                                 spill.read, member, MAX_EDIT_BYTES + 1
                             )
                             await _refuse_platform_key_change(
-                                properties_baseline, incoming, at_rest=True
+                                properties_baseline,
+                                incoming,
+                                at_rest=True,
+                                seeded=server.game_port is not None,
                             )
                     # A member landing on the root or a directory, or below a file,
                     # is refused by the store only at its own write: judge them all
@@ -1850,6 +1869,7 @@ class UploadFile:
                         incoming=await asyncio.to_thread(
                             _read_head, content, MAX_EDIT_BYTES + 1
                         ),
+                        seeded=server.game_port is not None,
                     )
                 # The write relies on the lifecycle lock (issue #3927).
                 await lock.ensure_held()
@@ -2175,6 +2195,7 @@ class DeleteFile:
                     server_id=server_id,
                     rel_path=rel_path,
                     incoming=b"",
+                    seeded=server.game_port is not None,
                 )
                 # The delete relies on the lifecycle lock (issue #3927).
                 await lock.ensure_held()
@@ -2417,6 +2438,7 @@ class RenameFile:
                     server_id=server_id,
                     rel_path=from_path,
                     incoming=b"",
+                    seeded=server.game_port is not None,
                 )
                 if _is_root_server_properties(to_path):
                     # The guard caps what it compares, so an oversized source is
@@ -2432,6 +2454,7 @@ class RenameFile:
                         server_id=server_id,
                         rel_path=to_path,
                         incoming=source,
+                        seeded=server.game_port is not None,
                     )
                 # The move relies on the lifecycle lock (issue #3927).
                 await lock.ensure_held()
