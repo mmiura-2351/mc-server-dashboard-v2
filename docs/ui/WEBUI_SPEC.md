@@ -148,7 +148,7 @@ Platform axis (flag-driven, not assignable to roles): `worker:manage`,
 | GET / POST | `/communities/{cid}/groups` | Player groups (`kind`: `op` \| `whitelist`). A group's name, on create and rename, follows the server-name rule: one that is over 100 characters (#4521), is blank, shows as empty, or carries a control character, a line or paragraph separator or a lone surrogate is a `422` (`invalid_group_name`), and a group stored with such a name before the rule keeps it (#4002). |
 | GET / PATCH / DELETE | `…/groups/{gid}` | Read / rename / delete. |
 | POST / DELETE | `…/groups/{gid}/players[/{uuid}]` | Add / remove player (uuid + username). |
-| GET | `/communities/{cid}/player-profiles/{username}` | Look a Java Edition username up at Mojang for the add-player form (`group:manage`): `{uuid, username}`, with the account's own spelling of the name. Nothing is stored and the read is not audited. A name outside `[A-Za-z0-9_]{1,16}`, which no account can have and which is not sent, and a name no account has are `404 player_not_found`; any other failure (a refusal or rate limit from Mojang, a timeout, a body it cannot read) is `502 player_lookup_failed` (#4984). |
+| GET | `/communities/{cid}/player-profiles/{username}` | Look a Java Edition username up at Mojang for the add-player form (`group:manage`): `{uuid, username}`, with the account's own spelling of the name. Nothing is stored and the read is not audited. A name of `[A-Za-z0-9_]{1,16}` that no account has is `404 player_not_found`. A name outside that pattern is never sent to Mojang, and the web UI does not look one up (Section 6.10). Any other failure (a refusal or rate limit from Mojang, a timeout, a body it cannot read) is `502 player_lookup_failed` (#4984). |
 | GET / PUT / DELETE | `…/groups/{gid}/servers[/{sid}]` | List / attach / detach server. |
 | GET / POST | `…/{sid}/schedules` | List / create a per-server schedule (`name`, `action` ∈ command\|start\|stop\|restart\|backup, `cron` XOR `interval_seconds`, `timezone`, `enabled`, `command` for `command`, `warning_steps` for stop/restart, `only_when_running` for backup — defaults to `true`, skipping an occurrence that finds the server stopped; rejected on any other action). Reads need `schedule:read`; writes need `schedule:manage` **and** the action's own permission (`command`→`server:command`, `start/stop/restart`→`server:{start,stop,restart}`, `backup`→`backup:schedule`) — anti-escalation. Authorization is write-time only: the runner executes as the system, so revoking a permission does not stop existing schedules. `next_run_at` is null while disabled, recomputed on enable. A `name` over 100 characters, counted as code points once trimmed, is `422 invalid_schedule_name` on create and edit (#4521); a schedule stored with a longer name before that rule keeps it. An `interval_seconds` past 2,147,483,647, the column's largest value, is `422 validation_error` (#4521). |
 | GET / PATCH / DELETE | `…/{sid}/schedules/{scid}` | Read / edit (partial; action immutable) / delete a schedule. |
@@ -1032,8 +1032,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   publishes a status frame (Section 2.6), so the hint clears with it. The
   dashboard rows mark drift by the same rule.
 - Crash banner: while crashed, the crash's detail, a guidance line with a link
-  to the Console tab, and — keyed on the crash's reason — the Forge install
-  diagnostics. Both come from the server's stored last crash (`crash_detail`,
+  to the Console tab, and — keyed on the crash's reason — the install
+  diagnostics of a Forge or NeoForge server. Both come from the server's stored last crash (`crash_detail`,
   `crash_reason`: the server read, the snapshot, and the `detail` and `reason`
   of a crashed status frame), so a page loaded after the crash, or remounted
   by a language switch, shows the same banner. The guidance line follows the
@@ -1057,7 +1057,11 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   server; raise its memory limit). Those two are crashes of the server process,
   restarted automatically like an unclassified crash. Any `forge_install_*` reason adds a **View install log**
   toggle (hidden without `file:read`) that reads `logs/forge-install.log`
-  through the files API on demand and shows its last 200 lines, opened at the end. The files API
+  through the files API on demand and shows its last 200 lines, opened at the end.
+  A NeoForge install crashes under the same `forge_install_*` reasons and writes
+  the same log, so the two installer explanations and the log's label name the
+  server's loader: NeoForge for a `neoforge` server, Forge for any other. The
+  log's path says `forge` for both. The files API
   serves a server only at rest or running (REQUIREMENTS.md Section 6.9), and a server that crashed
   under a running intent is neither, so until it is stopped the viewer says to
   stop it first (409 `server_unsettled`); a log that was never written (404)
@@ -1575,7 +1579,20 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   attached-servers list with attach/detach. A create or rename with a name over
   100 characters is an inline error before anything is sent (#4521). The
   player list is by name, case-insensitively, then by uuid, so an add or a
-  remove moves no other player (#4755).
+  remove moves no other player (#4755). The add-player form has a Username
+  field with a **Look up** button, then a UUID field (#4984). Look up sends
+  the trimmed name to `GET …/player-profiles/{username}` (Section 2.3), fills
+  the UUID and rewrites the name in the account's own spelling; Add then posts
+  the pair as before. Look up is disabled while the name is blank or a lookup
+  runs. Editing the name after a lookup clears the UUID the lookup filled, so
+  Add gets a looked-up pair or a typed one. The lookup finds Java Edition
+  accounts only: offline-mode and Bedrock (Floodgate) UUIDs are typed by hand.
+  A name outside `[A-Za-z0-9_]{1,16}` is not sent. It, and a
+  `404 player_not_found`, show "no Java Edition account has this name", which
+  adds that offline-mode and Bedrock players need their UUID typed. A
+  `502 player_lookup_failed` shows "Mojang could not be reached". Either way
+  the fields stay as typed. A lookup whose name was changed before the answer
+  fills nothing and shows no 404 or 502 message.
 - **Audit**: filterable table (operation, actor, since/until, paging).
 - **General**: rename (a name over 100 characters shows an inline error and
   holds Save, #4521); delete (typed confirm; admin/owner only). A delete
@@ -1771,7 +1788,7 @@ numbers): the UI for the general scheduler.
 The `#plugins` tab (numbered out of tab order so that 6.8–6.13 keep their
 numbers): plugin/mod content management for a server. The tab label
 and every content noun are loader-aware — **Plugins** for Paper, **Mods** for
-Fabric/Forge — and the whole tab is **hidden for `vanilla`** (no
+Fabric/Forge/NeoForge — and the whole tab is **hidden for `vanilla`** (no
 backend support; the tab body also self-guards with an "unsupported" notice).
 
 - Installed list (`GET …/plugins`): a table of name (with an "update available"

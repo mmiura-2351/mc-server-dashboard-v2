@@ -1326,7 +1326,7 @@ async def test_retention_prunes_the_oldest_version(
 
     versions = await storage.list_file_versions(community, server, RelPath("cfg"))
     contents = [
-        await storage.read_file_version(community, server, RelPath("cfg"), v)
+        await storage.read_file_version(community, server, RelPath("cfg"), v.version_id)
         for v in versions
     ]
     # Only the two newest prior contents survive; the oldest (v0, v1) were pruned.

@@ -109,7 +109,8 @@ class _Rig:
         await storage.commit_snapshot(handle)
         # Rewriting the file retains its first content as a version.
         await storage.write_file(*self.scope, _FILE, b"motd=new\n")
-        (self.version,) = await storage.list_file_versions(*self.scope, _FILE)
+        (listed,) = await storage.list_file_versions(*self.scope, _FILE)
+        self.version = listed.version_id
         self.backup = await storage.create_backup_from_current(*self.scope)
         self.jar = await storage.put_jar(stream_of(b"jar-bytes"))
         self.begun = await storage.begin_snapshot(*self.scope)

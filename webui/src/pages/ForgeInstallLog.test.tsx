@@ -43,7 +43,7 @@ function renderLog() {
   });
   render(
     <QueryClientProvider client={client}>
-      <ForgeInstallLog communityId="c1" serverId="s1" />
+      <ForgeInstallLog communityId="c1" serverId="s1" loader="Forge" />
     </QueryClientProvider>,
   );
   return client;

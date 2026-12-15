@@ -97,6 +97,7 @@ across servers (FR-VER-3) and contain no Community data.
 │               ├── versions/                 # retained per-file versions for rollback (Section 5)
 │               │   └── <relative-file-path>/
 │               │       ├── <version-id>      # an immutable prior content of that file
+│               │       ├── <version-id>.meta # optional: who changed the file away from that version, and how (Section 5)
 │               │       └── ...
 │               ├── backups/
 │               │   ├── <backup-id>.<archive-ext>  # a retained, self-contained snapshot archive
@@ -888,8 +889,8 @@ paths are not part of this Port.
 | `read_file(community_id, server_id, rel_path) -> bytes` | Read one file from `current/` (whole bytes) | `rel_path` is validated against traversal (Section 6). Whole-bytes by design: the small-edit / preview read, and the base64-payload `GET ?path=` route where the bytes *are* the JSON body. A large single-file **download** uses `open_file_stream`. |
 | `open_file_stream(community_id, server_id, rel_path) -> ReadStream` | Open a chunked read stream over one file in `current/` | The per-file analogue of `open_hydrate_source`: a large single-file download streams without buffering the whole file in RAM. Same lease contract — the live snapshot is resolved and the active-reader lease taken on the FIRST iteration, released on finish/early-close/error (Section 4.2). `NotFoundError` for a missing file or unpublished snapshot. |
 | `list_dir(community_id, server_id, rel_path) -> [entry]` | Browse a directory in `current/` | Same path validation. |
-| `write_file(community_id, server_id, rel_path, bytes \| BinaryIO)` | Edit one file in `current/`, retaining the prior version | Captures the prior content into `versions/` (Section 5) before overwriting. The per-file write is atomic (Section 4.4). A binary file is read once, from where it stands to its end, a chunk at a time: fs copies it into the file it stages under `incoming/`, and object uploads it in 8 MiB parts, each read off the event loop. The plugin install hands over its upload's spool so (issue #3365). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
-| `delete_file(community_id, server_id, rel_path)` | Delete one file from `current/`, retaining the prior content | Captures the content into `versions/` (Section 5) **before** removing, so a delete is reversible by rollback exactly like an edit. Missing path → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
+| `write_file(community_id, server_id, rel_path, bytes \| BinaryIO, origin=None)` | Edit one file in `current/`, retaining the prior version | Captures the prior content into `versions/` (Section 5) before overwriting, recording `origin` beside it when one is given. The per-file write is atomic (Section 4.4). A binary file is read once, from where it stands to its end, a chunk at a time: fs copies it into the file it stages under `incoming/`, and object uploads it in 8 MiB parts, each read off the event loop. The plugin install hands over its upload's spool so (issue #3365). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
+| `delete_file(community_id, server_id, rel_path, origin=None)` | Delete one file from `current/`, retaining the prior content | Captures the content into `versions/` (Section 5) **before** removing, so a delete is reversible by rollback exactly like an edit, recording `origin` beside it when one is given. Missing path → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
 | `delete_dir(community_id, server_id, rel_path)` | Recursively delete a directory subtree from `current/` | **No** per-file version capture: file versioning (Section 5) is the fine-grained single-file mechanism, whereas whole-subtree recovery is what backups (Section 3.3) exist for; capturing a version per member of a large subtree would be a storage-amplification bomb. Missing dir → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). **Not crash-atomic across the subtree:** fs uses `rmtree` (per-member unlinks); object uses a per-object delete loop. A crash mid-op leaves a partially deleted subtree at the advanced generation (Section 4.4 accepted gap). |
 | `rename_file(community_id, server_id, from_path, to_path)` | Rename/move a single file within `current/` | **No** version capture on either side: a rename does not change the content, so retaining versions would waste storage; the caller's content-addressed cache (plugin JARs) or backups cover recovery. Missing source → `NotFoundError`. A file already at the destination is replaced; a directory there → `PathOccupiedError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). Atomic on fs (`rename(2)`); on object backends it is a copy+delete pair — not crash-atomic (Section 4.4). |
 | `rename_dir(community_id, server_id, from_path, to_path)` | Rename/move a directory within `current/` | **No** per-file version capture (same reasoning as `delete_dir`). Missing source dir → `NotFoundError`. Never replaces: any entry already at the destination — a file, or a directory, empty or not — → `PathOccupiedError`, with nothing moved (issue #3030). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). Atomic on fs (`rename(2)`); on object backends it is a per-object copy+delete loop — not crash-atomic (Section 4.4). |
@@ -1008,9 +1009,10 @@ Serve versioned edits (FR-FILE-3). See Section 5 for the retention scheme.
 
 | Operation | Purpose | Notes |
 |---|---|---|
-| `list_file_versions(community_id, server_id, rel_path) -> [VersionId]` | List retained prior versions of a file | Ordered newest-first. Versions are storage-only — the ids are enumerated from the backend, not from a DB index (Section 5). |
+| `list_file_versions(community_id, server_id, rel_path) -> [FileVersion]` | List retained prior versions of a file | Ordered newest-first. Each is its `VersionId`, its size in bytes and its origin, or none when no origin reads (Section 5). Versions are storage-only — the ids are enumerated from the backend, not from a DB index (Section 5). |
+| `retain_file_version(community_id, server_id, rel_path, origin=None)` | Retain a file's current content as a version unless it equals the newest | The capture a running server's edit makes first (Section 5), recording `origin` beside it when one is given. A skipped capture records nothing. Never changes `current/`. |
 | `read_file_version(community_id, server_id, rel_path, VersionId) -> bytes` | Read a specific retained version | For preview/diff before rollback. |
-| `rollback_file(community_id, server_id, rel_path, VersionId)` | Restore a file to a retained version | Implemented as a `write_file` of the old content, so the pre-rollback content is itself retained (rollback is reversible) and the generation bump + `api-edit` sentinel ride that delegated write. |
+| `rollback_file(community_id, server_id, rel_path, VersionId, origin=None)` | Restore a file to a retained version | Implemented as a `write_file` of the old content with `origin`, so the pre-rollback content is itself retained (rollback is reversible) and the generation bump + `api-edit` sentinel ride that delegated write. |
 
 ---
 
@@ -2270,15 +2272,48 @@ copied into `versions/<rel-path>/<version-id>` before the new content is
 published. `version-id` is a monotonic, opaque id whose lexicographic order is
 creation order, so listing and pruning are a plain enumeration of the version
 directory. Versions are **storage-only** — no database table indexes them
-(DATABASE.md Section 8) and no author is recorded, so per-file attribution
-("who edited this file") is not available from any layer.
+(DATABASE.md Section 8).
 
 Retention is bounded by a **configurable per-file version count** (default and
 key owned by CONFIGURATION.md); when the count is exceeded the oldest version of that file is
 pruned. Versioning applies to the **authoritative copy only** — edits to a
 running server's live working set go over the control plane (ARCHITECTURE.md
-Section 7.2) and are captured as versions when that working set is next
-snapshotted and the resulting file differs, not on each keystroke.
+Section 7.2). Before such an edit, the application retains the file's
+authoritative copy through `retain_file_version`, which skips the capture when
+that copy equals the newest version. The copy can be older than the live file,
+and it does not change until the next snapshot, so at most one running edit
+between two snapshots captures a version. A file created while the server runs
+has no authoritative copy, so its edits capture none.
+
+**What captures a version.** `write_file` over an existing file (and so
+`rollback_file`), `delete_file` of a file, and `retain_file_version` unless it
+skips. Nothing else: the first write of a new file has no prior content, a
+snapshot commit and a backup restore replace `current/` without touching
+`versions/`, `rename_file` replaces a file at its destination without a
+capture, and `delete_dir`, `rename_dir` and the delete of a link capture none
+(Section 3.4).
+
+**Who changed the file, and how (issue #4989).** A version holds the content
+from *before* a change, so its origin is the change that replaced it. The four
+capturing operations take an optional `origin`: the acting user's id, or none,
+and the audit operation code of the change (`file:write` and the like). A
+capture given one writes it beside the version as `<version-id>.meta`, a small
+JSON object `{"actor_id": "<uuid or null>", "operation": "<code>"}`: after the
+version, and before anything in `current/` changes, so a failure there fails
+the edit as a failed capture does. The sidecar is named by its version's id,
+so a crash between the two leaves that version with no origin, never with
+another version's. `list_file_versions` returns each version with its size (a
+`stat` on fs, the listing's size on object) and the origin its sidecar holds. A
+version with no sidecar, or one that does not parse, lists with none: "not
+recorded". That covers every version retained before origins were recorded, so
+nothing is migrated. A prune removes the sidecar, then the version, so no
+sidecar outlives its version; server delete removes `versions/` whole. A
+`.meta` name is not a ring member, so no enumerator takes it for a version. On
+fs, only a regular file at that name is a sidecar. A directory there is the ring
+of a user file named `<version-id>.meta`, so it is neither read nor pruned as a
+sidecar. On the object backend, a capture with an origin costs one more `PUT`, pruning a
+version that has one costs one more `DELETE`, and a history list costs one
+`GET` for each version that has one, issued together, beside its one listing.
 
 **An edit prunes only once it has landed** (issue #4475). `write_file` and
 `delete_file` capture the prior content before the generation bump, but prune
@@ -2298,7 +2333,8 @@ so it prunes right after its capture.
 `versions/`: the prior content is streamed into a dot-prefixed temp sibling
 (`.{version-id}.*.tmp`) in the target `versions/` directory, fsynced, then
 atomically renamed to its final name. A crash mid-capture leaves only the temp
-sibling — never a truncated file under a valid version id. The enumerators
+sibling — never a truncated file under a valid version id. The fs sidecar is
+written the same way, through a dot-prefixed temp sibling. The enumerators
 (`list_file_versions`, `_matches_newest_version`, `_prune_versions`) filter
 dot-prefixed entries so leftover temps are invisible to callers. The startup
 sweep (`_sweep_server`) reclaims stale `.*.tmp` files under `versions/` using
@@ -2466,8 +2502,9 @@ carry:
   prefix the object store puts before a name is a restore's staging prefix,
   `communities/<c>/servers/<s>/incoming/restore-<backup key>-<hex>/`, 177 bytes.
   The live snapshot's `snapshots/e1-<id>/` is 140, a snapshot's, an extract's
-  or a write's staging 136, and a file version's `versions/<name>/<id>` 133
-  around the name. So 1,024 − 177 = 847 is the longest path every key carries,
+  or a write's staging 136, a file version's `versions/<name>/<id>` 133
+  around the name, and its origin sidecar's `versions/<name>/<id>.meta` 138
+  (Section 5). So 1,024 − 177 = 847 is the longest path every key carries,
   with no margin: a prefix one byte longer would need a cap one byte lower.
 - The object store keeps a directory make-dir creates as a marker object,
   `<dir>/.dir` (issue #1125). A hydrate writes it to the Worker's disk as a

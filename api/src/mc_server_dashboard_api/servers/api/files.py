@@ -597,7 +597,9 @@ async def list_file_history(
         raise _unprocessable("invalid_path") from exc
     except ServerFileStorageUnavailableError as exc:
         raise _storage_unavailable() from exc
-    return FileVersionsResponse(path=path, versions=versions)
+    return FileVersionsResponse(
+        path=path, versions=[version.version_id for version in versions]
+    )
 
 
 @router.get("/communities/{community_id}/servers/{server_id}/files/version")
