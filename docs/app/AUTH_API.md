@@ -193,7 +193,10 @@ branches on exactly one contract:
     import's among them, carry none.
   - `409 backup_unreadable` from a restore (`POST …/backups/{id}/restore`)
     whose read found the backup's root `server.properties` past 4 MiB: that it
-    is, and the cap (issue #5065). Other `backup_unreadable` answers carry none.
+    is, and the cap (issue #5065). So does one whose read found that file
+    would be past 4 MiB once this server's platform keys are written to it:
+    that it would be, and the cap (issue #5115). Other `backup_unreadable`
+    answers carry none.
   - `409 store_not_owned` from `POST /versions/jar-pool/gc`: the store owner
     marker and both installations ([`STORAGE.md`](STORAGE.md) Section 4.3).
   - The held-stop `503 worker_unavailable` above.

@@ -960,7 +960,10 @@ class ImportServer:
     enable/port guarantees the console / graceful-stop path works regardless of how
     RCON was configured in the source), and the resource-pack keys, which are
     cleared: the freshly created server carries no assignment, so the source
-    deployment's pack URL is not its to serve. If the archive has no
+    deployment's pack URL is not its to serve. The keys can grow the file, and
+    one they would take past 4 MiB, the most the Worker reads, is
+    :class:`FileTooLargeError` before the row is created
+    (:func:`_refuse_oversized_properties`, issue #5115). If the archive has no
     ``server.properties`` at all, the composed :class:`CreateServer` already seeded
     one with the same platform keys and the overrides of the descriptor's
     ``config`` (issue #4988), and only those: it is asked for no new-server

@@ -272,8 +272,10 @@ def is_oversized_root_properties(member: tarfile.TarInfo) -> bool:
     :data:`MAX_SERVER_PROPERTIES_BYTES` (issue #5065).
 
     A restore of it would leave a server the Worker refuses to start. The size
-    is the member's, the one its header gives: the platform keys a restore
-    re-applies afterwards can still take the file past the cap (issue #5115).
+    is the member's, the one its header gives. The platform keys a restore
+    re-applies after the publish can take a smaller one past the cap, which
+    the restore judges on the staged file before it publishes (the store's
+    ``check_properties``, issue #5115).
     Every such member is judged, so of several at the root the one a restore
     keeps, the last, is judged too. ``member`` is the one
     :func:`without_tar_root_prefix` returned.

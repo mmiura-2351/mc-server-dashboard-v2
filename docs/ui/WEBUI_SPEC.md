@@ -1528,9 +1528,12 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   missing, and the API marked the backup `unreadable`, #3230, #4824) says the
   backup cannot be restored, closes the dialog, and reads the list again, so
   the row shows `unreadable` and its restore action disabled (#4899). One
-  with a `detail` (the backup's `server.properties` is past 4 MiB, #5065)
-  says the backup holds a file a server cannot start with, rather than blame
-  the storage, and shows the API's detail under it, untranslated (#3892).
+  with a `detail` (the backup's `server.properties` is past 4 MiB, #5065, or
+  would be once this server's platform keys are written to it, #5115) says
+  the backup holds a file a server cannot start with, rather than blame the
+  storage, and shows the API's detail under it, untranslated (#3892). In the
+  second case the API does not mark the backup, so the list read again still
+  offers its restore.
 - A download, delete or restore answering 404 `not_found` (the backup is
   gone, such as one a keep-last prune deleted after the list was read) says
   the backup no longer exists, closes the restore dialog, and reads the list

@@ -824,7 +824,8 @@ async def import_server(
     member. The request body limit is that plus 1 MiB of multipart envelope. A
     zip directory larger than 10,000 members' (2 KiB each) is refused the same
     way, before the archive is opened, and so is a root ``server.properties``
-    over 4 MiB, the most the Worker reads.
+    over 4 MiB, the most the Worker reads, or one the platform keys the import
+    writes into it would take over 4 MiB (issue #5115).
 
     **The source's settings (issue #4988).** The metadata's ``config`` and
     ``backup_retention`` become the new server's; an archive without them gets
@@ -979,8 +980,8 @@ async def import_server(
         raise _unprocessable(exc.reason) from exc
     except FileTooLargeError as exc:
         # The uploaded archive, its zip directory, its cumulative extracted size,
-        # its entry count or its root server.properties exceeded the import's
-        # caps (issues #262, #4988).
+        # its entry count or its root server.properties, as it is or with the
+        # platform keys, exceeded the import's caps (issues #262, #4988, #5115).
         raise _too_large() from exc
     except PortAlreadyTakenError as exc:
         # Import assigns the game port itself (#243), but the assignment is a

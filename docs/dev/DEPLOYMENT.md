@@ -2992,19 +2992,22 @@ take at most 8 GiB less its `export_metadata.json` (at most 2 MiB), and whose
 root `server.properties` is at most 4 MiB, exports and imports again, and the
 export refuses one of more files or bytes (above). It does not check
 `server.properties`: a server whose file is larger exports, and the import
-refuses that archive. The server itself can write one while it runs, and a
-restore or an import that re-applies the platform keys to a file near 4 MiB
-can leave one (issue #5115). A backup restore refuses a backup whose own file
-is past 4 MiB (`409 backup_unreadable`, issue #5065). Its `detail` says so when
-that restore read the archive; a backup the integrity sweep marked
-`unreadable` first is refused without one.
+refuses that archive. The server itself can write one while it runs. A
+backup restore refuses a backup whose own file is past 4 MiB
+(`409 backup_unreadable`, issue #5065). Its `detail` says so when that restore
+read the archive; a backup the integrity sweep marked `unreadable` first is
+refused without one. The restore re-applies this server's port, RCON keys and
+resource pack to the file, which can take one near 4 MiB past it, so it
+refuses such a backup too, before it publishes, with the same answer and a
+`detail` saying so; that backup is not marked `unreadable` (issue #5115).
 The upload
 may be as large as the export of such a server in data deflate cannot shrink:
 8 GiB, plus 8 MiB, plus 2 KiB for each member, 8,618,803,200 bytes. A larger
 upload, an archive past either cap, one whose zip directory is larger than
 10,000 members' (2 KiB each), and one whose root `server.properties` is over
 4 MiB, the most the Worker reads, are refused (`413 file_too_large`) before
-the server is created (issue #4988). The files upload's extract keeps its
+the server is created (issue #4988). So is one whose `server.properties` the
+platform keys the import writes into it would take past 4 MiB (issue #5115). The files upload's extract keeps its
 512 MiB. The export writes a file of 2 GiB or more, and one deflate could take
 past 2 GiB, in zip64 form; before, the download broke off at such a file, and
 so did a folder download.
