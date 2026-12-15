@@ -224,16 +224,15 @@ branches on exactly one contract:
   `503 lifecycle_lock_lost` instead ([`DATABASE.md`](DATABASE.md) Section 7),
   which is retryable as well.
 - A `507` with `reason: "insufficient_storage"` says the API's temporary
-  directory filled (`ENOSPC`, or `EDQUOT` for a quota) while the request's
-  temporary files were written (issue #5056). It answers an upload whose part
-  could not be spooled, on each of the six upload routes (the server import,
-  the creation from a modpack, the backup upload, the files upload, the plugin
-  upload and the resource-pack upload), and a server import whose archive's
-  members could not be decompressed there, before the server is created. It
-  carries no other member. The API logs one WARNING line naming the errno and
-  the directory. Freeing space is the remedy; the same request then succeeds.
-  A full store is not answered so: it keeps the answers its routes give
-  ([`STORAGE.md`](STORAGE.md) Section 3).
+  directory filled (`ENOSPC`, or `EDQUOT` for a quota) while a server import
+  decompressed its archive's members there, before the server is created
+  (issue #5056). Only that route answers it, and only then: an upload whose
+  part fills the directory while it is spooled still answers `400
+  bad_request`, on every upload route. It carries no other member. The API
+  logs one WARNING line naming the errno and the directory. Freeing space is
+  the remedy; the same request then succeeds. A full store is not answered
+  so: it keeps the answers its routes give ([`STORAGE.md`](STORAGE.md)
+  Section 3).
 
 Reason codes the `/auth/*` endpoints emit:
 
