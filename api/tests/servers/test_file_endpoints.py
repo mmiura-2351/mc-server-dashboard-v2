@@ -726,6 +726,62 @@ def test_read_payload_too_large_is_413() -> None:
     assert resp.json()["reason"] == "file_too_large"
 
 
+# Far less than the file the reads below are refused: what the request may hold
+# when it reads none of the file.
+_UNREAD_PEAK = 1024 * 1024
+
+
+# Two writes on the fs backend, at most 8 fsyncs, at 10 s each plus 30 s (#3651).
+@pytest.mark.timeout(8 * 10 + 30)
+@pytest.mark.parametrize("route", ["file", "version"])
+@pytest.mark.parametrize("backend", ["fs", "object"])
+async def test_a_stopped_read_past_the_edit_cap_is_refused_before_it_is_read(
+    backend: str, route: str, shared_app: FastAPI, tmp_path: Path
+) -> None:
+    # A stopped server's file and a retained version are capped at the 4 MiB a
+    # running read is, with the running read's 413 (issue #5044). The store's
+    # size refuses them, so the request holds none of the file.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    file_store = StorageFileStoreAdapter(
+        storage=build_harness(backend, tmp_path).storage
+    )
+    cid, sid = ServerCommunityId(community), ServerScopeId(server)
+    await file_store.write_file(
+        community_id=cid,
+        server_id=sid,
+        rel_path="big.bin",
+        content=b"x" * (MAX_EDIT_BYTES + 1),
+    )
+    query = "path=big.bin"
+    if route == "version":
+        await file_store.write_file(
+            community_id=cid, server_id=sid, rel_path="big.bin", content=b"small"
+        )
+        [version] = await file_store.list_versions(
+            community_id=cid, server_id=sid, rel_path="big.bin"
+        )
+        query += f"&version_id={version.version_id}"
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_read_file] = lambda: ReadFile(
+        uow=uow, control_plane=FakeControlPlane(), file_store=file_store
+    )
+    app.dependency_overrides[get_read_file_version] = lambda: ReadFileVersion(
+        uow=uow, file_store=file_store
+    )
+    suffix = "/version" if route == "version" else ""
+
+    async with shared_app.router.lifespan_context(shared_app):
+        result, peak = await traced_peak(
+            _request(app, "GET", _url(community, server, suffix), iter(()), query=query)
+        )
+
+    assert result.status == 413, result.body
+    assert result.json() == _FILE_TOO_LARGE
+    assert peak < _UNREAD_PEAK, peak
+
+
 def test_list_not_a_directory_surfaces_reason() -> None:
     app = _app(
         member=True,
