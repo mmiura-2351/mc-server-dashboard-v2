@@ -1144,7 +1144,7 @@ export const ja: Record<TranslationKey, string> = {
   "files.error.readTooLarge":
     "このファイルは、エディターで開ける4 MiBを超えています。代わりにダウンロードしてください。",
   "files.error.readTooLargeRunning":
-    "このファイルは、エディターで開ける4 MiBを超えています。サーバーを停止してから、代わりにダウンロードしてください。",
+    "このファイルは、エディターで開ける4 MiBを超えています。サーバーを停止してから、ダウンロードしてください。",
   "files.error.generic": "問題が発生しました。もう一度お試しください。",
   "files.dropZone": "ここにファイルをドロップしてアップロード",
   // Multi-select (issue #1462).

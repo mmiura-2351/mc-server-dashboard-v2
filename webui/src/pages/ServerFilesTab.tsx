@@ -2588,15 +2588,9 @@ function Viewer({
 
   const canHistory = can("file:history", { serverId });
 
-  // A file the listing sizes past the 4 MiB the API reads is not requested
-  // (#5044); the API's 413 refuses one the listing did not size. A draft keeps
-  // the editor, as a file gone does.
-  const tooLarge =
-    draft === null && fileSize !== undefined && fileSize > MAX_EDIT_BYTES;
   const contentKey = ["files", "content", communityId, serverId, path];
   const content = useQuery({
     queryKey: contentKey,
-    enabled: !tooLarge,
     queryFn: ({ signal }) =>
       api.get(
         `${filesBase(communityId, serverId)}?path=${encodeURIComponent(path)}` as never,
@@ -2646,6 +2640,15 @@ function Viewer({
     draft === null &&
     content.error instanceof ApiError &&
     content.error.status === 404;
+  // A read refused for its size, the first or a refetch, says the file is over
+  // the 4 MiB the API reads (#5044). The head stays, for its Download and
+  // History, and the cached content, from before a rollback to a version over
+  // 4 MiB say, is neither shown nor offered to a Save. A draft keeps the
+  // editor, as for a file gone.
+  const contentTooLarge =
+    draft === null &&
+    content.error instanceof ApiError &&
+    content.error.status === 413;
 
   // A 403 read means the cached capabilities are stale (#3361).
   useEffect(() => {
@@ -2654,27 +2657,28 @@ function Viewer({
     }
   }, [content.isError, content.error, onForbidden]);
 
-  if (tooLarge) {
-    return (
-      <p className="field-error">{t(fileTooLargePresentation(running).key)}</p>
-    );
-  }
   if (contentState.kind === "pending") {
     return <p className="sub">{t("files.loading")}</p>;
   }
   // Error when there is nothing to show (initial load failed) or the file is
   // gone. Any other failed background refetch retains `data`, so the cached
   // content keeps rendering through transient API blips (#1805).
-  if (contentState.kind === "error" || contentGone) {
+  if (!contentTooLarge && (contentState.kind === "error" || contentGone)) {
     const presentation = fileReadErrorPresentation(content.error, running);
     return (
       <p className="field-error">{t(presentation.key, presentation.params)}</p>
     );
   }
 
-  const decoded = isProbablyText(contentState.data.content_base64)
-    ? decodeBase64Text(contentState.data.content_base64, { path, mcVersion })
-    : null;
+  // The current file's content (base64), or `null` when it is too large.
+  const current =
+    contentState.kind === "data" && !contentTooLarge
+      ? contentState.data.content_base64
+      : null;
+  const decoded =
+    current !== null && isProbablyText(current)
+      ? decodeBase64Text(current, { path, mcVersion })
+      : null;
   const isText = decoded !== null;
   const downloadName = path.split("/").at(-1) ?? path;
 
@@ -2754,7 +2758,7 @@ function Viewer({
           communityId={communityId}
           serverId={serverId}
           mcVersion={mcVersion}
-          currentContent={contentState.data.content_base64}
+          currentContent={current}
           canRollback={can("file:rollback", { serverId })}
           running={running}
           held={held}
@@ -2782,7 +2786,11 @@ function Viewer({
           }
         />
       )}
-      {isText ? (
+      {current === null ? (
+        <p className="field-error">
+          {t(fileTooLargePresentation(running).key)}
+        </p>
+      ) : isText ? (
         <>
           {running && canEdit && (
             <p className="field-hint">{t("files.runningNotice")}</p>
@@ -2849,8 +2857,11 @@ interface FileChange {
   before: FileVersion;
   /** The next newer version, or `null` for the newest: then the current file. */
   after: FileVersion | null;
-  /** The current file's content (base64) when the change was opened. */
-  current: string;
+  /**
+   * The current file's content (base64) when the change was opened, or `null`
+   * when it is too large to read (#5044).
+   */
+  current: string | null;
 }
 
 /** The most diff lines the view renders; the rest are counted. */
@@ -2922,11 +2933,20 @@ function ChangeDiff({
 }) {
   const { before, after, current } = change;
   const beforeSize = before.size;
-  const afterSize = after === null ? base64ByteLength(current) : after.size;
-  const tooLarge = beforeSize > MAX_EDIT_BYTES || afterSize > MAX_EDIT_BYTES;
+  // A current file too large to read is over the cap, of no size known here.
+  const afterSize =
+    after !== null
+      ? after.size
+      : current !== null
+        ? base64ByteLength(current)
+        : null;
+  const oversized =
+    beforeSize > MAX_EDIT_BYTES ||
+    afterSize === null ||
+    afterSize > MAX_EDIT_BYTES;
   const beforeRead = useQuery({
     ...versionContentQuery(communityId, serverId, path, before.version_id),
-    enabled: !tooLarge,
+    enabled: !oversized,
   });
   const afterRead = useQuery({
     ...versionContentQuery(
@@ -2935,11 +2955,17 @@ function ChangeDiff({
       path,
       after?.version_id ?? null,
     ),
-    enabled: !tooLarge && after !== null,
+    enabled: !oversized && after !== null,
   });
   const beforeContent = beforeRead.data?.content_base64;
   const afterContent =
-    after === null ? current : afterRead.data?.content_base64;
+    after === null ? (current ?? undefined) : afterRead.data?.content_base64;
+  // A read the API refused for its size is too large as well (#5044).
+  const tooLarge =
+    oversized ||
+    [beforeRead.error, afterRead.error].some(
+      (error) => error instanceof ApiError && error.status === 413,
+    );
   const failed =
     (beforeContent === undefined && beforeRead.isError) ||
     (afterContent === undefined && afterRead.isError);
@@ -2965,7 +2991,7 @@ function ChangeDiff({
     };
   }, [beforeContent, afterContent, path, mcVersion]);
 
-  const sizes = (
+  const sizes = afterSize !== null && (
     <p className="sub">
       {t("files.history.diff.sizes", {
         before: humanizeBytes(beforeSize),
@@ -3071,8 +3097,11 @@ function HistoryDrawer({
   communityId: string;
   serverId: string;
   mcVersion: string;
-  /** The current file's content (base64): the newest change's other side. */
-  currentContent: string;
+  /**
+   * The current file's content (base64): the newest change's other side, or
+   * `null` when it is too large to read (#5044).
+   */
+  currentContent: string | null;
   canRollback: boolean;
   /** Not at rest: a rollback republishes the at-rest copy, so none (#4147). */
   running: boolean;
