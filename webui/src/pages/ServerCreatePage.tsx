@@ -9,7 +9,6 @@ import {
 } from "../api/client.ts";
 import { MAX_NAME_LENGTH, nameFits, serverNameBlank } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
-import { fieldErrorsFromValidation } from "../api/validationErrors.ts";
 import { FilePicker } from "../components/FilePicker.tsx";
 import { MotdEditor } from "../components/MotdEditor.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -21,16 +20,21 @@ import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
 import { useCanCode } from "../permissions/useCan.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { dashboardPath } from "../routes.ts";
+import { MemoryLimitField, useMemoryLimit } from "./CreateMemoryLimitField.tsx";
+import { ModpackForm } from "./ServerCreateModpack.tsx";
 import {
+  incompleteServerId,
   serverCreateErrorPresentation,
   serverImportErrorPresentation,
+  surfaceFieldValidationError,
 } from "./serverCreateErrorPresentation.ts";
 import { handleTabKeyDown, panelId, tabId, useTabHash } from "./urlState.ts";
 
 // Server create wizard (WEBUI_SPEC.md 6.3). Two steps for a fresh server
-// (type & version → config & EULA) plus an "Import ZIP" tab that uploads a
-// prior export. The whole page is gated on `server:create`; the server stays
-// authoritative (any 403/422/409 is surfaced honestly).
+// (type & version → config & EULA), an "Import ZIP" tab that uploads a prior
+// export, and a "Modpack" tab that creates one from a Modrinth modpack
+// (ServerCreateModpack.tsx). The whole page is gated on `server:create`; the
+// server stays authoritative (any 403/422/409 is surfaced honestly).
 
 // The catalogued types `GET /versions` can resolve
 // (vanilla/paper/fabric/forge/neoforge).
@@ -55,31 +59,12 @@ const TYPE_SUB: Record<string, TranslationKey> = {
 // mirroring the Settings tab (ServerDetailPage.tsx). Both ride the `config` blob
 // as reserved keys and are optional: blank = driver default / auto.
 const MEMORY_LIMIT_KEY = "memory_limit_mb";
-const MEMORY_LIMIT_FLOOR_MIB = 512;
-const MEMORY_LIMIT_DEFAULT_CEILING_MIB = 1024 * 1024;
 const CPU_ALLOCATION_KEY = "cpu_millis";
 const CPU_ALLOCATION_FLOOR_MILLIS = 100;
 const CPU_ALLOCATION_CEILING_MILLIS = 128_000;
 
 // A non-blank input is valid only as a whole number within range; blank is
-// always allowed (the key is omitted, so the server gets the operator default,
-// else runs under the operator max, else with no limit; #4772).
-// The ceiling can be overridden by the operator-configurable max (#1069).
-function memoryLimitValid(
-  value: string,
-  ceiling: number = MEMORY_LIMIT_DEFAULT_CEILING_MIB,
-): boolean {
-  if (value.trim() === "") {
-    return true;
-  }
-  const parsed = Number(value);
-  return (
-    Number.isInteger(parsed) &&
-    parsed >= MEMORY_LIMIT_FLOOR_MIB &&
-    parsed <= ceiling
-  );
-}
-
+// always allowed (the key is omitted, so the server gets auto).
 function cpuAllocationValid(value: string): boolean {
   if (value.trim() === "") {
     return true;
@@ -154,12 +139,12 @@ function Chrome({ children }: { children: React.ReactNode }) {
   );
 }
 
-// The two modes live in the URL hash (#540, following the #514/#528 tab
+// The three modes live in the URL hash (#540, following the #514/#528 tab
 // convention): the new-server wizard is the default and keeps a clean URL,
-// while #import deep-links to the ZIP-import tab and Back walks the tab history.
-// The wizard's internal steps stay in component state — they hold form input, so
-// per-step history would make Back discard half-filled fields.
-const TABS = ["new", "import"] as const;
+// while #import and #modpack deep-link to their tabs and Back walks the tab
+// history. The wizard's internal steps stay in component state — they hold
+// form input, so per-step history would make Back discard half-filled fields.
+const TABS = ["new", "import", "modpack"] as const;
 
 function Wizard({ communityId }: { communityId: string }) {
   const [tab, setTab] = useTabHash(TABS);
@@ -192,6 +177,19 @@ function Wizard({ communityId }: { communityId: string }) {
         >
           {t("serverCreate.tab.import")}
         </button>
+        <button
+          id={tabId("sc", "modpack")}
+          type="button"
+          role="tab"
+          aria-selected={tab === "modpack"}
+          aria-controls={panelId("sc", "modpack")}
+          tabIndex={tab === "modpack" ? 0 : -1}
+          className={`tab${tab === "modpack" ? " active" : ""}`}
+          onClick={() => setTab("modpack")}
+          onKeyDown={(e) => handleTabKeyDown(e, TABS, tab, setTab, "sc")}
+        >
+          {t("serverCreate.tab.modpack")}
+        </button>
       </div>
       {tab === "new" ? (
         <div
@@ -201,13 +199,21 @@ function Wizard({ communityId }: { communityId: string }) {
         >
           <NewServerWizard communityId={communityId} />
         </div>
-      ) : (
+      ) : tab === "import" ? (
         <div
           role="tabpanel"
           id={panelId("sc", "import")}
           aria-labelledby={tabId("sc", "import")}
         >
           <ImportForm communityId={communityId} />
+        </div>
+      ) : (
+        <div
+          role="tabpanel"
+          id={panelId("sc", "modpack")}
+          aria-labelledby={tabId("sc", "modpack")}
+        >
+          <ModpackForm communityId={communityId} />
         </div>
       )}
     </Chrome>
@@ -239,7 +245,7 @@ function NewServerWizard({ communityId }: { communityId: string }) {
   const [props, setProps] = useState<PropOverride[]>([]);
   // Empty string ↔ unset (driver default / auto); a number ↔ the value (MiB /
   // millicores). Mirrors the Settings tab's optional resource fields (#715).
-  const [memoryLimit, setMemoryLimit] = useState("");
+  const memoryLimit = useMemoryLimit();
   const [cpuAllocation, setCpuAllocation] = useState("");
   const [acceptEula, setAcceptEula] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -268,47 +274,6 @@ function NewServerWizard({ communityId }: { communityId: string }) {
     metaQuery.isLoading || metaQuery.isError
       ? false
       : metaQuery.data?.relay_enabled === true;
-  // Operator-configurable memory-limit knobs from /meta (issue #1069).
-  const defaultMemoryLimitMb: number | null =
-    typeof metaQuery.data?.default_memory_limit_mb === "number"
-      ? metaQuery.data.default_memory_limit_mb
-      : null;
-  const operatorMaxMemoryLimitMb: number | null =
-    typeof metaQuery.data?.max_memory_limit_mb === "number"
-      ? metaQuery.data.max_memory_limit_mb
-      : null;
-  const maxMemoryLimitMb: number =
-    operatorMaxMemoryLimitMb ?? MEMORY_LIMIT_DEFAULT_CEILING_MIB;
-  // What a blank field does at create (#4772): it takes the operator default
-  // when one is set, else it runs under the operator max, else with no limit.
-  // The placeholder, hint and range error say which; the last two cases use the
-  // Settings tab's texts.
-  const memoryLimitBlankText =
-    defaultMemoryLimitMb !== null
-      ? {
-          placeholder: t("serverCreate.memoryLimitDefault"),
-          hint: t("serverCreate.memoryLimitHint"),
-          range: t("serverCreate.memoryLimitRange"),
-        }
-      : operatorMaxMemoryLimitMb !== null
-        ? {
-            placeholder: t("serverDetail.settings.memoryLimitPlaceholderMax", {
-              max: operatorMaxMemoryLimitMb,
-            }),
-            hint: t("serverDetail.settings.memoryLimitHintMax", {
-              max: operatorMaxMemoryLimitMb,
-            }),
-            range: t("serverDetail.settings.memoryLimitRangeMax", {
-              max: operatorMaxMemoryLimitMb,
-            }),
-          }
-        : {
-            placeholder: t(
-              "serverDetail.settings.memoryLimitPlaceholderNoLimit",
-            ),
-            hint: t("serverDetail.settings.memoryLimitHintNoLimit"),
-            range: t("serverDetail.settings.memoryLimitRangeNoLimit"),
-          };
 
   const versionsQuery = useQuery({
     queryKey: ["versions", type],
@@ -329,15 +294,6 @@ function NewServerWizard({ communityId }: { communityId: string }) {
       setVersion(versions[0]);
     }
   }, [versions]);
-
-  // Pre-fill the memory-limit field with the operator default when the meta
-  // response arrives and the user has not yet typed a value (#1069).
-  const [memoryLimitTouched, setMemoryLimitTouched] = useState(false);
-  useEffect(() => {
-    if (defaultMemoryLimitMb !== null && !memoryLimitTouched) {
-      setMemoryLimit(String(defaultMemoryLimitMb));
-    }
-  }, [defaultMemoryLimitMb, memoryLimitTouched]);
 
   const portCheck = usePortCheck(port);
 
@@ -366,7 +322,6 @@ function NewServerWizard({ communityId }: { communityId: string }) {
     };
   }, [step, portTouched, relayEnabled]);
 
-  const memoryLimitOk = memoryLimitValid(memoryLimit, maxMemoryLimitMb);
   const cpuAllocationOk = cpuAllocationValid(cpuAllocation);
   const slugOk = slugCreateValid(slug);
   const nameOk = nameFits(name);
@@ -384,8 +339,8 @@ function NewServerWizard({ communityId }: { communityId: string }) {
     }
     // Layer the resource fields: a number when set, omitted when blank so the
     // server falls back to the driver default / auto share (#715).
-    if (memoryLimit.trim() !== "") {
-      config[MEMORY_LIMIT_KEY] = Number(memoryLimit);
+    if (memoryLimit.value.trim() !== "") {
+      config[MEMORY_LIMIT_KEY] = Number(memoryLimit.value);
     }
     if (cpuAllocation.trim() !== "") {
       config[CPU_ALLOCATION_KEY] = Number(cpuAllocation);
@@ -595,28 +550,7 @@ function NewServerWizard({ communityId }: { communityId: string }) {
             </div>
           )}
 
-          <div className="field">
-            <label htmlFor="memory-limit-input">
-              {t("serverCreate.memoryLimitLabel")}
-            </label>
-            <input
-              id="memory-limit-input"
-              type="number"
-              value={memoryLimit}
-              placeholder={memoryLimitBlankText.placeholder}
-              onChange={(e) => {
-                setMemoryLimitTouched(true);
-                setMemoryLimit(e.target.value);
-              }}
-            />
-            {memoryLimitOk ? (
-              <div className="hint">{memoryLimitBlankText.hint}</div>
-            ) : (
-              <div className="error" role="alert">
-                {memoryLimitBlankText.range}
-              </div>
-            )}
-          </div>
+          <MemoryLimitField id="memory-limit-input" limit={memoryLimit} />
 
           <div className="field">
             <label htmlFor="cpu-allocation-input">
@@ -671,7 +605,7 @@ function NewServerWizard({ communityId }: { communityId: string }) {
                 submitting ||
                 serverNameBlank(name) ||
                 !nameOk ||
-                !memoryLimitOk ||
+                !memoryLimit.ok ||
                 !cpuAllocationOk ||
                 !slugOk
               }
@@ -1031,42 +965,4 @@ function handleImportError(
   } else {
     showToast(t(key), "error");
   }
-}
-
-// A create or import whose row committed but whose creation did not finish
-// (503 `seed_failed`, issue #4068) names the server it created. The wizard
-// opens it after the toast: its page says what is left, and Settings offers
-// Delete. A server deleted meanwhile is not named, so the wizard stays (issue
-// #4416).
-function incompleteServerId(err: unknown): string | undefined {
-  return err instanceof ApiError && err.reason === "seed_failed"
-    ? err.serverId
-    : undefined;
-}
-
-// A structural validation_error on `name`, or on `game_port` where the form has
-// a port field (issue #4544), goes inline against that field, worded by its
-// validator type. Returns whether it was handled.
-function surfaceFieldValidationError(
-  err: unknown,
-  setNameError: (m: string) => void,
-  setPortError?: (m: string) => void,
-): boolean {
-  if (!(err instanceof ApiError) || err.reason !== "validation_error") {
-    return false;
-  }
-  const fields = fieldErrorsFromValidation(
-    err.body,
-    setPortError === undefined ? ["name"] : ["name", "game_port"],
-  );
-  if (fields === null) {
-    return false;
-  }
-  if (fields.name !== undefined) {
-    setNameError(fields.name);
-  }
-  if (fields.game_port !== undefined) {
-    setPortError?.(fields.game_port);
-  }
-  return true;
 }

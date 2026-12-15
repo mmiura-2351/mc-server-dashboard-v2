@@ -137,7 +137,7 @@ Platform axis (flag-driven, not assignable to roles): `worker:manage`,
 | POST | `…/{sid}/files/rename` | `{from, to}`. Both ends are guarded against the root `server.properties`: renaming it away is refused when it holds a platform-managed key, and renaming another file onto that name is refused when that file carries one — either is a `422` (`platform_managed_key`) naming the key. `rcon.password` does not count, as at rest under `PUT`. A rename **onto** that name whose source exceeds the edit cap is a `413`, since the guard compares the source bytes rather than scanning an unbounded body. Renaming a **directory** onto that name, or anything — a file included — to a path **under** it, is a `422` (`platform_managed_path`) — a directory there breaks the platform's writes; moving one already standing there away still works. A destination at a root name starting `.mcsd_generation`, or under one, is a `422` (`reserved_name`), and so is a destination with a component named exactly `.dir`, at any depth (#4538); the source is not guarded, so such an entry can still be renamed away. The destination is judged by the same name rule as a `PUT`, its depth and length only where the move grows them: the depth when it has more components than the source, a directory's destination counting as a level, and the length when it has more bytes. A directory rename also judges the names the move creates below the destination the same way, so a subtree that would end up more than 128 directory levels deep or with a path over 847 bytes is a `422` (`path_too_deep` / `path_too_long`) with nothing moved. A name already past a limit can still be renamed at its own level, to a longer name too; the names below are measured as stored and not judged by their characters, so one no path can spell moves with the rest. The source is not judged, so a name created before the rule can be renamed to one it admits (#3973). |
 | POST | `…/{sid}/files/search` | `{query, by, max_results}` → matching paths. |
 | GET | `…/{sid}/files/history?path=` | Retained versions, newest first, each `{version_id, size, changed_by, changed_by_username, operation}`. A version is the content from before a change; `changed_by` is the user who made that change and `operation` its audit operation code: `file:write`, `file:upload`, `file:delete` or `file:rollback`. All three are `null` when no origin is recorded: a version retained before origins were, one another dashboard write captured, or one a running server's edit captured that the Worker then refused or did not confirm, or whose origin could not be recorded after the Worker applied the edit. A recorded origin naming any other operation lists as none. `changed_by_username` is resolved at read time and is `null` for a user who no longer exists. Gated by `file:history` alone, so it shows each version's size and author without `file:read` or `audit:read`, as the Backups list shows each backup's author (#4989). |
-| GET | `…/{sid}/files/version?path=&version_id=` | One retained version's content (base64), read-only, for a preview before a rollback. Gated by `file:read`, as the current-file read is: `file:history` lists versions but grants no content. |
+| GET | `…/{sid}/files/version?path=&version_id=` | One retained version's content (base64), read-only, for a preview before a rollback and for the history's diff view (#4989). Gated by `file:read`, as the current-file read is: `file:history` lists versions but grants no content. |
 | POST | `…/{sid}/files/rollback?path=` | `{version_id}`. Rolling the root `server.properties` back to a version whose platform-managed keys differ from the file's current ones — a stale `server-port`, say — is a `422` (`platform_managed_key`); a version differing only in the user's own keys, or in `rcon.password`, which every start replaces (#4769), rolls back normally. A path at a root name starting `.mcsd_generation`, or under one, is a `422` (`reserved_name`), even for a version retained before the name was reserved, and so is a path with a component named exactly `.dir`, at any depth (#4538). A rollback of a file that no longer exists creates its name again, so a path the member-name rule refuses ([`STORAGE.md`](../app/STORAGE.md) Section 6.2) is a `422` (`path_too_deep`, `name_too_long` or `path_too_long`) then (#4008); a file still there rolls back in place whatever its name. A rollback whose path now lies below a file — `a/b.txt` after `a` became one — is a `409` (`destination_exists`) on either storage backend, with nothing written (#4318). One whose path is now a directory is a `422` (`invalid_path`) on either backend, with nothing written. |
 | GET / POST | `…/{sid}/backups` | List / create on-demand backup. A working set whose archive would decompress past the 8 GiB backup cap is a `409` (`working_set_too_large`), with nothing written: such a backup could be neither restored nor uploaded again (#3859). So is one whose archive would hold more than 1,000,000 members, files and folders, the upload's entry cap: such a backup could not be uploaded again (#3932). A backup of a running server whose files hold a folder nested deeper than 128 levels or a path longer than 847 bytes is `409 member_name_refused`, with nothing written: the Worker's snapshot refused that tree, and no retry clears it while the folder is there (#3342). |
 | GET | `…/{sid}/backups/statistics` | count / total bytes / newest / oldest. |
@@ -886,7 +886,8 @@ profile edit, password change, account deletion.
 tiles (community WS); community rename/delete.
 
 **Server operations** — create (wizard: type/version → config/EULA),
-import ZIP, export ZIP, start/stop/force-stop/restart, delete,
+import ZIP, create from a Modrinth modpack, export ZIP,
+start/stop/force-stop/restart, delete,
 live status & uptime via WS, RCON console with command history, live log
 viewer (follow/pause/filter), metrics strip (CPU/mem/players), online
 players' names.
@@ -1027,6 +1028,34 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    left (#4416). The wizard stays on its form, and the message says the
    server was deleted before its creation, or the import, finished, and to
    create it, or import it, again.
+4. The "Modpack" tab (`#modpack`, #4987) creates a server from a Modrinth
+   modpack, picked from a search of Modrinth or uploaded as a `.mrpack`
+   (Section 2.3). Search: a query box of at most 256 characters, the route's
+   limit, runs `GET …/modpacks/search`; each result shows its icon, title,
+   author, downloads and description as plain text, the title and author
+   each in a `<bdi>`. Picking one lists its versions
+   (`GET …/modpacks/projects/{id}`) with their loaders and Minecraft versions;
+   a version none of whose loaders is `fabric` or `forge`, the loaders a pack
+   can make a server of, is listed and cannot be picked. Upload: the file
+   picker, taking `.mrpack`, and the upload progress bar. Either way the form
+   asks for a name, a memory limit as on step 2, and the EULA; the type and
+   version are the pack's. Create posts `…/servers/modpack/catalog` with the
+   project and version, or `…/servers/modpack` with the file, and a note says
+   a large pack takes minutes while it runs. On success the wizard opens the
+   server, with a toast of the mods installed, how many of them are
+   client-only and not deployed, and the loader version the pack asked for.
+   Each refusal has its own message: `unsupported_modpack_loader` names the
+   pack's loaders and `modpack_host_not_allowed` the host, and a 413 with no
+   problem body, a proxy's cap on the upload, points to the search instead. A
+   request with no answer (a lost connection, or a proxy's error page such as
+   the tunnel's 524 after 125 seconds) says the server may still be being
+   created and appears in the server list once it is done: the API runs a
+   creation to its end. An upload whose progress stops before the whole pack
+   is sent (or before any progress) says the upload stopped and to check the
+   server list before trying again, since the browser's own retry of a
+   dropped request may still have sent the API the whole pack, and points to
+   the search for a large pack. A 503 `seed_failed` opens the server, as for
+   a create or import.
 
 ### 6.4 Server detail — Overview
 - Header: name, state pill (+ `detail` from last status event, e.g. crash
@@ -1339,7 +1368,32 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   who no longer exists) and the operation by its audit label, or "Not
   recorded" when no origin was recorded. The hint says that rolling back to a
   row undoes that change and every later one, and that who created the file,
-  or wrote the oldest kept content, is not shown (#4989). A rollback
+  or wrote the oldest kept content, is not shown (#4989). Each row's "Show
+  changes" opens a line diff from that version to the next newer one, or, on
+  the newest row, to the current file the viewer holds. Its title states the
+  range, "Changes from <this row's time> to <the next row's time>" or "… to
+  the current file", and one fixed sentence under it says the diff holds
+  everything that changed between the two points, including anything the
+  running server or a backup restore wrote: the row names who saved at that
+  time, not who made every line. Both sizes are checked before any read, the
+  current file's from the content held: when either side is over the 4 MiB
+  edit cap nothing is read and the view says "Too large to compare" with both
+  sizes. A side the editor's NUL sniff takes for binary shows "Binary file"
+  with both sizes and no diff. The text sides are decoded by the editor's
+  charset rule and diffed by line in the browser, after the view has painted
+  "Comparing…". The diff has two bounds, 1,000 added and removed lines and
+  half a second of search once the lines are split: the edit bound alone
+  does not bound the work, since on short lines that repeat each edit can
+  cost a pass over the file. Together they keep a 4 MiB pair near one second.
+  Past either, the view says "The two versions are too different to show line
+  by line." The diff renders as text: changed lines
+  with three lines of context under `@@` hunk headers, each line prefixed `+`,
+  `-` or a space so colour is not the only signal, at most 1,000 lines with a
+  count of the rest. Two sides whose text is the same but whose bytes are not,
+  which the charset rule makes of a byte order mark it drops or of a change
+  between UTF-8 and latin-1, show "The text is the same, but the bytes differ:
+  only the byte order mark or the character encoding changed." with both
+  sizes. Identical sides show "No differences". A rollback
   republishes the at-rest copy, so while the server is not at rest (running,
   transitional or under a running intent) the confirm shows disabled with
   "Stop the server before rolling back a file." A `409 server_not_stopped`
