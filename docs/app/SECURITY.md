@@ -1338,7 +1338,7 @@ left to clean up: an abandoned one, an abuse case, an owner who left.
    |---|---|---|---|
    | `GET /admin/communities/{cid}/servers` | `ListServers` | per server: `id`, `name`, `desired_state`, `observed_state`, `worker_assigned`, `final_snapshot_refusal`, `working_set_torn_worker_id` | none (a read) |
    | `POST /admin/communities/{cid}/servers/{sid}/stop` | `StopServer`, graceful | the same seven fields | `server:admin_stop`: `success`, or `denied` / `error` on a refused or failed stop |
-   | `DELETE /admin/communities/{cid}/servers/{sid}` | `DeleteServer` | `204` | `server:admin_delete`: `success`, or `error` on a delete that failed after its prune began ([`DATABASE.md`](DATABASE.md) Section 9) |
+   | `DELETE /admin/communities/{cid}/servers/{sid}` | `DeleteServer` | `204` | `server:admin_delete`: `success`, `denied` on a delete refused as not at rest or still assigned, or `error` on a delete that failed after its prune began ([`DATABASE.md`](DATABASE.md) Section 9) |
    | `POST /admin/communities/{cid}/servers/{sid}/clear-torn-working-set` | `ClearTornWorkingSet` | `204`, idempotent | `server:admin_clear_torn_working_set`: `success` |
 
    They run the member routes' use cases and give the member routes' answers.
