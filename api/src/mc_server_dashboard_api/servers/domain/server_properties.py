@@ -1047,8 +1047,23 @@ def platform_properties_fit(
         rcon_password=rcon_password,
         resource_pack=resource_pack,
     )
-    started = _size_after_start_seed(applied, game_port=game_port)
-    return max(len(applied), started) <= MAX_SERVER_PROPERTIES_BYTES
+    return properties_fit(applied, game_port=game_port)
+
+
+def properties_fit(content: bytes, *, game_port: int | None) -> bool:
+    """Whether ``content``, the ``server.properties`` a path writes for a
+    server on ``game_port``, is at most :data:`MAX_SERVER_PROPERTIES_BYTES`
+    (4 MiB) both as written and once a start has applied its seed to it
+    (:func:`_size_after_start_seed`).
+
+    The measure :func:`platform_properties_fit` applies to the keys a restore
+    and an import write. A path that writes a file of its own (a resource-pack
+    assign or unassign, a settings change, a file edit) asks it of that file,
+    before anything is committed (issue #5125).
+    """
+
+    started = _size_after_start_seed(content, game_port=game_port)
+    return max(len(content), started) <= MAX_SERVER_PROPERTIES_BYTES
 
 
 # The keys a start's seed replaces in a server.properties that exists (issue
