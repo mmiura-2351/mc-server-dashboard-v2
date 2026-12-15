@@ -224,15 +224,28 @@ export function serverImportErrorPresentation(
   return { target: target === "name" ? "name" : "toast", key };
 }
 
+// The most characters of a pack-supplied value a message quotes: a crafted
+// pack names any number of loaders, of any length, and a host of any length.
+const MAX_QUOTED_LENGTH = 100;
+
+function quoted(value: string): string {
+  const chars = Array.from(value);
+  return chars.length <= MAX_QUOTED_LENGTH
+    ? value
+    : `${chars.slice(0, MAX_QUOTED_LENGTH).join("")}…`;
+}
+
 /**
  * Select where and how the Modpack tab shows a failed creation (issue #4987).
  * `status` is undefined when the request got no HTTP answer at all; `body` is
- * the problem body.
+ * the problem body; `bodySent` is false for an upload that stopped before its
+ * whole body was sent.
  */
 export function serverModpackErrorPresentation(
   status: number | undefined,
   reason: string | undefined,
   body: unknown = undefined,
+  bodySent = true,
 ): ModpackErrorPresentation {
   if (reason === CREDENTIAL_REQUIRED_FOR_BODY) {
     return { target: "toast", key: "login.sessionExpired" };
@@ -241,13 +254,19 @@ export function serverModpackErrorPresentation(
   // in transit (no status, or 0 for an upload), or a proxy answered with an
   // error page of its own, such as the tunnel's 524 once 125 seconds pass.
   // The API runs a creation to its end when the connection is lost, so the
-  // server may still appear.
+  // server may still appear. Only a whole body can start one, so an upload
+  // cut short failed.
   if (
     status === undefined ||
     status === 0 ||
     (reason === undefined && status >= 500)
   ) {
-    return { target: "toast", key: "serverCreate.modpack.error.noAnswer" };
+    return {
+      target: "toast",
+      key: bodySent
+        ? "serverCreate.modpack.error.noAnswer"
+        : "serverCreate.modpack.error.uploadFailed",
+    };
   }
   // A 413 with no problem body is a proxy's cap on the upload, which the
   // catalog door does not meet.
@@ -270,7 +289,7 @@ export function serverModpackErrorPresentation(
       : {
           target: "toast",
           key: "serverCreate.modpack.error.unsupported_modpack_loader",
-          params: { loaders: named.join(", ") },
+          params: { loaders: quoted(named.join(", ")) },
         };
   }
   if (reason === "modpack_host_not_allowed") {
@@ -279,7 +298,7 @@ export function serverModpackErrorPresentation(
       ? {
           target: "toast",
           key: "serverCreate.modpack.error.modpack_host_not_allowed",
-          params: { host },
+          params: { host: quoted(host) },
         }
       : {
           target: "toast",

@@ -1426,6 +1426,8 @@ export const ja: Record<TranslationKey, string> = {
     "応答がなかったため、サーバーはまだ作成中の可能性があります。大きなモッドパックでは数分かかることがあり、完了するとサーバー一覧に表示されます。もう一度試す前に一覧を確認してください。",
   "serverCreate.modpack.error.uploadTooLarge":
     "アップロードが大きすぎるため、ダッシュボードに届く前に拒否されました。パックが Modrinth にある場合は、代わりに検索から選んでください。その場合はダッシュボードが自らダウンロードします。",
+  "serverCreate.modpack.error.uploadFailed":
+    "パック全体を送り終える前にアップロードが止まったため、何も作成されていません。接続を確認してもう一度お試しください。Modrinth にある大きなパックは、代わりに検索から選んでください。その場合はダッシュボードが自らダウンロードします。",
   "serverCreate.modpack.error.file_too_large":
     "そのモッドパックは大きすぎます。.mrpack は 512 MiB 以下、エントリ数 10,000 以下、展開後 1 GiB 以下で、overrides 内の jar は 512 MiB 以下、server.properties は 4 MiB 以下である必要があります。サーバーは作成されていません。",
   "serverCreate.modpack.error.modpack_too_large":

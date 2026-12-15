@@ -6,6 +6,7 @@ import {
   api,
   isUploadAbortError,
   postFormWithProgress,
+  type UploadProgress as UploadProgressCallback,
 } from "../api/client.ts";
 import { MAX_NAME_LENGTH, nameFits, serverNameBlank } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
@@ -33,7 +34,8 @@ import {
 // A creation is one request that runs until every file of the pack is
 // downloaded and written, minutes for a large pack, so a proxy can give up on
 // it first. The API still finishes it, so a request with no answer says the
-// server may still appear (serverModpackErrorPresentation).
+// server may still appear, unless the upload stopped before the whole pack
+// was sent (serverModpackErrorPresentation).
 
 type CatalogSearchResultResponse =
   components["schemas"]["CatalogSearchResultResponse"];
@@ -91,7 +93,10 @@ export function ModpackForm({ communityId }: { communityId: string }) {
         ? { source, file }
         : null;
 
-  function send(chosen: Pick): Promise<ModpackServerResponse> {
+  function send(
+    chosen: Pick,
+    onProgress: UploadProgressCallback,
+  ): Promise<ModpackServerResponse> {
     const memoryLimitMb =
       memoryLimit.value.trim() === "" ? null : Number(memoryLimit.value);
     if (chosen.source === "search") {
@@ -122,7 +127,7 @@ export function ModpackForm({ communityId }: { communityId: string }) {
         community_id: communityId,
       }),
       form,
-      progress.onProgress,
+      onProgress,
       signal,
     );
   }
@@ -133,8 +138,17 @@ export function ModpackForm({ communityId }: { communityId: string }) {
     }
     setSubmitting(true);
     setNameError(undefined);
+    // The bytes of the upload sent so far, counted as the progress bar counts
+    // them: only a whole body can start a creation. The catalog door's body is
+    // a few bytes of JSON, so it counts as sent.
+    let loaded = 0;
+    let total = pick.source === "upload" ? pick.file.size : 0;
     try {
-      const created = await send(pick);
+      const created = await send(pick, (sent, size) => {
+        loaded = sent;
+        total = size > 0 ? size : total;
+        progress.onProgress(sent, size);
+      });
       if (pick.source === "upload") {
         progress.reset();
       }
@@ -162,6 +176,7 @@ export function ModpackForm({ communityId }: { communityId: string }) {
           problem?.status,
           problem?.reason,
           problem?.body,
+          loaded >= total,
         );
         if (target === "name") {
           setNameError(t(key, params));

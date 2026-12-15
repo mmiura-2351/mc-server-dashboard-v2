@@ -1447,6 +1447,16 @@ describe("modpack tab (#4987)", () => {
     );
   });
 
+  // Report `loaded` of `total` bytes sent, then fail the upload with `error`.
+  function failUploadAfter(loaded: number, total: number, error: unknown) {
+    mockPostFormWithProgress.mockImplementation(
+      (_path, _form, onProgress: (loaded: number, total: number) => void) => {
+        onProgress(loaded, total);
+        return Promise.reject(error);
+      },
+    );
+  }
+
   // A large pack outlasts the tunnel's 125 seconds (decision D2): the
   // creation runs on, so the page must not say it failed.
   it.each([
@@ -1457,7 +1467,8 @@ describe("modpack tab (#4987)", () => {
     "says the server may still be created after %s",
     async (_label, door, error) => {
       mockApi.post.mockRejectedValue(error);
-      mockPostFormWithProgress.mockRejectedValue(error);
+      // The whole body went out, so the API may be creating the server.
+      failUploadAfter(100, 100, error);
       await (door === "search" ? pickFromSearch() : submitUpload());
 
       const message = t("serverCreate.modpack.error.noAnswer");
@@ -1468,6 +1479,20 @@ describe("modpack tab (#4987)", () => {
       expect(lastPath).toBe(`/communities/${CID}/servers/new`);
     },
   );
+
+  // Only a whole body can start a creation, so an upload cut short is a
+  // failed upload, not a creation that may still run.
+  it("says the upload failed when the connection drops before the pack is sent", async () => {
+    failUploadAfter(10, 100, new ApiError(0, undefined));
+    await submitUpload();
+
+    const message = t("serverCreate.modpack.error.uploadFailed");
+    expect((await screen.findByText(message)).closest(".toast")).not.toBeNull();
+    expect(
+      screen.queryByText(t("serverCreate.modpack.error.noAnswer")),
+    ).toBeNull();
+    expect(lastPath).toBe(`/communities/${CID}/servers/new`);
+  });
 
   it("has every message in English and in Japanese", () => {
     const keys = (Object.keys(en) as TranslationKey[]).filter(
