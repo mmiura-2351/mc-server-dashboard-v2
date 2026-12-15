@@ -1,21 +1,24 @@
 /**
  * Server-create wizard error presentation contract (WEBUI_SPEC.md 6.3).
  *
- * The new-server and Import ZIP tabs post to sibling routes and share the
- * create reasons, but not their fields: the new-server form has a name and (in
- * relay mode) a slug field, the import form only a name. So a presentation
- * names where the message lands as well as which message it is, and each tab
- * only ever receives a target it can display.
+ * The new-server, Import ZIP and Modpack tabs post to sibling routes and share
+ * the create reasons, but not their fields: the new-server form has a name and
+ * (in relay mode) a slug field, the import and modpack forms only a name. So a
+ * presentation names where the message lands as well as which message it is,
+ * and each tab only ever receives a target it can display.
  *
  * A structural `validation_error` on `name` (or, on the new-server tab, on
  * `game_port`) is worded by its validator type (`fieldErrorsFromValidation`,
  * #4532, #4544), not by a reason this mapper knows, so the component surfaces
- * it before asking this mapper. The page has no 403
- * glue: `server:create` gates the whole page.
+ * it before asking this mapper (`surfaceFieldValidationError`). The page has
+ * no 403 glue: `server:create` gates the whole page.
  */
 
-import { CREDENTIAL_REQUIRED_FOR_BODY } from "../api/client.ts";
-import { refusesConfigLoneSurrogate } from "../api/validationErrors.ts";
+import { ApiError, CREDENTIAL_REQUIRED_FOR_BODY } from "../api/client.ts";
+import {
+  fieldErrorsFromValidation,
+  refusesConfigLoneSurrogate,
+} from "../api/validationErrors.ts";
 import type { TranslationKey } from "../i18n/index.ts";
 
 export interface CreateErrorPresentation {
@@ -26,6 +29,13 @@ export interface CreateErrorPresentation {
 export interface ImportErrorPresentation {
   target: "name" | "toast";
   key: TranslationKey;
+}
+
+export interface ModpackErrorPresentation {
+  target: "name" | "toast";
+  key: TranslationKey;
+  /** The values the message names, such as the pack's loaders. */
+  params?: Record<string, string>;
 }
 
 // Create-path problem reasons that map to a specific inline/toast message;
@@ -116,6 +126,40 @@ const IMPORT_ERROR_KEY: Record<string, TranslationKey> = {
   seed_failed: "serverCreate.import.error.seed_failed",
 };
 
+// Modpack-only reasons (issue #4987), consulted before the shared create
+// reasons. Every one but `seed_failed` comes before the server row, so it
+// created nothing. The pack's paths come from its index as well as from its
+// archive members, so the path reasons get the pack's own wording.
+const MODPACK_ERROR_KEY: Record<string, TranslationKey> = {
+  upload_busy: "serverCreate.import.error.upload_busy",
+  file_too_large: "serverCreate.modpack.error.file_too_large",
+  modpack_too_large: "serverCreate.modpack.error.modpack_too_large",
+  invalid_archive: "serverCreate.modpack.error.invalid_archive",
+  invalid_modpack_index: "serverCreate.modpack.error.invalid_modpack_index",
+  // The create's message names "this type", which the pack chose.
+  unknown_version: "serverCreate.modpack.error.unknown_version",
+  invalid_path: "serverCreate.modpack.error.invalid_path",
+  platform_managed_path: "serverCreate.modpack.error.platform_managed_path",
+  reserved_name: "serverCreate.modpack.error.reserved_name",
+  path_too_deep: "serverCreate.modpack.error.path_too_deep",
+  name_too_long: "serverCreate.modpack.error.name_too_long",
+  path_too_long: "serverCreate.modpack.error.path_too_long",
+  invalid_filename: "serverCreate.modpack.error.invalid_filename",
+  checksum_mismatch: "serverCreate.modpack.error.checksum_mismatch",
+  catalog_upstream_failed: "serverCreate.modpack.error.catalog_upstream_failed",
+  catalog_project_not_found:
+    "serverCreate.modpack.error.catalog_project_not_found",
+  storage_unavailable: "serverCreate.modpack.error.storage_unavailable",
+  plugin_cache_store_unavailable:
+    "serverCreate.modpack.error.plugin_cache_store_unavailable",
+  // The creation assigns the port and the join address itself, as the import
+  // does (issue #3022), so a racer taking either asks for a plain retry.
+  port_taken: "serverCreate.modpack.error.address_taken",
+  slug_taken: "serverCreate.modpack.error.address_taken",
+  slug_exhausted: "serverCreate.modpack.error.slug_exhausted",
+  seed_failed: "serverCreate.modpack.error.seed_failed",
+};
+
 // A create or import 503 `seed_failed` names the server it created (issue
 // #4068), unless a delete removed it before its creation finished, which
 // leaves nothing to open or delete (issue #4416).
@@ -186,4 +230,140 @@ export function serverImportErrorPresentation(
   // cannot trigger it (it sends no explicit slug).
   const { target, key } = serverCreateErrorPresentation(reason);
   return { target: target === "name" ? "name" : "toast", key };
+}
+
+// The most characters of a pack-supplied value a message quotes: a crafted
+// pack names any number of loaders, of any length, and a host of any length.
+const MAX_QUOTED_LENGTH = 100;
+
+function quoted(value: string): string {
+  const chars = Array.from(value);
+  return chars.length <= MAX_QUOTED_LENGTH
+    ? value
+    : `${chars.slice(0, MAX_QUOTED_LENGTH).join("")}…`;
+}
+
+/**
+ * Select where and how the Modpack tab shows a failed creation (issue #4987).
+ * `status` is undefined when the request got no HTTP answer at all; `body` is
+ * the problem body; `bodySent` is false for an upload no progress event
+ * reported as whole.
+ */
+export function serverModpackErrorPresentation(
+  status: number | undefined,
+  reason: string | undefined,
+  body: unknown = undefined,
+  bodySent = true,
+): ModpackErrorPresentation {
+  if (reason === CREDENTIAL_REQUIRED_FOR_BODY) {
+    return { target: "toast", key: "login.sessionExpired" };
+  }
+  // No answer from the API (decision D2 of issue #4987): the request failed
+  // in transit (no status, or 0 for an upload), or a proxy answered with an
+  // error page of its own, such as the tunnel's 524 once 125 seconds pass.
+  // The API runs a creation to its end when the connection is lost, so the
+  // server may still appear. An upload cut short says so instead, and still
+  // points to the server list: the browser re-sends a request whose reused
+  // connection drops, so the API may hold the whole pack after all.
+  if (
+    status === undefined ||
+    status === 0 ||
+    (reason === undefined && status >= 500)
+  ) {
+    return {
+      target: "toast",
+      key: bodySent
+        ? "serverCreate.modpack.error.noAnswer"
+        : "serverCreate.modpack.error.uploadFailed",
+    };
+  }
+  // A 413 with no problem body is a proxy's cap on the upload, which the
+  // catalog door does not meet.
+  if (status === 413 && reason === undefined) {
+    return {
+      target: "toast",
+      key: "serverCreate.modpack.error.uploadTooLarge",
+    };
+  }
+  if (reason === "unsupported_modpack_loader") {
+    const loaders = (body as { loaders?: unknown } | null | undefined)?.loaders;
+    const named = Array.isArray(loaders)
+      ? loaders.filter((l): l is string => typeof l === "string")
+      : [];
+    return named.length === 0
+      ? {
+          target: "toast",
+          key: "serverCreate.modpack.error.unsupported_modpack_loader_none",
+        }
+      : {
+          target: "toast",
+          key: "serverCreate.modpack.error.unsupported_modpack_loader",
+          params: { loaders: quoted(named.join(", ")) },
+        };
+  }
+  if (reason === "modpack_host_not_allowed") {
+    const host = (body as { host?: unknown } | null | undefined)?.host;
+    return typeof host === "string" && host !== ""
+      ? {
+          target: "toast",
+          key: "serverCreate.modpack.error.modpack_host_not_allowed",
+          params: { host: quoted(host) },
+        }
+      : {
+          target: "toast",
+          key: "serverCreate.modpack.error.modpack_host_not_allowed_unnamed",
+        };
+  }
+  if (seedFailedOnDeletedServer(reason, body)) {
+    return { target: "toast", key: "serverCreate.error.seed_failed_deleted" };
+  }
+  const modpackKey =
+    reason === undefined ? undefined : MODPACK_ERROR_KEY[reason];
+  if (modpackKey !== undefined) {
+    return { target: "toast", key: modpackKey };
+  }
+  // The shared create reasons; the modpack form has no slug field.
+  const { target, key } = serverCreateErrorPresentation(reason);
+  return { target: target === "name" ? "name" : "toast", key };
+}
+
+/**
+ * The server a create, import or modpack creation made but did not finish
+ * (503 `seed_failed`, issue #4068). The wizard opens it after the toast: its
+ * page says what is left, and Settings offers Delete. A server deleted
+ * meanwhile is not named, so the wizard stays (issue #4416).
+ */
+export function incompleteServerId(err: unknown): string | undefined {
+  return err instanceof ApiError && err.reason === "seed_failed"
+    ? err.serverId
+    : undefined;
+}
+
+/**
+ * Put a structural validation_error on `name`, or on `game_port` where the
+ * form has a port field (issue #4544), inline against that field, worded by
+ * its validator type. Returns whether it was handled.
+ */
+export function surfaceFieldValidationError(
+  err: unknown,
+  setNameError: (m: string) => void,
+  setPortError?: (m: string) => void,
+): boolean {
+  if (!(err instanceof ApiError) || err.reason !== "validation_error") {
+    return false;
+  }
+  const fields = fieldErrorsFromValidation(
+    err.body,
+    setPortError === undefined ? ["name"] : ["name", "game_port"],
+  );
+  if (fields === null) {
+    return false;
+  }
+  if (fields.name !== undefined) {
+    setNameError(fields.name);
+  }
+  if (fields.game_port !== undefined) {
+    setPortError?.(fields.game_port);
+  }
+  return true;
 }

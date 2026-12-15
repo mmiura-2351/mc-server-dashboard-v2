@@ -952,6 +952,8 @@
       "CatalogInstallRequest": {
         "properties": {
           "project_id": {
+            "maxLength": 64,
+            "minLength": 1,
             "title": "Project Id",
             "type": "string"
           },
@@ -10052,7 +10054,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/catalog/install": {
       "post": {
-        "description": "Install a plugin/mod from the Modrinth catalog (plugin:manage).",
+        "description": "Install a plugin/mod from the Modrinth catalog (plugin:manage).\n\nA ``project_id`` over 64 characters is a 422 before Modrinth is asked.",
         "operationId": "install_from_catalog_api_communities__community_id__servers__server_id__catalog_install_post",
         "parameters": [
           {
@@ -10138,7 +10140,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/catalog/projects/{project_id_or_slug}": {
       "get": {
-        "description": "Fetch catalog project detail + compatible versions (plugin:read).",
+        "description": "Fetch catalog project detail + compatible versions (plugin:read).\n\nAn id over 64 characters is a 422 before Modrinth is asked.",
         "operationId": "get_catalog_project_api_communities__community_id__servers__server_id__catalog_projects__project_id_or_slug__get",
         "parameters": [
           {
@@ -10166,6 +10168,8 @@
             "name": "project_id_or_slug",
             "required": true,
             "schema": {
+              "maxLength": 64,
+              "minLength": 1,
               "title": "Project Id Or Slug",
               "type": "string"
             }
@@ -10223,7 +10227,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/catalog/search": {
       "get": {
-        "description": "Search the Modrinth catalog with auto-applied server facets (plugin:read).",
+        "description": "Search the Modrinth catalog with auto-applied server facets (plugin:read).\n\nA ``q`` over 256 characters is a 422 before Modrinth is asked.",
         "operationId": "search_catalog_api_communities__community_id__servers__server_id__catalog_search_get",
         "parameters": [
           {
@@ -10252,6 +10256,7 @@
             "required": false,
             "schema": {
               "default": "",
+              "maxLength": 256,
               "title": "Q",
               "type": "string"
             }
