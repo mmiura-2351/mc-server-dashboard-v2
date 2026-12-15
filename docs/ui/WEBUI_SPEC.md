@@ -1507,9 +1507,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   release reason until the release frame frees it. A `quarantined` backup requires a
   second force-acknowledge confirmation before the `?force=true` restore is
   issued. An `unreadable` backup (its archive could not be read back from
-  storage) cannot be restored at all: its restore action is disabled with a
-  hover explanation, and its condition badge names the storage-side remedy
-  rather than the damaged-world one.
+  storage, or it holds a member no restore takes, such as a `server.properties`
+  past 4 MiB, #5065) cannot be restored at all: its restore action is disabled.
+  The action's and the condition badge's hover explanations both give the two
+  causes, without saying which one applies.
   A restore answering 503 `seed_failed`, `plugin_reconcile_incomplete`,
   `publish_incomplete` (the store failed after it published, #3564),
   `restore_incomplete` (the lifecycle lock was lost after the publish, #3927),
@@ -1526,7 +1527,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   answering 409 `backup_unreadable` (the archive could not be read back or is
   missing, and the API marked the backup `unreadable`, #3230, #4824) says the
   backup cannot be restored, closes the dialog, and reads the list again, so
-  the row shows `unreadable` and its restore action disabled (#4899).
+  the row shows `unreadable` and its restore action disabled (#4899). One
+  with a `detail` (the backup's `server.properties` is past 4 MiB, #5065)
+  says the backup holds a file a server cannot start with, rather than blame
+  the storage, and shows the API's detail under it, untranslated (#3892).
 - A download, delete or restore answering 404 `not_found` (the backup is
   gone, such as one a keep-last prune deleted after the list was read) says
   the backup no longer exists, closes the restore dialog, and reads the list

@@ -1410,6 +1410,17 @@ def test_validate_rejects_device_member() -> None:
         _validate_backup_archive(io.BytesIO(content), max_entries=10)
 
 
+def test_validate_rejects_a_root_server_properties_past_4_mib() -> None:
+    # Restore refuses one, and the Worker reads none at start (issue #5065).
+    cap = 4 * 1024 * 1024
+    _validate_backup_archive(
+        io.BytesIO(_targz({"server.properties": b"#" * cap})), max_entries=10
+    )
+    over = _targz({"server.properties": b"#" * (cap + 1)})
+    with pytest.raises(InvalidBackupArchiveError, match="'server.properties'"):
+        _validate_backup_archive(io.BytesIO(over), max_entries=10)
+
+
 def test_validate_rejects_too_many_entries() -> None:
     content = _targz({f"f{i}": b"x" for i in range(5)})
     with pytest.raises(InvalidBackupArchiveError):
