@@ -1410,7 +1410,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.modpack.versionsLoading": "バージョンを読み込んでいます…",
   "serverCreate.modpack.versionsError":
     "このモッドパックのバージョンを読み込めませんでした。しばらくしてからもう一度お試しください。",
-  "serverCreate.modpack.versionMeta": "{loaders} ・ Minecraft {versions}",
+  "serverCreate.modpack.versionMeta": "Minecraft {versions} 用 {loaders}",
   "serverCreate.modpack.loaderUnsupported":
     "{loaders} を実行するサーバーの種類はありません。",
   "serverCreate.modpack.fileLabel": "モッドパックファイル（.mrpack）",
