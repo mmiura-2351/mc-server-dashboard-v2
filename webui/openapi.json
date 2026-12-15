@@ -10480,6 +10480,158 @@
         "summary": "Download Client Modpack"
       }
     },
+    "/api/communities/{community_id}/servers/{server_id}/client-mods/mrpack": {
+      "get": {
+        "description": "Download a server's client mods as a Modrinth modpack (plugin:read, #4990).\n\nThe mods of ``mods.zip``, as ``<server name>.mrpack``: an index naming the\nMinecraft version and the loader build a start resolves, which lists each\njar Modrinth hosts for the launcher to download, and embeds the others. A\nPaper or vanilla server is ``422`` ``unsupported_server_type``.\n\nThe ``GET`` begins the pack before the headers, as the ``mods.zip`` download\ndoes, so these answer a status and no pack: ``502``\n``catalog_upstream_failed`` when the Modrinth lookup fails, ``503``\n``catalog_unavailable`` when the loader version cannot be resolved, and, for\nthe first embedded jar, ``409`` ``plugin_jar_missing`` and ``503``\n``storage_unavailable``. A later embedded jar missing or unreachable closes\nthe connection before the pack's final chunk.\n\n**Probe**: a ``HEAD`` answers with the ``GET``'s headers and no body. It\nresolves no loader, looks nothing up and opens no jar. Neither declares a\n``Content-Length``, and neither is audited, as for ``mods.zip``.",
+        "operationId": "download_client_mrpack_api_communities__community_id__servers__server_id__client_mods_mrpack_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "community_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Community Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Server Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-modrinth-modpack+zip": {
+                "schema": {
+                  "contentMediaType": "application/x-modrinth-modpack+zip",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid credential"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Download Client Mrpack"
+      },
+      "head": {
+        "description": "Download a server's client mods as a Modrinth modpack (plugin:read, #4990).\n\nThe mods of ``mods.zip``, as ``<server name>.mrpack``: an index naming the\nMinecraft version and the loader build a start resolves, which lists each\njar Modrinth hosts for the launcher to download, and embeds the others. A\nPaper or vanilla server is ``422`` ``unsupported_server_type``.\n\nThe ``GET`` begins the pack before the headers, as the ``mods.zip`` download\ndoes, so these answer a status and no pack: ``502``\n``catalog_upstream_failed`` when the Modrinth lookup fails, ``503``\n``catalog_unavailable`` when the loader version cannot be resolved, and, for\nthe first embedded jar, ``409`` ``plugin_jar_missing`` and ``503``\n``storage_unavailable``. A later embedded jar missing or unreachable closes\nthe connection before the pack's final chunk.\n\n**Probe**: a ``HEAD`` answers with the ``GET``'s headers and no body. It\nresolves no loader, looks nothing up and opens no jar. Neither declares a\n``Content-Length``, and neither is audited, as for ``mods.zip``.",
+        "operationId": "download_client_mrpack_api_communities__community_id__servers__server_id__client_mods_mrpack_head",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "community_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Community Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Server Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-modrinth-modpack+zip": {
+                "schema": {
+                  "contentMediaType": "application/x-modrinth-modpack+zip",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid credential"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Download Client Mrpack"
+      }
+    },
     "/api/communities/{community_id}/servers/{server_id}/command": {
       "post": {
         "operationId": "send_server_command_api_communities__community_id__servers__server_id__command_post",
