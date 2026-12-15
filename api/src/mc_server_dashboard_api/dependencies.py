@@ -332,6 +332,8 @@ from mc_server_dashboard_api.servers.application.manage_server import (
 )
 from mc_server_dashboard_api.servers.application.modpack import (
     CreateServerFromModpack,
+    GetModpackProject,
+    SearchModpacks,
 )
 from mc_server_dashboard_api.servers.application.plugin_resolution import (
     ApplyPluginResolution,
@@ -2654,6 +2656,22 @@ def get_create_server_from_modpack(
         cache=cache,
         bedrock_port_range=_bedrock_port_range(request),
     )
+
+
+def get_search_modpacks(
+    catalog: Annotated[CatalogProvider, Depends(get_catalog_provider)],
+) -> SearchModpacks:
+    """Assemble :class:`SearchModpacks` (server:create, issue #4987)."""
+
+    return SearchModpacks(catalog=catalog)
+
+
+def get_get_modpack_project(
+    catalog: Annotated[CatalogProvider, Depends(get_catalog_provider)],
+) -> GetModpackProject:
+    """Assemble :class:`GetModpackProject` (server:create, issue #4987)."""
+
+    return GetModpackProject(catalog=catalog)
 
 
 def get_delete_file(
