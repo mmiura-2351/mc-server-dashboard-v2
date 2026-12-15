@@ -879,11 +879,12 @@ export const en = {
   "backups.health.quarantined": "Damaged",
   "backups.health.quarantinedTitle":
     "This backup's data is known to be damaged. Restoring it may produce a broken world.",
-  // Unreadable (#2374): the archive's bytes are gone, not the world damaged —
-  // nothing can restore it, and the remedy is on the storage side.
+  // Unreadable (#2374): nothing can restore it. Its archive does not read
+  // back, or it holds a file no restore takes, such as a server.properties
+  // past 4 MiB (#5065).
   "backups.health.unreadable": "Unreadable",
   "backups.health.unreadableTitle":
-    "This backup's file could not be read back from storage, so it cannot be restored. The storage is likely damaged, not the world. It is re-checked the next time an administrator runs the backup integrity check.",
+    "This backup cannot be restored: its file could not be read back from storage, or it holds a file a server cannot start with. It is re-checked the next time an administrator runs the backup integrity check.",
   "backups.health.unknown": "Unverified",
   "backups.health.unknownTitle":
     "This backup has not been checked, so its condition is unknown.",
@@ -939,7 +940,7 @@ export const en = {
     "This overwrites the server's current data with this backup. This cannot be undone.",
   // Hover title on the disabled restore action of an unreadable backup (#2374).
   "backups.restoreUnavailableUnreadable":
-    "This backup's file could not be read back from storage, so it cannot be restored.",
+    "This backup cannot be restored: its file could not be read back from storage, or it holds a file a server cannot start with.",
   "backups.restoreDialog.prompt": "Type RESTORE to confirm",
   "backups.restoreDialog.phrase": "RESTORE",
   "backups.restoreDialog.confirm": "Restore backup",
@@ -968,6 +969,11 @@ export const en = {
   "backups.error.notStopped": "Stop the server before restoring a backup.",
   "backups.error.unreadable":
     "This backup's file could not be read back from storage, so it cannot be restored.",
+  // A 409 backup_unreadable with a detail (#5065): the archive was read and
+  // holds a server.properties past 4 MiB, so the storage is not to blame. The
+  // API's detail under it says why.
+  "backups.error.unrestorable":
+    "This backup holds a file a server cannot start with, so it cannot be restored.",
   "backups.error.restoreIncomplete":
     "The backup was restored, but a follow-up step did not complete. Please retry the restore.",
   "backups.error.restoreOutcomeUnknown":
@@ -1242,6 +1248,9 @@ export const en = {
   "files.history.preview.loading": "Loading version…",
   "files.history.preview.error": "Could not load this version.",
   "files.history.preview.binary": "This version cannot be previewed.",
+  // A version over the 4 MiB a read is capped at (#5044).
+  "files.history.preview.tooLarge":
+    "This version is larger than the 4 MiB that can be previewed.",
   "files.history.showChanges": "Show changes",
   "files.history.diff.titleToVersion": "Changes from {from} to {to}",
   "files.history.diff.titleToCurrent":
@@ -1344,13 +1353,17 @@ export const en = {
   // the server runs and from storage while it is stopped; in any other state it
   // is 409 server_unsettled. That includes starting, stopping and restarting,
   // and also a crashed server still desired running, which can last
-  // indefinitely, so the message is not worded as a passing transition. Only
-  // the running read is capped, at the Worker's 4 MiB
-  // (instancemanager.MaxFileBytes); a stopped server's read has no cap.
+  // indefinitely, so the message is not worded as a passing transition. Both
+  // reads are capped at 4 MiB: the running one at the Worker's
+  // (instancemanager.MaxFileBytes), the stopped one at the API's MAX_EDIT_BYTES
+  // (#5044). So a larger file is downloaded instead, which needs the server
+  // stopped.
   "files.error.readUnsettled":
     "The server is not in a state that allows reading its files (for example, it is starting, stopping or has crashed). This file can be read once the server is running or stopped.",
   "files.error.readTooLarge":
-    "This file is larger than the 4 MiB that can be opened while the server is running. Stop the server to open it.",
+    "This file is larger than the 4 MiB the editor can open. Download it instead.",
+  "files.error.readTooLargeRunning":
+    "This file is larger than the 4 MiB the editor can open. Stop the server, then download it instead.",
   "files.error.generic": "Something went wrong. Please try again.",
   "files.dropZone": "Drop files here to upload",
   // Multi-select (issue #1462).
@@ -1632,9 +1645,14 @@ export const en = {
   // An archive with no export_metadata.json (issue #4988): R is its root or its
   // single top-level folder; a world is written under world/. Its jars get
   // plugin rows, each read whole, so each is held to the plugin cap. Folder
-  // entries count toward the 10,000.
+  // entries count toward the 10,000. A field left to detect is detected: the
+  // type from a server folder's names, the version from its world's level.dat.
   "serverCreate.import.hintElsewhere":
-    "Upload a ZIP of a server folder, which holds server.properties, or of a world, which holds level.dat, and choose the server's type and version. The folder or world may sit at the top of the ZIP or inside its one top-level folder; a world is placed in the server's world/ folder. The name below applies; the folder's files carry over, its eula.txt included, and the jars in its mods/ or plugins/ folder are listed in the Plugins tab. The ZIP may hold up to 10,000 entries, folders included, and its files may total up to 8 GiB, each jar in mods/ or plugins/ up to 512 MiB.",
+    "Upload a ZIP of a server folder, which holds server.properties, or of a world, which holds level.dat. The server's type is detected from a server folder's files (Forge, Fabric, Paper or vanilla), and its version from its world's level.dat. When either cannot be detected or should be another, choose the type, and then its version if need be. The folder or world may sit at the top of the ZIP or inside its one top-level folder; a world is placed in the server's world/ folder. The name below applies; the folder's files carry over, its eula.txt included, and the jars in its mods/ or plugins/ folder are listed in the Plugins tab. The ZIP may hold up to 10,000 entries, folders included, and its files may total up to 8 GiB, each jar in mods/ or plugins/ up to 512 MiB.",
+  // The first type card and version option of an archive from elsewhere
+  // (issue #4988): the field is not sent, and the API detects it.
+  "serverCreate.import.detect": "Detect from the archive",
+  "serverCreate.import.detectSub": "From its files and its world",
   "serverCreate.import.fileLabel": "Archive (.zip)",
   "serverCreate.import.submit": "Import server",
   "serverCreate.import.importing": "Importing…",
@@ -1646,9 +1664,14 @@ export const en = {
   "serverCreate.import.error.descriptor_present":
     "That archive is an export from this system, which names its own type and version. Choose “An export from this system” and import again. Nothing was created.",
   "serverCreate.import.error.missing_server_type":
-    "That archive is not an export from this system. Choose “A server folder or world from elsewhere”, pick its type and version, and import again. Nothing was created.",
+    "The server type of that archive could not be detected: a world does not say what ran it, and a server folder's files may not tell its type. Choose “A server folder or world from elsewhere”, pick its type, and import again. Nothing was created.",
   "serverCreate.import.error.missing_mc_version":
-    "Pick the server's version and import again. Nothing was created.",
+    "The version of that archive could not be detected from its world's level.dat. Pick the server's type, then its version, and import again. Nothing was created.",
+  // A version the catalog does not offer for the type (issue #4988): one an
+  // export names, or one detected from a world, a snapshot's say, with nothing
+  // picked. The create tab's text assumes the user picked it.
+  "serverCreate.import.error.unknown_version":
+    "The version that archive names, or that its world holds, is not one this system offers for its type: a snapshot's, say. For a server folder or world from elsewhere, pick its type and a version, and import again. Nothing was created.",
   "serverCreate.import.error.unrecognized_archive_layout":
     "That archive is neither a server folder nor a world: neither its top nor its one top-level folder holds server.properties or level.dat. Nothing was created.",
   // Also an entry whose name carries a control character, which no server file

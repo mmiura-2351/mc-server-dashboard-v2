@@ -29,6 +29,7 @@ import grpc
 import pytest
 from grpc import aio
 
+from mc_server_dashboard_api.archive_member import MAX_SERVER_PROPERTIES_BYTES
 from mc_server_dashboard_api.fleet.adapters.control_plane import (
     MAX_MESSAGE_BYTES,
     ControlPlaneState,
@@ -213,6 +214,8 @@ def test_the_limits_are_the_ones_the_worker_holds() -> None:
 
     assert MAX_MESSAGE_BYTES == limits["max_message_bytes"]
     assert MAX_EDIT_BYTES == limits["max_file_bytes"]
+    # The restore's server.properties cap (issue #5065).
+    assert MAX_SERVER_PROPERTIES_BYTES == limits["max_file_bytes"]
 
 
 def test_the_server_sets_the_limit_in_both_directions() -> None:

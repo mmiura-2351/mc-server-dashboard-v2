@@ -23,8 +23,9 @@ Both reuse the C1 machinery rather than re-implementing it:
   backup retention and its schedules travel in the descriptor and become the
   new row's, the schedules disabled (issue #4988).
 - **An archive this system did not export** (issue #4988) has no descriptor:
-  the request names its server type and version, and the archive is a server
-  folder or a world. Its jars get their rows as a backup restore's do, from
+  the request names its server type and version, or the import detects them
+  from the archive, and the archive is a server folder or a world. Its jars
+  get their rows as a backup restore's do, from
   the restore's plugin reconcile (``_reconcile_plugins``), run on the server
   just created. Either kind is read from R, the archive's root or its single
   top-level directory, and :class:`_Placement` maps each member to the one
@@ -85,6 +86,10 @@ from mc_server_dashboard_api.servers.application.files import (
     _refuse_dir_at_root_properties,
     _refuse_reserved_root_name,
     _refuse_unstorable,
+)
+from mc_server_dashboard_api.servers.application.import_detection import (
+    detected_mc_version,
+    detected_server_type,
 )
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
 from mc_server_dashboard_api.servers.application.plugin_manifest import (
@@ -878,7 +883,12 @@ class ImportServer:
     :class:`ImportSourceError` before the row. R is a server folder when it
     holds ``server.properties`` and a world, written under ``world/``, when it
     holds ``level.dat``; it is ``unrecognized_archive_layout`` otherwise. The
-    root ``__MACOSX/`` is left out of such an archive. Its rows come from the
+    root ``__MACOSX/`` is left out of such an archive. A field the request
+    leaves out is detected (:mod:`.import_detection`): the type from the names
+    below R, before the dry run, and the version from the world's
+    ``level.dat`` among the spilled members, after it, each on the
+    archive-validation pool. What is not detected is ``missing_server_type``
+    or ``missing_mc_version``. Its rows come from the
     jars directly in the type's content directory, through the backup
     restore's reconcile (``_reconcile_plugins``), which reads each whole, so
     one over ``max_jar_bytes`` is :class:`FileTooLargeError` in the dry run. A
@@ -1030,6 +1040,7 @@ class ImportServer:
             _parse_metadata,
             content,
             fields_given=server_type is not None or mc_version is not None,
+            detect_type=server_type is None,
         )
         if archive.metadata is not None:
             metadata = archive.metadata
@@ -1110,6 +1121,16 @@ class ImportServer:
             max_bytes=self.max_decompressed_bytes,
             max_entries=self.max_entries,
         )
+        # An archive with no descriptor sent with no version: the version its
+        # world was saved by, read from the spill on the same pool (issue
+        # #4988). It then passes the create's validator as a given one does.
+        mc_version = metadata.mc_version
+        if mc_version is None:
+            mc_version = await run_archive_validation(
+                detected_mc_version, spill, writes
+            )
+            if mc_version is None:
+                raise ImportSourceError("missing_mc_version")
 
         async def populate(server: Server, lock: HeldLifecycleLock) -> None:
             await self._publish_working_set(
@@ -1145,7 +1166,7 @@ class ImportServer:
             community_id=community_id,
             name=name,
             mc_edition=metadata.mc_edition,
-            mc_version=metadata.mc_version,
+            mc_version=mc_version,
             server_type=metadata.server_type,
             config=metadata.config,
             backup_retention=metadata.backup_retention,
@@ -1605,21 +1626,23 @@ def _foreign_import(
     """What an import of ``archive``, which has no descriptor, creates, and where
     it writes each member (issue #4988).
 
-    The request names the server type and the version, or the import is
-    :class:`ImportSourceError` ``missing_server_type`` or ``missing_mc_version``.
     R is a server folder when it holds ``server.properties``, written as it is,
     and else a world when it holds ``level.dat``, written under ``world/``. It
     is :class:`ImportSourceError` ``unrecognized_archive_layout`` when it holds
-    neither. Either way the root ``__MACOSX/`` is left out. The edition is
+    neither. Either way the root ``__MACOSX/`` is left out. The server type is
+    the request's, or else the one detected from the archive's names
+    (``archive.server_type``), and the import is :class:`ImportSourceError`
+    ``missing_server_type`` with neither. The version is the request's, or
+    ``None`` to be detected once the members are spilled. The edition is
     Java's.
     """
 
-    if server_type is None:
-        raise ImportSourceError("missing_server_type")
-    if mc_version is None:
-        raise ImportSourceError("missing_mc_version")
     if not archive.has_properties and not archive.has_level_dat:
         raise ImportSourceError("unrecognized_archive_layout")
+    if server_type is None:
+        if archive.server_type is None:
+            raise ImportSourceError("missing_server_type")
+        server_type = archive.server_type.value
     metadata = _Metadata(
         mc_edition="java", mc_version=mc_version, server_type=server_type
     )
@@ -1790,8 +1813,11 @@ def _with_platform_properties(
 
 @dataclass(frozen=True)
 class _Metadata:
+    """What an import creates. ``mc_version`` is ``None`` for an archive with
+    no descriptor sent with no version: it is detected from the spill."""
+
     mc_edition: str
-    mc_version: str
+    mc_version: str | None
     server_type: str
     plugins: list[dict[str, object]] = field(default_factory=list)
     config: dict[str, Any] = field(default_factory=dict)
@@ -1806,25 +1832,31 @@ class _Archive:
 
     ``metadata`` is its ``export_metadata.json``, ``None`` for an archive with
     none. ``has_properties`` and ``has_level_dat`` say whether a file is
-    written at ``server.properties`` or ``level.dat`` below R.
+    written at ``server.properties`` or ``level.dat`` below R, and
+    ``server_type`` is the type detected from the names of the files below R,
+    when asked for (:func:`~.import_detection.detected_server_type`).
     """
 
     top: str | None
     metadata: _Metadata | None
     has_properties: bool = False
     has_level_dat: bool = False
+    server_type: ServerType | None = None
 
 
-def _parse_metadata(content: BinaryIO, *, fields_given: bool = False) -> _Archive:
+def _parse_metadata(
+    content: BinaryIO, *, fields_given: bool = False, detect_type: bool = False
+) -> _Archive:
     """Find the zip's R and read and validate its ``export_metadata.json``.
 
     R is the archive's root, or its single top-level directory
     (:func:`_top_level_directory`), and the descriptor is the file written at
     ``export_metadata.json`` below it, the last of several, however its name
     spells that path (issue #4988). With none the archive is no export, and
-    ``metadata`` is ``None``. One sent with ``fields_given``, a server type or
-    a version, is :class:`ImportSourceError` ``descriptor_present``, before it
-    is read: the descriptor names them.
+    ``metadata`` is ``None``; with ``detect_type`` its server type is then
+    detected from the names of its files below R. One sent with
+    ``fields_given``, a server type or a version, is :class:`ImportSourceError`
+    ``descriptor_present``, before it is read: the descriptor names them.
 
     Raises :class:`InvalidExportMetadataError` (422) for an oversized
     metadata member, malformed JSON, a wrong/missing ``format`` version (legacy
@@ -1851,7 +1883,7 @@ def _parse_metadata(content: BinaryIO, *, fields_given: bool = False) -> _Archiv
                     for info in infos
                     if not info.is_dir()
                 ]
-                paths = {path for _, path in files}
+                paths = {path for _, path in files if path is not None}
                 descriptors = [
                     info for info, path in files if path == EXPORT_METADATA_FILENAME
                 ]
@@ -1861,6 +1893,9 @@ def _parse_metadata(content: BinaryIO, *, fields_given: bool = False) -> _Archiv
                         metadata=None,
                         has_properties=_PROPERTIES_FILENAME in paths,
                         has_level_dat=_LEVEL_DAT_FILENAME in paths,
+                        server_type=(
+                            detected_server_type(paths) if detect_type else None
+                        ),
                     )
                 if fields_given:
                     raise ImportSourceError("descriptor_present")

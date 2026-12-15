@@ -35,6 +35,7 @@ from mc_server_dashboard_api.servers.domain.bedrock_tunnel import (
     NullBedrockTunnelCredentials,
 )
 from mc_server_dashboard_api.servers.domain.clock import Clock
+from mc_server_dashboard_api.servers.domain.config_bounds import check_config_size
 from mc_server_dashboard_api.servers.domain.cpu_allocation import (
     CPU_ALLOCATION_CONFIG_KEY,
     cpu_allocation_from_config,
@@ -400,6 +401,10 @@ class CreateServer:
             and MEMORY_LIMIT_CONFIG_KEY not in config
         ):
             config[MEMORY_LIMIT_CONFIG_KEY] = self.default_memory_limit_mb
+        # The size bound is measured again once the default, and the alias the
+        # edge merged, are in (issue #5082): the edge counts the memory limit
+        # at 7 digits, and a wider one may pass that.
+        check_config_size(config)
         self._check_config(config)
         await self.version_validator.validate(
             server_type=server_type, version=mc_version
@@ -912,13 +917,19 @@ class UpdateServer:
             validate_slug(slug)
         new_name = None if name is None else ServerName(name)
         if config is not None:
-            # A retired platform key (``backup_interval_hours``, #1840) 422s
-            # before any write, so it is never written into server.properties.
-            _reject_retired_config_keys(config)
             # System-managed JAR keys are silently stripped from client input
             # (#1965): the existing on-row values are restored once the
             # server is read from the DB (before the config diff).
             _strip_system_jar_keys(config)
+            # The size bound is measured again with the alias the edge merged,
+            # whose memory limit may be wider than the 7 digits the edge counts,
+            # and without the JAR keys, which only a start writes and an export
+            # leaves out, so a config create takes is one this takes too (issue
+            # #5082). It comes first, as on create.
+            check_config_size(config)
+            # A retired platform key (``backup_interval_hours``, #1840) 422s
+            # before any write, so it is never written into server.properties.
+            _reject_retired_config_keys(config)
             # Validate the overrides carried on config before any write; each
             # raises on a bad value. The snapshot interval (FR-DATA-7) is
             # validated the same way.

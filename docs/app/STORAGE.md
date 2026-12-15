@@ -560,7 +560,8 @@ before the rule or before the cap was lowered (issue #3979), or one written of
 a working set a snapshot ingest took before it held the rule, can hold one.
 Nothing migrates it. The restore answers `409 backup_unreadable` and the
 integrity sweep marks it `unreadable`, as for any archive nothing can be
-restored from. The answer does not say which; the restore's and the sweep's
+restored from. The answer does not say which, but for a root
+`server.properties` past 4 MiB (below); the restore's and the sweep's
 WARNING lines carry the store's reason. Like restore and the probe, the gate reads `\` as an ordinary
 name character, so `world\..\level.dat` is one name (issue #4274). Restore
 writes it under that name on both backends. On object that takes a store that
@@ -746,19 +747,34 @@ only when it is then:
 - at a canonical name, with no empty or `.` segment — `world//level.dat`,
   `world/./level.dat` and `././level.dat` (a second `./` once the root prefix
   is gone) are refused (issue #3574). The one trailing `/` tar writes on a
-  directory member is fine; and
+  directory member is fine;
 - at a name with no NUL — no file system holds one in a name, so no backup the
   platform writes has one. Only a PAX record can carry one, `path` or
   `GNU.sparse.name`, and the rule refuses either. The reason is
   `has a NUL character` (issue #4387). Other control characters
-  stay: a running server can create a name with one.
+  stay: a running server can create a name with one; and
+- for the root `server.properties` file, at most 4 MiB
+  (`archive_member.MAX_SERVER_PROPERTIES_BYTES`, issue #5065), the most the
+  Worker reads at start and the cap the import and the files API hold the file
+  to. A restore of a larger one would leave a server that cannot start. The
+  size is the member's, the one its header gives: the platform keys a restore
+  re-applies afterwards can still take the file past 4 MiB (issue #5115).
+  Every root `server.properties` member is judged, so of several the one a
+  restore keeps, the last, is judged too. A same-named file deeper in the
+  tree is ordinary user data.
 
 An archive holding a refused member reads fine, but nothing can be restored
 from it, so restore and the probe both raise `ArchiveUnreadableError` whatever
 `force` says, with `current/` untouched. The servers seam answers restore with
 `409 backup_unreadable`, and the sweep records `UNREADABLE` (Section 7.3). The
 platform's own producers never emit such a member: the Worker's pack and the fs
-writer name members after real directory entries. An object snapshot can still
+writer name members after real directory entries. The one exception is a root
+`server.properties` past 4 MiB, which a backup holds when its working set did.
+So its refusal alone is `ArchivePropertiesTooLargeError`, an
+`ArchiveUnreadableError` whose restore answer carries a `detail` saying the
+file is past 4 MiB (issue #5065). The restore records the backup `UNREADABLE`
+as for any other, so a later attempt is refused from that verdict without a
+read, and with no `detail`. An object snapshot can still
 hold two kinds of legacy key, and the backup and `final.tar.gz` writers leave
 both out (issue #3574):
 
@@ -887,7 +903,7 @@ paths are not part of this Port.
 
 | Operation | Purpose | Notes |
 |---|---|---|
-| `read_file(community_id, server_id, rel_path) -> bytes` | Read one file from `current/` (whole bytes) | `rel_path` is validated against traversal (Section 6). Whole-bytes by design: the small-edit / preview read, and the base64-payload `GET ?path=` route where the bytes *are* the JSON body. A large single-file **download** uses `open_file_stream`. |
+| `read_file(community_id, server_id, rel_path, max_bytes=None) -> bytes` | Read one file from `current/` (whole bytes) | `rel_path` is validated against traversal (Section 6). Whole-bytes by design: the small-edit / preview read, and the base64-payload `GET ?path=` route where the bytes *are* the JSON body. A large single-file **download** uses `open_file_stream`. With `max_bytes`, a larger file is `FileTooLargeToReadError`, judged from its size (an fs `fstat` of the opened file, an object `HEAD`) before any of it is read. An object read also counts the bytes its `GET` delivers and refuses past the cap, since a write can replace the object between the two. The `GET ?path=` route passes the 4 MiB edit cap (#5044). |
 | `open_file_stream(community_id, server_id, rel_path) -> ReadStream` | Open a chunked read stream over one file in `current/` | The per-file analogue of `open_hydrate_source`: a large single-file download streams without buffering the whole file in RAM. Same lease contract — the live snapshot is resolved and the active-reader lease taken on the FIRST iteration, released on finish/early-close/error (Section 4.2). `NotFoundError` for a missing file or unpublished snapshot. |
 | `list_dir(community_id, server_id, rel_path) -> [entry]` | Browse a directory in `current/` | Same path validation. |
 | `write_file(community_id, server_id, rel_path, bytes \| BinaryIO, origin=None)` | Edit one file in `current/`, retaining the prior version | Captures the prior content into `versions/` (Section 5) before overwriting, recording `origin` beside it when one is given. The per-file write is atomic (Section 4.4). A binary file is read once, from where it stands to its end, a chunk at a time: fs copies it into the file it stages under `incoming/`, and object uploads it in 8 MiB parts, each read off the event loop. The plugin install hands over its upload's spool so (issue #3365). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
@@ -1013,7 +1029,7 @@ Serve versioned edits (FR-FILE-3). See Section 5 for the retention scheme.
 | `list_file_versions(community_id, server_id, rel_path) -> [FileVersion]` | List retained prior versions of a file | Ordered newest-first. Each is its `VersionId`, its size in bytes and its origin, or none when no origin reads (Section 5). Versions are storage-only — the ids are enumerated from the backend, not from a DB index (Section 5). |
 | `retain_file_version(community_id, server_id, rel_path) -> VersionId \| None` | Retain a file's current content as a version unless it equals the newest | The capture a running server's edit makes first (Section 5). Returns the captured version's id, or none when it captured none. Records no origin. Never changes `current/`. |
 | `record_file_version_origin(community_id, server_id, rel_path, VersionId, VersionOrigin)` | Record who changed a file away from a version `retain_file_version` captured | Written once the Worker has accepted the running edit the capture was for, so a refused edit names no user. A version no longer in the file's ring, or never in it, gets none, so no sidecar outlives its version (Section 5). |
-| `read_file_version(community_id, server_id, rel_path, VersionId) -> bytes` | Read a specific retained version | For preview/diff before rollback. |
+| `read_file_version(community_id, server_id, rel_path, VersionId, max_bytes=None) -> bytes` | Read a specific retained version | For preview/diff before rollback. With `max_bytes`, a larger version is `FileTooLargeToReadError`, as `read_file` refuses a file; the preview route passes the 4 MiB edit cap (#5044). |
 | `rollback_file(community_id, server_id, rel_path, VersionId, origin=None)` | Restore a file to a retained version | Implemented as a `write_file` of the old content with `origin`, so the pre-rollback content is itself retained (rollback is reversible) and the generation bump + `api-edit` sentinel ride that delegated write. |
 
 ---

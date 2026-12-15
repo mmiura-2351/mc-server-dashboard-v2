@@ -47,6 +47,7 @@ from collections.abc import Iterator
 from mc_server_dashboard_api.archive_member import (
     CapExceededError,
     GzipDecoder,
+    is_oversized_root_properties,
     unrestorable_reason,
 )
 from mc_server_dashboard_api.member_name import (
@@ -59,6 +60,7 @@ from mc_server_dashboard_api.member_name import (
     member_name_refusal,
 )
 from mc_server_dashboard_api.storage.domain.errors import (
+    ArchivePropertiesTooLargeError,
     ArchiveTooLargeError,
     ArchiveUnreadableError,
 )
@@ -211,13 +213,22 @@ def refuse_unrestorable_member(member: tarfile.TarInfo) -> None:
     or one written of a working set a snapshot ingest took before it held the
     rule, can hold one. The verdict is the same unreadable one; the error says
     which bound the member is past.
+
+    So does a root ``server.properties`` past 4 MiB (issue #5065), which the
+    member rule refuses: the Worker reads no larger one, so the server restored
+    would not start. Its error is :class:`ArchivePropertiesTooLargeError`, the
+    one refusal here whose cause the restore's answer names.
     """
 
     reason = unrestorable_reason(member) or member_name_reason(member)
-    if reason is not None:
-        raise ArchiveUnreadableError(
-            f"archive holds a member that cannot be restored: {member.name!r} {reason}"
-        )
+    if reason is None:
+        return
+    message = (
+        f"archive holds a member that cannot be restored: {member.name!r} {reason}"
+    )
+    if is_oversized_root_properties(member):
+        raise ArchivePropertiesTooLargeError(message)
+    raise ArchiveUnreadableError(message)
 
 
 _MEMBER_NAME_REASONS = {

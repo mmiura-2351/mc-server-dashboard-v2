@@ -989,8 +989,12 @@ describe("ServerBackupsTab restore (at-rest-only two-step)", () => {
 
   // The API records a backup unreadable as it refuses it, whether the archive
   // could not be read or is missing (#3230, #4824): no retry can restore it, so
-  // the dialog closes and the list is read again (#4899).
+  // the dialog closes and the list is read again (#4899). One whose
+  // server.properties is past 4 MiB says so in its `detail`, which the toast
+  // shows under a message that blames no storage (#5065).
   it("closes the dialog and re-reads the list when the backup is unreadable", async () => {
+    const detail =
+      "The backup's server.properties is larger than 4 MiB (4194304 bytes), the largest a server can start with.";
     const stopped = {
       observed_state: "stopped",
       desired_state: "stopped",
@@ -999,7 +1003,9 @@ describe("ServerBackupsTab restore (at-rest-only two-step)", () => {
     routeGet({ srv: stopped });
     mockApi.post.mockImplementation(() => {
       routeGet({ srv: stopped, backups: [backup({ health: "unreadable" })] });
-      return Promise.reject(new ApiError(409, { reason: "backup_unreadable" }));
+      return Promise.reject(
+        new ApiError(409, { reason: "backup_unreadable", detail }),
+      );
     });
     const listReads = () =>
       mockApi.get.mock.calls.filter((call) =>
@@ -1019,11 +1025,11 @@ describe("ServerBackupsTab restore (at-rest-only two-step)", () => {
       screen.getByRole("button", { name: t("backups.restoreDialog.confirm") }),
     );
 
-    expect(
-      (await screen.findByText(t("backups.error.unreadable"))).closest(
-        ".toast",
-      ),
-    ).not.toBeNull();
+    const message = await screen.findByText(t("backups.error.unrestorable"));
+    expect(message.closest(".toast")).not.toBeNull();
+    expect(message.closest("[role='alert']")).toContainElement(
+      screen.getByText(detail),
+    );
     await waitFor(() => expect(listReads()).toBe(2));
     expect(
       screen.queryByPlaceholderText(t("backups.restoreDialog.phrase")),
