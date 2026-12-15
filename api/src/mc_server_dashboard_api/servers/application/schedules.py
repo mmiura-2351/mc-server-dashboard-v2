@@ -44,7 +44,12 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 
 from mc_server_dashboard_api.servers.domain.clock import Clock
+from mc_server_dashboard_api.servers.domain.control_plane import (
+    MAX_CONSOLE_LINE_BYTES,
+    console_line_bytes,
+)
 from mc_server_dashboard_api.servers.domain.errors import (
+    InvalidScheduleCadenceError,
     InvalidSchedulePayloadError,
     InvalidScheduleTimezoneError,
     PermissionDeniedError,
@@ -57,6 +62,8 @@ from mc_server_dashboard_api.servers.domain.next_run_calculator import (
 )
 from mc_server_dashboard_api.servers.domain.schedule import (
     DEFAULT_TIMEZONE,
+    MAX_INTERVAL_SECONDS,
+    MAX_WARNING_MESSAGE_BYTES,
     Cadence,
     Schedule,
     ScheduleAction,
@@ -217,6 +224,78 @@ def _next_run_at(
     )
 
 
+def new_schedule(
+    *,
+    server_id: ServerId,
+    name: str,
+    action: ScheduleAction,
+    cron: str | None,
+    interval_seconds: int | None,
+    timezone: str,
+    enabled: bool,
+    command: str | None,
+    warning_steps: Sequence[WarningStepInput] | None,
+    only_when_running: bool | None,
+    created_by: uuid.UUID | None,
+    now: dt.datetime,
+    calculator: NextRunCalculator,
+) -> Schedule:
+    """A new schedule, held to every rule a create holds one to.
+
+    The cadence, the name's length, the entity's own invariants (the name, the
+    timezone, the payload for the action), the cron expression in that zone,
+    and each warning offset against an interval cadence. So are the bounds the
+    create request's schema holds its fields to: an interval of at most
+    :data:`MAX_INTERVAL_SECONDS`, a command of at most one console line, and a
+    warning message of at most what ``say`` leaves of one. The routes' schema
+    refuses those first; an import's descriptor, which no schema reads, meets
+    them here (issue #4988). A failure is an :class:`InvalidScheduleError`.
+    Built at ``now``, with no ``next_run_at``, and no name compared with the
+    server's other schedules: both are the caller's.
+    """
+
+    cadence = Cadence(cron=cron, interval_seconds=interval_seconds)
+    if interval_seconds is not None and interval_seconds > MAX_INTERVAL_SECONDS:
+        raise InvalidScheduleCadenceError(
+            f"interval must be at most {MAX_INTERVAL_SECONDS} seconds"
+        )
+    require_name_fits(name)
+    if command is not None and console_line_bytes(command) > MAX_CONSOLE_LINE_BYTES:
+        raise InvalidSchedulePayloadError(
+            f"command must be at most {MAX_CONSOLE_LINE_BYTES} bytes in UTF-8"
+        )
+    steps = _warning_steps(warning_steps)
+    if any(
+        console_line_bytes(step.message) > MAX_WARNING_MESSAGE_BYTES for step in steps
+    ):
+        raise InvalidSchedulePayloadError(
+            f"warning message must be at most {MAX_WARNING_MESSAGE_BYTES} bytes "
+            "in UTF-8"
+        )
+    schedule = Schedule(
+        id=ScheduleId.new(),
+        server_id=server_id,
+        name=name,
+        action=action,
+        cadence=cadence,
+        enabled=enabled,
+        created_at=now,
+        updated_at=now,
+        timezone=timezone,
+        command=command,
+        warning_steps=steps,
+        only_when_running=only_when_running,
+        next_run_at=None,
+        last_run_at=None,
+        created_by=created_by,
+    )
+    # After the entity, which has checked the timezone.
+    if cadence.cron is not None:
+        calculator.validate(cadence.cron, schedule.timezone, now)
+    _validate_warning_offsets(schedule)
+    return schedule
+
+
 @dataclass(frozen=True)
 class CreateSchedule:
     """Create a per-server schedule (schedule:manage + the action's permission)."""
@@ -245,30 +324,22 @@ class CreateSchedule:
         async with self.uow:
             await _require_server(self.uow, community_id, server_id)
             await _authorize_write(authorize, action)
-            cadence = Cadence(cron=cron, interval_seconds=interval_seconds)
-            require_name_fits(name)
             now = self.clock.now()
-            schedule = Schedule(
-                id=ScheduleId.new(),
+            schedule = new_schedule(
                 server_id=server_id,
                 name=name,
                 action=action,
-                cadence=cadence,
-                enabled=enabled,
-                created_at=now,
-                updated_at=now,
+                cron=cron,
+                interval_seconds=interval_seconds,
                 timezone=timezone,
+                enabled=enabled,
                 command=command,
-                warning_steps=_warning_steps(warning_steps),
+                warning_steps=warning_steps,
                 only_when_running=only_when_running,
-                next_run_at=None,
-                last_run_at=None,
                 created_by=created_by,
+                now=now,
+                calculator=self.calculator,
             )
-            # After the entity, which has checked the timezone.
-            if cadence.cron is not None:
-                self.calculator.validate(cadence.cron, schedule.timezone, now)
-            _validate_warning_offsets(schedule)
             await _ensure_unique_name(self.uow, server_id, schedule.name)
             if enabled:
                 schedule = replace(

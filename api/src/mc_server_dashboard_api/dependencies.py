@@ -2622,12 +2622,15 @@ def get_import_server(
     the file seam so the archive contents publish as the new working set through
     the hardened extraction. ``bedrock_port_range`` wires the same Bedrock
     deployment gate as the two install paths (issue #1551), so a re-created
-    Geyser plugin allocates the imported server's ``bedrock_port``.
+    Geyser plugin allocates the imported server's ``bedrock_port``. The cronsim
+    calculator checks each imported schedule's cron expression, as a schedule
+    create checks one (issue #4988).
     """
 
     return ImportServer(
         create_server=create_server,
         file_store=file_store,
+        calculator=CronsimNextRunCalculator(),
         bedrock_port_range=_bedrock_port_range(request),
     )
 

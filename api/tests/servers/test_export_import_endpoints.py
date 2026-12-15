@@ -67,6 +67,9 @@ from mc_server_dashboard_api.identity.application.authenticate_request import (
     AuthenticateRequest,
 )
 from mc_server_dashboard_api.identity.domain.entities import User
+from mc_server_dashboard_api.servers.adapters.cronsim_next_run_calculator import (
+    CronsimNextRunCalculator,
+)
 from mc_server_dashboard_api.servers.adapters.file_store import (
     StorageFileStoreAdapter,
 )
@@ -1309,6 +1312,7 @@ def test_import_of_an_unreadable_archive_is_422_and_creates_nothing(
                 port_range=PortRange(start=25565, end=25664),
             ),
             file_store=file_store,
+            calculator=CronsimNextRunCalculator(),
         ),
     )
     resp = _client(app).post(
@@ -1352,6 +1356,7 @@ def _real_import(uow: ServersFakeUnitOfWork, file_store: FileStore) -> ImportSer
             port_range=PortRange(start=25565, end=25664),
         ),
         file_store=file_store,
+        calculator=CronsimNextRunCalculator(),
     )
 
 
@@ -1517,6 +1522,7 @@ def test_import_refuses_a_server_name(
                 port_range=PortRange(start=25565, end=25664),
             ),
             file_store=file_store,
+            calculator=CronsimNextRunCalculator(),
         ),
     )
     resp = post_raw_upload(
@@ -1700,6 +1706,7 @@ def test_import_seed_failure_is_503_and_audits_the_committed_row() -> None:
                 port_range=PortRange(start=25565, end=25664),
             ),
             file_store=file_store,
+            calculator=CronsimNextRunCalculator(),
         ),
         recorder=recorder,
     )
@@ -1809,6 +1816,7 @@ def test_import_whose_server_is_deleted_before_its_working_set_names_no_server()
             lifecycle_lock=lock,
         ),
         file_store=file_store,
+        calculator=CronsimNextRunCalculator(),
     )
     app = _app(member=True, allow=True, import_=import_)
 
@@ -1981,6 +1989,7 @@ async def test_an_import_is_published_from_its_spool(
             port_range=PortRange(start=25565, end=25664),
         ),
         file_store=file_store,
+        calculator=CronsimNextRunCalculator(),
     )
     app = cast(FastAPI, _app(member=True, allow=True, import_=import_server))
     data = random.randbytes(_STREAMED_BYTES)
