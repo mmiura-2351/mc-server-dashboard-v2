@@ -112,6 +112,7 @@ from mc_server_dashboard_api.storage.domain.port import (
     JarPoolEntry,
     JarPoolStats,
     KeptBackup,
+    PropertiesCheck,
     PublisherFence,
     SnapshotHandle,
     Storage,
@@ -2378,6 +2379,7 @@ class FsStorage(Storage):
         *,
         force: bool = False,
         fence: ExclusionFence | None = None,
+        check_properties: PropertiesCheck | None = None,
     ) -> WorkingSetReport:
         archive = (
             self._server_root(community_id, server_id)
@@ -2420,6 +2422,12 @@ class FsStorage(Storage):
             report = await self._run_on_staging(staging, check_working_set, staging)
             if not report.healthy and not force:
                 raise IntegrityCheckError(report)
+            if check_properties is not None:
+                # The caller judges the root server.properties it rewrites once
+                # this publishes, before anything is (issue #5115).
+                await check_properties(
+                    await self._run_on_staging(staging, _staged_properties, staging)
+                )
             # Bump the generation on this authoritative publish (issue #873): a
             # restore replaces ``current/`` just like a snapshot commit, so it MUST
             # advance the store generation. Otherwise a same-worker scratch with
@@ -4109,6 +4117,15 @@ def _raise_walk_fault(exc: OSError) -> None:
 
     if exc.errno != errno.ENOENT:
         raise exc
+
+
+def _staged_properties(staging: Path) -> bytes | None:
+    """The bytes of the root ``server.properties`` file a restore staged, or
+    ``None`` when the staging holds none (issue #5115). The member rule holds it
+    to 4 MiB, and the extraction writes no link."""
+
+    path = staging / "server.properties"
+    return path.read_bytes() if path.is_file() else None
 
 
 def _fsync_tree(root: Path) -> None:

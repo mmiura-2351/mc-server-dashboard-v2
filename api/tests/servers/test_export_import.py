@@ -1821,44 +1821,71 @@ async def test_import_refuses_a_zip_directory_larger_than_its_members_take() -> 
     assert len(dst_uow.servers.by_id) == 0
 
 
-async def test_import_refuses_a_root_server_properties_over_4_mib() -> None:
+def _at_4_mib_with_keys(password_length: int) -> bytes:
+    """A 4 MiB server.properties holding the platform keys an import gives a
+    server from ``_PORT_RANGE`` with no other server, and a password of its
+    own of ``password_length`` characters, which the import keeps."""
+
+    keys = (
+        b"server-port=25565\nenable-rcon=true\nrcon.port=25575\nrcon.password="
+        + b"p" * password_length
+        + b"\n"
+    )
+    return keys + b"#" * (MAX_EDIT_BYTES - len(keys) - 1) + b"\n"
+
+
+@pytest.mark.parametrize(
+    ("properties", "imported"),
+    [
+        (_at_4_mib_with_keys(43), True),
+        (_at_4_mib_with_keys(42), False),
+        (b"#" * (MAX_EDIT_BYTES - 1) + b"\n", False),
+        (b"#" * MAX_EDIT_BYTES + b"\n", False),
+    ],
+    ids=[
+        "keys_keep_it_at_4_mib",
+        "start_seed_takes_it_past_4_mib",
+        "keys_take_it_past_4_mib",
+        "past_4_mib",
+    ],
+)
+async def test_import_refuses_a_root_server_properties_over_4_mib(
+    properties: bytes, imported: bool
+) -> None:
     # The publish reads the root server.properties whole and parses it, which
     # took 32 bytes of memory for each byte of it (issue #4988). One past
     # 4 MiB, the most the Worker reads, is refused before the row is created.
-    def archive(size: int) -> io.BytesIO:
-        return io.BytesIO(
-            _zip(
-                {
-                    EXPORT_METADATA_FILENAME: _metadata(),
-                    "server.properties": b"#" * (size - 1) + b"\n",
-                }
-            )
-        )
-
-    at_cap_uow, at_cap_store = FakeUnitOfWork(), FakeFileStore()
-    await ImportServer(
-        create_server=_create_server(at_cap_uow, at_cap_store),
-        file_store=at_cap_store,
-        calculator=CronsimNextRunCalculator(),
-    )(
-        community_id=CommunityId(uuid.uuid4()),
-        name="fresh",
-        content=archive(MAX_EDIT_BYTES),
+    # So is one of 4 MiB that the platform keys would take past it (issue
+    # #5115), and one whose kept password is shorter than the 43 characters
+    # the first start writes over it (issue #4769). One they leave at 4 MiB
+    # through that start is published at 4 MiB.
+    archive = _zip(
+        {EXPORT_METADATA_FILENAME: _metadata(), "server.properties": properties}
     )
-    assert len(at_cap_uow.servers.by_id) == 1
+    uow, store = FakeUnitOfWork(), FakeFileStore()
+    use_case = ImportServer(
+        create_server=_create_server(uow, store),
+        file_store=store,
+        calculator=CronsimNextRunCalculator(),
+    )
 
-    over_uow, over_store = FakeUnitOfWork(), FakeFileStore()
-    with pytest.raises(FileTooLargeError):
-        await ImportServer(
-            create_server=_create_server(over_uow, over_store),
-            file_store=over_store,
-            calculator=CronsimNextRunCalculator(),
-        )(
+    if imported:
+        await use_case(
             community_id=CommunityId(uuid.uuid4()),
             name="fresh",
-            content=archive(MAX_EDIT_BYTES + 1),
+            content=io.BytesIO(archive),
         )
-    assert len(over_uow.servers.by_id) == 0
+        assert len(uow.servers.by_id) == 1
+        assert store.writes[-1] == ("server.properties", properties)
+    else:
+        with pytest.raises(FileTooLargeError):
+            await use_case(
+                community_id=CommunityId(uuid.uuid4()),
+                name="fresh",
+                content=io.BytesIO(archive),
+            )
+        assert len(uow.servers.by_id) == 0
+        assert store.writes == []
 
 
 async def test_import_reads_only_the_last_of_several_root_server_properties() -> None:

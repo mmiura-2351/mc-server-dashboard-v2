@@ -802,7 +802,7 @@ export const ja: Record<TranslationKey, string> = {
   "backups.error.unreadable":
     "このバックアップのファイルをストレージから読み出せなかったため、復元できません。",
   "backups.error.unrestorable":
-    "このバックアップにはサーバーが起動に使えないファイルが含まれているため、復元できません。",
+    "このバックアップは復元できません。含まれている server.properties では、このサーバーを起動できません。",
   "backups.error.restoreIncomplete":
     "バックアップは復元されましたが、後続の処理が完了しませんでした。もう一度復元してください。",
   "backups.error.restoreOutcomeUnknown":
@@ -1443,7 +1443,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.import.error.seed_failed_deleted":
     "サーバーは作成されましたが、インポートが完了する前に削除されたため、何も残っていません。もう一度インポートしてください。",
   "serverCreate.import.tooLarge":
-    "そのアーカイブはインポートするには大きすぎます。インポートできるのは、ファイルの合計がアーカイブの export_metadata.json を含めて 8 GiB 以下、ファイル数が 10,000 未満、server.properties が 4 MiB 以下のサーバーです。他の場所のサーバーフォルダーやワールドでは、mods/ または plugins/ フォルダーの各JARも 512 MiB 以下である必要があります。",
+    "そのアーカイブはインポートするには大きすぎます。インポートできるのは、ファイルの合計がアーカイブの export_metadata.json を含めて 8 GiB 以下、ファイル数が 10,000 未満、server.properties が新しいサーバーのポートと RCON の設定を書き込んでも 4 MiB 以下のサーバーです。他の場所のサーバーフォルダーやワールドでは、mods/ または plugins/ フォルダーの各JARも 512 MiB 以下である必要があります。",
   // Modpack tab (issue #4987); see en.ts.
   "serverCreate.modpack.heading": "Modrinth のモッドパックから作成",
   "serverCreate.modpack.hint":

@@ -56,6 +56,7 @@ from mc_server_dashboard_api.storage.domain.port import (
     BackupEntry,
     ByteStream,
     ExclusionFence,
+    PropertiesCheck,
 )
 from mc_server_dashboard_api.storage.domain.value_objects import (
     BackupKey,
@@ -272,6 +273,7 @@ class _RestoreUnavailableStorage(FsStorage):
         *,
         force: bool = False,
         fence: ExclusionFence | None = None,
+        check_properties: PropertiesCheck | None = None,
     ) -> WorkingSetReport:
         raise ObjectStoreUnavailableError("object store restore failed")
 

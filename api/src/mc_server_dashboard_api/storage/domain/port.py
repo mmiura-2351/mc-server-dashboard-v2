@@ -56,6 +56,11 @@ PublisherFence = Callable[[], Awaitable[bool]]
 # propagates unchanged and nothing past the check is written.
 ExclusionFence = Callable[[], Awaitable[None]]
 
+# The caller's check of the root ``server.properties`` a restore staged, given
+# its bytes, or ``None`` when the staging holds no such file (issue #5115). It
+# refuses by raising: the error propagates unchanged and nothing is published.
+PropertiesCheck = Callable[[bytes | None], Awaitable[None]]
+
 
 class HydrateSource:
     """AsyncIterator[bytes] over the working-set tar with an atomic generation.
@@ -703,6 +708,7 @@ class BackupStore(abc.ABC):
         *,
         force: bool = False,
         fence: ExclusionFence | None = None,
+        check_properties: PropertiesCheck | None = None,
     ) -> WorkingSetReport:
         """Atomically republish a backup into ``current/`` (FR-BAK-4, issue #743).
 
@@ -747,6 +753,14 @@ class BackupStore(abc.ABC):
         copy is left to the cleanup a failed restore gets. It runs while the lock
         is held, so it must not wait on anything that can wait on this server's
         lock. ``None`` skips it.
+
+        ``check_properties`` is awaited once, without the lock, after the
+        extraction and the integrity gate and before the copy and the fence, with
+        the bytes of the staged root ``server.properties`` file, at most 4 MiB by
+        the member rule, or ``None`` when the staging holds none (issue #5115).
+        The caller judges the file it will rewrite once the restore has
+        published. An error it raises propagates as ``fence``'s does, with
+        nothing bumped or published. ``None`` skips it.
         """
 
     @abc.abstractmethod
