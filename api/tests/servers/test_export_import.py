@@ -92,6 +92,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
 )
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.schedule import (
+    MAX_CRON_LENGTH,
     Cadence,
     Schedule,
     ScheduleAction,
@@ -354,7 +355,10 @@ async def test_export_then_import_round_trips_files_and_metadata() -> None:
 
 
 async def _import_descriptor(
-    metadata: bytes, **create_fields: Any
+    metadata: bytes,
+    *,
+    calculator: CronsimNextRunCalculator | None = None,
+    **create_fields: Any,
 ) -> tuple[Server | None, FakeUnitOfWork]:
     """Import an archive of ``metadata`` alone, ``create_fields`` set on its
     :class:`CreateServer`: the server, or ``None`` when the import refuses it as
@@ -364,7 +368,7 @@ async def _import_descriptor(
     imp = ImportServer(
         create_server=replace(_create_server(dst_uow, dst_store), **create_fields),
         file_store=dst_store,
-        calculator=CronsimNextRunCalculator(),
+        calculator=calculator or CronsimNextRunCalculator(),
     )
     try:
         server = await imp(
@@ -658,6 +662,42 @@ async def test_import_takes_at_most_1000_schedules(count: int, imports: bool) ->
         assert server is None
         assert dst_uow.servers.by_id == {}
         assert dst_uow.schedules.by_id == {}
+
+
+class _RecordingCalculator(CronsimNextRunCalculator):
+    """Records each cron expression it is asked to validate."""
+
+    def __init__(self) -> None:
+        self.validated: list[str] = []
+
+    def validate(self, expr: str, tz: str, after: dt.datetime) -> None:
+        self.validated.append(expr)
+        super().validate(expr, tz, after)
+
+
+@pytest.mark.parametrize(
+    ("length", "imports"), [(MAX_CRON_LENGTH, True), (MAX_CRON_LENGTH + 1, False)]
+)
+async def test_import_takes_a_cron_of_at_most_the_bound(
+    length: int, imports: bool
+) -> None:
+    # A cron that parses, of ``length`` characters (issue #5095).
+    cron = "0" * (length - len(" * * * *")) + " * * * *"
+    calculator = _RecordingCalculator()
+
+    server, dst_uow = await _import_descriptor(
+        _metadata(schedules=[_schedule_entry(cron=cron)]), calculator=calculator
+    )
+
+    if imports:
+        assert server is not None
+        [schedule] = await dst_uow.schedules.list_for_server(server.id)
+        assert schedule.cadence.cron == cron
+    else:
+        assert server is None
+        assert dst_uow.servers.by_id == {}
+        # Refused before the cron is parsed.
+        assert calculator.validated == []
 
 
 # --- import: RCON enforcement (issue #335) ---------------------------------

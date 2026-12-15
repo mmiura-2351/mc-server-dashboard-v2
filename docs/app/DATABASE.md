@@ -1337,7 +1337,7 @@ backup does not retry every tick — it gets the runner's bounded retry (one,
 | `name` | text | operator-chosen; `UNIQUE(server_id, name)`. The API stores it trimmed and writes at most 100 characters (code points, as for a server name, #4521); the column has no limit, so a row written before that rule can hold a longer name, which reads return as stored |
 | `action` | text | `command` / `start` / `stop` / `restart` / `backup` (CHECK enum) |
 | `payload` | jsonb | per-action payload: `{"command": <line>}` for `command`; optional `{"warnings": [{offset_minutes, message}, …]}` for `stop`/`restart` (≤ 5 steps, offsets positive, distinct, ≤ 120 min); `{"only_when_running": <bool>}` for `backup` (required — `true` skips an occurrence that finds the server stopped; CHECK `ck_schedule_backup_only_when_running` holds the key to `backup` rows as a boolean); `{}` otherwise |
-| `cron` | text nullable | 5-field cron expression |
+| `cron` | text nullable | 5-field cron expression. The API writes at most 1,024 characters (#5095); the column has no limit, so a row written before that rule can hold a longer one, which reads return as stored |
 | `interval_seconds` | int nullable | fixed interval, minimum 60 s (domain-validated, matching cron's minute granularity) and at most 2,147,483,647 s, the column's largest value (the HTTP schema's `maximum`, #4521); CHECK exactly one of `cron` / `interval_seconds` is non-NULL (`ck_schedule_cadence_xor`) |
 | `timezone` | text | IANA zone the cron cadence is evaluated in; NOT NULL, defaults `UTC` |
 | `enabled` | bool | NOT NULL |

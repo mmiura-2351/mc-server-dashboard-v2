@@ -49,6 +49,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     console_line_bytes,
 )
 from mc_server_dashboard_api.servers.domain.errors import (
+    InvalidCronExpressionError,
     InvalidScheduleCadenceError,
     InvalidSchedulePayloadError,
     InvalidScheduleTimezoneError,
@@ -62,6 +63,7 @@ from mc_server_dashboard_api.servers.domain.next_run_calculator import (
 )
 from mc_server_dashboard_api.servers.domain.schedule import (
     DEFAULT_TIMEZONE,
+    MAX_CRON_LENGTH,
     MAX_INTERVAL_SECONDS,
     MAX_WARNING_MESSAGE_BYTES,
     Cadence,
@@ -246,7 +248,9 @@ def new_schedule(
     The cadence, the name's length, the entity's own invariants (the name, the
     timezone, the payload for the action), the cron expression in that zone,
     and each warning offset against an interval cadence. So are the bounds the
-    create request's schema holds its fields to: an interval of at most
+    create request's schema holds its fields to: a cron expression of at most
+    :data:`MAX_CRON_LENGTH` characters, refused before anything else so no
+    longer one is parsed (issue #5095), an interval of at most
     :data:`MAX_INTERVAL_SECONDS`, a command of at most one console line, and a
     warning message of at most what ``say`` leaves of one. The routes' schema
     refuses those first; an import's descriptor, which no schema reads, meets
@@ -257,6 +261,10 @@ def new_schedule(
     that thread hold the event loop off (issue #4988).
     """
 
+    if cron is not None and len(cron) > MAX_CRON_LENGTH:
+        raise InvalidCronExpressionError(
+            f"cron expression must be at most {MAX_CRON_LENGTH} characters"
+        )
     cadence = Cadence(cron=cron, interval_seconds=interval_seconds)
     if interval_seconds is not None and interval_seconds > MAX_INTERVAL_SECONDS:
         raise InvalidScheduleCadenceError(
