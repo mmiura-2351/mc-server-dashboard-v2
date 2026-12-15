@@ -1216,8 +1216,8 @@ async def export_server(
             )
         raise _conflict("creation_incomplete") from exc
     except ServerPartlyDeletedError as exc:
-        # Mapped here, not by the app-level handler, to keep the audit row
-        # (issue #5013).
+        # Mapped here, as at every door that refuses it, to keep the audit row
+        # (issues #5013, #5045).
         if not probing:
             await _record_denied(
                 recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
