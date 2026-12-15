@@ -1102,6 +1102,13 @@ export interface paths {
          *     after the commit (#1705), so the row carries the new port while the file may
          *     not.
          *
+         *     **Size (issue #5125).** The Worker reads at most 4 MiB of
+         *     ``server.properties`` at start. An edit whose rewrite would leave the file
+         *     past that, as written or once the next start writes its port and RCON
+         *     settings over it (a 43-character password over a shorter one), is 413
+         *     ``file_too_large``, before the commit, so nothing changes. It is measured
+         *     with the new port for a port change.
+         *
          *     **Repair (issue #2825).** On a server at rest that no Worker holds, an edit
          *     rewrites ``server.properties`` to what the row says for what the edit
          *     carries, wherever the file says otherwise, changed or not: a ``game_port``
@@ -1928,6 +1935,12 @@ export interface paths {
          *     current bytes, so leaving those keys untouched — the ordinary case for editing
          *     ``motd`` or ``max-players`` — passes; removing one, or appending a second line
          *     for one, counts as changing it.
+         *
+         *     **Size (issue #5125).** For a server with a port, a write of the root
+         *     ``server.properties`` that the server's next start would take past 4 MiB,
+         *     the most the Worker reads, writing its port and RCON settings over it (a
+         *     43-character password over a shorter one), is 413 ``file_too_large``, as a
+         *     file past 4 MiB is.
          *
          *     **No directory may stand at that path (issue #2846).** A write to a path
          *     UNDER the root ``server.properties`` name creates the name as a directory on
@@ -2893,11 +2906,21 @@ export interface paths {
         /**
          * Assign Resource Pack
          * @description Assign a resource pack to a server (server:update, issue #1177).
+         *
+         *     A ``server.properties`` the pack keys would take past 4 MiB, the most the
+         *     Worker reads at start, as written or once the server's next start writes
+         *     its port and RCON settings over it, is 413 ``file_too_large``, before the
+         *     assignment changes (issue #5125).
          */
         post: operations["assign_resource_pack_api_communities__community_id__servers__server_id__resource_pack_post"];
         /**
          * Unassign Resource Pack
          * @description Unassign the resource pack from a server (server:update, issue #1177).
+         *
+         *     A ``server.properties`` past 4 MiB once its pack keys are cleared, as written
+         *     or once the server's next start writes its port and RCON settings over it,
+         *     is 413 ``file_too_large``, before the file or the assignment changes (issue
+         *     #5125).
          */
         delete: operations["unassign_resource_pack_api_communities__community_id__servers__server_id__resource_pack_delete"];
         options?: never;

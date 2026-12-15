@@ -499,6 +499,12 @@ async def write_file(
     ``motd`` or ``max-players`` — passes; removing one, or appending a second line
     for one, counts as changing it.
 
+    **Size (issue #5125).** For a server with a port, a write of the root
+    ``server.properties`` that the server's next start would take past 4 MiB,
+    the most the Worker reads, writing its port and RCON settings over it (a
+    43-character password over a shorter one), is 413 ``file_too_large``, as a
+    file past 4 MiB is.
+
     **No directory may stand at that path (issue #2846).** A write to a path
     UNDER the root ``server.properties`` name creates the name as a directory on
     the way, which the key guard above cannot see (a directory carries no keys)
