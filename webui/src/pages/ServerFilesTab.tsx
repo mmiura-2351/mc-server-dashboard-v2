@@ -2936,14 +2936,20 @@ function ChangeDiff({
     if (beforeContent === undefined || afterContent === undefined) {
       return;
     }
-    // Leave the event loop first, so "Comparing…" paints before the diff,
+    // Run after the next frame, so "Comparing…" paints before the diff,
     // bounded by its edit length, holds the main thread.
-    const timer = setTimeout(() =>
-      setDiff(
-        diffFileContents(beforeContent, afterContent, { path, mcVersion }),
-      ),
-    );
-    return () => clearTimeout(timer);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const frame = requestAnimationFrame(() => {
+      timer = setTimeout(() =>
+        setDiff(
+          diffFileContents(beforeContent, afterContent, { path, mcVersion }),
+        ),
+      );
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
   }, [beforeContent, afterContent, path, mcVersion]);
 
   const sizes = (
