@@ -25,6 +25,7 @@ import {
 } from "vitest";
 import { ApiError } from "../api/client.ts";
 import { DownloadTooLargeError } from "../api/download.ts";
+import { MAX_EDIT_BYTES } from "../api/limits.ts";
 import type { components } from "../api/schema.ts";
 import { setAccessToken } from "../auth/tokenStore.ts";
 import { ToastProvider } from "../components/Toast.tsx";
@@ -2711,6 +2712,38 @@ describe("ServerFilesTab viewer read errors (#3361)", () => {
       expect(contentGets()).toHaveLength(1);
     },
   );
+
+  // A stopped server's read is capped at 4 MiB too (#5044), so stopping the
+  // server opens nothing: the message points to the download instead. The
+  // listing's size already says so, and the read is not sent.
+  it("points a stopped server's file over 4 MiB to its download, in en and ja (#5044)", async () => {
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        return Promise.reject(new ApiError(413, { reason: "file_too_large" }));
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(
+          listing([
+            { name: "data.bin", kind: "file", size: MAX_EDIT_BYTES + 1 },
+          ]),
+        );
+      }
+      return Promise.resolve(server());
+    });
+    renderPage(undefined, createQueryClient());
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/data\.bin/));
+
+    expect(
+      await screen.findByText(t("files.error.readTooLarge")),
+    ).toBeInTheDocument();
+    expect(contentGets()).toHaveLength(0);
+    expect(en["files.error.readTooLarge"]).toMatch(/\bDownload it\b/);
+    expect(en["files.error.readTooLarge"]).not.toMatch(/\bStop the server\b/);
+    expect(ja["files.error.readTooLarge"]).toMatch(/ダウンロード/);
+    expect(ja["files.error.readTooLarge"]).not.toMatch(/停止/);
+  });
 
   it("routes a 403 read through onForbidden and keeps the open message", async () => {
     mockApi.get.mockImplementation((path: string) => {
