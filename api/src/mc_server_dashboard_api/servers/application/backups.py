@@ -2350,8 +2350,10 @@ def _validate_backup_archive(
     (:func:`~mc_server_dashboard_api.archive_member.unrestorable_reason`, issue
     #3579): a regular file or directory at a relative, canonical name, with no
     absolute path, no ``..``, no empty or ``.`` segment and no link or special
-    member. Each member is read the way restore reads it, without the tar root
-    prefix, so a ``./``-prefixed archive and its ``./`` root entry are accepted.
+    member, and a root ``server.properties`` of at most 4 MiB, the most the
+    Worker reads (issue #5065). Each member is read the way restore reads it,
+    without the tar root prefix, so a ``./``-prefixed archive and its ``./``
+    root entry are accepted.
     The rule runs here so an archive restore would refuse is refused BEFORE it
     lands in the store, rather than failing later as unreadable. A ``\\`` is an
     ordinary name character, as restore reads it (issue #4274). So is an archive

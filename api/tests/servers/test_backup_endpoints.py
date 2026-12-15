@@ -769,6 +769,8 @@ def test_restore_unreadable_backup_is_409_with_reason() -> None:
     )
     assert resp.status_code == 409
     assert resp.json()["reason"] == "backup_unreadable"
+    # Only a server.properties past 4 MiB is named (issue #5065).
+    assert "detail" not in resp.json()
     assert [e.operation for e in recorder.events] == [ops.BACKUP_RESTORE]
     assert recorder.events[0].outcome is Outcome.DENIED
     assert recorder.events[0].target_type == ops.TARGET_BACKUP
@@ -953,6 +955,49 @@ def _corrupt_fake_archive() -> FakeBackupArchiveStore:
     archive.corrupt_refs.add("ref")
     archive.corrupt_count = _FORCED_CORRUPT_COUNT
     return archive
+
+
+@pytest.mark.parametrize("backend", ["fs", "object"])
+def test_a_restore_refused_for_a_large_server_properties_says_why(
+    backend: str, tmp_path: Path
+) -> None:
+    # A root server.properties past 4 MiB (issue #5065), which the platform's own
+    # backup holds when the server wrote one: the 409 names the file and the cap,
+    # while the working set and the recorded verdict are any unreadable backup's.
+    community_id, server_id = uuid.uuid4(), uuid.uuid4()
+    storage: Storage = (
+        FsStorage(tmp_path)
+        if backend == "fs"
+        else ObjectStorage(faulty_s3_factory(FakeS3Store(), Faults()))
+    )
+    scope = (StorageCommunityId(community_id), StorageServerId(server_id))
+
+    async def _seed() -> str:
+        handle = await storage.begin_snapshot(*scope)
+        await storage.write_snapshot(handle, tar_stream({"keep.txt": b"prior"}))
+        await storage.commit_snapshot(handle)
+        oversized = {"server.properties": b"#" * (4 * 1024 * 1024 + 1)}
+        key = await storage.put_backup(*scope, stream_of(region_targz(oversized)))
+        return key.value
+
+    resp, _, backups, backup = _force_restore_through_the_route(
+        backup_store=StorageBackupStoreAdapter(storage=storage),
+        file_store=StorageFileStoreAdapter(storage=storage),
+        storage_ref=asyncio.run(_seed()),
+        community_id=community_id,
+        server_id=server_id,
+        force=False,
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "backup_unreadable"
+    assert "server.properties" in resp.json()["detail"]
+    assert "4194304 bytes" in resp.json()["detail"]
+    persisted = asyncio.run(backups.get_by_id(backup.id))
+    assert persisted is not None
+    assert persisted.health is BackupHealth.UNREADABLE
+    live = asyncio.run(drain(storage.open_hydrate_source(*scope)))
+    assert read_tar(live) == {"keep.txt": b"prior"}
 
 
 @pytest.mark.parametrize(

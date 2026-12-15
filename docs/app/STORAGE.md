@@ -95,7 +95,7 @@ across servers (FR-VER-3) and contain no Community data.
 │               │   ├── restore-<backup-id>/  # a backup being extracted before publish (Section 4.1)
 │               │   └── write-<id>            # the staged bytes of one single-file write (Section 4.4)
 │               ├── versions/                 # retained per-file versions for rollback (Section 5)
-│               │   └── <relative-file-path>/
+│               │   └── <relative-file-path>/ # fs: a component named <version-id> or <version-id>.meta is led by DEL (Section 5)
 │               │       ├── <version-id>      # an immutable prior content of that file
 │               │       ├── <version-id>.meta # optional: who changed the file away from that version, and how (Section 5)
 │               │       └── ...
@@ -560,7 +560,8 @@ before the rule or before the cap was lowered (issue #3979), or one written of
 a working set a snapshot ingest took before it held the rule, can hold one.
 Nothing migrates it. The restore answers `409 backup_unreadable` and the
 integrity sweep marks it `unreadable`, as for any archive nothing can be
-restored from. The answer does not say which; the restore's and the sweep's
+restored from. The answer does not say which, but for a root
+`server.properties` past 4 MiB (below); the restore's and the sweep's
 WARNING lines carry the store's reason. Like restore and the probe, the gate reads `\` as an ordinary
 name character, so `world\..\level.dat` is one name (issue #4274). Restore
 writes it under that name on both backends. On object that takes a store that
@@ -746,19 +747,34 @@ only when it is then:
 - at a canonical name, with no empty or `.` segment — `world//level.dat`,
   `world/./level.dat` and `././level.dat` (a second `./` once the root prefix
   is gone) are refused (issue #3574). The one trailing `/` tar writes on a
-  directory member is fine; and
+  directory member is fine;
 - at a name with no NUL — no file system holds one in a name, so no backup the
   platform writes has one. Only a PAX record can carry one, `path` or
   `GNU.sparse.name`, and the rule refuses either. The reason is
   `has a NUL character` (issue #4387). Other control characters
-  stay: a running server can create a name with one.
+  stay: a running server can create a name with one; and
+- for the root `server.properties` file, at most 4 MiB
+  (`archive_member.MAX_SERVER_PROPERTIES_BYTES`, issue #5065), the most the
+  Worker reads at start and the cap the import and the files API hold the file
+  to. A restore of a larger one would leave a server that cannot start. The
+  size is the member's, the one its header gives: the platform keys a restore
+  re-applies afterwards can still take the file past 4 MiB (issue #5115).
+  Every root `server.properties` member is judged, so of several the one a
+  restore keeps, the last, is judged too. A same-named file deeper in the
+  tree is ordinary user data.
 
 An archive holding a refused member reads fine, but nothing can be restored
 from it, so restore and the probe both raise `ArchiveUnreadableError` whatever
 `force` says, with `current/` untouched. The servers seam answers restore with
 `409 backup_unreadable`, and the sweep records `UNREADABLE` (Section 7.3). The
 platform's own producers never emit such a member: the Worker's pack and the fs
-writer name members after real directory entries. An object snapshot can still
+writer name members after real directory entries. The one exception is a root
+`server.properties` past 4 MiB, which a backup holds when its working set did.
+So its refusal alone is `ArchivePropertiesTooLargeError`, an
+`ArchiveUnreadableError` whose restore answer carries a `detail` saying the
+file is past 4 MiB (issue #5065). The restore records the backup `UNREADABLE`
+as for any other, so a later attempt is refused from that verdict without a
+read, and with no `detail`. An object snapshot can still
 hold two kinds of legacy key, and the backup and `final.tar.gz` writers leave
 both out (issue #3574):
 
@@ -2326,11 +2342,25 @@ removed, as the retain's own prune does at a retention of 0, or one the file
 never held, gets none. A
 `.meta` name is not a ring member, so no enumerator takes it for a version. On
 fs, only a regular file at that name is a sidecar. A directory there is the ring
-of a user file named `<version-id>.meta`, so it is neither read nor pruned as a
-sidecar. On the object backend, a capture with an origin costs one more `PUT`,
+of a user file named `<version-id>.meta` from before such a name took a leading
+DEL (below), so it is neither read nor pruned as a sidecar. On the object
+backend, a capture with an origin costs one more `PUT`,
 a running edit's record costs a `HEAD` and a `PUT`, pruning a
 version that has one costs one more `DELETE`, and a history list costs one
 `GET` for each version that has one, issued together, beside its one listing.
+
+**On fs, a ring's path never names a ring entry** (issue #5084). A file's ring
+directory holds its versions and sidecars beside the rings of the paths below
+that name, which exist once the file is replaced by a directory. So in the
+path of a ring, a component named `<version-id>` or `<version-id>.meta` takes a
+leading DEL (0x7F), which no `rel_path` component holds (Section 6). Without
+it, after `cfg` was deleted, the ring of a file `cfg/<id>` was the name where
+`cfg`'s version `<id>` is a file: its second write answered 409, and its
+retain and delete a raw error. Every other component keeps its name, so no
+other ring moved. A ring kept before this for a path with such a component
+stays under its old name and no longer lists. Only a user who typed a version
+id as a name made one. The object backend needs no escape, since a key and a
+prefix of the same name coexist.
 
 **An edit prunes only once it has landed** (issue #4475). `write_file` and
 `delete_file` capture the prior content before the generation bump, but prune

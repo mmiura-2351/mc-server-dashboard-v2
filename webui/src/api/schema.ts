@@ -1257,7 +1257,9 @@ export interface paths {
          *     directory, which the platform's own writes cannot survive. It is refused here,
          *     before the archive is stored, as 422 ``platform_managed_path`` — the same
          *     answer the files-API doors give. Only the ROOT name is guarded: a nested
-         *     ``backups/server.properties/…`` member is ordinary user data.
+         *     ``backups/server.properties/…`` member is ordinary user data. A root
+         *     ``server.properties`` file over 4 MiB, the most the Worker reads at start,
+         *     is 422 ``invalid_archive``, which a restore would refuse too (issue #5065).
          *
          *     **The generation marker's name is reserved (issue #3433).** A member at a
          *     root name starting ``.mcsd_generation`` — the Worker's generation marker — or
@@ -1449,7 +1451,12 @@ export interface paths {
          *     (#2374) is refused with 409 ``backup_unreadable`` whatever ``force`` says: its
          *     archive could not be read back, so there is nothing to restore. So is one
          *     holding a member whose path is past the member-name rule's 847 bytes (#4278),
-         *     which no object key holds, before anything is published. So is one whose
+         *     which no object key holds, before anything is published, and one whose root
+         *     ``server.properties`` is over 4 MiB, the most the Worker reads at start
+         *     (#5065), with the working set left as it was. That answer alone carries a
+         *     ``detail`` saying so, since the platform's own backup of a working set
+         *     holding such a file is one; the restore marks the backup ``unreadable``,
+         *     so a later attempt is refused without one. So is one whose
          *     archive is missing from the store (#4824), which the restore marks
          *     ``unreadable``; 404 ``not_found`` is for a backup that does not exist.
          *
