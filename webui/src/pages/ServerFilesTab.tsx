@@ -2780,7 +2780,9 @@ function Viewer({
           communityId={communityId}
           serverId={serverId}
           mcVersion={mcVersion}
-          currentContent={current}
+          currentContent={
+            current === null && !contentTooLarge ? undefined : current
+          }
           canRollback={can("file:rollback", { serverId })}
           running={running}
           held={held}
@@ -2788,11 +2790,14 @@ function Viewer({
           onClose={() => setHistoryOpen(false)}
           onRolledBack={(versionId) => {
             // A version's text the drawer read, for a preview or a diff, is
-            // known: it replaces the cached one before the draft goes, as a
-            // save's does (#4097). Any other drops the cached text, which is
-            // from before the rollback: the viewer, this one or one reopened,
-            // waits for the read and shows its text or its error, so no text
-            // from before the rollback is offered to a Save (#5117).
+            // known: it replaces the cached one before this viewer's draft
+            // goes, as a save's does (#4097). A draft in a viewer reopened
+            // while the rollback was in flight is not this one's, and stays.
+            // Any other version drops the cached text, which is from before
+            // the rollback: the viewer, this one or one reopened, waits for
+            // the read and shows its text or its error, and a draft goes with
+            // the text it edited, so none of that text is offered to a Save
+            // (#5117).
             const restored = queryClient.getQueryData<FileContent>(
               versionContentKey(communityId, serverId, path, versionId),
             );
@@ -3131,9 +3136,10 @@ function HistoryDrawer({
   mcVersion: string;
   /**
    * The current file's content (base64): the newest change's other side, or
-   * `null` when it is too large to read (#5044).
+   * `null` when it is too large to read (#5044), or `undefined` while it is
+   * read again after a rollback (#5117).
    */
-  currentContent: string | null;
+  currentContent: string | null | undefined;
   canRollback: boolean;
   /** Not at rest: a rollback republishes the at-rest copy, so none (#4147). */
   running: boolean;
@@ -3243,12 +3249,13 @@ function HistoryDrawer({
               <button
                 type="button"
                 className="btn sm ghost"
+                disabled={index === 0 && currentContent === undefined}
                 onClick={() =>
                   // Newest first: the next newer version is the row above.
                   setComparing({
                     before: version,
                     after: index === 0 ? null : versions[index - 1],
-                    current: currentContent,
+                    current: currentContent ?? null,
                   })
                 }
               >

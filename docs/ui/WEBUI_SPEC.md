@@ -1377,16 +1377,18 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   first, since a download needs it stopped. The read's `413 file_too_large`
   decides, whatever size the listing shows. One that answers a refetch drops
   the cached text as a `404` does, unless the editor holds a draft, which
-  stays to be saved. After a rollback that succeeds, the editor shows the
-  version's text at once if the history drawer has read it, for its preview
-  or for "Show changes" (#4097). Otherwise, as always for a version over
-  4 MiB, which has no preview, the tab drops the text it held for the file
-  and any draft over it: the viewer, still open or closed and reopened, says
-  "Loading…" in place of the editor until the file is read again, then shows
-  the new text or the read's error. So none of the text from before the
-  rollback is offered to a Save over it (#5117). The history drawer's
-  preview of a version over 4 MiB says it is too large to preview, from the
-  same `413`.
+  stays to be saved. After a rollback that succeeds, if the history drawer
+  has read the version's text, for its preview or for "Show changes", that
+  text replaces the cached one at once and the open viewer's draft goes
+  (#4097). A draft typed into a viewer closed and reopened while the
+  rollback request was in flight stays. Otherwise, as always for a version
+  over 4 MiB, which has no preview, the tab drops the text it held for the
+  file and any draft over it: the viewer, still open or closed and reopened,
+  says "Loading…" in place of the editor until the file is read again, then
+  shows the new text or the read's error, and meanwhile the newest row's
+  "Show changes" is disabled. So none of the text from before the rollback
+  is offered to a Save over it (#5117). The history drawer's preview of a
+  version over 4 MiB says it is too large to preview, from the same `413`.
 - A folder whose listing answers 404 is gone: on the object backend a folder
   exists only while it holds a file, so deleting or moving its last one removes
   it (`STORAGE.md` Section 3.4). The tab then moves up to the nearest folder
