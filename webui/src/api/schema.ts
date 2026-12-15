@@ -1442,6 +1442,8 @@ export interface paths {
         /**
          * Install From Catalog
          * @description Install a plugin/mod from the Modrinth catalog (plugin:manage).
+         *
+         *     A ``project_id`` over 64 characters is a 422 before Modrinth is asked.
          */
         post: operations["install_from_catalog_api_communities__community_id__servers__server_id__catalog_install_post"];
         delete?: never;

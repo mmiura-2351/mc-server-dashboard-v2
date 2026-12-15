@@ -507,27 +507,38 @@ def test_get_project_with_a_project_less_dependency_returns_200(
 
 
 @pytest.mark.parametrize(
-    "suffix",
-    [f"/search?q={'a' * 257}", f"/projects/{'a' * 65}"],
-    ids=["search-query", "project-id"],
+    ("method", "suffix", "body"),
+    [
+        ("GET", f"/search?q={'a' * 257}", None),
+        ("GET", f"/projects/{'a' * 65}", None),
+        ("POST", "/install", {"project_id": "a" * 65, "version_id": "v"}),
+    ],
+    ids=["search-query", "project-id", "install-project-id"],
 )
 def test_a_query_or_project_id_over_its_cap_is_422_before_modrinth_is_asked(
-    suffix: str,
+    method: str, suffix: str, body: dict[str, str] | None
 ) -> None:
     """A long enough value made the outbound URL too long for the HTTP client,
     which answered 500 (issue #5089)."""
 
     search = _FakeUseCase(result=_search_result())
     get_project = _FakeUseCase(result=_project_detail())
+    install = _FakeUseCase(result=_plugin())
     client = _client(
-        _app(member=True, allow=True, search=search, get_project=get_project)
+        _app(
+            member=True,
+            allow=True,
+            search=search,
+            get_project=get_project,
+            install=install,
+        )
     )
 
-    resp = client.get(_url(uuid.uuid4(), uuid.uuid4(), suffix))
+    resp = client.request(method, _url(uuid.uuid4(), uuid.uuid4(), suffix), json=body)
 
     assert resp.status_code == 422
     assert resp.json()["reason"] == "validation_error"
-    assert search.calls == get_project.calls == []
+    assert search.calls == get_project.calls == install.calls == []
 
 
 # --- install from catalog --------------------------------------------------

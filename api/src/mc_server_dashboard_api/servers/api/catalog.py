@@ -12,7 +12,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
@@ -210,7 +210,9 @@ class CatalogProjectDetailResponse(BaseModel):
 
 
 class CatalogInstallRequest(BaseModel):
-    project_id: str
+    # The project id goes into Modrinth's URL (issue #5089). The version id is
+    # only matched against the project's versions, so it needs no cap.
+    project_id: str = Field(min_length=1, max_length=MAX_PROJECT_ID_CHARS)
     version_id: str
 
 
@@ -332,7 +334,10 @@ async def install_from_catalog(
     use_case: Annotated[InstallFromCatalog, Depends(get_install_from_catalog)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> PluginResponse:
-    """Install a plugin/mod from the Modrinth catalog (plugin:manage)."""
+    """Install a plugin/mod from the Modrinth catalog (plugin:manage).
+
+    A ``project_id`` over 64 characters is a 422 before Modrinth is asked.
+    """
 
     try:
         plugin = await use_case(

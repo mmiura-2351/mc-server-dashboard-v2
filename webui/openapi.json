@@ -930,6 +930,8 @@
       "CatalogInstallRequest": {
         "properties": {
           "project_id": {
+            "maxLength": 64,
+            "minLength": 1,
             "title": "Project Id",
             "type": "string"
           },
@@ -10030,7 +10032,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/catalog/install": {
       "post": {
-        "description": "Install a plugin/mod from the Modrinth catalog (plugin:manage).",
+        "description": "Install a plugin/mod from the Modrinth catalog (plugin:manage).\n\nA ``project_id`` over 64 characters is a 422 before Modrinth is asked.",
         "operationId": "install_from_catalog_api_communities__community_id__servers__server_id__catalog_install_post",
         "parameters": [
           {
