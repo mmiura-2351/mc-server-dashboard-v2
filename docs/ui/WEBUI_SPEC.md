@@ -1915,9 +1915,11 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   button beside it saves the same mods as `<server name>.mrpack`
   (`GET …/client-mods/mrpack`, #4990), with the same size cap and error toasts.
   A `503 catalog_unavailable`, the loader version the route could not resolve,
-  has its own toast rather than the Worker one. A `404 not_found` from either
-  download means the server is gone, and its toast says the server no longer
-  exists rather than that a mod was not found (#5102).
+  has its own toast rather than the Worker one. Either download answers
+  `404 not_found` both when the server is gone and when the caller is no longer
+  a member of its community, without telling them apart (REQUIREMENTS.md
+  Section 6.4). Its toast says the server no longer exists or the user no
+  longer has access to it, rather than that a mod was not found (#5102).
 - Bedrock hint: on a Paper server, when the deployment's Bedrock gate is on
   (`/meta`'s `bedrock_enabled`, Section 2.4) and a Geyser plugin is installed, an
   inline note links to Floodgate setup.

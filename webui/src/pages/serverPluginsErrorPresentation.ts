@@ -88,8 +88,9 @@ export type PluginJarOperation = "upload" | "toggle" | "catalog" | "download";
  * or a disable takes that points out of the server's files refuses it with
  * `invalid_path` (#4680), which that message names too.
  *
- * The client-mods downloads answer 404 `not_found` for a server that is gone,
- * not for a mod (#5102).
+ * The client-mods downloads answer 404 `not_found` alike for a server that is
+ * gone and for a caller no longer a member of its community (REQUIREMENTS.md
+ * Section 6.4), never for a mod (#5102).
  */
 export function pluginErrorPresentation(
   error: unknown,
@@ -108,7 +109,7 @@ export function pluginErrorPresentation(
     return "plugins.error.inTheWay";
   }
   if (operation === "download" && error.reason === "not_found") {
-    return "plugins.error.serverGone";
+    return "plugins.error.serverNotFound";
   }
   if (error.reason !== undefined) {
     const presentation = PLUGIN_REASON_PRESENTATION[error.reason];

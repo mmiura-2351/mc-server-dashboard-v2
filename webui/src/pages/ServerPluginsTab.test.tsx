@@ -744,14 +744,15 @@ describe("ServerPluginsTab .mrpack download (#4990)", () => {
   });
 });
 
-describe("ServerPluginsTab client-modpack download of a deleted server (#5102)", () => {
+describe("ServerPluginsTab client-modpack download that answers 404 (#5102)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  // The client-mods routes answer 404 not_found for a server that is gone.
+  // The client-mods routes answer 404 not_found alike for a server that is
+  // gone and for a caller no longer a member of its community.
   it.each(["Download client modpack", "Download .mrpack"])(
-    "%s on a 404 says the server no longer exists, not a mod",
+    "%s on a 404 names the server, not a mod",
     async (label) => {
       mockDownload.downloadFile.mockRejectedValue(
         new ApiError(404, { reason: "not_found" }),
@@ -763,7 +764,7 @@ describe("ServerPluginsTab client-modpack download of a deleted server (#5102)",
       renderTab();
       fireEvent.click(await screen.findByText(label));
       expect(
-        await screen.findByText(t("plugins.error.serverGone")),
+        await screen.findByText(t("plugins.error.serverNotFound")),
       ).toBeInTheDocument();
       expect(
         screen.queryByText("Mod not found. It may have been removed."),
