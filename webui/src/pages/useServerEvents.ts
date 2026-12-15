@@ -295,6 +295,17 @@ export function useServerEvents(
       queryClient.invalidateQueries({ queryKey: key });
     };
 
+    // Once the server settles at rest there is no metrics stream (SPEC 7.2);
+    // drop the windowed samples so the strip falls back to the idle copy
+    // instead of freezing the last numbers forever. A status frame, a
+    // snapshot or a REST read can each be the first to say so: with the
+    // socket down, only the read does (#5079).
+    const dropSamplesAtRest = (state: string) => {
+      if (atRest(normalizeState(state))) {
+        setMetrics([]);
+      }
+    };
+
     const unobserve = observeRestResponses(
       queryClient,
       key,
@@ -357,6 +368,11 @@ export function useServerEvents(
             crash_not_restarted: notRestarted.value,
           }),
         });
+        // The state the page now shows: the read's, or a newer frame's.
+        const current = queryClient.getQueryData<ServerResponse>(key);
+        if (current !== undefined) {
+          dropSamplesAtRest(current.observed_state);
+        }
       },
     );
 
@@ -444,12 +460,7 @@ export function useServerEvents(
     const applyState = (state: string) => {
       observed = { value: state, at: stamp() };
       patch({ observed_state: state });
-      // Once the server settles at rest there is no metrics stream (SPEC
-      // 7.2); drop the windowed samples so the strip falls back to the idle
-      // copy instead of freezing the last numbers forever.
-      if (atRest(normalizeState(state))) {
-        setMetrics([]);
-      }
+      dropSamplesAtRest(state);
     };
 
     // The state whose live transition carried the current status detail. A
