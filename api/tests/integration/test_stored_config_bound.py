@@ -1,10 +1,9 @@
 """A server's config is bounded as the row reads it back (issue #5082).
 
 Postgres stores a JSON number as a ``numeric`` and prints it with every digit,
-so ``1e300``, sent in 6 bytes, reads back as an integer of 301 digits. A config
-create accepts must fit when its export is imported again, so the 64 KiB bound
-measures what the row will read back, and refuses a config that fits only as
-sent.
+so ``1e300`` reads back as an integer of 301 digits. A config create accepts
+must fit when its export is imported again, so the 64 KiB bound measures what
+the row will read back, and refuses a config that fits only as sent.
 
 These run the real use cases over PostgreSQL and the fs storage adapter.
 DB-gated (TESTING.md Section 5): runs only when ``MCD_TEST_DATABASE_URL`` is set.
@@ -43,6 +42,10 @@ from mc_server_dashboard_api.servers.domain.config_bounds import (
     ConfigTooLargeError,
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
+from mc_server_dashboard_api.servers.domain.memory_limit import (
+    MEMORY_LIMIT_CEILING_MB,
+    MEMORY_LIMIT_CONFIG_KEY,
+)
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
@@ -136,10 +139,13 @@ async def test_create_bounds_the_config_as_the_row_reads_it_back(
     community_id = await _seed_community(engine)
     storage = FsStorage(tmp_path)
     # Postgres says how long the floats read back: the rest of the bound is
-    # padding, so the config below reads back at exactly 64 KiB.
-    probe = await _create(engine, storage, community_id, "probe", {"k": _FLOATS})
-    floats = await _stored_config(engine, probe.id)
-    fill = MAX_CONFIG_BYTES - _size({**floats, "pad": ""})
+    # padding, so the config below reads back at exactly 64 KiB. It carries the
+    # widest memory limit, which a config without one is counted as carrying.
+    floats = {"k": _FLOATS, MEMORY_LIMIT_CONFIG_KEY: MEMORY_LIMIT_CEILING_MB}
+    probe = await _create(engine, storage, community_id, "probe", floats)
+    fill = MAX_CONFIG_BYTES - _size(
+        {**await _stored_config(engine, probe.id), "pad": ""}
+    )
 
     with pytest.raises(ConfigTooLargeError):
         await _create(
@@ -147,10 +153,10 @@ async def test_create_bounds_the_config_as_the_row_reads_it_back(
             storage,
             community_id,
             "over",
-            {"k": _FLOATS, "pad": "a" * (fill + 1)},
+            {**floats, "pad": "a" * (fill + 1)},
         )
     at_bound = await _create(
-        engine, storage, community_id, "at-bound", {"k": _FLOATS, "pad": "a" * fill}
+        engine, storage, community_id, "at-bound", {**floats, "pad": "a" * fill}
     )
     stored = await _stored_config(engine, at_bound.id)
     assert _size(stored) == MAX_CONFIG_BYTES

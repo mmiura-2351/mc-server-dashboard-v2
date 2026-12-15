@@ -659,8 +659,9 @@ async def create_server(
     except InvalidServerNameError as exc:
         raise _unprocessable("invalid_server_name") from exc
     except ConfigTooLargeError as exc:
-        # The config fits as sent, but not with the memory limit added, from
-        # the memory_limit_mb alias or the default (issue #5082).
+        # The config fits as sent, but not with a memory limit of more than 7
+        # digits added, from the memory_limit_mb alias or the default (issue
+        # #5082).
         raise _unprocessable("config_too_large") from exc
     except RetiredConfigKeyError as exc:
         # The request carried a retired platform key (``backup_interval_hours``,
@@ -935,7 +936,7 @@ async def import_server(
         raise _unprocessable("invalid_export_metadata") from exc
     except ConfigTooLargeError as exc:
         # The descriptor's config fits, but not with this deployment's default
-        # memory limit added (issue #5082).
+        # memory limit of more than 7 digits added (issue #5082).
         raise _unprocessable("invalid_export_metadata") from exc
     except ImportSourceError as exc:
         # The archive and the fields do not say what to import (issue #4988).
@@ -1701,8 +1702,8 @@ async def update_server(
     except InvalidSnapshotIntervalError as exc:
         raise _unprocessable("invalid_snapshot_interval") from exc
     except ConfigTooLargeError as exc:
-        # The config fits as sent, but not with the memory_limit_mb alias merged
-        # in (issue #5082).
+        # The config fits as sent, but not with a memory_limit_mb alias of more
+        # than 7 digits merged in (issue #5082).
         raise _unprocessable("config_too_large") from exc
     except RetiredConfigKeyError as exc:
         # The PATCH carried a retired platform key (``backup_interval_hours``,

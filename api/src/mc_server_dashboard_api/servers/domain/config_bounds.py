@@ -7,11 +7,11 @@ standard-library-only checks before staging:
 
 - a serialized-size ceiling (:data:`MAX_CONFIG_BYTES`), generous for any real
   server configuration but small enough that the column cannot be abused as bulk
-  storage. It holds for the config the row stores (issue #5082): create and
-  update measure it once the memory limit is added
-  (:func:`check_config_size`), and with each number as its ``jsonb`` column
-  reads it back, so the config a server's export carries fits the import's
-  bound;
+  storage. It is measured so that a server's export imports again on any
+  deployment (issue #5082, :func:`check_config_size`): with each number as its
+  ``jsonb`` column reads it back, and with the memory limit counted at its
+  widest, present or not, as an import may add this deployment's default to a
+  config or drop a value this deployment refuses;
 - a shape sanity rule: the top level must be a JSON object, and the structure may
   not nest deeper than :data:`MAX_CONFIG_DEPTH` — a flat-ish settings blob never
   approaches that, while a pathologically nested payload is rejected — and every
@@ -36,6 +36,10 @@ from decimal import Decimal
 from typing import Any
 
 from mc_server_dashboard_api.servers.domain.errors import ServerError
+from mc_server_dashboard_api.servers.domain.memory_limit import (
+    MEMORY_LIMIT_CEILING_MB,
+    MEMORY_LIMIT_CONFIG_KEY,
+)
 
 # 64 KiB: a real server.properties-style config is a few KiB at most, so this is
 # generous headroom while still bounding the row against bulk-storage abuse.
@@ -44,6 +48,10 @@ MAX_CONFIG_BYTES = 64 * 1024
 # A flat-ish settings blob nests one or two levels; 8 is comfortable headroom and
 # the recursive check below is cheap (linear in the node count, bounded depth).
 MAX_CONFIG_DEPTH = 8
+
+# The digits the memory limit is counted at, at the least: the built-in 1 TiB
+# ceiling's 7, which hold every default under 10,000,000 MiB (issue #5082).
+_WIDEST_MEMORY_LIMIT_DIGITS = len(str(MEMORY_LIMIT_CEILING_MB))
 
 
 class ConfigTooLargeError(ServerError):
@@ -83,7 +91,8 @@ def validate_config(config: Any) -> dict[str, Any]:
 
 def check_config_size(config: dict[str, Any]) -> None:
     """Raise :class:`ConfigTooLargeError` when ``config``, as its ``jsonb``
-    column reads it back, is past :data:`MAX_CONFIG_BYTES` (issue #5082).
+    column reads it back and with its memory limit at its widest, is past
+    :data:`MAX_CONFIG_BYTES` (issue #5082).
 
     ``config`` holds only finite numbers (:func:`validate_config`).
     """
@@ -91,8 +100,29 @@ def check_config_size(config: dict[str, Any]) -> None:
     # ``ensure_ascii=False`` so multibyte values are sized by their real UTF-8
     # byte length rather than escaped ASCII, matching what the column stores.
     size = len(json.dumps(config, ensure_ascii=False).encode("utf-8"))
-    if size + _jsonb_growth(config) > MAX_CONFIG_BYTES:
+    size += _jsonb_growth(config) + _memory_limit_short_of_widest(config)
+    if size > MAX_CONFIG_BYTES:
         raise ConfigTooLargeError("config exceeds the size limit")
+
+
+def _memory_limit_short_of_widest(config: dict[str, Any]) -> int:
+    """How many bytes ``config``'s ``memory_limit_mb`` entry is short of its
+    widest, :data:`_WIDEST_MEMORY_LIMIT_DIGITS` digits: the whole entry when
+    ``config`` has none.
+
+    A create or an update adds no limit to a config without one, and an import
+    adds this deployment's default to it, as it does once it drops a limit this
+    deployment refuses. Counted at its widest, present or not, the entry takes
+    as many bytes after either as before, so a config that fits here fits
+    there.
+    """
+
+    if MEMORY_LIMIT_CONFIG_KEY in config:
+        value = json.dumps(config[MEMORY_LIMIT_CONFIG_KEY], ensure_ascii=False)
+        return max(0, _WIDEST_MEMORY_LIMIT_DIGITS - len(value.encode("utf-8")))
+    entry = len(f'"{MEMORY_LIMIT_CONFIG_KEY}": ') + _WIDEST_MEMORY_LIMIT_DIGITS
+    # ``, `` joins it to the other keys.
+    return entry + 2 if config else entry
 
 
 def _jsonb_growth(value: Any) -> int:
