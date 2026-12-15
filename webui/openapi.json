@@ -2338,6 +2338,51 @@
         "title": "MissingRegionDirectoryResponse",
         "type": "object"
       },
+      "ModpackCatalogCreateRequest": {
+        "description": "A pack's version on Modrinth to create a server from (issue #4987).\n\n``project_id`` is the project's id or slug.",
+        "properties": {
+          "accept_eula": {
+            "default": false,
+            "title": "Accept Eula",
+            "type": "boolean"
+          },
+          "memory_limit_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Limit Mb"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "project_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Project Id",
+            "type": "string"
+          },
+          "version_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "project_id",
+          "version_id"
+        ],
+        "title": "ModpackCatalogCreateRequest",
+        "type": "object"
+      },
       "ModpackServerResponse": {
         "properties": {
           "modpack": {
@@ -7784,6 +7829,183 @@
         "summary": "Set Member Roles"
       }
     },
+    "/api/communities/{community_id}/modpacks/projects/{project_id_or_slug}": {
+      "get": {
+        "description": "A modpack project on Modrinth and every version of it (server:create, #4987).\n\nEach version carries its ``loaders`` and ``game_versions``. A version for a\nloader no server type runs is listed too; a creation from it is 422\n``unsupported_modpack_loader``. An id over 64 characters is a 422 before\nModrinth is asked. 404 ``catalog_project_not_found`` when\nModrinth has no such project, 502 ``catalog_upstream_failed`` when it fails.",
+        "operationId": "get_modpack_project_api_communities__community_id__modpacks_projects__project_id_or_slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "community_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Community Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id_or_slug",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Project Id Or Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogProjectDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid credential"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Modpack Project"
+      }
+    },
+    "/api/communities/{community_id}/modpacks/search": {
+      "get": {
+        "description": "Search Modrinth for modpacks to create a server from (server:create, #4987).\n\nThe hits are modpack projects with a version for Fabric or Forge, the\nloaders a pack can make a server of. A ``q`` over 256 characters is a 422\nbefore Modrinth is asked. 502 ``catalog_upstream_failed`` when Modrinth\nfails.",
+        "operationId": "search_modpacks_api_communities__community_id__modpacks_search_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "community_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Community Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 256,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogSearchListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid credential"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Search Modpacks"
+      }
+    },
     "/api/communities/{community_id}/player-profiles/{username}": {
       "get": {
         "description": "The Java Edition account that has ``username``, for the add-player form.\n\nAnswers the account's uuid and its own spelling of the name. Nothing is\nstored and the read is not audited.",
@@ -8518,6 +8740,82 @@
           }
         ],
         "summary": "Create Server From Modpack"
+      }
+    },
+    "/api/communities/{community_id}/servers/modpack/catalog": {
+      "post": {
+        "description": "Create a server from a pack's version on Modrinth (server:create, #4987).\n\nJSON: ``project_id`` (the id or slug) and ``version_id`` name the version,\nas the two read routes list them; ``name``, ``accept_eula`` and\n``memory_limit_mb`` are create's. The API fetches the version's\n``.mrpack``, its primary file or else its first, from ``cdn.modrinth.com``\nas it fetches a pack's files, and checks it against the SHA-512 Modrinth\ngives (502 ``checksum_mismatch``). The pack is then created from as the\nupload route creates from an uploaded one, with the same answer and every\nrefusal of that route, each leaving no server. Beside them: 404\n``catalog_project_not_found`` when the project, the version or a\n``.mrpack`` in it is not on Modrinth, after the name and memory-limit\nchecks; 413 ``file_too_large`` when the ``.mrpack`` is over 512 MiB, the\ndownload stopped there; and 502 ``catalog_upstream_failed`` when Modrinth\nor the download fails. The download counts toward the archive-upload slot\nthe creation holds.",
+        "operationId": "create_server_from_catalog_modpack_api_communities__community_id__servers_modpack_catalog_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "community_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Community Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModpackCatalogCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModpackServerResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid credential"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Server From Catalog Modpack"
       }
     },
     "/api/communities/{community_id}/servers/{server_id}": {

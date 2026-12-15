@@ -1,18 +1,22 @@
 """HTTP edge for creating a server from a Modrinth modpack (issue #4987).
 
 ``POST /communities/{community_id}/servers/modpack`` takes an uploaded
-``.mrpack`` and runs :class:`CreateServerFromModpack`. It is gated by the
-community-level ``server:create``, as create and import are, and recorded in
-the audit log as ``server:create``.
+``.mrpack``, and ``POST …/servers/modpack/catalog`` a pack's version on
+Modrinth, which ``GET /communities/{community_id}/modpacks/search`` and
+``…/modpacks/projects/{project_id_or_slug}`` list. Both creations run
+:class:`CreateServerFromModpack`. Every route is gated by the community-level
+``server:create``, as create and import are, and a creation is recorded in the
+audit log as ``server:create``.
 """
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Form, UploadFile, status
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, Form, Path, Query, UploadFile, status
+from pydantic import BaseModel, Field
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.recorder import AuditRecorder
@@ -25,6 +29,8 @@ from mc_server_dashboard_api.dependencies import (
     get_audit_recorder,
     get_bedrock_joinability,
     get_create_server_from_modpack,
+    get_get_modpack_project,
+    get_search_modpacks,
     require_permission,
 )
 from mc_server_dashboard_api.http_body_limit import (
@@ -32,7 +38,14 @@ from mc_server_dashboard_api.http_body_limit import (
     RequestBodyLimitRoute,
     request_body_limit,
 )
-from mc_server_dashboard_api.http_problem import problem
+from mc_server_dashboard_api.http_problem import ProblemException, problem
+from mc_server_dashboard_api.servers.api.catalog import (
+    CatalogProjectDetailResponse,
+    CatalogProjectResponse,
+    CatalogSearchListResponse,
+    CatalogSearchResultResponse,
+    CatalogVersionResponse,
+)
 from mc_server_dashboard_api.servers.api.servers import (
     JoinHostnameConfig,
     ServerResponse,
@@ -55,10 +68,13 @@ from mc_server_dashboard_api.servers.application.manage_server import (
 )
 from mc_server_dashboard_api.servers.application.modpack import (
     CreateServerFromModpack,
+    GetModpackProject,
     ModpackCreation,
+    SearchModpacks,
 )
 from mc_server_dashboard_api.servers.domain.errors import (
     CatalogChecksumMismatchError,
+    CatalogProjectNotFoundError,
     CatalogUpstreamFailedError,
     CommunityNotFoundError,
     FileTooLargeError,
@@ -117,6 +133,27 @@ class ModpackSummary(BaseModel):
 class ModpackServerResponse(BaseModel):
     server: ServerResponse
     modpack: ModpackSummary
+
+
+# Modrinth's ids are 8 characters and its slugs at most 64.
+_MAX_PROJECT_ID_CHARS = 64
+# Longer than any search a person types. Even with every character
+# percent-encoded to 12, the search URL stays near 3 KiB, far below the 64 KiB
+# past which the HTTP client refuses a URL.
+_MAX_QUERY_CHARS = 256
+
+
+class ModpackCatalogCreateRequest(BaseModel):
+    """A pack's version on Modrinth to create a server from (issue #4987).
+
+    ``project_id`` is the project's id or slug.
+    """
+
+    name: str = Field(min_length=1)
+    project_id: str = Field(min_length=1, max_length=_MAX_PROJECT_ID_CHARS)
+    version_id: str = Field(min_length=1, max_length=_MAX_PROJECT_ID_CHARS)
+    accept_eula: bool = False
+    memory_limit_mb: int | None = None
 
 
 @router.post(
@@ -191,17 +228,164 @@ async def create_server_from_modpack(
     failure after the row is created is 503 ``seed_failed``, as for an import.
     """
 
+    return await _create(
+        lambda: use_case(
+            community_id=CommunityId(community_id),
+            name=name,
+            content=file.file,
+            accept_eula=accept_eula,
+            memory_limit_mb=memory_limit_mb,
+            installed_by=authorized.user_id.value,
+        ),
+        name=name,
+        community_id=community_id,
+        authorized=authorized,
+        recorder=recorder,
+        join_config=join_config,
+        bedrock=bedrock,
+        admission=admission,
+    )
+
+
+@router.post(
+    "/communities/{community_id}/servers/modpack/catalog",
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_server_from_catalog_modpack(
+    community_id: uuid.UUID,
+    body: ModpackCatalogCreateRequest,
+    authorized: Annotated[
+        AuthUser, Depends(require_permission(Permission("server:create")))
+    ],
+    use_case: Annotated[
+        CreateServerFromModpack, Depends(get_create_server_from_modpack)
+    ],
+    recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
+    join_config: Annotated[JoinHostnameConfig, Depends(get_join_hostname_config)],
+    bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
+    admission: Annotated[ArchiveUploadAdmission, Depends(get_archive_upload_admission)],
+) -> ModpackServerResponse:
+    """Create a server from a pack's version on Modrinth (server:create, #4987).
+
+    JSON: ``project_id`` (the id or slug) and ``version_id`` name the version,
+    as the two read routes list them; ``name``, ``accept_eula`` and
+    ``memory_limit_mb`` are create's. The API fetches the version's
+    ``.mrpack``, its primary file or else its first, from ``cdn.modrinth.com``
+    as it fetches a pack's files, and checks it against the SHA-512 Modrinth
+    gives (502 ``checksum_mismatch``). The pack is then created from as the
+    upload route creates from an uploaded one, with the same answer and every
+    refusal of that route, each leaving no server. Beside them: 404
+    ``catalog_project_not_found`` when the project, the version or a
+    ``.mrpack`` in it is not on Modrinth, after the name and memory-limit
+    checks; 413 ``file_too_large`` when the ``.mrpack`` is over 512 MiB, the
+    download stopped there; and 502 ``catalog_upstream_failed`` when Modrinth
+    or the download fails. The download counts toward the archive-upload slot
+    the creation holds.
+    """
+
+    return await _create(
+        lambda: use_case.from_catalog(
+            community_id=CommunityId(community_id),
+            name=body.name,
+            project_id=body.project_id,
+            version_id=body.version_id,
+            accept_eula=body.accept_eula,
+            memory_limit_mb=body.memory_limit_mb,
+            installed_by=authorized.user_id.value,
+        ),
+        name=body.name,
+        community_id=community_id,
+        authorized=authorized,
+        recorder=recorder,
+        join_config=join_config,
+        bedrock=bedrock,
+        admission=admission,
+    )
+
+
+@router.get("/communities/{community_id}/modpacks/search")
+async def search_modpacks(
+    community_id: uuid.UUID,
+    _authorized: Annotated[
+        AuthUser, Depends(require_permission(Permission("server:create")))
+    ],
+    use_case: Annotated[SearchModpacks, Depends(get_search_modpacks)],
+    q: Annotated[str, Query(max_length=_MAX_QUERY_CHARS)] = "",
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> CatalogSearchListResponse:
+    """Search Modrinth for modpacks to create a server from (server:create, #4987).
+
+    The hits are modpack projects with a version for Fabric or Forge, the
+    loaders a pack can make a server of. A ``q`` over 256 characters is a 422
+    before Modrinth is asked. 502 ``catalog_upstream_failed`` when Modrinth
+    fails.
+    """
+
+    try:
+        result = await use_case(query=q, limit=limit, offset=offset)
+    except CatalogUpstreamFailedError as exc:
+        raise problem(status.HTTP_502_BAD_GATEWAY, "catalog_upstream_failed") from exc
+    return CatalogSearchListResponse(
+        hits=[CatalogSearchResultResponse.from_domain(h) for h in result.hits],
+        total_hits=result.total_hits,
+        offset=result.offset,
+        limit=result.limit,
+    )
+
+
+@router.get("/communities/{community_id}/modpacks/projects/{project_id_or_slug}")
+async def get_modpack_project(
+    community_id: uuid.UUID,
+    project_id_or_slug: Annotated[
+        str, Path(min_length=1, max_length=_MAX_PROJECT_ID_CHARS)
+    ],
+    _authorized: Annotated[
+        AuthUser, Depends(require_permission(Permission("server:create")))
+    ],
+    use_case: Annotated[GetModpackProject, Depends(get_get_modpack_project)],
+) -> CatalogProjectDetailResponse:
+    """A modpack project on Modrinth and every version of it (server:create, #4987).
+
+    Each version carries its ``loaders`` and ``game_versions``. A version for a
+    loader no server type runs is listed too; a creation from it is 422
+    ``unsupported_modpack_loader``. An id over 64 characters is a 422 before
+    Modrinth is asked. 404 ``catalog_project_not_found`` when
+    Modrinth has no such project, 502 ``catalog_upstream_failed`` when it fails.
+    """
+
+    try:
+        project, versions = await use_case(project_id_or_slug=project_id_or_slug)
+    except CatalogProjectNotFoundError as exc:
+        raise _catalog_not_found() from exc
+    except CatalogUpstreamFailedError as exc:
+        raise problem(status.HTTP_502_BAD_GATEWAY, "catalog_upstream_failed") from exc
+    return CatalogProjectDetailResponse(
+        project=CatalogProjectResponse.from_domain(project),
+        versions=[CatalogVersionResponse.from_domain(v) for v in versions],
+    )
+
+
+async def _create(
+    run: Callable[[], Awaitable[ModpackCreation]],
+    *,
+    name: str,
+    community_id: uuid.UUID,
+    authorized: AuthUser,
+    recorder: AuditRecorder,
+    join_config: JoinHostnameConfig,
+    bedrock: BedrockJoinability,
+    admission: ArchiveUploadAdmission,
+) -> ModpackServerResponse:
+    """Run a creation in an archive-upload slot, and answer it or its refusal.
+
+    The name is checked before the slot is taken, as create checks it.
+    """
+
     try:
         ServerName(name)
         with admission.slot():
-            created = await use_case(
-                community_id=CommunityId(community_id),
-                name=name,
-                content=file.file,
-                accept_eula=accept_eula,
-                memory_limit_mb=memory_limit_mb,
-                installed_by=authorized.user_id.value,
-            )
+            created = await run()
     except UploadBusyError as exc:
         raise _service_unavailable("upload_busy") from exc
     except InvalidServerNameError as exc:
@@ -242,6 +426,8 @@ async def create_server_from_modpack(
         # A path no write can name, or one below a path another file is at: the
         # pack's paths come from its index too, not only from archive members.
         raise _unprocessable("invalid_path") from exc
+    except CatalogProjectNotFoundError as exc:
+        raise _catalog_not_found() from exc
     except CatalogUpstreamFailedError as exc:
         raise problem(status.HTTP_502_BAD_GATEWAY, "catalog_upstream_failed") from exc
     except CatalogChecksumMismatchError as exc:
@@ -282,6 +468,10 @@ async def create_server_from_modpack(
         ),
         modpack=_summary(created),
     )
+
+
+def _catalog_not_found() -> ProblemException:
+    return problem(status.HTTP_404_NOT_FOUND, "catalog_project_not_found")
 
 
 def _summary(created: ModpackCreation) -> ModpackSummary:

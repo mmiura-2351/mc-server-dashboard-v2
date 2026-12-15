@@ -13,6 +13,8 @@ one extra source.
 
 from __future__ import annotations
 
+from typing import BinaryIO
+
 from mc_server_dashboard_api.servers.adapters.geysermc_catalog import GeyserMcCatalog
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogFileMatch,
@@ -91,6 +93,19 @@ class RoutingCatalog(CatalogProvider):
             limit=limit,
         )
 
+    async def search_modpacks(
+        self,
+        *,
+        query: str,
+        loaders: list[str],
+        limit: int = 20,
+        offset: int = 0,
+    ) -> CatalogSearchResponse:
+        # GeyserMC serves no modpack.
+        return await self._default.search_modpacks(
+            query=query, loaders=loaders, limit=limit, offset=offset
+        )
+
     async def get_project(self, project_id_or_slug: str) -> CatalogProject:
         catalog = self._route(project_id_or_slug)
         return await catalog.get_project(project_id_or_slug)
@@ -128,6 +143,12 @@ class RoutingCatalog(CatalogProvider):
     async def download_file(self, url: str) -> bytes:
         catalog = self._geyser if self._geyser.handles_url(url) else self._default
         return await catalog.download_file(url)
+
+    async def download_file_to(
+        self, url: str, out: BinaryIO, *, max_bytes: int
+    ) -> None:
+        # Only a modpack is downloaded to a file, and GeyserMC serves none.
+        await self._default.download_file_to(url, out, max_bytes=max_bytes)
 
     def _route(self, project_id_or_slug: str) -> CatalogProvider:
         if self._geyser.handles(project_id_or_slug):

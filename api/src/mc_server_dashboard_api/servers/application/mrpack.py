@@ -57,7 +57,7 @@ MAX_INDEX_FILES = 2000
 # The dependency ids of a loader the platform runs a server for, with its type.
 # Quilt and NeoForge have no server type, and no other id is known to be safe
 # to leave out, so a pack with any other id is refused.
-_LOADER_SERVER_TYPES = {
+LOADER_SERVER_TYPES = {
     "fabric-loader": ServerType.FABRIC,
     "forge": ServerType.FORGE,
 }
@@ -65,11 +65,6 @@ _LOADER_SERVER_TYPES = {
 # The host a file may be downloaded from (decision D5 of issue #4987): every
 # file of the 14 packs measured was on it.
 ALLOWED_DOWNLOAD_HOST = "cdn.modrinth.com"
-
-# The longest download URL taken. A CDN URL is under 1,000 characters even for
-# a file name of 255 bytes, each percent-encoded. The HTTP client refuses a URL
-# over 65,536, and the download sends the URL with the CDN's address in it.
-MAX_DOWNLOAD_URL_CHARS = 8192
 
 # The longest download URL taken. A CDN URL is under 1,000 characters even for
 # a file name of 255 bytes, each percent-encoded. The HTTP client refuses a URL
@@ -176,7 +171,7 @@ def parse_index(raw: bytes, *, max_files: int = MAX_INDEX_FILES) -> MrpackIndex:
     if "minecraft" not in versions:
         raise InvalidModpackIndexError("no minecraft dependency")
     loaders = sorted(key for key in versions if key != "minecraft")
-    if len(loaders) != 1 or loaders[0] not in _LOADER_SERVER_TYPES:
+    if len(loaders) != 1 or loaders[0] not in LOADER_SERVER_TYPES:
         raise UnsupportedModpackLoaderError(loaders)
     entries = index.get("files")
     if not isinstance(entries, list):
@@ -190,7 +185,7 @@ def parse_index(raw: bytes, *, max_files: int = MAX_INDEX_FILES) -> MrpackIndex:
         name=name,
         version_id=version_id,
         minecraft=versions["minecraft"],
-        server_type=_LOADER_SERVER_TYPES[loaders[0]],
+        server_type=LOADER_SERVER_TYPES[loaders[0]],
         loader=loaders[0],
         loader_version=versions[loaders[0]],
         files=files,
@@ -232,18 +227,18 @@ def override_path(member: str) -> tuple[int, str] | None:
     return OVERRIDE_FOLDERS.index(folder), instance_path(rest)
 
 
-def download_url(file: MrpackFile) -> str:
-    """The first of the file's URLs that :func:`is_download_url` takes.
+def download_url(urls: tuple[str, ...]) -> str:
+    """The first of a file's ``urls`` that :func:`is_download_url` takes.
 
     A file with none is :class:`ModpackHostNotAllowedError`, naming the host
     of its first URL.
     """
 
-    for url in file.urls:
+    for url in urls:
         if is_download_url(url):
             return url
     try:
-        host = urlsplit(file.urls[0]).hostname or ""
+        host = urlsplit(urls[0]).hostname or ""
     except ValueError:
         host = ""
     raise ModpackHostNotAllowedError(host)
@@ -316,7 +311,7 @@ MEDIA_TYPE = "application/x-modrinth-modpack+zip"
 # The dependency id of each server type's loader: the map the reader takes a
 # server type from, read the other way.
 LOADER_IDS = {
-    server_type: loader for loader, server_type in _LOADER_SERVER_TYPES.items()
+    server_type: loader for loader, server_type in LOADER_SERVER_TYPES.items()
 }
 
 # What a pack gives a client mod of each side: its ``env``, and the folder its
