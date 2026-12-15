@@ -89,14 +89,9 @@ class ModrinthCatalog(CatalogProvider):
         facets: list[list[str]] = [[f"categories:{loader}"]]
         if game_versions:
             facets.append([f"versions:{v}" for v in game_versions])
-        params: dict[str, str | int] = {
-            "query": query,
-            "facets": json.dumps(facets),
-            "limit": limit,
-            "offset": offset,
-        }
-        data = await self._get_json("/search", params=params)
-        return self._parse_search(data, limit=limit, offset=offset)
+        return await self._search(
+            query=query, facets=facets, limit=limit, offset=offset
+        )
 
     async def search_modpacks(
         self,
@@ -111,6 +106,13 @@ class ModrinthCatalog(CatalogProvider):
             ["project_type:modpack"],
             [f"categories:{loader}" for loader in loaders],
         ]
+        return await self._search(
+            query=query, facets=facets, limit=limit, offset=offset
+        )
+
+    async def _search(
+        self, *, query: str, facets: list[list[str]], limit: int, offset: int
+    ) -> CatalogSearchResponse:
         params: dict[str, str | int] = {
             "query": query,
             "facets": json.dumps(facets),
