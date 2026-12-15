@@ -70,6 +70,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ExportTooLargeError,
     ExportTooManyFilesError,
     FileTooLargeError,
+    ImportSourceError,
     InvalidExportMetadataError,
     InvalidFilePathError,
     InvalidServerNameError,
@@ -91,6 +92,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
 )
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.schedule import (
+    MAX_CRON_LENGTH,
     Cadence,
     Schedule,
     ScheduleAction,
@@ -353,7 +355,10 @@ async def test_export_then_import_round_trips_files_and_metadata() -> None:
 
 
 async def _import_descriptor(
-    metadata: bytes, **create_fields: Any
+    metadata: bytes,
+    *,
+    calculator: CronsimNextRunCalculator | None = None,
+    **create_fields: Any,
 ) -> tuple[Server | None, FakeUnitOfWork]:
     """Import an archive of ``metadata`` alone, ``create_fields`` set on its
     :class:`CreateServer`: the server, or ``None`` when the import refuses it as
@@ -363,7 +368,7 @@ async def _import_descriptor(
     imp = ImportServer(
         create_server=replace(_create_server(dst_uow, dst_store), **create_fields),
         file_store=dst_store,
-        calculator=CronsimNextRunCalculator(),
+        calculator=calculator or CronsimNextRunCalculator(),
     )
     try:
         server = await imp(
@@ -657,6 +662,42 @@ async def test_import_takes_at_most_1000_schedules(count: int, imports: bool) ->
         assert server is None
         assert dst_uow.servers.by_id == {}
         assert dst_uow.schedules.by_id == {}
+
+
+class _RecordingCalculator(CronsimNextRunCalculator):
+    """Records each cron expression it is asked to validate."""
+
+    def __init__(self) -> None:
+        self.validated: list[str] = []
+
+    def validate(self, expr: str, tz: str, after: dt.datetime) -> None:
+        self.validated.append(expr)
+        super().validate(expr, tz, after)
+
+
+@pytest.mark.parametrize(
+    ("length", "imports"), [(MAX_CRON_LENGTH, True), (MAX_CRON_LENGTH + 1, False)]
+)
+async def test_import_takes_a_cron_of_at_most_the_bound(
+    length: int, imports: bool
+) -> None:
+    # A cron that parses, of ``length`` characters (issue #5095).
+    cron = "0" * (length - len(" * * * *")) + " * * * *"
+    calculator = _RecordingCalculator()
+
+    server, dst_uow = await _import_descriptor(
+        _metadata(schedules=[_schedule_entry(cron=cron)]), calculator=calculator
+    )
+
+    if imports:
+        assert server is not None
+        [schedule] = await dst_uow.schedules.list_for_server(server.id)
+        assert schedule.cadence.cron == cron
+    else:
+        assert server is None
+        assert dst_uow.servers.by_id == {}
+        # Refused before the cron is parsed.
+        assert calculator.validated == []
 
 
 # --- import: RCON enforcement (issue #335) ---------------------------------
@@ -1126,19 +1167,226 @@ async def test_import_of_an_unreadable_archive_creates_nothing(content: bytes) -
     assert dst_store.files == {}
 
 
-async def test_import_rejects_missing_metadata() -> None:
+@pytest.mark.parametrize(
+    ("members", "fields", "reason"),
+    [
+        # An archive this system did not export says nothing of what it is.
+        ({"server.properties": b"motd=hi"}, {}, "missing_server_type"),
+        (
+            {"server.properties": b"motd=hi"},
+            {"server_type": "paper"},
+            "missing_mc_version",
+        ),
+        # An export names its type and version itself, however its descriptor's
+        # name spells the root.
+        (
+            {EXPORT_METADATA_FILENAME: _metadata(), "a.txt": b"A"},
+            {"server_type": "paper", "mc_version": "1.21.1"},
+            "descriptor_present",
+        ),
+        (
+            {f"./{EXPORT_METADATA_FILENAME}": _metadata()},
+            {"mc_version": "1.21.1"},
+            "descriptor_present",
+        ),
+    ],
+)
+async def test_import_refuses_an_archive_its_fields_do_not_match(
+    members: dict[str, bytes], fields: dict[str, str], reason: str
+) -> None:
+    # Issue #4988: an archive with no descriptor needs the type and version
+    # from the request, and one with a descriptor takes neither.
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
         create_server=_create_server(dst_uow, dst_store),
         file_store=dst_store,
         calculator=CronsimNextRunCalculator(),
     )
-    with pytest.raises(InvalidExportMetadataError):
+    with pytest.raises(ImportSourceError) as raised:
         await imp(
             community_id=CommunityId(uuid.uuid4()),
             name="x",
-            content=io.BytesIO(_zip({"server.properties": b"motd=hi"})),
+            content=io.BytesIO(_zip(members)),
+            **fields,
         )
+    assert raised.value.reason == reason
+    assert dst_uow.servers.by_id == {}
+    assert dst_store.files == {}
+
+
+# --- an archive this system did not export (issue #4988) --------------------
+
+
+async def _import_with_fields(
+    members: dict[str, bytes],
+    *,
+    server_type: str = "vanilla",
+    mc_version: str = "1.21.1",
+    **import_fields: Any,
+) -> tuple[Server, FakeUnitOfWork, FakeFileStore]:
+    """Import an archive of ``members`` with ``server_type`` and ``mc_version``."""
+
+    uow, store = FakeUnitOfWork(), FakeFileStore()
+    server = await ImportServer(
+        create_server=_create_server(uow, store),
+        file_store=store,
+        calculator=CronsimNextRunCalculator(),
+        **import_fields,
+    )(
+        community_id=CommunityId(uuid.uuid4()),
+        name="fresh",
+        content=io.BytesIO(_zip(members)),
+        server_type=server_type,
+        mc_version=mc_version,
+    )
+    return server, uow, store
+
+
+_SERVER_FOLDER = {
+    "server.properties": b"server-port=1\nenable-rcon=false\nmotd=hi\n",
+    "world/level.dat": b"level",
+    "world/region/r.0.0.mca": b"region",
+    "config/a.toml": b"a=1",
+}
+
+
+async def test_a_server_folder_in_one_folder_imports_to_the_same_paths() -> None:
+    # macOS's archiver zips a folder with its directory entries, and adds a
+    # root __MACOSX/ beside it: the import reads the server from the folder,
+    # and leaves __MACOSX/ out. It leaves it out of a server folder zipped
+    # from inside too.
+    _, _, flat = await _import_with_fields(
+        {**_SERVER_FOLDER, "__MACOSX/._server.properties": b"\x00\x05\x16\x07"}
+    )
+    wrapped = {
+        "survival/": b"",
+        "survival/world/": b"",
+        **{f"survival/{path}": data for path, data in _SERVER_FOLDER.items()},
+        "__MACOSX/": b"",
+        "__MACOSX/survival/._server.properties": b"\x00\x05\x16\x07",
+        "__MACOSX/._survival": b"\x00\x05\x16\x07",
+    }
+
+    _, _, store = await _import_with_fields(wrapped)
+
+    assert sorted(store.files) == sorted(flat.files)
+    assert sorted(store.files) == sorted(_SERVER_FOLDER)
+    for path, data in _SERVER_FOLDER.items():
+        if path != "server.properties":
+            assert store.files[path] == data
+    assert _parse_properties(store.files["server.properties"])["motd"] == "hi"
+
+
+@pytest.mark.parametrize("top", ["", "New World/"])
+async def test_a_world_imports_under_world(top: str) -> None:
+    world = {
+        "level.dat": b"level",
+        "region/r.0.0.mca": b"region",
+        "data/raids.dat": b"raids",
+    }
+
+    server, _, store = await _import_with_fields(
+        {f"{top}{path}": data for path, data in world.items()}
+    )
+
+    assert sorted(store.files) == sorted(
+        ["server.properties", *(f"world/{path}" for path in world)]
+    )
+    for path, data in world.items():
+        assert store.files[f"world/{path}"] == data
+    # The one a create seeds: this server's port and RCON keys.
+    props = _parse_properties(store.files["server.properties"])
+    assert props["server-port"] == str(server.game_port)
+    assert props["enable-rcon"] == "true"
+
+
+async def test_an_export_zipped_again_in_one_folder_imports_as_an_export() -> None:
+    # An export extracted and zipped again inside a folder keeps its
+    # descriptor there: its plugin rows come from it, not from the jars, and
+    # its files land at their paths without the folder or the descriptor.
+    community = uuid.uuid4()
+    src_id = uuid.uuid4()
+    src_uow = FakeUnitOfWork()
+    src_uow.servers.seed(
+        _server(community_id=community, server_id=src_id, server_type=ServerType.FABRIC)
+    )
+    src_uow.plugins.seed(_plugin(server_id=src_id))
+    src_store = FakeFileStore()
+    src_store.files["mods/fabric-api.jar"] = b"\x00jar"
+    src_store.files["world/level.dat"] = b"level"
+    export = ExportServer(uow=src_uow, clock=FakeClock(_NOW), file_store=src_store)
+    archive = await _drain(
+        (
+            await export(
+                community_id=CommunityId(community), server_id=ServerId(src_id)
+            )
+        ).stream
+    )
+    with zipfile.ZipFile(io.BytesIO(archive)) as zf:
+        wrapped = {f"survival/{info.filename}": zf.read(info) for info in zf.infolist()}
+    wrapped["__MACOSX/survival/._world"] = b"\x00\x05\x16\x07"
+
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    server = await ImportServer(
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
+    )(
+        community_id=CommunityId(community),
+        name="imported",
+        content=io.BytesIO(_zip(wrapped)),
+    )
+
+    assert server.server_type is ServerType.FABRIC
+    assert sorted(dst_store.files) == [
+        "mods/fabric-api.jar",
+        "server.properties",
+        "world/level.dat",
+    ]
+    assert dst_store.files["world/level.dat"] == b"level"
+    [row] = await dst_uow.plugins.list_for_server(server.id)
+    assert (row.rel_path, row.source, row.source_project_id) == (
+        "mods/fabric-api.jar",
+        PluginSource.MODRINTH,
+        "proj-1",
+    )
+
+
+@pytest.mark.parametrize(("size", "refused"), [(1024, False), (1025, True)])
+async def test_a_jar_the_reconcile_reads_whole_is_held_to_the_plugin_cap(
+    size: int, refused: bool
+) -> None:
+    # The jars of an archive with no descriptor get their rows from their own
+    # bytes, read whole, so one is held to the plugin upload's cap, injected
+    # small here; a jar below the content directory is not read.
+    members = {
+        "server.properties": b"motd=hi",
+        "mods/big.jar": b"\x00" * size,
+        "mods/sub/bigger.jar": b"\x00" * 4096,
+    }
+    if refused:
+        uow, store = FakeUnitOfWork(), FakeFileStore()
+        with pytest.raises(FileTooLargeError):
+            await ImportServer(
+                create_server=_create_server(uow, store),
+                file_store=store,
+                calculator=CronsimNextRunCalculator(),
+                max_jar_bytes=1024,
+            )(
+                community_id=CommunityId(uuid.uuid4()),
+                name="fresh",
+                content=io.BytesIO(_zip(members)),
+                server_type="fabric",
+                mc_version="1.21.1",
+            )
+        assert uow.servers.by_id == {}
+        assert store.files == {}
+        return
+    server, uow, _ = await _import_with_fields(
+        members, server_type="fabric", max_jar_bytes=1024
+    )
+    rows = await uow.plugins.list_for_server(server.id)
+    assert [row.rel_path for row in rows] == ["mods/big.jar"]
 
 
 async def test_import_rejects_wrong_format_version() -> None:

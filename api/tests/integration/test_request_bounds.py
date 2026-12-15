@@ -269,8 +269,11 @@ def test_a_cron_number_of_5000_digits_is_422(
 ) -> None:
     response = seeded.client.request(method, seeded.path(path), json=body)
 
+    # Past the cron's length bound too, which refuses it first (issue #5095).
     assert response.status_code == 422, response.text
-    assert response.json()["reason"] == "invalid_cron"
+    body = response.json()
+    assert body["reason"] == "validation_error"
+    assert [error["loc"] for error in body["errors"]] == [["body", "cron"]]
 
 
 @pytest.mark.parametrize(

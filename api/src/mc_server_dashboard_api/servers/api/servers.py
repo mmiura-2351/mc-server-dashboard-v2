@@ -186,6 +186,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ExportTooManySchedulesError,
     FileTooLargeError,
     FinalSnapshotRefusedError,
+    ImportSourceError,
     InvalidCpuAllocationError,
     InvalidExportMetadataError,
     InvalidFilePathError,
@@ -752,10 +753,13 @@ async def import_server(
     join_config: Annotated[JoinHostnameConfig, Depends(get_join_hostname_config)],
     bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
     admission: Annotated[ArchiveUploadAdmission, Depends(get_archive_upload_admission)],
+    server_type: Annotated[str | None, Form()] = None,
+    mc_version: Annotated[str | None, Form()] = None,
 ) -> ServerResponse:
-    """Import a whole server from a ZIP export (server:create, issue #274).
+    """Import a whole server from a ZIP export, or from a ZIP of a server folder
+    or a world (server:create, issues #274, #4988).
 
-    Multipart: the ``file`` is the export zip; ``name`` comes from the request (the
+    Multipart: the ``file`` is the zip; ``name`` comes from the request (the
     name is NOT taken from the metadata, so the usual uniqueness 409 applies). The
     archive's ``export_metadata.json`` is parsed and validated (wrong/missing format
     or malformed -> 422 ``invalid_export_metadata``; the server_type/version run the
@@ -768,6 +772,35 @@ async def import_server(
     ``server_id`` only while the row still exists: once the import's lifecycle
     lock is lost, a delete can remove the server, which leaves nothing to delete
     (issue #4416).
+
+    **Where the server is in the archive (issue #4988).** It is read from R:
+    the archive's root, or its single top-level directory when the root holds
+    no file and exactly one directory other than ``__MACOSX`` (a directory
+    entry counts). Members outside R are left out, and every member below it is
+    written at its path relative to R. The descriptor is the
+    ``export_metadata.json`` at R, so an export extracted and zipped again
+    inside a folder still imports as an export, and is never written.
+
+    **An archive with no descriptor (issue #4988).** It is a server folder or a
+    world from elsewhere, and the optional ``server_type`` and ``mc_version``
+    fields name what it is: the edition is ``java``, and both pass the create's
+    validators (422 ``invalid_server_type``, 422 ``unknown_version``, 503
+    ``catalog_unavailable``). Without ``server_type`` it is 422
+    ``missing_server_type``, and with it but without ``mc_version`` 422
+    ``missing_mc_version``. An archive with a descriptor sent with either field
+    is 422 ``descriptor_present``: the descriptor names them. With
+    ``server.properties`` at R it is a server folder, written as it is; else
+    with ``level.dat`` at R a world, each member written under ``world/``, the
+    default ``level-name``; else 422 ``unrecognized_archive_layout``. Either
+    way a root ``__MACOSX/`` is left out. The server.properties gets this
+    server's port and RCON keys as an export's does, and a world gets one that
+    holds only the platform keys. Each ``.jar`` or ``.jar.disabled`` directly in
+    the type's content directory gets a plugin row from its own bytes, as a
+    backup restore gives one, and one over 512 MiB, the plugin upload's cap, is
+    413 ``file_too_large``. An empty field is taken as an absent one. Each of
+    these is refused before the row is created. The answers come in this
+    order: an archive that does not read, the descriptor and the fields, the
+    layout, then every member.
 
     **The caps (issue #4988).** An archive whose members decompress to more than
     8 GiB in all, the size a backup is held to, or that holds more than 10,000
@@ -889,11 +922,16 @@ async def import_server(
                 community_id=CommunityId(community_id),
                 name=name,
                 content=file.file,
+                server_type=server_type,
+                mc_version=mc_version,
             )
     except UploadBusyError as exc:
         raise _service_unavailable("upload_busy") from exc
     except InvalidExportMetadataError as exc:
         raise _unprocessable("invalid_export_metadata") from exc
+    except ImportSourceError as exc:
+        # The archive and the fields do not say what to import (issue #4988).
+        raise _unprocessable(exc.reason) from exc
     except UnreadableArchiveError as exc:
         # The zip reader failed on the body's own bytes (issue #3769): the reason
         # the files upload gives the same verdict.
