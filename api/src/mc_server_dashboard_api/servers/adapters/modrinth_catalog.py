@@ -418,10 +418,13 @@ class ModrinthCatalog(CatalogProvider):
 
     @staticmethod
     def _parse_version(v: dict) -> CatalogVersion:  # type: ignore[type-arg]
+        # A version file's url and filename are used as text: the url is
+        # fetched, the filename matched. One of another type, or with a lone
+        # surrogate, is a malformed answer (issue #4987).
         files = [
             CatalogFile(
-                url=f.get("url", ""),
-                filename=f.get("filename", ""),
+                url=_file_text(f.get("url", "")),
+                filename=_file_text(f.get("filename", "")),
                 size=f.get("size", 0),
                 sha512=f.get("hashes", {}).get("sha512", ""),
                 primary=f.get("primary", False),
@@ -451,3 +454,17 @@ class ModrinthCatalog(CatalogProvider):
             date_published=v.get("date_published", ""),
             dependencies=dependencies,
         )
+
+
+def _file_text(value: Any) -> str:
+    """``value`` if it is a string that encodes as UTF-8, else a
+    :class:`TypeError`, which :func:`wrap_shape_errors` reports as an upstream
+    failure."""
+
+    if not isinstance(value, str):
+        raise TypeError(f"a version file field is {type(value).__name__}")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise TypeError("a version file field holds a lone surrogate") from exc
+    return value

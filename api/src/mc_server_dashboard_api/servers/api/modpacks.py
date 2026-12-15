@@ -15,7 +15,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Form, Query, UploadFile, status
+from fastapi import APIRouter, Depends, Form, Path, Query, UploadFile, status
 from pydantic import BaseModel, Field
 
 from mc_server_dashboard_api.audit.domain import operations as ops
@@ -135,16 +135,23 @@ class ModpackServerResponse(BaseModel):
     modpack: ModpackSummary
 
 
+# Modrinth's ids are 8 characters and its slugs at most 64.
+_MAX_PROJECT_ID_CHARS = 64
+# Longer than any search a person types. Even with every character
+# percent-encoded to 12, the search URL stays near 3 KiB, far below the 64 KiB
+# past which the HTTP client refuses a URL.
+_MAX_QUERY_CHARS = 256
+
+
 class ModpackCatalogCreateRequest(BaseModel):
     """A pack's version on Modrinth to create a server from (issue #4987).
 
-    ``project_id`` is the project's id or slug. Modrinth's ids are 8
-    characters and its slugs at most 64.
+    ``project_id`` is the project's id or slug.
     """
 
     name: str = Field(min_length=1)
-    project_id: str = Field(min_length=1, max_length=64)
-    version_id: str = Field(min_length=1, max_length=64)
+    project_id: str = Field(min_length=1, max_length=_MAX_PROJECT_ID_CHARS)
+    version_id: str = Field(min_length=1, max_length=_MAX_PROJECT_ID_CHARS)
     accept_eula: bool = False
     memory_limit_mb: int | None = None
 
@@ -303,15 +310,16 @@ async def search_modpacks(
         AuthUser, Depends(require_permission(Permission("server:create")))
     ],
     use_case: Annotated[SearchModpacks, Depends(get_search_modpacks)],
-    q: Annotated[str, Query()] = "",
+    q: Annotated[str, Query(max_length=_MAX_QUERY_CHARS)] = "",
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> CatalogSearchListResponse:
     """Search Modrinth for modpacks to create a server from (server:create, #4987).
 
     The hits are modpack projects with a version for Fabric or Forge, the
-    loaders a pack can make a server of. 502 ``catalog_upstream_failed`` when
-    Modrinth fails.
+    loaders a pack can make a server of. A ``q`` over 256 characters is a 422
+    before Modrinth is asked. 502 ``catalog_upstream_failed`` when Modrinth
+    fails.
     """
 
     try:
@@ -329,7 +337,9 @@ async def search_modpacks(
 @router.get("/communities/{community_id}/modpacks/projects/{project_id_or_slug}")
 async def get_modpack_project(
     community_id: uuid.UUID,
-    project_id_or_slug: str,
+    project_id_or_slug: Annotated[
+        str, Path(min_length=1, max_length=_MAX_PROJECT_ID_CHARS)
+    ],
     _authorized: Annotated[
         AuthUser, Depends(require_permission(Permission("server:create")))
     ],
@@ -339,7 +349,8 @@ async def get_modpack_project(
 
     Each version carries its ``loaders`` and ``game_versions``. A version for a
     loader no server type runs is listed too; a creation from it is 422
-    ``unsupported_modpack_loader``. 404 ``catalog_project_not_found`` when
+    ``unsupported_modpack_loader``. An id over 64 characters is a 422 before
+    Modrinth is asked. 404 ``catalog_project_not_found`` when
     Modrinth has no such project, 502 ``catalog_upstream_failed`` when it fails.
     """
 

@@ -2339,7 +2339,7 @@
         "type": "object"
       },
       "ModpackCatalogCreateRequest": {
-        "description": "A pack's version on Modrinth to create a server from (issue #4987).\n\n``project_id`` is the project's id or slug. Modrinth's ids are 8\ncharacters and its slugs at most 64.",
+        "description": "A pack's version on Modrinth to create a server from (issue #4987).\n\n``project_id`` is the project's id or slug.",
         "properties": {
           "accept_eula": {
             "default": false,
@@ -7831,7 +7831,7 @@
     },
     "/api/communities/{community_id}/modpacks/projects/{project_id_or_slug}": {
       "get": {
-        "description": "A modpack project on Modrinth and every version of it (server:create, #4987).\n\nEach version carries its ``loaders`` and ``game_versions``. A version for a\nloader no server type runs is listed too; a creation from it is 422\n``unsupported_modpack_loader``. 404 ``catalog_project_not_found`` when\nModrinth has no such project, 502 ``catalog_upstream_failed`` when it fails.",
+        "description": "A modpack project on Modrinth and every version of it (server:create, #4987).\n\nEach version carries its ``loaders`` and ``game_versions``. A version for a\nloader no server type runs is listed too; a creation from it is 422\n``unsupported_modpack_loader``. An id over 64 characters is a 422 before\nModrinth is asked. 404 ``catalog_project_not_found`` when\nModrinth has no such project, 502 ``catalog_upstream_failed`` when it fails.",
         "operationId": "get_modpack_project_api_communities__community_id__modpacks_projects__project_id_or_slug__get",
         "parameters": [
           {
@@ -7849,6 +7849,8 @@
             "name": "project_id_or_slug",
             "required": true,
             "schema": {
+              "maxLength": 64,
+              "minLength": 1,
               "title": "Project Id Or Slug",
               "type": "string"
             }
@@ -7906,7 +7908,7 @@
     },
     "/api/communities/{community_id}/modpacks/search": {
       "get": {
-        "description": "Search Modrinth for modpacks to create a server from (server:create, #4987).\n\nThe hits are modpack projects with a version for Fabric or Forge, the\nloaders a pack can make a server of. 502 ``catalog_upstream_failed`` when\nModrinth fails.",
+        "description": "Search Modrinth for modpacks to create a server from (server:create, #4987).\n\nThe hits are modpack projects with a version for Fabric or Forge, the\nloaders a pack can make a server of. A ``q`` over 256 characters is a 422\nbefore Modrinth is asked. 502 ``catalog_upstream_failed`` when Modrinth\nfails.",
         "operationId": "search_modpacks_api_communities__community_id__modpacks_search_get",
         "parameters": [
           {
@@ -7925,6 +7927,7 @@
             "required": false,
             "schema": {
               "default": "",
+              "maxLength": 256,
               "title": "Q",
               "type": "string"
             }

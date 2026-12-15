@@ -607,7 +607,8 @@ export interface paths {
          *
          *     Each version carries its ``loaders`` and ``game_versions``. A version for a
          *     loader no server type runs is listed too; a creation from it is 422
-         *     ``unsupported_modpack_loader``. 404 ``catalog_project_not_found`` when
+         *     ``unsupported_modpack_loader``. An id over 64 characters is a 422 before
+         *     Modrinth is asked. 404 ``catalog_project_not_found`` when
          *     Modrinth has no such project, 502 ``catalog_upstream_failed`` when it fails.
          */
         get: operations["get_modpack_project_api_communities__community_id__modpacks_projects__project_id_or_slug__get"];
@@ -631,8 +632,9 @@ export interface paths {
          * @description Search Modrinth for modpacks to create a server from (server:create, #4987).
          *
          *     The hits are modpack projects with a version for Fabric or Forge, the
-         *     loaders a pack can make a server of. 502 ``catalog_upstream_failed`` when
-         *     Modrinth fails.
+         *     loaders a pack can make a server of. A ``q`` over 256 characters is a 422
+         *     before Modrinth is asked. 502 ``catalog_upstream_failed`` when Modrinth
+         *     fails.
          */
         get: operations["search_modpacks_api_communities__community_id__modpacks_search_get"];
         put?: never;
@@ -4620,8 +4622,7 @@ export interface components {
          * ModpackCatalogCreateRequest
          * @description A pack's version on Modrinth to create a server from (issue #4987).
          *
-         *     ``project_id`` is the project's id or slug. Modrinth's ids are 8
-         *     characters and its slugs at most 64.
+         *     ``project_id`` is the project's id or slug.
          */
         ModpackCatalogCreateRequest: {
             /**

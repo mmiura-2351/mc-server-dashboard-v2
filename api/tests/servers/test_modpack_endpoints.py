@@ -1321,6 +1321,65 @@ def test_a_pack_over_the_body_limit_stops_its_download_and_is_413(
 
 
 @pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("filename", None),
+        ("filename", 5),
+        ("url", 5),
+        ("url", None),
+        ("url", [_PACK_URL]),
+        ("url", _PACK_URL + "\ud800"),
+    ],
+    ids=[
+        "filename-null",
+        "filename-number",
+        "url-number",
+        "url-null",
+        "url-list",
+        "url-lone-surrogate",
+    ],
+)
+def test_a_malformed_version_file_is_502_and_fetches_nothing(
+    monkeypatch: pytest.MonkeyPatch, field: str, value: object
+) -> None:
+    version: dict[str, Any] = _version_json(
+        "pack-v1", loaders=["fabric"], game_versions=[]
+    )
+    version["files"][0][field] = value
+    # A lone surrogate goes on the wire escaped, as ``\ud800``.
+    answer = json.dumps([version]).encode()
+    sent = _modrinth(monkeypatch, lambda request: httpx2.Response(200, content=answer))
+    env = _env()
+    client = _client(env)
+    use_case = replace(env.use_case, catalog=get_catalog_provider())
+    _shared_app.dependency_overrides[get_create_server_from_modpack] = lambda: use_case
+
+    resp = client.post(_CATALOG_URL, json=_CATALOG_BODY)
+
+    assert resp.status_code == 502
+    assert resp.json()["reason"] == "catalog_upstream_failed"
+    assert [request.url.path for request in sent] == ["/v2/project/a-pack/version"]
+    assert env.uow.servers.by_id == {}
+
+
+@pytest.mark.parametrize(
+    "url",
+    [f"{_SEARCH_URL}?q={'a' * 257}", f"{_PROJECT_URL}/{'a' * 65}"],
+    ids=["search-query", "project-id"],
+)
+def test_a_query_or_project_id_over_its_cap_is_422_before_modrinth_is_asked(
+    monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    sent = _modrinth(monkeypatch, lambda request: httpx2.Response(500))
+
+    resp = _client(_env()).get(url)
+
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == "validation_error"
+    assert sent == []
+
+
+@pytest.mark.parametrize(
     ("method", "url", "body"),
     [
         ("GET", _SEARCH_URL, None),
