@@ -2741,6 +2741,19 @@ describe("ServerFilesTab history diff view (#4989)", () => {
       await within(dialog).findByText(t("files.history.diff.identical")),
     ).toBeInTheDocument();
   });
+
+  it("says only the bytes differ when a change drops a byte order mark", async () => {
+    // The charset rule drops the BOM, so the two texts are equal.
+    mockHistory([version(VID1)], { [VID1]: "﻿key: 1\n" }, "key: 1\n");
+    const dialog = await showChanges(0);
+
+    expect(
+      await within(dialog).findByText(t("files.history.diff.bytesOnly")),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).queryByText(t("files.history.diff.identical")),
+    ).not.toBeInTheDocument();
+  });
 });
 
 describe("ServerFilesTab running notice", () => {

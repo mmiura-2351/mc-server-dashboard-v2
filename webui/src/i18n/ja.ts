@@ -1069,6 +1069,8 @@ export const ja: Record<TranslationKey, string> = {
   "files.history.diff.sizes": "変更前: {before}。変更後: {after}。",
   "files.history.diff.tooDifferent":
     "2つのバージョンの違いが大きすぎるため、行ごとには表示できません。",
+  "files.history.diff.bytesOnly":
+    "テキストは同じですが、バイトが異なります。変わったのはバイトオーダーマークか文字コードだけです。",
   "files.history.diff.identical": "違いはありません",
   "files.history.diff.noNewline": "ファイル末尾に改行がありません",
   "files.history.diff.more": "ほか {count} 行は表示していません。",

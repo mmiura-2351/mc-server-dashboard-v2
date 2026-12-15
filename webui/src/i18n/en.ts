@@ -1257,6 +1257,8 @@ export const en = {
   "files.history.diff.sizes": "Before: {before}. After: {after}.",
   "files.history.diff.tooDifferent":
     "The two versions are too different to show line by line.",
+  "files.history.diff.bytesOnly":
+    "The text is the same, but the bytes differ: only the byte order mark or the character encoding changed.",
   "files.history.diff.identical": "No differences",
   "files.history.diff.noNewline": "No newline at end of file",
   "files.history.diff.more": "{count} more lines not shown.",

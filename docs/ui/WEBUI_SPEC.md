@@ -1350,12 +1350,19 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   sizes. A side the editor's NUL sniff takes for binary shows "Binary file"
   with both sizes and no diff. The text sides are decoded by the editor's
   charset rule and diffed by line in the browser, after the view has painted
-  "Comparing…", with a bound of 1,000 added and removed lines that keeps a
-  4 MiB pair near one second; past it the view says "The two versions are too
-  different to show line by line." The diff renders as text: changed lines
+  "Comparing…". The diff has two bounds, 1,000 added and removed lines and
+  half a second of search once the lines are split: the edit bound alone
+  does not bound the work, since on short lines that repeat each edit can
+  cost a pass over the file. Together they keep a 4 MiB pair near one second.
+  Past either, the view says "The two versions are too different to show line
+  by line." The diff renders as text: changed lines
   with three lines of context under `@@` hunk headers, each line prefixed `+`,
   `-` or a space so colour is not the only signal, at most 1,000 lines with a
-  count of the rest. Identical sides show "No differences". A rollback
+  count of the rest. Two sides whose text is the same but whose bytes are not,
+  which the charset rule makes of a byte order mark it drops or of a change
+  between UTF-8 and latin-1, show "The text is the same, but the bytes differ:
+  only the byte order mark or the character encoding changed." with both
+  sizes. Identical sides show "No differences". A rollback
   republishes the at-rest copy, so while the server is not at rest (running,
   transitional or under a running intent) the confirm shows disabled with
   "Stop the server before rolling back a file." A `409 server_not_stopped`

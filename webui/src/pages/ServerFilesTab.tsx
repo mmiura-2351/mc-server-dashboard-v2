@@ -3000,6 +3000,11 @@ function ChangeDiff({
         </>
       ) : diff.kind === "tooDifferent" ? (
         <p className="sub">{t("files.history.diff.tooDifferent")}</p>
+      ) : diff.kind === "bytesOnly" ? (
+        <>
+          <p className="sub">{t("files.history.diff.bytesOnly")}</p>
+          {sizes}
+        </>
       ) : diff.hunks.length === 0 ? (
         <p className="sub">{t("files.history.diff.identical")}</p>
       ) : (

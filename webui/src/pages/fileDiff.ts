@@ -12,15 +12,28 @@ import { decodeBase64Text, isProbablyText } from "./fileText.ts";
 
 /**
  * The most lines a diff may add and remove before it gives up as too
- * different. It bounds the diff's CPU: on two 4 MiB sides, the edit cap, the
- * worst case stays near one second.
+ * different.
  */
 export const MAX_DIFF_EDIT_LENGTH = 1000;
+
+/**
+ * The longest a diff may search, in milliseconds, once both sides are split
+ * into lines, before it gives up as too different. The edit bound alone does
+ * not bound the work: on short lines that repeat, each edit can cost a pass
+ * over the file. With both bounds, two 4 MiB sides, the edit cap, stay near
+ * one second.
+ */
+export const MAX_DIFF_MILLISECONDS = 500;
 
 /** What changed between two contents, as the diff view shows it. */
 export type FileDiff =
   | { kind: "binary" }
   | { kind: "tooDifferent" }
+  /**
+   * The same text from different bytes: a byte order mark, which the charset
+   * rule drops, or a change between UTF-8 and latin-1.
+   */
+  | { kind: "bytesOnly" }
   /** Changed lines with three lines of context; none when both are the same. */
   | { kind: "lines"; hunks: StructuredPatchHunk[] };
 
@@ -33,14 +46,23 @@ export function diffFileContents(
   if (!isProbablyText(before) || !isProbablyText(after)) {
     return { kind: "binary" };
   }
+  const beforeText = decodeBase64Text(before, file).text;
+  const afterText = decodeBase64Text(after, file).text;
+  if (beforeText === afterText && before !== after) {
+    return { kind: "bytesOnly" };
+  }
   const patch = structuredPatch(
     "",
     "",
-    decodeBase64Text(before, file).text,
-    decodeBase64Text(after, file).text,
+    beforeText,
+    afterText,
     undefined,
     undefined,
-    { context: 3, maxEditLength: MAX_DIFF_EDIT_LENGTH },
+    {
+      context: 3,
+      maxEditLength: MAX_DIFF_EDIT_LENGTH,
+      timeout: MAX_DIFF_MILLISECONDS,
+    },
   );
   return patch === undefined
     ? { kind: "tooDifferent" }
