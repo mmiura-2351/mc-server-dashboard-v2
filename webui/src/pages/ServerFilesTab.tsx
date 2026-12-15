@@ -29,6 +29,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { StructuredPatchHunk } from "diff";
 import { zip } from "fflate";
 import {
   useCallback,
@@ -69,6 +70,11 @@ import type { Can } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { operationLabel } from "./auditShared.tsx";
+import {
+  base64ByteLength,
+  diffFileContents,
+  type FileDiff,
+} from "./fileDiff.ts";
 import {
   type DecodedText,
   decodeBase64Text,
@@ -2748,6 +2754,7 @@ function Viewer({
           communityId={communityId}
           serverId={serverId}
           mcVersion={mcVersion}
+          currentContent={contentState.data.content_base64}
           canRollback={can("file:rollback", { serverId })}
           running={running}
           held={held}
@@ -2819,6 +2826,207 @@ function versionContentKey(
   return ["files", "version", communityId, serverId, path, versionId];
 }
 
+/** One version's content read, shared by the preview and the diff view. */
+function versionContentQuery(
+  communityId: string,
+  serverId: string,
+  path: string,
+  versionId: string | null,
+) {
+  return {
+    queryKey: versionContentKey(communityId, serverId, path, versionId),
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      api.get(
+        `${filesBase(communityId, serverId)}/version?path=${encodeURIComponent(path)}&version_id=${encodeURIComponent(versionId ?? "")}` as never,
+        { signal },
+      ) as Promise<FileContent>,
+  };
+}
+
+/** One change in the History drawer: a version and what replaced it. */
+interface FileChange {
+  /** The content from just before the change. */
+  before: FileVersion;
+  /** The next newer version, or `null` for the newest: then the current file. */
+  after: FileVersion | null;
+  /** The current file's content (base64) when the change was opened. */
+  current: string;
+}
+
+/** The most diff lines the view renders; the rest are counted. */
+const MAX_DIFF_LINES = 1000;
+
+/**
+ * A change's line diff as text (#4989): a unified diff, each line prefixed
+ * `+`, `-` or a space, so colour is not the only signal.
+ */
+function DiffLines({ hunks }: { hunks: StructuredPatchHunk[] }) {
+  const lines = hunks.flatMap((hunk) => [
+    `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`,
+    ...hunk.lines,
+  ]);
+  return (
+    <>
+      <pre className="file-diff">
+        {lines.slice(0, MAX_DIFF_LINES).map((line, index) => (
+          <span
+            // biome-ignore lint/suspicious/noArrayIndexKey: lines are positional and can repeat
+            key={index}
+            className={
+              line.startsWith("+")
+                ? "file-diff-add"
+                : line.startsWith("-")
+                  ? "file-diff-del"
+                  : line.startsWith("@@")
+                    ? "file-diff-hunk"
+                    : undefined
+            }
+          >
+            {line.startsWith("\\")
+              ? `\\ ${t("files.history.diff.noNewline")}`
+              : line}
+            {"\n"}
+          </span>
+        ))}
+      </pre>
+      {lines.length > MAX_DIFF_LINES && (
+        <p className="sub">
+          {t("files.history.diff.more", {
+            count: lines.length - MAX_DIFF_LINES,
+          })}
+        </p>
+      )}
+    </>
+  );
+}
+
+/**
+ * What one change did to the file (#4989), from its version to the next newer
+ * one or the current file. The sizes are checked before any read: a side over
+ * the edit cap is neither read nor compared.
+ */
+function ChangeDiff({
+  change,
+  path,
+  communityId,
+  serverId,
+  mcVersion,
+  onClose,
+}: {
+  change: FileChange;
+  path: string;
+  communityId: string;
+  serverId: string;
+  mcVersion: string;
+  onClose: () => void;
+}) {
+  const { before, after, current } = change;
+  const beforeSize = before.size;
+  const afterSize = after === null ? base64ByteLength(current) : after.size;
+  const tooLarge = beforeSize > MAX_EDIT_BYTES || afterSize > MAX_EDIT_BYTES;
+  const beforeRead = useQuery({
+    ...versionContentQuery(communityId, serverId, path, before.version_id),
+    enabled: !tooLarge,
+  });
+  const afterRead = useQuery({
+    ...versionContentQuery(
+      communityId,
+      serverId,
+      path,
+      after?.version_id ?? null,
+    ),
+    enabled: !tooLarge && after !== null,
+  });
+  const beforeContent = beforeRead.data?.content_base64;
+  const afterContent =
+    after === null ? current : afterRead.data?.content_base64;
+  const failed =
+    (beforeContent === undefined && beforeRead.isError) ||
+    (afterContent === undefined && afterRead.isError);
+
+  const [diff, setDiff] = useState<FileDiff | null>(null);
+  useEffect(() => {
+    if (beforeContent === undefined || afterContent === undefined) {
+      return;
+    }
+    // Run after the next frame, so "Comparing…" paints before the diff,
+    // bounded by its edit length, holds the main thread.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const frame = requestAnimationFrame(() => {
+      timer = setTimeout(() =>
+        setDiff(
+          diffFileContents(beforeContent, afterContent, { path, mcVersion }),
+        ),
+      );
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, [beforeContent, afterContent, path, mcVersion]);
+
+  const sizes = (
+    <p className="sub">
+      {t("files.history.diff.sizes", {
+        before: humanizeBytes(beforeSize),
+        after: humanizeBytes(afterSize),
+      })}
+    </p>
+  );
+  const from = versionDate(before.version_id).toLocaleString();
+  return (
+    <Modal
+      open
+      title={
+        after === null
+          ? t("files.history.diff.titleToCurrent", { from })
+          : t("files.history.diff.titleToVersion", {
+              from,
+              to: versionDate(after.version_id).toLocaleString(),
+            })
+      }
+      onClose={onClose}
+      footer={
+        <button type="button" className="btn ghost" onClick={onClose}>
+          {t("files.history.diff.close")}
+        </button>
+      }
+    >
+      <p className="field-hint">{t("files.history.diff.scope")}</p>
+      {tooLarge ? (
+        <>
+          <p className="sub">
+            {t("files.history.diff.tooLarge", {
+              limit: humanizeBytes(MAX_EDIT_BYTES),
+            })}
+          </p>
+          {sizes}
+        </>
+      ) : failed ? (
+        <p className="field-error">{t("files.history.diff.error")}</p>
+      ) : diff === null ? (
+        <p className="sub">{t("files.history.diff.loading")}</p>
+      ) : diff.kind === "binary" ? (
+        <>
+          <p className="sub">{t("files.history.diff.binary")}</p>
+          {sizes}
+        </>
+      ) : diff.kind === "tooDifferent" ? (
+        <p className="sub">{t("files.history.diff.tooDifferent")}</p>
+      ) : diff.kind === "bytesOnly" ? (
+        <>
+          <p className="sub">{t("files.history.diff.bytesOnly")}</p>
+          {sizes}
+        </>
+      ) : diff.hunks.length === 0 ? (
+        <p className="sub">{t("files.history.diff.identical")}</p>
+      ) : (
+        <DiffLines hunks={diff.hunks} />
+      )}
+    </Modal>
+  );
+}
+
 /**
  * Who changed the file away from a version, and how (#4989): the username, or
  * the shortened id of a user who no longer exists, and the operation's audit
@@ -2850,6 +3058,7 @@ function HistoryDrawer({
   communityId,
   serverId,
   mcVersion,
+  currentContent,
   canRollback,
   running,
   held,
@@ -2862,6 +3071,8 @@ function HistoryDrawer({
   communityId: string;
   serverId: string;
   mcVersion: string;
+  /** The current file's content (base64): the newest change's other side. */
+  currentContent: string;
   canRollback: boolean;
   /** Not at rest: a rollback republishes the at-rest copy, so none (#4147). */
   running: boolean;
@@ -2879,6 +3090,8 @@ function HistoryDrawer({
   // The version selected for a read-only content preview, or `null` when the
   // preview is closed. Keyed query fetches only while a version is selected.
   const [previewing, setPreviewing] = useState<string | null>(null);
+  // The change whose diff is open, or `null` when none is.
+  const [comparing, setComparing] = useState<FileChange | null>(null);
   // Why the confirm is held, if it is: the rollback's own words while the
   // server is not at rest (#4147), the release reason while it is held.
   const refusalReason: TranslationKey | null = running
@@ -2899,13 +3112,8 @@ function HistoryDrawer({
   });
 
   const preview = useQuery({
-    queryKey: versionContentKey(communityId, serverId, path, previewing),
+    ...versionContentQuery(communityId, serverId, path, previewing),
     enabled: previewing !== null,
-    queryFn: ({ signal }) =>
-      api.get(
-        `${filesBase(communityId, serverId)}/version?path=${encodeURIComponent(path)}&version_id=${encodeURIComponent(previewing ?? "")}` as never,
-        { signal },
-      ) as Promise<FileContent>,
   });
   const historyState = classifyQueryResult(history);
   const previewState = classifyQueryResult(preview);
@@ -2961,7 +3169,7 @@ function HistoryDrawer({
         <p className="sub">{t("files.history.empty")}</p>
       ) : (
         <ul className="files-history-list">
-          {historyState.data.versions.map((version) => (
+          {historyState.data.versions.map((version, index, versions) => (
             <li key={version.version_id} className="files-history-row">
               <button
                 type="button"
@@ -2971,6 +3179,20 @@ function HistoryDrawer({
                 {versionDate(version.version_id).toLocaleString()}
               </button>
               <ChangeOrigin version={version} />
+              <button
+                type="button"
+                className="btn sm ghost"
+                onClick={() =>
+                  // Newest first: the next newer version is the row above.
+                  setComparing({
+                    before: version,
+                    after: index === 0 ? null : versions[index - 1],
+                    current: currentContent,
+                  })
+                }
+              >
+                {t("files.history.showChanges")}
+              </button>
               {canRollback && (
                 <button
                   type="button"
@@ -3068,6 +3290,16 @@ function HistoryDrawer({
             <p className="sub">{t("files.history.preview.binary")}</p>
           )}
         </Modal>
+      )}
+      {comparing !== null && (
+        <ChangeDiff
+          change={comparing}
+          path={path}
+          communityId={communityId}
+          serverId={serverId}
+          mcVersion={mcVersion}
+          onClose={() => setComparing(null)}
+        />
       )}
     </Modal>
   );

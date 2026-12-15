@@ -3,7 +3,7 @@ import type { UploadProgress } from "../api/client.ts";
 
 /**
  * Tracks bytes-uploaded / total and elapsed time for a single upload, shared by
- * the four upload sites (issue #1207). `start(total)` arms it with the file size
+ * every upload site (issue #1207). `start(total)` arms it with the file size
  * and records the start time; `onProgress` is the {@link UploadProgress}
  * callback handed to `postFormWithProgress`; `reset` returns it to idle. The
  * derived `percent` and `elapsedMs` drive the shared `UploadProgress` bar.

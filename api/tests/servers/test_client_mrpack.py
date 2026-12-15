@@ -414,8 +414,9 @@ def test_a_lookup_file_the_index_cannot_list_is_embedded_or_502(
 
     resp = _client(env).get(env.url)
 
-    if change == "url not a string":
-        # The adapter refuses the answer's shape (#5085), as for any lookup.
+    if change in ("size null", "url not a string"):
+        # The adapter refuses the answer's shape (#5085, #5098), as for any
+        # lookup.
         assert resp.status_code == 502
         assert resp.json()["reason"] == "catalog_upstream_failed"
         return

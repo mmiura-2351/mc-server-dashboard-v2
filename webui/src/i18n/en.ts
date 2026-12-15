@@ -1245,6 +1245,26 @@ export const en = {
   // A version over the 4 MiB a read is capped at (#5044).
   "files.history.preview.tooLarge":
     "This version is larger than the 4 MiB that can be previewed.",
+  "files.history.showChanges": "Show changes",
+  "files.history.diff.titleToVersion": "Changes from {from} to {to}",
+  "files.history.diff.titleToCurrent":
+    "Changes from {from} to the current file",
+  "files.history.diff.scope":
+    "This shows everything that changed in the file between these two points, including anything the running server or a backup restore wrote.",
+  "files.history.diff.close": "Close changes",
+  "files.history.diff.loading": "Comparing…",
+  "files.history.diff.error": "Could not load the versions to compare.",
+  "files.history.diff.tooLarge":
+    "Too large to compare. Only files up to {limit} are compared.",
+  "files.history.diff.binary": "Binary file. Only text files are compared.",
+  "files.history.diff.sizes": "Before: {before}. After: {after}.",
+  "files.history.diff.tooDifferent":
+    "The two versions are too different to show line by line.",
+  "files.history.diff.bytesOnly":
+    "The text is the same, but the bytes differ: only the byte order mark or the character encoding changed.",
+  "files.history.diff.identical": "No differences",
+  "files.history.diff.noNewline": "No newline at end of file",
+  "files.history.diff.more": "{count} more lines not shown.",
   "files.rollback.dialogTitle": "Roll back file",
   "files.rollback.dialogBody":
     "This replaces the current file with the selected version. The server must be stopped.",
@@ -1481,6 +1501,7 @@ export const en = {
   "serverCreate.denied": "You do not have permission to create servers.",
   "serverCreate.tab.new": "New server",
   "serverCreate.tab.import": "Import ZIP",
+  "serverCreate.tab.modpack": "Modpack",
   // Wizard step rail.
   "serverCreate.step.type": "Type & version",
   "serverCreate.step.config": "Config & EULA",
@@ -1658,6 +1679,91 @@ export const en = {
     "The server was created, but it was deleted before the import finished, so nothing is left. Import it again.",
   "serverCreate.import.tooLarge":
     "That archive is too large to import. An import takes a server whose files, with the archive's export_metadata.json, total at most 8 GiB and number fewer than 10,000, and whose server.properties is at most 4 MiB.",
+  // Modpack tab (issue #4987). The server takes the pack's type and version;
+  // the loader build it runs is the one the platform resolves (decision D3).
+  "serverCreate.modpack.heading": "Create from a Modrinth modpack",
+  "serverCreate.modpack.hint":
+    "The server takes the pack's Minecraft version, its loader (Fabric or Forge), its mods and its other files. Mods the pack or Modrinth marks as client-only are recorded but not deployed. The server runs the loader build this dashboard resolves, which can differ from the one the pack names.",
+  "serverCreate.modpack.source": "Source",
+  "serverCreate.modpack.sourceSearch": "Search Modrinth",
+  "serverCreate.modpack.sourceUpload": "Upload a .mrpack file",
+  "serverCreate.modpack.searchLabel": "Search modpacks",
+  "serverCreate.modpack.searchPlaceholder": "Search modpacks…",
+  "serverCreate.modpack.searchLoading": "Searching…",
+  "serverCreate.modpack.searchError":
+    "Could not search Modrinth. Please try again later.",
+  "serverCreate.modpack.versionsLoading": "Loading versions…",
+  "serverCreate.modpack.versionsError":
+    "Could not load this modpack's versions. Please try again later.",
+  "serverCreate.modpack.versionMeta": "{loaders} for Minecraft {versions}",
+  "serverCreate.modpack.loaderUnsupported": "No server type runs {loaders}.",
+  "serverCreate.modpack.fileLabel": "Modpack file (.mrpack)",
+  "serverCreate.modpack.running":
+    "Creating a server from a modpack downloads every file of the pack, which can take several minutes for a large one. The server appears in the server list once it is done.",
+  "serverCreate.modpack.created":
+    "Server created with {mods} mods, {clientOnly} of them client-only and not deployed. The pack asks for {loader} {loaderVersion}; the server runs the build this dashboard resolves.",
+  // No answer came (decision D2): a lost connection, or a proxy that gave up,
+  // such as the tunnel after 125 seconds. The API runs the creation to its end.
+  "serverCreate.modpack.error.noAnswer":
+    "No answer came back, so the server may still be being created: a large modpack can take several minutes. It appears in the server list once it is done. Check there before you try again.",
+  // A 413 with no problem body: a proxy in front of the API refused the body.
+  "serverCreate.modpack.error.uploadTooLarge":
+    "The upload was refused as too large before it reached the dashboard. If the pack is on Modrinth, pick it from the search instead: the dashboard then downloads it itself.",
+  // An upload no progress event reported as whole. The browser re-sends a
+  // request whose reused connection drops, so the API may still hold the
+  // whole pack and be creating the server.
+  "serverCreate.modpack.error.uploadFailed":
+    "The upload stopped before it finished. Check the server list before you try again. For a large pack on Modrinth, pick it from the search instead: the dashboard then downloads it itself.",
+  "serverCreate.modpack.error.file_too_large":
+    "That modpack is too large. A .mrpack may be at most 512 MiB, hold at most 10,000 entries and unpack to at most 1 GiB; a jar among its overrides may be at most 512 MiB, and its server.properties at most 4 MiB. Nothing was created.",
+  "serverCreate.modpack.error.modpack_too_large":
+    "That modpack lists too much to install. Its index may be at most 2 MiB, and list at most 2,000 files and 2 GiB to download. Nothing was created.",
+  "serverCreate.modpack.error.invalid_archive":
+    "That file could not be read as a modpack archive. It may be damaged, incomplete or password-protected. Nothing was created.",
+  "serverCreate.modpack.error.invalid_modpack_index":
+    "That file is not a valid Modrinth modpack: its modrinth.index.json is missing or malformed. Nothing was created.",
+  "serverCreate.modpack.error.unsupported_modpack_loader":
+    "This modpack is for {loaders}. A server can be created only from a pack for one loader, Fabric or Forge. Nothing was created.",
+  "serverCreate.modpack.error.unsupported_modpack_loader_none":
+    "This modpack names no mod loader. A server can be created only from a pack for Fabric or Forge. Nothing was created.",
+  "serverCreate.modpack.error.modpack_host_not_allowed":
+    "A file of this modpack is to be downloaded from {host}. Files are downloaded only over HTTPS from cdn.modrinth.com. Nothing was created.",
+  "serverCreate.modpack.error.modpack_host_not_allowed_unnamed":
+    "A file of this modpack has no download address over HTTPS on cdn.modrinth.com, the only host files are downloaded from. Nothing was created.",
+  "serverCreate.modpack.error.unknown_version":
+    "This modpack is for a Minecraft version that the version catalog does not offer for its loader. Nothing was created.",
+  "serverCreate.modpack.error.invalid_path":
+    "This modpack has a file at a path a server cannot hold, such as one outside the server's folder, a link, or a path that is both a file and a folder. Nothing was created.",
+  "serverCreate.modpack.error.platform_managed_path":
+    "This modpack puts a file under server.properties/, but the platform keeps a plain file at that path. Nothing was created.",
+  "serverCreate.modpack.error.reserved_name":
+    "This modpack has a top-level file whose name starts with .mcsd_generation, which is reserved for the platform. Nothing was created.",
+  "serverCreate.modpack.error.path_too_deep":
+    "This modpack has a file nested deeper than 128 folders. Nothing was created.",
+  "serverCreate.modpack.error.name_too_long":
+    "This modpack has a file whose name is longer than 255 bytes. Nothing was created.",
+  "serverCreate.modpack.error.path_too_long":
+    "This modpack has a file whose path is longer than 847 bytes. Nothing was created.",
+  "serverCreate.modpack.error.invalid_filename":
+    "This modpack has a mod jar whose file name cannot name a mod here, such as one too long. Nothing was created.",
+  "serverCreate.modpack.error.checksum_mismatch":
+    "A file downloaded for this modpack did not match its checksum, so nothing was created. Please try again; if it happens again, the pack's files on Modrinth may have changed.",
+  "serverCreate.modpack.error.catalog_upstream_failed":
+    "Modrinth did not answer, or a download from it failed or took too long. Nothing was created. Please try again later.",
+  "serverCreate.modpack.error.catalog_project_not_found":
+    "That modpack or version is no longer on Modrinth, or the version has no .mrpack file. Nothing was created.",
+  "serverCreate.modpack.error.storage_unavailable":
+    "The mod cache could not be written, so nothing was created. Please try again later.",
+  "serverCreate.modpack.error.plugin_cache_store_unavailable":
+    "This dashboard's storage has no mod cache, so it cannot create a server from a modpack. Ask a platform administrator.",
+  // The creation assigns the port and the join address itself (issue #3022).
+  "serverCreate.modpack.error.address_taken":
+    "Another server took the game port or join address picked for this server while it was being created. Nothing was created. Try again to get a new one.",
+  "serverCreate.modpack.error.slug_exhausted":
+    "No free join address could be found for this server. Nothing was created. Please try again.",
+  // 503 seed_failed (#4068): the row committed but the creation did not finish.
+  "serverCreate.modpack.error.seed_failed":
+    "The server was created, but its creation from the modpack did not finish, so the server is incomplete. Delete it and create it again.",
 
   // Community settings (WEBUI_SPEC.md 6.10) — one contiguous block to minimise
   // merge conflicts with the sibling Roles/Grants/Groups/Audit tab PRs.

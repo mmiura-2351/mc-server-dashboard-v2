@@ -3,8 +3,8 @@ import { t } from "../i18n/index.ts";
 
 // Shared upload progress bar (issue #1207): a percentage-filled bar plus the
 // transferred / total bytes and elapsed time, driven by `useUploadProgress`.
-// Used by the four upload sites (resource packs, backups, files, server import)
-// so the feedback is identical everywhere.
+// Used by every upload site (resource packs, backups, files, plugins, server
+// import, server from a modpack) so the feedback is identical everywhere.
 interface UploadProgressProps {
   loaded: number;
   total: number;

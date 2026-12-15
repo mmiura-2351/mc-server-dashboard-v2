@@ -1442,6 +1442,8 @@ export interface paths {
         /**
          * Install From Catalog
          * @description Install a plugin/mod from the Modrinth catalog (plugin:manage).
+         *
+         *     A ``project_id`` over 64 characters is a 422 before Modrinth is asked.
          */
         post: operations["install_from_catalog_api_communities__community_id__servers__server_id__catalog_install_post"];
         delete?: never;
@@ -1460,6 +1462,8 @@ export interface paths {
         /**
          * Get Catalog Project
          * @description Fetch catalog project detail + compatible versions (plugin:read).
+         *
+         *     An id over 64 characters is a 422 before Modrinth is asked.
          */
         get: operations["get_catalog_project_api_communities__community_id__servers__server_id__catalog_projects__project_id_or_slug__get"];
         put?: never;
@@ -1480,6 +1484,8 @@ export interface paths {
         /**
          * Search Catalog
          * @description Search the Modrinth catalog with auto-applied server facets (plugin:read).
+         *
+         *     A ``q`` over 256 characters is a 422 before Modrinth is asked.
          */
         get: operations["search_catalog_api_communities__community_id__servers__server_id__catalog_search_get"];
         put?: never;
