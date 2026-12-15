@@ -33,9 +33,9 @@ var (
 )
 
 // cleanForgeInstallArtifacts removes every entry of workingDir matching one of
-// execution.ForgeInstallArtifactGlobs, so a subsequent install starts from a
-// clean slate and the re-plan never sees a stale or ambiguous match (issue
-// #1127).
+// execution.ForgeInstallArtifactGlobs for the launch mode, so a subsequent
+// install starts from a clean slate and the re-plan never sees a stale or
+// ambiguous match (issues #1127, #4986).
 //
 // A component that is absent, a plain file, a symlink or anything else that is
 // not a directory has nothing to clean beneath it; the latter two are logged. A
@@ -43,7 +43,7 @@ var (
 // removed, never its target — except a directory, which is left in place and
 // logged. An absent workingDir is not an error. Any other failure is returned,
 // joined, after the rest of the cleanup has run.
-func cleanForgeInstallArtifacts(workingDir string, logger *slog.Logger) error {
+func cleanForgeInstallArtifacts(workingDir string, mode execution.LaunchMode, logger *slog.Logger) error {
 	rootFd, err := nofollow.OpenDir(workingDir)
 	if errors.Is(err, unix.ENOENT) {
 		return nil
@@ -72,7 +72,7 @@ func cleanForgeInstallArtifacts(workingDir string, logger *slog.Logger) error {
 		},
 	}
 	var errs []error
-	for _, glob := range execution.ForgeInstallArtifactGlobs() {
+	for _, glob := range execution.ForgeInstallArtifactGlobs(mode) {
 		errs = append(errs, w.walkAt(rootFd, "", strings.Split(glob, "/")))
 	}
 	return errors.Join(errs...)

@@ -537,7 +537,7 @@ async def _rollback_to_a_deleted_marker_name(doors: _Doors) -> None:
     [version] = await doors.store.list_versions(
         community_id=doors.community, server_id=doors.server, rel_path=_MARKER_NAMED
     )
-    await doors.rollback(_MARKER_NAMED, version)
+    await doors.rollback(_MARKER_NAMED, version.version_id)
 
 
 _MARKER_NAME_DOORS: dict[str, Callable[[_Doors], Awaitable[None]]] = {
@@ -795,7 +795,7 @@ async def test_a_rollback_creating_a_deleted_name_the_rule_refuses_is_refused(
         community_id=odd.community, server_id=odd.server, rel_path=path
     )
 
-    assert await _refusal(odd.rollback(path, version)) == "path_too_deep"
+    assert await _refusal(odd.rollback(path, version.version_id)) == "path_too_deep"
     with pytest.raises(ServerFileNotFoundError):
         await odd.read(path)
 

@@ -411,6 +411,21 @@ func forgeSpec(dir string) execution.InstanceSpec {
 
 const forgeArgsRel = "libraries/net/minecraftforge/forge/1.20.1-47.2.0/unix_args.txt"
 
+// neoforgeArgsRel is where a NeoForge install leaves its args file (issue #4986).
+const neoforgeArgsRel = "libraries/net/neoforged/neoforge/21.1.268/unix_args.txt"
+
+// installerModes are the launch modes that install the server before launching
+// it, each with the loader its crash details name and the args file its install
+// leaves (issue #4986).
+var installerModes = []struct {
+	loader  string
+	mode    execution.LaunchMode
+	argsRel string
+}{
+	{"forge", execution.LaunchModeForgeArgsfile, forgeArgsRel},
+	{"neoforge", execution.LaunchModeNeoForgeArgsfile, neoforgeArgsRel},
+}
+
 func writeArgsfile(t *testing.T, dir string) {
 	t.Helper()
 	p := filepath.Join(dir, filepath.FromSlash(forgeArgsRel))
@@ -444,48 +459,58 @@ func TestForgeContainerArgsfilePresentLaunches(t *testing.T) {
 	drainClosed(inst.Events())
 }
 
-// A Forge start with no args file creates the install container under the
-// distinct mcsd-<id>-install name, runs it, then on success creates+starts the
-// launch container under the deterministic name as the SAME instance (issue #305).
-// The install container is removed before the launch create.
+// A Forge or NeoForge start with no args file creates the install container under
+// the distinct mcsd-<id>-install name, runs it, then on success creates+starts the
+// launch container under the deterministic name as the SAME instance, through the
+// args file that loader's install left (issues #305, #4986). The install
+// container is removed before the launch create.
 func TestForgeContainerInstallThenLaunch(t *testing.T) {
-	dir := t.TempDir()
-	docker := newForgeFakeDocker()
-	d := forgeDriver(docker)
+	for _, tc := range installerModes {
+		t.Run(tc.loader, func(t *testing.T) {
+			dir := t.TempDir()
+			docker := newForgeFakeDocker()
+			d := forgeDriver(docker)
+			spec := forgeSpec(dir)
+			spec.LaunchMode = tc.mode
 
-	inst, err := d.Start(context.Background(), forgeSpec(dir))
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	if inst.Status() != execution.StateStarting {
-		t.Fatalf("Status during install = %v, want starting", inst.Status())
-	}
-	// Only the install container exists so far, under the distinct name.
-	if got := docker.names(); len(got) != 1 || got[0] != "mcsd-s1-install" {
-		t.Fatalf("created containers = %v, want [mcsd-s1-install]", got)
-	}
-	if !hasArg(docker.createSpecs[0].Cmd, "--installServer") {
-		t.Fatalf("install Cmd = %v, want --installServer", docker.createSpecs[0].Cmd)
-	}
+			inst, err := d.Start(context.Background(), spec)
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			if inst.Status() != execution.StateStarting {
+				t.Fatalf("Status during install = %v, want starting", inst.Status())
+			}
+			// Only the install container exists so far, under the distinct name.
+			if got := docker.names(); len(got) != 1 || got[0] != "mcsd-s1-install" {
+				t.Fatalf("created containers = %v, want [mcsd-s1-install]", got)
+			}
+			if !hasArg(docker.createSpecs[0].Cmd, "--installServer") {
+				t.Fatalf("install Cmd = %v, want --installServer", docker.createSpecs[0].Cmd)
+			}
 
-	// The install produces the args file then exits cleanly.
-	writeArgsfile(t, dir)
-	docker.exit("mcsd-s1-install", 0, nil)
+			// The install produces its args files then exits cleanly.
+			plant(t, filepath.Join(dir, "user_jvm_args.txt"), "")
+			plant(t, filepath.Join(dir, filepath.FromSlash(tc.argsRel)), "-x")
+			docker.exit("mcsd-s1-install", 0, nil)
 
-	drainTo(t, inst.Events(), execution.StateRunning)
+			drainTo(t, inst.Events(), execution.StateRunning)
 
-	got := docker.names()
-	if len(got) != 2 || got[0] != "mcsd-s1-install" || got[1] != "mcsd-s1" {
-		t.Fatalf("created containers = %v, want [mcsd-s1-install mcsd-s1]", got)
+			got := docker.names()
+			if len(got) != 2 || got[0] != "mcsd-s1-install" || got[1] != "mcsd-s1" {
+				t.Fatalf("created containers = %v, want [mcsd-s1-install mcsd-s1]", got)
+			}
+			if !docker.wasRemoved("mcsd-s1-install") {
+				t.Fatal("install container must be removed after it exits")
+			}
+			want := []string{"java", "-Duser.home=" + containerHomeDir,
+				"@" + containerWorkDir + "/user_jvm_args.txt", "@" + containerWorkDir + "/" + tc.argsRel, "nogui"}
+			if got := docker.createSpecs[1].Cmd; !slices.Equal(got, want) {
+				t.Fatalf("launch Cmd = %v, want %v", got, want)
+			}
+			docker.exit("mcsd-s1", 0, nil)
+			drainClosed(inst.Events())
+		})
 	}
-	if !docker.wasRemoved("mcsd-s1-install") {
-		t.Fatal("install container must be removed after it exits")
-	}
-	if !hasArg(docker.createSpecs[1].Cmd, "@"+containerWorkDir+"/"+forgeArgsRel) {
-		t.Fatalf("launch Cmd = %v, want the @argsfile", docker.createSpecs[1].Cmd)
-	}
-	docker.exit("mcsd-s1", 0, nil)
-	drainClosed(inst.Events())
 }
 
 // Both the Forge install container and the post-install launch container carry
@@ -1054,33 +1079,39 @@ func TestForgeInstallContainersJoinTheServersNetwork(t *testing.T) {
 }
 
 // All install attempts fail: the instance crashes with an attempt-count message
-// (issue #1128).
+// that names the loader the install was for (issues #1128, #4986).
 func TestForgeInstallRetryExhausted(t *testing.T) {
 	prev := installRetryBackoff
 	installRetryBackoff = []time.Duration{time.Millisecond, time.Millisecond}
 	t.Cleanup(func() { installRetryBackoff = prev })
 
-	dir := t.TempDir()
-	docker := newForgeFakeDocker()
-	installID := "mcsd-s1-install"
-	docker.waitGates[installID] = make(chan waitResult, 3)
-	docker.waitGates[installID] <- waitResult{code: 1}
-	docker.waitGates[installID] <- waitResult{code: 1}
-	docker.waitGates[installID] <- waitResult{code: 1}
-	d := forgeDriver(docker)
+	for _, tc := range installerModes {
+		t.Run(tc.loader, func(t *testing.T) {
+			dir := t.TempDir()
+			docker := newForgeFakeDocker()
+			installID := "mcsd-s1-install"
+			docker.waitGates[installID] = make(chan waitResult, 3)
+			docker.waitGates[installID] <- waitResult{code: 1}
+			docker.waitGates[installID] <- waitResult{code: 1}
+			docker.waitGates[installID] <- waitResult{code: 1}
+			d := forgeDriver(docker)
+			spec := forgeSpec(dir)
+			spec.LaunchMode = tc.mode
 
-	inst, err := d.Start(context.Background(), forgeSpec(dir))
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
+			inst, err := d.Start(context.Background(), spec)
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
 
-	ev := drainToEvent(t, inst.Events(), execution.StateCrashed)
-	if !strings.Contains(ev.Detail, "after 3 attempts") {
-		t.Fatalf("crash detail = %q, want 'after 3 attempts'", ev.Detail)
-	}
-	// 3 install containers, no launch.
-	if got := docker.names(); len(got) != 3 {
-		t.Fatalf("created containers = %v, want 3 install attempts", got)
+			ev := drainToEvent(t, inst.Events(), execution.StateCrashed)
+			if want := tc.loader + " install failed after 3 attempts: installer exited with code 1"; ev.Detail != want {
+				t.Fatalf("crash detail = %q, want %q", ev.Detail, want)
+			}
+			// 3 install containers, no launch.
+			if got := docker.names(); len(got) != 3 {
+				t.Fatalf("created containers = %v, want 3 install attempts", got)
+			}
+		})
 	}
 }
 
