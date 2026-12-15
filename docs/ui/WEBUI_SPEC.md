@@ -886,7 +886,8 @@ profile edit, password change, account deletion.
 tiles (community WS); community rename/delete.
 
 **Server operations** — create (wizard: type/version → config/EULA),
-import ZIP, export ZIP, start/stop/force-stop/restart, delete,
+import ZIP, create from a Modrinth modpack, export ZIP,
+start/stop/force-stop/restart, delete,
 live status & uptime via WS, RCON console with command history, live log
 viewer (follow/pause/filter), metrics strip (CPU/mem/players), online
 players' names.
