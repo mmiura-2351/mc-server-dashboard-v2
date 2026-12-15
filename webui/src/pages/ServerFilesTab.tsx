@@ -2644,11 +2644,18 @@ function Viewer({
   // the 4 MiB the API reads (#5044). The head stays, for its Download and
   // History, and the cached content, from before a rollback to a version over
   // 4 MiB say, is neither shown nor offered to a Save. A draft keeps the
-  // editor, as for a file gone.
+  // editor, as for a file gone. A refetch of a read that left no data forgets
+  // its error, so the last settled read's verdict is kept: the head and an
+  // open History drawer stay through a rollback or a focus refetch.
+  const refusedForSize =
+    content.error instanceof ApiError && content.error.status === 413;
+  const [settledTooLarge, setSettledTooLarge] = useState(refusedForSize);
+  if (contentState.kind !== "pending" && refusedForSize !== settledTooLarge) {
+    setSettledTooLarge(refusedForSize);
+  }
   const contentTooLarge =
     draft === null &&
-    content.error instanceof ApiError &&
-    content.error.status === 413;
+    (contentState.kind === "pending" ? settledTooLarge : refusedForSize);
 
   // A 403 read means the cached capabilities are stale (#3361).
   useEffect(() => {
@@ -2657,7 +2664,7 @@ function Viewer({
     }
   }, [content.isError, content.error, onForbidden]);
 
-  if (contentState.kind === "pending") {
+  if (contentState.kind === "pending" && !contentTooLarge) {
     return <p className="sub">{t("files.loading")}</p>;
   }
   // Error when there is nothing to show (initial load failed) or the file is
