@@ -2612,6 +2612,7 @@ function Viewer({
     }) > 0;
 
   const save = useMutation({
+    mutationKey: saveKey(communityId, serverId, path),
     // Written back in the charset the file was read in (issue #2851).
     mutationFn: async ({ text, charset }: DecodedText) => {
       const content_base64 = encodeTextBase64(text, charset);
@@ -2623,21 +2624,13 @@ function Viewer({
     },
     onSuccess: (content_base64, { text }) => {
       showToast(t("files.saved"), "success");
-      if (queryClient.getQueryData(contentKey) === undefined) {
-        // A rollback dropped the cached text, and the read after it may have
-        // started before this write. An invalidate would reuse that read, so
-        // the read starts over (#5117).
-        queryClient.resetQueries({ queryKey: contentKey });
-      } else {
-        // The saved bytes replace the cached ones before the draft goes, so
-        // the editor never falls back to the old text during the refetch
-        // (#4295).
-        queryClient.setQueryData<FileContent>(
-          contentKey,
-          (old) => old && { ...old, content_base64 },
-        );
-        queryClient.invalidateQueries({ queryKey: contentKey });
-      }
+      // The saved bytes replace the cached ones before the draft goes, so the
+      // editor never falls back to the old text during the refetch (#4295).
+      queryClient.setQueryData<FileContent>(
+        contentKey,
+        (old) => old && { ...old, content_base64 },
+      );
+      queryClient.invalidateQueries({ queryKey: contentKey });
       // Text typed since the click on Save is a new draft: keep it.
       setDraft((current) => (current === text ? null : current));
     },
@@ -2888,6 +2881,11 @@ function versionContentKey(
 /** The key of a file's rollback, which its viewers wait on (#5117). */
 function rollbackKey(communityId: string, serverId: string, path: string) {
   return ["files", "rollback", communityId, serverId, path];
+}
+
+/** The key of a file's save, which its rollback waits on (#5117). */
+function saveKey(communityId: string, serverId: string, path: string) {
+  return ["files", "save", communityId, serverId, path];
 }
 
 /** One version's content read, shared by the preview and the diff view. */
@@ -3186,6 +3184,13 @@ function HistoryDrawer({
       ? heldReason
       : null;
   const refusalId = useId();
+  // A rollback of the file in flight, from this drawer or one closed since,
+  // holds the confirm, and so does a save in flight: one that answered after
+  // the rollback would put the text from before it back (#5117).
+  const busy =
+    useIsMutating({ mutationKey: rollbackKey(communityId, serverId, path) }) +
+      useIsMutating({ mutationKey: saveKey(communityId, serverId, path) }) >
+    0;
 
   const historyKey = ["files", "history", communityId, serverId, path];
   const history = useQuery({
@@ -3311,7 +3316,7 @@ function HistoryDrawer({
               <button
                 type="button"
                 className="btn danger"
-                disabled={rollback.isPending || refusalReason !== null}
+                disabled={busy || refusalReason !== null}
                 aria-describedby={
                   refusalReason !== null ? refusalId : undefined
                 }

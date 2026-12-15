@@ -1380,21 +1380,22 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   first, since a download needs it stopped. The read's `413 file_too_large`
   decides, whatever size the listing shows. One that answers a refetch drops
   the cached text as a `404` does, unless the editor holds a draft, which
-  stays to be saved. While a rollback of the file is in flight, no viewer of
-  the file takes typing or a Save, one reopened meanwhile included. When the
-  rollback succeeds, the open viewer's draft goes. If the history drawer has
-  read the version's text, for its preview or for "Show changes", that text
-  replaces the cached one at once (#4097). Otherwise, as always for a
-  version over 4 MiB, which has no preview, the tab drops the text it held
-  for the file: the viewer, still open or closed and reopened, says
-  "Loading…" in place of the editor until the file is read again, then shows
-  the new text or the read's error, and meanwhile the newest row's "Show
-  changes" is disabled. A file that was itself over 4 MiB keeps its hint
-  instead, and that row stays enabled, until the read lands. A save that
-  answers during that read is read after it. So no text from before the
-  rollback is offered to a Save over it (#5117). The history drawer's
-  preview of a version over 4 MiB says it is too large to preview, from the
-  same `413`.
+  stays to be saved. While a save or a rollback of the file is in flight,
+  the rollback's confirm is disabled, in any History drawer of the file.
+  While a rollback is in flight, no viewer of the file takes typing or a
+  Save, one reopened meanwhile included. When the rollback succeeds, the
+  open viewer's draft goes. If the history drawer has read the version's
+  text, for its preview or for "Show changes", that text replaces the
+  cached one at once (#4097). Otherwise, as always for a version over
+  4 MiB, which has no preview, the tab drops the text it held for the file
+  until the file is read again. Meanwhile the viewer left open keeps its
+  head and says "Loading…" in place of the editor, with the newest row's
+  "Show changes" disabled, or, if the file was itself over 4 MiB, keeps its
+  hint, with that row enabled. A viewer closed and reopened says only
+  "Loading…". Then the viewer shows the new text or the read's error. So no
+  text from before the rollback is offered to a Save over it (#5117). The
+  history drawer's preview of a version over 4 MiB says it is too large to
+  preview, from the same `413`.
 - A folder whose listing answers 404 is gone: on the object backend a folder
   exists only while it holds a file, so deleting or moving its last one removes
   it (`STORAGE.md` Section 3.4). The tab then moves up to the nearest folder
