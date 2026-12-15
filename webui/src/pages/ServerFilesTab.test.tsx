@@ -2555,6 +2555,148 @@ describe("ServerFilesTab history + rollback", () => {
     );
   });
 
+  // A viewer reopened while the rollback of a version the drawer read is in
+  // flight takes no typing until it answers (#5117), so no draft of the text
+  // from before the rollback outlives it.
+  it("offers no save of the old text typed into a viewer reopened while the rollback of a previewed version is in flight (#5117)", async () => {
+    let reads = 0;
+    let landed: (value: unknown) => void = () => {};
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files/version")) {
+        return Promise.resolve({
+          path: "a.txt",
+          content_base64: encodeUtf8Base64("restored\n"),
+        });
+      }
+      if (path.includes("/files/history")) {
+        return Promise.resolve({ path: "a.txt", versions: [version(VID1)] });
+      }
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        reads += 1;
+        return Promise.resolve({
+          path: "a.txt",
+          content_base64: encodeUtf8Base64(
+            reads <= 2 ? "current\n" : "restored\n",
+          ),
+        });
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(listing([{ name: "a.txt", kind: "file" }]));
+      }
+      return Promise.resolve(server());
+    });
+    mockApi.post.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          landed = resolve;
+        }),
+    );
+    renderPage();
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
+    fireEvent.click(
+      await screen.findByText(versionDate(VID1).toLocaleString()),
+    );
+    await screen.findByDisplayValue(/restored/);
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.history.preview.close") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.history.rollback") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.rollback.confirm") }),
+    );
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalled());
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.closeViewer") }),
+    );
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    await waitFor(() => expect(reads).toBe(2));
+    fireEvent.change(editor, { target: { value: "current\ntyped\n" } });
+    await act(async () => {
+      landed(undefined);
+    });
+
+    await screen.findByText(t("files.rolledBack"));
+    await waitFor(() => expect(editor).toHaveValue("restored\n"));
+    expect(
+      screen.getByRole("button", { name: t("files.save") }),
+    ).toBeDisabled();
+  });
+
+  // A save that answers while a rollback's read is in flight is read after:
+  // that read may have started before the save's write (#5117).
+  it("reads the file again after a save that answers during a rollback's read (#5117)", async () => {
+    let reads = 0;
+    let saved: (value: unknown) => void = () => {};
+    let answer: (content: unknown) => void = () => {};
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files/history")) {
+        return Promise.resolve({ path: "a.txt", versions: [version(VID1)] });
+      }
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        reads += 1;
+        if (reads === 2) {
+          return new Promise((resolve) => {
+            answer = resolve;
+          });
+        }
+        return Promise.resolve({
+          path: "a.txt",
+          content_base64: encodeUtf8Base64(
+            reads === 1 ? "current\n" : "server-truth\n",
+          ),
+        });
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(listing([{ name: "a.txt", kind: "file" }]));
+      }
+      return Promise.resolve(server());
+    });
+    mockApi.put.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          saved = resolve;
+        }),
+    );
+    mockApi.post.mockResolvedValue(undefined);
+    renderPage();
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.change(editor, { target: { value: "current\ntyped\n" } });
+    fireEvent.click(screen.getByRole("button", { name: t("files.save") }));
+    fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("files.history.rollback") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.rollback.confirm") }),
+    );
+    await screen.findByText(t("files.rolledBack"));
+    await waitFor(() => expect(reads).toBe(2));
+    await act(async () => {
+      saved(undefined);
+    });
+    await act(async () => {
+      answer({ path: "a.txt", content_base64: encodeUtf8Base64("restored\n") });
+    });
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    expect(await screen.findByLabelText(t("files.editorLabel"))).toHaveValue(
+      "server-truth\n",
+    );
+    expect(reads).toBe(3);
+  });
+
   it("shows a not-previewable message for a binary version", async () => {
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("/files/version")) {
