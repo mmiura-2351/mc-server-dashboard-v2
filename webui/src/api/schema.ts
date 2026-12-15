@@ -2300,11 +2300,21 @@ export interface paths {
          * Resolve Plugin Dependencies
          * @description Plan dependency auto-resolution (plugin:read, issue #1309).
          *
-         *     Computes the transitive closure of the server's required deps: each is
-         *     classified already-satisfied (present in range), needs-import (a Modrinth
-         *     project@version to install), or unresolvable (no Modrinth match). A dep is
-         *     blocked when it is conflicting (it conflicts with another plugin) or only
-         *     blocked imports require it. Read-only: nothing is downloaded or installed.
+         *     Computes the transitive closure of the server's required deps. Each entry's
+         *     ``status`` is one of:
+         *
+         *     * ``already_satisfied`` -- present in range.
+         *     * ``needs_enable`` -- only disabled plugins provide it, and an enabled plugin
+         *       or an import requires it; ``disabled_providers`` names them.
+         *     * ``needs_import`` -- a Modrinth project@version to install
+         *       (``will_import``).
+         *     * ``unresolvable`` -- no Modrinth match.
+         *     * ``depth_exceeded`` -- missing at ``depth`` 10 or deeper, so it is
+         *       reported rather than looked up.
+         *
+         *     A dep is blocked when it is conflicting (it conflicts with another plugin)
+         *     or only blocked imports require it. Read-only: nothing is downloaded or
+         *     installed.
          */
         post: operations["resolve_plugin_dependencies_api_communities__community_id__servers__server_id__plugins_resolve_post"];
         delete?: never;
