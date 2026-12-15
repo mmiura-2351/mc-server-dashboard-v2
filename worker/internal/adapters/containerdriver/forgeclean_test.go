@@ -46,7 +46,7 @@ func plant(t *testing.T, path, content string) {
 func cleanForge(t *testing.T, workingDir string) (string, error) {
 	t.Helper()
 	logged := &syncBuffer{}
-	err := cleanForgeInstallArtifacts(workingDir, slog.New(slog.NewTextHandler(logged, nil)))
+	err := cleanForgeInstallArtifacts(workingDir, execution.LaunchModeForgeArgsfile, slog.New(slog.NewTextHandler(logged, nil)))
 	return logged.String(), err
 }
 
@@ -435,29 +435,55 @@ func TestCleanForgeInstallArtifactsReportsAFailedRemoveAndContinues(t *testing.T
 	assertGone(t, filepath.Join(dir, "forge-1.12.2-14.23.5.2860.jar"))
 }
 
-// Start cleans before it creates the install container: a legacy jar left by an
-// earlier install is gone by then, so the jar this install produces is the only
-// match and the launch is not ambiguous (issue #1127).
+// Start cleans before it creates the install container: what an earlier install
+// left to launch (a legacy Forge jar, the args file of an earlier NeoForge build)
+// is gone by then, so what this install produces is the only match and the
+// launch is not ambiguous (issues #1127, #4986).
 func TestForgeStartCleansStaleArtifactsBeforeTheInstall(t *testing.T) {
-	dir := t.TempDir()
-	stale := filepath.Join(dir, "forge-1.12.2-14.23.5.2859.jar")
-	plant(t, stale, "x")
-	docker := newForgeFakeDocker()
-	docker.onCreateHook = func(spec CreateSpec) {
-		if spec.Name == "mcsd-s1-install" {
-			assertGone(t, stale)
-			plant(t, filepath.Join(dir, "forge-1.12.2-14.23.5.2860.jar"), "x")
-		}
-	}
+	for _, tc := range []struct {
+		name          string
+		mode          execution.LaunchMode
+		stale, fresh  string
+		launchWithArg string
+	}{
+		{
+			name: "forge", mode: execution.LaunchModeForgeArgsfile,
+			stale: "forge-1.12.2-14.23.5.2859.jar", fresh: "forge-1.12.2-14.23.5.2860.jar",
+			launchWithArg: containerWorkDir + "/forge-1.12.2-14.23.5.2860.jar",
+		},
+		{
+			name: "neoforge", mode: execution.LaunchModeNeoForgeArgsfile,
+			stale: "libraries/net/neoforged/neoforge/21.1.267/unix_args.txt", fresh: neoforgeArgsRel,
+			launchWithArg: "@" + containerWorkDir + "/" + neoforgeArgsRel,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			stale := filepath.Join(dir, filepath.FromSlash(tc.stale))
+			plant(t, stale, "x")
+			docker := newForgeFakeDocker()
+			docker.onCreateHook = func(spec CreateSpec) {
+				if spec.Name == "mcsd-s1-install" {
+					assertGone(t, stale)
+					plant(t, filepath.Join(dir, filepath.FromSlash(tc.fresh)), "x")
+				}
+			}
+			spec := forgeSpec(dir)
+			spec.LaunchMode = tc.mode
 
-	inst, err := forgeDriver(docker).Start(context.Background(), forgeSpec(dir))
-	if err != nil {
-		t.Fatalf("Start: %v", err)
+			inst, err := forgeDriver(docker).Start(context.Background(), spec)
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			docker.exit("mcsd-s1-install", 0, nil)
+			drainTo(t, inst.Events(), execution.StateRunning)
+			if launch := docker.createSpecs[len(docker.createSpecs)-1]; launch.Name != "mcsd-s1" || !hasArg(launch.Cmd, tc.launchWithArg) {
+				t.Fatalf("launch = %s %v, want mcsd-s1 launching %s", launch.Name, launch.Cmd, tc.launchWithArg)
+			}
+			docker.exit("mcsd-s1", 0, nil)
+			drainClosed(inst.Events())
+		})
 	}
-	docker.exit("mcsd-s1-install", 0, nil)
-	drainTo(t, inst.Events(), execution.StateRunning)
-	docker.exit("mcsd-s1", 0, nil)
-	drainClosed(inst.Events())
 }
 
 // A retry cleans what the failed attempt left: an args file written by the first
@@ -503,68 +529,82 @@ func TestForgeInstallRetryCleansTheFailedAttemptsArtifacts(t *testing.T) {
 // the stale-artifact cleanup unlinks anything: the cleanup writes the working
 // set, so it comes after the leftover/quiescence gate (issue #3680). The
 // leftover is stopped and removed once, with what it wrote still in place; then
-// the cleanup and the install run.
+// the cleanup and the install run. A NeoForge start passes the same gate (issue
+// #4986).
 func TestForgeStartEndsARecordedInstallerBeforeCleaningArtifacts(t *testing.T) {
-	dir := t.TempDir()
-	jar := filepath.Join(dir, "forge-1.12.2-14.23.5.2859.jar")
-	docker := newForgeFakeDocker()
-	docker.reportsState = true
-	docker.startStallIDs = map[string]bool{forgeInstallID: true}
-	docker.removeErrIDs = map[string]error{forgeInstallID: errors.New("daemon busy")}
-	d := stalledCallForgeDriver(docker, &syncBuffer{})
-	d.initialInstallStartTimeout = 20 * time.Millisecond
-	if err := startWithin(context.Background(), t, d, forgeSpec(dir)); !strings.Contains(err.Error(), "install container start timed out") {
-		t.Fatalf("first start err = %v, want the installer start's timeout", err)
-	}
-	if got := unremovedOf(d, "s1"); !slices.Equal(got, []string{forgeInstallID}) {
-		t.Fatalf("recorded = %v, want the installer the start left running", got)
-	}
-	// The installer left running goes on writing the working set.
-	plant(t, jar, "x")
+	for _, tc := range []struct {
+		name            string
+		mode            execution.LaunchMode
+		artifact, fresh string
+	}{
+		{"forge", execution.LaunchModeForgeArgsfile, "forge-1.12.2-14.23.5.2859.jar", forgeArgsRel},
+		{"neoforge", execution.LaunchModeNeoForgeArgsfile, "libraries/net/neoforged/neoforge/21.1.267/unix_args.txt", neoforgeArgsRel},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			artifact := filepath.Join(dir, filepath.FromSlash(tc.artifact))
+			spec := forgeSpec(dir)
+			spec.LaunchMode = tc.mode
+			docker := newForgeFakeDocker()
+			docker.reportsState = true
+			docker.startStallIDs = map[string]bool{forgeInstallID: true}
+			docker.removeErrIDs = map[string]error{forgeInstallID: errors.New("daemon busy")}
+			d := stalledCallForgeDriver(docker, &syncBuffer{})
+			d.initialInstallStartTimeout = 20 * time.Millisecond
+			if err := startWithin(context.Background(), t, d, spec); !strings.Contains(err.Error(), "install container start timed out") {
+				t.Fatalf("first start err = %v, want the installer start's timeout", err)
+			}
+			if got := unremovedOf(d, "s1"); !slices.Equal(got, []string{forgeInstallID}) {
+				t.Fatalf("recorded = %v, want the installer the start left running", got)
+			}
+			// The installer left running goes on writing the working set.
+			plant(t, artifact, "x")
 
-	var (
-		mu    sync.Mutex
-		calls []string
-	)
-	record := func(call string) {
-		_, err := os.Lstat(jar)
-		mu.Lock()
-		calls = append(calls, fmt.Sprintf("%s, artifact present: %t", call, err == nil))
-		mu.Unlock()
-	}
-	docker.mu.Lock()
-	docker.startStallIDs, docker.removeErrIDs = nil, nil
-	docker.onStopOrRemove = func(call, id string) {
-		if id == forgeInstallID {
-			record(call)
-		}
-	}
-	docker.onCreateHook = func(spec CreateSpec) {
-		if spec.Name == forgeInstallID {
-			record("create")
-		}
-	}
-	docker.mu.Unlock()
+			var (
+				mu    sync.Mutex
+				calls []string
+			)
+			record := func(call string) {
+				_, err := os.Lstat(artifact)
+				mu.Lock()
+				calls = append(calls, fmt.Sprintf("%s, artifact present: %t", call, err == nil))
+				mu.Unlock()
+			}
+			docker.mu.Lock()
+			docker.startStallIDs, docker.removeErrIDs = nil, nil
+			docker.onStopOrRemove = func(call, id string) {
+				if id == forgeInstallID {
+					record(call)
+				}
+			}
+			docker.onCreateHook = func(spec CreateSpec) {
+				if spec.Name == forgeInstallID {
+					record("create")
+				}
+			}
+			docker.mu.Unlock()
 
-	next, err := d.Start(context.Background(), forgeSpec(dir))
-	if err != nil {
-		t.Fatalf("next Start: %v, want the leftover installer ended and the install started", err)
+			next, err := d.Start(context.Background(), spec)
+			if err != nil {
+				t.Fatalf("next Start: %v, want the leftover installer ended and the install started", err)
+			}
+			mu.Lock()
+			got := slices.Clone(calls)
+			mu.Unlock()
+			want := []string{"stop, artifact present: true", "remove, artifact present: true", "create, artifact present: false"}
+			if !slices.Equal(got, want) {
+				t.Fatalf("calls = %q, want %q", got, want)
+			}
+			if got := unremovedOf(d, "s1"); len(got) != 0 {
+				t.Fatalf("recorded = %v, want the record cleared", got)
+			}
+			plant(t, filepath.Join(dir, filepath.FromSlash(tc.fresh)), "-x")
+			docker.exit(forgeInstallID, 0, nil)
+			drainTo(t, next.Events(), execution.StateRunning)
+			docker.exit("mcsd-s1", 0, nil)
+			awaitStreamClosed(t, next.Events())
+		})
 	}
-	mu.Lock()
-	got := slices.Clone(calls)
-	mu.Unlock()
-	want := []string{"stop, artifact present: true", "remove, artifact present: true", "create, artifact present: false"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("calls = %q, want %q", got, want)
-	}
-	if got := unremovedOf(d, "s1"); len(got) != 0 {
-		t.Fatalf("recorded = %v, want the record cleared", got)
-	}
-	writeArgsfile(t, dir)
-	docker.exit(forgeInstallID, 0, nil)
-	drainTo(t, next.Events(), execution.StateRunning)
-	docker.exit("mcsd-s1", 0, nil)
-	awaitStreamClosed(t, next.Events())
 }
 
 // A start the leftover/quiescence gate refuses cleans nothing: a container of

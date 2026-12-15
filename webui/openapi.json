@@ -644,6 +644,42 @@
         "title": "BackupStatisticsResponse",
         "type": "object"
       },
+      "Body_create_server_from_modpack_api_communities__community_id__servers_modpack_post": {
+        "properties": {
+          "accept_eula": {
+            "default": false,
+            "title": "Accept Eula",
+            "type": "boolean"
+          },
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          },
+          "memory_limit_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Limit Mb"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "name"
+        ],
+        "title": "Body_create_server_from_modpack_api_communities__community_id__servers_modpack_post",
+        "type": "object"
+      },
       "Body_import_server_api_communities__community_id__servers_import_post": {
         "properties": {
           "file": {
@@ -2300,6 +2336,71 @@
           "missing"
         ],
         "title": "MissingRegionDirectoryResponse",
+        "type": "object"
+      },
+      "ModpackServerResponse": {
+        "properties": {
+          "modpack": {
+            "$ref": "#/components/schemas/ModpackSummary"
+          },
+          "server": {
+            "$ref": "#/components/schemas/ServerResponse"
+          }
+        },
+        "required": [
+          "server",
+          "modpack"
+        ],
+        "title": "ModpackServerResponse",
+        "type": "object"
+      },
+      "ModpackSummary": {
+        "description": "What a creation from a modpack did (issue #4987).\n\n``loader`` and ``loader_version`` are what the pack asked for; the server\nruns the loader build the platform resolves. ``mods`` counts the plugin rows\nmade, ``client_only`` those of them not deployed, ``files`` the other files\nwritten and ``skipped`` the client-only files not fetched.",
+        "properties": {
+          "client_only": {
+            "title": "Client Only",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "loader": {
+            "title": "Loader",
+            "type": "string"
+          },
+          "loader_version": {
+            "title": "Loader Version",
+            "type": "string"
+          },
+          "mods": {
+            "title": "Mods",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "version_id": {
+            "title": "Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version_id",
+          "loader",
+          "loader_version",
+          "mods",
+          "client_only",
+          "files",
+          "skipped"
+        ],
+        "title": "ModpackSummary",
         "type": "object"
       },
       "PlatformAdminRequest": {
@@ -8269,7 +8370,7 @@
     },
     "/api/communities/{community_id}/servers/import": {
       "post": {
-        "description": "Import a whole server from a ZIP export (server:create, issue #274).\n\nMultipart: the ``file`` is the export zip; ``name`` comes from the request (the\nname is NOT taken from the metadata, so the usual uniqueness 409 applies). The\narchive's ``export_metadata.json`` is parsed and validated (wrong/missing format\nor malformed -> 422 ``invalid_export_metadata``; the server_type/version run the\nSAME create-path validator). A row is created with an auto-assigned game port\n(#243); ``accept_eula`` is never implied. The archive contents then publish as\nthe initial working set through the hardened extraction (zip-slip / size / entry\ncaps -> 413 / 422). A publish failure after the row commits is 503\n``seed_failed``: the row cannot start, as its working set is only what was\nwritten (issue #4065); delete it and import again. The 503 carries a\n``server_id`` only while the row still exists: once the import's lifecycle\nlock is lost, a delete can remove the server, which leaves nothing to delete\n(issue #4416).\n\n**The caps (issue #4988).** An archive whose members decompress to more than\n8 GiB in all, the size a backup is held to, or that holds more than 10,000\nmembers, directories and ``export_metadata.json`` included, is 413\n``file_too_large``, refused before the row is created. So is a file part over\n8,618,803,200 bytes, which is what the export writes of a working set at both\ncaps whose data deflate cannot shrink: 8 GiB, plus 8 MiB, plus 2 KiB for each\nmember. The request body limit is that plus 1 MiB of multipart envelope. A\nzip directory larger than 10,000 members' (2 KiB each) is refused the same\nway, before the archive is opened, and so is a root ``server.properties``\nover 4 MiB, the most the Worker reads.\n\n**An archive that does not read (issue #3769).** A body the zip reader fails\non \u2014 not a zip at all, cut short, damage the reader detects in a member, or an\nencrypted member, the metadata included \u2014 is 422 ``invalid_archive``, refused\nbefore the row is created, so nothing is left behind.\n\n**No directory may stand at the root ``server.properties`` path (issue\n#2869).** A member named ``server.properties/\u2026`` would publish that name as a\ndirectory, which the platform's own writes cannot survive; it is 422\n``platform_managed_path``, the same answer the files-API doors give. Like every\nother archive rejection it fires before the row is created, so nothing is left\nbehind. Only the ROOT name is guarded: a nested\n``backups/server.properties/\u2026`` member is ordinary user data.\n\n**The generation marker's name is reserved (issue #3433).** A member at a\nroot name starting ``.mcsd_generation`` \u2014 the Worker's generation marker \u2014 or\nunder one is 422 ``reserved_name``, refused before the row is created rather\nthan dropped. A same-named member deeper in the tree is ordinary user data.\n\n**The member-name rule (issue #3973).** A member more than 128 directory\nlevels deep (the root is level 0 and only directories count) is 422\n``path_too_deep``, one with a component past 255 bytes in UTF-8\n``name_too_long`` and one with a path past 847 bytes ``path_too_long``,\nrefused before the row is created. The characters the files-API writes refuse\nare not refused here: an export carries the names its working set held,\nexcept that it leaves out a file or directory whose own name carries a C0\ncontrol character or DEL, and a name that is not UTF-8 (a directory with\neverything below it, either way), and logs a ``WARNING`` naming each\n(issues #4814, #4991, #4586). A\nmember whose name carries a C0 control character or DEL, which the write that\npublishes the member refuses (STORAGE.md Section 6), is 422\n``invalid_archive``, refused before the row is created too (issue #4008),\nand so is a member that names the working-set\nroot, ``.`` say (issue #4002), or one below a path another member is the file\nat, ``a/b`` beside ``a`` (issue #4255).\n\nA racer taking the auto-assigned game port between the assignment and the\ncommit that inserts the row makes the import pick a port again, once (issue\n#4544); a second loss is 409 ``port_taken``. A racer taking the slug there is\n409 ``slug_taken``, and an exhausted slug retry budget is 503\n``slug_exhausted`` (issue #3022) \u2014 the same answers create gives for the same\nconditions.\n\n**Only a few archive uploads at a time (issue #3912).** This route reads the\narchive on the small pool the backup upload and the files upload's extract\nvalidate on, and counts toward the limit they share: at most four archive\nuploads at a time across the three routes. One past that is 503\n``upload_busy``, refused before its body is read, with no server\ncreated; sending it again shortly is the remedy.\n\n**The name is checked first (issue #3988).** A ``name`` the server-name rule\nrefuses, one over 100 characters included (issue #3915), is 422\n``invalid_server_name``, before a slot is taken or the archive is read.\n\n**Plugin entries are checked (issue #3988).** A plugin entry of the metadata\nwhose ``filename`` the plugin upload's rule refuses once sanitized, such as\none over 246 bytes in UTF-8 (issue #4232), or whose ``rel_path`` is no safe\nrelative path, is 422 ``invalid_export_metadata``, refused before the row is\ncreated. So is one whose ``rel_path`` is not ``<content dir>/<name>`` for the\narchive's server type (``mods/`` or ``plugins/``; a vanilla archive carries\nnone), whose ``<name>``, less the ``.disabled`` a disabled plugin's carries,\nis over 246 bytes (issue #4232), whose ``rel_path`` is another entry's, whose\n``loader_type``, ``source`` or ``side`` is not one of its values, or which\ncarries a NUL or a lone surrogate in a field stored as it is given, at any\ndepth (issue #4002); the file name and the display name are made to fit\ninstead. An entry's ``\"display_name\": null`` is taken as a missing one. An\nentry whose ``size_bytes`` is neither ``null`` nor a 64-bit integer, whose\n``sha256`` is over 64 characters, whose ``checksum_sha512`` is over 2,692 bytes\nin UTF-8, or which carries a NaN or an infinity in a JSON field, at any depth,\nis refused the same way (issue #4262), and so is one with a field nested more\nthan 8 levels deep, a scalar counted as one level and each list or object\naround it as one more (issue #4332).",
+        "description": "Import a whole server from a ZIP export (server:create, issue #274).\n\nMultipart: the ``file`` is the export zip; ``name`` comes from the request (the\nname is NOT taken from the metadata, so the usual uniqueness 409 applies). The\narchive's ``export_metadata.json`` is parsed and validated (wrong/missing format\nor malformed -> 422 ``invalid_export_metadata``; the server_type/version run the\nSAME create-path validator). A row is created with an auto-assigned game port\n(#243); ``accept_eula`` is never implied. The archive contents then publish as\nthe initial working set through the hardened extraction (zip-slip / size / entry\ncaps -> 413 / 422). A publish failure after the row commits is 503\n``seed_failed``: the row cannot start, as its working set is only what was\nwritten (issue #4065); delete it and import again. The 503 carries a\n``server_id`` only while the row still exists: once the import's lifecycle\nlock is lost, a delete can remove the server, which leaves nothing to delete\n(issue #4416).\n\n**The caps (issue #4988).** An archive whose members decompress to more than\n8 GiB in all, the size a backup is held to, or that holds more than 10,000\nmembers, directories and ``export_metadata.json`` included, is 413\n``file_too_large``, refused before the row is created. So is a file part over\n8,618,803,200 bytes, which is what the export writes of a working set at both\ncaps whose data deflate cannot shrink: 8 GiB, plus 8 MiB, plus 2 KiB for each\nmember. The request body limit is that plus 1 MiB of multipart envelope. A\nzip directory larger than 10,000 members' (2 KiB each) is refused the same\nway, before the archive is opened, and so is a root ``server.properties``\nover 4 MiB, the most the Worker reads.\n\n**An archive that does not read (issue #3769).** A body the zip reader fails\non \u2014 not a zip at all, cut short, damage the reader detects in a member, or an\nencrypted member, the metadata included \u2014 is 422 ``invalid_archive``, refused\nbefore the row is created, so nothing is left behind.\n\n**No directory may stand at the root ``server.properties`` path (issue\n#2869).** A member named ``server.properties/\u2026`` would publish that name as a\ndirectory, which the platform's own writes cannot survive; it is 422\n``platform_managed_path``, the same answer the files-API doors give. Like every\nother archive rejection it fires before the row is created, so nothing is left\nbehind. Only the ROOT name is guarded: a nested\n``backups/server.properties/\u2026`` member is ordinary user data.\n\n**The generation marker's name is reserved (issue #3433).** A member at a\nroot name starting ``.mcsd_generation`` \u2014 the Worker's generation marker \u2014 or\nunder one is 422 ``reserved_name``, refused before the row is created rather\nthan dropped. A same-named member deeper in the tree is ordinary user data.\n\n**The member-name rule (issue #3973).** A member more than 128 directory\nlevels deep (the root is level 0 and only directories count) is 422\n``path_too_deep``, one with a component past 255 bytes in UTF-8\n``name_too_long`` and one with a path past 847 bytes ``path_too_long``,\nrefused before the row is created. The characters the files-API writes refuse\nare not refused here: an export carries the names its working set held,\nexcept that it leaves out a file or directory whose own name carries a C0\ncontrol character or DEL, and a name that is not UTF-8 (a directory with\neverything below it, either way), and logs a ``WARNING`` naming each\n(issues #4814, #4991, #4586). A\nmember whose name carries a C0 control character or DEL, which the write that\npublishes the member refuses (STORAGE.md Section 6), is 422\n``invalid_archive``, refused before the row is created too (issue #4008),\nand so is a member that names the working-set\nroot, ``.`` say (issue #4002), or one below a path another member is the file\nat, ``a/b`` beside ``a`` (issue #4255).\n\nA racer taking the auto-assigned game port between the assignment and the\ncommit that inserts the row makes the import pick a port again, once (issue\n#4544); a second loss is 409 ``port_taken``. A racer taking the slug there is\n409 ``slug_taken``, and an exhausted slug retry budget is 503\n``slug_exhausted`` (issue #3022) \u2014 the same answers create gives for the same\nconditions.\n\n**Only a few archive uploads at a time (issue #3912).** This route reads the\narchive on the small pool the backup upload, the files upload's extract and\nthe creation from a modpack validate on, and counts toward the limit they\nshare: at most four archive uploads at a time across the four routes. One\npast that is 503\n``upload_busy``, refused before its body is read, with no server\ncreated; sending it again shortly is the remedy.\n\n**The name is checked first (issue #3988).** A ``name`` the server-name rule\nrefuses, one over 100 characters included (issue #3915), is 422\n``invalid_server_name``, before a slot is taken or the archive is read.\n\n**Plugin entries are checked (issue #3988).** A plugin entry of the metadata\nwhose ``filename`` the plugin upload's rule refuses once sanitized, such as\none over 246 bytes in UTF-8 (issue #4232), or whose ``rel_path`` is no safe\nrelative path, is 422 ``invalid_export_metadata``, refused before the row is\ncreated. So is one whose ``rel_path`` is not ``<content dir>/<name>`` for the\narchive's server type (``mods/`` or ``plugins/``; a vanilla archive carries\nnone), whose ``<name>``, less the ``.disabled`` a disabled plugin's carries,\nis over 246 bytes (issue #4232), whose ``rel_path`` is another entry's, whose\n``loader_type``, ``source`` or ``side`` is not one of its values, or which\ncarries a NUL or a lone surrogate in a field stored as it is given, at any\ndepth (issue #4002); the file name and the display name are made to fit\ninstead. An entry's ``\"display_name\": null`` is taken as a missing one. An\nentry whose ``size_bytes`` is neither ``null`` nor a 64-bit integer, whose\n``sha256`` is over 64 characters, whose ``checksum_sha512`` is over 2,692 bytes\nin UTF-8, or which carries a NaN or an infinity in a JSON field, at any depth,\nis refused the same way (issue #4262), and so is one with a field nested more\nthan 8 levels deep, a scalar counted as one level and each list or object\naround it as one more (issue #4332).",
         "operationId": "import_server_api_communities__community_id__servers_import_post",
         "parameters": [
           {
@@ -8341,6 +8442,82 @@
           }
         ],
         "summary": "Import Server"
+      }
+    },
+    "/api/communities/{community_id}/servers/modpack": {
+      "post": {
+        "description": "Create a server from an uploaded Modrinth modpack (server:create, #4987).\n\nMultipart: ``file`` is the ``.mrpack``; ``name``, ``accept_eula`` and\n``memory_limit_mb`` are create's. The server's type and version are the\npack's: ``fabric-loader`` is ``fabric`` and ``forge`` is ``forge``, and any\nother loader, none, or two is 422 ``unsupported_modpack_loader``, whose\n``loaders`` member lists the pack's. The server runs the loader build the\nplatform resolves, not the one the pack names, which the answer's\n``modpack.loader_version`` shows.\n\nEach file of the pack is downloaded from ``cdn.modrinth.com``, over HTTPS,\nand checked against its SHA-512 (502 ``checksum_mismatch``); a file with no\nsuch URL is 422 ``modpack_host_not_allowed``, whose ``host`` member names\nits host, before any download. A jar directly in ``mods/`` becomes a plugin\nrow, ``modrinth`` when the catalog knows its SHA-512 and ``unknown`` when\nnot; one the pack's ``env`` or its Modrinth project marks unsupported on a\nserver is a row with ``side`` ``client``, cached and not deployed, and any\nother such file is not downloaded. ``overrides/`` and then\n``server-overrides/`` are copied over the files; ``client-overrides/`` is\nnot used. The pack's ``server.properties`` has its ``server-port``,\n``enable-rcon`` and ``rcon.port`` replaced with the server's and its\nresource-pack keys cleared; an ``rcon.password`` it sets stays in the file\nuntil the server's first start writes a fresh one. Its ``eula.txt`` is not\nwritten: ``accept_eula`` decides.\n\nEvery refusal below comes before the server is created, so it leaves none:\n422 ``invalid_server_name`` before a slot is taken; 422\n``invalid_memory_limit`` and 409 ``server_name_exists`` before any download;\n503 ``upload_busy`` when four archive uploads are admitted, the limit the\nimport shares; 503 ``plugin_cache_store_unavailable`` on a storage backend\nwith no plugin cache; 413 ``file_too_large`` for a body over 512 MiB, more\nthan 10,000 archive members or a zip directory larger than 10,000 members'\n(2 KiB each), more than 1 GiB unpacked, a jar of the\noverrides over 512 MiB, or a root ``server.properties`` over 4 MiB; 413\n``modpack_too_large`` for an index over 2 MiB, more than 2,000 files or more\nthan 2 GiB to download; 422 ``invalid_archive`` for a body the zip reader\nfails on; ``invalid_modpack_index`` for a missing or malformed index;\n``unknown_version`` and 503 ``catalog_unavailable`` as create; 422\n``modpack_host_not_allowed`` before any download; 422 ``invalid_path``,\n``platform_managed_path``, ``reserved_name``, ``path_too_deep``,\n``name_too_long``, ``path_too_long`` or ``invalid_filename`` for a path the\nworking set cannot hold; 502 ``catalog_upstream_failed`` when Modrinth or a\ndownload fails or the fetch passes 45 minutes; 503 ``storage_unavailable``\nwhen the plugin cache fails; and the import's 409 ``port_taken`` /\n``slug_taken`` and 503 ``port_range_exhausted`` / ``slug_exhausted``. A\nfailure after the row is created is 503 ``seed_failed``, as for an import.",
+        "operationId": "create_server_from_modpack_api_communities__community_id__servers_modpack_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "community_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Community Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_create_server_from_modpack_api_communities__community_id__servers_modpack_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModpackServerResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid credential"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Server From Modpack"
       }
     },
     "/api/communities/{community_id}/servers/{server_id}": {

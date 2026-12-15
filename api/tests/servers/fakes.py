@@ -83,7 +83,9 @@ from mc_server_dashboard_api.servers.domain.file_store import (
     FileEntry,
     FileEntryKind,
     FileStore,
+    FileVersion,
     SubtreeExtent,
+    VersionOrigin,
 )
 from mc_server_dashboard_api.servers.domain.game_session import GameSession
 from mc_server_dashboard_api.servers.domain.game_session_repository import (
@@ -501,6 +503,7 @@ class FakeFileStore(FileStore):
         server_id: ServerId,
         rel_path: str,
         content: bytes | BinaryIO,
+        origin: VersionOrigin | None = None,
     ) -> None:
         self.events.append((server_id, "write-file"))
         if not isinstance(content, bytes):
@@ -521,13 +524,23 @@ class FakeFileStore(FileStore):
         self.writes.append((rel_path, content))
 
     async def retain_if_changed(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        origin: VersionOrigin | None = None,
     ) -> None:
         _canonical(rel_path)
         return None
 
     async def delete_file(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        origin: VersionOrigin | None = None,
     ) -> None:
         self.events.append((server_id, "delete-file"))
         # A path the fake does not hold is a MISS, never a silent no-op (issue
@@ -825,7 +838,7 @@ class FakeFileStore(FileStore):
 
     async def list_versions(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
-    ) -> list[str]:
+    ) -> list[FileVersion]:
         _canonical(rel_path)
         return []
 
@@ -847,6 +860,7 @@ class FakeFileStore(FileStore):
         server_id: ServerId,
         rel_path: str,
         version_id: str,
+        origin: VersionOrigin | None = None,
     ) -> None:
         self.events.append((server_id, "rollback"))
         _canonical(rel_path)
@@ -3444,9 +3458,16 @@ class FakePluginCacheStore(PluginCacheStore):
         self.modified_at: dict[str, dt.datetime] = {}
         self._clock = clock or (lambda: dt.datetime.now(dt.UTC))
 
-    async def put(self, sha256: str, stream: AsyncIterator[bytes]) -> None:
+    async def put(
+        self, sha256: str, stream: AsyncIterator[bytes], *, rewrite: bool = False
+    ) -> None:
         self.puts.append(sha256)
         data = b"".join([chunk async for chunk in stream])
+        if rewrite:
+            # Written again, as the adapter uploads it again (issue #4987).
+            self.blobs[sha256] = data
+            self.modified_at[sha256] = self._clock()
+            return
         # Dedup-on-ingest: identical content addresses the same key. The adapter
         # head-checks that key and skips the upload when it is already there, so
         # a re-put leaves the object's ``last_modified`` alone — stamp the first

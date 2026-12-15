@@ -525,7 +525,7 @@ anonymous limit, plus at most one chunk as the server received it, before its
 401. No route keeps a list of public routes, and no route changes how it
 receives its request.
 
-A refusal on one of the five upload routes, these 413s included, leaves one INFO
+A refusal on one of the six upload routes, these 413s included, leaves one INFO
 line on `mc_server_dashboard_api.http_body_limit`: the method, the route's path
 template, the status and the reason, and nothing else the request carried
 beyond the correlation ID every line carries (issue

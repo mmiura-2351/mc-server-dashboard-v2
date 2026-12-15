@@ -32,20 +32,23 @@ import { handleTabKeyDown, panelId, tabId, useTabHash } from "./urlState.ts";
 // prior export. The whole page is gated on `server:create`; the server stays
 // authoritative (any 403/422/409 is surfaced honestly).
 
-// The catalogued types `GET /versions` can resolve (vanilla/paper/fabric/forge).
-type CatalogType = "vanilla" | "paper" | "fabric" | "forge";
+// The catalogued types `GET /versions` can resolve
+// (vanilla/paper/fabric/forge/neoforge).
+type CatalogType = "vanilla" | "paper" | "fabric" | "forge" | "neoforge";
 
 const TYPE_LABEL: Record<string, TranslationKey> = {
   vanilla: "serverCreate.type.vanilla",
   paper: "serverCreate.type.paper",
   fabric: "serverCreate.type.fabric",
   forge: "serverCreate.type.forge",
+  neoforge: "serverCreate.type.neoforge",
 };
 const TYPE_SUB: Record<string, TranslationKey> = {
   vanilla: "serverCreate.typeSub.vanilla",
   paper: "serverCreate.typeSub.paper",
   fabric: "serverCreate.typeSub.fabric",
   forge: "serverCreate.typeSub.forge",
+  neoforge: "serverCreate.typeSub.neoforge",
 };
 
 // Per-server memory limit / CPU allocation in the create wizard (issue #715),

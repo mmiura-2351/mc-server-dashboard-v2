@@ -190,6 +190,22 @@ describe("Step 1 — type & version", () => {
     );
   });
 
+  it("shows a NeoForge card when the catalog lists neoforge (#4986)", async () => {
+    mockApi.get.mockImplementation((path: string) => {
+      if (path === "/api/versions") {
+        return Promise.resolve({ server_types: ["forge", "neoforge"] });
+      }
+      return defaultGet(path);
+    });
+    renderPage();
+
+    expect(await screen.findByText("NeoForge")).toBeInTheDocument();
+    expect(
+      screen.getByText(t("serverCreate.typeSub.neoforge")),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("neoforge")).toBeNull();
+  });
+
   it("falls back to the raw type string for a catalog type not in TYPE_LABEL (#791)", async () => {
     // A future catalog type unknown to the hardcoded TYPE_LABEL map must not
     // render a blank card — it must show the raw type string instead.
