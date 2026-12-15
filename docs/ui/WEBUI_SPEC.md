@@ -886,7 +886,8 @@ profile edit, password change, account deletion.
 tiles (community WS); community rename/delete.
 
 **Server operations** — create (wizard: type/version → config/EULA),
-import ZIP, export ZIP, start/stop/force-stop/restart, delete,
+import ZIP, create from a Modrinth modpack, export ZIP,
+start/stop/force-stop/restart, delete,
 live status & uptime via WS, RCON console with command history, live log
 viewer (follow/pause/filter), metrics strip (CPU/mem/players), online
 players' names.
@@ -1027,6 +1028,34 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    left (#4416). The wizard stays on its form, and the message says the
    server was deleted before its creation, or the import, finished, and to
    create it, or import it, again.
+4. The "Modpack" tab (`#modpack`, #4987) creates a server from a Modrinth
+   modpack, picked from a search of Modrinth or uploaded as a `.mrpack`
+   (Section 2.3). Search: a query box of at most 256 characters, the route's
+   limit, runs `GET …/modpacks/search`; each result shows its icon, title,
+   author, downloads and description as plain text, the title and author
+   each in a `<bdi>`. Picking one lists its versions
+   (`GET …/modpacks/projects/{id}`) with their loaders and Minecraft versions;
+   a version none of whose loaders is `fabric` or `forge`, the loaders a pack
+   can make a server of, is listed and cannot be picked. Upload: the file
+   picker, taking `.mrpack`, and the upload progress bar. Either way the form
+   asks for a name, a memory limit as on step 2, and the EULA; the type and
+   version are the pack's. Create posts `…/servers/modpack/catalog` with the
+   project and version, or `…/servers/modpack` with the file, and a note says
+   a large pack takes minutes while it runs. On success the wizard opens the
+   server, with a toast of the mods installed, how many of them are
+   client-only and not deployed, and the loader version the pack asked for.
+   Each refusal has its own message: `unsupported_modpack_loader` names the
+   pack's loaders and `modpack_host_not_allowed` the host, and a 413 with no
+   problem body, a proxy's cap on the upload, points to the search instead. A
+   request with no answer (a lost connection, or a proxy's error page such as
+   the tunnel's 524 after 125 seconds) says the server may still be being
+   created and appears in the server list once it is done: the API runs a
+   creation to its end. An upload whose progress stops before the whole pack
+   is sent (or before any progress) says the upload stopped and to check the
+   server list before trying again, since the browser's own retry of a
+   dropped request may still have sent the API the whole pack, and points to
+   the search for a large pack. A 503 `seed_failed` opens the server, as for
+   a create or import.
 
 ### 6.4 Server detail — Overview
 - Header: name, state pill (+ `detail` from last status event, e.g. crash

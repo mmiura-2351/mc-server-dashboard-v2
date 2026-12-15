@@ -15,7 +15,8 @@ import {
   _resetForTesting as resetUploadProgress,
   useUploadProgress,
 } from "../components/useUploadProgress.ts";
-import { t } from "../i18n/index.ts";
+import { en } from "../i18n/en.ts";
+import { type TranslationKey, t } from "../i18n/index.ts";
 import { ja } from "../i18n/ja.ts";
 import { meta } from "../test/meta.ts";
 import { ServerCreatePage } from "./ServerCreatePage.tsx";
@@ -1290,5 +1291,235 @@ describe("ServerCreatePage import deep link (#540)", () => {
       await screen.findByText(t("serverCreate.import.heading")),
     ).toBeInTheDocument();
     expect(activeTab()).toBe(t("serverCreate.tab.import"));
+  });
+});
+
+describe("modpack tab (#4987)", () => {
+  const PROJECT = {
+    project_id: "AANobbMI",
+    slug: "cobble-pack",
+    title: "Cobble Pack",
+    author: "steve",
+    description: "A pack",
+    downloads: 1234,
+    icon_url: null,
+    categories: [],
+  };
+  function version(id: string, loaders: string[]) {
+    return {
+      version_id: id,
+      version_number: `${id}-number`,
+      name: id,
+      loaders,
+      game_versions: ["1.21.1"],
+      date_published: "2026-12-01T00:00:00Z",
+      dependencies: [],
+      files: [],
+    };
+  }
+  const CREATED = {
+    server: { id: "s-pack" },
+    modpack: {
+      name: "Cobble Pack",
+      version_id: "V1",
+      loader: "fabric-loader",
+      loader_version: "0.16.14",
+      mods: 3,
+      client_only: 1,
+      files: 2,
+      skipped: 0,
+    },
+  };
+
+  // The search answers the pack only for the query "cobble", so the list
+  // shows what the typed search found.
+  function modpackGet(path: string) {
+    if (path.startsWith(`/api/communities/${CID}/modpacks/search`)) {
+      const hits = path.includes("q=cobble")
+        ? [{ ...PROJECT, latest_game_versions: ["1.21.1"] }]
+        : [];
+      return Promise.resolve({ hits, total_hits: hits.length, offset: 0 });
+    }
+    if (path === `/api/communities/${CID}/modpacks/projects/AANobbMI`) {
+      return Promise.resolve({
+        project: { ...PROJECT, body: "", game_versions: [], loaders: [] },
+        versions: [version("V1", ["fabric"]), version("V2", ["quilt"])],
+      });
+    }
+    return defaultGet(path);
+  }
+
+  beforeEach(() => {
+    mockApi.get.mockImplementation(modpackGet);
+  });
+
+  async function openProject() {
+    renderPage(`/communities/${CID}/servers/new#modpack`);
+    fireEvent.change(
+      await screen.findByLabelText(t("serverCreate.modpack.searchLabel")),
+      { target: { value: "cobble" } },
+    );
+    fireEvent.click(await screen.findByText("Cobble Pack"));
+  }
+
+  async function pickFromSearch() {
+    await openProject();
+    fireEvent.click(await screen.findByRole("radio", { name: /V1-number/ }));
+    fireEvent.change(screen.getByLabelText(t("serverCreate.nameLabel")), {
+      target: { value: "packed" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverCreate.create") }),
+    );
+  }
+
+  async function submitUpload(file = new File(["pack"], "pack.mrpack")) {
+    renderPage(`/communities/${CID}/servers/new#modpack`);
+    fireEvent.click(
+      await screen.findByLabelText(t("serverCreate.modpack.sourceUpload")),
+    );
+    fireEvent.change(
+      screen.getByLabelText(t("serverCreate.modpack.fileLabel")),
+      { target: { files: [file] } },
+    );
+    fireEvent.change(screen.getByLabelText(t("serverCreate.nameLabel")), {
+      target: { value: "packed" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverCreate.create") }),
+    );
+  }
+
+  it("lists the packs a search finds, and creates from the picked version", async () => {
+    mockApi.post.mockResolvedValue(CREATED);
+    await pickFromSearch();
+
+    await waitFor(() => {
+      expect(lastPath).toBe(`/communities/${CID}/servers/s-pack`);
+    });
+    const [path, init] = mockApi.post.mock.calls[0];
+    expect(path).toBe(`/api/communities/${CID}/servers/modpack/catalog`);
+    expect(JSON.parse(init.body)).toMatchObject({
+      name: "packed",
+      project_id: "AANobbMI",
+      version_id: "V1",
+    });
+  });
+
+  it("lists a version for a loader no server runs, and does not let it be picked", async () => {
+    await openProject();
+
+    expect(
+      await screen.findByRole("radio", { name: /V2-number/ }),
+    ).toBeDisabled();
+    expect(screen.getByRole("radio", { name: /V1-number/ })).toBeEnabled();
+  });
+
+  it("posts a chosen .mrpack as multipart", async () => {
+    mockPostFormWithProgress.mockResolvedValue(CREATED);
+    await submitUpload();
+
+    await waitFor(() => {
+      expect(lastPath).toBe(`/communities/${CID}/servers/s-pack`);
+    });
+    const [path, form] = mockPostFormWithProgress.mock.calls[0];
+    expect(path).toBe(`/api/communities/${CID}/servers/modpack`);
+    expect(form).toBeInstanceOf(FormData);
+    expect((form.get("file") as File).name).toBe("pack.mrpack");
+    expect(form.get("name")).toBe("packed");
+  });
+
+  it("names the loader of a pack no server type runs", async () => {
+    mockPostFormWithProgress.mockRejectedValue(
+      new ApiError(422, {
+        reason: "unsupported_modpack_loader",
+        loaders: ["quilt-loader"],
+      }),
+    );
+    await submitUpload();
+
+    const message = await screen.findByText(/quilt-loader/);
+    expect(message.closest(".toast")).not.toBeNull();
+    expect(message).toHaveTextContent(
+      t("serverCreate.modpack.error.unsupported_modpack_loader", {
+        loaders: "quilt-loader",
+      }),
+    );
+  });
+
+  // Report `loaded` of `total` bytes sent, then fail the upload with `error`.
+  function failUploadAfter(loaded: number, total: number, error: unknown) {
+    mockPostFormWithProgress.mockImplementation(
+      (_path, _form, onProgress: (loaded: number, total: number) => void) => {
+        onProgress(loaded, total);
+        return Promise.reject(error);
+      },
+    );
+  }
+
+  // A large pack outlasts the tunnel's 125 seconds (decision D2): the
+  // creation runs on, so the page must not say it failed.
+  it.each([
+    ["a lost connection on the search door", "search", new TypeError("x")],
+    ["a lost upload", "upload", new ApiError(0, undefined)],
+    ["a proxy's 524 page", "upload", new ApiError(524, undefined)],
+  ])(
+    "says the server may still be created after %s",
+    async (_label, door, error) => {
+      mockApi.post.mockRejectedValue(error);
+      // The whole body went out, so the API may be creating the server.
+      failUploadAfter(100, 100, error);
+      await (door === "search" ? pickFromSearch() : submitUpload());
+
+      const message = t("serverCreate.modpack.error.noAnswer");
+      expect(
+        (await screen.findByText(message)).closest(".toast"),
+      ).not.toBeNull();
+      expect(message).toMatch(/may still be being created/);
+      expect(lastPath).toBe(`/communities/${CID}/servers/new`);
+    },
+  );
+
+  // An upload cut short says so. It does not say nothing was created: the
+  // browser re-sends a request whose reused connection drops, so the API may
+  // hold the whole pack while the last progress event was partial.
+  it("says the upload failed when the connection drops before the pack is sent", async () => {
+    failUploadAfter(10, 100, new ApiError(0, undefined));
+    await submitUpload();
+
+    const message = t("serverCreate.modpack.error.uploadFailed");
+    expect((await screen.findByText(message)).closest(".toast")).not.toBeNull();
+    expect(message).toMatch(/Check the server list/);
+    expect(message).not.toMatch(/nothing was created/);
+    expect(
+      screen.queryByText(t("serverCreate.modpack.error.noAnswer")),
+    ).toBeNull();
+    expect(lastPath).toBe(`/communities/${CID}/servers/new`);
+  });
+
+  // No progress event means no byte is known to have gone out, whatever the
+  // file's size.
+  it("says the upload failed when a 0-byte pack fails before any progress", async () => {
+    mockPostFormWithProgress.mockRejectedValue(new ApiError(0, undefined));
+    await submitUpload(new File([], "empty.mrpack"));
+
+    expect(
+      (
+        await screen.findByText(t("serverCreate.modpack.error.uploadFailed"))
+      ).closest(".toast"),
+    ).not.toBeNull();
+  });
+
+  it("has every message in English and in Japanese", () => {
+    const keys = (Object.keys(en) as TranslationKey[]).filter(
+      (key) =>
+        key === "serverCreate.tab.modpack" ||
+        key.startsWith("serverCreate.modpack."),
+    );
+    expect(keys.length).toBeGreaterThan(0);
+    for (const key of keys) {
+      expect(en[key], key).not.toBe("");
+      expect(ja[key], key).toMatch(/[぀-ヿ一-鿿]/);
+    }
   });
 });
