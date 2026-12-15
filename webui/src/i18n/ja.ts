@@ -633,7 +633,7 @@ export const ja: Record<TranslationKey, string> = {
   // 409 export_too_many_files / export_too_large on either Export's grant mint
   // (#4988); see en.ts.
   "serverDetail.exportTooManyFiles":
-    "サーバーをエクスポートできませんでした: ファイル数がインポートで扱える 9,999 個を超えているため、何もエクスポートしていません。ファイルのコピーを残すには、バックアップタブからバックアップをダウンロードするか、ファイルタブからフォルダをダウンロードしてください。",
+    "サーバーをエクスポートできませんでした: ファイル数がインポートで扱える 9,999 個を超えているため、何もエクスポートしていません。ファイルのコピーを残すには、ファイルタブからフォルダをダウンロードしてください。ファイルの合計が 8 GiB 以下で、ファイルとフォルダの数が 1,000,000 以下なら、バックアップタブからバックアップをダウンロードすることもできます。",
   "serverDetail.exportTooLarge":
     "サーバーをエクスポートできませんでした: ファイルとエクスポートの export_metadata.json の合計が、インポートで扱える 8 GiB を超えているため、何もエクスポートしていません。ファイルのコピーを残すには、ファイルタブからフォルダをダウンロードしてください。",
   "serverDetail.deleted": "サーバーを削除しました。",
@@ -1365,7 +1365,7 @@ export const ja: Record<TranslationKey, string> = {
   // Import tab.
   "serverCreate.import.heading": "ZIPエクスポートからインポート",
   "serverCreate.import.hint":
-    "別のインスタンスからエクスポートしたZIPをアップロードします。下記の名前が適用されます。元のサーバーのEULAへの同意は、そのファイルとともに引き継がれます。サーバーのファイルは、アーカイブの export_metadata.json を含めて合計 8 GiB まで、数は 10,000 未満である必要があります。",
+    "別のインスタンスからエクスポートしたZIPをアップロードします。下記の名前が適用されます。元のサーバーのEULAへの同意は、そのファイルとともに引き継がれます。設定と定期バックアップの保持も引き継がれます。ただし、上限を超えるメモリ制限など、このインスタンスで許可されない設定は、このインスタンスの既定値になります。サーバーのファイルは、アーカイブの export_metadata.json を含めて合計 8 GiB まで、数は 10,000 未満である必要があります。",
   "serverCreate.import.fileLabel": "エクスポートアーカイブ（.zip）",
   "serverCreate.import.submit": "サーバーをインポート",
   "serverCreate.import.importing": "インポートしています…",

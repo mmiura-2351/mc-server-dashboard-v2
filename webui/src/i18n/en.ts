@@ -784,10 +784,11 @@ export const en = {
   // 409 export_too_many_files / export_too_large from either Export's grant
   // mint (#4988): the zip would pass the import's caps, 10,000 members or 8 GiB,
   // its export_metadata.json counted in both. A backup holds up to 1,000,000
-  // files but 8 GiB too, so only the file count points at it; a folder download
-  // from the Files tab has no cap.
+  // files and folders but 8 GiB too, so only the file count points at it, and
+  // only on both of a backup's conditions: this reason says neither. A folder
+  // download from the Files tab has no cap.
   "serverDetail.exportTooManyFiles":
-    "Could not export the server: it has more than the 9,999 files an import takes, so nothing was exported. To keep a copy of its files, download a backup from the Backups tab, or its folders from the Files tab.",
+    "Could not export the server: it has more than the 9,999 files an import takes, so nothing was exported. To keep a copy of its files, download its folders from the Files tab, or a backup from the Backups tab if its files take 8 GiB or less and number, with its folders, 1,000,000 or fewer.",
   "serverDetail.exportTooLarge":
     "Could not export the server: its files and the export's export_metadata.json total more than the 8 GiB an import takes, so nothing was exported. To keep a copy of its files, download its folders from the Files tab.",
   "serverDetail.deleted": "Server deleted.",
@@ -1589,9 +1590,10 @@ export const en = {
   "serverCreate.import.heading": "Import from a ZIP export",
   // The import's caps (issue #4988). Its descriptor is a member too, so a server
   // of 10,000 files is one past the 10,000-member cap, and its bytes count
-  // toward the 8 GiB.
+  // toward the 8 GiB. Its config and backup retention carry over, and a config
+  // value this instance refuses is dropped to its default (issue #4988).
   "serverCreate.import.hint":
-    "Upload a ZIP exported from another instance. The name below applies; the source server's EULA acceptance carries over with its files. The server's files, with the archive's export_metadata.json, may total up to 8 GiB, and must number fewer than 10,000.",
+    "Upload a ZIP exported from another instance. The name below applies; the source server's EULA acceptance carries over with its files. Its settings and scheduled-backup retention carry over too, except a setting this instance does not allow, such as a memory limit over its maximum, which takes this instance's default. The server's files, with the archive's export_metadata.json, may total up to 8 GiB, and must number fewer than 10,000.",
   "serverCreate.import.fileLabel": "Export archive (.zip)",
   "serverCreate.import.submit": "Import server",
   "serverCreate.import.importing": "Importing…",

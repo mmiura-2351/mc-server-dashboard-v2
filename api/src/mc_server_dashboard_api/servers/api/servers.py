@@ -771,6 +771,22 @@ async def import_server(
     way, before the archive is opened, and so is a root ``server.properties``
     over 4 MiB, the most the Worker reads.
 
+    **The source's settings (issue #4988).** The metadata's ``config`` and
+    ``backup_retention`` become the new server's; an archive without them gets
+    this deployment's defaults. A ``config`` that is not an object, breaks the
+    bounds a create's is held to (64 KiB, 8 levels, no ``null``, finite
+    numbers) or carries a NUL or a lone surrogate, and a ``backup_retention``
+    that is no retention policy, are 422 ``invalid_export_metadata``, refused
+    before the row is created. The keys only a start writes
+    (``resolved_jar_sha256``, ``resolved_jar_source``,
+    ``delivered_jar_sha256``) are dropped, as a create drops them. A value a
+    create would refuse with 422 -- ``backup_interval_hours``, and a
+    ``snapshot_interval_seconds``, ``memory_limit_mb`` or ``cpu_millis`` of a
+    bad shape or out of range, such as a memory limit over this deployment's
+    ``memory_limit.max_mb`` -- is dropped instead, with a ``WARNING`` naming
+    the key, and this deployment's default applies. So is a
+    ``backup_retention`` with a count over 10,000, which leaves no policy.
+
     **An archive that does not read (issue #3769).** A body the zip reader fails
     on — not a zip at all, cut short, damage the reader detects in a member, or an
     encrypted member, the metadata included — is 422 ``invalid_archive``, refused
@@ -915,12 +931,15 @@ async def import_server(
         # With this arm the route maps every typed error the composed CreateServer
         # can raise; the remainder are unreachable from here rather than unmapped,
         # which is the audit #3022 asked for after #2940 and #2924 each found the
-        # same gap one error over. Import supplies ``config={}``, so there is no
-        # retired key, memory limit or CPU allocation to reject -- the
-        # operator-configured memory default is bounded at startup by
-        # MemoryLimitSettings to the very range memory_limit_from_config re-checks,
-        # so it cannot fail that re-check -- and it supplies neither an explicit
-        # port nor an explicit slug, so PortOutOfRange and InvalidSlug cannot fire.
+        # same gap one error over. Import supplies the archive's config with
+        # ``drop_refused_config`` (issue #4988), so CreateServer drops a retired
+        # key, a snapshot interval, a memory limit or a CPU allocation it would
+        # refuse instead of raising -- the operator-configured memory default
+        # it then applies is bounded at startup by MemoryLimitSettings to the
+        # very range memory_limit_from_config re-checks, so it cannot fail that
+        # re-check -- and it supplies neither an explicit port nor an explicit
+        # slug, so PortOutOfRange and InvalidSlug cannot fire. A config or a
+        # backup retention no row can hold is InvalidExportMetadataError, above.
         # A new CreateServer error needs an arm here as well as on create.
         raise _service_unavailable("slug_exhausted") from exc
     except CommunityNotFoundError as exc:
@@ -1137,7 +1156,9 @@ async def export_server(
     copy is only well-defined at rest). A server whose create seed or import did
     not finish is 409 ``creation_incomplete`` (issue #4069): its archive would
     import as a whole server that can start. The zip carries the working set plus
-    an ``export_metadata.json`` descriptor. One the import would refuse as past
+    an ``export_metadata.json`` descriptor, which holds the server's ``config``,
+    less the keys only a start writes, and its ``backup_retention`` (issue
+    #4988). One the import would refuse as past
     its 2 MiB cap is 409 ``export_metadata_too_large``, before any byte is sent
     (issue #5025). So is a zip past the import's archive caps (issue #4988): more
     than 10,000 members, the descriptor among them, so more than 9,999 files, is
@@ -1251,9 +1272,12 @@ async def export_server(
         "Cache-Control": "no-store",
     }
     if probing:
-        # ``export.stream`` is a lazy generator -- the working-set walk, the zip
-        # sink and the snapshot lease all live inside its body -- so leaving it
-        # unconsumed is the probe doing none of the export's work.
+        # ``export.stream`` is a lazy generator -- the zip's own walk, its sink
+        # and snapshot lease, and every read of a file live inside its body --
+        # so leaving it unconsumed spares the probe the archive. The use case
+        # has already pinned and listed the whole working set once, to count
+        # the archive's members and bytes (issue #4988), so the probe costs that
+        # listing and answers the refusals the GET would.
         return head_response(media_type=_EXPORT_MEDIA_TYPE, headers=headers)
     try:
         # Begun here, as the directory download's zip is (issue #3317): the zip
