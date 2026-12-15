@@ -793,11 +793,11 @@ async def import_server(
     with ``level.dat`` at R a world, each member written under ``world/``, the
     default ``level-name``; else 422 ``unrecognized_archive_layout``. Either
     way a root ``__MACOSX/`` is left out. The server.properties gets this
-    server's port and RCON keys as an export's does, and a world gets the one a
-    create seeds. Each ``.jar`` or ``.jar.disabled`` directly in the type's
-    content directory gets a plugin row from its own bytes, as a backup restore
-    gives one, and one over 512 MiB, the plugin upload's cap, is 413
-    ``file_too_large``. An empty field is taken as an absent one. Each of
+    server's port and RCON keys as an export's does, and a world gets one that
+    holds only the platform keys. Each ``.jar`` or ``.jar.disabled`` directly in
+    the type's content directory gets a plugin row from its own bytes, as a
+    backup restore gives one, and one over 512 MiB, the plugin upload's cap, is
+    413 ``file_too_large``. An empty field is taken as an absent one. Each of
     these is refused before the row is created. The answers come in this
     order: an archive that does not read, the descriptor and the fields, the
     layout, then every member.

@@ -3184,9 +3184,30 @@ so one over 512 MiB, the plugin upload's cap, is refused
 (`413 file_too_large`) before the server is created. A jar that cannot be read
 once the files are written is `503 seed_failed`, and the server can start.
 
-**Known limits.** The import does not detect the type or the version: the
-request names them. It takes a Java server only, and a world in its folder
-only, not a world's own ZIP of a different shape such as a Bedrock world.
+**Known limits.**
+
+- The import does not detect the type or the version: the request names them.
+- It takes a Java server only. A Bedrock world holds a `level.dat` too, so with
+  the fields given it imports as a world, which a Java server cannot load.
+- `server-ip` is not a platform-managed key, so the imported
+  `server.properties` keeps the old host's value. An address the container
+  does not hold can stop the server binding its port: clear the key in the
+  Files tab before the first start.
+- A member name that the ZIP does not flag as UTF-8 is read as CP437, so a
+  tool that writes names in the system code page garbles every non-ASCII name.
+  A world's own top-level folder is replaced by `world/`, so its name does not
+  matter. In a server folder a non-ASCII name inside it is stored garbled: a
+  `level-name` in Japanese no longer matches its folder, and the server makes
+  a new world. This system's export flags its names.
+- A ZIP written with `\` as its separator, as some Windows tools write one,
+  holds names with `\` in them, which the platform stores as they are: `\`
+  is an ordinary name character. Such an archive matches no layout, unless
+  its root files do, and then imports flat.
+- The source's Forge or Fabric loader build is not kept: the platform runs the
+  build its catalog resolves for the Minecraft version.
+- A server with more than about 3,700 plugin rows imports, but its export is
+  refused: its `export_metadata.json` would pass 2 MiB (409
+  `export_metadata_too_large`, above).
 
 ## 12. Relay (game ingress)
 
