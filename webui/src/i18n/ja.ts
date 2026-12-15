@@ -608,7 +608,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.danger.heading": "危険な操作",
   "serverDetail.danger.exportTitle": "サーバーをエクスポート",
   "serverDetail.danger.exportDesc":
-    "サーバーのすべてのファイルをZIPアーカイブとしてダウンロードします。",
+    "サーバーのすべてのファイルをZIPアーカイブとしてダウンロードします。サーバーのスケジュールは、閲覧できる場合にのみ含まれます。",
   "serverDetail.danger.exportButton": "ZIPをエクスポート",
   "serverDetail.danger.deleteTitle": "サーバーを削除",
   "serverDetail.danger.deleteDesc":
@@ -629,7 +629,10 @@ export const ja: Record<TranslationKey, string> = {
     "エクスポートを準備できませんでした: サーバーのファイルを保管しているストレージを現在利用できません。しばらくしてから再試行してください。解決しない場合は、プラットフォーム管理者にストレージの確認を依頼してください。",
   // 409 export_metadata_too_large on either Export's grant mint (#5025); see en.ts.
   "serverDetail.exportMetadataTooLarge":
-    "サーバーをエクスポートできませんでした: プラグインやModの情報が大きすぎてインポートで読み込めないため、何もエクスポートしていません。プラグインやModをいくつか削除してから、もう一度エクスポートしてください。",
+    "サーバーをエクスポートできませんでした: プラグインやMod、またはスケジュールの情報が大きすぎてインポートで読み込めないため、何もエクスポートしていません。プラグイン、Mod、スケジュールのいずれかをいくつか削除してから、もう一度エクスポートしてください。",
+  // 409 export_too_many_schedules on either Export's grant mint (#4988); see en.ts.
+  "serverDetail.exportTooManySchedules":
+    "サーバーをエクスポートできませんでした: スケジュールの数がインポートで扱える 1,000 個を超えているため、何もエクスポートしていません。スケジュールをいくつか削除してから、もう一度エクスポートしてください。",
   // 409 export_too_many_files / export_too_large on either Export's grant mint
   // (#4988); see en.ts.
   "serverDetail.exportTooManyFiles":
@@ -1364,7 +1367,7 @@ export const ja: Record<TranslationKey, string> = {
   // Import tab.
   "serverCreate.import.heading": "ZIPエクスポートからインポート",
   "serverCreate.import.hint":
-    "別のインスタンスからエクスポートしたZIPをアップロードします。下記の名前が適用されます。元のサーバーのEULAへの同意は、そのファイルとともに引き継がれます。設定と定期バックアップの保持も引き継がれます。ただし、上限を超えるメモリ制限など、このインスタンスで許可されない設定は、このインスタンスの既定値になります。サーバーのファイルは、アーカイブの export_metadata.json を含めて合計 8 GiB まで、数は 10,000 未満である必要があります。",
+    "別のインスタンスからエクスポートしたZIPをアップロードします。下記の名前が適用されます。元のサーバーのEULAへの同意は、そのファイルとともに引き継がれます。設定と定期バックアップの保持も引き継がれます。ただし、上限を超えるメモリ制限など、このインスタンスで許可されない設定は、このインスタンスの既定値になります。スケジュールは無効の状態で引き継がれます。必要なものをスケジュールタブで有効にしてください。サーバーのファイルは、アーカイブの export_metadata.json を含めて合計 8 GiB まで、数は 10,000 未満である必要があります。",
   "serverCreate.import.fileLabel": "エクスポートアーカイブ（.zip）",
   "serverCreate.import.submit": "サーバーをインポート",
   "serverCreate.import.importing": "インポートしています…",
