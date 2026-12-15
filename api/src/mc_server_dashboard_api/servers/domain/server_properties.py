@@ -1042,9 +1042,11 @@ def _seeded_start(content: bytes, props: list[_Property], seed: bytes) -> bytes:
 
     A port of the Worker's ``javaproperties.ReplaceKeys``: :data:`_SEEDED_KEYS`'
     properties dropped as :func:`_parse` (*props*) reads them, every other line
-    kept, and *seed*'s lines before and after them. A last line left ending in a
+    kept, and *seed* before and after them. A last line left ending in a
     backslash is closed with an empty line, or with "=" where its logical line
-    is empty.
+    is empty. *seed* is the seed's lines of those keys only, each ending in a
+    newline, as the Worker takes them from the seed: not the whole
+    :func:`new_server_properties`, whose ``sync-chunk-writes`` line it leaves out.
     """
 
     out = bytearray(seed)

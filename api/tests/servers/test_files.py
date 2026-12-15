@@ -817,6 +817,7 @@ def _server(
     desired: DesiredState,
     observed: ObservedState,
     worker: uuid.UUID | None = None,
+    game_port: int | None = None,
 ) -> Server:
     return Server(
         id=ServerId(server_id),
@@ -832,6 +833,7 @@ def _server(
         assigned_worker_id=None if worker is None else WorkerId(worker),
         created_at=_NOW,
         updated_at=_NOW,
+        game_port=game_port,
     )
 
 
@@ -2347,6 +2349,7 @@ def _props_writer(
     server_id: uuid.UUID,
     current: bytes | None,
     running_worker: uuid.UUID | None = None,
+    game_port: int | None = None,
 ) -> tuple[WriteFile, FakeFileStore, FakeControlPlane]:
     """A WriteFile over a server whose server.properties holds *current*."""
 
@@ -2361,6 +2364,7 @@ def _props_writer(
                 ObservedState.RUNNING if running_worker else ObservedState.STOPPED
             ),
             worker=running_worker,
+            game_port=game_port,
         ),
     )
     store = FakeFileStore()
@@ -2407,6 +2411,45 @@ async def test_write_properties_leaving_platform_keys_alone_is_allowed() -> None
         content=incoming,
     )
     assert store.writes == [("server.properties", incoming)]
+
+
+@pytest.mark.parametrize(
+    ("game_port", "refused"),
+    [
+        pytest.param(25565, None, id="a server with a port"),
+        pytest.param(None, "enable-rcon", id="a server without one"),
+    ],
+)
+async def test_write_properties_compares_the_start_the_server_gets(
+    game_port: int | None, refused: str | None
+) -> None:
+    # Java 7, 8 and 11 throw on the colour code a digit short, so a server up
+    # to Minecraft 1.13.2 reads nothing from that line on. A start of a server
+    # with a port writes the port and RCON lines before it (issue #5050); one
+    # without a port starts without them.
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    current = b"motd=hi\n" + _CURRENT_PROPS.replace(b"motd=hi\n", b"")
+    use_case, store, _ = _props_writer(
+        community=community,
+        server_id=server_id,
+        current=current,
+        game_port=game_port,
+    )
+    incoming = current.replace(b"motd=hi", rb"motd=\uA7aWelcome")
+    write = use_case(
+        community_id=CommunityId(community),
+        server_id=ServerId(server_id),
+        rel_path="server.properties",
+        content=incoming,
+    )
+    if refused is None:
+        await write
+        assert store.writes == [("server.properties", incoming)]
+    else:
+        with pytest.raises(PlatformManagedKeyError) as excinfo:
+            await write
+        assert excinfo.value.key == refused
+        assert store.writes == []
 
 
 async def test_write_properties_dropping_rcon_port_is_refused() -> None:
