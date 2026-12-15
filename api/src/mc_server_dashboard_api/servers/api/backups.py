@@ -773,13 +773,13 @@ async def restore_backup(
             backup_id,
             target_type=ops.TARGET_BACKUP,
         )
-        if exc.detail is not None:
+        if exc.refusal is not None:
             # The one cause the answer names (issue #5065): fixed text, never
             # the store's own words.
             raise problem(
                 status.HTTP_409_CONFLICT,
                 "backup_unreadable",
-                extensions={"detail": exc.detail},
+                extensions={"detail": exc.refusal},
             ) from exc
         raise _conflict("backup_unreadable") from exc
     except ServerBusyError as exc:

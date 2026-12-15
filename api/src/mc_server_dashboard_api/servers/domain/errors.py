@@ -822,17 +822,18 @@ class BackupUnreadableError(ServerError):
     an operator can tell the cases apart; no answer carries it (issue #3975). It
     is ``None`` for a backup already recorded ``UNREADABLE``.
 
-    ``detail`` is the one cause the restore's answer names, fixed text for the
-    user (issue #5065): a root ``server.properties`` past 4 MiB, which a backup
-    the platform writes holds when its working set did. ``None`` for any other.
+    ``refusal`` is the one cause the restore's answer names, as its problem
+    ``detail``, fixed text for the user (issue #5065): a root
+    ``server.properties`` past 4 MiB, which a backup the platform writes holds
+    when its working set did. ``None`` for any other.
     """
 
     def __init__(
-        self, storage_ref: str, *, why: str | None = None, detail: str | None = None
+        self, storage_ref: str, *, why: str | None = None, refusal: str | None = None
     ) -> None:
         super().__init__(storage_ref)
         self.why = why
-        self.detail = detail
+        self.refusal = refusal
 
 
 class BackupStorageUnavailableError(ServerError):

@@ -83,7 +83,7 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
 )
 
 # What a restore's answer says of a backup whose root server.properties is past
-# the cap (issue #5065), as BackupUnreadableError.detail.
+# the cap (issue #5065), as BackupUnreadableError.refusal.
 _PROPERTIES_TOO_LARGE = (
     "The backup's server.properties is larger than "
     f"{MAX_SERVER_PROPERTIES_BYTES >> 20} MiB ({MAX_SERVER_PROPERTIES_BYTES} "
@@ -244,7 +244,7 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
             raise BackupUnreadableError(
                 storage_ref,
                 why=str(exc),
-                detail=(
+                refusal=(
                     _PROPERTIES_TOO_LARGE
                     if isinstance(exc, ArchivePropertiesTooLargeError)
                     else None
