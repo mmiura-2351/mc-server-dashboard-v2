@@ -22,17 +22,26 @@ Both reuse the C1 machinery rather than re-implementing it:
   eula.txt). The source's ``config``, less the keys only a start writes, its
   backup retention and its schedules travel in the descriptor and become the
   new row's, the schedules disabled (issue #4988).
+- **An archive this system did not export** (issue #4988) has no descriptor:
+  the request names its server type and version, and the archive is a server
+  folder or a world. Its jars get their rows as a backup restore's do, from
+  the restore's plugin reconcile (``_reconcile_plugins``), run on the server
+  just created. Either kind is read from R, the archive's root or its single
+  top-level directory, and :class:`_Placement` maps each member to the one
+  path the dry run judges and the publish writes.
 
 Failure posture (import): the archive is fully validated (metadata shape AND the
 hardened entry checks — zip-slip, size, entry-count, the root
 ``server.properties`` path of issue #2869 and its size, issue #4988, each
 member's name under the path rule
 and the member-name rule, issue #4008, and no path both a file and a directory,
-issue #4255) BEFORE the row commits, so a hostile archive is rejected (413/422)
+issue #4255, each judged at the path it is written at, issue #4988) BEFORE the
+row commits, so a hostile archive is rejected (413/422)
 with NO server row created (issue #277).
 Only a genuine storage failure during the post-commit write pass, or a Bedrock
 port-allocation failure (window exhaustion or the concurrent-racer backstop)
-while re-creating the plugin set (issue #1551), can leave a committed row
+while re-creating the plugin set (issue #1551), or a reconcile that cannot
+finish (issue #4988), can leave a committed row
 behind; all reuse the #243/#252 seed-failure posture
 -- :class:`WorkingSetSeedFailedError` (503 ``seed_failed``) -- rather than an
 unmapped 500. It is now the ONLY post-commit failure class. A failed write pass
@@ -823,9 +832,9 @@ class ExportServer:
 
 @dataclass(frozen=True)
 class ImportServer:
-    """Create a fresh server from a ZIP export and publish its working set.
+    """Create a fresh server from a ZIP and publish its working set.
 
-    Parses the archive's ``export_metadata.json`` (rejecting a wrong/missing
+    Parses the archive's ``export_metadata.json`` (rejecting a wrong
     format version or a malformed descriptor as
     :class:`InvalidExportMetadataError` -> 422, and a body or member the zip
     reader cannot read as :class:`UnreadableArchiveError` -> 422, issue #3769),
@@ -856,6 +865,23 @@ class ImportServer:
     create's request are read: an entry's ``enabled``, and any id, author or
     run time it carries, are not. The rows are added in the transaction that
     adds the server's, so a failure leaves neither.
+
+    The import reads the server from R (issue #4988): the archive's single
+    top-level directory when its root holds no file and exactly one directory
+    other than ``__MACOSX``, and else its root. Members outside R are left out,
+    the descriptor is looked for at R, and every member below R is written at
+    its path relative to R (:class:`_Placement`). An archive with no descriptor
+    at R is one this system did not export: ``server_type`` and ``mc_version``
+    name what it is, and are refused with a descriptor present, each answer an
+    :class:`ImportSourceError` before the row. R is a server folder when it
+    holds ``server.properties`` and a world, written under ``world/``, when it
+    holds ``level.dat``; it is ``unrecognized_archive_layout`` otherwise. The
+    root ``__MACOSX/`` is left out of such an archive. Its rows come from the
+    jars directly in the type's content directory, through the backup
+    restore's reconcile (``_reconcile_plugins``), which reads each whole, so
+    one over ``max_jar_bytes`` is :class:`FileTooLargeError` in the dry run. A
+    reconcile that cannot finish is :class:`WorkingSetSeedFailedError`, the
+    working set whole.
 
     The whole archive is then validated in a dry-run pass
     (:func:`_validate_import_archive`: the hardened ``_archive_entries`` checks —

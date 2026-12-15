@@ -955,7 +955,9 @@ async def _reconcile_plugins(
 ) -> None:
     """Reconcile ``server_plugin`` rows against the restored filesystem (#1336).
 
-    After a backup restore replaces the working set, plugin rows may be stale:
+    After a backup restore replaces the working set, plugin rows may be stale.
+    The import of an archive with no descriptor runs it too, on a server with
+    no rows, so its jars are all ghosts (issue #4988):
 
     1. **Orphans** -- DB rows whose ``rel_path`` file no longer exists on disk.
        Deleted.
