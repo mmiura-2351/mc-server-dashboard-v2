@@ -87,13 +87,24 @@ func parse(data []byte) map[string]string {
 }
 
 // ReplaceKeys returns data with the lines that set keys replaced by seed's
-// (issue #4769): first seed's lines for keys, copied verbatim, then data without
-// any logical line whose key Java reads as one of keys, however it is spelled --
-// respelled, escaped, continued or repeated. Every other byte of data is kept in
-// order: comments, blank lines, line endings, and values in either charset.
-// Seed's lines go first, so nothing follows data's own last line, which may end
-// in a continuation or in no newline at all. A seed line with no newline is given
-// one. Seed's lines for other keys are not copied.
+// (issue #4769): first data without any logical line whose key Java reads as one
+// of keys, however it is spelled -- respelled, escaped, continued or repeated --
+// then seed's lines for keys, copied verbatim. Every other byte of data is kept
+// in order: comments, blank lines, line endings, and values in either charset.
+// A seed line with no newline is given one. Seed's lines for other keys are not
+// copied.
+//
+// Seed's lines go last because the last occurrence of a key is the one
+// Properties.load keeps in every Java version, and those versions do not all
+// read data's lines alike (issue #5050). Java 7 and 8 read the line after a
+// comment that ends in a backslash differently from Java 9 and later, which
+// this package follows, and Java 7, 8 and 11 complete an escape cut off by the
+// end of a key from an earlier line. Such a line can be one of keys to an old
+// server and to no other reader, yet a seed line after it is still the one that
+// server keeps. For that, the seed's first line must start a logical line of
+// its own in every Java: data is ended by a newline, and when its last line
+// ends in a backslash, by a line that ends the continuation it may start in
+// any of them (continuationEnd).
 //
 // Both charsets read the same lines as the same keys: the walk acts on ASCII
 // bytes only, and a non-ASCII byte can be no part of an ASCII key in either.
@@ -102,7 +113,25 @@ func ReplaceKeys(data, seed []byte, keys []string) []byte {
 		key, _ := splitKeyValue(logical)
 		return slices.Contains(keys, key)
 	}
-	out := make([]byte, 0, len(seed)+len(data))
+	out := make([]byte, 0, len(data)+len(seed)+3)
+	kept := 0
+	// emptyTail is whether the last logical line kept runs to the end of data
+	// and is empty: a lone backslash that the end of data ends.
+	emptyTail := false
+	walk(data, func(logical []byte, start, end int) {
+		if isReplaced(logical) {
+			out = append(out, data[kept:start]...)
+			kept = end
+			emptyTail = false
+			return
+		}
+		emptyTail = end == len(data) && len(logical) == 0
+	})
+	out = append(out, data[kept:]...)
+	if len(out) > 0 && out[len(out)-1] != '\n' {
+		out = append(out, '\n')
+	}
+	out = append(out, continuationEnd(out, emptyTail)...)
 	walk(seed, func(logical []byte, start, end int) {
 		if isReplaced(logical) {
 			out = append(out, seed[start:end]...)
@@ -111,14 +140,30 @@ func ReplaceKeys(data, seed []byte, keys []string) []byte {
 			}
 		}
 	})
-	kept := 0
-	walk(data, func(logical []byte, start, end int) {
-		if isReplaced(logical) {
-			out = append(out, data[kept:start]...)
-			kept = end
-		}
-	})
-	return append(out, data[kept:]...)
+	return out
+}
+
+// continuationEnd returns the line that ends any continuation the last line of
+// text may start, text ending in a newline, so that a line written after it is
+// a logical line of its own in every Java. Only a last line that ends in a
+// backslash can continue: an odd run does in every Java, and after a comment
+// that ends in a backslash Java 7 and 8 count the comment's backslash into the
+// run, so for them an even run does (issue #5050).
+//
+// An empty line ends it, and this package reads the continued line as the end
+// of the file left it: its value ran to the end, and an empty continuation adds
+// nothing. Not when the line is empty, a lone backslash the end of the file
+// ended (emptyTail): that reads as an empty key with an empty value, while
+// followed by an empty line it reads as nothing. "=" ends it as the same key.
+func continuationEnd(text []byte, emptyTail bool) []byte {
+	last := bytes.TrimSuffix(bytes.TrimSuffix(text, []byte("\n")), []byte("\r"))
+	if !bytes.HasSuffix(last, []byte(`\`)) {
+		return nil
+	}
+	if emptyTail {
+		return []byte("=\n")
+	}
+	return []byte("\n")
 }
 
 // walk calls yield for each logical line of data that holds a key, in order,

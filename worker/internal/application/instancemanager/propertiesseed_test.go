@@ -144,15 +144,16 @@ func TestLaunchAppliesTheSeedToWhatIsAtServerProperties(t *testing.T) {
 	}{
 		{
 			// A file the last run left, with a port and a password of its own: the
-			// seed's four lines replace them, and the server's own keys stay.
+			// seed's four lines replace them, after the server's own keys, which
+			// stay.
 			name: "regular file",
 			plant: func(t *testing.T, path string) {
 				if err := os.WriteFile(path, []byte("motd=mine\nserver-port=26000\nrcon.password=learned\n"), 0o640); err != nil {
 					t.Fatal(err)
 				}
 			},
-			seen:  []string{testSeed + "motd=mine\n"},
-			after: testSeed + "motd=mine\n",
+			seen:  []string{"motd=mine\n" + testSeed},
+			after: "motd=mine\n" + testSeed,
 		},
 		{
 			// What the server's own code can put at the name (issue #3431). The
