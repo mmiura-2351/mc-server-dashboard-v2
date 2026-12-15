@@ -18,6 +18,7 @@ import asyncpg
 import pytest
 import sqlalchemy.exc
 
+from mc_server_dashboard_api.archive_member import MAX_SERVER_PROPERTIES_BYTES
 from mc_server_dashboard_api.servers.adapters.file_store import StorageFileStoreAdapter
 from mc_server_dashboard_api.servers.application import manage_server
 from mc_server_dashboard_api.servers.application.lifecycle import StartServer
@@ -46,6 +47,7 @@ from mc_server_dashboard_api.servers.domain.deleted_server_reclaim import (
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    FileTooLargeError,
     InvalidCpuAllocationError,
     InvalidMemoryLimitError,
     InvalidServerNameError,
@@ -2766,6 +2768,64 @@ async def test_update_game_port_whose_rewrite_failed_is_rewritten_by_a_retry(
     assert file_store.files["server.properties"] == (
         b"motd=hi\nserver-port=25570\nrcon.password=tok\n"
     )
+
+
+@pytest.mark.parametrize(
+    ("password_length", "under", "refused"),
+    [(6, 36, True), (43, 1024, False)],
+    ids=["a_start_takes_it_past_4_mib", "fits"],
+)
+async def test_update_refuses_a_rewrite_that_takes_server_properties_past_4_mib(
+    password_length: int, under: int, refused: bool
+) -> None:
+    # A restore kept the file's 6-character rcon.password, and a port change
+    # one digit wider rewrites the file to 36 bytes under 4 MiB. The next
+    # start writes a 43-character password over that one (issue #4769), which
+    # takes the file past the 4 MiB the Worker reads, so the server could not
+    # start (issue #5125). The change is refused before the commit, leaving
+    # the row and the file as they were.
+    uow = FakeUnitOfWork()
+    community = CommunityId(uuid.uuid4())
+    server = _server(community_id=community, game_port=9999)
+    uow.servers.seed(server)
+    keys = (
+        b"server-port=9999\nenable-rcon=true\nrcon.port=25575\nrcon.password="
+        + b"p" * password_length
+        + b"\n"
+    )
+    # A byte shorter than the rewrite, which spells the port with five digits.
+    size = MAX_SERVER_PROPERTIES_BYTES - under - 1
+    props = keys + b"#" * (size - len(keys) - 1) + b"\n"
+    file_store = FakeFileStore()
+    file_store.files["server.properties"] = props
+    update = UpdateServer(
+        uow=uow,
+        clock=FakeClock(_LATER),
+        file_store=file_store,
+        port_range=PortRange(start=9000, end=10100),
+    )
+
+    async def _change_the_port() -> Server:
+        return await update(
+            community_id=community,
+            server_id=server.id,
+            game_port=10000,
+            authorize=_grant_all,
+        )
+
+    if refused:
+        with pytest.raises(FileTooLargeError):
+            await _change_the_port()
+        assert uow.commits == 0
+        assert uow.servers.by_id[server.id].game_port == 9999
+        assert file_store.files == {"server.properties": props}
+        assert file_store.writes == []
+    else:
+        await _change_the_port()
+        assert uow.servers.by_id[server.id].game_port == 10000
+        assert file_store.files["server.properties"] == props.replace(
+            b"server-port=9999\n", b"server-port=10000\n", 1
+        )
 
 
 async def test_update_game_port_commit_failure_does_not_write_file() -> None:
