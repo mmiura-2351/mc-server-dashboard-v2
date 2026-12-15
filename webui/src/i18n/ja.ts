@@ -1045,7 +1045,8 @@ export const ja: Record<TranslationKey, string> = {
   "files.history.error": "バージョン履歴を読み込めませんでした。",
   "files.history.empty": "以前のバージョンはまだ保存されていません。",
   "files.history.hint":
-    "最新のバージョンのみが保持され（既定で10件）、古いものは破棄されます。",
+    "各行はファイルへの1回の変更で、変更した日時と人、変更直前の内容を示します。ある行にロールバックすると、その変更とそれ以降の変更がすべて取り消されます。ファイルを作成した人と、保持されている最も古い内容を書いた人は表示されません。最新のバージョンのみが保持され（既定で10件）、古いものは破棄されます。",
+  "files.history.notRecorded": "記録なし",
   "files.history.rollback": "ロールバック",
   "files.history.close": "閉じる",
   "files.history.preview.title": "バージョンのプレビュー",
@@ -2098,6 +2099,7 @@ export const ja: Record<TranslationKey, string> = {
   "plugins.install": "JARをアップロード",
   "plugins.browse": "Modrinthで検索",
   "plugins.downloadClientModpack": "クライアント用ModをDL",
+  "plugins.downloadMrpack": ".mrpackをDL",
   "plugins.updateAvailable": "更新あり: ",
   "plugins.removeDialog.title": "{name}を削除しますか？",
   "plugins.removeDialog.body": "この{noun}をサーバーから完全に削除します。",
@@ -2169,6 +2171,8 @@ export const ja: Record<TranslationKey, string> = {
     "現在ストレージを利用できないため、操作を完了できませんでした。しばらくしてから再度お試しください。",
   "plugins.error.uploadBusy":
     "現在、確認中のアップロードが多すぎます。何もインストールされていません。しばらくしてから再度お試しください。",
+  "plugins.error.catalogUnavailable":
+    "バージョンカタログに接続できないため、サーバーのローダーのバージョンを確認できませんでした。しばらくしてからもう一度お試しください。",
   "plugins.error.downloadTooLarge":
     "クライアント用Modのサイズ ({size}) がブラウザでのダウンロード上限 (512 MiB) を超えています。",
   "plugins.error.generic": "エラーが発生しました。もう一度お試しください。",

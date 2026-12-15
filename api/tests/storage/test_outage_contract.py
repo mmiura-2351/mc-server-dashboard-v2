@@ -59,6 +59,7 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
     RelPath,
     ServerId,
     VersionId,
+    VersionOrigin,
 )
 from tests.storage.fake_s3 import FakeS3Store
 from tests.storage.faulty_s3 import Faults, faulty_s3_factory
@@ -228,6 +229,9 @@ _CALLS: dict[str, _Call] = {
     # --- file versions (Section 3.5)
     "list_file_versions": lambda r: r.storage.list_file_versions(*r.scope, _FILE),
     "retain_file_version": lambda r: r.storage.retain_file_version(*r.scope, _FILE),
+    "record_file_version_origin": lambda r: r.storage.record_file_version_origin(
+        *r.scope, _FILE, r.version, VersionOrigin(actor_id=None, operation="file:write")
+    ),
     "read_file_version": lambda r: r.storage.read_file_version(
         *r.scope, _FILE, r.version
     ),

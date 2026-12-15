@@ -1233,7 +1233,8 @@ export const en = {
   "files.history.error": "Could not load version history.",
   "files.history.empty": "No prior versions retained yet.",
   "files.history.hint":
-    "Only the most recent versions are kept (10 by default); older ones are discarded.",
+    "Each row is one change to the file: when it was made, who made it, and the content from just before it. Rolling back to a row undoes that change and every later one. Who created the file, and who wrote the oldest kept content, are not shown. Only the most recent versions are kept (10 by default); older ones are discarded.",
+  "files.history.notRecorded": "Not recorded",
   "files.history.rollback": "Roll back",
   "files.history.close": "Close",
   "files.history.preview.title": "Version preview",
@@ -2376,6 +2377,7 @@ export const en = {
   "plugins.install": "Upload JAR",
   "plugins.browse": "Browse Modrinth",
   "plugins.downloadClientModpack": "Download client modpack",
+  "plugins.downloadMrpack": "Download .mrpack",
   // Update indicators.
   "plugins.updateAvailable": "Update available: ",
   // Remove dialog. `{name}` is the plugin's display_name; `{noun}` the
@@ -2457,6 +2459,9 @@ export const en = {
     "Storage is unavailable right now, so the request could not be completed. Please try again shortly.",
   "plugins.error.uploadBusy":
     "Too many uploads are being checked right now. Nothing was installed. Please try again shortly.",
+  // 503 catalog_unavailable from the .mrpack download (#4990).
+  "plugins.error.catalogUnavailable":
+    "The version catalog cannot be reached, so the server's loader version could not be found. Please try again later.",
   "plugins.error.downloadTooLarge":
     "The client modpack is too large to download in the browser ({size}). The limit is 512 MiB.",
   "plugins.error.generic": "Something went wrong. Please try again.",

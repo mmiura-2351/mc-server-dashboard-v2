@@ -2095,7 +2095,12 @@ export interface paths {
         };
         /**
          * List File History
-         * @description List retained prior versions of a file (file:history).
+         * @description List retained prior versions of a file, newest first (file:history).
+         *
+         *     Each version is the content from before a change, with its size and the
+         *     change that replaced it: the user who made it, their username, and its
+         *     audit operation code (issue #4989). The three are null when nothing was
+         *     recorded, and the username is null when the user no longer exists.
          */
         get: operations["list_file_history_api_communities__community_id__servers__server_id__files_history_get"];
         put?: never;
@@ -4473,12 +4478,29 @@ export interface components {
          * @enum {string}
          */
         FileEntryKind: "file" | "directory" | "symlink" | "other";
+        /**
+         * FileVersionResponse
+         * @description One retained version: the content from before a change, with who made
+         *     that change and how (issue #4989).
+         */
+        FileVersionResponse: {
+            /** Changed By */
+            changed_by: string | null;
+            /** Changed By Username */
+            changed_by_username: string | null;
+            /** Operation */
+            operation: string | null;
+            /** Size */
+            size: number;
+            /** Version Id */
+            version_id: string;
+        };
         /** FileVersionsResponse */
         FileVersionsResponse: {
             /** Path */
             path: string;
             /** Versions */
-            versions: string[];
+            versions: components["schemas"]["FileVersionResponse"][];
         };
         /** GameSessionListResponse */
         GameSessionListResponse: {

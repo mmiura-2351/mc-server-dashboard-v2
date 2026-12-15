@@ -2667,17 +2667,19 @@ class ObjectStorage(Storage):
         rel_path: RelPath,
         source_key: str,
         origin: VersionOrigin | None,
-    ) -> None:
+    ) -> str:
         """Copy ``source_key`` into the file's ring, then record ``origin``
-        beside it when one is given (Section 5)."""
+        beside it when one is given (Section 5). Returns the new version's id."""
 
         versions = self._versions_prefix(community_id, server_id, rel_path)
-        version_key = versions + _new_version_id()
+        version_id = _new_version_id()
+        version_key = versions + version_id
         await client.copy_object(source_key, version_key)
         if origin is not None:
             await client.put_object(
                 version_key + VERSION_ORIGIN_SUFFIX, encode_version_origin(origin)
             )
+        return version_id
 
     @staticmethod
     def _ring_members(objs: list[S3Object], versions_prefix: str) -> list[S3Object]:
@@ -2738,9 +2740,7 @@ class ObjectStorage(Storage):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: RelPath,
-        *,
-        origin: VersionOrigin | None = None,
-    ) -> None:
+    ) -> VersionId | None:
         # Retain the current authoritative object as a version unless it already
         # equals the newest retained version (issue #351): a running edit snapshots
         # the frozen authoritative copy before each edit, and without this dedup
@@ -2758,17 +2758,41 @@ class ObjectStorage(Storage):
                     client, self._server_prefix(community_id, server_id)
                 )
                 if snapshot_prefix is None:
-                    return  # never-published server: nothing authoritative to retain
+                    return None  # never-published server: nothing to retain
                 key = _key(snapshot_prefix, sub)
                 if await client.head_object(key) is None:
-                    return  # no authoritative copy yet: nothing to retain
+                    return None  # no authoritative copy yet: nothing to retain
                 versions = self._versions_prefix(community_id, server_id, rel_path)
                 if await self._matches_newest_version(client, versions, key):
-                    return  # unchanged since the newest retained version: skip churn
-                await self._capture_version(
-                    client, community_id, server_id, rel_path, key, origin
+                    return None  # unchanged since the newest retained version
+                version_id = await self._capture_version(
+                    client, community_id, server_id, rel_path, key, None
                 )
                 await self._prune_versions(client, versions)
+                return VersionId(version_id)
+
+    async def record_file_version_origin(
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        version_id: VersionId,
+        origin: VersionOrigin,
+    ) -> None:
+        version_key = (
+            self._versions_prefix(community_id, server_id, rel_path) + version_id.value
+        )
+        async with self._client_factory() as client:
+            # Only beside a version still in this file's ring, checked under the
+            # lock the prune takes, so no sidecar outlives its version (Section 5):
+            # one the prune removed (at retention 0, the retain's own) or one this
+            # file never held gets none.
+            async with self._server_lock(community_id, server_id):
+                if await client.head_object(version_key) is None:
+                    return
+                await client.put_object(
+                    version_key + VERSION_ORIGIN_SUFFIX, encode_version_origin(origin)
+                )
 
     async def _matches_newest_version(
         self, client: S3Client, versions: str, source_key: str
