@@ -53,6 +53,7 @@ import {
   MAX_DOWNLOAD_BYTES,
   saveUrlAs,
 } from "../api/download.ts";
+import { MAX_EDIT_BYTES } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { isComposing } from "../components/isComposing.ts";
@@ -81,6 +82,8 @@ import {
   fileReadErrorPresentation,
   fileRollbackErrorPresentation,
   fileSaveErrorPresentation,
+  fileTooLargePresentation,
+  fileVersionReadErrorPresentation,
 } from "./serverFilesErrorPresentation.ts";
 import {
   atRestWriteRefusal,
@@ -2579,9 +2582,15 @@ function Viewer({
 
   const canHistory = can("file:history", { serverId });
 
+  // A file the listing sizes past the 4 MiB the API reads is not requested
+  // (#5044); the API's 413 refuses one the listing did not size. A draft keeps
+  // the editor, as a file gone does.
+  const tooLarge =
+    draft === null && fileSize !== undefined && fileSize > MAX_EDIT_BYTES;
   const contentKey = ["files", "content", communityId, serverId, path];
   const content = useQuery({
     queryKey: contentKey,
+    enabled: !tooLarge,
     queryFn: ({ signal }) =>
       api.get(
         `${filesBase(communityId, serverId)}?path=${encodeURIComponent(path)}` as never,
@@ -2639,6 +2648,11 @@ function Viewer({
     }
   }, [content.isError, content.error, onForbidden]);
 
+  if (tooLarge) {
+    return (
+      <p className="field-error">{t(fileTooLargePresentation(running).key)}</p>
+    );
+  }
   if (contentState.kind === "pending") {
     return <p className="sub">{t("files.loading")}</p>;
   }
@@ -2646,7 +2660,7 @@ function Viewer({
   // gone. Any other failed background refetch retains `data`, so the cached
   // content keeps rendering through transient API blips (#1805).
   if (contentState.kind === "error" || contentGone) {
-    const presentation = fileReadErrorPresentation(content.error);
+    const presentation = fileReadErrorPresentation(content.error, running);
     return (
       <p className="field-error">{t(presentation.key, presentation.params)}</p>
     );
@@ -3034,7 +3048,9 @@ function HistoryDrawer({
                the cached preview keeps rendering through transient
                blips (#1805). */
           previewState.kind === "error" ? (
-            <p className="field-error">{t("files.history.preview.error")}</p>
+            <p className="field-error">
+              {t(fileVersionReadErrorPresentation(preview.error).key)}
+            </p>
           ) : isProbablyText(previewState.data.content_base64) ? (
             <textarea
               className="file-editor"

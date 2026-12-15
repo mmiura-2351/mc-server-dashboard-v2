@@ -1242,6 +1242,9 @@ export const en = {
   "files.history.preview.loading": "Loading version…",
   "files.history.preview.error": "Could not load this version.",
   "files.history.preview.binary": "This version cannot be previewed.",
+  // A version over the 4 MiB a read is capped at (#5044).
+  "files.history.preview.tooLarge":
+    "This version is larger than the 4 MiB that can be previewed.",
   "files.rollback.dialogTitle": "Roll back file",
   "files.rollback.dialogBody":
     "This replaces the current file with the selected version. The server must be stopped.",
@@ -1324,13 +1327,17 @@ export const en = {
   // the server runs and from storage while it is stopped; in any other state it
   // is 409 server_unsettled. That includes starting, stopping and restarting,
   // and also a crashed server still desired running, which can last
-  // indefinitely, so the message is not worded as a passing transition. Only
-  // the running read is capped, at the Worker's 4 MiB
-  // (instancemanager.MaxFileBytes); a stopped server's read has no cap.
+  // indefinitely, so the message is not worded as a passing transition. Both
+  // reads are capped at 4 MiB: the running one at the Worker's
+  // (instancemanager.MaxFileBytes), the stopped one at the API's MAX_EDIT_BYTES
+  // (#5044). So a larger file is downloaded instead, which needs the server
+  // stopped.
   "files.error.readUnsettled":
     "The server is not in a state that allows reading its files (for example, it is starting, stopping or has crashed). This file can be read once the server is running or stopped.",
   "files.error.readTooLarge":
-    "This file is larger than the 4 MiB that can be opened while the server is running. Stop the server to open it.",
+    "This file is larger than the 4 MiB the editor can open. Download it instead.",
+  "files.error.readTooLargeRunning":
+    "This file is larger than the 4 MiB the editor can open. Stop the server, then download it instead.",
   "files.error.generic": "Something went wrong. Please try again.",
   "files.dropZone": "Drop files here to upload",
   // Multi-select (issue #1462).

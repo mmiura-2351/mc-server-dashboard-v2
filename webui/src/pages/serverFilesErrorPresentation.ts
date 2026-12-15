@@ -198,27 +198,56 @@ export function fileChangeErrorPresentation(
 }
 
 /**
+ * Select the viewer's message for a file over the 4 MiB the editor opens, on a
+ * server that is not at rest when `running` (#5044). The download is the way
+ * to its content, and it needs the server stopped.
+ */
+export function fileTooLargePresentation(
+  running: boolean,
+): FileErrorPresentation {
+  return {
+    key: running
+      ? "files.error.readTooLargeRunning"
+      : "files.error.readTooLarge",
+  };
+}
+
+/**
  * Select the viewer's inline message for a file that could not be read
  * (#3361). The read shares the operations' reasons except two whose operation
  * wording is about changes: an unsettled server (the operations say "stop the
- * server") and the size cap (the operations quote the upload and edit caps).
- * The fallback names the failed open instead of "something went wrong".
+ * server") and the size cap (the operations quote the upload and edit caps),
+ * which `running` words for the server's state (#5044). The fallback names the
+ * failed open instead of "something went wrong".
  */
 export function fileReadErrorPresentation(
   error: unknown,
+  running: boolean,
 ): FileErrorPresentation {
   if (error instanceof ApiError) {
     if (error.status === 409 && error.reason === "server_unsettled") {
       return { key: "files.error.readUnsettled" };
     }
     if (error.status === 413) {
-      return { key: "files.error.readTooLarge" };
+      return fileTooLargePresentation(running);
     }
   }
   const presentation = fileOperationErrorPresentation(error);
   return presentation.key === "files.error.generic"
     ? { key: "files.openError" }
     : presentation;
+}
+
+/**
+ * Select the history drawer's message for a version that could not be
+ * previewed: one over the 4 MiB a read is capped at has its own (#5044).
+ */
+export function fileVersionReadErrorPresentation(
+  error: unknown,
+): FileErrorPresentation {
+  return error instanceof ApiError && error.status === 413
+    ? { key: "files.history.preview.tooLarge" }
+    : { key: "files.history.preview.error" };
 }
 
 /**
