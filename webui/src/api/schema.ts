@@ -809,7 +809,9 @@ export interface paths {
          *     member. The request body limit is that plus 1 MiB of multipart envelope. A
          *     zip directory larger than 10,000 members' (2 KiB each) is refused the same
          *     way, before the archive is opened, and so is a root ``server.properties``
-         *     over 4 MiB, the most the Worker reads.
+         *     over 4 MiB, the most the Worker reads, or one the platform keys would take
+         *     over 4 MiB, as the import and the server's first start write them (issue
+         *     #5115).
          *
          *     **The source's settings (issue #4988).** The metadata's ``config`` and
          *     ``backup_retention`` become the new server's; an archive without them gets
@@ -1455,10 +1457,16 @@ export interface paths {
          *     holding a member whose path is past the member-name rule's 847 bytes (#4278),
          *     which no object key holds, before anything is published, and one whose root
          *     ``server.properties`` is over 4 MiB, the most the Worker reads at start
-         *     (#5065), with the working set left as it was. That answer alone carries a
+         *     (#5065), with the working set left as it was. That answer carries a
          *     ``detail`` saying so, since the platform's own backup of a working set
          *     holding such a file is one; the restore marks the backup ``unreadable``,
-         *     so a later attempt is refused without one. So is one whose
+         *     so a later attempt is refused without one. So is one whose root
+         *     ``server.properties`` would be over 4 MiB once this server's platform keys
+         *     (its port, RCON keys and resource pack) are written to it, as the restore
+         *     and the server's next start write them (#5115), before
+         *     anything is published; its answer carries a ``detail`` saying so too, and
+         *     the backup is not marked, as the cause is this server's keys as much as
+         *     the archive. So is one whose
          *     archive is missing from the store (#4824), which the restore marks
          *     ``unreadable``; 404 ``not_found`` is for a backup that does not exist.
          *

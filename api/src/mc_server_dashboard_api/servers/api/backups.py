@@ -687,10 +687,16 @@ async def restore_backup(
     holding a member whose path is past the member-name rule's 847 bytes (#4278),
     which no object key holds, before anything is published, and one whose root
     ``server.properties`` is over 4 MiB, the most the Worker reads at start
-    (#5065), with the working set left as it was. That answer alone carries a
+    (#5065), with the working set left as it was. That answer carries a
     ``detail`` saying so, since the platform's own backup of a working set
     holding such a file is one; the restore marks the backup ``unreadable``,
-    so a later attempt is refused without one. So is one whose
+    so a later attempt is refused without one. So is one whose root
+    ``server.properties`` would be over 4 MiB once this server's platform keys
+    (its port, RCON keys and resource pack) are written to it, as the restore
+    and the server's next start write them (#5115), before
+    anything is published; its answer carries a ``detail`` saying so too, and
+    the backup is not marked, as the cause is this server's keys as much as
+    the archive. So is one whose
     archive is missing from the store (#4824), which the restore marks
     ``unreadable``; 404 ``not_found`` is for a backup that does not exist.
 
@@ -763,7 +769,8 @@ async def restore_backup(
         # (issues #3230, #4824): its archive could not be read back, so no
         # override can restore it. A conflict with the backup's state, not a fault
         # of this request — and not retryable unchanged: only a sweep that reads
-        # the archive back revises the verdict.
+        # the archive back revises the verdict. Or the platform keys would take
+        # its server.properties past 4 MiB (issue #5115), which nothing marks.
         await _record_failure(
             recorder,
             ops.BACKUP_RESTORE,
@@ -774,8 +781,8 @@ async def restore_backup(
             target_type=ops.TARGET_BACKUP,
         )
         if exc.refusal is not None:
-            # The one cause the answer names (issue #5065): fixed text, never
-            # the store's own words.
+            # The causes the answer names (issues #5065, #5115): fixed text,
+            # never the store's own words.
             raise problem(
                 status.HTTP_409_CONFLICT,
                 "backup_unreadable",

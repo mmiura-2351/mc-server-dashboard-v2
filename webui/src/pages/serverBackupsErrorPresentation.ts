@@ -123,7 +123,8 @@ export function backupErrorPresentation(
  * `undefined` for none (issue #3892). An `invalid_archive`'s shows: it names
  * the member or the header limit refused (issues #3586, #3810), which the
  * message cannot. So does a restore's `backup_unreadable` that carries one: it
- * says the backup's server.properties is past 4 MiB (issue #5065). It is the
+ * says the backup's server.properties is past 4 MiB (issue #5065), or would be
+ * once this server's platform keys are written to it (issue #5115). It is the
  * API's own English text, shown as it is.
  */
 export function backupErrorDetail(
@@ -141,8 +142,9 @@ export function backupErrorDetail(
  * state changed mid-flight, so it names restoring rather than the generic
  * stopped-only operation. A 409 `backup_unreadable` (#2374) means the backup's
  * archive cannot be read back, so no retry or override will restore it. One
- * with a `detail` (#5065) was read, and holds a server.properties past 4 MiB:
- * its message blames no storage, and the detail under it says why. A 503
+ * with a `detail` (#5065, #5115) was read, and holds a server.properties past
+ * 4 MiB, or one this server's platform keys would take past it: its message
+ * blames no storage, and the detail under it says why. A 503
  * `seed_failed` or `plugin_reconcile_incomplete` (#3269), `publish_incomplete`
  * (#3564), or `restore_incomplete` (#3927), means the backup WAS published and
  * only a follow-up step failed or was skipped, so retrying the restore heals

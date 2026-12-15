@@ -217,11 +217,17 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
         storage_ref: str,
         force: bool = False,
         fence: Callable[[], Awaitable[None]] | None = None,
+        check_properties: Callable[[bytes | None], Awaitable[None]] | None = None,
     ) -> int:
         community, server = _scope(community_id, server_id)
         try:
             report = await self._storage.restore_backup(
-                community, server, BackupKey(storage_ref), force=force, fence=fence
+                community,
+                server,
+                BackupKey(storage_ref),
+                force=force,
+                fence=fence,
+                check_properties=check_properties,
             )
         except NotFoundError as exc:
             raise BackupNotFoundError(storage_ref) from exc

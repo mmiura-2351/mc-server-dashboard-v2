@@ -125,6 +125,7 @@ from mc_server_dashboard_api.storage.domain.port import (
     HydrateSource,
     JarPoolEntry,
     JarPoolStats,
+    PropertiesCheck,
     PublisherFence,
     SnapshotHandle,
     Storage,
@@ -1770,6 +1771,7 @@ class ObjectStorage(Storage):
         *,
         force: bool = False,
         fence: ExclusionFence | None = None,
+        check_properties: PropertiesCheck | None = None,
     ) -> WorkingSetReport:
         backup_key = self._backup_key(community_id, server_id, key)
         transfer_id = f"restore-{key.value}-{uuid.uuid4().hex}"
@@ -1842,6 +1844,13 @@ class ObjectStorage(Storage):
                     report = await self._check_staged_regions(client, incoming, staged)
                     if not report.healthy and not force:
                         raise IntegrityCheckError(report)
+                    if check_properties is not None:
+                        # The caller judges the root server.properties it
+                        # rewrites once this publishes, before anything is
+                        # (issue #5115).
+                        await check_properties(
+                            await _staged_properties(client, incoming, staged)
+                        )
                     # Materialize the staged objects into a fresh snapshot prefix
                     # BEFORE the lock (issue #920): the copy touches nothing live, so
                     # it must not hold the per-server lock and block edits for its
@@ -2967,6 +2976,19 @@ async def _read_capped(
 
 async def _read_all(client: S3Client, key: str) -> bytes:
     return b"".join([chunk async for chunk in await client.get_object(key)])
+
+
+async def _staged_properties(
+    client: S3Client, incoming: str, staged: list[S3Object]
+) -> bytes | None:
+    """The bytes of the root ``server.properties`` a restore staged under
+    ``incoming``, or ``None`` when it staged none (issue #5115). The member
+    rule holds it to 4 MiB."""
+
+    key = _key(incoming, "server.properties")
+    if not any(obj.key == key for obj in staged):
+        return None
+    return await _read_all(client, key)
 
 
 async def _read_version_origin(client: S3Client, key: str) -> VersionOrigin | None:
