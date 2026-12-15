@@ -40,7 +40,6 @@ from mc_server_dashboard_api.http_body_limit import (
 )
 from mc_server_dashboard_api.http_problem import ProblemException, problem
 from mc_server_dashboard_api.servers.api.catalog import (
-    MAX_PROJECT_ID_CHARS,
     MAX_QUERY_CHARS,
     CatalogProjectDetailResponse,
     CatalogProjectResponse,
@@ -73,6 +72,9 @@ from mc_server_dashboard_api.servers.application.modpack import (
     GetModpackProject,
     ModpackCreation,
     SearchModpacks,
+)
+from mc_server_dashboard_api.servers.domain.catalog_provider import (
+    MAX_PROJECT_ID_CHARS,
 )
 from mc_server_dashboard_api.servers.domain.errors import (
     CatalogChecksumMismatchError,

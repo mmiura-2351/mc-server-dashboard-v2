@@ -20,7 +20,9 @@ from __future__ import annotations
 import datetime as dt
 import io
 import json
+import logging
 import random
+import tempfile
 import uuid
 import zipfile
 from collections.abc import AsyncIterator
@@ -74,6 +76,7 @@ from mc_server_dashboard_api.servers.adapters.cronsim_next_run_calculator import
 from mc_server_dashboard_api.servers.adapters.file_store import (
     StorageFileStoreAdapter,
 )
+from mc_server_dashboard_api.servers.application import export_import
 from mc_server_dashboard_api.servers.application.archive_validation import (
     ArchiveUploadAdmission,
 )
@@ -86,6 +89,7 @@ from mc_server_dashboard_api.servers.application.export_import import (
     ServerExport,
     export_download_grant_resource,
 )
+from mc_server_dashboard_api.servers.application.files import ArchiveSpill
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
@@ -2006,6 +2010,32 @@ def test_import_seed_failure_is_503_and_audits_the_committed_row() -> None:
         )
     ]
     assert recorder.events[0].actor_id == _user.id.value
+
+
+def _spill_on_a_full_disk() -> ArchiveSpill:
+    # A real buffered file whose every write fails with ENOSPC, so the spill's
+    # own flush and close meet the full disk too.
+    return ArchiveSpill(_file=open("/dev/full", "w+b"))  # noqa: SIM115
+
+
+def test_an_import_whose_spill_fills_the_disk_is_507_and_logs_enospc(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Issue #5056: the members' spill answered 500 internal_error.
+    uow, file_store = ServersFakeUnitOfWork(), FakeFileStore()
+    app = _app(member=True, allow=True, import_=_real_import(uow, file_store))
+    monkeypatch.setattr(export_import, "ArchiveSpill", _spill_on_a_full_disk)
+    caplog.set_level(logging.WARNING)
+
+    resp = _post_archive(app, _export_zip())
+
+    assert resp.status_code == 507
+    assert resp.json()["reason"] == "insufficient_storage"
+    [record] = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert "ENOSPC" in record.getMessage()
+    assert tempfile.gettempdir() in record.getMessage()
+    assert uow.servers.by_id == {}
+    assert file_store.files == {}
 
 
 class _ClientJarRemovalOutageStore(FakeFileStore):

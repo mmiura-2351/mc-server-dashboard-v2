@@ -1343,7 +1343,15 @@ class ArchiveSpill:
 
     def __exit__(self, *exc_info: object) -> None:
         with self._lock:
-            self._file.close()
+            try:
+                self._file.close()
+            except OSError:
+                # The close flushes what is still buffered, and on a full disk
+                # fails as the spill did (issue #5056). The file is closed all the
+                # same, and its bytes are dropped with it, so the error that ended
+                # the block stands.
+                if exc_info[1] is None:
+                    raise
 
     def fill(
         self, filename: str, content: BinaryIO, *, max_bytes: int, max_entries: int
