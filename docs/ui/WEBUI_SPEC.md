@@ -1344,12 +1344,14 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   whose name ends in `.zip` has an "Extract here" item, which extracts it into
   the current folder (`…/files/upload?extract=true`).
 - A file over 4 MiB does not open, running or stopped: both reads are capped
-  there (Section 2.3, #5044). The viewer says to download it instead, and,
-  while the server is not at rest, to stop the server first, since a download
-  needs it stopped. A file the listing already sizes over 4 MiB is not
-  requested; the API's `413 file_too_large` answers one it did not size. The
-  history drawer's preview of a version over 4 MiB says it is too large to
-  preview, from the same `413`.
+  there (Section 2.3, #5044). The viewer keeps its head, with the path,
+  Download, History and close, and in place of the editor says to download
+  the file instead, and, while the server is not at rest, to stop the server
+  first, since a download needs it stopped. The read's `413 file_too_large`
+  decides, whatever size the listing shows. One that answers a refetch, after
+  a rollback to a version over 4 MiB say, drops the cached text as a `404`
+  does, unless the editor holds a draft. The history drawer's preview of a
+  version over 4 MiB says it is too large to preview, from the same `413`.
 - A folder whose listing answers 404 is gone: on the object backend a folder
   exists only while it holds a file, so deleting or moving its last one removes
   it (`STORAGE.md` Section 3.4). The tab then moves up to the nearest folder
@@ -1385,7 +1387,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   time, not who made every line. Both sizes are checked before any read, the
   current file's from the content held: when either side is over the 4 MiB
   edit cap nothing is read and the view says "Too large to compare" with both
-  sizes. A side the editor's NUL sniff takes for binary shows "Binary file"
+  sizes. So does a version read refused with `413`, and so, with no sizes,
+  does the newest row of a file the viewer could not read for its size
+  (#5044). A side the editor's NUL sniff takes for binary shows "Binary file"
   with both sizes and no diff. The text sides are decoded by the editor's
   charset rule and diffed by line in the browser, after the view has painted
   "Comparing…". The diff has two bounds, 1,000 added and removed lines and
