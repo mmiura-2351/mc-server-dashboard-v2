@@ -2193,8 +2193,7 @@ class ObjectStorage(Storage):
                 size = await client.head_object(key)
                 if size is None:
                     raise NotFoundError(f"file not found: {rel_path.value!r}")
-                _refuse_over(size, max_bytes, rel_path.value)
-                return await _read_all(client, key)
+                return await _read_capped(client, key, size, max_bytes, rel_path.value)
             finally:
                 self._release_lease(snapshot_prefix)
 
@@ -2872,8 +2871,7 @@ class ObjectStorage(Storage):
             size = await client.head_object(key)
             if size is None:
                 raise NotFoundError(f"version not found: {version_id.value}")
-            _refuse_over(size, max_bytes, version_id.value)
-            return await _read_all(client, key)
+            return await _read_capped(client, key, size, max_bytes, version_id.value)
 
     async def rollback_file(
         self,
@@ -2942,11 +2940,29 @@ def _region_names_by_dir(prefix: str, objs: list[S3Object]) -> dict[Path, set[st
     return by_dir
 
 
-def _refuse_over(size: int, max_bytes: int | None, name: str) -> None:
-    """Refuse an object whose ``HEAD`` size is past ``max_bytes`` (issue #5044)."""
+async def _read_capped(
+    client: S3Client, key: str, size: int, max_bytes: int | None, name: str
+) -> bytes:
+    """Read ``key`` whole, or refuse it past ``max_bytes`` (issue #5044).
 
-    if max_bytes is not None and size > max_bytes:
+    Its ``HEAD`` ``size`` refuses it before the ``GET``. The ``GET`` then counts
+    the bytes that arrive and stops past the cap, since a write can replace the
+    object between the two.
+    """
+
+    if max_bytes is None:
+        return await _read_all(client, key)
+    if size > max_bytes:
         raise FileTooLargeToReadError(f"{name!r} is over {max_bytes} bytes")
+    chunks: list[bytes] = []
+    received = 0
+    async with aclosing(await client.get_object(key)) as body:
+        async for chunk in body:
+            received += len(chunk)
+            if received > max_bytes:
+                raise FileTooLargeToReadError(f"{name!r} is over {max_bytes} bytes")
+            chunks.append(chunk)
+    return b"".join(chunks)
 
 
 async def _read_all(client: S3Client, key: str) -> bytes:

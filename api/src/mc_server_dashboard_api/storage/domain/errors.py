@@ -123,6 +123,8 @@ class FileTooLargeToReadError(StorageError):
     :meth:`~.port.FileVersionStore.read_file_version` raise it, given
     ``max_bytes``, from the size the backend reports for the file (an fs
     ``fstat``, an object ``HEAD``), before any byte of it is read (issue #5044).
+    An object read also refuses once its ``GET`` delivers more than
+    ``max_bytes``, since a write can replace the object between the two.
     """
 
 
