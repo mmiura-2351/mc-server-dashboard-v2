@@ -687,7 +687,10 @@ async def restore_backup(
     holding a member whose path is past the member-name rule's 847 bytes (#4278),
     which no object key holds, before anything is published, and one whose root
     ``server.properties`` is over 4 MiB, the most the Worker reads at start
-    (#5065), with the working set left as it was. So is one whose
+    (#5065), with the working set left as it was. That answer alone carries a
+    ``detail`` saying so, since the platform's own backup of a working set
+    holding such a file is one; the restore marks the backup ``unreadable``,
+    so a later attempt is refused without one. So is one whose
     archive is missing from the store (#4824), which the restore marks
     ``unreadable``; 404 ``not_found`` is for a backup that does not exist.
 
@@ -770,6 +773,14 @@ async def restore_backup(
             backup_id,
             target_type=ops.TARGET_BACKUP,
         )
+        if exc.detail is not None:
+            # The one cause the answer names (issue #5065): fixed text, never
+            # the store's own words.
+            raise problem(
+                status.HTTP_409_CONFLICT,
+                "backup_unreadable",
+                extensions={"detail": exc.detail},
+            ) from exc
         raise _conflict("backup_unreadable") from exc
     except ServerBusyError as exc:
         # A concurrent lifecycle op held the per-server lock past the acquire

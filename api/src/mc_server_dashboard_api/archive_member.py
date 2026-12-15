@@ -249,10 +249,8 @@ def unrestorable_reason(member: tarfile.TarInfo) -> str | None:
     ``./`` is already gone.
 
     So does a root ``server.properties`` file larger than
-    :data:`MAX_SERVER_PROPERTIES_BYTES` (issue #5065): a restore of it would
-    leave a server the Worker refuses to start. Its size is the one the header
-    gives, which is what a restore writes. Every such member is judged, so of
-    several at the root the one a restore keeps, the last, is judged too.
+    :data:`MAX_SERVER_PROPERTIES_BYTES` (:func:`is_oversized_root_properties`,
+    issue #5065).
     """
 
     if not (member.isfile() or member.isdir()):
@@ -264,13 +262,28 @@ def unrestorable_reason(member: tarfile.TarInfo) -> str | None:
         return "has an empty or '.' segment"
     if "\0" in member.name:
         return "has a NUL character"
-    if (
+    if is_oversized_root_properties(member):
+        return f"is larger than {MAX_SERVER_PROPERTIES_BYTES} bytes"
+    return None
+
+
+def is_oversized_root_properties(member: tarfile.TarInfo) -> bool:
+    """Whether ``member`` is a root ``server.properties`` file larger than
+    :data:`MAX_SERVER_PROPERTIES_BYTES` (issue #5065).
+
+    A restore of it would leave a server the Worker refuses to start. The size
+    is the member's, the one its header gives: the platform keys a restore
+    re-applies afterwards can still take the file past the cap (issue #5115).
+    Every such member is judged, so of several at the root the one a restore
+    keeps, the last, is judged too. ``member`` is the one
+    :func:`without_tar_root_prefix` returned.
+    """
+
+    return (
         member.isfile()
         and member.name == "server.properties"
         and member.size > MAX_SERVER_PROPERTIES_BYTES
-    ):
-        return f"is larger than {MAX_SERVER_PROPERTIES_BYTES} bytes"
-    return None
+    )
 
 
 class MemberPaths:

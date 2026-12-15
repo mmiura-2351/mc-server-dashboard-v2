@@ -800,6 +800,8 @@ export const ja: Record<TranslationKey, string> = {
     "バックアップを復元する前にサーバーを停止してください。",
   "backups.error.unreadable":
     "このバックアップのファイルをストレージから読み出せなかったため、復元できません。",
+  "backups.error.unrestorable":
+    "このバックアップにはサーバーが起動に使えないファイルが含まれているため、復元できません。",
   "backups.error.restoreIncomplete":
     "バックアップは復元されましたが、後続の処理が完了しませんでした。もう一度復元してください。",
   "backups.error.restoreOutcomeUnknown":

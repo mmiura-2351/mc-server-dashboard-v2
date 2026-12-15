@@ -968,6 +968,11 @@ export const en = {
   "backups.error.notStopped": "Stop the server before restoring a backup.",
   "backups.error.unreadable":
     "This backup's file could not be read back from storage, so it cannot be restored.",
+  // A 409 backup_unreadable with a detail (#5065): the archive was read and
+  // holds a server.properties past 4 MiB, so the storage is not to blame. The
+  // API's detail under it says why.
+  "backups.error.unrestorable":
+    "This backup holds a file a server cannot start with, so it cannot be restored.",
   "backups.error.restoreIncomplete":
     "The backup was restored, but a follow-up step did not complete. Please retry the restore.",
   "backups.error.restoreOutcomeUnknown":

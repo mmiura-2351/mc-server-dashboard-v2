@@ -223,6 +223,17 @@ class ArchiveUnreadableError(StorageError):
     """
 
 
+class ArchivePropertiesTooLargeError(ArchiveUnreadableError):
+    """A backup archive holds a root ``server.properties`` past 4 MiB (issue #5065).
+
+    The member rule refuses it (``archive_member.is_oversized_root_properties``),
+    on both backends, in restore and the health probe. It is an
+    :class:`ArchiveUnreadableError`, so every reader reaches the same verdict;
+    the subclass lets the servers seam tell the user why, since a backup the
+    platform writes holds one when its working set did.
+    """
+
+
 class ArchiveTooLargeError(StorageError):
     """A backup archive's members inflate past the restore decompressed-size cap.
 

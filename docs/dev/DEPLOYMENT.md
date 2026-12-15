@@ -2991,10 +2991,12 @@ the size a backup is held to, in at most 10,000 members, directories and
 take at most 8 GiB less its `export_metadata.json` (at most 2 MiB), and whose
 root `server.properties` is at most 4 MiB, exports and imports again, and the
 export refuses one of more files or bytes (above). It does not check
-`server.properties`: a server whose file is larger, which the server itself
-can write while it runs, exports, and the import refuses that archive. A backup
-restore refuses a backup that holds one (`409 backup_unreadable`, issue
-#5065). The upload
+`server.properties`: a server whose file is larger exports, and the import
+refuses that archive. The server itself can write one while it runs, and a
+restore or an import that re-applies the platform keys to a file near 4 MiB
+can leave one (issue #5115). A backup restore refuses a backup whose own file
+is past 4 MiB (`409 backup_unreadable`, whose `detail` says so, issue #5065).
+The upload
 may be as large as the export of such a server in data deflate cannot shrink:
 8 GiB, plus 8 MiB, plus 2 KiB for each member, 8,618,803,200 bytes. A larger
 upload, an archive past either cap, one whose zip directory is larger than

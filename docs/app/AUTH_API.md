@@ -191,6 +191,9 @@ branches on exactly one contract:
     `extract=true`, only for a tar.gz past the header limits or the gzip
     member cap, naming the limit. Other `invalid_archive` answers, a server
     import's among them, carry none.
+  - `409 backup_unreadable` from a restore (`POST …/backups/{id}/restore`)
+    whose read found the backup's root `server.properties` past 4 MiB: that it
+    is, and the cap (issue #5065). Other `backup_unreadable` answers carry none.
   - `409 store_not_owned` from `POST /versions/jar-pool/gc`: the store owner
     marker and both installations ([`STORAGE.md`](STORAGE.md) Section 4.3).
   - The held-stop `503 worker_unavailable` above.

@@ -560,7 +560,8 @@ before the rule or before the cap was lowered (issue #3979), or one written of
 a working set a snapshot ingest took before it held the rule, can hold one.
 Nothing migrates it. The restore answers `409 backup_unreadable` and the
 integrity sweep marks it `unreadable`, as for any archive nothing can be
-restored from. The answer does not say which; the restore's and the sweep's
+restored from. The answer does not say which, but for a root
+`server.properties` past 4 MiB (below); the restore's and the sweep's
 WARNING lines carry the store's reason. Like restore and the probe, the gate reads `\` as an ordinary
 name character, so `world\..\level.dat` is one name (issue #4274). Restore
 writes it under that name on both backends. On object that takes a store that
@@ -756,7 +757,8 @@ only when it is then:
   (`archive_member.MAX_SERVER_PROPERTIES_BYTES`, issue #5065), the most the
   Worker reads at start and the cap the import and the files API hold the file
   to. A restore of a larger one would leave a server that cannot start. The
-  size is the one the member header gives, which is what a restore writes.
+  size is the member's, the one its header gives: the platform keys a restore
+  re-applies afterwards can still take the file past 4 MiB (issue #5115).
   Every root `server.properties` member is judged, so of several the one a
   restore keeps, the last, is judged too. A same-named file deeper in the
   tree is ordinary user data.
@@ -768,7 +770,11 @@ from it, so restore and the probe both raise `ArchiveUnreadableError` whatever
 platform's own producers never emit such a member: the Worker's pack and the fs
 writer name members after real directory entries. The one exception is a root
 `server.properties` past 4 MiB, which a backup holds when its working set did.
-An object snapshot can still
+So its refusal alone is `ArchivePropertiesTooLargeError`, an
+`ArchiveUnreadableError` whose restore answer carries a `detail` saying the
+file is past 4 MiB (issue #5065). The restore records the backup `UNREADABLE`
+as for any other, so a later attempt is refused from that verdict without a
+read, and with no `detail`. An object snapshot can still
 hold two kinds of legacy key, and the backup and `final.tar.gz` writers leave
 both out (issue #3574):
 
