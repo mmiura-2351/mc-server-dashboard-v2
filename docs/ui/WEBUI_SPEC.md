@@ -1846,7 +1846,12 @@ backend support; the tab body also self-guards with an "unsupported" notice).
 - Client modpack (mod loaders only): when at least one enabled mod is
   client-relevant (side `client` / `both`), a **Download client modpack** button
   bundles them (`GET …/client-mods/download`; response headers and the
-  `HEAD` metadata probe are in the Section 2.7 inventory row).
+  `HEAD` metadata probe are in the Section 2.7 inventory row). On a Fabric or
+  Forge server, the types the route names a loader for, a **Download .mrpack**
+  button beside it saves the same mods as `<server name>.mrpack`
+  (`GET …/client-mods/mrpack`, #4990), with the same size cap and error toasts.
+  A `503 catalog_unavailable`, the loader version the route could not resolve,
+  has its own toast rather than the Worker one.
 - Bedrock hint: on a Paper server, when the deployment's Bedrock gate is on
   (`/meta`'s `bedrock_enabled`, Section 2.4) and a Geyser plugin is installed, an
   inline note links to Floodgate setup.
@@ -1860,9 +1865,10 @@ backend support; the tab body also self-guards with an "unsupported" notice).
 - Permission gating (7.3): the tab body needs `plugin:read` (a member without it
   sees a short notice); every mutation control — install, enable / disable,
   update, remove, side, and Resolve — needs `plugin:manage`, and the per-row
-  action buttons render only with it. The **Download client modpack** button is
-  a read-only action and renders independently of `plugin:manage` (any reader on
-  a mod-loader server with an enabled client-relevant mod sees it).
+  action buttons render only with it. The **Download client modpack** and
+  **Download .mrpack** buttons are read-only actions and render independently of
+  `plugin:manage` (any reader on a mod-loader server with an enabled
+  client-relevant mod sees the first, and on a Fabric or Forge one the second).
 
 ## 7. Cross-cutting concerns
 
