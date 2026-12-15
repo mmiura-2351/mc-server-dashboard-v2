@@ -46,6 +46,9 @@ from typing import IO, BinaryIO
 
 import pytest
 
+from mc_server_dashboard_api.servers.adapters.author_directory import (
+    IdentityAuthorDirectory,
+)
 from mc_server_dashboard_api.servers.application import files
 from mc_server_dashboard_api.servers.application.files import (
     MAX_EDIT_BYTES,
@@ -113,6 +116,7 @@ from mc_server_dashboard_api.storage.adapters.fs import _write_tar_gz
 from mc_server_dashboard_api.storage.domain.errors import PathTraversalError
 from mc_server_dashboard_api.storage.domain.value_objects import RelPath
 from tests import gzip_shapes
+from tests.identity.fakes import FakeUnitOfWork as IdentityFakeUnitOfWork
 from tests.servers import archive_cap_shapes
 from tests.servers.executor_starvation import (
     IN_FLIGHT,
@@ -129,6 +133,9 @@ from tests.storage.helpers import (
 )
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
+
+# A directory that knows no user, for the history listings below.
+_NO_USERS = IdentityAuthorDirectory(IdentityFakeUnitOfWork())
 
 
 def _canonical(rel_path: str) -> str:
@@ -404,8 +411,7 @@ class FakeFileStore(FileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        origin: VersionOrigin | None = None,
-    ) -> None:
+    ) -> str | None:
         if self.bad_path:
             raise InvalidFilePathError(rel_path)
         path = _canonical(rel_path)
@@ -415,7 +421,7 @@ class FakeFileStore(FileStore):
         # ``current/``.
         key = _seeded_key(self.files, path, container="files", holds="file")
         if key is None:
-            return
+            return None
         existing = self._history(path)
         if existing:
             newest = existing[0]
@@ -426,13 +432,26 @@ class FakeFileStore(FileStore):
             # whose bytes sit at ``./f`` is one version, not a miss that churns a
             # spurious second copy into the ring.
             if self._retained(path, newest) == self.files[key]:
-                return
+                return None
         self._version_seq += 1
         version_id = f"v{self._version_seq}"
         history = self._version_key(path)
         self.version_bytes[(history, version_id)] = self.files[key]
         self.versions.setdefault(history, []).insert(0, version_id)
         self.retained.append((rel_path, self.files[key]))
+        return version_id
+
+    async def record_origin(
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        version_id: str,
+        origin: VersionOrigin,
+    ) -> None:
+        # This fake lists no origins (``list_versions``), so it keeps none.
+        return None
 
     async def delete_file(
         self,
@@ -2677,7 +2696,7 @@ async def test_write_running_versions_prior_authoritative_content() -> None:
 
     # A version of the pre-edit content is now retained (history is non-empty),
     # and rolling back to it once at rest restores the prior bytes.
-    versions = await ListFileVersions(uow=uow, file_store=store)(
+    versions = await ListFileVersions(uow=uow, file_store=store, users=_NO_USERS)(
         community_id=CommunityId(community),
         server_id=ServerId(server_id),
         rel_path="ops.json",
@@ -2691,7 +2710,7 @@ async def test_write_running_versions_prior_authoritative_content() -> None:
         community_id=CommunityId(community),
         server_id=ServerId(server_id),
         rel_path="ops.json",
-        version_id=versions[0].version_id,
+        version_id=versions[0].version.version_id,
     )
     assert store.files["ops.json"] == b"rcon=old"
 
@@ -2730,7 +2749,7 @@ async def test_write_running_repeated_edits_retain_one_authoritative_version() -
     # version — the rest were deduped against it.
     assert [d[0] for d in cp.dispatched] == ["edit_file"] * 15
     assert store.retained == [("ops.json", b"rcon=old")]
-    versions = await ListFileVersions(uow=uow, file_store=store)(
+    versions = await ListFileVersions(uow=uow, file_store=store, users=_NO_USERS)(
         community_id=CommunityId(community),
         server_id=ServerId(server_id),
         rel_path="ops.json",
@@ -3291,10 +3310,10 @@ async def test_history_lists_versions() -> None:
     )
     store = FakeFileStore()
     store.versions["f"] = ["v2", "v1"]
-    use_case = ListFileVersions(uow=uow, file_store=store)
+    use_case = ListFileVersions(uow=uow, file_store=store, users=_NO_USERS)
     assert [
-        version.version_id
-        for version in await use_case(
+        listed.version.version_id
+        for listed in await use_case(
             community_id=CommunityId(community),
             server_id=ServerId(server_id),
             rel_path="f",

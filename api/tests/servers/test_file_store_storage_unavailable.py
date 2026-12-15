@@ -59,6 +59,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerFileNotFoundError,
     ServerFileStorageUnavailableError,
 )
+from mc_server_dashboard_api.servers.domain.file_store import VersionOrigin
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     ServerId,
@@ -169,6 +170,12 @@ _CALLS: dict[str, _Call] = {
     ),
     "retain_if_changed": lambda r: r.seam.retain_if_changed(
         **r.scope, rel_path="server.properties"
+    ),
+    "record_origin": lambda r: r.seam.record_origin(
+        **r.scope,
+        rel_path="server.properties",
+        version_id="0" * 20 + "-abcdef01",
+        origin=VersionOrigin(actor_id=None, operation="file:write"),
     ),
     "delete_file": lambda r: r.seam.delete_file(
         **r.scope, rel_path="server.properties"

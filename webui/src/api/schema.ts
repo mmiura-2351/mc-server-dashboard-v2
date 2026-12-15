@@ -789,6 +789,18 @@ export interface paths {
          *     the key, and this deployment's default applies. So is a
          *     ``backup_retention`` with a count over 10,000, which leaves no policy.
          *
+         *     **The source's schedules (issue #4988).** Each of the metadata's
+         *     ``schedules`` becomes one of the new server's, created **disabled**, so the
+         *     copy runs nothing on the source's timetable until someone enables it. Each
+         *     is held to every rule a schedule create holds its request to: the cadence,
+         *     the cron expression in its timezone, the action and its payload, the
+         *     name's length, and no two with one name. An entry that fails, or more than
+         *     1,000 entries, is 422 ``invalid_export_metadata``, refused before the row is
+         *     created. The schedules are added in the transaction that adds the row, so
+         *     a failure leaves neither. An entry's ``enabled``, and any id, author or run
+         *     time it carries, are not read. The caller needs ``server:create`` only: the
+         *     schedules are the new server's own, and disabled.
+         *
          *     **An archive that does not read (issue #3769).** A body the zip reader fails
          *     on — not a zip at all, cut short, damage the reader detects in a member, or an
          *     encrypted member, the metadata included — is 422 ``invalid_archive``, refused
@@ -1653,9 +1665,14 @@ export interface paths {
          *     import as a whole server that can start. The zip carries the working set plus
          *     an ``export_metadata.json`` descriptor, which holds the server's ``config``,
          *     less the keys only a start writes, and its ``backup_retention`` (issue
-         *     #4988). One the import would refuse as past
-         *     its 2 MiB cap is 409 ``export_metadata_too_large``, before any byte is sent
-         *     (issue #5025). So is a zip past the import's archive caps (issue #4988): more
+         *     #4988). It holds the server's schedules, which an import creates disabled,
+         *     only when the caller also holds ``schedule:read`` on the server: they carry
+         *     console commands and warning text. Without it the descriptor has none, and
+         *     the import creates none (issue #4988). One the import
+         *     would refuse as past its 2 MiB cap is 409 ``export_metadata_too_large``,
+         *     before any byte is sent (issue #5025), and one of more than the 1,000
+         *     schedules an import re-creates is 409 ``export_too_many_schedules`` (issue
+         *     #4988). So is a zip past the import's archive caps (issue #4988): more
          *     than 10,000 members, the descriptor among them, so more than 9,999 files, is
          *     409 ``export_too_many_files``, and members that decompress to more than 8 GiB,
          *     the descriptor's bytes included, are 409 ``export_too_large``. The working set
@@ -1712,9 +1729,14 @@ export interface paths {
          *     import as a whole server that can start. The zip carries the working set plus
          *     an ``export_metadata.json`` descriptor, which holds the server's ``config``,
          *     less the keys only a start writes, and its ``backup_retention`` (issue
-         *     #4988). One the import would refuse as past
-         *     its 2 MiB cap is 409 ``export_metadata_too_large``, before any byte is sent
-         *     (issue #5025). So is a zip past the import's archive caps (issue #4988): more
+         *     #4988). It holds the server's schedules, which an import creates disabled,
+         *     only when the caller also holds ``schedule:read`` on the server: they carry
+         *     console commands and warning text. Without it the descriptor has none, and
+         *     the import creates none (issue #4988). One the import
+         *     would refuse as past its 2 MiB cap is 409 ``export_metadata_too_large``,
+         *     before any byte is sent (issue #5025), and one of more than the 1,000
+         *     schedules an import re-creates is 409 ``export_too_many_schedules`` (issue
+         *     #4988). So is a zip past the import's archive caps (issue #4988): more
          *     than 10,000 members, the descriptor among them, so more than 9,999 files, is
          *     409 ``export_too_many_files``, and members that decompress to more than 8 GiB,
          *     the descriptor's bytes included, are 409 ``export_too_large``. The working set
@@ -1784,8 +1806,12 @@ export interface paths {
          *     once the Web UI mints first the download is never reached, and the denial
          *     would otherwise vanish from the audit log. The pre-flight also builds the
          *     descriptor, so one the import would refuse is the download's 409
-         *     ``export_metadata_too_large`` (issue #5025), and counts the zip's members,
-         *     so one past the import's archive caps is the download's 409
+         *     ``export_metadata_too_large`` (issue #5025), and one of more schedules
+         *     than the import re-creates is the download's 409
+         *     ``export_too_many_schedules`` (issue #4988). It holds the schedules, as the
+         *     download's does, only when the caller holds ``schedule:read`` on the server.
+         *     It also counts the zip's
+         *     members, so one past the import's archive caps is the download's 409
          *     ``export_too_many_files`` or ``export_too_large`` (issue #4988). The count
          *     lists the working set, which the zip does first, so a store outage is the
          *     download's 503 ``storage_unavailable`` (issue #4758).
@@ -2065,7 +2091,12 @@ export interface paths {
         };
         /**
          * List File History
-         * @description List retained prior versions of a file (file:history).
+         * @description List retained prior versions of a file, newest first (file:history).
+         *
+         *     Each version is the content from before a change, with its size and the
+         *     change that replaced it: the user who made it, their username, and its
+         *     audit operation code (issue #4989). The three are null when nothing was
+         *     recorded, and the username is null when the user no longer exists.
          */
         get: operations["list_file_history_api_communities__community_id__servers__server_id__files_history_get"];
         put?: never;
@@ -4443,12 +4474,29 @@ export interface components {
          * @enum {string}
          */
         FileEntryKind: "file" | "directory" | "symlink" | "other";
+        /**
+         * FileVersionResponse
+         * @description One retained version: the content from before a change, with who made
+         *     that change and how (issue #4989).
+         */
+        FileVersionResponse: {
+            /** Changed By */
+            changed_by: string | null;
+            /** Changed By Username */
+            changed_by_username: string | null;
+            /** Operation */
+            operation: string | null;
+            /** Size */
+            size: number;
+            /** Version Id */
+            version_id: string;
+        };
         /** FileVersionsResponse */
         FileVersionsResponse: {
             /** Path */
             path: string;
             /** Versions */
-            versions: string[];
+            versions: components["schemas"]["FileVersionResponse"][];
         };
         /** GameSessionListResponse */
         GameSessionListResponse: {

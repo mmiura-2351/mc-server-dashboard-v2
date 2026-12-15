@@ -608,7 +608,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.danger.heading": "危険な操作",
   "serverDetail.danger.exportTitle": "サーバーをエクスポート",
   "serverDetail.danger.exportDesc":
-    "サーバーのすべてのファイルをZIPアーカイブとしてダウンロードします。",
+    "サーバーのすべてのファイルをZIPアーカイブとしてダウンロードします。サーバーのスケジュールは、閲覧できる場合にのみ含まれます。",
   "serverDetail.danger.exportButton": "ZIPをエクスポート",
   "serverDetail.danger.deleteTitle": "サーバーを削除",
   "serverDetail.danger.deleteDesc":
@@ -629,7 +629,10 @@ export const ja: Record<TranslationKey, string> = {
     "エクスポートを準備できませんでした: サーバーのファイルを保管しているストレージを現在利用できません。しばらくしてから再試行してください。解決しない場合は、プラットフォーム管理者にストレージの確認を依頼してください。",
   // 409 export_metadata_too_large on either Export's grant mint (#5025); see en.ts.
   "serverDetail.exportMetadataTooLarge":
-    "サーバーをエクスポートできませんでした: プラグインやModの情報が大きすぎてインポートで読み込めないため、何もエクスポートしていません。プラグインやModをいくつか削除してから、もう一度エクスポートしてください。",
+    "サーバーをエクスポートできませんでした: プラグインやMod、またはスケジュールの情報が大きすぎてインポートで読み込めないため、何もエクスポートしていません。プラグイン、Mod、スケジュールのいずれかをいくつか削除してから、もう一度エクスポートしてください。",
+  // 409 export_too_many_schedules on either Export's grant mint (#4988); see en.ts.
+  "serverDetail.exportTooManySchedules":
+    "サーバーをエクスポートできませんでした: スケジュールの数がインポートで扱える 1,000 個を超えているため、何もエクスポートしていません。スケジュールをいくつか削除してから、もう一度エクスポートしてください。",
   // 409 export_too_many_files / export_too_large on either Export's grant mint
   // (#4988); see en.ts.
   "serverDetail.exportTooManyFiles":
@@ -1042,7 +1045,8 @@ export const ja: Record<TranslationKey, string> = {
   "files.history.error": "バージョン履歴を読み込めませんでした。",
   "files.history.empty": "以前のバージョンはまだ保存されていません。",
   "files.history.hint":
-    "最新のバージョンのみが保持され（既定で10件）、古いものは破棄されます。",
+    "各行はファイルへの1回の変更で、変更した日時と人、変更直前の内容を示します。ある行にロールバックすると、その変更とそれ以降の変更がすべて取り消されます。ファイルを作成した人と、保持されている最も古い内容を書いた人は表示されません。最新のバージョンのみが保持され（既定で10件）、古いものは破棄されます。",
+  "files.history.notRecorded": "記録なし",
   "files.history.rollback": "ロールバック",
   "files.history.close": "閉じる",
   "files.history.preview.title": "バージョンのプレビュー",
@@ -1364,7 +1368,7 @@ export const ja: Record<TranslationKey, string> = {
   // Import tab.
   "serverCreate.import.heading": "ZIPエクスポートからインポート",
   "serverCreate.import.hint":
-    "別のインスタンスからエクスポートしたZIPをアップロードします。下記の名前が適用されます。元のサーバーのEULAへの同意は、そのファイルとともに引き継がれます。設定と定期バックアップの保持も引き継がれます。ただし、上限を超えるメモリ制限など、このインスタンスで許可されない設定は、このインスタンスの既定値になります。サーバーのファイルは、アーカイブの export_metadata.json を含めて合計 8 GiB まで、数は 10,000 未満である必要があります。",
+    "別のインスタンスからエクスポートしたZIPをアップロードします。下記の名前が適用されます。元のサーバーのEULAへの同意は、そのファイルとともに引き継がれます。設定と定期バックアップの保持も引き継がれます。ただし、上限を超えるメモリ制限など、このインスタンスで許可されない設定は、このインスタンスの既定値になります。スケジュールは無効の状態で引き継がれます。必要なものをスケジュールタブで有効にしてください。サーバーのファイルは、アーカイブの export_metadata.json を含めて合計 8 GiB まで、数は 10,000 未満である必要があります。",
   "serverCreate.import.fileLabel": "エクスポートアーカイブ（.zip）",
   "serverCreate.import.submit": "サーバーをインポート",
   "serverCreate.import.importing": "インポートしています…",
@@ -2095,6 +2099,7 @@ export const ja: Record<TranslationKey, string> = {
   "plugins.install": "JARをアップロード",
   "plugins.browse": "Modrinthで検索",
   "plugins.downloadClientModpack": "クライアント用ModをDL",
+  "plugins.downloadMrpack": ".mrpackをDL",
   "plugins.updateAvailable": "更新あり: ",
   "plugins.removeDialog.title": "{name}を削除しますか？",
   "plugins.removeDialog.body": "この{noun}をサーバーから完全に削除します。",
@@ -2166,6 +2171,8 @@ export const ja: Record<TranslationKey, string> = {
     "現在ストレージを利用できないため、操作を完了できませんでした。しばらくしてから再度お試しください。",
   "plugins.error.uploadBusy":
     "現在、確認中のアップロードが多すぎます。何もインストールされていません。しばらくしてから再度お試しください。",
+  "plugins.error.catalogUnavailable":
+    "バージョンカタログに接続できないため、サーバーのローダーのバージョンを確認できませんでした。しばらくしてからもう一度お試しください。",
   "plugins.error.downloadTooLarge":
     "クライアント用Modのサイズ ({size}) がブラウザでのダウンロード上限 (512 MiB) を超えています。",
   "plugins.error.generic": "エラーが発生しました。もう一度お試しください。",

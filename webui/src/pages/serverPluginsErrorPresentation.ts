@@ -16,9 +16,10 @@ import type { TranslationKey } from "../i18n/index.ts";
 // reason-specific message would be identical, while each remaining reason
 // changes the presentation. A 503 maps by its reason here first:
 // `lifecycle_lock_lost` and `database_unavailable` to their shared messages,
-// `storage_unavailable` to the jar store's, and `upload_busy` to its own. Any
-// other 503, `worker_unavailable` included, takes the Worker fallback below; no
-// plugin or catalog route sends that reason (#4498).
+// `storage_unavailable` to the jar store's, and `upload_busy` and
+// `catalog_unavailable` to their own. Any other 503, `worker_unavailable`
+// included, takes the Worker fallback below; no plugin or catalog route sends
+// that reason (#4498).
 const PLUGIN_REASON_PRESENTATION: Record<string, TranslationKey> = {
   plugin_already_exists: "plugins.error.alreadyExists",
   server_not_stopped: "plugins.error.notStopped",
@@ -46,6 +47,9 @@ const PLUGIN_REASON_PRESENTATION: Record<string, TranslationKey> = {
   // Too many plugin and resource-pack uploads at once (#3917), for the same
   // reason.
   upload_busy: "plugins.error.uploadBusy",
+  // The `.mrpack` download could not resolve the server's loader version
+  // (#4990), for the same reason.
+  catalog_unavailable: "plugins.error.catalogUnavailable",
   // The API's database is down (issue #4010), for the same reason.
   database_unavailable: "common.databaseUnavailable",
   // The operation lost the server's lifecycle lock (issue #4498), for the

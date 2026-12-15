@@ -22,7 +22,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from mc_server_dashboard_api.servers.application.platform_properties import (
@@ -81,6 +81,7 @@ from mc_server_dashboard_api.servers.domain.ports import (
     pick_lowest_free_port,
     validate_explicit_port,
 )
+from mc_server_dashboard_api.servers.domain.schedule import Schedule
 from mc_server_dashboard_api.servers.domain.server_properties import (
     PLATFORM_MANAGED_KEYS,
     apply_overrides,
@@ -329,7 +330,10 @@ class CreateServer:
     #4988), the latter in the shape ``RetentionPolicy.to_json`` gives, and
     ``drop_refused_config``: a config value this deployment refuses is then
     dropped rather than refused (:meth:`_drop_refused_config`), as the archive
-    may come from a deployment that takes it.
+    may come from a deployment that takes it. It passes its archive's
+    ``schedules`` as well, each already held to a schedule create's rules
+    before this is called: they are added as the new row's, in the
+    transaction that adds the row, so a failure leaves neither.
 
     The RCON password is generated via the injected ``token_generator`` (default a
     ``secrets``-backed random token), kept injectable so tests are deterministic;
@@ -370,6 +374,7 @@ class CreateServer:
         new_server_defaults: bool = True,
         backup_retention: dict[str, Any] | None = None,
         drop_refused_config: bool = False,
+        schedules: Sequence[Schedule] = (),
         populate: Callable[[Server, HeldLifecycleLock], Awaitable[None]] | None = None,
         after_creation: Callable[[Server, HeldLifecycleLock], Awaitable[Server]]
         | None = None,
@@ -468,6 +473,12 @@ class CreateServer:
                             creation_incomplete=True,
                         )
                         await self.uow.servers.add(server)
+                        # An import's schedules, in the row's transaction (issue
+                        # #4988): a failure leaves neither the row nor them.
+                        for schedule in schedules:
+                            await self.uow.schedules.add(
+                                replace(schedule, server_id=server_id)
+                            )
                         # A start may take the lock once it is lost, so the row is not
                         # made visible without it (issues #3927, #4045): a loss here
                         # refuses with no row.

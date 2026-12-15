@@ -383,7 +383,9 @@ A grant is:
   (`backup:read` for a backup, `file:read` for an export or a file) on redemption
   with the grant's subject, so a permission revocation, a membership removal, or a
   deactivated account takes effect immediately even on a URL already minted
-  (403 / 404 / 401 respectively).
+  (403 / 404 / 401 respectively). An export also asks, at the mint and again at
+  the download, whether that subject holds `schedule:read` on the server: its
+  `export_metadata.json` carries the server's schedules only then (issue #4988).
 - **Not interchangeable with an access token, in either direction.** A grant
   presented as `Authorization: Bearer …` is 401 on every endpoint, and an ordinary
   access token presented as `?grant=` is rejected. Without that separation a grant
@@ -470,7 +472,9 @@ reads the archive's size, a stat or `HEAD`, and the export mint lists the
 working set. So a backup whose archive is missing is 404, and a store
 outage is 503 `storage_unavailable` at either mint. The export mint also
 builds the export's `export_metadata.json`, so one the import would refuse is
-409 `export_metadata_too_large` (issue #5025), and its listing counts the
+409 `export_metadata_too_large` (issue #5025) and one of more schedules
+than the import re-creates is 409 `export_too_many_schedules` (issue #4988),
+and its listing counts the
 files the export would write, so an archive past the import's caps is 409
 `export_too_many_files` or `export_too_large` (issue #4988). Issuance is
 not audited on success: bytes leave the system at redemption, which records the

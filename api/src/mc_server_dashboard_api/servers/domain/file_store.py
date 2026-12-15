@@ -203,8 +203,7 @@ class FileStore(abc.ABC):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        origin: VersionOrigin | None = None,
-    ) -> None:
+    ) -> str | None:
         """Retain the current authoritative bytes as a version, deduped (#351).
 
         Captures the file's current ``current/`` content into the version ring the
@@ -216,8 +215,26 @@ class FileStore(abc.ABC):
 
         A missing authoritative copy (a file created while running) is a no-op:
         there is nothing to retain. Unlike :meth:`write_file`, this never mutates
-        ``current/``. A capture records ``origin`` when one is given. Raises
-        :class:`InvalidFilePathError` for a traversal-unsafe path.
+        ``current/``. Returns the id of the version it captured, ``None`` when it
+        captured none; the capture records no origin (:meth:`record_origin`).
+        Raises :class:`InvalidFilePathError` for a traversal-unsafe path.
+        """
+
+    @abc.abstractmethod
+    async def record_origin(
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        version_id: str,
+        origin: VersionOrigin,
+    ) -> None:
+        """Record ``origin`` on a version :meth:`retain_if_changed` captured.
+
+        A running edit records its user only once the Worker has accepted the
+        edit, so a refused one names no user on the version (issue #4989). A
+        version the ring no longer holds (pruned at retention 0) gets none.
         """
 
     @abc.abstractmethod
