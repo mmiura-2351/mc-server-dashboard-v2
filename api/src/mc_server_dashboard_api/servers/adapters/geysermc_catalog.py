@@ -18,7 +18,7 @@ bounded redirects, download size cap).
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, BinaryIO
 from urllib.parse import urlparse
 
 import httpx2
@@ -134,6 +134,17 @@ class GeyserMcCatalog(CatalogProvider):
             hits=[hit], total_hits=1, offset=offset, limit=limit
         )
 
+    async def search_modpacks(
+        self,
+        *,
+        query: str,
+        loaders: list[str],
+        limit: int = 20,
+        offset: int = 0,
+    ) -> CatalogSearchResponse:
+        # GeyserMC serves no modpack.
+        return CatalogSearchResponse(hits=[], total_hits=0, offset=offset, limit=limit)
+
     async def get_project(self, project_id_or_slug: str) -> CatalogProject:
         if not self.handles(project_id_or_slug):
             raise CatalogProjectNotFoundError(project_id_or_slug)
@@ -233,6 +244,13 @@ class GeyserMcCatalog(CatalogProvider):
             raise CatalogUpstreamFailedError(str(exc)) from exc
         except httpx2.TransportError as exc:
             raise CatalogUpstreamFailedError(str(exc)) from exc
+
+    async def download_file_to(
+        self, url: str, out: BinaryIO, *, max_bytes: int
+    ) -> None:
+        # Only a modpack is downloaded to a file, and GeyserMC serves none; the
+        # router sends this call to the default catalog.
+        raise CatalogProjectNotFoundError(url)
 
     # -- internal helpers --
 
