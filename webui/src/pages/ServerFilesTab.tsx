@@ -2656,6 +2656,13 @@ function Viewer({
   const contentTooLarge =
     draft === null &&
     (contentState.kind === "pending" ? settledTooLarge : refusedForSize);
+  // When the last rollback landed. Until a read settles after it, the text in
+  // view may be from before it, unless a preview put the version's own there
+  // (#4097): the editor takes no typing then, so nothing typed into that text
+  // is saved over the rollback (#5044).
+  const [rolledBackAt, setRolledBackAt] = useState(0);
+  const rereading =
+    Math.max(content.dataUpdatedAt, content.errorUpdatedAt) < rolledBackAt;
 
   // A 403 read means the cached capabilities are stale (#3361).
   useEffect(() => {
@@ -2772,6 +2779,7 @@ function Viewer({
           heldReason={heldReason}
           onClose={() => setHistoryOpen(false)}
           onRolledBack={(versionId) => {
+            setRolledBackAt(Date.now());
             // A previewed version's text is known: it replaces the cached one
             // before the draft goes, as a save's does (#4097).
             const restored = queryClient.getQueryData<FileContent>(
@@ -2810,10 +2818,10 @@ function Viewer({
           <textarea
             className="file-editor"
             spellCheck={false}
-            readOnly={!canEdit}
+            readOnly={!canEdit || rereading}
             aria-label={t("files.editorLabel")}
             value={draft ?? decoded.text}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={rereading ? undefined : (e) => setDraft(e.target.value)}
           />
         </>
       ) : (
