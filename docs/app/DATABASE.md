@@ -1396,7 +1396,10 @@ caller. Routes that follow this rule:
 Every route that refuses a `deletion_incomplete` server (Section 7) records
 `denied` whenever it refuses the server as not at rest, still assigned to a
 Worker, or `deletion_incomplete`, though nothing changed (#5031); a `HEAD`
-probe of the export records nothing.
+probe of the export records nothing. Server delete retries a
+`deletion_incomplete` server instead of refusing it, and records `denied` the
+same way when it refuses the server as not at rest or still assigned to a
+Worker: as `server:delete`, or `server:admin_delete` on the admin route (#5043).
 A route that audits a busy lifecycle lock records an event there too: `denied`
 for a busy lock and `error` for a lost one (Section 7, #3927).
 A mutating file route that answers 503 `storage_unavailable` (a file write,
