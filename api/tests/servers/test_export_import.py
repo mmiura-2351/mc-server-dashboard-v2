@@ -2763,6 +2763,22 @@ def _nested(levels: int) -> object:
             id="nul-in-a-key",
         ),
         pytest.param(_plugin_entry(source_project_id=5), id="not-a-string"),
+        # A catalog id goes into the catalog's URL, so one longer than any
+        # catalog route takes refuses the entry (issue #5108).
+        pytest.param(
+            _plugin_entry(source="modrinth", source_project_id="a" * 65),
+            id="source-project-id-65",
+        ),
+        pytest.param(
+            _plugin_entry(catalog_dependencies=[{"project_id": "a" * 65}]),
+            id="catalog-dependency-project-id-65",
+        ),
+        pytest.param(
+            _plugin_entry(
+                dependencies=[{"mod_identifier": "lib", "project_id": "a" * 65}]
+            ),
+            id="dependency-project-id-65",
+        ),
         # A JSON field nests at most 8 levels (issue #4332).
         pytest.param(
             _plugin_entry(dependencies=[{"a": _nested(7)}]), id="nests-9-levels"

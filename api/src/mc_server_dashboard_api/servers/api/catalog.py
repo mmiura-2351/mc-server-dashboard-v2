@@ -35,6 +35,9 @@ from mc_server_dashboard_api.servers.application.catalog import (
     SearchCatalog,
 )
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
+    MAX_PROJECT_ID_CHARS,
+)
+from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogDependency as CatalogDependencyDomain,
 )
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
@@ -72,9 +75,7 @@ router = APIRouter(route_class=RequestBodyLimitRoute)
 
 _SERVER_RESOURCE_TYPE = "server"
 
-# The modpack routes cap their values with these too (issue #5089).
-# Modrinth's ids are 8 characters and its slugs at most 64.
-MAX_PROJECT_ID_CHARS = 64
+# The modpack routes cap their query with this too (issue #5089).
 # Longer than any search a person types. Even with every character
 # percent-encoded to 12, the search URL stays near 3 KiB, far below the 64 KiB
 # past which the HTTP client refuses a URL.
