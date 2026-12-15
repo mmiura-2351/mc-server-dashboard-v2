@@ -3046,7 +3046,8 @@ each would: the schedules are the new server's own, and disabled.
 A schedule saved before one of those rules existed still exports, and the
 import then refuses the whole archive (`422 invalid_export_metadata`). Such a
 schedule has a name over 100 characters, a warning at or past its interval, a
-warning message over 1,442 bytes, or a cron expression that never fires. No
+warning message over 1,442 bytes, a cron expression over 1,024 characters
+(issue #5095), or a cron expression that never fires. No
 request can save one today. Editing the schedule on the source server so that
 it meets the rule, or deleting it, and exporting again fixes it.
 
@@ -3112,7 +3113,8 @@ holds a `null`, a NaN or an infinity, a NUL or a lone surrogate, and a
 refuses the same way more than 1,000 `schedules`, and a schedule a schedule
 create would refuse (an unknown action, a cadence that is not one cron
 expression or one interval of 60 seconds to 2,147,483,647, a cron expression
-that does not parse or never fires in its timezone, an unknown timezone, a
+over 1,024 characters, refused before it is parsed, or one that does not
+parse or never fires in its timezone, an unknown timezone, a
 payload its action does not take, a name over 100 characters, a command over
 one console line), or
 that shares its name with another (issue #4988). 1,000 schedules took about

@@ -1443,6 +1443,7 @@
           "cron": {
             "anyOf": [
               {
+                "maxLength": 1024,
                 "type": "string"
               },
               {
@@ -2911,6 +2912,7 @@
           "cron": {
             "anyOf": [
               {
+                "maxLength": 1024,
                 "type": "string"
               },
               {
@@ -4447,6 +4449,7 @@
           "cron": {
             "anyOf": [
               {
+                "maxLength": 1024,
                 "type": "string"
               },
               {
