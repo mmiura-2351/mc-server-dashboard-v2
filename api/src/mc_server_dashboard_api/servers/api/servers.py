@@ -829,8 +829,9 @@ async def import_server(
     member. The request body limit is that plus 1 MiB of multipart envelope. A
     zip directory larger than 10,000 members' (2 KiB each) is refused the same
     way, before the archive is opened, and so is a root ``server.properties``
-    over 4 MiB, the most the Worker reads, or one the platform keys the import
-    writes into it would take over 4 MiB (issue #5115).
+    over 4 MiB, the most the Worker reads, or one the platform keys would take
+    over 4 MiB, as the import and the server's first start write them (issue
+    #5115).
 
     **The source's settings (issue #4988).** The metadata's ``config`` and
     ``backup_retention`` become the new server's; an archive without them gets

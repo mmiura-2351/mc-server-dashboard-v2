@@ -836,8 +836,9 @@ class BackupUnreadableError(ServerError):
     ``refusal`` is the cause the restore's answer names, as its problem
     ``detail``, fixed text for the user: a root ``server.properties`` past
     4 MiB, which a backup the platform writes holds when its working set did
-    (issue #5065), and one the platform keys would take past it
-    (:class:`RestoredPropertiesTooLargeError`, issue #5115). ``None`` for any
+    (issue #5065), and one the platform keys would take past it, at the
+    restore or at the server's next start (:class:`RestoredPropertiesTooLargeError`,
+    issue #5115). ``None`` for any
     other.
     """
 
@@ -853,8 +854,10 @@ class RestoredPropertiesTooLargeError(BackupUnreadableError):
     """A restore would leave a root ``server.properties`` past 4 MiB (issue #5115).
 
     The backup's own file is at most 4 MiB, but the platform keys the restore
-    re-applies (this server's port, its RCON keys and its resource pack) would
-    take it past 4 MiB, the most the Worker reads at start. The restore refuses
+    re-applies (this server's port, its RCON keys and its resource pack), or
+    the fresh RCON password the server's next start writes over one the
+    restore kept (issue #4769), would take it past 4 MiB, the most the Worker
+    reads and writes at start. The restore refuses
     it before anything is published, with the answer and the ``refusal`` an
     unreadable backup's past-4-MiB file gets. Unlike that one, it is not marked
     ``UNREADABLE``: the cause is this server's keys as much as the archive, and

@@ -692,7 +692,8 @@ async def restore_backup(
     holding such a file is one; the restore marks the backup ``unreadable``,
     so a later attempt is refused without one. So is one whose root
     ``server.properties`` would be over 4 MiB once this server's platform keys
-    (its port, RCON keys and resource pack) are written to it (#5115), before
+    (its port, RCON keys and resource pack) are written to it, as the restore
+    and the server's next start write them (#5115), before
     anything is published; its answer carries a ``detail`` saying so too, and
     the backup is not marked, as the cause is this server's keys as much as
     the archive. So is one whose

@@ -227,13 +227,15 @@ _UPLOAD_STREAM_CHUNK = 1024 * 1024
 _PROPERTIES_REL_PATH = "server.properties"
 
 # What a restore's answer says of a backup whose root server.properties the
-# platform keys would take past 4 MiB (issue #5115), as
+# platform keys would take past 4 MiB, as the restore and the server's next
+# start write them (issues #5115, #4769), as
 # RestoredPropertiesTooLargeError.refusal.
 _PROPERTIES_PAST_THE_CAP = (
     "The backup's server.properties would be larger than "
     f"{MAX_SERVER_PROPERTIES_BYTES >> 20} MiB ({MAX_SERVER_PROPERTIES_BYTES} "
     "bytes), the largest a server can start with, once this server's port, "
-    "RCON and resource pack settings are written to it."
+    "RCON and resource pack settings are written to it, as the restore and "
+    "the server's next start write them."
 )
 
 # How many characters of an uploaded member name a refusal echoes (issue #3592): a
@@ -767,7 +769,7 @@ class RestoreBackup:
                     # #5115): the sweep reads the archive alone.
                     _LOG.warning(
                         "restore of backup %s: its server.properties would be past "
-                        "4 MiB once the platform keys are re-applied; refused",
+                        "4 MiB once the platform keys are written to it; refused",
                         backup_id.value,
                     )
                     raise
@@ -963,7 +965,8 @@ class RestoreBackup:
         empty, which yields the same platform-keys-only file a create seeds — the
         alternative would leave the worker falling back to 25565, the collision
         this issue is about. The store refused, before the publish, a file the
-        keys would take past 4 MiB (issue #5115).
+        keys would take past 4 MiB, here or at the server's next start (issue
+        #5115).
 
         A storage failure here surfaces as :class:`WorkingSetSeedFailedError` (503),
         the same posture the port ``PATCH`` and the import publish take: the world
@@ -1020,8 +1023,10 @@ def _properties_check(
 
     It raises :class:`RestoredPropertiesTooLargeError` when the file, ``keys``
     and ``server``'s port re-applied, would be past 4 MiB, the most the Worker
-    reads at start, so the store publishes nothing. A file of 4 MiB parses in
-    about 1.3 s, so it is judged on a thread.
+    reads and writes at start, as published or once that start has written its
+    seed (:func:`platform_properties_fit`), so the store publishes nothing. It
+    parses the file twice, up to about 2 s at 4 MiB, so it is judged on a
+    thread.
     """
 
     async def check(content: bytes | None) -> None:
@@ -1036,7 +1041,7 @@ def _properties_check(
             raise RestoredPropertiesTooLargeError(
                 storage_ref,
                 why="its server.properties would be past 4 MiB once the platform "
-                "keys are re-applied",
+                "keys are written to it",
                 refusal=_PROPERTIES_PAST_THE_CAP,
             )
 

@@ -971,8 +971,9 @@ class ImportServer:
     enable/port guarantees the console / graceful-stop path works regardless of how
     RCON was configured in the source), and the resource-pack keys, which are
     cleared: the freshly created server carries no assignment, so the source
-    deployment's pack URL is not its to serve. The keys can grow the file, and
-    one they would take past 4 MiB, the most the Worker reads, is
+    deployment's pack URL is not its to serve. The keys can grow the file, here
+    and at the server's first start, and one they would take past 4 MiB, the
+    most the Worker reads, is
     :class:`FileTooLargeError` before the row is created
     (:func:`_refuse_oversized_properties`, issue #5115). If the archive has no
     ``server.properties`` at all, the composed :class:`CreateServer` already seeded
@@ -1685,15 +1686,18 @@ def _refuse_oversized_properties(
     rcon_password: str,
 ) -> None:
     """Refuse a root ``server.properties`` the platform keys would take past
-    4 MiB, the most the Worker reads at start (issue #5115).
+    4 MiB, the most the Worker reads and writes at start, as the publish or the
+    server's first start writes them (issue #5115).
 
     The publish re-applies them (:func:`publish_working_set`) once the row has
     committed, so the file ``writes`` publishes is judged here, before the row,
     with the keys it will get: ``rcon_password`` when it has none, no resource
-    pack, and for the port the widest one ``port_range`` holds. The create
-    assigns the port with the row, and only its width counts. A file that does
-    not fit is :class:`FileTooLargeError`, the answer one past 4 MiB gets. It
-    reads the file whole, at most 4 MiB, so it runs on the archive pool.
+    pack, and for the port the top of ``port_range``. The create assigns the
+    port with the row, and only its width counts, so a file is refused early by
+    as many bytes as the top port has digits more than the assigned one (at
+    most 4; none in a range whose ports have one width). A file that does not
+    fit is :class:`FileTooLargeError`, the answer one past 4 MiB gets. It reads
+    the file whole, at most 4 MiB, so it runs on the archive pool.
     """
 
     for path, member in writes:

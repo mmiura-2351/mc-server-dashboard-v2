@@ -273,7 +273,8 @@ def is_oversized_root_properties(member: tarfile.TarInfo) -> bool:
 
     A restore of it would leave a server the Worker refuses to start. The size
     is the member's, the one its header gives. The platform keys a restore
-    re-applies after the publish can take a smaller one past the cap, which
+    re-applies after the publish, and the server's next start, can take a
+    smaller one past the cap, which
     the restore judges on the staged file before it publishes (the store's
     ``check_properties``, issue #5115).
     Every such member is judged, so of several at the root the one a restore
