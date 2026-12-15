@@ -3119,7 +3119,9 @@ most-downloaded server-side mods and plugins on Modrinth, or 165 of the
 largest (issue #5020), and at most 4,000 plugin rows,
 more than 2 MiB holds at the smallest row the export writes. It refuses a
 larger one (`422 invalid_export_metadata`). It refuses the same way a
-`config` that is not an object, is over 64 KiB, nests more than 8 levels, or
+`config` that is not an object, is over 64 KiB as
+[`../app/DATABASE.md`](../app/DATABASE.md) Section 7 measures it, nests more
+than 8 levels, or
 holds a `null`, a NaN or an infinity, a NUL or a lone surrogate, and a
 `backup_retention` that is not `null` or one of the two policy shapes. A
 `config` within those bounds takes at most about 0.72 MiB of the 2 MiB. It
