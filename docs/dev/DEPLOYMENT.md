@@ -1160,7 +1160,8 @@ add up.
   upload's part or, for a pack picked on Modrinth, as the API downloaded it:
   up to 512 MiB. Beside it, until the request ends, are the pack's members,
   unpacked, up to 1 GiB, and the files it downloads that are not jars. It
-  takes an archive-upload slot first, as the extract and the import do.
+  takes an archive-upload slot before it downloads or unpacks anything, as the
+  extract and the import do; an uploaded part is spooled before that, as above.
 - A backup's `.tar.gz` is built there whole, uploaded, then deleted: a backup of
   N bytes needs about 2N free while it is made, and N afterwards. A server
   delete packs its `final.tar.gz` the same way.
