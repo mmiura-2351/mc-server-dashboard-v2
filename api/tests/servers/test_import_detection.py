@@ -103,14 +103,24 @@ _TOO_DEEP = (
 # --- the server type, from the names below R --------------------------------
 
 # Each layout as its installer or first start leaves it, less what no rule reads.
+# Paper 1.20.6 to 1.21.11 unpack these beside NeoForge's own libraries
+# (``META-INF/libraries.list`` of paper-1.21.1-133.jar).
+_PAPER_LIBRARIES = [
+    "libraries/net/neoforged/AutoRenamingTool/2.0.3/AutoRenamingTool-2.0.3.jar",
+    "libraries/net/neoforged/installertools/cli-utils/2.1.4/cli-utils-2.1.4.jar",
+    "libraries/net/neoforged/javadoctor/gson-io/2.0.17/gson-io-2.0.17.jar",
+    "libraries/net/neoforged/javadoctor/spec/2.0.17/spec-2.0.17.jar",
+    "libraries/net/neoforged/srgutils/1.0.9/srgutils-1.0.9.jar",
+]
 _PAPER = [
     "server.properties",
     "bukkit.yml",
     "spigot.yml",
     "commands.yml",
     "config/paper-global.yml",
-    "cache/mojang_1.20.4.jar",
-    "versions/1.20.4/paper-1.20.4.jar",
+    "cache/mojang_1.21.1.jar",
+    "versions/1.21.1/paper-1.21.1.jar",
+    *_PAPER_LIBRARIES,
     "plugins/EssentialsX.jar",
 ]
 _FABRIC = [
@@ -183,6 +193,15 @@ _VANILLA = [
         pytest.param(
             [
                 "server.properties",
+                "run.sh",
+                "libraries/net/neoforged/forge/1.20.1-47.1.106/unix_args.txt",
+            ],
+            None,
+            id="neoforge-1.20.1",
+        ),
+        pytest.param(
+            [
+                "server.properties",
                 "quilt-server-launch.jar",
                 "libraries/org/quiltmc/quilt-loader/0.23.1/quilt-loader-0.23.1.jar",
                 "libraries/net/fabricmc/intermediary/1.20.4/intermediary-1.20.4.jar",
@@ -242,6 +261,7 @@ _PAPER_FOLDER = {
         "bukkit.yml": b"settings:\n  allow-end: true\n",
         "spigot.yml": b"config-version: 12\n",
         "config/paper-global.yml": b"_version: 29\n",
+        **dict.fromkeys(_PAPER_LIBRARIES, b"jar"),
         "smp/level.dat": _LEVEL_DAT_1_20_4,
         "smp/region/r.0.0.mca": b"region",
         "world/level.dat": _level_dat(name=b"1.19.2"),
@@ -307,6 +327,8 @@ def _bedrock_level_dat() -> bytes:
 
 
 _MIB = 1024 * 1024
+# 17 MiB of byte arrays, to come before the version.
+_BULK = tuple(_named(7, b"bulk%d" % i, _length(_MIB) + bytes(_MIB)) for i in range(17))
 
 
 @pytest.mark.parametrize(
@@ -315,18 +337,10 @@ _MIB = 1024 * 1024
         pytest.param(gzip.decompress(_LEVEL_DAT_1_20_4), id="not-gzip"),
         pytest.param(_bedrock_level_dat(), id="bedrock"),
         pytest.param(_LEVEL_DAT_1_20_4[: len(_LEVEL_DAT_1_20_4) // 2], id="cut-short"),
-        pytest.param(
-            # Stored, so it reads as many bytes as it inflates: 17 MiB of them
-            # before the version.
-            _level_dat(
-                *(
-                    _named(7, b"bulk%d" % i, _length(_MIB) + bytes(_MIB))
-                    for i in range(17)
-                ),
-                level=0,
-            ),
-            id="inflates-past-16-mib",
-        ),
+        # Stored, so it reads as many bytes as it inflates.
+        pytest.param(_level_dat(*_BULK, level=0), id="reads-past-16-mib"),
+        # A bomb: 17 KiB that inflate to 17 MiB.
+        pytest.param(_level_dat(*_BULK), id="inflates-past-16-mib"),
         pytest.param(_level_dat(_TOO_DEEP), id="nests-past-512"),
         pytest.param(
             # A list of compounds, which would otherwise read as empty.

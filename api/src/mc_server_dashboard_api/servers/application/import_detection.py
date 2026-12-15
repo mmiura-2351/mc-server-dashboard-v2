@@ -42,11 +42,15 @@ from mc_server_dashboard_api.servers.domain.value_objects import ServerType
 # rule a member matches decides, and a rule of ``None`` leaves the type
 # undetected. A folder that matches none is vanilla.
 #
-# - NeoForge and Quilt, which the platform does not run: NeoForge's libraries
-#   (the Worker's own launch glob, ``worker/.../execution/launch.go``) and
+# - NeoForge and Quilt, which the platform does not run: NeoForge's own
+#   libraries, ``neoforge`` (the Worker's launch glob,
+#   ``worker/.../execution/launch.go``), the ``forge`` of NeoForge 1.20.1 and
+#   ``fancymodloader`` (their installers' ``install_profile.json``), and
 #   Quilt's launch jar and loader library (``InstallServer``,
 #   QuiltMC/quilt-installer). Without the rule a folder of either with no mods
-#   would read as vanilla.
+#   would read as vanilla. Not the whole of ``libraries/net/neoforged/``:
+#   Paper 1.20.6 to 1.21.11 unpack their plugin remapper's libraries there
+#   (``META-INF/libraries.list`` of the server jar).
 # - Forge: its libraries, or a legacy launch jar at the root (the Worker's
 #   globs, ``launch.go``).
 # - Fabric: the properties file Fabric Loader's launcher writes when it is the
@@ -58,7 +62,11 @@ from mc_server_dashboard_api.servers.domain.value_objects import ServerType
 #   Purpur write it too, and read as Paper, the type that runs their plugins.
 # - Any jar in ``mods/`` or ``plugins/``, at any depth: a folder that loads
 #   mods or plugins, of a type the rules above did not find.
-_NEOFORGE_LIBRARIES = "libraries/net/neoforged/"
+_NEOFORGE_LIBRARIES = (
+    "libraries/net/neoforged/neoforge/",
+    "libraries/net/neoforged/forge/",
+    "libraries/net/neoforged/fancymodloader/",
+)
 _QUILT_LIBRARIES = "libraries/org/quiltmc/quilt-loader/"
 _QUILT_LAUNCH_JAR = "quilt-server-launch.jar"
 _FORGE_LIBRARIES = "libraries/net/minecraftforge/forge/"
@@ -74,7 +82,7 @@ _LEVEL_DAT = "level.dat"
 
 
 def _is_neoforge_or_quilt(path: str) -> bool:
-    return path.startswith((_NEOFORGE_LIBRARIES, _QUILT_LIBRARIES)) or (
+    return path.startswith((*_NEOFORGE_LIBRARIES, _QUILT_LIBRARIES)) or (
         path == _QUILT_LAUNCH_JAR
     )
 
@@ -168,7 +176,8 @@ MAX_NBT_DEPTH = 512
 # The most payloads the walk passes. A byte of the file can hold one, and each
 # costs the pool's thread about half a microsecond: 16 MiB of empty compounds,
 # 16 KiB gzipped, held it for 6.8 s, and no file measured holds it for more
-# than 0.61 s at this cap. A server's level.dat holds a few hundred.
+# than 0.61 s at this cap. A vanilla server's level.dat holds a few hundred,
+# and a Forge server's some thousands.
 MAX_NBT_TAGS = 1_000_000
 # What the reader reads and inflates at a time.
 _CHUNK_BYTES = 64 * 1024
