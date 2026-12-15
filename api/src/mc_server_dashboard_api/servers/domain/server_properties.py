@@ -1371,9 +1371,10 @@ def platform_properties_fit(
     seed to it (issue #5115).
 
     The keys can grow a file: a line the file lacks is appended, and a value is
-    rewritten at its own width. The start's seed can grow it again: it writes
-    a fresh 43-character RCON password over the one a restore or an import
-    kept (:func:`_size_after_start_seed`). So a file near 4 MiB can pass the
+    rewritten at its own width. The start's seed grows it again: it writes its
+    port and RCON lines, with a fresh 43-character password, both before and
+    after the file's other lines (:func:`_size_after_start_seed`). So a file
+    near 4 MiB can pass the
     keys and leave a server that cannot start. A restore and an import ask
     this with the values they will apply, before anything is published, and
     refuse a file that does not fit. The size is measured on the result, not
@@ -1390,38 +1391,25 @@ def platform_properties_fit(
     return max(len(applied), started) <= MAX_SERVER_PROPERTIES_BYTES
 
 
-# The keys a start's seed replaces in a server.properties that exists (issue
-# #4769): the Worker's ``seededKeys`` (worker/internal/application/
-# instancemanager/instancemanager.go).
-_START_SEEDED_KEYS: frozenset[str] = frozenset(
-    {_PORT_KEY, _ENABLE_RCON_KEY, _RCON_PORT_KEY, _RCON_PASSWORD_KEY}
-)
-
-
 def _size_after_start_seed(content: bytes, *, game_port: int | None) -> int:
     """The size ``content`` has once a start of a server on ``game_port`` has
     applied its seed to it (issue #4769).
 
     Each start sends :func:`new_server_properties` with a fresh password, and
-    the Worker writes it over the file as ``javaproperties.ReplaceKeys`` does:
-    the seed's lines for :data:`_START_SEEDED_KEYS` first, then the file
+    the Worker writes it over the file as ``javaproperties.ReplaceKeys`` does
+    (:func:`_seeded_start`): the seed's lines for :data:`_SEEDED_KEYS`, the file
     without any logical line that sets one of those keys, however spelled or
-    repeated. A server with no game port is sent no seed. This mirrors that
-    layout, so it must follow any change to ``ReplaceKeys``.
+    repeated, and the seed's lines again. A server with no game port is sent no
+    seed.
     """
 
     if game_port is None:
         return len(content)
     seed = new_server_properties(game_port=game_port, rcon_password=new_rcon_password())
-    seeded = sum(
-        prop.end - prop.start for prop in _parse(seed) if prop.key in _START_SEEDED_KEYS
+    lines = b"".join(
+        seed[prop.start : prop.end] for prop in _parse(seed) if prop.key in _SEEDED_KEYS
     )
-    replaced = sum(
-        prop.end - prop.start
-        for prop in _parse(content)
-        if prop.key in _START_SEEDED_KEYS
-    )
-    return seeded + len(content) - replaced
+    return len(_seeded_start(content, _parse(content), lines))
 
 
 def clear_resource_pack_properties(content: bytes) -> bytes:
