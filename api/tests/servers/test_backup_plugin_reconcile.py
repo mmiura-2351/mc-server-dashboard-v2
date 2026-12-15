@@ -791,7 +791,9 @@ async def test_a_restored_jar_records_its_version(tracked: bool) -> None:
 class _UnstorableCache(FakePluginCacheStore):
     """A plugin cache whose ``put`` fails the way a store outage does."""
 
-    async def put(self, sha256: str, stream: AsyncIterator[bytes]) -> None:
+    async def put(
+        self, sha256: str, stream: AsyncIterator[bytes], *, rewrite: bool = False
+    ) -> None:
         raise PluginCacheStorageUnavailableError(sha256)
 
 

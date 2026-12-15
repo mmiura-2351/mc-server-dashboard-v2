@@ -880,7 +880,7 @@ def test_a_limit_must_be_positive() -> None:
 # The routes whose limit is not the default, as (method, path) -> (bytes, reason,
 # upload). Each is the route's own cap plus what its envelope adds, so the route's
 # own check still decides at the cap; the limit only stops a body far past it from
-# being buffered or spooled first. The five multipart upload routes are uploads,
+# being buffered or spooled first. The six multipart upload routes are uploads,
 # whose refusals are logged (issue #3365).
 _API = "/api/communities/{community_id}/servers"
 _UPLOAD_LIMIT = MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES
@@ -897,6 +897,7 @@ _EXPECTED_OVERRIDES: dict[tuple[str, str], tuple[int, str, bool]] = {
         True,
     ),
     ("POST", f"{_API}/import"): (_IMPORT_LIMIT, "file_too_large", True),
+    ("POST", f"{_API}/modpack"): (_UPLOAD_LIMIT, "file_too_large", True),
     ("POST", f"{_API}/{{server_id}}/backups/upload"): (
         MAX_BACKUP_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES,
         "too_large",
