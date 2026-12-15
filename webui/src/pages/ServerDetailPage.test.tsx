@@ -4862,6 +4862,38 @@ describe("ServerDetailPage Overview live streams", () => {
     expect(screen.queryByText("Alex")).not.toBeInTheDocument();
   });
 
+  it("drops the live players when the socket is down and a read finds the server at rest (#5079)", async () => {
+    mockApi.get.mockResolvedValue(server({ observed_state: "running" }));
+    renderPage();
+    await screen.findByText("survival");
+
+    act(() => {
+      MockWebSocket.last().open();
+      MockWebSocket.last().message(
+        playersFrame({ player_count: 1, player_names: ["Alex"] }),
+      );
+    });
+    expect(onlineNames()).toEqual(["Alex"]);
+
+    // The socket drops, and its REST fallback reads the server stopped.
+    mockApi.get.mockResolvedValue(
+      server({ observed_state: "stopped", desired_state: "stopped" }),
+    );
+    act(() => {
+      MockWebSocket.last().fail();
+    });
+
+    // The strip holds no sample, so no player count, and no card.
+    expect(
+      await screen.findByText(t("serverDetail.metric.idle")),
+    ).toBeInTheDocument();
+    expect(screen.getByText(t("dashboard.state.stopped"))).toBeInTheDocument();
+    expect(
+      screen.queryByText(t("serverDetail.online.heading")),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Alex")).not.toBeInTheDocument();
+  });
+
   it("switches to the Console tab via the tail link", async () => {
     mockApi.get.mockResolvedValue(server({ observed_state: "running" }));
     renderPage();
