@@ -337,6 +337,172 @@ async def test_export_then_import_round_trips_files_and_metadata() -> None:
     assert EXPORT_METADATA_FILENAME not in dst_store.files
 
 
+# --- config and backup retention (issue #4988) -----------------------------
+
+
+async def _import_descriptor(
+    metadata: bytes, **create_fields: Any
+) -> tuple[Server | None, FakeUnitOfWork]:
+    """Import an archive of ``metadata`` alone, ``create_fields`` set on its
+    :class:`CreateServer`: the server, or ``None`` when the import refuses it as
+    :class:`InvalidExportMetadataError`."""
+
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    imp = ImportServer(
+        create_server=replace(_create_server(dst_uow, dst_store), **create_fields),
+        file_store=dst_store,
+    )
+    try:
+        server = await imp(
+            community_id=CommunityId(uuid.uuid4()),
+            name="imported",
+            content=io.BytesIO(_zip({EXPORT_METADATA_FILENAME: metadata})),
+        )
+    except InvalidExportMetadataError:
+        return None, dst_uow
+    return server, dst_uow
+
+
+async def test_export_then_import_carries_config_and_backup_retention() -> None:
+    community, src_id = uuid.uuid4(), uuid.uuid4()
+    source = _server(community_id=community, server_id=src_id)
+    carried = {
+        "memory_limit_mb": 2048,
+        "cpu_millis": 1500,
+        "snapshot_interval_seconds": 900,
+        "motd": "hi",
+    }
+    # The keys only the start path writes are left out of the descriptor.
+    source.config = {
+        **carried,
+        "resolved_jar_sha256": "a" * 64,
+        "resolved_jar_source": "mojang:1.21.1",
+        "delivered_jar_sha256": "a" * 64,
+    }
+    source.backup_retention = {"daily": 7, "weekly": 4, "monthly": 6}
+    src_uow = FakeUnitOfWork()
+    src_uow.servers.seed(source)
+    src_store = FakeFileStore()
+    src_store.files["server.properties"] = b"motd=hi\n"
+    export = ExportServer(uow=src_uow, clock=FakeClock(_NOW), file_store=src_store)
+    archive = await _drain(
+        (
+            await export(
+                community_id=CommunityId(community), server_id=ServerId(src_id)
+            )
+        ).stream
+    )
+    with zipfile.ZipFile(io.BytesIO(archive)) as zf:
+        meta = json.loads(zf.read(EXPORT_METADATA_FILENAME))
+    assert meta["config"] == carried
+
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    imp = ImportServer(
+        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+    )
+    server = await imp(
+        community_id=CommunityId(community),
+        name="imported",
+        content=io.BytesIO(archive),
+    )
+
+    stored = dst_uow.servers.by_id[server.id]
+    assert stored.config == carried
+    assert stored.backup_retention == {"daily": 7, "weekly": 4, "monthly": 6}
+
+
+# A ``config`` no row can hold, or a ``backup_retention`` the policy's shape
+# refuses, refuses the whole import before the row is created.
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        _metadata(config=[]),
+        _metadata(config=None),
+        _metadata(config={"motd": "x" * (64 * 1024)}),
+        # 9 levels: the object, then 7 lists around a string.
+        _metadata(config={"k": [[[[[[["a"]]]]]]]}),
+        # Deeper than the bound's own walk recurses.
+        _metadata(config={"k": "DEEP"}).replace(b'"DEEP"', b"[" * 1000 + b"]" * 1000),
+        _metadata(config={"motd": {"a": None}}),
+        _metadata(config={"motd": "a\x00b"}),
+        _metadata(config={"motd\x00": "a"}),
+        _metadata(config={"motd": "\ud800"}),
+        _metadata(config={"k": float("nan")}),
+        _metadata(backup_retention={"keep_last": 0}),
+        _metadata(backup_retention={"keep_last": 3, "daily": 1}),
+        _metadata(backup_retention=[3]),
+    ],
+)
+async def test_import_refuses_a_config_or_retention_no_row_can_hold(
+    metadata: bytes,
+) -> None:
+    server, dst_uow = await _import_descriptor(metadata)
+
+    assert server is None
+    assert len(dst_uow.servers.by_id) == 0
+
+
+async def test_import_strips_the_system_jar_keys_from_the_descriptors_config() -> None:
+    # A crafted descriptor cannot pin a pooled JAR (issue #1965).
+    server, _ = await _import_descriptor(
+        _metadata(
+            config={
+                "motd": "hi",
+                "resolved_jar_sha256": "a" * 64,
+                "resolved_jar_source": "mojang:1.21.1",
+                "delivered_jar_sha256": "a" * 64,
+            }
+        )
+    )
+
+    assert server is not None
+    assert server.config == {"motd": "hi"}
+
+
+# A value this deployment refuses is dropped, so its default applies, and the
+# import goes on (#4988's OD-5).
+@pytest.mark.parametrize(
+    ("fields", "dropped"),
+    [
+        # Over this deployment's memory_limit.max_mb.
+        ({"config": {"memory_limit_mb": 8192, "motd": "hi"}}, "memory_limit_mb"),
+        # Under its snapshot floor.
+        (
+            {"config": {"snapshot_interval_seconds": 60, "motd": "hi"}},
+            "snapshot_interval_seconds",
+        ),
+        ({"config": {"cpu_millis": 50, "motd": "hi"}}, "cpu_millis"),
+        # Retired by the general scheduler (issue #1840).
+        (
+            {"config": {"backup_interval_hours": 6, "motd": "hi"}},
+            "backup_interval_hours",
+        ),
+        # Past the 10,000 a retention write takes (issue #4519).
+        (
+            {"config": {"motd": "hi"}, "backup_retention": {"keep_last": 10_001}},
+            "backup_retention",
+        ),
+    ],
+)
+async def test_import_drops_a_value_this_deployment_refuses(
+    fields: dict[str, Any], dropped: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING):
+        server, _ = await _import_descriptor(
+            _metadata(**fields),
+            default_memory_limit_mb=2048,
+            max_memory_limit_mb=4096,
+            min_interval_seconds=300,
+        )
+
+    assert server is not None
+    assert server.config == {"memory_limit_mb": 2048, "motd": "hi"}
+    assert server.backup_retention is None
+    warned = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert len(warned) == 1
+    assert dropped in warned[0].getMessage()
+
+
 # --- import: RCON enforcement (issue #335) ---------------------------------
 
 
