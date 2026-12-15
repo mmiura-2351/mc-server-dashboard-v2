@@ -879,11 +879,12 @@ export const en = {
   "backups.health.quarantined": "Damaged",
   "backups.health.quarantinedTitle":
     "This backup's data is known to be damaged. Restoring it may produce a broken world.",
-  // Unreadable (#2374): the archive's bytes are gone, not the world damaged —
-  // nothing can restore it, and the remedy is on the storage side.
+  // Unreadable (#2374): nothing can restore it. Its archive does not read
+  // back, or it holds a file no restore takes, such as a server.properties
+  // past 4 MiB (#5065).
   "backups.health.unreadable": "Unreadable",
   "backups.health.unreadableTitle":
-    "This backup's file could not be read back from storage, so it cannot be restored. The storage is likely damaged, not the world. It is re-checked the next time an administrator runs the backup integrity check.",
+    "This backup cannot be restored: its file could not be read back from storage, or it holds a file a server cannot start with. It is re-checked the next time an administrator runs the backup integrity check.",
   "backups.health.unknown": "Unverified",
   "backups.health.unknownTitle":
     "This backup has not been checked, so its condition is unknown.",
@@ -939,7 +940,7 @@ export const en = {
     "This overwrites the server's current data with this backup. This cannot be undone.",
   // Hover title on the disabled restore action of an unreadable backup (#2374).
   "backups.restoreUnavailableUnreadable":
-    "This backup's file could not be read back from storage, so it cannot be restored.",
+    "This backup cannot be restored: its file could not be read back from storage, or it holds a file a server cannot start with.",
   "backups.restoreDialog.prompt": "Type RESTORE to confirm",
   "backups.restoreDialog.phrase": "RESTORE",
   "backups.restoreDialog.confirm": "Restore backup",
@@ -968,6 +969,11 @@ export const en = {
   "backups.error.notStopped": "Stop the server before restoring a backup.",
   "backups.error.unreadable":
     "This backup's file could not be read back from storage, so it cannot be restored.",
+  // A 409 backup_unreadable with a detail (#5065): the archive was read and
+  // holds a server.properties past 4 MiB, so the storage is not to blame. The
+  // API's detail under it says why.
+  "backups.error.unrestorable":
+    "This backup holds a file a server cannot start with, so it cannot be restored.",
   "backups.error.restoreIncomplete":
     "The backup was restored, but a follow-up step did not complete. Please retry the restore.",
   "backups.error.restoreOutcomeUnknown":
