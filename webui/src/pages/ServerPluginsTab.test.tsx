@@ -24,7 +24,7 @@ import { setAccessToken } from "../auth/tokenStore.ts";
 import { ToastProvider } from "../components/Toast.tsx";
 import { _resetForTesting as resetUploadProgress } from "../components/useUploadProgress.ts";
 import { humanizeBytes } from "../format.ts";
-import { t } from "../i18n/index.ts";
+import { setLanguage, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { meta } from "../test/meta.ts";
 import { installMockWebSocket, MockWebSocket } from "../test/mockWebSocket.ts";
@@ -450,6 +450,67 @@ describe("ServerPluginsTab loader-aware noun (#1320)", () => {
       expect(screen.getByText("No plugins installed.")).toBeInTheDocument();
     });
   });
+
+  // The Resolve dialog's conflict line said "plugin" on a mod server (#5039).
+  it.each([
+    [
+      "en",
+      "fabric",
+      "indium cannot be installed — it conflicts with another mod.",
+    ],
+    [
+      "en",
+      "forge",
+      "indium cannot be installed — it conflicts with another mod.",
+    ],
+    [
+      "ja",
+      "fabric",
+      "indium はインストールできません（他のModと競合します）。",
+    ],
+    [
+      "en",
+      "paper",
+      "indium cannot be installed — it conflicts with another plugin.",
+    ],
+  ] as const)(
+    "names the conflicting content in the Resolve dialog (%s, %s)",
+    async (language, serverType, line) => {
+      mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+      mockApi.post.mockResolvedValue({
+        entries: [
+          {
+            dep_identifier: "indium",
+            kind: "manifest",
+            required_range: "",
+            status: "needs_import",
+            will_import: {
+              project_id: "INDIUM",
+              version_id: "V1",
+              slug: "indium",
+              version_number: "1.0.0",
+            },
+            depth: 0,
+            required_by: null,
+            blocked: true,
+            conflicting: true,
+            disabled_providers: [],
+          },
+        ],
+        validation: EMPTY_VALIDATION,
+      });
+      setLanguage(language);
+      try {
+        renderTabFor(serverType);
+        fireEvent.click(await screen.findByText(t("plugins.resolve.action")));
+        expect(await screen.findByText(line)).toBeInTheDocument();
+      } finally {
+        act(() => {
+          setLanguage("en");
+        });
+      }
+    },
+  );
 });
 
 describe("ServerPluginsTab action-button alignment (#1320)", () => {
