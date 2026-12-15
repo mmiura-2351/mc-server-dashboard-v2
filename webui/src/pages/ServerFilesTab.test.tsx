@@ -2452,6 +2452,109 @@ describe("ServerFilesTab history + rollback", () => {
     expect(mockApi.put).not.toHaveBeenCalled();
   });
 
+  // A rollback to a version not previewed drops the text from before it
+  // (#5117): a read after it that fails shows its error, not that text.
+  it("offers no save of the old text when a rollback's read fails (#5117)", async () => {
+    let reads = 0;
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files/history")) {
+        return Promise.resolve({ path: "a.txt", versions: [version(VID1)] });
+      }
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        reads += 1;
+        return reads === 1
+          ? Promise.resolve({
+              path: "a.txt",
+              content_base64: encodeUtf8Base64("current\n"),
+            })
+          : Promise.reject(new ApiError(500, { reason: "internal" }));
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(listing([{ name: "a.txt", kind: "file" }]));
+      }
+      return Promise.resolve(server());
+    });
+    mockApi.post.mockResolvedValue(undefined);
+    renderPage();
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("files.history.rollback") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.rollback.confirm") }),
+    );
+    await screen.findByText(t("files.rolledBack"));
+    await waitFor(() => expect(reads).toBe(2));
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    expect(await screen.findByText(t("files.openError"))).toBeInTheDocument();
+    expect(
+      screen.queryByLabelText(t("files.editorLabel")),
+    ).not.toBeInTheDocument();
+  });
+
+  // The text from before a rollback is not in the cache a reopened viewer
+  // reads from (#5117): it waits for the file's read instead.
+  it("offers no save of the old text in a viewer reopened during a rollback's read (#5117)", async () => {
+    let reads = 0;
+    let answer: (content: unknown) => void = () => {};
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files/history")) {
+        return Promise.resolve({ path: "a.txt", versions: [version(VID1)] });
+      }
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        reads += 1;
+        return reads === 1
+          ? Promise.resolve({
+              path: "a.txt",
+              content_base64: encodeUtf8Base64("current\n"),
+            })
+          : new Promise((resolve) => {
+              answer = resolve;
+            });
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(listing([{ name: "a.txt", kind: "file" }]));
+      }
+      return Promise.resolve(server());
+    });
+    mockApi.post.mockResolvedValue(undefined);
+    renderPage();
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("files.history.rollback") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.rollback.confirm") }),
+    );
+    await screen.findByText(t("files.rolledBack"));
+    await waitFor(() => expect(reads).toBe(2));
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.closeViewer") }),
+    );
+    fireEvent.click(await screen.findByText(/a\.txt/));
+
+    expect(await screen.findByText(t("files.loading"))).toBeInTheDocument();
+    expect(
+      screen.queryByLabelText(t("files.editorLabel")),
+    ).not.toBeInTheDocument();
+    await act(async () => {
+      answer({ path: "a.txt", content_base64: encodeUtf8Base64("restored\n") });
+    });
+    expect(await screen.findByLabelText(t("files.editorLabel"))).toHaveValue(
+      "restored\n",
+    );
+  });
+
   it("shows a not-previewable message for a binary version", async () => {
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("/files/version")) {
