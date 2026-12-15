@@ -103,7 +103,7 @@ def _jsonb_growth(value: Any) -> int:
     one of scale 0 reads back as an integer. Python writes each float of
     magnitude 1e16 or more with an exponent of 16 or more and at most 16 digits
     after the point (``1e+300``), so of scale 0: ``1e300`` reads back as 301
-    digits, and ``1.2345678901234567e+19`` 3 bytes shorter than it is written.
+    digits, and ``1.2345678901234567e+19`` 2 bytes shorter than it is written.
     It writes any other float with a point or a negative exponent (``0.1``,
     ``1e-05``), so of a scale above 0, and that one reads back as the float it
     was. Each length is counted, not printed, so a body of such floats takes no

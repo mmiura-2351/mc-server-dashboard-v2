@@ -916,9 +916,6 @@ class UpdateServer:
             validate_slug(slug)
         new_name = None if name is None else ServerName(name)
         if config is not None:
-            # A retired platform key (``backup_interval_hours``, #1840) 422s
-            # before any write, so it is never written into server.properties.
-            _reject_retired_config_keys(config)
             # System-managed JAR keys are silently stripped from client input
             # (#1965): the existing on-row values are restored once the
             # server is read from the DB (before the config diff).
@@ -926,8 +923,12 @@ class UpdateServer:
             # The size bound holds for the config the row stores (issue #5082):
             # it is measured with the alias the edge merged, and without the
             # JAR keys, which only a start writes and an export leaves out, so a
-            # config create takes is one this takes too.
+            # config create takes is one this takes too. It comes first, as on
+            # create.
             check_config_size(config)
+            # A retired platform key (``backup_interval_hours``, #1840) 422s
+            # before any write, so it is never written into server.properties.
+            _reject_retired_config_keys(config)
             # Validate the overrides carried on config before any write; each
             # raises on a bad value. The snapshot interval (FR-DATA-7) is
             # validated the same way.
