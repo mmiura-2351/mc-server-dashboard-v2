@@ -1874,6 +1874,7 @@ async def test_import_refuses_a_root_server_properties_over_4_mib(
                 content=io.BytesIO(archive),
             )
         assert len(uow.servers.by_id) == 0
+        assert store.writes == []
 
 
 async def test_import_reads_only_the_last_of_several_root_server_properties() -> None:
