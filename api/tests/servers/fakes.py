@@ -369,7 +369,7 @@ class FakeFileStore(FileStore):
         # aliasing hazard).
         self.events: list[tuple[ServerId, str]] = []
         # The origin each capturing call was handed, in call order (issue #4989):
-        # write_file, retain_if_changed, delete_file and rollback.
+        # write_file, delete_file, rollback and record_origin.
         self.origins: list[VersionOrigin | None] = []
         # When set, write_file raises to exercise the create seed-failure path
         # (issue #243): the committed row stays, surfaced as a mapped 503.
@@ -533,11 +533,22 @@ class FakeFileStore(FileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        origin: VersionOrigin | None = None,
+    ) -> str | None:
+        # A held file stands for a capture: its one version, under a fixed id.
+        key = self._files().get(_canonical(rel_path))
+        return None if key is None else "00000000000000000001-deadbeef"
+
+    async def record_origin(
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        version_id: str,
+        origin: VersionOrigin,
     ) -> None:
         _canonical(rel_path)
         self.origins.append(origin)
-        return None
 
     async def delete_file(
         self,

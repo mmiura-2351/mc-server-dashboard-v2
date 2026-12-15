@@ -3461,6 +3461,15 @@ async def _rollback_to_oldest(
     )
 
 
+async def _retain_then_record(
+    storage: Storage, community: CommunityId, server: ServerId, origin: VersionOrigin
+) -> None:
+    # A running edit's capture, which records its origin once the edit lands.
+    captured = await storage.retain_file_version(community, server, _CFG)
+    assert captured is not None
+    await storage.record_file_version_origin(community, server, _CFG, captured, origin)
+
+
 # Each operation that captures a version, called with an origin on a ``cfg``
 # whose current content differs from its newest version.
 _CAPTURES: dict[
@@ -3472,9 +3481,7 @@ _CAPTURES: dict[
     "delete_file": lambda storage, community, server, origin: storage.delete_file(
         community, server, _CFG, origin=origin
     ),
-    "retain_file_version": lambda storage, community, server, origin: (
-        storage.retain_file_version(community, server, _CFG, origin=origin)
-    ),
+    "retain_file_version": _retain_then_record,
     "rollback_file": _rollback_to_oldest,
 }
 

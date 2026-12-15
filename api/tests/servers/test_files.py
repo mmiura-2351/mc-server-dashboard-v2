@@ -411,8 +411,7 @@ class FakeFileStore(FileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        origin: VersionOrigin | None = None,
-    ) -> None:
+    ) -> str | None:
         if self.bad_path:
             raise InvalidFilePathError(rel_path)
         path = _canonical(rel_path)
@@ -422,7 +421,7 @@ class FakeFileStore(FileStore):
         # ``current/``.
         key = _seeded_key(self.files, path, container="files", holds="file")
         if key is None:
-            return
+            return None
         existing = self._history(path)
         if existing:
             newest = existing[0]
@@ -433,13 +432,26 @@ class FakeFileStore(FileStore):
             # whose bytes sit at ``./f`` is one version, not a miss that churns a
             # spurious second copy into the ring.
             if self._retained(path, newest) == self.files[key]:
-                return
+                return None
         self._version_seq += 1
         version_id = f"v{self._version_seq}"
         history = self._version_key(path)
         self.version_bytes[(history, version_id)] = self.files[key]
         self.versions.setdefault(history, []).insert(0, version_id)
         self.retained.append((rel_path, self.files[key]))
+        return version_id
+
+    async def record_origin(
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        version_id: str,
+        origin: VersionOrigin,
+    ) -> None:
+        # This fake lists no origins (``list_versions``), so it keeps none.
+        return None
 
     async def delete_file(
         self,

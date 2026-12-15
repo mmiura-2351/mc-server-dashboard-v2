@@ -1010,7 +1010,8 @@ Serve versioned edits (FR-FILE-3). See Section 5 for the retention scheme.
 | Operation | Purpose | Notes |
 |---|---|---|
 | `list_file_versions(community_id, server_id, rel_path) -> [FileVersion]` | List retained prior versions of a file | Ordered newest-first. Each is its `VersionId`, its size in bytes and its origin, or none when no origin reads (Section 5). Versions are storage-only — the ids are enumerated from the backend, not from a DB index (Section 5). |
-| `retain_file_version(community_id, server_id, rel_path, origin=None)` | Retain a file's current content as a version unless it equals the newest | The capture a running server's edit makes first (Section 5), recording `origin` beside it when one is given. A skipped capture records nothing. Never changes `current/`. |
+| `retain_file_version(community_id, server_id, rel_path) -> VersionId \| None` | Retain a file's current content as a version unless it equals the newest | The capture a running server's edit makes first (Section 5). Returns the captured version's id, or none when it captured none. Records no origin. Never changes `current/`. |
+| `record_file_version_origin(community_id, server_id, rel_path, VersionId, VersionOrigin)` | Record who changed a file away from a version `retain_file_version` captured | Written once the Worker has accepted the running edit the capture was for, so a refused edit names no user (Section 5). |
 | `read_file_version(community_id, server_id, rel_path, VersionId) -> bytes` | Read a specific retained version | For preview/diff before rollback. |
 | `rollback_file(community_id, server_id, rel_path, VersionId, origin=None)` | Restore a file to a retained version | Implemented as a `write_file` of the old content with `origin`, so the pre-rollback content is itself retained (rollback is reversible) and the generation bump + `api-edit` sentinel ride that delegated write. |
 
@@ -2294,15 +2295,22 @@ capture, and `delete_dir`, `rename_dir` and the delete of a link capture none
 (Section 3.4).
 
 **Who changed the file, and how (issue #4989).** A version holds the content
-from *before* a change, so its origin is the change that replaced it. The four
-capturing operations take an optional `origin`: the acting user's id, or none,
-and the audit operation code of the change (`file:write` and the like). A
-capture given one writes it beside the version as `<version-id>.meta`, a small
-JSON object `{"actor_id": "<uuid or null>", "operation": "<code>"}`: after the
-version, and before anything in `current/` changes, so a failure there fails
-the edit as a failed capture does. The sidecar is named by its version's id,
-so a crash between the two leaves that version with no origin, never with
-another version's. `list_file_versions` returns each version with its size (a
+from *before* a change, so its origin is the change that replaced it. An origin
+is the acting user's id, or none, and the audit operation code of the change
+(`file:write` and the like). `write_file`, `delete_file` and `rollback_file`
+take an optional `origin`. A capture given one writes it beside the version as
+`<version-id>.meta`, a small JSON object
+`{"actor_id": "<uuid or null>", "operation": "<code>"}`: after the version, and
+before anything in `current/` changes, so a failure there fails the edit as a
+failed capture does. A running edit's capture comes before a change the Worker
+may still refuse, so `retain_file_version` records no origin and returns the id
+of the version it captured. The application records the origin through
+`record_file_version_origin` only once the Worker has accepted the edit, so a
+refused or failed edit leaves the version with no origin. A skipped capture
+returns no id and records nothing, so the newest version keeps the origin it
+has. The sidecar is named by its version's id, so a crash between the version
+and its sidecar leaves that version with no origin, never with another
+version's. `list_file_versions` returns each version with its size (a
 `stat` on fs, the listing's size on object) and the origin its sidecar holds. A
 version with no sidecar, or one that does not parse, lists with none: "not
 recorded". That covers every version retained before origins were recorded, so

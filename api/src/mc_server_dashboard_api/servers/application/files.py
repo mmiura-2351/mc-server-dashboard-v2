@@ -850,8 +850,8 @@ class WriteFile:
                 # the live set and the stop-time snapshot then publishes it as the
                 # new authoritative copy, laundering away whatever it replaced — so
                 # the prior content must be snapshotted HERE or it is lost forever.
-                await self._snapshot_authoritative(
-                    community_id, server_id, rel_path, origin
+                captured = await self._snapshot_authoritative(
+                    community_id, server_id, rel_path
                 )
                 outcome = await self.control_plane.edit_file(
                     worker_id=server.assigned_worker_id,  # type: ignore[arg-type]
@@ -861,6 +861,17 @@ class WriteFile:
                 )
                 if not outcome.success:
                     _map_file_status(server_id, "WriteFile", outcome)
+                # The user goes on the version only now the Worker has accepted
+                # the edit (issue #4989): a refused or failed one names no user,
+                # and the next edit's retain skips this version, recording none.
+                if captured is not None:
+                    await self.file_store.record_origin(
+                        community_id=community_id,
+                        server_id=server_id,
+                        rel_path=rel_path,
+                        version_id=captured,
+                        origin=origin,
+                    )
                 return
             # A crashed server (desired=RUNNING, observed=CRASHED) lands here -> 409,
             # not an at-rest Storage edit. Rationale: every (re)start hydrates the
@@ -942,8 +953,7 @@ class WriteFile:
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        origin: VersionOrigin,
-    ) -> None:
+    ) -> str | None:
         """Retain the current authoritative bytes of ``rel_path`` as a version.
 
         Retains the file's current bytes via the seam's retain-only-if-changed
@@ -963,15 +973,18 @@ class WriteFile:
         - Repeated running edits to the same path snapshot the same frozen
           authoritative bytes each time, but the seam dedups them against the
           newest retained version (#351), so identical snapshots do not churn the
-          bounded version ring and evict distinct at-rest versions. A skipped
-          capture records no origin, so an older version keeps the one it has.
+          bounded version ring and evict distinct at-rest versions.
+
+        Returns the captured version's id, ``None`` when nothing was captured. The
+        capture records no origin; the caller records one once the edit is
+        accepted, and a skipped capture gets none, so an older version keeps the
+        one it has (issue #4989).
         """
 
-        await self.file_store.retain_if_changed(
+        return await self.file_store.retain_if_changed(
             community_id=community_id,
             server_id=server_id,
             rel_path=rel_path,
-            origin=origin,
         )
 
 

@@ -1268,9 +1268,7 @@ class FileVersionStore(abc.ABC):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: RelPath,
-        *,
-        origin: VersionOrigin | None = None,
-    ) -> None:
+    ) -> VersionId | None:
         """Retain the current ``current/`` bytes of a file as a version, deduped.
 
         Capture the file's current authoritative content into ``versions/``
@@ -1287,8 +1285,28 @@ class FileVersionStore(abc.ABC):
         unversioned. A leaf SYMLINK is likewise a no-op (issue #2429): a link has no
         Port-readable content to retain, matching the read refusal, so the link's
         target is never captured. Unlike :meth:`FileStore.write_file`, this never
-        mutates ``current/`` — it only manages the version ring. A capture records
-        ``origin`` when one is given; a skipped capture records nothing.
+        mutates ``current/`` — it only manages the version ring.
+
+        Returns the id of the version it captured, ``None`` when it captured
+        none. The capture records no origin: the running edit it is for has not
+        happened yet, so :meth:`record_file_version_origin` records one once it
+        has (issue #4989).
+        """
+
+    @abc.abstractmethod
+    async def record_file_version_origin(
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        version_id: VersionId,
+        origin: VersionOrigin,
+    ) -> None:
+        """Record ``origin`` beside a version :meth:`retain_file_version` captured.
+
+        A running edit records who changed the file away from the version only
+        once the Worker has accepted the edit, so a refused one names no user
+        (issue #4989, Section 5).
         """
 
     @abc.abstractmethod

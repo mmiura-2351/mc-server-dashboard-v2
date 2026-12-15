@@ -118,7 +118,11 @@ from mc_server_dashboard_api.servers.application.files import (
     WriteFile,
     file_download_grant_resource,
 )
-from mc_server_dashboard_api.servers.domain.control_plane import WorkerUnavailableError
+from mc_server_dashboard_api.servers.domain.control_plane import (
+    CommandOutcome,
+    CommandStatus,
+    WorkerUnavailableError,
+)
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     FileAlreadyExistsError,
@@ -979,6 +983,72 @@ async def test_a_write_lists_its_user_operation_and_size_in_the_history(
         "changed_by": str(alice.id.value),
         "changed_by_username": "alice",
         "operation": ops.FILE_WRITE,
+    }
+
+
+# 8 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(8 * 10 + 30)
+async def test_a_running_edit_the_worker_refuses_leaves_no_user_on_the_version(
+    tmp_path: Path,
+) -> None:
+    # A running edit retains the authoritative copy before the Worker edits the
+    # live set (#344). Its user belongs on that version only once the Worker
+    # accepts the edit (issue #4989): the next edit's retain dedups against the
+    # version and records nothing, so a refused user's name would stay on it.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    row = _stopped_server(community, server)
+    row.desired_state = DesiredState.RUNNING
+    row.observed_state = ObservedState.RUNNING
+    row.assigned_worker_id = WorkerId(uuid.uuid4())
+    uow = FakeUnitOfWork()
+    uow.servers.seed(row)
+    file_store = StorageFileStoreAdapter(storage=FsStorage(tmp_path))
+    await file_store.write_file(
+        community_id=ServerCommunityId(community),
+        server_id=ServerScopeId(server),
+        rel_path="f.txt",
+        content=b"before",
+    )
+    erin = make_user(username="erin", email="erin@example.com")
+    frank = make_user(username="frank", email="frank@example.com")
+    identity = IdentityFakeUnitOfWork()
+    identity.users.seed(erin)
+    identity.users.seed(frank)
+    app = cast(FastAPI, _app(member=True, allow=True, subject=erin))
+    refused = FakeControlPlane(
+        outcome=CommandOutcome(status=CommandStatus.FILE_ACCESS_DENIED)
+    )
+    app.dependency_overrides[get_write_file] = lambda: WriteFile(
+        uow=uow, control_plane=refused, file_store=file_store
+    )
+    app.dependency_overrides[get_list_file_versions] = lambda: ListFileVersions(
+        uow=uow, file_store=file_store, users=IdentityAuthorDirectory(identity)
+    )
+    client = _client(app)
+
+    def edit() -> httpx2.Response:
+        return client.put(
+            _url(community, server),
+            params={"path": "f.txt"},
+            json={"content_base64": base64.b64encode(b"after").decode()},
+        )
+
+    by_erin = edit()
+    app.dependency_overrides[get_current_user] = lambda: frank
+    app.dependency_overrides[get_write_file] = lambda: WriteFile(
+        uow=uow, control_plane=FakeControlPlane(), file_store=file_store
+    )
+    by_frank = edit()
+    resp = client.get(_url(community, server, "/history"), params={"path": "f.txt"})
+
+    assert by_erin.status_code == 422
+    assert by_frank.status_code == 204
+    [entry] = resp.json()["versions"]
+    assert {key: value for key, value in entry.items() if key != "version_id"} == {
+        "size": len(b"before"),
+        "changed_by": None,
+        "changed_by_username": None,
+        "operation": None,
     }
 
 
