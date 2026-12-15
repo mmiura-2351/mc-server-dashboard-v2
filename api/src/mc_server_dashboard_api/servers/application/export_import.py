@@ -174,6 +174,7 @@ from mc_server_dashboard_api.servers.domain.schedule import (
 )
 from mc_server_dashboard_api.servers.domain.server_properties import (
     apply_platform_properties,
+    platform_properties_fit,
 )
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
@@ -1121,6 +1122,16 @@ class ImportServer:
             max_bytes=self.max_decompressed_bytes,
             max_entries=self.max_entries,
         )
+        # The platform keys must not take the server.properties past 4 MiB
+        # (issue #5115), judged before the row with the password it gets.
+        rcon_password = self.create_server.token_generator()
+        await run_archive_validation(
+            _refuse_oversized_properties,
+            spill,
+            writes,
+            port_range=self.create_server.port_range,
+            rcon_password=rcon_password,
+        )
         # An archive with no descriptor sent with no version: the version its
         # world was saved by, read from the spill on the same pool (issue
         # #4988). It then passes the create's validator as a given one does.
@@ -1139,6 +1150,7 @@ class ImportServer:
                 game_port=server.game_port,
                 spill=spill,
                 writes=writes,
+                rcon_password=rcon_password,
                 lock=lock,
             )
 
@@ -1439,6 +1451,7 @@ class ImportServer:
         game_port: int | None,
         spill: ArchiveSpill,
         writes: list[tuple[str, SpilledMember]],
+        rcon_password: str,
         lock: HeldLifecycleLock,
     ) -> None:
         """Write the archive members into the new server's first published version.
@@ -1452,8 +1465,10 @@ class ImportServer:
         directory (issue #4255); the metadata member, and each member the
         import leaves out, are not in ``writes``, so they never land in the
         working set. The archive-property cap/path rejections (413/422) cannot
-        fire here (the validate pass already raised them, before the row
-        existed) but the re-raise is kept defensively. The ONLY genuine
+        fire here (the validate pass and :func:`_refuse_oversized_properties`
+        already raised them, before the row existed) but the re-raise is kept
+        defensively. ``rcon_password`` is the one the latter judged the root
+        ``server.properties`` with. The ONLY genuine
         post-commit failure is a storage write error mid-publish, or the
         lifecycle ``lock`` lost before it (issue #3927): it reuses the #243/#252
         seed-failure posture -- the committed row stays, unstartable (issue
@@ -1470,7 +1485,7 @@ class ImportServer:
             server_id=server_id,
             game_port=game_port,
             files=members(),
-            rcon_password=self.create_server.token_generator,
+            rcon_password=lambda: rcon_password,
             lock=lock,
         )
 
@@ -1618,6 +1633,37 @@ def _spill_writes(
         and path != EXPORT_METADATA_FILENAME
         and (path != _PROPERTIES_FILENAME or i == last_properties)
     ]
+
+
+def _refuse_oversized_properties(
+    spill: ArchiveSpill,
+    writes: list[tuple[str, SpilledMember]],
+    *,
+    port_range: PortRange,
+    rcon_password: str,
+) -> None:
+    """Refuse a root ``server.properties`` the platform keys would take past
+    4 MiB, the most the Worker reads at start (issue #5115).
+
+    The publish re-applies them (:func:`publish_working_set`) once the row has
+    committed, so the file ``writes`` publishes is judged here, before the row,
+    with the keys it will get: ``rcon_password`` when it has none, no resource
+    pack, and for the port the widest one ``port_range`` holds. The create
+    assigns the port with the row, and only its width counts. A file that does
+    not fit is :class:`FileTooLargeError`, the answer one past 4 MiB gets. It
+    reads the file whole, at most 4 MiB, so it runs on the archive pool.
+    """
+
+    for path, member in writes:
+        if str(PurePosixPath(path)) != _PROPERTIES_FILENAME:
+            continue
+        if not platform_properties_fit(
+            spill.read(member),
+            game_port=port_range.end,
+            rcon_password=rcon_password,
+            resource_pack=None,
+        ):
+            raise FileTooLargeError(path)
 
 
 def _foreign_import(

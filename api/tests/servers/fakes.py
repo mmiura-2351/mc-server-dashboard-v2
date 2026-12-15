@@ -3066,6 +3066,7 @@ class FakeBackupArchiveStore(BackupArchiveStore):
         storage_ref: str,
         force: bool = False,
         fence: Callable[[], Awaitable[None]] | None = None,
+        check_properties: Callable[[bytes | None], Awaitable[None]] | None = None,
     ) -> int:
         self.events.append((server_id, "restore"))
         if storage_ref not in self.archives:

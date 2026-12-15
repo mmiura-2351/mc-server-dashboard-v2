@@ -48,6 +48,8 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import NamedTuple
 
+from mc_server_dashboard_api.archive_member import MAX_SERVER_PROPERTIES_BYTES
+
 _PORT_KEY = "server-port"
 _ENABLE_RCON_KEY = "enable-rcon"
 _RCON_PORT_KEY = "rcon.port"
@@ -1015,6 +1017,33 @@ def apply_platform_properties(
         else:
             values[_RESOURCE_PACK_PROMPT_KEY] = resource_pack.prompt
     return _normalize(_rewrite(content, props, values, cleared))
+
+
+def platform_properties_fit(
+    content: bytes,
+    *,
+    game_port: int | None,
+    rcon_password: str,
+    resource_pack: ResourcePackProperties | None,
+) -> bool:
+    """Whether :func:`apply_platform_properties` makes ``content`` a file of at
+    most :data:`MAX_SERVER_PROPERTIES_BYTES` (4 MiB), the most the Worker reads
+    at start (issue #5115).
+
+    The keys can grow a file: a line the file lacks is appended, and a value is
+    rewritten at its own width, so a file near 4 MiB can pass it and leave a
+    server that cannot start. A restore and an import ask this with the values
+    they will apply, before anything is published, and refuse a file that does
+    not fit. The size is measured on the result, not estimated.
+    """
+
+    applied = apply_platform_properties(
+        content,
+        game_port=game_port,
+        rcon_password=rcon_password,
+        resource_pack=resource_pack,
+    )
+    return len(applied) <= MAX_SERVER_PROPERTIES_BYTES
 
 
 def clear_resource_pack_properties(content: bytes) -> bytes:
