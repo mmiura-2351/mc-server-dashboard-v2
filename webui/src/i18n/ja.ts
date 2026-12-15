@@ -1260,6 +1260,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.denied": "サーバーを作成する権限がありません。",
   "serverCreate.tab.new": "新規サーバー",
   "serverCreate.tab.import": "ZIPをインポート",
+  "serverCreate.tab.modpack": "モッドパック",
   // Wizard step rail.
   "serverCreate.step.type": "種類とバージョン",
   "serverCreate.step.config": "設定とEULA",
@@ -1398,6 +1399,83 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーは作成されましたが、インポートが完了する前に削除されたため、何も残っていません。もう一度インポートしてください。",
   "serverCreate.import.tooLarge":
     "そのアーカイブはインポートするには大きすぎます。インポートできるのは、ファイルの合計がアーカイブの export_metadata.json を含めて 8 GiB 以下、ファイル数が 10,000 未満、server.properties が 4 MiB 以下のサーバーです。",
+  // Modpack tab (issue #4987); see en.ts.
+  "serverCreate.modpack.heading": "Modrinth のモッドパックから作成",
+  "serverCreate.modpack.hint":
+    "サーバーには、パックの Minecraft バージョン、ローダー（Fabric または Forge）、Mod、その他のファイルが使われます。パックまたは Modrinth がクライアント専用としている Mod は、記録されますが配置されません。サーバーが実行するローダーのビルドはこのダッシュボードが決めるもので、パックが指定するビルドと異なる場合があります。",
+  "serverCreate.modpack.source": "取得元",
+  "serverCreate.modpack.sourceSearch": "Modrinth で検索",
+  "serverCreate.modpack.sourceUpload": ".mrpack ファイルをアップロード",
+  "serverCreate.modpack.searchLabel": "モッドパックを検索",
+  "serverCreate.modpack.searchPlaceholder": "モッドパックを検索…",
+  "serverCreate.modpack.searchLoading": "検索しています…",
+  "serverCreate.modpack.searchError":
+    "Modrinth を検索できませんでした。しばらくしてからもう一度お試しください。",
+  "serverCreate.modpack.versionsLoading": "バージョンを読み込んでいます…",
+  "serverCreate.modpack.versionsError":
+    "このモッドパックのバージョンを読み込めませんでした。しばらくしてからもう一度お試しください。",
+  "serverCreate.modpack.versionMeta": "Minecraft {versions} 用 {loaders}",
+  "serverCreate.modpack.loaderUnsupported":
+    "{loaders} を実行するサーバーの種類はありません。",
+  "serverCreate.modpack.fileLabel": "モッドパックファイル（.mrpack）",
+  "serverCreate.modpack.running":
+    "モッドパックからの作成では、パックのファイルをすべてダウンロードするため、大きなパックでは数分かかることがあります。完了するとサーバー一覧に表示されます。",
+  "serverCreate.modpack.created":
+    "サーバーを作成しました。Mod は {mods} 個で、そのうち {clientOnly} 個はクライアント専用のため配置されていません。パックが指定するローダーは {loader} {loaderVersion} ですが、サーバーはこのダッシュボードが決めるビルドを実行します。",
+  "serverCreate.modpack.error.noAnswer":
+    "応答がなかったため、サーバーはまだ作成中の可能性があります。大きなモッドパックでは数分かかることがあり、完了するとサーバー一覧に表示されます。もう一度試す前に一覧を確認してください。",
+  "serverCreate.modpack.error.uploadTooLarge":
+    "アップロードが大きすぎるため、ダッシュボードに届く前に拒否されました。パックが Modrinth にある場合は、代わりに検索から選んでください。その場合はダッシュボードが自らダウンロードします。",
+  "serverCreate.modpack.error.uploadFailed":
+    "アップロードが完了する前に止まりました。もう一度試す前にサーバー一覧を確認してください。Modrinth にある大きなパックは、代わりに検索から選んでください。その場合はダッシュボードが自らダウンロードします。",
+  "serverCreate.modpack.error.file_too_large":
+    "そのモッドパックは大きすぎます。.mrpack は 512 MiB 以下、エントリ数 10,000 以下、展開後 1 GiB 以下で、overrides 内の jar は 512 MiB 以下、server.properties は 4 MiB 以下である必要があります。サーバーは作成されていません。",
+  "serverCreate.modpack.error.modpack_too_large":
+    "そのモッドパックはインストールする内容が多すぎます。インデックスは 2 MiB 以下、ファイル数は 2,000 以下、ダウンロード量は 2 GiB 以下である必要があります。サーバーは作成されていません。",
+  "serverCreate.modpack.error.invalid_archive":
+    "そのファイルをモッドパックのアーカイブとして読み取れませんでした。破損している、途中で切れている、またはパスワードで保護されている可能性があります。サーバーは作成されていません。",
+  "serverCreate.modpack.error.invalid_modpack_index":
+    "そのファイルは有効な Modrinth モッドパックではありません。modrinth.index.json がないか、形式が正しくありません。サーバーは作成されていません。",
+  "serverCreate.modpack.error.unsupported_modpack_loader":
+    "このモッドパックは {loaders} 用です。サーバーを作成できるのは、ローダーが Fabric または Forge のどちらか一つであるパックだけです。サーバーは作成されていません。",
+  "serverCreate.modpack.error.unsupported_modpack_loader_none":
+    "このモッドパックは Mod ローダーを指定していません。サーバーを作成できるのは、Fabric または Forge 用のパックだけです。サーバーは作成されていません。",
+  "serverCreate.modpack.error.modpack_host_not_allowed":
+    "このモッドパックのファイルのダウンロード元が {host} になっています。ファイルは cdn.modrinth.com から HTTPS でのみダウンロードします。サーバーは作成されていません。",
+  "serverCreate.modpack.error.modpack_host_not_allowed_unnamed":
+    "このモッドパックに、ファイルのダウンロード元として唯一使える cdn.modrinth.com の HTTPS アドレスがないファイルがあります。サーバーは作成されていません。",
+  "serverCreate.modpack.error.unknown_version":
+    "このモッドパックの Minecraft バージョンは、そのローダーではバージョンカタログにありません。サーバーは作成されていません。",
+  "serverCreate.modpack.error.invalid_path":
+    "このモッドパックには、サーバーに置けないパスのファイルがあります（サーバーのフォルダーの外、リンク、ファイルとフォルダーを兼ねるパスなど）。サーバーは作成されていません。",
+  "serverCreate.modpack.error.platform_managed_path":
+    "このモッドパックは server.properties/ 配下にファイルを置こうとしていますが、server.properties はファイルとして管理されます。サーバーは作成されていません。",
+  "serverCreate.modpack.error.reserved_name":
+    "このモッドパックの最上位に、名前が .mcsd_generation で始まるファイルがあります。この名前はプラットフォームが使用するため予約されています。サーバーは作成されていません。",
+  "serverCreate.modpack.error.path_too_deep":
+    "このモッドパックには、128 階層より深いフォルダーにあるファイルがあります。サーバーは作成されていません。",
+  "serverCreate.modpack.error.name_too_long":
+    "このモッドパックには、名前が 255 バイトを超えるファイルがあります。サーバーは作成されていません。",
+  "serverCreate.modpack.error.path_too_long":
+    "このモッドパックには、パスが 847 バイトを超えるファイルがあります。サーバーは作成されていません。",
+  "serverCreate.modpack.error.invalid_filename":
+    "このモッドパックには、ファイル名が長すぎるなど、Mod の名前として使えない jar があります。サーバーは作成されていません。",
+  "serverCreate.modpack.error.checksum_mismatch":
+    "モッドパックのためにダウンロードしたファイルのチェックサムが一致しなかったため、サーバーは作成されていません。もう一度お試しください。繰り返し起きる場合は、Modrinth 上のパックのファイルが変更された可能性があります。",
+  "serverCreate.modpack.error.catalog_upstream_failed":
+    "Modrinth が応答しないか、Modrinth からのダウンロードが失敗したか時間切れになりました。サーバーは作成されていません。しばらくしてからもう一度お試しください。",
+  "serverCreate.modpack.error.catalog_project_not_found":
+    "そのモッドパックまたはバージョンは Modrinth にもうないか、そのバージョンに .mrpack ファイルがありません。サーバーは作成されていません。",
+  "serverCreate.modpack.error.storage_unavailable":
+    "Mod のキャッシュに書き込めなかったため、サーバーは作成されていません。しばらくしてからもう一度お試しください。",
+  "serverCreate.modpack.error.plugin_cache_store_unavailable":
+    "このダッシュボードのストレージには Mod のキャッシュがないため、モッドパックからサーバーを作成できません。プラットフォーム管理者に相談してください。",
+  "serverCreate.modpack.error.address_taken":
+    "作成中に、このサーバーに割り当てようとしたゲームポートまたは参加アドレス名を他のサーバーが取得しました。サーバーは作成されていません。もう一度試すと別のものが割り当てられます。",
+  "serverCreate.modpack.error.slug_exhausted":
+    "このサーバーに割り当てられる空きの参加アドレス名が見つかりませんでした。サーバーは作成されていません。もう一度お試しください。",
+  "serverCreate.modpack.error.seed_failed":
+    "サーバーは作成されましたが、モッドパックからの作成が完了しなかったため、サーバーは不完全です。サーバーを削除してから、もう一度作成してください。",
 
   // Community settings (WEBUI_SPEC.md 6.10).
   "communitySettings.loading": "読み込み中…",
