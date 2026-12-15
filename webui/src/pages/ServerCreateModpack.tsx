@@ -70,6 +70,7 @@ export function ModpackForm({ communityId }: { communityId: string }) {
   const navigate = useNavigate();
   const { showToast } = useToast();
   const [source, setSource] = useState<Source>("search");
+  const [searchInput, setSearchInput] = useState("");
   const [projectId, setProjectId] = useState<string | null>(null);
   const [versionId, setVersionId] = useState<string | null>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -207,7 +208,12 @@ export function ModpackForm({ communityId }: { communityId: string }) {
 
       {source === "search" ? (
         projectId === null ? (
-          <ModpackSearch communityId={communityId} onSelect={setProjectId} />
+          <ModpackSearch
+            communityId={communityId}
+            input={searchInput}
+            setInput={setSearchInput}
+            onSelect={setProjectId}
+          />
         ) : (
           <ModpackVersions
             communityId={communityId}
@@ -313,16 +319,20 @@ export function ModpackForm({ communityId }: { communityId: string }) {
 // (ServerPluginsTab.tsx): the query runs 400 ms after the last keystroke. The
 // titles, authors and descriptions are Modrinth's text, so each is a text
 // node, and a name sits in a <bdi> so a bidi control in it cannot reorder the
-// text around it.
+// text around it. The form holds the typed text, so Back from a pack's
+// versions shows the same search again.
 function ModpackSearch({
   communityId,
+  input,
+  setInput,
   onSelect,
 }: {
   communityId: string;
+  input: string;
+  setInput: (value: string) => void;
   onSelect: (projectId: string) => void;
 }) {
-  const [input, setInput] = useState("");
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(input.trim());
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onChange = (value: string) => {
     setInput(value);
