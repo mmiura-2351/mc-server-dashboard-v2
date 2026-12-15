@@ -112,6 +112,9 @@ from mc_server_dashboard_api.servers.domain.backup_retention import (
     MAX_RETENTION_COUNT,
     RetentionPolicy,
 )
+from mc_server_dashboard_api.servers.domain.catalog_provider import (
+    MAX_PROJECT_ID_CHARS,
+)
 from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.config_bounds import (
     MAX_CONFIG_DEPTH,
@@ -1350,7 +1353,11 @@ class ImportServer:
         surrogate, which no stored text can hold. Nor may a JSON field carry a
         NaN or an infinity, at any depth; ``size_bytes`` must be ``null`` or an
         integer its column holds; and ``sha256`` and ``checksum_sha512`` must fit
-        the column and the index they are stored in (issue #4262). No field may
+        the column and the index they are stored in (issue #4262). A catalog
+        project id, the ``source_project_id`` or a ``project_id`` in
+        ``catalog_dependencies`` or ``dependencies``, goes into a catalog URL, so
+        it must be at most :data:`MAX_PROJECT_ID_CHARS` characters, as a catalog
+        request's must (issue #5108). No field may
         nest deeper than :data:`_MAX_PLUGIN_FIELD_DEPTH` levels (issue #4332).
         Each JSON field, when present, must be a list of what the plugin
         validation reads in it, as :data:`_PLUGIN_LIST_FIELDS` says (issue #4504),
@@ -1418,6 +1425,19 @@ class ImportServer:
         checksum = raw.get("checksum_sha512") or ""
         if len(checksum.encode("utf-8")) > _MAX_PLUGIN_SHA512_BYTES:
             raise InvalidExportMetadataError("plugin checksum_sha512 is too long")
+        project_ids = [
+            raw.get("source_project_id"),
+            *(
+                dep.get("project_id")
+                for key in ("catalog_dependencies", "dependencies")
+                for dep in raw.get(key, [])
+            ),
+        ]
+        if any(
+            isinstance(project_id, str) and len(project_id) > MAX_PROJECT_ID_CHARS
+            for project_id in project_ids
+        ):
+            raise InvalidExportMetadataError("plugin catalog project id is too long")
         size = raw.get("size_bytes")
         if size is not None and not (
             isinstance(size, int) and -(2**63) <= size < 2**63
