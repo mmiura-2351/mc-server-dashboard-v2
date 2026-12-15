@@ -834,7 +834,7 @@ class ExportServer:
 class ImportServer:
     """Create a fresh server from a ZIP and publish its working set.
 
-    Parses the archive's ``export_metadata.json`` (rejecting a wrong
+    Parses the archive's ``export_metadata.json`` (rejecting a wrong/missing
     format version or a malformed descriptor as
     :class:`InvalidExportMetadataError` -> 422, and a body or member the zip
     reader cannot read as :class:`UnreadableArchiveError` -> 422, issue #3769),

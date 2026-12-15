@@ -1213,8 +1213,11 @@ _SERVER_FOLDER = {
 async def test_a_server_folder_in_one_folder_imports_to_the_same_paths() -> None:
     # macOS's archiver zips a folder with its directory entries, and adds a
     # root __MACOSX/ beside it: the import reads the server from the folder,
-    # and leaves __MACOSX/ out.
-    _, _, flat = await _import_with_fields(_SERVER_FOLDER)
+    # and leaves __MACOSX/ out. It leaves it out of a server folder zipped
+    # from inside too.
+    _, _, flat = await _import_with_fields(
+        {**_SERVER_FOLDER, "__MACOSX/._server.properties": b"\x00\x05\x16\x07"}
+    )
     wrapped = {
         "survival/": b"",
         "survival/world/": b"",
