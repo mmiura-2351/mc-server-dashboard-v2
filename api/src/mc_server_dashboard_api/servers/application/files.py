@@ -32,7 +32,10 @@ plane carries no version or rollback command (CONTROL_PLANE.md Section 5 table).
 
 Edits are bounded to :data:`MAX_EDIT_BYTES`: file access rides the control plane
 for small, interactive edits (ARCHITECTURE.md Section 7.2), so a multi-MiB write
-is refused at the edge before any dispatch or Storage write.
+is refused at the edge before any dispatch or Storage write. Reads are bounded to
+it too, on both branches: the Worker refuses a larger file, and Storage refuses
+one at rest, and a retained version, from its stored size before reading it
+(issue #5044). A larger file is downloaded instead.
 """
 
 from __future__ import annotations
@@ -678,7 +681,11 @@ def _map_file_status(server_id: ServerId, kind: str, outcome: CommandOutcome) ->
 
 @dataclass(frozen=True)
 class ReadFile:
-    """Read a file, branching at-rest -> Storage / running -> Worker (file:read)."""
+    """Read a file, branching at-rest -> Storage / running -> Worker (file:read).
+
+    Either way a file past :data:`MAX_EDIT_BYTES` is :class:`FileTooLargeError`
+    (issue #5044).
+    """
 
     uow: UnitOfWork
     control_plane: ControlPlane
@@ -692,7 +699,10 @@ class ReadFile:
 
         if server.is_at_rest():
             return await self.file_store.read_file(
-                community_id=community_id, server_id=server_id, rel_path=rel_path
+                community_id=community_id,
+                server_id=server_id,
+                rel_path=rel_path,
+                max_bytes=MAX_EDIT_BYTES,
             )
         if _is_running(server):
             self.file_store.validate_rel_path(rel_path)
@@ -1074,7 +1084,9 @@ class ReadFileVersion:
     The history drawer's preview-before-rollback read. Like
     :class:`ListFileVersions`, versions live only on the authoritative copy, so
     this has no running/at-rest branch: it loads the server (to 404 on a missing
-    one) and reads the version directly from Storage regardless of run state.
+    one) and reads the version directly from Storage regardless of run state. A
+    version past :data:`MAX_EDIT_BYTES` is :class:`FileTooLargeError`, as a file
+    read is (issue #5044).
     """
 
     uow: UnitOfWork
@@ -1095,6 +1107,7 @@ class ReadFileVersion:
             server_id=server_id,
             rel_path=rel_path,
             version_id=version_id,
+            max_bytes=MAX_EDIT_BYTES,
         )
 
 

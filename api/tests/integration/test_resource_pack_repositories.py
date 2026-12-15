@@ -285,13 +285,21 @@ class _DeletePackOnReadFileStore(FakeFileStore):
         self._pack_id = pack_id
 
     async def read_file(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         async with ServersUnitOfWork(create_session_factory(self._engine)) as racer:
             await racer.resource_packs.delete(self._pack_id)
             await racer.commit()
         return await super().read_file(
-            community_id=community_id, server_id=server_id, rel_path=rel_path
+            community_id=community_id,
+            server_id=server_id,
+            rel_path=rel_path,
+            max_bytes=max_bytes,
         )
 
 
