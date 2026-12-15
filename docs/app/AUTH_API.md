@@ -229,6 +229,16 @@ branches on exactly one contract:
   with its traceback logged. An outage during a lifecycle-lock check answers
   `503 lifecycle_lock_lost` instead ([`DATABASE.md`](DATABASE.md) Section 7),
   which is retryable as well.
+- A `507` with `reason: "insufficient_storage"` says the API's temporary
+  directory filled (`ENOSPC`, or `EDQUOT` for a quota) while a server import
+  decompressed its archive's members there, before the server is created
+  (issue #5056). Only that route answers it, and only then: an upload whose
+  part fills the directory while it is spooled still answers `400
+  bad_request`, on every upload route. It carries no other member. The API
+  logs one WARNING line naming the errno and the directory. Freeing space is
+  the remedy; the same request then succeeds. A full store is not answered
+  so: it keeps the answers its routes give ([`STORAGE.md`](STORAGE.md)
+  Section 3).
 
 Reason codes the `/auth/*` endpoints emit:
 

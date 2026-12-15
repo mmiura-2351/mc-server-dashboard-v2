@@ -890,6 +890,14 @@ export interface paths {
          *     ``upload_busy``, refused before its body is read, with no server
          *     created; sending it again shortly is the remedy.
          *
+         *     **A full temporary directory (issue #5056).** The archive's members are
+         *     decompressed to the API's temporary directory before the server is
+         *     created. When that directory fills (``ENOSPC``, or ``EDQUOT`` for a quota)
+         *     there, the import is 507 ``insufficient_storage``, with no server created,
+         *     and the API logs a WARNING naming the errno and the directory. The upload
+         *     is spooled there first: a directory that fills then is still 400
+         *     ``bad_request``. Freeing space is the remedy.
+         *
          *     **The name is checked first (issue #3988).** A ``name`` the server-name rule
          *     refuses, one over 100 characters included (issue #3915), is 422
          *     ``invalid_server_name``, before a slot is taken or the archive is read.
