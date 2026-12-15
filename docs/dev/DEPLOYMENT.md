@@ -3202,7 +3202,7 @@ decides:
 
 | A file below R | The type |
 |---|---|
-| under `libraries/net/neoforged/` or `libraries/org/quiltmc/quilt-loader/`, or `quilt-server-launch.jar` | not detected: NeoForge or Quilt, which the platform does not run |
+| under `libraries/net/neoforged/neoforge/`, `libraries/net/neoforged/forge/` (NeoForge 1.20.1), `libraries/net/neoforged/fancymodloader/` or `libraries/org/quiltmc/quilt-loader/`, or `quilt-server-launch.jar` | not detected: NeoForge or Quilt, which the platform does not run |
 | under `libraries/net/minecraftforge/forge/`, or a root `forge-*.jar` | `forge` |
 | `fabric-server-launcher.properties`, or under `libraries/net/fabricmc/fabric-loader/` | `fabric` |
 | `bukkit.yml` | `paper`; Spigot and Purpur write it too |
@@ -3222,8 +3222,10 @@ file, at most 16 MiB of it, inflates at most 16 MiB, follows at most 512
 levels of nesting and passes at most 1,000,000 tags, keeping no value but the
 name. A file past a bound, one that is not gzip, is cut short, or holds an
 unknown tag or a negative length, and a Bedrock `level.dat`, give no version.
-The reader runs on the archive-validation pool, and the files measured at its
-bounds held it for at most 0.61 s.
+Detection runs on the archive-validation pool. The `level.dat` files measured
+at the reader's bounds held it for at most 0.61 s. Finding `level-name` first
+parses `server.properties`, which the 4 MiB bound on that file holds: a
+4 MiB line of non-ASCII text took about 2.5 s.
 
 **Known limits.**
 
@@ -3252,7 +3254,7 @@ bounds held it for at most 0.61 s.
   its `export_metadata.json` would pass 2 MiB even after its plugin rows give
   up what they may (409 `export_metadata_too_large`, above). Each row this
   import gives a jar holds the jar's SHA-512, and with the plugin cache its
-  SHA-256, and took 706 to 768 bytes of the descriptor in the jars measured,
+  SHA-256, and took 706 to 818 bytes of the descriptor in the jars measured,
   so such a server stops exporting at 2,563 to 2,970 jars.
 
 ## 12. Relay (game ingress)
