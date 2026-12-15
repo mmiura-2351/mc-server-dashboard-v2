@@ -632,6 +632,28 @@ async def _guard_at_rest_properties(
     )
 
 
+async def _refuse_properties_past_start(
+    content: bytes, *, game_port: int | None
+) -> None:
+    """Refuse *content* as the root ``server.properties`` of a server on
+    *game_port* when the server could not start on it (issues #5125, #5127).
+
+    The Worker reads at most 4 MiB of the file at start, once it has written
+    its seed over it for a server with a port: a 43-character password over a
+    shorter one (:func:`properties_fit`). A file that would not fit is
+    :class:`FileTooLargeError`, as one past :data:`MAX_EDIT_BYTES` is. Every
+    files-API door that lands bytes on that file asks this before it writes.
+    That cap is judged first, so an uncapped read, a rename's source or a
+    rollback's version, is refused before it is parsed.
+    """
+
+    if len(content) > MAX_EDIT_BYTES:
+        raise FileTooLargeError(str(len(content)))
+    # The measure parses the whole file: seconds at 4 MiB of short lines.
+    if not await asyncio.to_thread(properties_fit, content, game_port=game_port):
+        raise FileTooLargeError(str(len(content)))
+
+
 def _is_running(server: Server) -> bool:
     return (
         server.desired_state is DesiredState.RUNNING
@@ -838,11 +860,8 @@ class WriteFile:
                 server = await _load(self.uow, community_id, server_id)
 
             _guard_content_dir(server.server_type, rel_path)
-            # The measure parses the whole file: seconds at 4 MiB of short lines.
-            if _is_root_server_properties(rel_path) and not await asyncio.to_thread(
-                properties_fit, content, game_port=server.game_port
-            ):
-                raise FileTooLargeError(str(len(content)))
+            if _is_root_server_properties(rel_path):
+                await _refuse_properties_past_start(content, game_port=server.game_port)
 
             if server.is_quiescent():
                 await self._guard_platform_managed_keys(
@@ -1184,6 +1203,10 @@ class RollbackFile:
                     server_id=server_id,
                     rel_path=rel_path,
                     version_id=version_id,
+                )
+                # The server must still be able to start on it (issue #5127).
+                await _refuse_properties_past_start(
+                    version_content, game_port=server.game_port
                 )
                 await _refuse_platform_key_change(
                     await _current_properties(self.file_store, community_id, server_id),
@@ -1788,6 +1811,11 @@ class UploadFile:
                             incoming = await asyncio.to_thread(
                                 spill.read, member, MAX_EDIT_BYTES + 1
                             )
+                            # The server must still be able to start on it (issue
+                            # #5127).
+                            await _refuse_properties_past_start(
+                                incoming, game_port=server.game_port
+                            )
                             await _refuse_platform_key_change(
                                 properties_baseline, incoming, at_rest=True
                             )
@@ -1837,16 +1865,21 @@ class UploadFile:
                 _refuse_dir_marker_name(_join(dir_path, filename))
                 _refuse_unnamable(_join(dir_path, filename), is_dir=False)
                 if _is_root_server_properties(_join(dir_path, filename)):
-                    # The guard refuses more than MAX_EDIT_BYTES, so no more than that
-                    # and one byte is read.
+                    # The guards refuse more than MAX_EDIT_BYTES, so no more than
+                    # that and one byte is read.
+                    incoming = await asyncio.to_thread(
+                        _read_head, content, MAX_EDIT_BYTES + 1
+                    )
+                    # The server must still be able to start on it (issue #5127).
+                    await _refuse_properties_past_start(
+                        incoming, game_port=server.game_port
+                    )
                     await _guard_at_rest_properties(
                         self.file_store,
                         community_id=community_id,
                         server_id=server_id,
                         rel_path=_join(dir_path, filename),
-                        incoming=await asyncio.to_thread(
-                            _read_head, content, MAX_EDIT_BYTES + 1
-                        ),
+                        incoming=incoming,
                     )
                 # The write relies on the lifecycle lock (issue #3927).
                 await lock.ensure_held()
@@ -2416,12 +2449,16 @@ class RenameFile:
                     incoming=b"",
                 )
                 if _is_root_server_properties(to_path):
-                    # The guard caps what it compares, so an oversized source is
+                    # The guards cap what they parse, so an oversized source is
                     # 413 rather than scanned key by key.
                     source = await self.file_store.read_file(
                         community_id=community_id,
                         server_id=server_id,
                         rel_path=from_path,
+                    )
+                    # The server must still be able to start on it (issue #5127).
+                    await _refuse_properties_past_start(
+                        source, game_port=server.game_port
                     )
                     await _guard_at_rest_properties(
                         self.file_store,

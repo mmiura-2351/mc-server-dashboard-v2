@@ -1520,13 +1520,13 @@ problem — fails the start with an error naming the file, and nothing is writte
 The seed can grow the file: its RCON password has 43 characters, so a file
 that holds a shorter one grows by the difference. So the API refuses a write
 that would leave the file over 4 MiB, as written or once that seed is written
-over it, before it changes anything (issues #5115, #5125): a settings `PATCH`,
-a resource-pack assign or unassign and a file-editor save answer `413
-file_too_large`, as do an import and a creation from a modpack before the
-server exists, and a restore answers `409 backup_unreadable`. A file uploaded,
-renamed or rolled back onto that name in the Files tab, or edited outside the
-API, is not measured so; if it is past 4 MiB at launch, or the start's seed
-takes it past, the start fails as above.
+over it, before it changes anything (issues #5115, #5125, #5127): a settings
+`PATCH`, a resource-pack assign or unassign, and a save, upload, rename or
+rollback in the Files tab that lands on the file answer `413 file_too_large`,
+as do an import and a creation from a modpack before the server exists, and a
+restore answers `409 backup_unreadable`. A file edited outside the API is not
+measured so; if it is past 4 MiB at launch, or the start's seed takes it past,
+the start fails as above.
 
 **The exception: a server with no assigned port.** A row with `game_port = NULL`
 (see below) has no seed, so its start writes nothing. The worker publishes the
