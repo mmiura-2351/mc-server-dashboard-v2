@@ -932,7 +932,9 @@ class FileStore(abc.ABC):
         With ``max_bytes``, a file larger than that is
         :class:`~.errors.FileTooLargeToReadError`, judged from the size the
         backend reports for it before any byte of it is read (issue #5044). A
-        missing file is still the miss.
+        backend that learns the size apart from the bytes also counts the bytes,
+        so no read returns more than ``max_bytes``. A missing file is still the
+        miss.
 
         The miss is exactly :meth:`open_file_stream`'s, including a delete racing
         the read (issue #2394): the two must answer the same path the same way or
