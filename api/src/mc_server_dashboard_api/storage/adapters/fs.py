@@ -82,6 +82,7 @@ from mc_server_dashboard_api.storage.adapters.failure_seam import (
 from mc_server_dashboard_api.storage.domain.errors import (
     ArchiveTooLargeError,
     ArchiveUnreadableError,
+    FileTooLargeToReadError,
     IncompleteTransferError,
     IntegrityCheckError,
     MissingRegionsError,
@@ -2785,14 +2786,23 @@ class FsStorage(Storage):
     # --- file read / edit on the authoritative copy (Section 3.4) ----------
 
     async def read_file(
-        self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        *,
+        max_bytes: int | None = None,
     ) -> bytes:
         return await asyncio.to_thread(
-            self._read_file, community_id, server_id, rel_path
+            self._read_file, community_id, server_id, rel_path, max_bytes
         )
 
     def _read_file(
-        self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        max_bytes: int | None,
     ) -> bytes:
         # Resolve and lease the live snapshot so a concurrent publish's post-flip
         # GC cannot delete the snapshot between resolve and read (issue #1953),
@@ -2807,7 +2817,7 @@ class FsStorage(Storage):
             with _open_readable_sync(
                 target, f"file not found: {rel_path.value!r}"
             ) as handle:
-                return handle.read()
+                return _read_whole(handle, max_bytes, rel_path.value)
         finally:
             release()
 
@@ -3627,6 +3637,8 @@ class FsStorage(Storage):
         server_id: ServerId,
         rel_path: RelPath,
         version_id: VersionId,
+        *,
+        max_bytes: int | None = None,
     ) -> bytes:
         versions = self._versions_dir(community_id, server_id, rel_path)
         path = versions / version_id.value
@@ -3634,7 +3646,9 @@ class FsStorage(Storage):
         # an over-long name is (#2394), not ENAMETOOLONG (#4521).
         if not await asyncio.to_thread(_existing_file, path):
             raise NotFoundError(f"version not found: {version_id.value}")
-        return await asyncio.to_thread(path.read_bytes)
+        return await asyncio.to_thread(
+            _read_path_whole, path, max_bytes, version_id.value
+        )
 
     async def rollback_file(
         self,
@@ -4583,6 +4597,25 @@ def _list_entries(target: Path, not_found: str) -> list[DirEntry]:
     if children and not entries and not target.is_dir():
         raise NotFoundError(not_found)
     return entries
+
+
+def _read_whole(handle: io.BufferedReader, max_bytes: int | None, name: str) -> bytes:
+    """An opened file's bytes, or past ``max_bytes`` a refusal with none read.
+
+    The size judged is ``fstat`` on the handle, the file that was opened, as
+    :func:`_size_of_readable` sizes one (issue #5044).
+    """
+
+    if max_bytes is not None and os.fstat(handle.fileno()).st_size > max_bytes:
+        raise FileTooLargeToReadError(f"{name!r} is over {max_bytes} bytes")
+    return handle.read()
+
+
+def _read_path_whole(path: Path, max_bytes: int | None, name: str) -> bytes:
+    """:func:`_read_whole` of the file at ``path``."""
+
+    with open(path, "rb") as handle:
+        return _read_whole(handle, max_bytes, name)
 
 
 def _size_of_readable(path: Path, not_found: str) -> int:

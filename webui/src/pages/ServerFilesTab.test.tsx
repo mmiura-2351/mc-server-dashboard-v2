@@ -2337,6 +2337,121 @@ describe("ServerFilesTab history + rollback", () => {
     expect(reads).toBe(2);
   });
 
+  // A rollback to a version over 4 MiB leaves a file the read refuses (#5044):
+  // the text from before it is neither shown nor offered to a Save over it.
+  it("offers no save of the old text after a rollback to a version over 4 MiB (#5044)", async () => {
+    let reads = 0;
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files/history")) {
+        return Promise.resolve({
+          path: "a.txt",
+          versions: [version(VID1, { size: MAX_EDIT_BYTES + 1 })],
+        });
+      }
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        reads += 1;
+        return reads === 1
+          ? Promise.resolve({
+              path: "a.txt",
+              content_base64: encodeUtf8Base64("small current\n"),
+            })
+          : Promise.reject(new ApiError(413, { reason: "file_too_large" }));
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(
+          listing([{ name: "a.txt", kind: "file", size: 14 }]),
+        );
+      }
+      return Promise.resolve(server());
+    });
+    mockApi.post.mockResolvedValue(undefined);
+    renderPage(undefined, createQueryClient());
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("files.history.rollback") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.rollback.confirm") }),
+    );
+    await screen.findByText(t("files.rolledBack"));
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    expect(
+      await screen.findByText(t("files.error.readTooLarge")),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByLabelText(t("files.editorLabel")),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: t("files.save") }),
+    ).not.toBeInTheDocument();
+  });
+
+  // A version over 4 MiB has no preview to show after its rollback (#4097), so
+  // the text from before it stays in view until the read lands: what is typed
+  // into it then is not kept, and the read's 413 leaves nothing to save.
+  it("saves nothing typed while a rollback's read is in flight (#5044)", async () => {
+    let reads = 0;
+    let refuse: (error: unknown) => void = () => {};
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files/history")) {
+        return Promise.resolve({
+          path: "a.txt",
+          versions: [version(VID1, { size: MAX_EDIT_BYTES + 1 })],
+        });
+      }
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        reads += 1;
+        return reads === 1
+          ? Promise.resolve({
+              path: "a.txt",
+              content_base64: encodeUtf8Base64("small current\n"),
+            })
+          : new Promise((_resolve, reject) => {
+              refuse = reject;
+            });
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(
+          listing([{ name: "a.txt", kind: "file", size: 14 }]),
+        );
+      }
+      return Promise.resolve(server());
+    });
+    mockApi.post.mockResolvedValue(undefined);
+    renderPage(undefined, createQueryClient());
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("files.history.rollback") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.rollback.confirm") }),
+    );
+    await screen.findByText(t("files.rolledBack"));
+    await waitFor(() => expect(reads).toBe(2));
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.change(editor, { target: { value: "small current\ntyped\n" } });
+    await act(async () => {
+      refuse(new ApiError(413, { reason: "file_too_large" }));
+    });
+
+    expect(
+      await screen.findByText(t("files.error.readTooLarge")),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: t("files.save") }),
+    ).not.toBeInTheDocument();
+    expect(mockApi.put).not.toHaveBeenCalled();
+  });
+
   it("shows a not-previewable message for a binary version", async () => {
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("/files/version")) {
@@ -2903,6 +3018,65 @@ describe("ServerFilesTab viewer read errors (#3361)", () => {
       expect(contentGets()).toHaveLength(1);
     },
   );
+
+  // A stopped server's read is capped at 4 MiB too (#5044), so stopping the
+  // server opens nothing: the message points to the download instead. The
+  // read is sent whatever size the listing shows, and its 413 decides.
+  it("points a stopped server's file over 4 MiB to its download, in en and ja (#5044)", async () => {
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        return Promise.reject(new ApiError(413, { reason: "file_too_large" }));
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(
+          listing([
+            { name: "data.bin", kind: "file", size: MAX_EDIT_BYTES + 1 },
+          ]),
+        );
+      }
+      return Promise.resolve(server());
+    });
+    renderPage(undefined, createQueryClient());
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/data\.bin/));
+
+    expect(
+      await screen.findByText(t("files.error.readTooLarge")),
+    ).toBeInTheDocument();
+    expect(contentGets()).toHaveLength(1);
+    expect(en["files.error.readTooLarge"]).toMatch(/\bDownload it\b/);
+    expect(en["files.error.readTooLarge"]).not.toMatch(/\bStop the server\b/);
+    expect(ja["files.error.readTooLarge"]).toMatch(/ダウンロード/);
+    expect(ja["files.error.readTooLarge"]).not.toMatch(/停止/);
+  });
+
+  // The viewer's head stays above the hint (#5044): its History is the way to
+  // the versions that can undo the change that made the file too large.
+  it("opens the History of a file over 4 MiB (#5044)", async () => {
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files/history")) {
+        return Promise.resolve({ path: "data.bin", versions: [version(VID1)] });
+      }
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        return Promise.reject(new ApiError(413, { reason: "file_too_large" }));
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(listing([{ name: "data.bin", kind: "file" }]));
+      }
+      return Promise.resolve(server());
+    });
+    renderPage(undefined, createQueryClient());
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/data\.bin/));
+    await screen.findByText(t("files.error.readTooLarge"));
+    fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
+
+    expect(
+      await screen.findByText(versionDate(VID1).toLocaleString()),
+    ).toBeInTheDocument();
+  });
 
   it("routes a 403 read through onForbidden and keeps the open message", async () => {
     mockApi.get.mockImplementation((path: string) => {
