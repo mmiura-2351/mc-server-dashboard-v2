@@ -1242,6 +1242,24 @@ export const en = {
   "files.history.preview.loading": "Loading version…",
   "files.history.preview.error": "Could not load this version.",
   "files.history.preview.binary": "This version cannot be previewed.",
+  "files.history.showChanges": "Show changes",
+  "files.history.diff.titleToVersion": "Changes from {from} to {to}",
+  "files.history.diff.titleToCurrent":
+    "Changes from {from} to the current file",
+  "files.history.diff.scope":
+    "This shows everything that changed in the file between these two points, including anything the running server or a backup restore wrote.",
+  "files.history.diff.close": "Close changes",
+  "files.history.diff.loading": "Comparing…",
+  "files.history.diff.error": "Could not load the versions to compare.",
+  "files.history.diff.tooLarge":
+    "Too large to compare. Only files up to {limit} are compared.",
+  "files.history.diff.binary": "Binary file. Only text files are compared.",
+  "files.history.diff.sizes": "Before: {before}. After: {after}.",
+  "files.history.diff.tooDifferent":
+    "The two versions are too different to show line by line.",
+  "files.history.diff.identical": "No differences",
+  "files.history.diff.noNewline": "No newline at end of file",
+  "files.history.diff.more": "{count} more lines not shown.",
   "files.rollback.dialogTitle": "Roll back file",
   "files.rollback.dialogBody":
     "This replaces the current file with the selected version. The server must be stopped.",
