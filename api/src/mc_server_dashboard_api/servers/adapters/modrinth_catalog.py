@@ -422,12 +422,13 @@ class ModrinthCatalog(CatalogProvider):
     def _parse_version(v: dict) -> CatalogVersion:  # type: ignore[type-arg]
         # A version file's url and filename are used as text: the url is
         # fetched, the filename matched. One of another type, or with a lone
-        # surrogate, is a malformed answer (issue #4987).
+        # surrogate, is a malformed answer (issue #4987), and so is a size that
+        # is not a non-negative integer (issue #5098).
         files = [
             CatalogFile(
                 url=_file_text(f.get("url", "")),
                 filename=_file_text(f.get("filename", "")),
-                size=f.get("size", 0),
+                size=_file_size(f.get("size", 0)),
                 sha512=f.get("hashes", {}).get("sha512", ""),
                 primary=f.get("primary", False),
                 sha1=f.get("hashes", {}).get("sha1", ""),
@@ -469,4 +470,14 @@ def _file_text(value: Any) -> str:
         value.encode("utf-8")
     except UnicodeEncodeError as exc:
         raise TypeError("a version file field holds a lone surrogate") from exc
+    return value
+
+
+def _file_size(value: Any) -> int:
+    """``value`` if it is a non-negative integer, else a :class:`TypeError`,
+    which :func:`wrap_shape_errors` reports as an upstream failure. A
+    ``bool`` is an ``int`` to Python, not to JSON, so it is refused too."""
+
+    if type(value) is not int or value < 0:
+        raise TypeError("a version file size is not a non-negative integer")
     return value
