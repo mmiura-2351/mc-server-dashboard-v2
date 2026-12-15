@@ -934,8 +934,8 @@ def test_write_under_a_file_parent_is_409() -> None:
 # --- history / rollback ----------------------------------------------------
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
-@pytest.mark.timeout(12 * 10 + 30)
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(14 * 10 + 30)
 async def test_a_write_lists_its_user_operation_and_size_in_the_history(
     tmp_path: Path,
 ) -> None:
@@ -982,7 +982,9 @@ async def test_a_write_lists_its_user_operation_and_size_in_the_history(
     }
 
 
-@pytest.mark.parametrize("door", ["upload", "delete", "rollback", "running-write"])
+@pytest.mark.parametrize(
+    "door", ["upload", "upload-extract", "delete", "rollback", "running-write"]
+)
 def test_a_files_change_passes_its_user_and_operation_to_the_store(
     door: str,
 ) -> None:
@@ -1015,12 +1017,23 @@ def test_a_files_change_passes_its_user_and_operation_to_the_store(
     )
     client = _client(app)
     url = _url(community, server)
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("f.txt", b"new")
     sends: dict[str, tuple[Callable[[], httpx2.Response], str]] = {
         "upload": (
             lambda: client.post(
                 f"{url}/upload",
                 params={"path": "."},
                 files={"file": ("f.txt", b"new", "text/plain")},
+            ),
+            ops.FILE_UPLOAD,
+        ),
+        "upload-extract": (
+            lambda: client.post(
+                f"{url}/upload",
+                params={"path": ".", "extract": "true"},
+                files={"file": ("f.zip", archive.getvalue(), "application/zip")},
             ),
             ops.FILE_UPLOAD,
         ),
@@ -1051,8 +1064,8 @@ def test_a_files_change_passes_its_user_and_operation_to_the_store(
     assert store.origins == [VersionOrigin(actor_id=user.id.value, operation=operation)]
 
 
-# 18 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
-@pytest.mark.timeout(18 * 10 + 30)
+# 28 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(28 * 10 + 30)
 async def test_a_history_entry_with_no_known_origin_or_user_lists_nulls(
     tmp_path: Path,
 ) -> None:
