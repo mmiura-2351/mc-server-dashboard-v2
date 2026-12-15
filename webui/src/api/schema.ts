@@ -1472,6 +1472,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/communities/{community_id}/servers/{server_id}/client-mods/mrpack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Client Mrpack
+         * @description Download a server's client mods as a Modrinth modpack (plugin:read, #4990).
+         *
+         *     The mods of ``mods.zip``, as ``<server name>.mrpack``: an index naming the
+         *     Minecraft version and the loader build a start resolves, which lists each
+         *     jar Modrinth hosts for the launcher to download, and embeds the others. A
+         *     Paper or vanilla server is ``422`` ``unsupported_server_type``.
+         *
+         *     The ``GET`` begins the pack before the headers, as the ``mods.zip`` download
+         *     does, so these answer a status and no pack: ``502``
+         *     ``catalog_upstream_failed`` when the Modrinth lookup fails, ``503``
+         *     ``catalog_unavailable`` when the loader version cannot be resolved, and, for
+         *     the first embedded jar, ``409`` ``plugin_jar_missing`` and ``503``
+         *     ``storage_unavailable``. A later embedded jar missing or unreachable closes
+         *     the connection before the pack's final chunk.
+         *
+         *     **Probe**: a ``HEAD`` answers with the ``GET``'s headers and no body. It
+         *     resolves no loader, looks nothing up and opens no jar. Neither declares a
+         *     ``Content-Length``, and neither is audited, as for ``mods.zip``.
+         */
+        get: operations["download_client_mrpack_api_communities__community_id__servers__server_id__client_mods_mrpack_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        /**
+         * Download Client Mrpack
+         * @description Download a server's client mods as a Modrinth modpack (plugin:read, #4990).
+         *
+         *     The mods of ``mods.zip``, as ``<server name>.mrpack``: an index naming the
+         *     Minecraft version and the loader build a start resolves, which lists each
+         *     jar Modrinth hosts for the launcher to download, and embeds the others. A
+         *     Paper or vanilla server is ``422`` ``unsupported_server_type``.
+         *
+         *     The ``GET`` begins the pack before the headers, as the ``mods.zip`` download
+         *     does, so these answer a status and no pack: ``502``
+         *     ``catalog_upstream_failed`` when the Modrinth lookup fails, ``503``
+         *     ``catalog_unavailable`` when the loader version cannot be resolved, and, for
+         *     the first embedded jar, ``409`` ``plugin_jar_missing`` and ``503``
+         *     ``storage_unavailable``. A later embedded jar missing or unreachable closes
+         *     the connection before the pack's final chunk.
+         *
+         *     **Probe**: a ``HEAD`` answers with the ``GET``'s headers and no body. It
+         *     resolves no loader, looks nothing up and opens no jar. Neither declares a
+         *     ``Content-Length``, and neither is audited, as for ``mods.zip``.
+         */
+        head: operations["download_client_mrpack_api_communities__community_id__servers__server_id__client_mods_mrpack_head"];
+        patch?: never;
+        trace?: never;
+    };
     "/api/communities/{community_id}/servers/{server_id}/command": {
         parameters: {
             query?: never;
@@ -9029,6 +9087,106 @@ export interface operations {
                 };
                 content: {
                     "application/zip": string;
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    download_client_mrpack_api_communities__community_id__servers__server_id__client_mods_mrpack_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                community_id: string;
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-modrinth-modpack+zip": string;
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    download_client_mrpack_api_communities__community_id__servers__server_id__client_mods_mrpack_head: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                community_id: string;
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-modrinth-modpack+zip": string;
                 };
             };
             /** @description No valid credential */
