@@ -1319,7 +1319,11 @@ named the installer. A Forge install, the first
 attempt or a retry, passes both checks before it removes that record and the
 stale install artifacts an earlier install left, and removes nothing when it is
 refused ([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 6, "Forge servers
-install on first start"). The commands that touch the working set of
+install on first start"). A NeoForge start, the `neoforge-argsfile` launch mode,
+does all of this the same way and keeps the same record: what its install leaves
+to launch is the args file under `libraries/net/neoforged/neoforge/<version>/`,
+never a legacy jar, and the stale artifact a reinstall removes is the args file
+of the NeoForge build it replaces. The commands that touch the working set of
 a server with no running instance take the same care. Such a server is busy while the driver
 keeps an id for it whose container the daemon still knows or cannot inspect
 within 10 s, lists a running container of it, or cannot list its containers
@@ -1343,7 +1347,7 @@ kept ids like the hydrate, and keeps the scratch while the server is busy. A
 registration lists every scratch dir the Worker has, with a working set or not,
 so the next one offers it again. A failed start that a reconnect had reported as
 `starting` is then reported `crashed` rather than `stopped` while the server is
-busy. A Forge
+busy. A Forge or NeoForge
 installer's output is followed into
 `logs/forge-install.log` for as long as the install runs. Once the installer
 exits, the driver waits at most 5 s for the rest of that output, so a stalled log
