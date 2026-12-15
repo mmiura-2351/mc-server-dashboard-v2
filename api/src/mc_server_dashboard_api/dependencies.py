@@ -206,8 +206,8 @@ from mc_server_dashboard_api.identity.domain.token_service import TokenService
 from mc_server_dashboard_api.identity.domain.value_objects import (
     UserId as IdentityUserId,
 )
-from mc_server_dashboard_api.servers.adapters.backup_author_directory import (
-    IdentityBackupAuthorDirectory,
+from mc_server_dashboard_api.servers.adapters.author_directory import (
+    IdentityAuthorDirectory,
 )
 from mc_server_dashboard_api.servers.adapters.backup_store import (
     StorageBackupStoreAdapter,
@@ -2811,7 +2811,7 @@ def get_list_backups(
     return ListBackups(
         uow=ServersUnitOfWork(session_factory),
         backup_store=backup_store,
-        users=IdentityBackupAuthorDirectory(SqlAlchemyUnitOfWork(session_factory)),
+        users=IdentityAuthorDirectory(SqlAlchemyUnitOfWork(session_factory)),
     )
 
 
