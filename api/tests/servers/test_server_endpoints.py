@@ -2229,6 +2229,73 @@ def test_update_at_size_bound_is_accepted(body_credential: dict[str, str]) -> No
     assert resp.status_code == 200
 
 
+# The bound holds for the config the row stores (issue #5082): one that fits as
+# sent and not once the memory limit is added, or once jsonb prints each 1e300
+# with its 301 digits, is refused.
+_AT_BOUND = {"k": "a" * (MAX_CONFIG_BYTES - len('{"k": ""}'))}
+_AS_JSONB_READS = {"k": [1e300] * 300}
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({"config": _AT_BOUND}, id="default"),
+        pytest.param({"config": _AT_BOUND, "memory_limit_mb": 2048}, id="alias"),
+        pytest.param({"config": _AS_JSONB_READS}, id="jsonb"),
+    ],
+)
+def test_create_of_a_config_stored_past_the_bound_is_422_too_large(
+    fields: dict[str, object], body_credential: dict[str, str]
+) -> None:
+    uow = FakeUnitOfWork()
+    app = _app(
+        member=True,
+        allow=True,
+        create=CreateServer(
+            uow=uow,
+            clock=FakeClock(_NOW),
+            version_validator=FakeVersionValidator(),
+            file_store=FakeFileStore(),
+            port_range=PortRange(start=25565, end=25664),
+            default_memory_limit_mb=2048,
+        ),
+    )
+    resp = _client(app).post(
+        f"/api/communities/{uuid.uuid4()}/servers",
+        json={**_create_body(), **fields},
+        headers=body_credential,
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["reason"] == "config_too_large"
+    assert uow.servers.by_id == {}
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({"config": _AT_BOUND, "memory_limit_mb": 2048}, id="alias"),
+        pytest.param({"config": _AS_JSONB_READS}, id="jsonb"),
+    ],
+)
+def test_update_to_a_config_stored_past_the_bound_is_422_too_large(
+    fields: dict[str, object], body_credential: dict[str, str]
+) -> None:
+    community = uuid.uuid4()
+    server = _server_entity(community_id=community)
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    app = _app(member=True, allow=True, update=_real_update(uow))
+    resp = _client(app).patch(
+        f"/api/communities/{community}/servers/{server.id.value}",
+        json=fields,
+        headers=body_credential,
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["reason"] == "config_too_large"
+    assert uow.servers.by_id[server.id].config == {"motd": "hi"}
+    assert uow.commits == 0
+
+
 # --- per-resource grant + cross-community isolation (real checker) ----------
 
 
