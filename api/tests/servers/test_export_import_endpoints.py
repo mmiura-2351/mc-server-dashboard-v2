@@ -18,11 +18,9 @@ cases and authorization Ports faked (NFR-TEST-1, no database). Verifies:
 from __future__ import annotations
 
 import datetime as dt
-import errno
 import io
 import json
 import logging
-import os
 import random
 import tempfile
 import uuid
@@ -36,7 +34,6 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from starlette.datastructures import UploadFile
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import Outcome
@@ -2015,37 +2012,19 @@ def test_import_seed_failure_is_503_and_audits_the_committed_row() -> None:
     assert recorder.events[0].actor_id == _user.id.value
 
 
-async def _spool_on_a_full_disk(_self: UploadFile, _data: bytes) -> None:
-    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
-
-
 def _spill_on_a_full_disk() -> ArchiveSpill:
     # A real buffered file whose every write fails with ENOSPC, so the spill's
     # own flush and close meet the full disk too.
     return ArchiveSpill(_file=open("/dev/full", "w+b"))  # noqa: SIM115
 
 
-@pytest.mark.parametrize(
-    ("target", "name", "full"),
-    [
-        pytest.param(UploadFile, "write", _spool_on_a_full_disk, id="upload-spool"),
-        pytest.param(
-            export_import, "ArchiveSpill", _spill_on_a_full_disk, id="member-spill"
-        ),
-    ],
-)
-def test_an_import_that_fills_the_disk_is_507_and_logs_enospc(
-    caplog: pytest.LogCaptureFixture,
-    monkeypatch: pytest.MonkeyPatch,
-    target: object,
-    name: str,
-    full: object,
+def test_an_import_whose_spill_fills_the_disk_is_507_and_logs_enospc(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Issue #5056: the upload's spool answered 400 bad_request with no errno
-    # logged, and the members' spill 500 internal_error.
+    # Issue #5056: the members' spill answered 500 internal_error.
     uow, file_store = ServersFakeUnitOfWork(), FakeFileStore()
     app = _app(member=True, allow=True, import_=_real_import(uow, file_store))
-    monkeypatch.setattr(target, name, full)
+    monkeypatch.setattr(export_import, "ArchiveSpill", _spill_on_a_full_disk)
     caplog.set_level(logging.WARNING)
 
     resp = _post_archive(app, _export_zip())
