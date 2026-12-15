@@ -838,6 +838,10 @@ export const en = {
     "The config overrides must be a JSON object, and may not nest more than 8 levels deep in total. Flatten the value that nests deeper.",
   "serverDetail.error.configLoneSurrogate":
     "A config override key or value contains a broken character — often half of an emoji left behind by a copy-paste. Retype or remove that text.",
+  // A settings save, or a resource pack's assign or removal, whose
+  // server.properties would pass the 4 MiB the server reads at start (#5125).
+  "serverDetail.error.propertiesTooLarge":
+    "This change would make server.properties larger than 4 MiB, the most the server reads at start, as written or once its next start writes its port and RCON settings to it. Nothing was changed. Shorten server.properties in the Files tab, then try again.",
   "serverDetail.error.generic": "Something went wrong. Please try again.",
   // EULA acceptance dialog (issue #1104).
   "serverDetail.eulaDialog.title": "Accept Minecraft EULA?",
@@ -1297,7 +1301,7 @@ export const en = {
   "files.error.tooLarge": "That file exceeds the 512 MiB upload limit.",
   "files.error.notFound": "File or directory not found.",
   "files.error.fileTooLarge":
-    "The file exceeds the maximum allowed size (512 MiB for uploads, 4 MiB for edits).",
+    "The file exceeds the maximum allowed size (512 MiB for uploads, 4 MiB for edits). An edit of server.properties must also stay within 4 MiB once the server's next start writes its port and RCON settings to it.",
   "files.error.invalidPath": "The file path is invalid.",
   "files.error.isDirectory": "Cannot open a directory as a file.",
   "files.error.notDirectory": "The path is a file, not a directory.",
@@ -1757,7 +1761,7 @@ export const en = {
   "serverCreate.modpack.error.uploadFailed":
     "The upload stopped before it finished. Check the server list before you try again. For a large pack on Modrinth, pick it from the search instead: the dashboard then downloads it itself.",
   "serverCreate.modpack.error.file_too_large":
-    "That modpack is too large. A .mrpack may be at most 512 MiB, hold at most 10,000 entries and unpack to at most 1 GiB; a jar among its overrides may be at most 512 MiB, and its server.properties at most 4 MiB. Nothing was created.",
+    "That modpack is too large. A .mrpack may be at most 512 MiB, hold at most 10,000 entries and unpack to at most 1 GiB; a jar among its overrides may be at most 512 MiB, and its server.properties at most 4 MiB with the new server's port and RCON settings written to it. Nothing was created.",
   "serverCreate.modpack.error.modpack_too_large":
     "That modpack lists too much to install. Its index may be at most 2 MiB, and list at most 2,000 files and 2 GiB to download. Nothing was created.",
   "serverCreate.modpack.error.invalid_archive":

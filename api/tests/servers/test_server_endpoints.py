@@ -86,6 +86,7 @@ from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     BackupStorageUnavailableError,
     CommunityNotFoundError,
+    FileTooLargeError,
     InvalidCpuAllocationError,
     InvalidMemoryLimitError,
     InvalidSnapshotIntervalError,
@@ -96,6 +97,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     RetiredConfigKeyError,
     ServerAssignedError,
     ServerBusyError,
+    ServerFileStorageUnavailableError,
     ServerNotFoundError,
     ServerNotStoppedError,
     ServerPartlyDeletedError,
@@ -1299,6 +1301,46 @@ def test_update_game_port_properties_missing_is_409() -> None:
     )
     assert resp.status_code == 409
     assert resp.json()["reason"] == "server_properties_missing"
+
+
+def test_update_whose_properties_rewrite_would_pass_4_mib_is_413() -> None:
+    # The rewrite would leave server.properties past 4 MiB, as written or after
+    # the next start (issue #5125). It is refused before the commit, so nothing
+    # changed and nothing is audited.
+    recorder = RecordingAuditRecorder()
+    app = _app(
+        member=True,
+        allow=True,
+        update=_FakeUseCase(error=FileTooLargeError("server-id")),
+        recorder=recorder,
+    )
+    resp = _client(app).patch(
+        f"/api/communities/{uuid.uuid4()}/servers/{uuid.uuid4()}",
+        json={"game_port": 25570},
+    )
+    assert resp.status_code == 413
+    assert resp.json()["reason"] == "file_too_large"
+    assert recorder.events == []
+
+
+def test_update_whose_properties_read_hit_a_store_outage_is_503() -> None:
+    # The store failed the server.properties read the edit makes before its
+    # commit (issue #5125): nothing changed, so it is the retryable 503 the
+    # resource-pack assign answers for the same read (#3233), not audited.
+    recorder = RecordingAuditRecorder()
+    app = _app(
+        member=True,
+        allow=True,
+        update=_FakeUseCase(error=ServerFileStorageUnavailableError("server-id")),
+        recorder=recorder,
+    )
+    resp = _client(app).patch(
+        f"/api/communities/{uuid.uuid4()}/servers/{uuid.uuid4()}",
+        json={"config": {"motd": "hello"}},
+    )
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "storage_unavailable"
+    assert recorder.events == []
 
 
 def test_update_game_port_seed_failure_is_503_and_audits_the_change() -> None:

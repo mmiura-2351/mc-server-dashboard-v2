@@ -13,6 +13,7 @@ the ``server.properties`` keys (``resource-pack``, ``resource-pack-sha1``,
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from collections.abc import Callable
@@ -64,7 +65,10 @@ from mc_server_dashboard_api.servers.domain.server_properties import (
     apply_platform_properties,
     clear_resource_pack_properties,
     new_rcon_password,
+    properties_fit,
+    reads_properties_as_utf8,
     remove_keys,
+    same_properties,
     set_resource_pack_properties,
 )
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
@@ -291,6 +295,21 @@ async def _load_quiescent_server(
     return server
 
 
+async def _refuse_unstartable_properties(content: bytes, server: Server) -> None:
+    """Refuse the ``server.properties`` ``content`` an assign or an unassign
+    would write, when it is past 4 MiB, the most the Worker reads at start, as
+    written or once the server's next start has written its seed over it
+    (:func:`properties_fit`, issue #5125).
+
+    :class:`FileTooLargeError`, before the assignment row or the file changes.
+    The measure parses the whole file, which takes seconds at 4 MiB of short
+    lines, so it runs on a thread.
+    """
+
+    if not await asyncio.to_thread(properties_fit, content, game_port=server.game_port):
+        raise FileTooLargeError(str(server.id.value))
+
+
 @dataclass(frozen=True)
 class AssignResourcePack:
     """Assign a resource pack to a server (issue #1177).
@@ -322,6 +341,9 @@ class AssignResourcePack:
     publish a file with no ``rcon.password`` for the worker to reach the server with
     and no ``server-port``, so the server would silently bind Mojang's 25565. An
     existing file is left otherwise untouched, exactly as before.
+
+    A file the pack keys, or the server's next start, would take past 4 MiB is
+    :class:`FileTooLargeError`, before the assignment commits (issue #5125).
     """
 
     uow: UnitOfWork
@@ -389,6 +411,8 @@ class AssignResourcePack:
                     # The row says "no prompt", so the file must not keep a
                     # previous assignment's prompt line (issue #2792).
                     new_props = remove_keys(new_props, {_RESOURCE_PACK_PROMPT_KEY})
+            # The server must still be able to start on the file (issue #5125).
+            await _refuse_unstartable_properties(new_props, server)
 
             now = self.clock.now()
             assignment = ResourcePackAssignment(
@@ -438,6 +462,12 @@ class UnassignResourcePack:
     write is skipped entirely and only the row goes (issue #2810). Clearing from
     empty would publish a lone-newline file whose platform half is missing
     altogether — strictly worse than the absent file it replaces.
+
+    A cleared file that is past 4 MiB, or that the server's next start would take
+    past it, is :class:`FileTooLargeError`, before the file or the row changes
+    (issue #5125). A file the server reads the same once cleared, as one with no
+    pack key does, is not written, so it is not measured either: only the row
+    goes, whatever the file's size.
     """
 
     uow: UnitOfWork
@@ -457,7 +487,7 @@ class UnassignResourcePack:
             raise ServerNotFoundError(str(server_id.value))
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
-                await _load_quiescent_server(self.uow, community_id, server_id)
+                server = await _load_quiescent_server(self.uow, community_id, server_id)
 
                 assignment = await self.uow.resource_packs.get_assignment_by_server(
                     server_id
@@ -468,17 +498,32 @@ class UnassignResourcePack:
             props = await read_properties(
                 self.file_store, community_id=community_id, server_id=server_id
             )
+            cleared: bytes | None = None
+            if props is not None:
+                cleared = clear_resource_pack_properties(props)
+                if await asyncio.to_thread(
+                    same_properties,
+                    props,
+                    cleared,
+                    utf8=reads_properties_as_utf8(server.mc_version),
+                ):
+                    # Nothing to clear: the file stays as it is, however large,
+                    # so the assignment can go (#5125).
+                    cleared = None
+                else:
+                    # The server must still be able to start on the file (#5125).
+                    await _refuse_unstartable_properties(cleared, server)
             # The rewrite and the row delete behind it rely on the lifecycle lock
             # (issue #3927).
             await lock.ensure_held()
-            if props is not None:
+            if cleared is not None:
                 # server.properties: a fixed root name the member-name rule admits, so
                 # this write does not ask it (issue #4008).
                 await self.file_store.write_file(
                     community_id=community_id,
                     server_id=server_id,
                     rel_path="server.properties",
-                    content=clear_resource_pack_properties(props),
+                    content=cleared,
                 )
 
             async with self.uow:

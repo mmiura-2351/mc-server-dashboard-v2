@@ -125,6 +125,7 @@ from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
 from mc_server_dashboard_api.servers.domain.plugin import content_dir_for_server_type
 from mc_server_dashboard_api.servers.domain.server_properties import (
     changed_platform_managed_keys,
+    properties_fit,
 )
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.upload_filename import (
@@ -785,6 +786,12 @@ class WriteFile:
     The target may not be a path UNDER the root ``server.properties`` name (422
     ``platform_managed_path``, issue #2846): the write creates its parents, so
     such a path stands a directory where the platform publishes a file.
+
+    The root ``server.properties`` of a server with a port must still be at
+    most 4 MiB, the most the Worker reads at start, once the next start has
+    written its seed over it, a 43-character password over a shorter one
+    (:func:`properties_fit`, issues #4769, #5125). A file that would not be is
+    :class:`FileTooLargeError`, as one past 4 MiB is, before either branch.
     """
 
     uow: UnitOfWork
@@ -831,6 +838,11 @@ class WriteFile:
                 server = await _load(self.uow, community_id, server_id)
 
             _guard_content_dir(server.server_type, rel_path)
+            # The measure parses the whole file: seconds at 4 MiB of short lines.
+            if _is_root_server_properties(rel_path) and not await asyncio.to_thread(
+                properties_fit, content, game_port=server.game_port
+            ):
+                raise FileTooLargeError(str(len(content)))
 
             if server.is_quiescent():
                 await self._guard_platform_managed_keys(

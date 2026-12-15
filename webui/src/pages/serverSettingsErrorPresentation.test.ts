@@ -22,6 +22,8 @@ describe("serverSettingsErrorPresentation", () => {
     ["config_too_large", "serverDetail.error.configTooLarge"],
     ["config_null_value", "serverDetail.error.configNullValue"],
     ["config_invalid_shape", "serverDetail.error.configInvalidShape"],
+    // A save whose server.properties rewrite would pass 4 MiB (#5125).
+    ["file_too_large", "serverDetail.error.propertiesTooLarge"],
     // A save, delete or export the stop's Worker still holds the server for
     // (#3998): one neutral message, not the delete's own words (#4003).
     ["server_assigned", "common.serverAssigned"],
