@@ -2,9 +2,11 @@
 
 :class:`CreateServerFromModpack` reads the pack's index (:mod:`.mrpack`),
 fetches its files and composes :class:`CreateServer`, as :class:`ImportServer`
-does. Everything that can refuse the pack runs before the server row is
-created, so a refused pack leaves no server. After the row, the one failure is
-:class:`WorkingSetSeedFailedError`, as for an import.
+does. The pack is uploaded, or fetched from the catalog for a version the user
+picked there (:class:`SearchModpacks`, :class:`GetModpackProject`); from then
+on both take the same steps. Everything that can refuse the pack runs before
+the server row is created, so a refused pack leaves no server. After the row,
+the one failure is :class:`WorkingSetSeedFailedError`, as for an import.
 
 The pack's files come from three places. Where two give one path the later
 wins: ``files`` of the index, then ``overrides/``, then ``server-overrides/``.
@@ -12,9 +14,11 @@ A jar directly in the content directory becomes a plugin row, wherever it came
 from; everything else is a plain file of the working set. Each file of the
 index and each override jar is looked up on the catalog by its SHA-512, in
 bulk, 100 a request: the largest pack measured, with 615 such files, takes 7
-hash lookups. The projects of the files found, and the projects their versions
-require or mark incompatible, are then looked up in bulk too, 100 a request.
-An install one file at a time would make three or more calls a file.
+hash lookups. The projects of the files found are then looked up in bulk too,
+100 a request, and with them, for each jar found that becomes a plugin row, the
+projects its version requires or marks incompatible. A file found anywhere
+else, such as one under ``config/`` or a jar below ``mods/sub/``, adds no such
+project. An install one file at a time would make three or more calls a file.
 
 A file is client-only when the pack's ``env`` or the catalog's project marks it
 unsupported on a server (decision D4). A client-only jar is a row with ``side =
@@ -34,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import hashlib
+import tempfile
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -65,6 +70,7 @@ from mc_server_dashboard_api.servers.application.files import (
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
 from mc_server_dashboard_api.servers.application.mrpack import (
     INDEX_FILENAME,
+    LOADER_SERVER_TYPES,
     MAX_INDEX_BYTES,
     MAX_INDEX_FILES,
     MrpackFile,
@@ -82,12 +88,17 @@ from mc_server_dashboard_api.servers.application.plugin_manifest import (
     parse_manifest_at_ingest,
 )
 from mc_server_dashboard_api.servers.application.plugins import MAX_PLUGIN_BYTES
-from mc_server_dashboard_api.servers.application.spooled_upload import size_of
+from mc_server_dashboard_api.servers.application.spooled_upload import (
+    hexdigest_off_loop,
+    size_of,
+)
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogFile,
     CatalogFileMatch,
     CatalogProject,
     CatalogProvider,
+    CatalogSearchResponse,
+    CatalogVersion,
 )
 from mc_server_dashboard_api.servers.domain.display_name import (
     fitted_display_name,
@@ -150,6 +161,7 @@ _EULA = "eula.txt"
 _NOT_WRITTEN = (_EULA, INDEX_FILENAME)
 
 _JAR_SUFFIXES = (".jar", ".jar.disabled")
+_PACK_SUFFIX = ".mrpack"
 _STORED_DEPENDENCY_TYPES = ("required", "incompatible")
 _HASH_CHUNK_BYTES = 1024 * 1024
 
@@ -197,7 +209,8 @@ class _Jar:
 
 @dataclass(frozen=True)
 class CreateServerFromModpack:
-    """Create a fresh server from an uploaded ``.mrpack`` (server:create).
+    """Create a fresh server from a ``.mrpack`` (server:create): an uploaded
+    one, or a version's on the catalog (:meth:`from_catalog`).
 
     In order, each step before the row:
 
@@ -217,7 +230,8 @@ class CreateServerFromModpack:
        :data:`MAX_EDIT_BYTES`, and a jar of the overrides over the plugin
        upload's cap, are :class:`FileTooLargeError`.
     5. The catalog is asked about every file by SHA-512, then about the
-       projects found and their dependencies, two bulk lookups.
+       projects found and, for the jars found that become rows, the projects
+       their versions require or mark incompatible: two bulk lookups.
     6. Each file is fetched and checked against its SHA-512, one at a time. A
        jar is written to the plugin cache, and its manifest read; any other
        file is added to the spill.
@@ -257,6 +271,67 @@ class CreateServerFromModpack:
         memory_limit_mb: int | None = None,
         installed_by: uuid.UUID | None = None,
     ) -> ModpackCreation:
+        config = await self._checked_config(community_id, name, memory_limit_mb)
+        return await self._create_from_pack(
+            community_id=community_id,
+            name=name,
+            config=config,
+            content=content,
+            accept_eula=accept_eula,
+            installed_by=installed_by,
+        )
+
+    async def from_catalog(
+        self,
+        *,
+        community_id: CommunityId,
+        name: str,
+        project_id: str,
+        version_id: str,
+        accept_eula: bool = False,
+        memory_limit_mb: int | None = None,
+        installed_by: uuid.UUID | None = None,
+    ) -> ModpackCreation:
+        """Create a server from the ``.mrpack`` of a version on the catalog.
+
+        After the name and the memory limit, the version is found among the
+        project's, and its ``.mrpack`` taken: the primary file if it is one,
+        else the first. No such version or file is
+        :class:`CatalogProjectNotFoundError`. The file's URL must be one a
+        pack's file may be fetched from, and it is downloaded to a temporary
+        file with every check a pack's file has, :attr:`max_upload_bytes` at
+        most, as an upload is; its SHA-512 must be the catalog's. Then it is
+        an uploaded pack.
+        """
+
+        config = await self._checked_config(community_id, name, memory_limit_mb)
+        file = await self._pack_file(project_id, version_id)
+        url = download_url((file.url,))
+        with tempfile.TemporaryFile() as content:
+            try:
+                await self.catalog.download_file_to(
+                    url, content, max_bytes=self.max_upload_bytes
+                )
+            except CatalogProjectNotFoundError as exc:
+                # The CDN answered 404: the catalog names a file it does not hold.
+                raise CatalogUpstreamFailedError(str(exc)) from exc
+            if await hexdigest_off_loop(content, "sha512") != file.sha512:
+                raise CatalogChecksumMismatchError(file.filename)
+            return await self._create_from_pack(
+                community_id=community_id,
+                name=name,
+                config=config,
+                content=content,
+                accept_eula=accept_eula,
+                installed_by=installed_by,
+            )
+
+    async def _checked_config(
+        self, community_id: CommunityId, name: str, memory_limit_mb: int | None
+    ) -> dict[str, Any]:
+        """The new server's config, once its name and memory limit are checked
+        as create checks them, and its name is free in the community."""
+
         server_name = ServerName(name)
         config: dict[str, Any] = (
             {}
@@ -273,6 +348,32 @@ class CreateServerFromModpack:
             )
         if taken is not None:
             raise ServerNameAlreadyExistsError(name)
+        return config
+
+    async def _pack_file(self, project_id: str, version_id: str) -> CatalogFile:
+        versions = await self.catalog.list_versions(project_id)
+        version = next((v for v in versions if v.version_id == version_id), None)
+        packs = [
+            file
+            for file in ([] if version is None else version.files)
+            if file.filename.lower().endswith(_PACK_SUFFIX)
+        ]
+        if not packs:
+            raise CatalogProjectNotFoundError(
+                f"no {_PACK_SUFFIX} in version {version_id} of {project_id}"
+            )
+        return next((file for file in packs if file.primary), packs[0])
+
+    async def _create_from_pack(
+        self,
+        *,
+        community_id: CommunityId,
+        name: str,
+        config: dict[str, Any],
+        content: BinaryIO,
+        accept_eula: bool,
+        installed_by: uuid.UUID | None,
+    ) -> ModpackCreation:
         size = size_of(content)
         if size > self.max_upload_bytes:
             raise FileTooLargeError(str(size))
@@ -289,7 +390,7 @@ class CreateServerFromModpack:
         await self.create_server.version_validator.validate(
             server_type=index.server_type.value, version=index.minecraft
         )
-        urls = {file.path: download_url(file) for file in index.files}
+        urls = {file.path: download_url(file.urls) for file in index.files}
         with ArchiveSpill() as spill:
             await run_archive_validation(
                 spill.fill,
@@ -587,6 +688,46 @@ class CreateServerFromModpack:
             if data is None:
                 raise PluginCacheBlobNotFoundError(source)
             yield path, data
+
+
+@dataclass(frozen=True)
+class SearchModpacks:
+    """Search the catalog for modpacks to create a server from (issue #4987).
+
+    Only a modpack with a version for the loader of a server type a pack can
+    make is offered.
+    """
+
+    catalog: CatalogProvider
+
+    async def __call__(
+        self, *, query: str, limit: int = 20, offset: int = 0
+    ) -> CatalogSearchResponse:
+        loaders = [
+            modrinth_loader_for_server_type(server_type)
+            for server_type in LOADER_SERVER_TYPES.values()
+        ]
+        return await self.catalog.search_modpacks(
+            query=query, loaders=loaders, limit=limit, offset=offset
+        )
+
+
+@dataclass(frozen=True)
+class GetModpackProject:
+    """A modpack project and every version of it (issue #4987).
+
+    A version for a loader no server type runs is listed too, so the user sees
+    it; a creation from it is refused as for an uploaded pack.
+    """
+
+    catalog: CatalogProvider
+
+    async def __call__(
+        self, *, project_id_or_slug: str
+    ) -> tuple[CatalogProject, list[CatalogVersion]]:
+        project = await self.catalog.get_project(project_id_or_slug)
+        versions = await self.catalog.list_versions(project_id_or_slug)
+        return project, versions
 
 
 def _is_jar(content_dir: str, path: str) -> bool:

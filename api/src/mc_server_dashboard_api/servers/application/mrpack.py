@@ -1,4 +1,5 @@
-"""The Modrinth modpack format, ``.mrpack``, as a creation reads it (issue #4987).
+"""The Modrinth modpack format, ``.mrpack``, as a creation reads it (issue #4987)
+and the client modpack writes it (issue #4990).
 
 A ``.mrpack`` is a ZIP with ``modrinth.index.json`` at its root. The index
 names the game version and the loader in ``dependencies``, and lists the files
@@ -6,8 +7,9 @@ to download in ``files``. Beside it, ``overrides/`` is copied onto the instance,
 and then ``server-overrides/`` over it, on a server only. ``client-overrides/``
 is a client's. Format: https://support.modrinth.com/en/articles/8802351
 
-This module reads the index and checks its shape. It is pure but for the read
-of the archive, which runs on the archive-validation pool.
+This module reads the index and checks its shape, and writes the index of a
+client's pack. It is pure but for the read of the archive, which runs on the
+archive-validation pool.
 """
 
 from __future__ import annotations
@@ -20,11 +22,14 @@ from pathlib import PurePosixPath
 from typing import BinaryIO
 from urllib.parse import urlsplit
 
+from mc_server_dashboard_api.servers.application.client_modpack_zip import ClientJar
 from mc_server_dashboard_api.servers.application.files import _ZIP_READ_ERRORS
 from mc_server_dashboard_api.servers.application.zip_entries import (
     file_faults_kept_apart,
     open_member,
 )
+from mc_server_dashboard_api.servers.domain.catalog_provider import CatalogFile
+from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     InvalidFilePathError,
     InvalidModpackIndexError,
@@ -52,7 +57,7 @@ MAX_INDEX_FILES = 2000
 # The dependency ids of a loader the platform runs a server for, with its type.
 # Quilt and NeoForge have no server type, and no other id is known to be safe
 # to leave out, so a pack with any other id is refused.
-_LOADER_SERVER_TYPES = {
+LOADER_SERVER_TYPES = {
     "fabric-loader": ServerType.FABRIC,
     "forge": ServerType.FORGE,
 }
@@ -66,12 +71,8 @@ ALLOWED_DOWNLOAD_HOST = "cdn.modrinth.com"
 # over 65,536, and the download sends the URL with the CDN's address in it.
 MAX_DOWNLOAD_URL_CHARS = 8192
 
-# The longest download URL taken. A CDN URL is under 1,000 characters even for
-# a file name of 255 bytes, each percent-encoded. The HTTP client refuses a URL
-# over 65,536, and the download sends the URL with the CDN's address in it.
-MAX_DOWNLOAD_URL_CHARS = 8192
-
 _SHA512 = re.compile(r"[0-9a-fA-F]{128}")
+_SHA1 = re.compile(r"[0-9a-fA-F]{40}")
 _DRIVE = re.compile(r"[A-Za-z]:")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -171,7 +172,7 @@ def parse_index(raw: bytes, *, max_files: int = MAX_INDEX_FILES) -> MrpackIndex:
     if "minecraft" not in versions:
         raise InvalidModpackIndexError("no minecraft dependency")
     loaders = sorted(key for key in versions if key != "minecraft")
-    if len(loaders) != 1 or loaders[0] not in _LOADER_SERVER_TYPES:
+    if len(loaders) != 1 or loaders[0] not in LOADER_SERVER_TYPES:
         raise UnsupportedModpackLoaderError(loaders)
     entries = index.get("files")
     if not isinstance(entries, list):
@@ -185,7 +186,7 @@ def parse_index(raw: bytes, *, max_files: int = MAX_INDEX_FILES) -> MrpackIndex:
         name=name,
         version_id=version_id,
         minecraft=versions["minecraft"],
-        server_type=_LOADER_SERVER_TYPES[loaders[0]],
+        server_type=LOADER_SERVER_TYPES[loaders[0]],
         loader=loaders[0],
         loader_version=versions[loaders[0]],
         files=files,
@@ -227,32 +228,42 @@ def override_path(member: str) -> tuple[int, str] | None:
     return OVERRIDE_FOLDERS.index(folder), instance_path(rest)
 
 
-def download_url(file: MrpackFile) -> str:
-    """The first of the file's URLs that is HTTPS on the allowed host.
+def download_url(urls: tuple[str, ...]) -> str:
+    """The first of a file's ``urls`` that :func:`is_download_url` takes.
 
     A file with none is :class:`ModpackHostNotAllowedError`, naming the host
-    of its first URL. A URL over :data:`MAX_DOWNLOAD_URL_CHARS`, one with a
-    control character, or one whose host or port does not parse, is none: the
-    download could not send it.
+    of its first URL.
     """
 
-    for url in file.urls:
-        if len(url) > MAX_DOWNLOAD_URL_CHARS or _CONTROL.search(url):
-            continue
-        try:
-            parts = urlsplit(url)
-            # Parsed only when read: a port that does not parse is refused here
-            # rather than by the download.
-            parts.port  # noqa: B018
-        except ValueError:
-            continue
-        if parts.scheme == "https" and parts.hostname == ALLOWED_DOWNLOAD_HOST:
+    for url in urls:
+        if is_download_url(url):
             return url
     try:
-        host = urlsplit(file.urls[0]).hostname or ""
+        host = urlsplit(urls[0]).hostname or ""
     except ValueError:
         host = ""
     raise ModpackHostNotAllowedError(host)
+
+
+def is_download_url(url: str) -> bool:
+    """Whether ``url`` is HTTPS on the allowed host.
+
+    A URL over :data:`MAX_DOWNLOAD_URL_CHARS`, one with a control character, or
+    one whose host or port does not parse, is not: the download could not send
+    it. A pack this module writes lists a file only at such a URL, so the
+    creation can read it back (issue #4990).
+    """
+
+    if len(url) > MAX_DOWNLOAD_URL_CHARS or _CONTROL.search(url):
+        return False
+    try:
+        parts = urlsplit(url)
+        # Parsed only when read: a port that does not parse is refused here
+        # rather than by the download.
+        parts.port  # noqa: B018
+    except ValueError:
+        return False
+    return parts.scheme == "https" and parts.hostname == ALLOWED_DOWNLOAD_HOST
 
 
 def _file(entry: object) -> MrpackFile:
@@ -292,3 +303,100 @@ def _text(value: object, what: str) -> str:
     except UnicodeEncodeError as exc:
         raise InvalidModpackIndexError(f"{what} is not text") from exc
     return value
+
+
+# --- Writing a client's pack (issue #4990) ---------------------------------
+
+MEDIA_TYPE = "application/x-modrinth-modpack+zip"
+
+# The dependency id of each server type's loader: the map the reader takes a
+# server type from, read the other way.
+LOADER_IDS = {
+    server_type: loader for loader, server_type in LOADER_SERVER_TYPES.items()
+}
+
+# What a pack gives a client mod of each side: its ``env``, and the folder its
+# jar goes under when the pack embeds the bytes. A launcher copies
+# ``overrides/`` onto every instance, and ``client-overrides/`` onto a client's
+# only.
+_CLIENT_SIDES: dict[str, tuple[dict[str, str], str]] = {
+    "both": ({"client": "required", "server": "required"}, "overrides"),
+    "client": ({"client": "required", "server": "unsupported"}, "client-overrides"),
+}
+
+
+@dataclass(frozen=True)
+class ClientPack:
+    """A client's pack: its index, and the jars it embeds, each an archive
+    member beside the content address of its bytes."""
+
+    index: bytes
+    embedded: list[tuple[str, str]]
+
+
+def write_client_pack(
+    server: Server,
+    *,
+    version_id: str,
+    loader_version: str,
+    jars: list[ClientJar],
+    hosted: dict[str, CatalogFile],
+) -> ClientPack:
+    """The pack of a server's client ``jars``, for its loader at ``loader_version``.
+
+    ``hosted`` is Modrinth's file of each SHA-512 it knows. A jar whose row's
+    SHA-512 is there, as a file the index can list (:func:`_listable`), is
+    listed in the index's ``files``: the launcher downloads it and checks both
+    hashes. Any other jar is embedded, under the folder its side gives it, at
+    the path it takes in the instance. Either way the path is the jar's, so a
+    listed and an embedded jar never land on one path.
+    """
+
+    files: list[dict[str, object]] = []
+    embedded: list[tuple[str, str]] = []
+    for jar in jars:
+        env, folder = _CLIENT_SIDES[jar.plugin.side]
+        sha512 = jar.plugin.checksum_sha512
+        file = hosted.get(sha512) if sha512 is not None else None
+        if file is not None and _listable(file):
+            files.append(
+                {
+                    "path": jar.path,
+                    "hashes": {"sha1": file.sha1, "sha512": file.sha512},
+                    "env": env,
+                    "downloads": [file.url],
+                    "fileSize": file.size,
+                }
+            )
+        else:
+            embedded.append((f"{folder}/{jar.path}", jar.sha256))
+    index = {
+        "formatVersion": 1,
+        "game": "minecraft",
+        "versionId": version_id,
+        "name": server.name.value,
+        "files": files,
+        "dependencies": {
+            "minecraft": server.mc_version,
+            LOADER_IDS[server.server_type]: loader_version,
+        },
+    }
+    return ClientPack(index=json.dumps(index).encode(), embedded=embedded)
+
+
+def _listable(file: CatalogFile) -> bool:
+    """Whether the index can list ``file``: at a URL :func:`is_download_url`
+    takes, with a size above 0 and both hashes, which a launcher checks.
+
+    The catalog's answer is not checked for these fields, so an answer that
+    lacks one embeds the jar rather than writing an entry no reader takes.
+    """
+
+    return (
+        is_download_url(file.url)
+        and type(file.size) is int
+        and file.size > 0
+        and isinstance(file.sha1, str)
+        and _SHA1.fullmatch(file.sha1) is not None
+        and _SHA512.fullmatch(file.sha512) is not None
+    )

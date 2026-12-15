@@ -8,7 +8,7 @@ hits. The bare ``floodgate`` slug must fall through to Modrinth (#1961).
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, BinaryIO
 
 from mc_server_dashboard_api.servers.adapters.catalog_router import RoutingCatalog
 from mc_server_dashboard_api.servers.adapters.geysermc_catalog import GeyserMcCatalog
@@ -55,6 +55,16 @@ class _RecordingCatalog(CatalogProvider):
         return CatalogSearchResponse(
             hits=[hit], total_hits=1, offset=offset, limit=limit
         )
+
+    async def search_modpacks(
+        self,
+        *,
+        query: str,
+        loaders: list[str],
+        limit: int = 20,
+        offset: int = 0,
+    ) -> CatalogSearchResponse:
+        return CatalogSearchResponse(hits=[], total_hits=0, offset=offset, limit=limit)
 
     async def get_project(self, project_id_or_slug: str) -> CatalogProject:
         self.project_calls.append(project_id_or_slug)
@@ -117,6 +127,11 @@ class _RecordingCatalog(CatalogProvider):
     async def download_file(self, url: str) -> bytes:
         self.download_calls.append(url)
         return b"default-bytes"
+
+    async def download_file_to(
+        self, url: str, out: BinaryIO, *, max_bytes: int
+    ) -> None:
+        out.write(await self.download_file(url))
 
 
 class _PaginatingCatalog(_RecordingCatalog):
