@@ -1029,8 +1029,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   publishes a status frame (Section 2.6), so the hint clears with it. The
   dashboard rows mark drift by the same rule.
 - Crash banner: while crashed, the crash's detail, a guidance line with a link
-  to the Console tab, and — keyed on the crash's reason — the Forge install
-  diagnostics. Both come from the server's stored last crash (`crash_detail`,
+  to the Console tab, and — keyed on the crash's reason — the install
+  diagnostics of a Forge or NeoForge server. Both come from the server's stored last crash (`crash_detail`,
   `crash_reason`: the server read, the snapshot, and the `detail` and `reason`
   of a crashed status frame), so a page loaded after the crash, or remounted
   by a language switch, shows the same banner. The guidance line follows the
@@ -1054,7 +1054,11 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   server; raise its memory limit). Those two are crashes of the server process,
   restarted automatically like an unclassified crash. Any `forge_install_*` reason adds a **View install log**
   toggle (hidden without `file:read`) that reads `logs/forge-install.log`
-  through the files API on demand and shows its last 200 lines, opened at the end. The files API
+  through the files API on demand and shows its last 200 lines, opened at the end.
+  A NeoForge install crashes under the same `forge_install_*` reasons and writes
+  the same log, so the two installer explanations and the log's label name the
+  server's loader: NeoForge for a `neoforge` server, Forge for any other. The
+  log's path says `forge` for both. The files API
   serves a server only at rest or running (REQUIREMENTS.md Section 6.9), and a server that crashed
   under a running intent is neither, so until it is stopped the viewer says to
   stop it first (409 `server_unsettled`); a log that was never written (404)
@@ -1768,7 +1772,7 @@ numbers): the UI for the general scheduler.
 The `#plugins` tab (numbered out of tab order so that 6.8–6.13 keep their
 numbers): plugin/mod content management for a server. The tab label
 and every content noun are loader-aware — **Plugins** for Paper, **Mods** for
-Fabric/Forge — and the whole tab is **hidden for `vanilla`** (no
+Fabric/Forge/NeoForge — and the whole tab is **hidden for `vanilla`** (no
 backend support; the tab body also self-guards with an "unsupported" notice).
 
 - Installed list (`GET …/plugins`): a table of name (with an "update available"
