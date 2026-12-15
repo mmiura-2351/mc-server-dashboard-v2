@@ -80,6 +80,7 @@ from mc_server_dashboard_api.servers.application.files import (
     MAX_DECOMPRESSED_BYTES,
     MAX_EDIT_BYTES,
     ArchiveSpill,
+    SpilledMember,
     _archive_entries,
     _refuse_dir_at_root_properties,
     _refuse_reserved_root_name,
@@ -132,6 +133,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     PortAlreadyTakenError,
     PortRangeExhaustedError,
     ServerCreationIncompleteError,
+    ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
     ServerNotFoundError,
     UnknownServerTypeError,
@@ -1098,11 +1100,13 @@ class ImportServer:
     ) -> Server:
         # Spill the entries the publish writes, on the same pool and before the
         # row's lifecycle lock is taken, so the lock is not held while this waits
-        # for a thread of that pool (issue #3912).
-        await run_archive_validation(
-            spill.fill,
-            EXPORT_METADATA_FILENAME + ".zip",  # route to the zip branch
+        # for a thread of that pool (issue #3912). The same call maps each to the
+        # path it is written at (issue #4988).
+        writes = await run_archive_validation(
+            _spill_writes,
+            spill,
             content,
+            placement=placement,
             max_bytes=self.max_decompressed_bytes,
             max_entries=self.max_entries,
         )
@@ -1113,7 +1117,7 @@ class ImportServer:
                 server_id=server.id,
                 game_port=server.game_port,
                 spill=spill,
-                placement=placement,
+                writes=writes,
                 lock=lock,
             )
 
@@ -1413,7 +1417,7 @@ class ImportServer:
         server_id: ServerId,
         game_port: int | None,
         spill: ArchiveSpill,
-        placement: _Placement,
+        writes: list[tuple[str, SpilledMember]],
         lock: HeldLifecycleLock,
     ) -> None:
         """Write the archive members into the new server's first published version.
@@ -1421,38 +1425,22 @@ class ImportServer:
         Runs only after :meth:`__call__`'s pre-commit validate pass has cleared the
         whole archive, so the members in ``spill`` (the SAME hardened extraction,
         ``_archive_entries``, spilled before the row) are already known-safe,
-        each written at the path the validate pass judged, the one ``placement``
-        gives (issue #4988), by the path rule and the member-name rule (issue
-        #4008), and no path both a file and a directory (issue #4255); the
-        metadata member, and each member ``placement`` leaves out, are skipped so
-        they never land in the working
-        set. The archive-property cap/path rejections (413/422) cannot fire here (the
-        validate pass already raised them, before the row existed) but the re-raise
-        is kept defensively. The ONLY genuine post-commit failure is a storage
-        write error mid-publish, or the lifecycle ``lock`` lost before it (issue
-        #3927): it reuses the #243/#252 seed-failure posture -- the committed row
-        stays, unstartable (issue #4065), and the failure surfaces as a mapped
-        503, never an unmapped 500.
+        each written at the path the validate pass judged, the one ``writes``
+        pairs it with (:func:`_spill_writes`, issue #4988), by the path rule and
+        the member-name rule (issue #4008), and no path both a file and a
+        directory (issue #4255); the metadata member, and each member the
+        import leaves out, are not in ``writes``, so they never land in the
+        working set. The archive-property cap/path rejections (413/422) cannot
+        fire here (the validate pass already raised them, before the row
+        existed) but the re-raise is kept defensively. The ONLY genuine
+        post-commit failure is a storage write error mid-publish, or the
+        lifecycle ``lock`` lost before it (issue #3927): it reuses the #243/#252
+        seed-failure posture -- the committed row stays, unstartable (issue
+        #4065), and the failure surfaces as a mapped 503, never an unmapped 500.
         """
 
-        # Members of one path are admitted, and the last one wins, as on the
-        # files upload's extract. Of the root server.properties only that one is
-        # given to the publish, which reads and parses it: each copy was parsed,
-        # about 1.45 s at 4 MiB, and 8 GiB holds about 2,000 of them (issue
-        # #4988).
-        properties = [
-            member
-            for member in spill.members
-            if placement.destination(member.path) == _PROPERTIES_FILENAME
-        ]
-
         async def members() -> AsyncIterator[tuple[str, bytes | BinaryIO]]:
-            for member in spill.members:
-                path = placement.destination(member.path)
-                if path is None or path == EXPORT_METADATA_FILENAME:
-                    continue
-                if path == _PROPERTIES_FILENAME and member is not properties[-1]:
-                    continue
+            for path, member in writes:
                 yield path, spill.open(member)
 
         await publish_working_set(
@@ -1481,7 +1469,8 @@ class ImportServer:
         port's allocation writes the whole row back (issue #1587).
 
         A jar that cannot be read, a Bedrock port that cannot be allocated, a
-        lost lock and a row a delete removed are each
+        lost lock, a row a delete removed, and a store outage while a
+        client-only jar is removed (issue #4988) are each
         :class:`WorkingSetSeedFailedError`, as for an export's plugin rows
         (:func:`add_plugin_rows`): the server's working set is whole, so it can
         start.
@@ -1510,6 +1499,7 @@ class ImportServer:
             PortRangeExhaustedError,
             LifecycleLockLostError,
             ServerNotFoundError,
+            ServerFileStorageUnavailableError,
         ) as exc:
             _logger.warning(
                 "reconciling the plugin rows failed (%s); server row committed but "
@@ -1567,6 +1557,46 @@ class ImportServer:
             now=now,
             lock=lock,
         )
+
+
+def _spill_writes(
+    spill: ArchiveSpill,
+    content: BinaryIO,
+    *,
+    placement: _Placement,
+    max_bytes: int,
+    max_entries: int,
+) -> list[tuple[str, SpilledMember]]:
+    """Spill the members of ``content``, and list the ones the publish writes,
+    each with the path ``placement`` gives it (issue #4988).
+
+    Runs on the archive-validation pool, so the event loop maps no name: a
+    member the import leaves out is held to no member-name rule, and 10,000
+    long names took about 0.5 s to map. The descriptor and each member left out
+    are not listed. Members of one path are admitted, and the last one wins, as
+    on the files upload's extract. Of the root server.properties only that one
+    is listed, as the publish reads and parses it: each copy was parsed, about
+    1.45 s at 4 MiB, and 8 GiB holds about 2,000 of them.
+    """
+
+    spill.fill(
+        EXPORT_METADATA_FILENAME + ".zip",  # route to the zip branch
+        content,
+        max_bytes=max_bytes,
+        max_entries=max_entries,
+    )
+    placed = [(placement.destination(member.path), member) for member in spill.members]
+    last_properties = max(
+        (i for i, (path, _) in enumerate(placed) if path == _PROPERTIES_FILENAME),
+        default=None,
+    )
+    return [
+        (path, member)
+        for i, (path, member) in enumerate(placed)
+        if path is not None
+        and path != EXPORT_METADATA_FILENAME
+        and (path != _PROPERTIES_FILENAME or i == last_properties)
+    ]
 
 
 def _foreign_import(
