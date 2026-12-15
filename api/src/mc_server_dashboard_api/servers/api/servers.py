@@ -753,8 +753,8 @@ async def import_server(
     join_config: Annotated[JoinHostnameConfig, Depends(get_join_hostname_config)],
     bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
     admission: Annotated[ArchiveUploadAdmission, Depends(get_archive_upload_admission)],
-    server_type: Annotated[str | None, Form(min_length=1)] = None,
-    mc_version: Annotated[str | None, Form(min_length=1)] = None,
+    server_type: Annotated[str | None, Form()] = None,
+    mc_version: Annotated[str | None, Form()] = None,
 ) -> ServerResponse:
     """Import a whole server from a ZIP export, or from a ZIP of a server folder
     or a world (server:create, issues #274, #4988).
@@ -797,7 +797,7 @@ async def import_server(
     create seeds. Each ``.jar`` or ``.jar.disabled`` directly in the type's
     content directory gets a plugin row from its own bytes, as a backup restore
     gives one, and one over 512 MiB, the plugin upload's cap, is 413
-    ``file_too_large``. An empty field is 422 ``validation_error``. Each of
+    ``file_too_large``. An empty field is taken as an absent one. Each of
     these is refused before the row is created. The answers come in this
     order: an archive that does not read, the descriptor and the fields, the
     layout, then every member.

@@ -140,6 +140,7 @@ from tests.servers.fakes import (
 from tests.servers.fakes import FakeClock as ServersFakeClock
 from tests.servers.fakes import FakeUnitOfWork as ServersFakeUnitOfWork
 from tests.servers.streamed_upload import multipart_from, traced_peak
+from tests.servers.test_backup_plugin_reconcile import _fabric_jar
 from tests.servers.test_export_import import _UNREADABLE_IMPORTS
 from tests.servers.upload_filenames import post_raw_upload
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
@@ -1495,6 +1496,122 @@ def _real_import(uow: ServersFakeUnitOfWork, file_store: FileStore) -> ImportSer
         file_store=file_store,
         calculator=CronsimNextRunCalculator(),
     )
+
+
+def _plain_zip(members: dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, mode="w") as zf:
+        for name, data in members.items():
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+def _post_archive(app: object, archive: bytes, **fields: str) -> httpx2.Response:
+    return _client(app).post(
+        f"/api/communities/{uuid.uuid4()}/servers/import",
+        files={"file": ("server.zip", archive, "application/zip")},
+        data={"name": "imported", **fields},
+    )
+
+
+def test_import_of_a_server_folder_given_its_type_and_version_is_201() -> None:
+    # A ZIP of a server folder from another host has no export_metadata.json:
+    # the request names its type and version (issue #4988). Its jars get rows
+    # from their own bytes, as a restore gives them.
+    uow, file_store = ServersFakeUnitOfWork(), FakeFileStore()
+    jar = _fabric_jar("fabric-api")
+    archive = _plain_zip(
+        {
+            "server.properties": b"server-port=1\nenable-rcon=false\nmotd=hi\n",
+            "world/level.dat": b"level",
+            "config/fabric.toml": b"x=1",
+            "mods/fabric-api.jar": jar,
+        }
+    )
+    app = _app(member=True, allow=True, import_=_real_import(uow, file_store))
+
+    resp = _post_archive(app, archive, server_type="fabric", mc_version="1.21.1")
+
+    assert resp.status_code == 201
+    body = resp.json()
+    assert (body["server_type"], body["mc_version"]) == ("fabric", "1.21.1")
+    assert file_store.files["world/level.dat"] == b"level"
+    assert file_store.files["config/fabric.toml"] == b"x=1"
+    assert file_store.files["mods/fabric-api.jar"] == jar
+    props = dict(
+        line.split("=", 1)
+        for line in file_store.files["server.properties"].decode().splitlines()
+        if "=" in line and not line.startswith("#")
+    )
+    assert props["server-port"] == str(body["game_port"])
+    assert props["enable-rcon"] == "true"
+    assert props["rcon.port"] == "25575"
+    assert props["motd"] == "hi"
+    rows = [
+        (row.server_id.value, row.rel_path, row.mod_identifier)
+        for row in uow.plugins.by_id.values()
+    ]
+    assert rows == [(uuid.UUID(body["id"]), "mods/fabric-api.jar", "fabric-api")]
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        {"readme.txt": b"hello"},
+        # Two folders: neither is the server's.
+        {"a/server.properties": b"motd=a", "b/level.dat": b"level"},
+        # The server one folder further down.
+        {"backup/survival/server.properties": b"motd=hi"},
+    ],
+)
+def test_import_of_neither_a_server_folder_nor_a_world_is_422_and_creates_nothing(
+    members: dict[str, bytes],
+) -> None:
+    uow, file_store = ServersFakeUnitOfWork(), FakeFileStore()
+    app = _app(member=True, allow=True, import_=_real_import(uow, file_store))
+
+    resp = _post_archive(
+        app, _plain_zip(members), server_type="vanilla", mc_version="1.21.1"
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == "unrecognized_archive_layout"
+    assert uow.servers.by_id == {}
+    assert file_store.files == {}
+
+
+@pytest.mark.parametrize(
+    ("member", "reason"),
+    [
+        ("survival/server.properties/x", "platform_managed_path"),
+        ("survival/.mcsd_generation", "reserved_name"),
+        ("survival/.mcsd_generation-old/a", "reserved_name"),
+        # A directory entry alone is written nowhere, and refused all the same.
+        ("survival/.mcsd_generation/", "reserved_name"),
+    ],
+)
+@pytest.mark.parametrize("export", [False, True], ids=["foreign", "export"])
+def test_import_judges_each_member_at_the_path_it_is_written_at(
+    member: str, reason: str, export: bool
+) -> None:
+    # Issue #4988: the import reads the server from the archive's single
+    # top-level folder, so each guard judges a member's path below it, the one
+    # the publish writes, never the archive's name for it.
+    uow, file_store = ServersFakeUnitOfWork(), FakeFileStore()
+    members = {"survival/server.properties": b"motd=hi", member: b""}
+    fields: dict[str, str] = {"server_type": "vanilla", "mc_version": "1.21.1"}
+    if export:
+        with zipfile.ZipFile(io.BytesIO(_export_zip())) as zf:
+            members["survival/export_metadata.json"] = zf.read(EXPORT_METADATA_FILENAME)
+        fields = {}
+    app = _app(member=True, allow=True, import_=_real_import(uow, file_store))
+
+    resp = _post_archive(app, _plain_zip(members), **fields)
+
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == reason
+    assert uow.servers.by_id == {}
+    assert file_store.files == {}
 
 
 @pytest.mark.parametrize("member", ["world/a\x01b", "a\x7fb"])
