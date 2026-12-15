@@ -1507,9 +1507,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   release reason until the release frame frees it. A `quarantined` backup requires a
   second force-acknowledge confirmation before the `?force=true` restore is
   issued. An `unreadable` backup (its archive could not be read back from
-  storage) cannot be restored at all: its restore action is disabled with a
-  hover explanation, and its condition badge names the storage-side remedy
-  rather than the damaged-world one.
+  storage, or it holds a member no restore takes, such as a `server.properties`
+  past 4 MiB, #5065) cannot be restored at all: its restore action is disabled.
+  The action's and the condition badge's hover explanations both give the two
+  causes, without saying which one applies.
   A restore answering 503 `seed_failed`, `plugin_reconcile_incomplete`,
   `publish_incomplete` (the store failed after it published, #3564),
   `restore_incomplete` (the lifecycle lock was lost after the publish, #3927),

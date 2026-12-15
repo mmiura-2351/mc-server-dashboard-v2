@@ -714,7 +714,7 @@ export const ja: Record<TranslationKey, string> = {
   // past 4 MiB (#5065).
   "backups.health.unreadable": "読み取り不能",
   "backups.health.unreadableTitle":
-    "このバックアップは復元できません。ファイルをストレージから読み出せなかったか、サーバーが起動に使えないファイルが含まれています。次に管理者がバックアップの整合性チェックを実行したときに再検査されます。",
+    "このバックアップは復元できません。バックアップファイルをストレージから読み出せなかったか、その中にサーバーが起動に使えないファイルが含まれています。次に管理者がバックアップの整合性チェックを実行したときに再検査されます。",
   "backups.health.unknown": "未検証",
   "backups.health.unknownTitle":
     "このバックアップは検査されていないため、状態は不明です。",
@@ -771,7 +771,7 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーの現在のデータをこのバックアップで上書きします。この操作は元に戻せません。",
   // Hover title on the disabled restore action of an unreadable backup (#2374).
   "backups.restoreUnavailableUnreadable":
-    "このバックアップは復元できません。ファイルをストレージから読み出せなかったか、サーバーが起動に使えないファイルが含まれています。",
+    "このバックアップは復元できません。バックアップファイルをストレージから読み出せなかったか、その中にサーバーが起動に使えないファイルが含まれています。",
   "backups.restoreDialog.prompt": "確認のため RESTORE と入力",
   "backups.restoreDialog.phrase": "RESTORE",
   "backups.restoreDialog.confirm": "バックアップを復元",
