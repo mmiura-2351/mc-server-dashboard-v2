@@ -1383,9 +1383,9 @@ async def issue_export_download_grant(
     would otherwise vanish from the audit log. The pre-flight also builds the
     descriptor, so one the import would refuse is the download's 409
     ``export_metadata_too_large`` (issue #5025), and a server of more schedules
-    than the import re-creates its 409 ``export_too_many_schedules`` (issue
-    #4988), and counts the zip's members,
-    so one past the import's archive caps is the download's 409
+    than the import re-creates is the download's 409
+    ``export_too_many_schedules`` (issue #4988). It also counts the zip's
+    members, so one past the import's archive caps is the download's 409
     ``export_too_many_files`` or ``export_too_large`` (issue #4988). The count
     lists the working set, which the zip does first, so a store outage is the
     download's 503 ``storage_unavailable`` (issue #4758).

@@ -243,11 +243,12 @@ _MAX_PLUGIN_ENTRIES = 4000
 
 # The most schedule entries the descriptor may carry, and so the most schedules
 # a server may have to export (issue #4988). The import adds a row for each on
-# the event loop, in the transaction that adds the server row, at about
-# SCHEDULE_ROW_COST a row, so 1,000 hold it for about SCHEDULE_TOTAL_COST. No
-# server at this scale has nearly so many, and no bound holds a server's
-# schedules otherwise: 2 MiB holds about 38,800 of the smallest entry a crafted
-# descriptor can carry.
+# the event loop, in the transaction that adds the server row: on PostgreSQL,
+# 1,000 took 54 to 65 ms of the process's CPU time in that call, about 0.06 ms
+# a row, and held the loop for at most 41 ms at once. No server at this scale
+# has nearly so many, and no bound holds a server's schedules otherwise: 2 MiB
+# holds about 41,100 of the smallest entry a crafted descriptor can carry, 51
+# bytes with its comma.
 _MAX_SCHEDULE_ENTRIES = 1000
 
 # The server id the checked schedule entries carry until the import's

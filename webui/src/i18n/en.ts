@@ -781,6 +781,10 @@ export const en = {
   // clears it; fewer plugin rows do.
   "serverDetail.exportMetadataTooLarge":
     "Could not export the server: the details of its plugins or mods are too large for an import to read, so nothing was exported. Remove some plugins or mods, then export again.",
+  // 409 export_too_many_schedules from either Export's grant mint (#4988): the
+  // import re-creates at most 1,000 schedules. Fewer schedules clear it.
+  "serverDetail.exportTooManySchedules":
+    "Could not export the server: it has more than the 1,000 schedules an import takes, so nothing was exported. Delete some schedules, then export again.",
   // 409 export_too_many_files / export_too_large from either Export's grant
   // mint (#4988): the zip would pass the import's caps, 10,000 members or 8 GiB,
   // its export_metadata.json counted in both. A backup holds up to 1,000,000
@@ -1590,9 +1594,10 @@ export const en = {
   // The import's caps (issue #4988). Its descriptor is a member too, so a server
   // of 10,000 files is one past the 10,000-member cap, and its bytes count
   // toward the 8 GiB. Its config and backup retention carry over, and a config
-  // value this instance refuses is dropped to its default (issue #4988).
+  // value this instance refuses is dropped to its default. Its schedules carry
+  // over disabled (issue #4988).
   "serverCreate.import.hint":
-    "Upload a ZIP exported from another instance. The name below applies; the source server's EULA acceptance carries over with its files. Its settings and scheduled-backup retention carry over too, except a setting this instance does not allow, such as a memory limit over its maximum, which takes this instance's default. The server's files, with the archive's export_metadata.json, may total up to 8 GiB, and must number fewer than 10,000.",
+    "Upload a ZIP exported from another instance. The name below applies; the source server's EULA acceptance carries over with its files. Its settings and scheduled-backup retention carry over too, except a setting this instance does not allow, such as a memory limit over its maximum, which takes this instance's default. Its schedules carry over turned off: turn on the ones you want in the Schedules tab. The server's files, with the archive's export_metadata.json, may total up to 8 GiB, and must number fewer than 10,000.",
   "serverCreate.import.fileLabel": "Export archive (.zip)",
   "serverCreate.import.submit": "Import server",
   "serverCreate.import.importing": "Importing…",
