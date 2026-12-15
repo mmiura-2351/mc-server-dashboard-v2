@@ -1170,8 +1170,18 @@ async def test_import_of_an_unreadable_archive_creates_nothing(content: bytes) -
 @pytest.mark.parametrize(
     ("members", "fields", "reason"),
     [
-        # An archive this system did not export says nothing of what it is.
-        ({"server.properties": b"motd=hi"}, {}, "missing_server_type"),
+        # A world does not say what ran it, though it says its version
+        # (issue #4988).
+        (
+            {
+                "level.dat": (
+                    Path(__file__).parent / "import_fixtures" / "level-1.20.4.dat"
+                ).read_bytes(),
+                "region/r.0.0.mca": b"r",
+            },
+            {},
+            "missing_server_type",
+        ),
         (
             {"server.properties": b"motd=hi"},
             {"server_type": "paper"},

@@ -197,7 +197,8 @@ branches on exactly one contract:
 - A `503` with `reason: "seed_failed"` from a server create or import adds a
   `server_id` extension member naming the server the request created: its row
   committed, but its working set or, for an import, its plugin rows did not
-  finish. The member tells the caller which server it created, as a `201`
+  finish, or, for an import of an archive from elsewhere, the rows did and the
+  removal of a client-only mod's jar after them did not. The member tells the caller which server it created, as a `201`
   would have, so the Web UI can open it (issue #4068). It is absent when a
   delete removed that server before the request ended, which leaves nothing
   to open (issue #4416). The same reason on other routes does not carry it.
