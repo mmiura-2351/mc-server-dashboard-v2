@@ -1517,6 +1517,16 @@ A server whose working set has **no** `server.properties` at launch gets the
 whole file a new server is created with. Anything else at the name — a link or
 another entry that is not a regular file, one larger than 4 MiB, a permission
 problem — fails the start with an error naming the file, and nothing is written.
+The seed can grow the file: its RCON password has 43 characters, so a file
+that holds a shorter one grows by the difference. So the API refuses a write
+that would leave the file over 4 MiB, as written or once that seed is written
+over it, before it changes anything (issues #5115, #5125): a settings `PATCH`,
+a resource-pack assign or unassign and a file-editor save answer `413
+file_too_large`, as do an import and a creation from a modpack before the
+server exists, and a restore answers `409 backup_unreadable`. A file uploaded,
+renamed or rolled back onto that name in the Files tab, or edited outside the
+API, is not measured so; if it is past 4 MiB at launch, or the start's seed
+takes it past, the start fails as above.
 
 **The exception: a server with no assigned port.** A row with `game_port = NULL`
 (see below) has no seed, so its start writes nothing. The worker publishes the
@@ -3644,7 +3654,7 @@ for them too (CONFIGURATION.md Section 2).
 | The zip directory | 10,000 members' (2 KiB each), judged before the archive is opened, as for an import | `413 file_too_large` |
 | The archive, unpacked | 1 GiB | `413 file_too_large` |
 | A jar in `overrides/` or `server-overrides/` | 512 MiB, the plugin upload's | `413 file_too_large` |
-| A root `server.properties` | 4 MiB | `413 file_too_large` |
+| A root `server.properties` | 4 MiB, also with the server's port and RCON settings written to it and once its first start writes them (#5125) | `413 file_too_large` |
 | `modrinth.index.json` | 2 MiB | `413 modpack_too_large` |
 | Files the index lists | 2,000 | `413 modpack_too_large` |
 | A download URL | 8,192 characters | `422 modpack_host_not_allowed` |

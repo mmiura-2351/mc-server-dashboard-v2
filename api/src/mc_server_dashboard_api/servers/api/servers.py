@@ -1667,6 +1667,14 @@ async def update_server(
     after the commit (#1705), so the row carries the new port while the file may
     not.
 
+    **Size (issue #5125).** The Worker reads at most 4 MiB of
+    ``server.properties`` at start. An edit whose rewrite would leave the file
+    past that, as written or once the next start writes its port and RCON
+    settings over it (a 43-character password over a shorter one), is 413
+    ``file_too_large``, before the commit, so nothing changes. It is measured
+    with the new port for a port change. A store outage on that read, before
+    the commit, is 503 ``storage_unavailable``, with nothing changed.
+
     **Repair (issue #2825).** On a server at rest that no Worker holds, an edit
     rewrites ``server.properties`` to what the row says for what the edit
     carries, wherever the file says otherwise, changed or not: a ``game_port``
@@ -1767,6 +1775,17 @@ async def update_server(
                 recorder, ops.SERVER_UPDATE, authorized, community_id, server_id
             )
         raise _conflict("server_properties_missing") from exc
+    except FileTooLargeError as exc:
+        # The server.properties rewrite would leave the file past 4 MiB, as
+        # written or after the next start (issue #5125): refused before the
+        # commit, so nothing changed and nothing is audited.
+        raise _too_large() from exc
+    except ServerFileStorageUnavailableError as exc:
+        # The store failed the server.properties read before the commit (issue
+        # #5125), as the resource-pack assign's read does (#3233): nothing
+        # changed, so nothing is audited and the same request can be sent again.
+        # A failure after the commit is WorkingSetSeedFailedError instead.
+        raise _service_unavailable("storage_unavailable") from exc
     except ServerNameAlreadyExistsError as exc:
         raise _conflict("server_name_exists") from exc
     except InvalidSlugError as exc:

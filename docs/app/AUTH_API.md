@@ -215,7 +215,10 @@ branches on exactly one contract:
   It carries no other member. It stands in for the route's `401`, so a client
   refreshes its access token and sends the request again. A body past the
   route's own cap is a different `413` reason (`request_too_large`,
-  `file_too_large`, ...) and does not ask for a refresh.
+  `file_too_large`, ...) and does not ask for a refresh. So is a request
+  that would leave a file past its cap, such as a settings `PATCH` or a
+  resource-pack change that would take `server.properties` past 4 MiB
+  (`file_too_large`, issue #5125).
 - A `503` with `reason: "database_unavailable"` can answer any request while
   the API's database is unavailable: it refuses the connection, is full, is
   starting up or shutting down, no pooled connection to it frees up in time, or

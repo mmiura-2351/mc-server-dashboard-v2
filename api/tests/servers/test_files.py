@@ -817,7 +817,6 @@ def _server(
     desired: DesiredState,
     observed: ObservedState,
     worker: uuid.UUID | None = None,
-    game_port: int | None = None,
 ) -> Server:
     return Server(
         id=ServerId(server_id),
@@ -833,7 +832,6 @@ def _server(
         assigned_worker_id=None if worker is None else WorkerId(worker),
         created_at=_NOW,
         updated_at=_NOW,
-        game_port=game_port,
     )
 
 
@@ -2354,19 +2352,15 @@ def _props_writer(
     """A WriteFile over a server whose server.properties holds *current*."""
 
     uow = FakeUnitOfWork()
-    _seed(
-        uow,
-        _server(
-            community_id=community,
-            server_id=server_id,
-            desired=(DesiredState.RUNNING if running_worker else DesiredState.STOPPED),
-            observed=(
-                ObservedState.RUNNING if running_worker else ObservedState.STOPPED
-            ),
-            worker=running_worker,
-            game_port=game_port,
-        ),
+    server = _server(
+        community_id=community,
+        server_id=server_id,
+        desired=(DesiredState.RUNNING if running_worker else DesiredState.STOPPED),
+        observed=(ObservedState.RUNNING if running_worker else ObservedState.STOPPED),
+        worker=running_worker,
     )
+    server.game_port = game_port
+    _seed(uow, server)
     store = FakeFileStore()
     if current is not None:
         store.files["server.properties"] = current
@@ -2450,6 +2444,48 @@ async def test_write_properties_compares_the_start_the_server_gets(
             await write
         assert excinfo.value.key == refused
         assert store.writes == []
+
+
+@pytest.mark.parametrize(
+    ("password_length", "size", "refused"),
+    [(6, MAX_EDIT_BYTES, True), (43, MAX_EDIT_BYTES - 1024, False)],
+    ids=["a_start_takes_it_past_4_mib", "fits"],
+)
+async def test_write_properties_a_start_would_take_past_4_mib_is_too_large(
+    password_length: int, size: int, refused: bool
+) -> None:
+    # The edit is at most 4 MiB, but each start of a server with a port writes
+    # its seed over the file, a 43-character password over a shorter one
+    # (issue #4769). One that seed would take past the 4 MiB the Worker reads
+    # is refused, as one past 4 MiB is, and the file stays as it was (#5125).
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    use_case, store, _ = _props_writer(
+        community=community,
+        server_id=server_id,
+        current=_CURRENT_PROPS,
+        game_port=25565,
+    )
+    keys = _CURRENT_PROPS.replace(
+        b"rcon.password=tok", b"rcon.password=" + b"p" * password_length
+    )
+    incoming = keys + b"#" * (size - len(keys) - 1) + b"\n"
+
+    async def _write() -> None:
+        await use_case(
+            community_id=CommunityId(community),
+            server_id=ServerId(server_id),
+            rel_path="server.properties",
+            content=incoming,
+        )
+
+    if refused:
+        with pytest.raises(FileTooLargeError):
+            await _write()
+        assert store.files == {"server.properties": _CURRENT_PROPS}
+        assert store.writes == []
+    else:
+        await _write()
+        assert store.writes == [("server.properties", incoming)]
 
 
 async def test_write_properties_dropping_rcon_port_is_refused() -> None:

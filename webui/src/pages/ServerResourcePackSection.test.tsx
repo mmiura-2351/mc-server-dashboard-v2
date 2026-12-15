@@ -524,6 +524,51 @@ describe("ServerResourcePackSection — unsettled mutation errors", () => {
   );
 });
 
+describe("ServerResourcePackSection — server.properties past 4 MiB", () => {
+  // The change would take server.properties past 4 MiB, as written or after
+  // the next start, and the API refused it before anything changed (#5125).
+  it.each([
+    ["assign", null],
+    ["unassign", ASSIGNMENT],
+  ] as const)(
+    "toasts what to shorten on a 413 file_too_large (%s)",
+    async (action, assignment) => {
+      routeGet({ assignment });
+      const refused = new ApiError(413, { reason: "file_too_large" });
+      if (action === "assign") {
+        mockApi.post.mockRejectedValue(refused);
+      } else {
+        mockApi.delete.mockRejectedValue(refused);
+      }
+      await openSettings();
+
+      if (action === "assign") {
+        fireEvent.click(
+          await screen.findByRole("button", {
+            name: t("serverDetail.resourcePack.assign"),
+          }),
+        );
+        const select = await screen.findByRole("combobox");
+        fireEvent.change(select, { target: { value: PACK.id } });
+        fireEvent.click(dialogSubmit());
+      } else {
+        fireEvent.click(
+          await screen.findByRole("button", {
+            name: t("serverDetail.resourcePack.remove"),
+          }),
+        );
+        fireEvent.click(removeConfirm());
+      }
+
+      expect(
+        (
+          await screen.findByText(t("serverDetail.error.propertiesTooLarge"))
+        ).closest(".toast"),
+      ).not.toBeNull();
+    },
+  );
+});
+
 describe("ServerResourcePackSection — storage failure", () => {
   // Writing or reading server.properties failed, and the same action is safe
   // to retry (#3278): the assign's write answers 503 seed_failed, the reads and

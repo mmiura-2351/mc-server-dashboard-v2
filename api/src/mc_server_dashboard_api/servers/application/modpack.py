@@ -55,6 +55,7 @@ from mc_server_dashboard_api.servers.application.catalog import (
 )
 from mc_server_dashboard_api.servers.application.export_import import (
     _refuse_a_costly_directory,
+    _refuse_oversized_properties,
     add_plugin_rows,
     publish_working_set,
     refuse_file_and_directory,
@@ -235,6 +236,10 @@ class CreateServerFromModpack:
     6. Each file is fetched and checked against its SHA-512, one at a time. A
        jar is written to the plugin cache, and its manifest read; any other
        file is added to the spill.
+    7. The pack's ``server.properties``, with the keys the publish writes and
+       once the server's first start has written its seed over it, must stay
+       at most 4 MiB, as the import's must (issue #5125). One that does not is
+       :class:`FileTooLargeError`.
 
     Then :class:`CreateServer` creates the row, with ``new_server_defaults``,
     publishes the working set in ``populate`` and adds the plugin rows in
@@ -501,6 +506,21 @@ class CreateServerFromModpack:
                     writes.append((path, member))
             elif working_set_present(enabled=True, side=row_jar.side):
                 writes.append((path, row_jar.member or row_jar.sha256))
+        # The keys the publish writes, and the server's first start, must not
+        # take the pack's server.properties past 4 MiB (issue #5125), judged
+        # before the row, as the import judges it, with the password it gets.
+        rcon_password = self.create_server.token_generator()
+        await run_archive_validation(
+            _refuse_oversized_properties,
+            spill,
+            [
+                (path, source)
+                for path, source in writes
+                if isinstance(source, SpilledMember)
+            ],
+            port_range=self.create_server.port_range,
+            rcon_password=rcon_password,
+        )
 
         async def populate(server: Server, lock: HeldLifecycleLock) -> None:
             await publish_working_set(
@@ -509,7 +529,7 @@ class CreateServerFromModpack:
                 server_id=server.id,
                 game_port=server.game_port,
                 files=self._files(writes, spill=spill, deadline=deadline),
-                rcon_password=self.create_server.token_generator,
+                rcon_password=lambda: rcon_password,
                 lock=lock,
             )
 

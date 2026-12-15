@@ -665,6 +665,9 @@ export const ja: Record<TranslationKey, string> = {
   // four are reachable here.
   "serverDetail.error.configTooLarge":
     "設定の上書きが大きすぎます。全体で64KiB以内に収まるよう、値を短くするか削除してください。",
+  // See en.ts (#5125).
+  "serverDetail.error.propertiesTooLarge":
+    "この変更を適用すると、server.properties がサーバーの起動時に読める上限の 4 MiB を超えます（書き込んだ時点、または次回の起動時にポートと RCON の設定が書き込まれた時点で）。変更は行われていません。ファイルタブで server.properties を短くしてから、もう一度お試しください。",
   "serverDetail.error.configNullValue":
     "値が null になっている上書きがあります。実際の値を入力するか、その行を削除してください。",
   "serverDetail.error.configInvalidShape":
@@ -1100,7 +1103,7 @@ export const ja: Record<TranslationKey, string> = {
     "ファイルサイズが512 MiBのアップロード上限を超えています。",
   "files.error.notFound": "ファイルまたはディレクトリが見つかりません。",
   "files.error.fileTooLarge":
-    "ファイルサイズが上限を超えています（アップロード: 512 MiB、編集: 4 MiB）。",
+    "ファイルサイズが上限を超えています（アップロード: 512 MiB、編集: 4 MiB）。server.properties の編集は、次回の起動時にポートと RCON の設定が書き込まれた後も 4 MiB 以内に収まる必要があります。",
   "files.error.invalidPath": "ファイルパスが無効です。",
   "files.error.isDirectory":
     "ディレクトリをファイルとして開くことはできません。",
@@ -1474,7 +1477,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.modpack.error.uploadFailed":
     "アップロードが完了する前に止まりました。もう一度試す前にサーバー一覧を確認してください。Modrinth にある大きなパックは、代わりに検索から選んでください。その場合はダッシュボードが自らダウンロードします。",
   "serverCreate.modpack.error.file_too_large":
-    "そのモッドパックは大きすぎます。.mrpack は 512 MiB 以下、エントリ数 10,000 以下、展開後 1 GiB 以下で、overrides 内の jar は 512 MiB 以下、server.properties は 4 MiB 以下である必要があります。サーバーは作成されていません。",
+    "そのモッドパックは大きすぎます。.mrpack は 512 MiB 以下、エントリ数 10,000 以下、展開後 1 GiB 以下で、overrides 内の jar は 512 MiB 以下、server.properties は新しいサーバーのポートと RCON の設定を書き込んでも 4 MiB 以下である必要があります。サーバーは作成されていません。",
   "serverCreate.modpack.error.modpack_too_large":
     "そのモッドパックはインストールする内容が多すぎます。インデックスは 2 MiB 以下、ファイル数は 2,000 以下、ダウンロード量は 2 GiB 以下である必要があります。サーバーは作成されていません。",
   "serverCreate.modpack.error.invalid_archive":
