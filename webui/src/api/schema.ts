@@ -594,6 +594,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/communities/{community_id}/modpacks/projects/{project_id_or_slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Modpack Project
+         * @description A modpack project on Modrinth and every version of it (server:create, #4987).
+         *
+         *     Each version carries its ``loaders`` and ``game_versions``. A version for a
+         *     loader no server type runs is listed too; a creation from it is 422
+         *     ``unsupported_modpack_loader``. An id over 64 characters is a 422 before
+         *     Modrinth is asked. 404 ``catalog_project_not_found`` when
+         *     Modrinth has no such project, 502 ``catalog_upstream_failed`` when it fails.
+         */
+        get: operations["get_modpack_project_api_communities__community_id__modpacks_projects__project_id_or_slug__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/communities/{community_id}/modpacks/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Modpacks
+         * @description Search Modrinth for modpacks to create a server from (server:create, #4987).
+         *
+         *     The hits are modpack projects with a version for Fabric or Forge, the
+         *     loaders a pack can make a server of. A ``q`` over 256 characters is a 422
+         *     before Modrinth is asked. 502 ``catalog_upstream_failed`` when Modrinth
+         *     fails.
+         */
+        get: operations["search_modpacks_api_communities__community_id__modpacks_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/communities/{community_id}/player-profiles/{username}": {
         parameters: {
             query?: never;
@@ -877,6 +928,41 @@ export interface paths {
          *     failure after the row is created is 503 ``seed_failed``, as for an import.
          */
         post: operations["create_server_from_modpack_api_communities__community_id__servers_modpack_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/communities/{community_id}/servers/modpack/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Server From Catalog Modpack
+         * @description Create a server from a pack's version on Modrinth (server:create, #4987).
+         *
+         *     JSON: ``project_id`` (the id or slug) and ``version_id`` name the version,
+         *     as the two read routes list them; ``name``, ``accept_eula`` and
+         *     ``memory_limit_mb`` are create's. The API fetches the version's
+         *     ``.mrpack``, its primary file or else its first, from ``cdn.modrinth.com``
+         *     as it fetches a pack's files, and checks it against the SHA-512 Modrinth
+         *     gives (502 ``checksum_mismatch``). The pack is then created from as the
+         *     upload route creates from an uploaded one, with the same answer and every
+         *     refusal of that route, each leaving no server. Beside them: 404
+         *     ``catalog_project_not_found`` when the project, the version or a
+         *     ``.mrpack`` in it is not on Modrinth, after the name and memory-limit
+         *     checks; 413 ``file_too_large`` when the ``.mrpack`` is over 512 MiB, the
+         *     download stopped there; and 502 ``catalog_upstream_failed`` when Modrinth
+         *     or the download fails. The download counts toward the archive-upload slot
+         *     the creation holds.
+         */
+        post: operations["create_server_from_catalog_modpack_api_communities__community_id__servers_modpack_catalog_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1469,6 +1555,64 @@ export interface paths {
          *     incomplete transfer rather than a complete ``mods.zip`` (issue #3321).
          */
         head: operations["download_client_modpack_api_communities__community_id__servers__server_id__client_mods_download_head"];
+        patch?: never;
+        trace?: never;
+    };
+    "/api/communities/{community_id}/servers/{server_id}/client-mods/mrpack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Client Mrpack
+         * @description Download a server's client mods as a Modrinth modpack (plugin:read, #4990).
+         *
+         *     The mods of ``mods.zip``, as ``<server name>.mrpack``: an index naming the
+         *     Minecraft version and the loader build a start resolves, which lists each
+         *     jar Modrinth hosts for the launcher to download, and embeds the others. A
+         *     Paper or vanilla server is ``422`` ``unsupported_server_type``.
+         *
+         *     The ``GET`` begins the pack before the headers, as the ``mods.zip`` download
+         *     does, so these answer a status and no pack: ``502``
+         *     ``catalog_upstream_failed`` when the Modrinth lookup fails, ``503``
+         *     ``catalog_unavailable`` when the loader version cannot be resolved, and, for
+         *     the first embedded jar, ``409`` ``plugin_jar_missing`` and ``503``
+         *     ``storage_unavailable``. A later embedded jar missing or unreachable closes
+         *     the connection before the pack's final chunk.
+         *
+         *     **Probe**: a ``HEAD`` answers with the ``GET``'s headers and no body. It
+         *     resolves no loader, looks nothing up and opens no jar. Neither declares a
+         *     ``Content-Length``, and neither is audited, as for ``mods.zip``.
+         */
+        get: operations["download_client_mrpack_api_communities__community_id__servers__server_id__client_mods_mrpack_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        /**
+         * Download Client Mrpack
+         * @description Download a server's client mods as a Modrinth modpack (plugin:read, #4990).
+         *
+         *     The mods of ``mods.zip``, as ``<server name>.mrpack``: an index naming the
+         *     Minecraft version and the loader build a start resolves, which lists each
+         *     jar Modrinth hosts for the launcher to download, and embeds the others. A
+         *     Paper or vanilla server is ``422`` ``unsupported_server_type``.
+         *
+         *     The ``GET`` begins the pack before the headers, as the ``mods.zip`` download
+         *     does, so these answer a status and no pack: ``502``
+         *     ``catalog_upstream_failed`` when the Modrinth lookup fails, ``503``
+         *     ``catalog_unavailable`` when the loader version cannot be resolved, and, for
+         *     the first embedded jar, ``409`` ``plugin_jar_missing`` and ``503``
+         *     ``storage_unavailable``. A later embedded jar missing or unreachable closes
+         *     the connection before the pack's final chunk.
+         *
+         *     **Probe**: a ``HEAD`` answers with the ``GET``'s headers and no body. It
+         *     resolves no loader, looks nothing up and opens no jar. Neither declares a
+         *     ``Content-Length``, and neither is audited, as for ``mods.zip``.
+         */
+        head: operations["download_client_mrpack_api_communities__community_id__servers__server_id__client_mods_mrpack_head"];
         patch?: never;
         trace?: never;
     };
@@ -4532,6 +4676,27 @@ export interface components {
             /** Missing */
             missing: string[];
         };
+        /**
+         * ModpackCatalogCreateRequest
+         * @description A pack's version on Modrinth to create a server from (issue #4987).
+         *
+         *     ``project_id`` is the project's id or slug.
+         */
+        ModpackCatalogCreateRequest: {
+            /**
+             * Accept Eula
+             * @default false
+             */
+            accept_eula: boolean;
+            /** Memory Limit Mb */
+            memory_limit_mb?: number | null;
+            /** Name */
+            name: string;
+            /** Project Id */
+            project_id: string;
+            /** Version Id */
+            version_id: string;
+        };
         /** ModpackServerResponse */
         ModpackServerResponse: {
             modpack: components["schemas"]["ModpackSummary"];
@@ -7515,6 +7680,109 @@ export interface operations {
             };
         };
     };
+    get_modpack_project_api_communities__community_id__modpacks_projects__project_id_or_slug__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                community_id: string;
+                project_id_or_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogProjectDetailResponse"];
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    search_modpacks_api_communities__community_id__modpacks_search_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                community_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogSearchListResponse"];
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     look_up_player_api_communities__community_id__player_profiles__username__get: {
         parameters: {
             query?: never;
@@ -7986,6 +8254,59 @@ export interface operations {
         requestBody: {
             content: {
                 "multipart/form-data": components["schemas"]["Body_create_server_from_modpack_api_communities__community_id__servers_modpack_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModpackServerResponse"];
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_server_from_catalog_modpack_api_communities__community_id__servers_modpack_catalog_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                community_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModpackCatalogCreateRequest"];
             };
         };
         responses: {
@@ -9029,6 +9350,106 @@ export interface operations {
                 };
                 content: {
                     "application/zip": string;
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    download_client_mrpack_api_communities__community_id__servers__server_id__client_mods_mrpack_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                community_id: string;
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-modrinth-modpack+zip": string;
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    download_client_mrpack_api_communities__community_id__servers__server_id__client_mods_mrpack_head: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                community_id: string;
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-modrinth-modpack+zip": string;
                 };
             };
             /** @description No valid credential */

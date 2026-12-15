@@ -31,6 +31,7 @@ from mc_server_dashboard_api.dependencies import (
     get_check_plugin_update,
     get_check_updates,
     get_download_client_modpack,
+    get_download_client_mrpack,
     get_get_plugin,
     get_install_plugin,
     get_list_client_mods,
@@ -51,6 +52,7 @@ from mc_server_dashboard_api.http_body_limit import (
     RequestBodyLimitRoute,
     request_body_limit,
 )
+from mc_server_dashboard_api.http_content_disposition import content_disposition
 from mc_server_dashboard_api.http_datetime import UtcDatetime
 from mc_server_dashboard_api.http_head import head_response
 from mc_server_dashboard_api.http_problem import ProblemException, problem
@@ -70,7 +72,11 @@ from mc_server_dashboard_api.servers.application.catalog import (
 )
 from mc_server_dashboard_api.servers.application.client_modpack import (
     DownloadClientModpack,
+    DownloadClientMrpack,
     ListClientMods,
+)
+from mc_server_dashboard_api.servers.application.mrpack import (
+    MEDIA_TYPE as MRPACK_MEDIA_TYPE,
 )
 from mc_server_dashboard_api.servers.application.plugin_resolution import (
     ApplyPluginResolution,
@@ -126,6 +132,9 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     is_valid_plugin_filename,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
+from mc_server_dashboard_api.servers.domain.version_validator import (
+    CatalogUnavailableError,
+)
 
 router = APIRouter(route_class=RequestBodyLimitRoute)
 
@@ -1682,6 +1691,89 @@ def _client_modpack_headers() -> dict[str, str]:
         # not this one today) (issue #2519).
         "Cache-Control": "no-store",
     }
+
+
+_CLIENT_MODS_MRPACK_PATH = (
+    "/communities/{community_id}/servers/{server_id}/client-mods/mrpack"
+)
+
+
+@router.get(
+    _CLIENT_MODS_MRPACK_PATH,
+    response_class=StreamingResponse,
+    responses={status.HTTP_200_OK: binary_openapi_response(MRPACK_MEDIA_TYPE)},
+)
+@router.head(
+    _CLIENT_MODS_MRPACK_PATH,
+    response_class=StreamingResponse,
+    responses={status.HTTP_200_OK: binary_openapi_response(MRPACK_MEDIA_TYPE)},
+)
+async def download_client_mrpack(
+    request: Request,
+    community_id: uuid.UUID,
+    server_id: uuid.UUID,
+    _authorized: Annotated[
+        object,
+        Depends(
+            require_permission(
+                Permission("plugin:read"),
+                resource_type=_SERVER_RESOURCE_TYPE,
+                resource_id_param="server_id",
+            )
+        ),
+    ],
+    use_case: Annotated[DownloadClientMrpack, Depends(get_download_client_mrpack)],
+) -> StreamingResponse:
+    """Download a server's client mods as a Modrinth modpack (plugin:read, #4990).
+
+    The mods of ``mods.zip``, as ``<server name>.mrpack``: an index naming the
+    Minecraft version and the loader build a start resolves, which lists each
+    jar Modrinth hosts for the launcher to download, and embeds the others. A
+    Paper or vanilla server is ``422`` ``unsupported_server_type``.
+
+    The ``GET`` begins the pack before the headers, as the ``mods.zip`` download
+    does, so these answer a status and no pack: ``502``
+    ``catalog_upstream_failed`` when the Modrinth lookup fails, ``503``
+    ``catalog_unavailable`` when the loader version cannot be resolved, and, for
+    the first embedded jar, ``409`` ``plugin_jar_missing`` and ``503``
+    ``storage_unavailable``. A later embedded jar missing or unreachable closes
+    the connection before the pack's final chunk.
+
+    **Probe**: a ``HEAD`` answers with the ``GET``'s headers and no body. It
+    resolves no loader, looks nothing up and opens no jar. Neither declares a
+    ``Content-Length``, and neither is audited, as for ``mods.zip``.
+    """
+
+    try:
+        pack = await use_case(
+            community_id=CommunityId(community_id),
+            server_id=ServerId(server_id),
+        )
+    except ServerNotFoundError as exc:
+        raise _not_found() from exc
+    except UnsupportedPluginServerTypeError as exc:
+        raise _unprocessable("unsupported_server_type") from exc
+    headers = {
+        "Content-Disposition": content_disposition(f"{pack.server_name}.mrpack"),
+        # As for ``mods.zip`` (issue #2491).
+        "Cache-Control": "no-store",
+    }
+    if request.method == "HEAD":
+        # The pack's stream is never begun (issue #2560).
+        return head_response(media_type=MRPACK_MEDIA_TYPE, headers=headers)
+    try:
+        stream = await started(pack.stream)
+    except CatalogUpstreamFailedError as exc:
+        raise _bad_gateway("catalog_upstream_failed") from exc
+    except CatalogUnavailableError as exc:
+        raise _service_unavailable("catalog_unavailable") from exc
+    except PluginCacheBlobNotFoundError as exc:
+        raise _jar_missing() from exc
+    except PluginCacheStorageUnavailableError as exc:
+        raise _service_unavailable("storage_unavailable") from exc
+    return ClosingStreamingResponse(
+        stream, media_type=MRPACK_MEDIA_TYPE, headers=headers
+    )
 
 
 async def _record_plugin(
