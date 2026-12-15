@@ -193,7 +193,11 @@ class _FakeExport:
         self.stream_started = False
 
     async def __call__(
-        self, *, community_id: ServersCommunityId, server_id: ServerId
+        self,
+        *,
+        community_id: ServersCommunityId,
+        server_id: ServerId,
+        with_schedules: bool = False,
     ) -> ServerExport:
         if self._error is not None:
             raise self._error
@@ -218,7 +222,11 @@ class _FakeResolveExport:
         self._error = error
 
     async def __call__(
-        self, *, community_id: ServersCommunityId, server_id: ServerId
+        self,
+        *,
+        community_id: ServersCommunityId,
+        server_id: ServerId,
+        with_schedules: bool = False,
     ) -> None:
         if self._error is not None:
             raise self._error
@@ -748,6 +756,66 @@ def test_export_of_more_schedules_than_the_import_takes_is_409_and_audits_denied
     assert [(e.operation, e.outcome) for e in recorder.events] == [
         (ops.SERVER_EXPORT, Outcome.DENIED)
     ]
+
+
+class _AllButScheduleRead(PermissionChecker):
+    async def can(
+        self, *, user: AuthUser, operation: Permission, resource: ResourceRef
+    ) -> bool:
+        return operation.value != "schedule:read"
+
+
+@pytest.mark.parametrize("reads_schedules", [True, False])
+def test_export_carries_schedules_only_for_a_holder_of_schedule_read(
+    reads_schedules: bool,
+) -> None:
+    # A schedule carries console commands and warning text, which the schedule
+    # routes show only behind schedule:read, and the file:read an export needs
+    # does not imply it. So the grant's pre-flight and the download it redeems
+    # write the schedules only for a caller who holds it too (issue #4988).
+    community = uuid.uuid4()
+    server = _server_entity(community_id=community)
+    uow = ServersFakeUnitOfWork()
+    uow.servers.seed(server)
+    uow.schedules.seed(
+        Schedule(
+            id=ScheduleId.new(),
+            server_id=server.id,
+            name="greet",
+            action=ScheduleAction.COMMAND,
+            cadence=Cadence.from_cron("0 4 * * *"),
+            enabled=True,
+            created_at=_NOW,
+            updated_at=_NOW,
+            command="say hello",
+        )
+    )
+    store = FakeFileStore()
+    app = _app(
+        member=True,
+        allow=True,
+        export=ExportServer(uow=uow, clock=ServersFakeClock(_NOW), file_store=store),
+        resolve_export=ResolveServerExport(
+            uow=uow, clock=ServersFakeClock(_NOW), file_store=store
+        ),
+    )
+    if not reads_schedules:
+        cast(FastAPI, app).dependency_overrides[get_permission_checker] = (
+            _AllButScheduleRead
+        )
+    client = _client(app)
+    minted = _mint(client, community, server.id.value)
+    assert minted.status_code == 200
+
+    resp = client.get(minted.json()["download_url"])
+
+    assert resp.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+        metadata = json.loads(zf.read(EXPORT_METADATA_FILENAME))
+    if reads_schedules:
+        assert [entry["command"] for entry in metadata["schedules"]] == ["say hello"]
+    else:
+        assert "schedules" not in metadata
 
 
 def test_export_without_any_credential_is_401() -> None:

@@ -1606,10 +1606,13 @@ export interface paths {
          *     not finish is 409 ``creation_incomplete`` (issue #4069): its archive would
          *     import as a whole server that can start. The zip carries the working set plus
          *     an ``export_metadata.json`` descriptor, which holds the server's ``config``,
-         *     less the keys only a start writes, its ``backup_retention`` and its
-         *     schedules, which an import creates disabled (issue #4988). One the import
+         *     less the keys only a start writes, and its ``backup_retention`` (issue
+         *     #4988). It holds the server's schedules, which an import creates disabled,
+         *     only when the caller also holds ``schedule:read`` on the server: they carry
+         *     console commands and warning text. Without it the descriptor has none, and
+         *     the import creates none (issue #4988). One the import
          *     would refuse as past its 2 MiB cap is 409 ``export_metadata_too_large``,
-         *     before any byte is sent (issue #5025), and a server of more than the 1,000
+         *     before any byte is sent (issue #5025), and one of more than the 1,000
          *     schedules an import re-creates is 409 ``export_too_many_schedules`` (issue
          *     #4988). So is a zip past the import's archive caps (issue #4988): more
          *     than 10,000 members, the descriptor among them, so more than 9,999 files, is
@@ -1667,10 +1670,13 @@ export interface paths {
          *     not finish is 409 ``creation_incomplete`` (issue #4069): its archive would
          *     import as a whole server that can start. The zip carries the working set plus
          *     an ``export_metadata.json`` descriptor, which holds the server's ``config``,
-         *     less the keys only a start writes, its ``backup_retention`` and its
-         *     schedules, which an import creates disabled (issue #4988). One the import
+         *     less the keys only a start writes, and its ``backup_retention`` (issue
+         *     #4988). It holds the server's schedules, which an import creates disabled,
+         *     only when the caller also holds ``schedule:read`` on the server: they carry
+         *     console commands and warning text. Without it the descriptor has none, and
+         *     the import creates none (issue #4988). One the import
          *     would refuse as past its 2 MiB cap is 409 ``export_metadata_too_large``,
-         *     before any byte is sent (issue #5025), and a server of more than the 1,000
+         *     before any byte is sent (issue #5025), and one of more than the 1,000
          *     schedules an import re-creates is 409 ``export_too_many_schedules`` (issue
          *     #4988). So is a zip past the import's archive caps (issue #4988): more
          *     than 10,000 members, the descriptor among them, so more than 9,999 files, is
@@ -1742,9 +1748,11 @@ export interface paths {
          *     once the Web UI mints first the download is never reached, and the denial
          *     would otherwise vanish from the audit log. The pre-flight also builds the
          *     descriptor, so one the import would refuse is the download's 409
-         *     ``export_metadata_too_large`` (issue #5025), and a server of more schedules
+         *     ``export_metadata_too_large`` (issue #5025), and one of more schedules
          *     than the import re-creates is the download's 409
-         *     ``export_too_many_schedules`` (issue #4988). It also counts the zip's
+         *     ``export_too_many_schedules`` (issue #4988). It holds the schedules, as the
+         *     download's does, only when the caller holds ``schedule:read`` on the server.
+         *     It also counts the zip's
          *     members, so one past the import's archive caps is the download's 409
          *     ``export_too_many_files`` or ``export_too_large`` (issue #4988). The count
          *     lists the working set, which the zip does first, so a store outage is the

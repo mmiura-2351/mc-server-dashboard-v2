@@ -50,9 +50,16 @@ from mc_server_dashboard_api.audit.domain.recorder import AuditRecorder
 
 # ``Permission`` is community-context-owned (the catalog lives there); the servers
 # routes reference the ``server:*`` codes through it, as the community routes do.
+from mc_server_dashboard_api.community.domain.permission_checker import (
+    PermissionChecker,
+)
 from mc_server_dashboard_api.community.domain.value_objects import (
     AuthUser,
     Permission,
+    ResourceRef,
+)
+from mc_server_dashboard_api.community.domain.value_objects import (
+    CommunityId as AuthzCommunityId,
 )
 from mc_server_dashboard_api.community.domain.value_objects import (
     UserId as CommunityUserId,
@@ -72,6 +79,7 @@ from mc_server_dashboard_api.dependencies import (
     get_import_server,
     get_list_game_sessions,
     get_list_servers,
+    get_permission_checker,
     get_read_server,
     get_read_server_worker,
     get_release_held_server,
@@ -1137,6 +1145,30 @@ async def list_sessions(
     )
 
 
+async def _reads_schedules(
+    checker: PermissionChecker,
+    user: AuthUser,
+    community_id: uuid.UUID,
+    server_id: uuid.UUID,
+) -> bool:
+    """Whether ``user`` holds ``schedule:read`` on the server (issue #4988).
+
+    An export carries the server's schedules only then: they hold console
+    commands and warning text, which the schedule routes show only behind that
+    permission, and the ``file:read`` the export needs does not imply it.
+    """
+
+    return await checker.can(
+        user=user,
+        operation=Permission("schedule:read"),
+        resource=ResourceRef(
+            community_id=AuthzCommunityId(community_id),
+            resource_type=_SERVER_RESOURCE_TYPE,
+            resource_id=server_id,
+        ),
+    )
+
+
 @router.get(
     _EXPORT_PATH,
     response_class=StreamingResponse,
@@ -1158,6 +1190,7 @@ async def export_server(
         ),
     ],
     use_case: Annotated[ExportServer, Depends(get_export_server)],
+    checker: Annotated[PermissionChecker, Depends(get_permission_checker)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> StreamingResponse:
     """Export a whole server as a streamed ZIP at rest (issue #274).
@@ -1170,10 +1203,13 @@ async def export_server(
     not finish is 409 ``creation_incomplete`` (issue #4069): its archive would
     import as a whole server that can start. The zip carries the working set plus
     an ``export_metadata.json`` descriptor, which holds the server's ``config``,
-    less the keys only a start writes, its ``backup_retention`` and its
-    schedules, which an import creates disabled (issue #4988). One the import
+    less the keys only a start writes, and its ``backup_retention`` (issue
+    #4988). It holds the server's schedules, which an import creates disabled,
+    only when the caller also holds ``schedule:read`` on the server: they carry
+    console commands and warning text. Without it the descriptor has none, and
+    the import creates none (issue #4988). One the import
     would refuse as past its 2 MiB cap is 409 ``export_metadata_too_large``,
-    before any byte is sent (issue #5025), and a server of more than the 1,000
+    before any byte is sent (issue #5025), and one of more than the 1,000
     schedules an import re-creates is 409 ``export_too_many_schedules`` (issue
     #4988). So is a zip past the import's archive caps (issue #4988): more
     than 10,000 members, the descriptor among them, so more than 9,999 files, is
@@ -1220,6 +1256,9 @@ async def export_server(
         export = await use_case(
             community_id=CommunityId(community_id),
             server_id=ServerId(server_id),
+            with_schedules=await _reads_schedules(
+                checker, authorized, community_id, server_id
+            ),
         )
     except ServerNotFoundError as exc:
         raise _not_found() from exc
@@ -1363,6 +1402,7 @@ async def issue_export_download_grant(
         ),
     ],
     use_case: Annotated[ResolveServerExport, Depends(get_resolve_server_export)],
+    checker: Annotated[PermissionChecker, Depends(get_permission_checker)],
     tokens: Annotated[TokenService, Depends(get_token_service)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> ServerExportDownloadGrantResponse:
@@ -1382,9 +1422,11 @@ async def issue_export_download_grant(
     once the Web UI mints first the download is never reached, and the denial
     would otherwise vanish from the audit log. The pre-flight also builds the
     descriptor, so one the import would refuse is the download's 409
-    ``export_metadata_too_large`` (issue #5025), and a server of more schedules
+    ``export_metadata_too_large`` (issue #5025), and one of more schedules
     than the import re-creates is the download's 409
-    ``export_too_many_schedules`` (issue #4988). It also counts the zip's
+    ``export_too_many_schedules`` (issue #4988). It holds the schedules, as the
+    download's does, only when the caller holds ``schedule:read`` on the server.
+    It also counts the zip's
     members, so one past the import's archive caps is the download's 409
     ``export_too_many_files`` or ``export_too_large`` (issue #4988). The count
     lists the working set, which the zip does first, so a store outage is the
@@ -1398,6 +1440,9 @@ async def issue_export_download_grant(
         await use_case(
             community_id=CommunityId(community_id),
             server_id=ServerId(server_id),
+            with_schedules=await _reads_schedules(
+                checker, authorized, community_id, server_id
+            ),
         )
     except ServerNotFoundError as exc:
         raise _not_found() from exc

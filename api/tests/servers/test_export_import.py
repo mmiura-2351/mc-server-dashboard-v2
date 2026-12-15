@@ -573,7 +573,9 @@ async def test_export_then_import_carries_schedules_disabled() -> None:
     archive = await _drain(
         (
             await export(
-                community_id=CommunityId(community), server_id=ServerId(src_id)
+                community_id=CommunityId(community),
+                server_id=ServerId(src_id),
+                with_schedules=True,
             )
         ).stream
     )

@@ -747,8 +747,10 @@ export const en = {
   // Danger zone.
   "serverDetail.danger.heading": "Danger zone",
   "serverDetail.danger.exportTitle": "Export server",
+  // The descriptor carries the schedules only for a holder of schedule:read
+  // on the server (#4988).
   "serverDetail.danger.exportDesc":
-    "Download all of the server's files as a ZIP archive.",
+    "Download all of the server's files as a ZIP archive. It includes the server's schedules only if you can view them.",
   "serverDetail.danger.exportButton": "Export ZIP",
   "serverDetail.danger.deleteTitle": "Delete server",
   "serverDetail.danger.deleteDesc":
@@ -776,11 +778,11 @@ export const en = {
   "serverDetail.exportStorageUnavailable":
     "Could not prepare the export: the storage that holds the server's files is unavailable right now. Try again shortly. If it keeps failing, ask a platform administrator to check the storage.",
   // 409 export_metadata_too_large from either Export's grant mint (#5025): the
-  // archive's plugin descriptor would pass the 2 MiB an import reads, so the
-  // export is refused rather than written for its import to refuse. No retry
-  // clears it; fewer plugin rows do.
+  // archive's descriptor would pass the 2 MiB an import reads, so the export is
+  // refused rather than written for its own import to refuse. No retry clears
+  // it; fewer plugin rows or schedules do (#4988).
   "serverDetail.exportMetadataTooLarge":
-    "Could not export the server: the details of its plugins or mods are too large for an import to read, so nothing was exported. Remove some plugins or mods, then export again.",
+    "Could not export the server: the details of its plugins or mods, or of its schedules, are too large for an import to read, so nothing was exported. Remove some plugins, mods or schedules, then export again.",
   // 409 export_too_many_schedules from either Export's grant mint (#4988): the
   // import re-creates at most 1,000 schedules. Fewer schedules clear it.
   "serverDetail.exportTooManySchedules":

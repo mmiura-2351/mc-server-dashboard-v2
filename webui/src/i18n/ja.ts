@@ -608,7 +608,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.danger.heading": "危険な操作",
   "serverDetail.danger.exportTitle": "サーバーをエクスポート",
   "serverDetail.danger.exportDesc":
-    "サーバーのすべてのファイルをZIPアーカイブとしてダウンロードします。",
+    "サーバーのすべてのファイルをZIPアーカイブとしてダウンロードします。サーバーのスケジュールは、閲覧できる場合にのみ含まれます。",
   "serverDetail.danger.exportButton": "ZIPをエクスポート",
   "serverDetail.danger.deleteTitle": "サーバーを削除",
   "serverDetail.danger.deleteDesc":
@@ -629,7 +629,7 @@ export const ja: Record<TranslationKey, string> = {
     "エクスポートを準備できませんでした: サーバーのファイルを保管しているストレージを現在利用できません。しばらくしてから再試行してください。解決しない場合は、プラットフォーム管理者にストレージの確認を依頼してください。",
   // 409 export_metadata_too_large on either Export's grant mint (#5025); see en.ts.
   "serverDetail.exportMetadataTooLarge":
-    "サーバーをエクスポートできませんでした: プラグインやModの情報が大きすぎてインポートで読み込めないため、何もエクスポートしていません。プラグインやModをいくつか削除してから、もう一度エクスポートしてください。",
+    "サーバーをエクスポートできませんでした: プラグインやMod、またはスケジュールの情報が大きすぎてインポートで読み込めないため、何もエクスポートしていません。プラグイン、Mod、スケジュールのいずれかをいくつか削除してから、もう一度エクスポートしてください。",
   // 409 export_too_many_schedules on either Export's grant mint (#4988); see en.ts.
   "serverDetail.exportTooManySchedules":
     "サーバーをエクスポートできませんでした: スケジュールの数がインポートで扱える 1,000 個を超えているため、何もエクスポートしていません。スケジュールをいくつか削除してから、もう一度エクスポートしてください。",

@@ -54,7 +54,7 @@ import logging
 import math
 import uuid
 import zipfile
-from collections.abc import AsyncIterator, Callable, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import PurePosixPath
@@ -149,6 +149,7 @@ from mc_server_dashboard_api.servers.domain.schedule import (
     DEFAULT_TIMEZONE,
     Schedule,
     ScheduleAction,
+    ScheduleId,
 )
 from mc_server_dashboard_api.servers.domain.server_properties import (
     apply_platform_properties,
@@ -540,7 +541,8 @@ class ResolveServerExport:
     would refuse is the download's :class:`ExportMetadataTooLargeError` here too
     (issue #5025), and a server of more schedules than the import re-creates is
     its :class:`ExportTooManySchedulesError` (issue #4988). The export logs the
-    fields its entries give up, so this does not.
+    fields its entries give up, so this does not. ``with_schedules`` is the
+    export's: the schedules are read, counted and written only when it is set.
 
     Last it counts the members of the archive the export would write and their
     bytes, so one past the import's caps is the download's
@@ -559,11 +561,21 @@ class ResolveServerExport:
     max_decompressed_bytes: int = MAX_DECOMPRESSED_BYTES
     max_entries: int = MAX_ARCHIVE_ENTRIES
 
-    async def __call__(self, *, community_id: CommunityId, server_id: ServerId) -> None:
+    async def __call__(
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        with_schedules: bool = False,
+    ) -> None:
         async with self.uow:
             server = await _load(self.uow, community_id, server_id)
             plugins = await self.uow.plugins.list_for_server(server_id)
-            schedules = await self.uow.schedules.list_for_server(server_id)
+            schedules = (
+                await self.uow.schedules.list_for_server(server_id)
+                if with_schedules
+                else None
+            )
         if server.creation_incomplete:
             raise ServerCreationIncompleteError(str(server_id.value))
         if not server.is_quiescent():
@@ -607,7 +619,11 @@ class ExportServer:
     ``export_metadata.json`` descriptor whose ``exported_at`` is read from the
     :class:`Clock` seam. The descriptor carries the row's ``config``, less the
     keys only a start writes (``SYSTEM_JAR_CONFIG_FIELDS``), its
-    ``backup_retention`` and its schedules (issue #4988).
+    ``backup_retention``, and, when ``with_schedules`` is set, its schedules
+    (issue #4988). The caller sets it only for an exporter who may read them,
+    who holds ``schedule:read`` on the server: they carry console commands and
+    warning text, and the ``file:read`` an export needs does not imply it.
+    Unset, the descriptor has no ``schedules``, and the import creates none.
 
     A server whose create seed or import did not finish is
     :class:`ServerCreationIncompleteError` (issue #4069): its working set is only
@@ -620,9 +636,9 @@ class ExportServer:
     (:func:`_fitted_plugin_entries`, issue #5020). One that does not fit once
     they have none left to give up is :class:`ExportMetadataTooLargeError`,
     raised before the stream exists, so no byte of the archive is sent (issue
-    #5025). A server of more than ``_MAX_SCHEDULE_ENTRIES`` schedules, which
-    the import would refuse, is :class:`ExportTooManySchedulesError` the same
-    way (issue #4988).
+    #5025). With ``with_schedules`` set, a server of more than
+    ``_MAX_SCHEDULE_ENTRIES`` schedules, which the import would refuse, is
+    :class:`ExportTooManySchedulesError` the same way (issue #4988).
 
     So is an archive past the import's caps (issue #4988): more than
     ``max_entries`` members, the descriptor among them, is
@@ -641,12 +657,20 @@ class ExportServer:
     max_entries: int = MAX_ARCHIVE_ENTRIES
 
     async def __call__(
-        self, *, community_id: CommunityId, server_id: ServerId
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        with_schedules: bool = False,
     ) -> ServerExport:
         async with self.uow:
             server = await _load(self.uow, community_id, server_id)
             plugins = await self.uow.plugins.list_for_server(server_id)
-            schedules = await self.uow.schedules.list_for_server(server_id)
+            schedules = (
+                await self.uow.schedules.list_for_server(server_id)
+                if with_schedules
+                else None
+            )
         if server.creation_incomplete:
             raise ServerCreationIncompleteError(str(server_id.value))
         if not server.is_quiescent():
@@ -861,9 +885,18 @@ class ImportServer:
         # The plugin entries are checked there too: a descriptor at its caps
         # takes about 200 ms to check (issue #4836).
         plugin_dicts = await run_archive_validation(self._checked_plugins, metadata)
-        # So are the schedule entries, each cron expression searched once.
+        # So are the schedule entries, each cron expression searched once. Their
+        # ids are minted here, on the loop: ``uuid4`` gives up the GIL to read
+        # the OS's randomness, and a thread that gives it up and takes it back
+        # each entry keeps the loop from taking it in between. A crafted
+        # descriptor of 1,000 slow crons held the loop up to 708 ms that way,
+        # and at most 17 ms with the ids minted here (issue #4988).
+        schedule_ids = [ScheduleId.new() for _ in metadata.schedules]
         schedules = await run_archive_validation(
-            self._checked_schedules, metadata, now=self.create_server.clock.now()
+            self._checked_schedules,
+            metadata,
+            schedule_ids,
+            now=self.create_server.clock.now(),
         )
         # Validate the whole archive (zip-slip / size / entry-count, and the root
         # server.properties path of #2869) BEFORE the row is created, so a hostile
@@ -986,22 +1019,32 @@ class ImportServer:
         return checked
 
     def _checked_schedules(
-        self, metadata: _Metadata, *, now: dt.datetime
+        self,
+        metadata: _Metadata,
+        schedule_ids: Sequence[ScheduleId],
+        *,
+        now: dt.datetime,
     ) -> list[Schedule]:
         """The descriptor's schedule entries, each checked by
-        :meth:`_checked_schedule` at ``now``, and built disabled.
+        :meth:`_checked_schedule` at ``now``, built disabled, and given the id
+        of ``schedule_ids`` at its index.
 
         Two entries of one name are refused too: the second row would break
         ``UNIQUE(server_id, name)`` at the commit that adds the server row
         (issue #4988).
         """
 
-        checked = [self._checked_schedule(raw, now=now) for raw in metadata.schedules]
+        checked = [
+            self._checked_schedule(raw, schedule_id, now=now)
+            for raw, schedule_id in zip(metadata.schedules, schedule_ids, strict=True)
+        ]
         if len({schedule.name for schedule in checked}) != len(checked):
             raise InvalidExportMetadataError("two schedule entries share a name")
         return checked
 
-    def _checked_schedule(self, raw: object, *, now: dt.datetime) -> Schedule:
+    def _checked_schedule(
+        self, raw: object, schedule_id: ScheduleId, *, now: dt.datetime
+    ) -> Schedule:
         """A schedule entry of the descriptor, as a disabled schedule.
 
         Its fields are those of a schedule create's request (issue #4988), so
@@ -1067,6 +1110,7 @@ class ImportServer:
             )
         try:
             return new_schedule(
+                schedule_id=schedule_id,
                 server_id=_NO_SERVER_YET,
                 name=name,
                 action=ScheduleAction(action),
@@ -1703,13 +1747,15 @@ def _serialize_schedule(schedule: Schedule) -> dict[str, object]:
 def _export_descriptor(
     server: Server,
     plugins: list[ServerPlugin],
-    schedules: list[Schedule],
+    schedules: list[Schedule] | None,
     *,
     now: dt.datetime,
 ) -> tuple[bytes, list[tuple[ServerPlugin, dict[str, object]]]]:
     """The ``export_metadata.json`` an export of ``server`` writes, and its trims.
 
-    More ``schedules`` than the ``_MAX_SCHEDULE_ENTRIES`` the import reads is
+    ``schedules`` ``None`` writes no ``schedules`` field: the exporter may not
+    read them (issue #4988). More ``schedules`` than the
+    ``_MAX_SCHEDULE_ENTRIES`` the import reads is
     :class:`ExportTooManySchedulesError`, before the descriptor is built
     (issue #4988). A descriptor past the ``_MAX_METADATA_BYTES`` the import
     reads gives up fields of its largest plugin entries
@@ -1720,9 +1766,9 @@ def _export_descriptor(
     (issue #5025).
     """
 
-    if len(schedules) > _MAX_SCHEDULE_ENTRIES:
+    if schedules is not None and len(schedules) > _MAX_SCHEDULE_ENTRIES:
         raise ExportTooManySchedulesError(str(server.id.value))
-    metadata = {
+    metadata: dict[str, object] = {
         "format": EXPORT_FORMAT_VERSION,
         "name": server.name.value,
         "mc_edition": server.mc_edition,
@@ -1737,9 +1783,10 @@ def _export_descriptor(
             if key not in SYSTEM_JAR_CONFIG_FIELDS
         },
         "backup_retention": server.backup_retention,
-        "schedules": [_serialize_schedule(schedule) for schedule in schedules],
-        "plugins": [_serialize_plugin(p) for p in plugins],
     }
+    if schedules is not None:
+        metadata["schedules"] = [_serialize_schedule(s) for s in schedules]
+    metadata["plugins"] = [_serialize_plugin(p) for p in plugins]
     content = json.dumps(metadata, indent=2).encode("utf-8")
     if len(content) <= _MAX_METADATA_BYTES:
         return content, []

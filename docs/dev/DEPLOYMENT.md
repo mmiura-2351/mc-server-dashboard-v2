@@ -2963,10 +2963,11 @@ A whole server moves in and out as a single ZIP archive:
   is refused as well (409 `export_metadata_too_large`, issue #5025), before
   any byte is sent, and so is its download grant. The import would refuse the
   archive, and the export never leaves a plugin row out to fit it. Removing
-  some of the server's plugins or mods makes it exportable again. A server
-  of more than the 1,000 schedules the import re-creates is refused the same
-  way (409 `export_too_many_schedules`, issue #4988); deleting some of its
-  schedules makes it exportable again. A server
+  some of the server's plugins or mods, or of its schedules when the export
+  carries them (below), makes it exportable again. An export that carries
+  more than the 1,000 schedules the import re-creates is refused the same
+  way (409 `export_too_many_schedules`, issue #4988); deleting some of the
+  server's schedules makes it exportable again. A server
   whose archive would pass the import's caps (below) is refused the same way:
   more than 9,999 files is 409 `export_too_many_files`, and files that with
   the `export_metadata.json` take more than 8 GiB are 409 `export_too_large`
@@ -3001,8 +3002,8 @@ past 2 GiB, in zip64 form; before, the download broke off at such a file, and
 so did a folder download.
 
 An export carries the working set's files, the server's type and version, its
-`config` settings and backup retention policy, its schedules, and its plugin
-rows (below).
+`config` settings and backup retention policy, its plugin rows (below), and
+its schedules when the exporter may read them.
 
 The new server's `config` is the source's (issue #4988): `memory_limit_mb`,
 `cpu_millis`, `snapshot_interval_seconds` and the server.properties overrides,
@@ -3022,7 +3023,14 @@ and with no limit otherwise), and a dropped `cpu_millis` or
 over 10,000, the most a policy write takes, is dropped the same way, and the
 new server has none. An archive from before these keys gets the defaults.
 
-The new server gets a schedule for each of the source's (issue #4988), with
+The export carries the server's schedules only when the exporter holds
+`schedule:read` on the server as well as the `file:read` the export needs
+(issue #4988). A schedule holds console commands and warning text, which the
+API otherwise shows only behind `schedule:read`, so the check is made for the
+same user at the grant mint and again at the download. Without it the
+descriptor has no `schedules`, and the new server gets none.
+
+The new server gets a schedule for each of the export's (issue #4988), with
 its name, action, cadence, timezone, command, warning steps and backup
 `only_when_running`, and every one **disabled**, whether or not it was enabled
 on the source: the copy starts, stops, backs up or sends nothing on the
@@ -3034,6 +3042,13 @@ added in the transaction that adds the server, so a failure leaves neither.
 They have no author and no run history: the source's are not carried. The
 import needs `server:create` only, not the schedule permissions a create of
 each would: the schedules are the new server's own, and disabled.
+
+A schedule saved before one of those rules existed still exports, and the
+import then refuses the whole archive (`422 invalid_export_metadata`). Such a
+schedule has a name over 100 characters, a warning at or past its interval, a
+warning message over 1,442 bytes, or a cron expression that never fires. No
+request can save one today. Editing the schedule on the source server so that
+it meets the rule, or deleting it, and exporting again fixes it.
 
 A server made by import does not get these from the source server:
 
@@ -3078,7 +3093,7 @@ A server made by import does not get these from the source server:
 | `exported_at` | the export timestamp (ISO 8601, UTC)                 |
 | `config`      | the server's `config`, less the keys only a start writes; optional, `{}` when absent |
 | `backup_retention` | the server's backup retention policy (`{"keep_last": N}` or `{"daily": D, "weekly": W, "monthly": M}`), or `null`; optional |
-| `schedules`   | the server's schedules, each with the fields of a schedule create's request (`name`, `action`, `cron`, `interval_seconds`, `timezone`, `command`, `warning_steps`, `only_when_running`) and `enabled`; optional, `[]` when absent. The import reads no other field, `enabled` included |
+| `schedules`   | the server's schedules, each with the fields of a schedule create's request (`name`, `action`, `cron`, `interval_seconds`, `timezone`, `command`, `warning_steps`, `only_when_running`) and `enabled`; written only for an exporter who holds `schedule:read`; optional, `[]` when absent. The import reads no other field, `enabled` included |
 | `plugins`     | the server's plugin and mod rows (file path, name, source, version, checksums, enabled state, metadata); import creates a row for each |
 
 On import the `format` field must equal `1`, and `server_type` / `mc_version` are

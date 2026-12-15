@@ -226,6 +226,7 @@ def _next_run_at(
 
 def new_schedule(
     *,
+    schedule_id: ScheduleId,
     server_id: ServerId,
     name: str,
     action: ScheduleAction,
@@ -251,7 +252,9 @@ def new_schedule(
     refuses those first; an import's descriptor, which no schema reads, meets
     them here (issue #4988). A failure is an :class:`InvalidScheduleError`.
     Built at ``now``, with no ``next_run_at``, and no name compared with the
-    server's other schedules: both are the caller's.
+    server's other schedules: both are the caller's. So is ``schedule_id``: an
+    import checks its entries on a worker thread, where minting an id would let
+    that thread hold the event loop off (issue #4988).
     """
 
     cadence = Cadence(cron=cron, interval_seconds=interval_seconds)
@@ -273,7 +276,7 @@ def new_schedule(
             "in UTF-8"
         )
     schedule = Schedule(
-        id=ScheduleId.new(),
+        id=schedule_id,
         server_id=server_id,
         name=name,
         action=action,
@@ -326,6 +329,7 @@ class CreateSchedule:
             await _authorize_write(authorize, action)
             now = self.clock.now()
             schedule = new_schedule(
+                schedule_id=ScheduleId.new(),
                 server_id=server_id,
                 name=name,
                 action=action,
