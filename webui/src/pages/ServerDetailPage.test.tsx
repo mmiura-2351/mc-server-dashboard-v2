@@ -4882,10 +4882,12 @@ describe("ServerDetailPage Overview live streams", () => {
     act(() => {
       MockWebSocket.last().fail();
     });
-    await screen.findByText(t("dashboard.state.stopped"));
 
     // The strip holds no sample, so no player count, and no card.
-    expect(screen.getByText(t("serverDetail.metric.idle"))).toBeInTheDocument();
+    expect(
+      await screen.findByText(t("serverDetail.metric.idle")),
+    ).toBeInTheDocument();
+    expect(screen.getByText(t("dashboard.state.stopped"))).toBeInTheDocument();
     expect(
       screen.queryByText(t("serverDetail.online.heading")),
     ).not.toBeInTheDocument();
