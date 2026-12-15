@@ -2099,6 +2099,7 @@ export const ja: Record<TranslationKey, string> = {
   "plugins.install": "JARをアップロード",
   "plugins.browse": "Modrinthで検索",
   "plugins.downloadClientModpack": "クライアント用ModをDL",
+  "plugins.downloadMrpack": ".mrpackをDL",
   "plugins.updateAvailable": "更新あり: ",
   "plugins.removeDialog.title": "{name}を削除しますか？",
   "plugins.removeDialog.body": "この{noun}をサーバーから完全に削除します。",
@@ -2170,6 +2171,8 @@ export const ja: Record<TranslationKey, string> = {
     "現在ストレージを利用できないため、操作を完了できませんでした。しばらくしてから再度お試しください。",
   "plugins.error.uploadBusy":
     "現在、確認中のアップロードが多すぎます。何もインストールされていません。しばらくしてから再度お試しください。",
+  "plugins.error.catalogUnavailable":
+    "バージョンカタログに接続できないため、サーバーのローダーのバージョンを確認できませんでした。しばらくしてからもう一度お試しください。",
   "plugins.error.downloadTooLarge":
     "クライアント用Modのサイズ ({size}) がブラウザでのダウンロード上限 (512 MiB) を超えています。",
   "plugins.error.generic": "エラーが発生しました。もう一度お試しください。",

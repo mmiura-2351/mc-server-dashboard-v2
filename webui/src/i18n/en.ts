@@ -2377,6 +2377,7 @@ export const en = {
   "plugins.install": "Upload JAR",
   "plugins.browse": "Browse Modrinth",
   "plugins.downloadClientModpack": "Download client modpack",
+  "plugins.downloadMrpack": "Download .mrpack",
   // Update indicators.
   "plugins.updateAvailable": "Update available: ",
   // Remove dialog. `{name}` is the plugin's display_name; `{noun}` the
@@ -2458,6 +2459,9 @@ export const en = {
     "Storage is unavailable right now, so the request could not be completed. Please try again shortly.",
   "plugins.error.uploadBusy":
     "Too many uploads are being checked right now. Nothing was installed. Please try again shortly.",
+  // 503 catalog_unavailable from the .mrpack download (#4990).
+  "plugins.error.catalogUnavailable":
+    "The version catalog cannot be reached, so the server's loader version could not be found. Please try again later.",
   "plugins.error.downloadTooLarge":
     "The client modpack is too large to download in the browser ({size}). The limit is 512 MiB.",
   "plugins.error.generic": "Something went wrong. Please try again.",
