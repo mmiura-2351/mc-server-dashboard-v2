@@ -1398,7 +1398,9 @@ caller. Routes that follow this rule:
 - a port change answering 409 `server_properties_missing` because the file
   vanished after the pre-commit check (#3448);
 - server create, import, and update answering 503 `seed_failed` (#3483);
-- a resource-pack assign answering 503 `seed_failed` (#4496).
+- a resource-pack assign answering 503 `seed_failed` (#4496);
+- a file write to a running server answering 503 `storage_unavailable`
+  because recording who made it failed after the Worker applied it (#4989).
 
 Every route that refuses a `deletion_incomplete` server (Section 7) records
 `denied` whenever it refuses the server as not at rest, still assigned to a

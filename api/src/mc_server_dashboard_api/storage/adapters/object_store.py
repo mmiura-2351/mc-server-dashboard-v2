@@ -2779,13 +2779,19 @@ class ObjectStorage(Storage):
         version_id: VersionId,
         origin: VersionOrigin,
     ) -> None:
-        versions = self._versions_prefix(community_id, server_id, rel_path)
+        version_key = (
+            self._versions_prefix(community_id, server_id, rel_path) + version_id.value
+        )
         async with self._client_factory() as client:
-            # Under the server lock, as the prune that removes a sidecar is.
+            # Only beside a version still in this file's ring, checked under the
+            # lock the prune takes, so no sidecar outlives its version (Section 5):
+            # one the prune removed (at retention 0, the retain's own) or one this
+            # file never held gets none.
             async with self._server_lock(community_id, server_id):
+                if await client.head_object(version_key) is None:
+                    return
                 await client.put_object(
-                    versions + version_id.value + VERSION_ORIGIN_SUFFIX,
-                    encode_version_origin(origin),
+                    version_key + VERSION_ORIGIN_SUFFIX, encode_version_origin(origin)
                 )
 
     async def _matches_newest_version(

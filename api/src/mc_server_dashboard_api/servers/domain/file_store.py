@@ -233,7 +233,8 @@ class FileStore(abc.ABC):
         """Record ``origin`` on a version :meth:`retain_if_changed` captured.
 
         A running edit records its user only once the Worker has accepted the
-        edit, so a refused one names no user on the version (issue #4989).
+        edit, so a refused one names no user on the version (issue #4989). A
+        version the ring no longer holds (pruned at retention 0) gets none.
         """
 
     @abc.abstractmethod

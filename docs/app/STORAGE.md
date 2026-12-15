@@ -1012,7 +1012,7 @@ Serve versioned edits (FR-FILE-3). See Section 5 for the retention scheme.
 |---|---|---|
 | `list_file_versions(community_id, server_id, rel_path) -> [FileVersion]` | List retained prior versions of a file | Ordered newest-first. Each is its `VersionId`, its size in bytes and its origin, or none when no origin reads (Section 5). Versions are storage-only — the ids are enumerated from the backend, not from a DB index (Section 5). |
 | `retain_file_version(community_id, server_id, rel_path) -> VersionId \| None` | Retain a file's current content as a version unless it equals the newest | The capture a running server's edit makes first (Section 5). Returns the captured version's id, or none when it captured none. Records no origin. Never changes `current/`. |
-| `record_file_version_origin(community_id, server_id, rel_path, VersionId, VersionOrigin)` | Record who changed a file away from a version `retain_file_version` captured | Written once the Worker has accepted the running edit the capture was for, so a refused edit names no user (Section 5). |
+| `record_file_version_origin(community_id, server_id, rel_path, VersionId, VersionOrigin)` | Record who changed a file away from a version `retain_file_version` captured | Written once the Worker has accepted the running edit the capture was for, so a refused edit names no user. A version no longer in the file's ring, or never in it, gets none, so no sidecar outlives its version (Section 5). |
 | `read_file_version(community_id, server_id, rel_path, VersionId) -> bytes` | Read a specific retained version | For preview/diff before rollback. |
 | `rollback_file(community_id, server_id, rel_path, VersionId, origin=None)` | Restore a file to a retained version | Implemented as a `write_file` of the old content with `origin`, so the pre-rollback content is itself retained (rollback is reversible) and the generation bump + `api-edit` sentinel ride that delegated write. |
 
@@ -2315,12 +2315,17 @@ version's. `list_file_versions` returns each version with its size (a
 `stat` on fs, the listing's size on object) and the origin its sidecar holds. A
 version with no sidecar, or one that does not parse, lists with none: "not
 recorded". That covers every version retained before origins were recorded, so
-nothing is migrated. A prune removes the sidecar, then the version, so no
-sidecar outlives its version; server delete removes `versions/` whole. A
+nothing is migrated. No sidecar outlives its version. A prune removes the
+sidecar, then the version, and server delete removes `versions/` whole.
+`record_file_version_origin` writes one only beside a version still in that
+file's ring, checked under the server lock the prune takes: a version a prune
+removed, as the retain's own prune does at a retention of 0, or one the file
+never held, gets none. A
 `.meta` name is not a ring member, so no enumerator takes it for a version. On
 fs, only a regular file at that name is a sidecar. A directory there is the ring
 of a user file named `<version-id>.meta`, so it is neither read nor pruned as a
-sidecar. On the object backend, a capture with an origin costs one more `PUT`, pruning a
+sidecar. On the object backend, a capture with an origin costs one more `PUT`,
+a running edit's record costs a `HEAD` and a `PUT`, pruning a
 version that has one costs one more `DELETE`, and a history list costs one
 `GET` for each version that has one, issued together, beside its one listing.
 

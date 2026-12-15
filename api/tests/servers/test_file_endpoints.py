@@ -163,6 +163,13 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 from mc_server_dashboard_api.storage.adapters import fs as fs_adapter
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
+from mc_server_dashboard_api.storage.domain.value_objects import (
+    CommunityId as StorageCommunityId,
+)
+from mc_server_dashboard_api.storage.domain.value_objects import RelPath
+from mc_server_dashboard_api.storage.domain.value_objects import (
+    ServerId as StorageServerId,
+)
 from tests.audit.fakes import RecordingAuditRecorder
 from tests.client_utils import enter_client
 from tests.community.fakes import FakeAuthzUnitOfWork
@@ -177,6 +184,7 @@ from tests.servers.upload_filenames import (
     post_raw_upload,
     refused_filenames,
 )
+from tests.storage.conftest import build_harness
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 from tests.storage.faulty_s3 import Faults, faulty_s3_factory
 from tests.test_http_body_limit import _request
@@ -1050,6 +1058,93 @@ async def test_a_running_edit_the_worker_refuses_leaves_no_user_on_the_version(
         "changed_by_username": None,
         "operation": None,
     }
+
+
+# 8 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(8 * 10 + 30)
+@pytest.mark.parametrize("backend", ["fs", "object"])
+async def test_an_accepted_running_edit_at_retention_0_leaves_no_sidecar(
+    backend: str, tmp_path: Path
+) -> None:
+    # At retention 0 the retain's own prune removes the version it captured, so
+    # the accepted edit's user has no version to go beside (issue #4989): it is
+    # not recorded, rather than left in a sidecar nothing lists or prunes.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    row = _stopped_server(community, server)
+    row.desired_state = DesiredState.RUNNING
+    row.observed_state = ObservedState.RUNNING
+    row.assigned_worker_id = WorkerId(uuid.uuid4())
+    uow = FakeUnitOfWork()
+    uow.servers.seed(row)
+    harness = build_harness(backend, tmp_path, version_retention=0)
+    file_store = StorageFileStoreAdapter(storage=harness.storage)
+    await file_store.write_file(
+        community_id=ServerCommunityId(community),
+        server_id=ServerScopeId(server),
+        rel_path="f.txt",
+        content=b"before",
+    )
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_write_file] = lambda: WriteFile(
+        uow=uow, control_plane=FakeControlPlane(), file_store=file_store
+    )
+
+    resp = _client(app).put(
+        _url(community, server),
+        params={"path": "f.txt"},
+        json={"content_base64": base64.b64encode(b"after").decode()},
+    )
+
+    assert resp.status_code == 204
+    sidecars = harness.version_sidecars(
+        StorageCommunityId(community), StorageServerId(server), RelPath("f.txt")
+    )
+    assert sidecars == {}
+
+
+class _OriginOutageFileStore(FakeFileStore):
+    async def record_origin(
+        self,
+        *,
+        community_id: ServerCommunityId,
+        server_id: ServerScopeId,
+        rel_path: str,
+        version_id: str,
+        origin: VersionOrigin,
+    ) -> None:
+        raise ServerFileStorageUnavailableError(str(server_id.value))
+
+
+def test_a_running_edit_whose_user_is_not_recorded_is_audited_as_made() -> None:
+    # The Worker applied the edit, then recording its user hit a store outage
+    # (issue #4989). The edit stands, so it is audited as the success path does;
+    # the 503 tells the caller the store is failing.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    row = _stopped_server(community, server)
+    row.desired_state = DesiredState.RUNNING
+    row.observed_state = ObservedState.RUNNING
+    row.assigned_worker_id = WorkerId(uuid.uuid4())
+    uow = FakeUnitOfWork()
+    uow.servers.seed(row)
+    store = _OriginOutageFileStore()
+    store.files["f.txt"] = b"old"
+    recorder = RecordingAuditRecorder()
+    app = cast(FastAPI, _app(member=True, allow=True, recorder=recorder))
+    app.dependency_overrides[get_write_file] = lambda: WriteFile(
+        uow=uow, control_plane=FakeControlPlane(), file_store=store
+    )
+
+    resp = _client(app).put(
+        _url(community, server),
+        params={"path": "f.txt"},
+        json={"content_base64": base64.b64encode(b"new").decode()},
+    )
+
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "storage_unavailable"
+    assert [(e.operation, e.outcome) for e in recorder.events] == [
+        (ops.FILE_WRITE, Outcome.SUCCESS)
+    ]
 
 
 @pytest.mark.parametrize(

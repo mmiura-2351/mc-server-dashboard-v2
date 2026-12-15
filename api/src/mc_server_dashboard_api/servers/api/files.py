@@ -182,6 +182,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     CommandDispatchError,
     ContentDirProtectedError,
     FileAlreadyExistsError,
+    FileOriginNotRecordedError,
     FileTooLargeError,
     InvalidFilePathError,
     InvalidVersionIdError,
@@ -591,6 +592,14 @@ async def write_file(
         raise _service_unavailable("worker_unavailable") from exc
     except CommandDispatchError as exc:
         raise _conflict("command_failed") from exc
+    except FileOriginNotRecordedError as exc:
+        # The Worker applied the edit, then recording its user hit a store outage
+        # (issue #4989). The edit stands, so it is audited as the success path
+        # does, as a server update's seed_failed is (#3483).
+        await _record_file(
+            recorder, ops.FILE_WRITE, authorized, community_id, server_id
+        )
+        raise _storage_unavailable() from exc
     except ServerFileStorageUnavailableError as exc:
         raise _storage_unavailable() from exc
     await _record_file(recorder, ops.FILE_WRITE, authorized, community_id, server_id)

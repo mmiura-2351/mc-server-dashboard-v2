@@ -3489,17 +3489,34 @@ class FsStorage(Storage):
         version_id: VersionId,
         origin: VersionOrigin,
     ) -> None:
-        # Under the server lock, as the prune that removes a sidecar is.
         await self._under_server_lock(
             community_id,
             server_id,
             functools.partial(
-                _write_version_origin,
-                self._versions_dir(community_id, server_id, rel_path),
-                version_id.value,
+                self._record_file_version_origin,
+                community_id,
+                server_id,
+                rel_path,
+                version_id,
                 origin,
             ),
         )
+
+    def _record_file_version_origin(
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        version_id: VersionId,
+        origin: VersionOrigin,
+    ) -> None:
+        # Only beside a version still in this file's ring, checked under the lock
+        # the prune takes, so no sidecar outlives its version (Section 5): one the
+        # prune removed (at retention 0, the retain's own) or one this file never
+        # held gets none. An over-long name names no version, as at a read (#4521).
+        versions = self._versions_dir(community_id, server_id, rel_path)
+        if _existing_file(versions / version_id.value):
+            _write_version_origin(versions, version_id.value, origin)
 
     def _retain_file_version(
         self,

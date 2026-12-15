@@ -96,10 +96,12 @@ from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     ContentDirProtectedError,
     FileAlreadyExistsError,
+    FileOriginNotRecordedError,
     FileTooLargeError,
     InvalidFilePathError,
     PlatformManagedKeyError,
     ServerFileNotFoundError,
+    ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
     ServerNotFoundError,
     ServerNotStoppedError,
@@ -865,13 +867,17 @@ class WriteFile:
                 # the edit (issue #4989): a refused or failed one names no user,
                 # and the next edit's retain skips this version, recording none.
                 if captured is not None:
-                    await self.file_store.record_origin(
-                        community_id=community_id,
-                        server_id=server_id,
-                        rel_path=rel_path,
-                        version_id=captured,
-                        origin=origin,
-                    )
+                    try:
+                        await self.file_store.record_origin(
+                            community_id=community_id,
+                            server_id=server_id,
+                            rel_path=rel_path,
+                            version_id=captured,
+                            origin=origin,
+                        )
+                    except ServerFileStorageUnavailableError as exc:
+                        # The edit has landed; only its user was not recorded.
+                        raise FileOriginNotRecordedError(str(server_id.value)) from exc
                 return
             # A crashed server (desired=RUNNING, observed=CRASHED) lands here -> 409,
             # not an at-rest Storage edit. Rationale: every (re)start hydrates the

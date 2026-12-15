@@ -1306,7 +1306,9 @@ class FileVersionStore(abc.ABC):
 
         A running edit records who changed the file away from the version only
         once the Worker has accepted the edit, so a refused one names no user
-        (issue #4989, Section 5).
+        (issue #4989, Section 5). A version no longer in the file's ring, as one
+        the retain's own prune removed at retention 0, or never in it, gets none:
+        no sidecar outlives its version.
         """
 
     @abc.abstractmethod

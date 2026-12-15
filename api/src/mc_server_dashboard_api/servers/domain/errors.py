@@ -678,6 +678,16 @@ class ServerFileStorageUnavailableError(ServerError):
     """
 
 
+class FileOriginNotRecordedError(ServerError):
+    """A running edit landed, but recording who made it hit a store outage (#4989).
+
+    The Worker applied the edit; only the user on the version it replaced was not
+    written, so that version lists with no origin. The write route answers 503
+    ``storage_unavailable``, as for any store outage, and audits the edit as made.
+    A repeat is safe, but records no user: its retain finds that version unchanged.
+    """
+
+
 class ContentDirProtectedError(ServerError):
     """A Files API operation targeted the content directory or a managed jar.
 
