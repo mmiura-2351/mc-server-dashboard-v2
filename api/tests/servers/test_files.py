@@ -262,7 +262,12 @@ class FakeFileStore(FileStore):
         return _canonical(rel_path)
 
     async def read_file(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         self.read_paths.append(rel_path)
         if self.bad_path:
@@ -280,6 +285,8 @@ class FakeFileStore(FileStore):
             # A loop is inside this miss rather than beside it: ELOOP is one of the
             # errnos the adapter reads as "no readable file" (issue #2817).
             raise ServerFileNotFoundError(str(server_id.value))
+        if max_bytes is not None and len(self.files[key]) > max_bytes:
+            raise FileTooLargeError(rel_path)
         return self.files[key]
 
     def open_file_stream(
@@ -770,12 +777,15 @@ class FakeFileStore(FileStore):
         server_id: ServerId,
         rel_path: str,
         version_id: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         # Mirror Storage.read_file_version: serve the retained bytes; an unknown
         # (rel_path, version_id) is a missing version (404).
         data = self._retained(_canonical(rel_path), version_id)
         if data is None:
             raise ServerFileNotFoundError(str(server_id.value))
+        if max_bytes is not None and len(data) > max_bytes:
+            raise FileTooLargeError(rel_path)
         return data
 
     async def rollback(
@@ -5239,7 +5249,12 @@ class _BodyReadTrapFileStore(FakeFileStore):
     """
 
     async def read_file(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         raise AssertionError(f"read the whole body of {rel_path!r}")
 
@@ -5799,12 +5814,20 @@ async def test_search_by_name_returns_a_dirent_no_download_can_fetch() -> None:
 
     class _RefusingLeafFileStore(FakeFileStore):
         async def read_file(
-            self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+            self,
+            *,
+            community_id: CommunityId,
+            server_id: ServerId,
+            rel_path: str,
+            max_bytes: int | None = None,
         ) -> bytes:
             if rel_path == "config/outside.txt":
                 raise InvalidFilePathError(rel_path)
             return await super().read_file(
-                community_id=community_id, server_id=server_id, rel_path=rel_path
+                community_id=community_id,
+                server_id=server_id,
+                rel_path=rel_path,
+                max_bytes=max_bytes,
             )
 
     community, server_id = uuid.uuid4(), uuid.uuid4()

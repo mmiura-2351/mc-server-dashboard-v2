@@ -1054,6 +1054,8 @@ export const ja: Record<TranslationKey, string> = {
   "files.history.preview.loading": "バージョンを読み込んでいます…",
   "files.history.preview.error": "このバージョンを読み込めませんでした。",
   "files.history.preview.binary": "このバージョンはプレビューできません。",
+  "files.history.preview.tooLarge":
+    "このバージョンは、プレビューできる4 MiBを超えています。",
   "files.history.showChanges": "変更を表示",
   "files.history.diff.titleToVersion": "{from} から {to} までの変更",
   "files.history.diff.titleToCurrent": "{from} から現在のファイルまでの変更",
@@ -1140,7 +1142,9 @@ export const ja: Record<TranslationKey, string> = {
   "files.error.readUnsettled":
     "サーバーがファイルを読み込める状態にありません（起動中・停止中、またはクラッシュしている場合など）。サーバーが稼働中または停止済みになると、このファイルを読み込めます。",
   "files.error.readTooLarge":
-    "サーバーの稼働中に開けるのは4 MiBまでのファイルです。このファイルを開くにはサーバーを停止してください。",
+    "このファイルは、エディターで開ける4 MiBを超えています。代わりにダウンロードしてください。",
+  "files.error.readTooLargeRunning":
+    "このファイルは、エディターで開ける4 MiBを超えています。サーバーを停止してから、ダウンロードしてください。",
   "files.error.generic": "問題が発生しました。もう一度お試しください。",
   "files.dropZone": "ここにファイルをドロップしてアップロード",
   // Multi-select (issue #1462).

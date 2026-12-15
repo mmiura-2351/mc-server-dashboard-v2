@@ -68,6 +68,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     BackupNotFoundError,
     BackupStorageUnavailableError,
     BackupUnreadableError,
+    FileTooLargeError,
     GroupNameAlreadyExistsError,
     GroupNotFoundError,
     InvalidFilePathError,
@@ -391,11 +392,18 @@ class FakeFileStore(FileStore):
         return _canonical(rel_path)
 
     async def read_file(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         key = self._files().get(_canonical(rel_path))
         if key is None:
             raise ServerFileNotFoundError(str(server_id.value))
+        if max_bytes is not None and len(self.files[key]) > max_bytes:
+            raise FileTooLargeError(rel_path)
         return self.files[key]
 
     def open_file_stream(
@@ -866,6 +874,7 @@ class FakeFileStore(FileStore):
         server_id: ServerId,
         rel_path: str,
         version_id: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         _canonical(rel_path)
         raise ServerFileNotFoundError(str(server_id.value))
