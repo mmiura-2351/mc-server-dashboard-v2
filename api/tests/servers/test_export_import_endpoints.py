@@ -79,6 +79,7 @@ from mc_server_dashboard_api.servers.adapters.cronsim_next_run_calculator import
 from mc_server_dashboard_api.servers.adapters.file_store import (
     StorageFileStoreAdapter,
 )
+from mc_server_dashboard_api.servers.application import export_import
 from mc_server_dashboard_api.servers.application.archive_validation import (
     ArchiveUploadAdmission,
 )
@@ -2018,29 +2019,33 @@ async def _spool_on_a_full_disk(_self: UploadFile, _data: bytes) -> None:
     raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
 
 
-def _spill_on_a_full_disk(_self: ArchiveSpill, *_args: object, **_kw: object) -> None:
-    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+def _spill_on_a_full_disk() -> ArchiveSpill:
+    # A real buffered file whose every write fails with ENOSPC, so the spill's
+    # own flush and close meet the full disk too.
+    return ArchiveSpill(_file=open("/dev/full", "w+b"))  # noqa: SIM115
 
 
 @pytest.mark.parametrize(
-    ("owner", "method", "full"),
+    ("target", "name", "full"),
     [
         pytest.param(UploadFile, "write", _spool_on_a_full_disk, id="upload-spool"),
-        pytest.param(ArchiveSpill, "fill", _spill_on_a_full_disk, id="member-spill"),
+        pytest.param(
+            export_import, "ArchiveSpill", _spill_on_a_full_disk, id="member-spill"
+        ),
     ],
 )
 def test_an_import_that_fills_the_disk_is_507_and_logs_enospc(
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
-    owner: type,
-    method: str,
+    target: object,
+    name: str,
     full: object,
 ) -> None:
     # Issue #5056: the upload's spool answered 400 bad_request with no errno
     # logged, and the members' spill 500 internal_error.
     uow, file_store = ServersFakeUnitOfWork(), FakeFileStore()
     app = _app(member=True, allow=True, import_=_real_import(uow, file_store))
-    monkeypatch.setattr(owner, method, full)
+    monkeypatch.setattr(target, name, full)
     caplog.set_level(logging.WARNING)
 
     resp = _post_archive(app, _export_zip())
