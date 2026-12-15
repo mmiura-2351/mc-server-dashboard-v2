@@ -110,6 +110,12 @@ from mc_server_dashboard_api.servers.domain.file_store import (
     VersionOrigin,
 )
 from mc_server_dashboard_api.servers.domain.ports import PortRange
+from mc_server_dashboard_api.servers.domain.schedule import (
+    Cadence,
+    Schedule,
+    ScheduleAction,
+    ScheduleId,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId as ServersCommunityId,
 )
@@ -688,6 +694,57 @@ def test_export_past_the_import_caps_is_409_and_audits_denied(
     assert resp.status_code == 409
     assert resp.headers["content-type"] == "application/problem+json"
     assert resp.json()["reason"] == reason
+    assert [(e.operation, e.outcome) for e in recorder.events] == [
+        (ops.SERVER_EXPORT, Outcome.DENIED)
+    ]
+
+
+@pytest.mark.parametrize("route", ["export", "download-grant"])
+def test_export_of_more_schedules_than_the_import_takes_is_409_and_audits_denied(
+    route: str,
+) -> None:
+    # The import re-creates at most 1,000 schedules, so a server with more is
+    # refused before any byte is sent, rather than exported for its own import
+    # to refuse (issue #4988). The grant's pre-flight answers what the export
+    # would, and a HEAD probe records nothing.
+    community = uuid.uuid4()
+    server = _server_entity(community_id=community)
+    uow = ServersFakeUnitOfWork()
+    uow.servers.seed(server)
+    for i in range(1001):
+        uow.schedules.seed(
+            Schedule(
+                id=ScheduleId.new(),
+                server_id=server.id,
+                name=f"restart {i}",
+                action=ScheduleAction.RESTART,
+                cadence=Cadence.from_cron("0 4 * * *"),
+                enabled=False,
+                created_at=_NOW,
+                updated_at=_NOW,
+            )
+        )
+    store = FakeFileStore()
+    recorder = RecordingAuditRecorder()
+    if route == "export":
+        export = ExportServer(uow=uow, clock=ServersFakeClock(_NOW), file_store=store)
+        app = _app(member=True, allow=True, export=export, recorder=recorder)
+    else:
+        resolve = ResolveServerExport(
+            uow=uow, clock=ServersFakeClock(_NOW), file_store=store
+        )
+        app = _app(member=True, allow=True, resolve_export=resolve, recorder=recorder)
+    client = _client(app)
+    if route == "export":
+        probe = client.head(_export_url(community, server.id.value), headers=_bearer())
+        assert probe.status_code == 409
+        assert recorder.events == []
+        resp = client.get(_export_url(community, server.id.value), headers=_bearer())
+    else:
+        resp = _mint(client, community, server.id.value)
+    assert resp.status_code == 409
+    assert resp.headers["content-type"] == "application/problem+json"
+    assert resp.json()["reason"] == "export_too_many_schedules"
     assert [(e.operation, e.outcome) for e in recorder.events] == [
         (ops.SERVER_EXPORT, Outcome.DENIED)
     ]

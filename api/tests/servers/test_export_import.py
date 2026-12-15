@@ -90,6 +90,13 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     ServerPlugin,
 )
 from mc_server_dashboard_api.servers.domain.ports import PortRange
+from mc_server_dashboard_api.servers.domain.schedule import (
+    Cadence,
+    Schedule,
+    ScheduleAction,
+    ScheduleId,
+    WarningStep,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     DesiredState,
@@ -509,6 +516,145 @@ async def test_import_drops_a_value_this_deployment_refuses(
     warned = [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert len(warned) == 1
     assert dropped in warned[0].getMessage()
+
+
+# --- schedules (issue #4988) -----------------------------------------------
+
+
+def _schedule(server_id: uuid.UUID, name: str, **fields: Any) -> Schedule:
+    return Schedule(
+        id=ScheduleId.new(),
+        server_id=ServerId(server_id),
+        name=name,
+        created_at=_NOW,
+        updated_at=_NOW,
+        **{"action": ScheduleAction.START, "enabled": False, **fields},
+    )
+
+
+async def test_export_then_import_carries_schedules_disabled() -> None:
+    community, src_id = uuid.uuid4(), uuid.uuid4()
+    src_uow = FakeUnitOfWork()
+    src_uow.servers.seed(_server(community_id=community, server_id=src_id))
+    for schedule in (
+        _schedule(
+            src_id,
+            "nightly restart",
+            action=ScheduleAction.RESTART,
+            cadence=Cadence.from_cron("0 4 * * *"),
+            timezone="Asia/Tokyo",
+            enabled=True,
+            next_run_at=_NOW + dt.timedelta(hours=1),
+            warning_steps=(WarningStep(offset_minutes=5, message="restart in 5"),),
+            last_run_at=_NOW,
+            created_by=uuid.uuid4(),
+        ),
+        _schedule(
+            src_id,
+            "backup",
+            action=ScheduleAction.BACKUP,
+            cadence=Cadence.from_interval(3600),
+            enabled=True,
+            next_run_at=_NOW + dt.timedelta(hours=1),
+            only_when_running=False,
+        ),
+        _schedule(
+            src_id,
+            "greet",
+            action=ScheduleAction.COMMAND,
+            cadence=Cadence.from_cron("*/30 * * * *"),
+            command="say hello",
+        ),
+    ):
+        src_uow.schedules.seed(schedule)
+    export = ExportServer(
+        uow=src_uow, clock=FakeClock(_NOW), file_store=FakeFileStore()
+    )
+    archive = await _drain(
+        (
+            await export(
+                community_id=CommunityId(community), server_id=ServerId(src_id)
+            )
+        ).stream
+    )
+
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    server = await ImportServer(
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
+    )(community_id=CommunityId(community), name="imported", content=io.BytesIO(archive))
+
+    def carried(schedule: Schedule) -> tuple[object, ...]:
+        return (
+            schedule.name,
+            schedule.action,
+            schedule.cadence,
+            schedule.timezone,
+            schedule.command,
+            schedule.warning_steps,
+            schedule.only_when_running,
+        )
+
+    copies = await dst_uow.schedules.list_for_server(server.id)
+    sources = await src_uow.schedules.list_for_server(ServerId(src_id))
+    assert [carried(s) for s in copies] == [carried(s) for s in sources]
+    # Every copy is disabled, and none takes the source's author or run times.
+    for copy in copies:
+        assert (copy.enabled, copy.next_run_at, copy.last_run_at) == (False, None, None)
+        assert copy.created_by is None
+
+
+def _schedule_entry(name: object = "nightly", **fields: object) -> dict[str, object]:
+    return {"name": name, "action": "restart", "cron": "0 4 * * *", **fields}
+
+
+# A schedule entry a schedule create would refuse refuses the whole import,
+# before the row is created.
+@pytest.mark.parametrize(
+    "entries",
+    [
+        pytest.param([_schedule_entry(cron="not a cron")], id="bad cron"),
+        pytest.param([_schedule_entry(action="explode")], id="unknown action"),
+        pytest.param([_schedule_entry(timezone="Mars/Olympus")], id="unknown zone"),
+        pytest.param([_schedule_entry(command="say hi")], id="command on a restart"),
+        pytest.param(
+            [_schedule_entry(cron=None, interval_seconds=2**31)], id="interval too long"
+        ),
+        pytest.param(
+            [_schedule_entry(action="command", command="x" * 1447)],
+            id="command past a console line",
+        ),
+        pytest.param([_schedule_entry(name="a\x00b")], id="NUL in name"),
+        pytest.param([_schedule_entry(name=7)], id="name not a string"),
+        pytest.param(
+            [_schedule_entry(), _schedule_entry(" nightly ")], id="one name twice"
+        ),
+    ],
+)
+async def test_import_refuses_a_schedule_the_schedule_rules_refuse(
+    entries: object,
+) -> None:
+    server, dst_uow = await _import_descriptor(_metadata(schedules=entries))
+
+    assert server is None
+    assert dst_uow.servers.by_id == {}
+    assert dst_uow.schedules.by_id == {}
+
+
+@pytest.mark.parametrize(("count", "imports"), [(1000, True), (1001, False)])
+async def test_import_takes_at_most_1000_schedules(count: int, imports: bool) -> None:
+    server, dst_uow = await _import_descriptor(
+        _metadata(schedules=[_schedule_entry(f"restart {i}") for i in range(count)])
+    )
+
+    if imports:
+        assert server is not None
+        assert len(await dst_uow.schedules.list_for_server(server.id)) == count
+    else:
+        assert server is None
+        assert dst_uow.servers.by_id == {}
+        assert dst_uow.schedules.by_id == {}
 
 
 # --- import: RCON enforcement (issue #335) ---------------------------------
