@@ -1614,20 +1614,43 @@ export const en = {
     "snapshot_interval_seconds cannot be set from this form. Remove that override, and set it in the server's Settings once the server exists.",
   "serverCreate.genericError": "Could not create the server. Please try again.",
   // Import tab.
-  "serverCreate.import.heading": "Import from a ZIP export",
+  "serverCreate.import.heading": "Import from a ZIP",
+  // Where the archive comes from (issue #4988): an export names its own type
+  // and version, and an archive from elsewhere is given them.
+  "serverCreate.import.sourceLabel": "The archive is",
+  "serverCreate.import.sourceExport": "An export from this system",
+  "serverCreate.import.sourceElsewhere":
+    "A server folder or world from elsewhere",
   // The import's caps (issue #4988). Its descriptor is a member too, so a server
   // of 10,000 files is one past the 10,000-member cap, and its bytes count
   // toward the 8 GiB. Its config and backup retention carry over, and a config
-  // value this instance refuses is dropped to its default. Its schedules carry
-  // over disabled (issue #4988).
+  // value this instance refuses is dropped to its default. The schedules it
+  // carries come over disabled; an export made without schedule:read carries
+  // none (issue #4988).
   "serverCreate.import.hint":
-    "Upload a ZIP exported from another instance. The name below applies; the source server's EULA acceptance carries over with its files. Its settings and scheduled-backup retention carry over too, except a setting this instance does not allow, such as a memory limit over its maximum, which takes this instance's default. Its schedules carry over turned off: turn on the ones you want in the Schedules tab. The server's files, with the archive's export_metadata.json, may total up to 8 GiB, and must number fewer than 10,000.",
-  "serverCreate.import.fileLabel": "Export archive (.zip)",
+    "Upload a ZIP exported from another instance. The name below applies; the source server's EULA acceptance carries over with its files. Its settings and scheduled-backup retention carry over too, except a setting this instance does not allow, such as a memory limit over its maximum, which takes this instance's default. Any schedules it carries come over turned off: turn on the ones you want in the Schedules tab. The server's files, with the archive's export_metadata.json, may total up to 8 GiB, and must number fewer than 10,000.",
+  // An archive with no export_metadata.json (issue #4988): R is its root or its
+  // single top-level folder; a world is written under world/. Its jars get
+  // plugin rows, each read whole, so each is held to the plugin cap. Folder
+  // entries count toward the 10,000.
+  "serverCreate.import.hintElsewhere":
+    "Upload a ZIP of a server folder, which holds server.properties, or of a world, which holds level.dat, and choose the server's type and version. The folder or world may sit at the top of the ZIP or inside its one top-level folder; a world is placed in the server's world/ folder. The name below applies; the folder's files carry over, its eula.txt included, and the jars in its mods/ or plugins/ folder are listed in the Plugins tab. The ZIP may hold up to 10,000 entries, folders included, and its files may total up to 8 GiB, each jar in mods/ or plugins/ up to 512 MiB.",
+  "serverCreate.import.fileLabel": "Archive (.zip)",
   "serverCreate.import.submit": "Import server",
   "serverCreate.import.importing": "Importing…",
   "serverCreate.import.noFile": "Choose a ZIP file to import.",
   "serverCreate.import.error.invalid_export_metadata":
-    "That archive is not a valid server export.",
+    "That archive's export_metadata.json is not one this system can read. Nothing was created.",
+  // The archive's fields and its descriptor disagree (issue #4988). Each names
+  // the control that fixes it.
+  "serverCreate.import.error.descriptor_present":
+    "That archive is an export from this system, which names its own type and version. Choose “An export from this system” and import again. Nothing was created.",
+  "serverCreate.import.error.missing_server_type":
+    "That archive is not an export from this system. Choose “A server folder or world from elsewhere”, pick its type and version, and import again. Nothing was created.",
+  "serverCreate.import.error.missing_mc_version":
+    "Pick the server's version and import again. Nothing was created.",
+  "serverCreate.import.error.unrecognized_archive_layout":
+    "That archive is neither a server folder nor a world: neither its top nor its one top-level folder holds server.properties or level.dat. Nothing was created.",
   // Also an entry whose name carries a control character, which no server file
   // may carry (issue #4008), or an entry below another one that is a file (issue
   // #4255).
@@ -1643,7 +1666,7 @@ export const en = {
   "serverCreate.import.error.platform_managed_path":
     "That archive stores a file under server.properties/, but the platform keeps a plain file at that path. Remove or move that entry and import again.",
   "serverCreate.import.error.reserved_name":
-    "That archive has a top-level entry whose name starts with .mcsd_generation. Such names are reserved for the platform. Remove or rename that entry and import again.",
+    "That archive has an entry at the server's top level whose name starts with .mcsd_generation. Such names are reserved for the platform. Remove or rename that entry and import again.",
   // An entry the member-name rule refuses (issue #3973), before the row is
   // created.
   "serverCreate.import.error.path_too_deep":
@@ -1670,8 +1693,10 @@ export const en = {
   // before the import finished, so there is nothing to open or delete.
   "serverCreate.import.error.seed_failed_deleted":
     "The server was created, but it was deleted before the import finished, so nothing is left. Import it again.",
+  // A server folder or world from elsewhere has its jars read whole, so each
+  // is held to the plugin cap (issue #4988).
   "serverCreate.import.tooLarge":
-    "That archive is too large to import. An import takes a server whose files, with the archive's export_metadata.json, total at most 8 GiB and number fewer than 10,000, and whose server.properties is at most 4 MiB.",
+    "That archive is too large to import. An import takes a server whose files, with the archive's export_metadata.json, total at most 8 GiB and number fewer than 10,000, and whose server.properties is at most 4 MiB. A server folder or world from elsewhere may also hold no jar over 512 MiB in its mods/ or plugins/ folder.",
   // Modpack tab (issue #4987). The server takes the pack's type and version;
   // the loader build it runs is the one the platform resolves (decision D3).
   "serverCreate.modpack.heading": "Create from a Modrinth modpack",
@@ -2555,6 +2580,11 @@ export const en = {
   "plugins.error.bedrockPortTaken":
     "The Bedrock port is already in use. Please try again.",
   "plugins.error.notFound": "{Noun} not found. It may have been removed.",
+  // 404 not_found from a client-mods download (#5102): those routes answer it
+  // alike for a server that is gone and for a caller no longer a member of its
+  // community (REQUIREMENTS.md Section 6.4), never for a mod.
+  "plugins.error.serverNotFound":
+    "This server no longer exists, or you no longer have access to it.",
   // 409 plugin_jar_missing (#3323): a row whose stored jar is gone. An enable,
   // disable or side change is already saved when this is answered.
   "plugins.error.jarMissing":
