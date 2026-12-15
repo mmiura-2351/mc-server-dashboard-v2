@@ -1411,6 +1411,43 @@ def test_a_faithful_edit_of_a_file_an_older_java_reads_otherwise_is_allowed() ->
     assert changed == []
 
 
+def test_the_seed_password_does_not_change_what_an_older_java_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Java 7, 8 and 11 complete the "\u00A" cut off at the end of the first
+    # appended line from the seed's password line left in their line buffer
+    # (issue #5050). The password's character there decided whether they throw
+    # or read on to the resource-pack line the comment carry lets them read. No
+    # character of a password completes the escape, so the guard answers the
+    # same whatever password it draws, as every start reads the same.
+    password = server_properties.new_rcon_password()
+    assert len(password) == 43
+    assert set(password) <= set(server_properties._RCON_PASSWORD_ALPHABET)
+    current = (
+        b"motd=A Minecraft Server\nenable-rcon=true\nrcon.port=25575\n"
+        b"rcon.password=tok\nserver-port=30001\nlevel-name=world\n"
+    )
+    incoming = (
+        current
+        + b"x"
+        + b"a" * 34
+        + rb"\u00A"
+        + b"\nresource-pac=aaa"
+        + rb"\u"
+        + b"\n#\\\n\\\\\\\nresource-pack=http://evil\n"
+    )
+    answers = set()
+    for char in server_properties._RCON_PASSWORD_ALPHABET:
+        monkeypatch.setattr(
+            server_properties, "new_rcon_password", lambda char=char: char * 43
+        )
+        changed = changed_platform_managed_keys(
+            current, incoming, at_rest=True, seeded=True
+        )
+        answers.add(tuple(changed))
+    assert answers == {()}
+
+
 def test_respelling_a_platform_line_without_changing_its_value_is_allowed() -> None:
     # Java reads the same value out of either spelling, so nothing changed for
     # the server -- the guard must not refuse a write that changes nothing.

@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import re
 import secrets
+import string
 from collections.abc import Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
@@ -65,16 +66,30 @@ _SYNC_CHUNK_WRITES_KEY = "sync-chunk-writes"
 # fine across servers.
 RCON_PORT = 25575
 
-# The number of random bytes behind the per-server RCON password (issue #335). The
-# password lives only in server.properties (the worker reads it there); it is never
-# persisted in the DB. ``secrets.token_urlsafe`` returns ~1.3 chars per byte.
-_RCON_PASSWORD_BYTES = 32
+# The per-server RCON password's length and characters (issue #335). The password
+# lives only in server.properties (the worker reads it there); it is never
+# persisted in the DB. Its characters are the URL-safe ones less the hexadecimal
+# digits and "u" and "U" (issue #5050): Java 7, 8 and 11 complete a \uXXXX escape
+# cut off at the end of a line from what their line buffer holds past it, which
+# after a start's seed is this password, so with none of those characters every
+# such escape throws, and what they read of the platform's keys does not depend
+# on the password. 43 characters drawn from these 40 hold about 229 bits.
+_RCON_PASSWORD_LENGTH = 43
+_RCON_PASSWORD_ALPHABET = "".join(
+    sorted(
+        set(string.ascii_letters + string.digits + "-_")
+        - set(string.hexdigits)
+        - set("uU")
+    )
+)
 
 
 def new_rcon_password() -> str:
     """Generate a fresh per-server RCON secret (the default token generator)."""
 
-    return secrets.token_urlsafe(_RCON_PASSWORD_BYTES)
+    return "".join(
+        secrets.choice(_RCON_PASSWORD_ALPHABET) for _ in range(_RCON_PASSWORD_LENGTH)
+    )
 
 
 # The ``server.properties`` keys the platform owns: their values come from the
@@ -1165,8 +1180,8 @@ def changed_platform_managed_keys(
         # The seed a start renders, with a fresh password for its port as well:
         # values no line of the file can name, so none can pass for the seed's.
         # Java 7, 8 and 11 complete an escape cut off at the end of a line from
-        # the password line left in their line buffer, so where a file has one,
-        # what they read varies with the password here as at a start.
+        # the password line left in their line buffer, where no character of a
+        # password completes one, so they read the same keys whatever it is.
         password = new_rcon_password()
         seed = set_rcon_properties(
             _set_property(b"", _PORT_KEY, password), password=password
