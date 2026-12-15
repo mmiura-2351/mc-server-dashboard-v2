@@ -66,7 +66,9 @@ from mc_server_dashboard_api.servers.domain.server_properties import (
     clear_resource_pack_properties,
     new_rcon_password,
     properties_fit,
+    reads_properties_as_utf8,
     remove_keys,
+    same_properties,
     set_resource_pack_properties,
 )
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
@@ -300,8 +302,8 @@ async def _refuse_unstartable_properties(content: bytes, server: Server) -> None
     (:func:`properties_fit`, issue #5125).
 
     :class:`FileTooLargeError`, before the assignment row or the file changes.
-    The measure parses the whole file, up to a second at 4 MiB, so it runs on a
-    thread.
+    The measure parses the whole file, which takes seconds at 4 MiB of short
+    lines, so it runs on a thread.
     """
 
     if not await asyncio.to_thread(properties_fit, content, game_port=server.game_port):
@@ -463,7 +465,9 @@ class UnassignResourcePack:
 
     A cleared file that is past 4 MiB, or that the server's next start would take
     past it, is :class:`FileTooLargeError`, before the file or the row changes
-    (issue #5125).
+    (issue #5125). A file the server reads the same once cleared, as one with no
+    pack key does, is not written, so it is not measured either: only the row
+    goes, whatever the file's size.
     """
 
     uow: UnitOfWork
@@ -494,10 +498,21 @@ class UnassignResourcePack:
             props = await read_properties(
                 self.file_store, community_id=community_id, server_id=server_id
             )
-            cleared = None if props is None else clear_resource_pack_properties(props)
-            if cleared is not None:
-                # The server must still be able to start on the file (#5125).
-                await _refuse_unstartable_properties(cleared, server)
+            cleared: bytes | None = None
+            if props is not None:
+                cleared = clear_resource_pack_properties(props)
+                if await asyncio.to_thread(
+                    same_properties,
+                    props,
+                    cleared,
+                    utf8=reads_properties_as_utf8(server.mc_version),
+                ):
+                    # Nothing to clear: the file stays as it is, however large,
+                    # so the assignment can go (#5125).
+                    cleared = None
+                else:
+                    # The server must still be able to start on the file (#5125).
+                    await _refuse_unstartable_properties(cleared, server)
             # The rewrite and the row delete behind it rely on the lifecycle lock
             # (issue #3927).
             await lock.ensure_held()

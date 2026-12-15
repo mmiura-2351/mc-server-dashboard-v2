@@ -1107,7 +1107,8 @@ export interface paths {
          *     past that, as written or once the next start writes its port and RCON
          *     settings over it (a 43-character password over a shorter one), is 413
          *     ``file_too_large``, before the commit, so nothing changes. It is measured
-         *     with the new port for a port change.
+         *     with the new port for a port change. A store outage on that read, before
+         *     the commit, is 503 ``storage_unavailable``, with nothing changed.
          *
          *     **Repair (issue #2825).** On a server at rest that no Worker holds, an edit
          *     rewrites ``server.properties`` to what the row says for what the edit
@@ -2920,7 +2921,8 @@ export interface paths {
          *     A ``server.properties`` past 4 MiB once its pack keys are cleared, as written
          *     or once the server's next start writes its port and RCON settings over it,
          *     is 413 ``file_too_large``, before the file or the assignment changes (issue
-         *     #5125).
+         *     #5125). A file the server reads the same once cleared is not written, so
+         *     the assignment is removed whatever the file's size.
          */
         delete: operations["unassign_resource_pack_api_communities__community_id__servers__server_id__resource_pack_delete"];
         options?: never;

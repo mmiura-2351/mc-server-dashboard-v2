@@ -1152,9 +1152,9 @@ class UpdateServer:
         (:func:`properties_fit`, issue #5125). It is measured with the row's
         port, the new one for a port change. A rewrite the server would read as
         the same file writes nothing, so it is not refused. Otherwise it is
-        :class:`FileTooLargeError`. The measure parses the whole file, up to a
-        second at 4 MiB, so it runs on a thread. A store failure reading the
-        file propagates: nothing has committed.
+        :class:`FileTooLargeError`. The measure parses the whole file, which
+        takes seconds at 4 MiB of short lines, so it runs on a thread. A store
+        failure reading the file propagates: nothing has committed.
         """
 
         current = await read_properties(

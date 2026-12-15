@@ -807,7 +807,8 @@ async def unassign_resource_pack(
     A ``server.properties`` past 4 MiB once its pack keys are cleared, as written
     or once the server's next start writes its port and RCON settings over it,
     is 413 ``file_too_large``, before the file or the assignment changes (issue
-    #5125).
+    #5125). A file the server reads the same once cleared is not written, so
+    the assignment is removed whatever the file's size.
     """
 
     from mc_server_dashboard_api.servers.domain.value_objects import (

@@ -1525,8 +1525,8 @@ a resource-pack assign or unassign and a file-editor save answer `413
 file_too_large`, as do an import and a creation from a modpack before the
 server exists, and a restore answers `409 backup_unreadable`. A file uploaded,
 renamed or rolled back onto that name in the Files tab, or edited outside the
-API, is not measured so; if it is past 4 MiB at launch, the start fails as
-above.
+API, is not measured so; if it is past 4 MiB at launch, or the start's seed
+takes it past, the start fails as above.
 
 **The exception: a server with no assigned port.** A row with `game_port = NULL`
 (see below) has no seed, so its start writes nothing. The worker publishes the

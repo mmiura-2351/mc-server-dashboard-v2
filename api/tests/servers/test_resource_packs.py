@@ -1392,6 +1392,11 @@ async def test_a_resource_pack_door_refuses_a_server_a_worker_still_holds(
     assert uow.resource_packs.assignments == expected
 
 
+# A pack key the unassign clears, short enough that a file holding it stays
+# near 4 MiB once it is cleared.
+_SHORT_PACK_KEY = b"require-resource-pack=true\n"
+
+
 def _properties_of(
     password_length: int, *, pack_lines: bytes, size: int, final_newline: bool
 ) -> bytes:
@@ -1410,25 +1415,33 @@ def _properties_of(
 
 
 @pytest.mark.parametrize(
-    ("password_length", "size", "final_newline", "refused"),
+    ("door", "password_length", "size", "final_newline", "refused"),
     [
-        (6, MAX_SERVER_PROPERTIES_BYTES, True, True),
-        (43, MAX_SERVER_PROPERTIES_BYTES, False, True),
-        (43, MAX_SERVER_PROPERTIES_BYTES - 1024, True, False),
+        ("assign", 6, MAX_SERVER_PROPERTIES_BYTES, True, True),
+        ("assign", 43, MAX_SERVER_PROPERTIES_BYTES, False, True),
+        ("assign", 43, MAX_SERVER_PROPERTIES_BYTES - 1024, True, False),
+        ("unassign", 6, MAX_SERVER_PROPERTIES_BYTES, True, True),
+        ("unassign", 43, MAX_SERVER_PROPERTIES_BYTES - 1024, True, False),
     ],
-    ids=["a_start_takes_it_past_4_mib", "the_write_takes_it_past_4_mib", "fits"],
+    ids=[
+        "assign-a_start_takes_it_past_4_mib",
+        "assign-the_write_takes_it_past_4_mib",
+        "assign-fits",
+        "unassign-a_start_takes_it_past_4_mib",
+        "unassign-fits",
+    ],
 )
-@pytest.mark.parametrize("door", ["assign", "unassign"])
 async def test_a_resource_pack_door_refuses_a_server_properties_past_4_mib(
     door: str, password_length: int, size: int, final_newline: bool, refused: bool
 ) -> None:
     # The Worker reads at most 4 MiB of server.properties at start, so a door
     # must not leave the file past that, as it writes it or once the next
     # start writes its seed over it, a 43-character password in place of a
-    # shorter one (issues #4769, #5125). The file holds the pack's lines as
-    # the assign writes them, so only a final newline, which both doors add,
-    # or that seed can take it past 4 MiB. A refusal leaves the file and the
-    # assignment row as they were.
+    # shorter one (issues #4769, #5125). For the assign, the file holds the
+    # pack's lines as it writes them, so only the final newline it adds or
+    # that seed can take it past 4 MiB. For the unassign, it holds one short
+    # pack key, which the clear removes, so only that seed can. A refusal
+    # leaves the file and the assignment row as they were.
     server = _at_rest_server(game_port=25565)
     servers = FakeServerRepository()
     servers.seed(server)
@@ -1452,7 +1465,7 @@ async def test_a_resource_pack_door_refuses_a_server_properties_past_4_mib(
     ).encode()
     props = _properties_of(
         password_length,
-        pack_lines=pack_lines if door == "assign" else b"",
+        pack_lines=pack_lines if door == "assign" else _SHORT_PACK_KEY,
         size=size,
         final_newline=final_newline,
     )
@@ -1488,8 +1501,56 @@ async def test_a_resource_pack_door_refuses_a_server_properties_past_4_mib(
         assert uow.resource_packs.assignments == expected
     else:
         await _door()
-        assert file_store.writes == [("server.properties", props)]
+        written = props if door == "assign" else props.replace(_SHORT_PACK_KEY, b"")
+        assert file_store.writes == [("server.properties", written)]
         assert (server.id in uow.resource_packs.assignments) is (door == "assign")
+
+
+@pytest.mark.parametrize(
+    ("password_length", "final_newline"),
+    [(6, True), (43, False)],
+    ids=["a_start_would_take_it_past_4_mib", "a_final_newline_would"],
+)
+async def test_an_unassign_that_clears_nothing_removes_the_assignment_only(
+    password_length: int, final_newline: bool
+) -> None:
+    # A 4 MiB file with no pack key, which the next start, or the final newline
+    # the clear adds, would take past 4 MiB. The server reads it the same once
+    # cleared, so the unassign writes nothing, leaving the file as it is, and
+    # removes the assignment rather than refusing a change it does not make
+    # (#5125).
+    server = _at_rest_server(game_port=25565)
+    servers = FakeServerRepository()
+    servers.seed(server)
+    uow = FakeUnitOfWork(servers=servers)
+    pack = _seed_pack(uow)
+    await uow.resource_packs.add_assignment(
+        ResourcePackAssignment(
+            server_id=server.id,
+            resource_pack_id=pack.id,
+            require_resource_pack=True,
+            resource_pack_prompt="Hi",
+            assigned_by=uuid.uuid4(),
+            created_at=_NOW,
+            updated_at=_NOW,
+        )
+    )
+    props = _properties_of(
+        password_length,
+        pack_lines=b"",
+        size=MAX_SERVER_PROPERTIES_BYTES,
+        final_newline=final_newline,
+    )
+    file_store = FakeFileStore()
+    file_store.files["server.properties"] = props
+
+    await UnassignResourcePack(uow=uow, file_store=file_store)(
+        community_id=_COMMUNITY_ID, server_id=server.id
+    )
+
+    assert file_store.writes == []
+    assert file_store.files == {"server.properties": props}
+    assert uow.resource_packs.assignments == {}
 
 
 class TestGetResourcePackAssignment:

@@ -838,7 +838,7 @@ class WriteFile:
                 server = await _load(self.uow, community_id, server_id)
 
             _guard_content_dir(server.server_type, rel_path)
-            # The measure parses the whole file, up to a second at 4 MiB.
+            # The measure parses the whole file: seconds at 4 MiB of short lines.
             if _is_root_server_properties(rel_path) and not await asyncio.to_thread(
                 properties_fit, content, game_port=server.game_port
             ):
