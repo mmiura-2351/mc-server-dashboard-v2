@@ -1670,7 +1670,8 @@ async def update_server(
     **Size (issue #5125).** The Worker reads at most 4 MiB of
     ``server.properties`` at start. An edit whose rewrite would leave the file
     past that, as written or once the next start writes its port and RCON
-    settings over it (a 43-character password over a shorter one), is 413
+    settings over it (before and after the file's other lines, with a
+    43-character password), is 413
     ``file_too_large``, before the commit, so nothing changes. It is measured
     with the new port for a port change. A store outage on that read, before
     the commit, is 503 ``storage_unavailable``, with nothing changed.

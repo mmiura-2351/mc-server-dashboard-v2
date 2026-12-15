@@ -1148,13 +1148,14 @@ class UpdateServer:
 
         The rewrite of a file that exists must leave it at most 4 MiB, the most
         the Worker reads at start, as written and once the next start has
-        written its seed over it, a 43-character password over a shorter one
-        (:func:`properties_fit`, issue #5125). It is measured with the row's
-        port, the new one for a port change. A rewrite the server would read as
-        the same file writes nothing, so it is not refused. Otherwise it is
-        :class:`FileTooLargeError`. The measure parses the whole file, which
-        takes seconds at 4 MiB of short lines, so it runs on a thread. A store
-        failure reading the file propagates: nothing has committed.
+        written its seed over it, before and after the file's other lines with a
+        43-character password (:func:`properties_fit`, issues #5050, #5125). It
+        is measured with the row's port, the new one for a port change. A
+        rewrite the server would read as the same file writes nothing, so it is
+        not refused. Otherwise it is :class:`FileTooLargeError`. The measure
+        parses the whole file, which takes seconds at 4 MiB of short lines, so
+        it runs on a thread. A store failure reading the file propagates:
+        nothing has committed.
         """
 
         current = await read_properties(

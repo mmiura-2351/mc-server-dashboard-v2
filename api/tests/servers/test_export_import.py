@@ -1834,16 +1834,32 @@ def _at_4_mib_with_keys(password_length: int) -> bytes:
     return keys + b"#" * (MAX_EDIT_BYTES - len(keys) - 1) + b"\n"
 
 
+def _at_4_mib_after_a_start(past: int) -> bytes:
+    """A server.properties holding the platform keys an import gives a server
+    from ``_PORT_RANGE`` with no other server, which its first start leaves
+    ``past`` bytes past 4 MiB: it writes the same lines, 109 bytes, before and
+    after the file's other lines (issue #5050)."""
+
+    keys = (
+        b"server-port=25565\nenable-rcon=true\nrcon.port=25575\nrcon.password="
+        + b"p" * 43
+        + b"\n"
+    )
+    return keys + b"#" * (MAX_EDIT_BYTES - 2 * len(keys) - 1 + past) + b"\n"
+
+
 @pytest.mark.parametrize(
     ("properties", "imported"),
     [
-        (_at_4_mib_with_keys(43), True),
+        (_at_4_mib_after_a_start(0), True),
+        (_at_4_mib_after_a_start(1), False),
         (_at_4_mib_with_keys(42), False),
         (b"#" * (MAX_EDIT_BYTES - 1) + b"\n", False),
         (b"#" * MAX_EDIT_BYTES + b"\n", False),
     ],
     ids=[
-        "keys_keep_it_at_4_mib",
+        "a_start_leaves_it_at_4_mib",
+        "a_start_takes_it_a_byte_past_4_mib",
         "start_seed_takes_it_past_4_mib",
         "keys_take_it_past_4_mib",
         "past_4_mib",
@@ -1855,10 +1871,10 @@ async def test_import_refuses_a_root_server_properties_over_4_mib(
     # The publish reads the root server.properties whole and parses it, which
     # took 32 bytes of memory for each byte of it (issue #4988). One past
     # 4 MiB, the most the Worker reads, is refused before the row is created.
-    # So is one of 4 MiB that the platform keys would take past it (issue
-    # #5115), and one whose kept password is shorter than the 43 characters
-    # the first start writes over it (issue #4769). One they leave at 4 MiB
-    # through that start is published at 4 MiB.
+    # So is one that the platform keys would take past it (issue #5115), and
+    # one the first start would: it writes its port and RCON lines, a
+    # 43-character password among them, before and after the file's other
+    # lines (issues #4769, #5050). One that start leaves at 4 MiB is published.
     archive = _zip(
         {EXPORT_METADATA_FILENAME: _metadata(), "server.properties": properties}
     )

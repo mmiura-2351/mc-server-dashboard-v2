@@ -1517,8 +1517,11 @@ A server whose working set has **no** `server.properties` at launch gets the
 whole file a new server is created with. Anything else at the name — a link or
 another entry that is not a regular file, one larger than 4 MiB, a permission
 problem — fails the start with an error naming the file, and nothing is written.
-The seed can grow the file: its RCON password has 43 characters, so a file
-that holds a shorter one grows by the difference. So the API refuses a write
+The seed grows the file: the worker writes its lines both before and after
+the file's other lines (issue #5050), so a file that already holds them grows
+by one more copy, 109 bytes with a five-digit port, by the difference where
+its RCON password is shorter than the seed's 43 characters, and by up to 3
+bytes that close its last line. So the API refuses a write
 that would leave the file over 4 MiB, as written or once that seed is written
 over it, before it changes anything (issues #5115, #5125): a settings `PATCH`,
 a resource-pack assign or unassign and a file-editor save answer `413
@@ -3015,8 +3018,9 @@ backup restore refuses a backup whose own file is past 4 MiB
 (`409 backup_unreadable`, issue #5065). Its `detail` says so when that restore
 read the archive; a backup the integrity sweep marked `unreadable` first is
 refused without one. The restore re-applies this server's port, RCON keys and
-resource pack to the file, and the server's next start writes a fresh RCON
-password over one the file kept (issue #4769). Either can take a file near
+resource pack to the file, and the server's next start writes its port and
+RCON lines before and after the file's other lines, with a fresh RCON
+password (issues #4769, #5050). Either can take a file near
 4 MiB past it, so the restore refuses such a backup too, before it publishes, with the same answer and a
 `detail` saying so; that backup is not marked `unreadable` (issue #5115).
 The upload

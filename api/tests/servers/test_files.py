@@ -2408,17 +2408,58 @@ async def test_write_properties_leaving_platform_keys_alone_is_allowed() -> None
 
 
 @pytest.mark.parametrize(
-    ("password_length", "size", "refused"),
-    [(6, MAX_EDIT_BYTES, True), (43, MAX_EDIT_BYTES - 1024, False)],
-    ids=["a_start_takes_it_past_4_mib", "fits"],
+    ("game_port", "refused"),
+    [
+        pytest.param(25565, None, id="a server with a port"),
+        pytest.param(None, "enable-rcon", id="a server without one"),
+    ],
+)
+async def test_write_properties_compares_the_start_the_server_gets(
+    game_port: int | None, refused: str | None
+) -> None:
+    # Java 7, 8 and 11 throw on the colour code a digit short, so a server up
+    # to Minecraft 1.13.2 reads nothing from that line on. A start of a server
+    # with a port writes the port and RCON lines before it (issue #5050); one
+    # without a port starts without them.
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    current = b"motd=hi\n" + _CURRENT_PROPS.replace(b"motd=hi\n", b"")
+    use_case, store, _ = _props_writer(
+        community=community,
+        server_id=server_id,
+        current=current,
+        game_port=game_port,
+    )
+    incoming = current.replace(b"motd=hi", rb"motd=\uA7aWelcome")
+    write = use_case(
+        community_id=CommunityId(community),
+        server_id=ServerId(server_id),
+        rel_path="server.properties",
+        content=incoming,
+    )
+    if refused is None:
+        await write
+        assert store.writes == [("server.properties", incoming)]
+    else:
+        with pytest.raises(PlatformManagedKeyError) as excinfo:
+            await write
+        assert excinfo.value.key == refused
+        assert store.writes == []
+
+
+@pytest.mark.parametrize(
+    ("past", "refused"),
+    [(0, False), (1, True)],
+    ids=["a_start_leaves_it_at_4_mib", "a_start_takes_it_a_byte_past_4_mib"],
 )
 async def test_write_properties_a_start_would_take_past_4_mib_is_too_large(
-    password_length: int, size: int, refused: bool
+    past: int, refused: bool
 ) -> None:
     # The edit is at most 4 MiB, but each start of a server with a port writes
-    # its seed over the file, a 43-character password over a shorter one
-    # (issue #4769). One that seed would take past the 4 MiB the Worker reads
-    # is refused, as one past 4 MiB is, and the file stays as it was (#5125).
+    # its port and RCON lines, 109 bytes on port 25565, both before and after
+    # the file's other lines (issues #4769, #5050). A file that already holds
+    # those lines grows by 109 bytes. One that start would take past the 4 MiB
+    # the Worker reads is refused, as one past 4 MiB is, and the file stays as
+    # it was (#5125).
     community, server_id = uuid.uuid4(), uuid.uuid4()
     use_case, store, _ = _props_writer(
         community=community,
@@ -2426,9 +2467,8 @@ async def test_write_properties_a_start_would_take_past_4_mib_is_too_large(
         current=_CURRENT_PROPS,
         game_port=25565,
     )
-    keys = _CURRENT_PROPS.replace(
-        b"rcon.password=tok", b"rcon.password=" + b"p" * password_length
-    )
+    keys = _CURRENT_PROPS.replace(b"rcon.password=tok", b"rcon.password=" + b"p" * 43)
+    size = MAX_EDIT_BYTES - 109 + past
     incoming = keys + b"#" * (size - len(keys) - 1) + b"\n"
 
     async def _write() -> None:
@@ -6457,7 +6497,7 @@ async def test_platform_key_comparison_does_not_block_the_event_loop(
     release = threading.Event()
 
     def blocking_compare(
-        current: bytes, incoming: bytes, *, at_rest: bool
+        current: bytes, incoming: bytes, *, at_rest: bool, seeded: bool
     ) -> list[str]:
         comparing.set()
         assert release.wait(timeout=10), "the event loop never ran while comparing"
@@ -6566,7 +6606,9 @@ async def test_delete_root_properties_over_the_edit_cap_is_allowed(
     store.files["server.properties"] = oversized
     compared: list[tuple[bytes, bytes]] = []
 
-    def record_compare(current: bytes, incoming: bytes, *, at_rest: bool) -> list[str]:
+    def record_compare(
+        current: bytes, incoming: bytes, *, at_rest: bool, seeded: bool
+    ) -> list[str]:
         compared.append((current, incoming))
         return []
 

@@ -1054,6 +1054,19 @@ def _at_4_mib_with_keys(password_length: int) -> bytes:
     return keys + b"#" * (4 * 1024 * 1024 - len(keys) - 1) + b"\n"
 
 
+def _at_4_mib_after_a_start() -> bytes:
+    """A server.properties holding the platform keys of a server on port 25565,
+    which its first start leaves at 4 MiB: it writes the same lines, 109 bytes,
+    before and after the file's other lines (issue #5050)."""
+
+    keys = (
+        b"server-port=25565\nenable-rcon=true\nrcon.port=25575\nrcon.password="
+        + b"p" * 43
+        + b"\n"
+    )
+    return keys + b"#" * (4 * 1024 * 1024 - 2 * len(keys) - 1) + b"\n"
+
+
 @pytest.mark.parametrize("backend", ["fs", "object"])
 @pytest.mark.parametrize(
     "properties",
@@ -1065,8 +1078,8 @@ def test_a_restore_the_platform_keys_would_take_past_4_mib_is_refused(
 ) -> None:
     # A root server.properties of 4 MiB, which a backup may hold (issue
     # #5065), grows past it once the restore re-applies the platform keys
-    # (issue #5115), or once the first start writes its 43-character RCON
-    # password over a shorter one the restore kept (issue #4769), and the
+    # (issue #5115), or once the first start writes its port and RCON lines
+    # before and after the file's other lines (issues #4769, #5050), and the
     # Worker would refuse to start the server. Refused before the publish, so
     # the working set is the prior one. The cause is this server's keys, not
     # the archive, so the backup is not marked.
@@ -1083,13 +1096,13 @@ def test_a_restore_the_platform_keys_would_take_past_4_mib_is_refused(
 
 
 @pytest.mark.parametrize("backend", ["fs", "object"])
-def test_a_restore_whose_server_properties_stays_at_4_mib_publishes_it(
+def test_a_restore_whose_server_properties_a_start_leaves_at_4_mib_publishes_it(
     backend: str, tmp_path: Path
 ) -> None:
     # A file that already carries this server's keys, with a password as long
-    # as the one the first start writes, stays at 4 MiB through the re-apply
-    # and that start, so it restores (issues #5115, #4769).
-    properties = _at_4_mib_with_keys(43)
+    # as the one the first start writes, is left as it is by the re-apply, and
+    # at 4 MiB by that start, so it restores (issues #5115, #4769, #5050).
+    properties = _at_4_mib_after_a_start()
 
     resp, health, live = _restore_properties_through_the_route(
         backend, tmp_path, properties, game_port=25565
