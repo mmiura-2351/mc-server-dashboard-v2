@@ -913,12 +913,43 @@ def test_a_taken_name_is_409_before_any_download() -> None:
     assert len(env.uow.servers.by_id) == 1
 
 
+def _properties_with_keys(password_length: int, size: int) -> bytes:
+    """A ``server.properties`` of ``size`` bytes holding the port and RCON
+    lines the creation gives the first server of ``_env``'s range, with a
+    password of its own of ``password_length`` characters, which it keeps."""
+
+    keys = (
+        b"server-port=25565\nenable-rcon=true\nrcon.port=25575\nrcon.password="
+        + b"p" * password_length
+        + b"\n"
+    )
+    return keys + b"#" * (size - len(keys) - 1) + b"\n"
+
+
+@pytest.mark.parametrize(
+    ("properties", "created"),
+    [
+        (b"#" * (MAX_EDIT_BYTES + 1), False),
+        (b"#" * (MAX_EDIT_BYTES - 1) + b"\n", False),
+        (_properties_with_keys(6, MAX_EDIT_BYTES), False),
+        (_properties_with_keys(43, MAX_EDIT_BYTES - 1024), True),
+    ],
+    ids=[
+        "past_4_mib",
+        "keys_take_it_past_4_mib",
+        "a_start_takes_it_past_4_mib",
+        "fits",
+    ],
+)
 @pytest.mark.parametrize("source", ["override", "download"])
-def test_a_root_server_properties_over_4_mib_is_413_and_creates_nothing(
-    source: str,
+def test_a_root_server_properties_that_would_pass_4_mib_is_413_and_creates_nothing(
+    source: str, properties: bytes, created: bool
 ) -> None:
+    # The Worker reads at most 4 MiB of server.properties at start. The pack's
+    # file is refused before the row when it is past that, or when the keys
+    # the creation writes, or the 43-character password the first start
+    # writes over a shorter one, would take it past (issues #4769, #5125).
     env = _env()
-    properties = b"#" * (MAX_EDIT_BYTES + 1)
     if source == "override":
         pack = _mrpack(_index(), {"overrides/server.properties": properties})
     else:
@@ -928,9 +959,14 @@ def test_a_root_server_properties_over_4_mib_is_413_and_creates_nothing(
 
     resp = _post(_client(env), pack)
 
-    assert resp.status_code == 413
-    assert resp.json()["reason"] == "file_too_large"
-    assert env.uow.servers.by_id == {}
+    if created:
+        assert resp.status_code == 201, resp.text
+        assert env.file_store.files["server.properties"] == properties
+    else:
+        assert resp.status_code == 413
+        assert resp.json()["reason"] == "file_too_large"
+        assert env.uow.servers.by_id == {}
+        assert env.file_store.files == {}
 
 
 # --- Done when 21: the plugin-cache GC's hour ------------------------------
