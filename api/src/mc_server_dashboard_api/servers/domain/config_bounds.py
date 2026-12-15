@@ -7,7 +7,11 @@ standard-library-only checks before staging:
 
 - a serialized-size ceiling (:data:`MAX_CONFIG_BYTES`), generous for any real
   server configuration but small enough that the column cannot be abused as bulk
-  storage;
+  storage. It holds for the config the row stores (issue #5082): create and
+  update measure it once the memory limit is added
+  (:func:`check_config_size`), and with each number as its ``jsonb`` column
+  reads it back, so the config a server's export carries fits the import's
+  bound;
 - a shape sanity rule: the top level must be a JSON object, and the structure may
   not nest deeper than :data:`MAX_CONFIG_DEPTH` — a flat-ish settings blob never
   approaches that, while a pathologically nested payload is rejected — and every
@@ -28,6 +32,7 @@ from __future__ import annotations
 
 import json
 import math
+from decimal import Decimal
 from typing import Any
 
 from mc_server_dashboard_api.servers.domain.errors import ServerError
@@ -60,8 +65,8 @@ def validate_config(config: Any) -> dict[str, Any]:
     Raises :class:`ConfigInvalidShapeError` when the top level is not an object,
     the structure nests beyond :data:`MAX_CONFIG_DEPTH`, or a number is not finite,
     :class:`ConfigNullValueError` when any value is ``null``, and
-    :class:`ConfigTooLargeError` when its JSON serialization exceeds
-    :data:`MAX_CONFIG_BYTES`.
+    :class:`ConfigTooLargeError` when its JSON serialization, as the row reads
+    it back, exceeds :data:`MAX_CONFIG_BYTES` (:func:`check_config_size`).
     """
 
     if not isinstance(config, dict):
@@ -72,12 +77,49 @@ def validate_config(config: Any) -> dict[str, Any]:
         raise ConfigInvalidShapeError("config numbers must be finite")
     if _has_null(config):
         raise ConfigNullValueError("config may not contain a null value")
+    check_config_size(config)
+    return config
+
+
+def check_config_size(config: dict[str, Any]) -> None:
+    """Raise :class:`ConfigTooLargeError` when ``config``, as its ``jsonb``
+    column reads it back, is past :data:`MAX_CONFIG_BYTES` (issue #5082).
+
+    ``config`` holds only finite numbers (:func:`validate_config`).
+    """
+
     # ``ensure_ascii=False`` so multibyte values are sized by their real UTF-8
     # byte length rather than escaped ASCII, matching what the column stores.
     size = len(json.dumps(config, ensure_ascii=False).encode("utf-8"))
-    if size > MAX_CONFIG_BYTES:
+    if size + _jsonb_growth(config) > MAX_CONFIG_BYTES:
         raise ConfigTooLargeError("config exceeds the size limit")
-    return config
+
+
+def _jsonb_growth(value: Any) -> int:
+    """How many bytes longer the JSON of ``value`` is once ``jsonb`` reads it back.
+
+    ``jsonb`` stores a number as a ``numeric``, whose scale is the digits after
+    its point less its exponent, never below 0, and prints it with every digit.
+    Python writes every float from 1e16 up with an exponent of 16 or more and
+    at most 16 digits after the point (``1e+300``), so its scale is 0 and it
+    reads back as an integer: 301 digits for ``1e300``, where
+    ``1.2345678901234567e+19`` takes 3 fewer. It writes any other float with
+    digits after the point, so that one reads back as it was written. Each
+    length is counted, not printed, so a body of such floats takes no more
+    memory than it does as sent.
+    """
+
+    if isinstance(value, float):
+        written = repr(value)
+        if "e+" not in written:
+            return 0
+        number = Decimal(written)
+        return (number < 0) + number.adjusted() + 1 - len(written)
+    if isinstance(value, dict):
+        return sum(_jsonb_growth(v) for v in value.values())
+    if isinstance(value, list):
+        return sum(_jsonb_growth(v) for v in value)
+    return 0
 
 
 def _has_null(value: Any) -> bool:

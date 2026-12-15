@@ -35,6 +35,7 @@ from mc_server_dashboard_api.servers.domain.bedrock_tunnel import (
     NullBedrockTunnelCredentials,
 )
 from mc_server_dashboard_api.servers.domain.clock import Clock
+from mc_server_dashboard_api.servers.domain.config_bounds import check_config_size
 from mc_server_dashboard_api.servers.domain.cpu_allocation import (
     CPU_ALLOCATION_CONFIG_KEY,
     cpu_allocation_from_config,
@@ -400,6 +401,9 @@ class CreateServer:
             and MEMORY_LIMIT_CONFIG_KEY not in config
         ):
             config[MEMORY_LIMIT_CONFIG_KEY] = self.default_memory_limit_mb
+        # The size bound holds for the config the row stores (issue #5082), so
+        # it is measured once the default, and the alias the edge merged, are in.
+        check_config_size(config)
         self._check_config(config)
         await self.version_validator.validate(
             server_type=server_type, version=mc_version
@@ -919,6 +923,11 @@ class UpdateServer:
             # (#1965): the existing on-row values are restored once the
             # server is read from the DB (before the config diff).
             _strip_system_jar_keys(config)
+            # The size bound holds for the config the row stores (issue #5082):
+            # it is measured with the alias the edge merged, and without the
+            # JAR keys, which only a start writes and an export leaves out, so a
+            # config create takes is one this takes too.
+            check_config_size(config)
             # Validate the overrides carried on config before any write; each
             # raises on a bad value. The snapshot interval (FR-DATA-7) is
             # validated the same way.
