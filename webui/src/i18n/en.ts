@@ -974,7 +974,7 @@ export const en = {
   // keys would take past it, so the storage is not to blame. The API's detail
   // under it says why.
   "backups.error.unrestorable":
-    "This backup holds a file a server cannot start with, so it cannot be restored.",
+    "This backup cannot be restored: this server could not start with the server.properties it holds.",
   "backups.error.restoreIncomplete":
     "The backup was restored, but a follow-up step did not complete. Please retry the restore.",
   "backups.error.restoreOutcomeUnknown":
@@ -1720,7 +1720,7 @@ export const en = {
   // A server folder or world from elsewhere has its jars read whole, so each
   // is held to the plugin cap (issue #4988).
   "serverCreate.import.tooLarge":
-    "That archive is too large to import. An import takes a server whose files, with the archive's export_metadata.json, total at most 8 GiB and number fewer than 10,000, and whose server.properties is at most 4 MiB. A server folder or world from elsewhere may also hold no jar over 512 MiB in its mods/ or plugins/ folder.",
+    "That archive is too large to import. An import takes a server whose files, with the archive's export_metadata.json, total at most 8 GiB and number fewer than 10,000, and whose server.properties stays at most 4 MiB with the new server's port and RCON settings written to it. A server folder or world from elsewhere may also hold no jar over 512 MiB in its mods/ or plugins/ folder.",
   // Modpack tab (issue #4987). The server takes the pack's type and version;
   // the loader build it runs is the one the platform resolves (decision D3).
   "serverCreate.modpack.heading": "Create from a Modrinth modpack",
