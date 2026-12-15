@@ -372,12 +372,37 @@ class StorageFileStoreAdapter(FileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        origin: VersionOrigin | None = None,
+    ) -> str | None:
+        community, server = _scope(community_id, server_id)
+        try:
+            captured = await self._storage.retain_file_version(
+                community, server, _rel_path(rel_path)
+            )
+        except StorageUnavailableError as exc:
+            raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
+        except _PATH_REFUSED as exc:
+            raise _refused(rel_path, exc) from exc
+        return None if captured is None else captured.value
+
+    async def record_origin(
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        version_id: str,
+        origin: VersionOrigin,
     ) -> None:
         community, server = _scope(community_id, server_id)
         try:
-            await self._storage.retain_file_version(
-                community, server, _rel_path(rel_path), origin=_storage_origin(origin)
+            await self._storage.record_file_version_origin(
+                community,
+                server,
+                _rel_path(rel_path),
+                VersionId(version_id),
+                StorageVersionOrigin(
+                    actor_id=origin.actor_id, operation=origin.operation
+                ),
             )
         except StorageUnavailableError as exc:
             raise ServerFileStorageUnavailableError(str(server_id.value)) from exc

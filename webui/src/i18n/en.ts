@@ -747,8 +747,10 @@ export const en = {
   // Danger zone.
   "serverDetail.danger.heading": "Danger zone",
   "serverDetail.danger.exportTitle": "Export server",
+  // The descriptor carries the schedules only for a holder of schedule:read
+  // on the server (#4988).
   "serverDetail.danger.exportDesc":
-    "Download all of the server's files as a ZIP archive.",
+    "Download all of the server's files as a ZIP archive. It includes the server's schedules only if you can view them.",
   "serverDetail.danger.exportButton": "Export ZIP",
   "serverDetail.danger.deleteTitle": "Delete server",
   "serverDetail.danger.deleteDesc":
@@ -776,11 +778,15 @@ export const en = {
   "serverDetail.exportStorageUnavailable":
     "Could not prepare the export: the storage that holds the server's files is unavailable right now. Try again shortly. If it keeps failing, ask a platform administrator to check the storage.",
   // 409 export_metadata_too_large from either Export's grant mint (#5025): the
-  // archive's plugin descriptor would pass the 2 MiB an import reads, so the
-  // export is refused rather than written for its import to refuse. No retry
-  // clears it; fewer plugin rows do.
+  // archive's descriptor would pass the 2 MiB an import reads, so the export is
+  // refused rather than written for its own import to refuse. No retry clears
+  // it; fewer plugin rows or schedules do (#4988).
   "serverDetail.exportMetadataTooLarge":
-    "Could not export the server: the details of its plugins or mods are too large for an import to read, so nothing was exported. Remove some plugins or mods, then export again.",
+    "Could not export the server: the details of its plugins or mods, or of its schedules, are too large for an import to read, so nothing was exported. Remove some plugins, mods or schedules, then export again.",
+  // 409 export_too_many_schedules from either Export's grant mint (#4988): the
+  // import re-creates at most 1,000 schedules. Fewer schedules clear it.
+  "serverDetail.exportTooManySchedules":
+    "Could not export the server: it has more than the 1,000 schedules an import takes, so nothing was exported. Delete some schedules, then export again.",
   // 409 export_too_many_files / export_too_large from either Export's grant
   // mint (#4988): the zip would pass the import's caps, 10,000 members or 8 GiB,
   // its export_metadata.json counted in both. A backup holds up to 1,000,000
@@ -1227,7 +1233,8 @@ export const en = {
   "files.history.error": "Could not load version history.",
   "files.history.empty": "No prior versions retained yet.",
   "files.history.hint":
-    "Only the most recent versions are kept (10 by default); older ones are discarded.",
+    "Each row is one change to the file: when it was made, who made it, and the content from just before it. Rolling back to a row undoes that change and every later one. Who created the file, and who wrote the oldest kept content, are not shown. Only the most recent versions are kept (10 by default); older ones are discarded.",
+  "files.history.notRecorded": "Not recorded",
   "files.history.rollback": "Roll back",
   "files.history.close": "Close",
   "files.history.preview.title": "Version preview",
@@ -1591,9 +1598,10 @@ export const en = {
   // The import's caps (issue #4988). Its descriptor is a member too, so a server
   // of 10,000 files is one past the 10,000-member cap, and its bytes count
   // toward the 8 GiB. Its config and backup retention carry over, and a config
-  // value this instance refuses is dropped to its default (issue #4988).
+  // value this instance refuses is dropped to its default. Its schedules carry
+  // over disabled (issue #4988).
   "serverCreate.import.hint":
-    "Upload a ZIP exported from another instance. The name below applies; the source server's EULA acceptance carries over with its files. Its settings and scheduled-backup retention carry over too, except a setting this instance does not allow, such as a memory limit over its maximum, which takes this instance's default. The server's files, with the archive's export_metadata.json, may total up to 8 GiB, and must number fewer than 10,000.",
+    "Upload a ZIP exported from another instance. The name below applies; the source server's EULA acceptance carries over with its files. Its settings and scheduled-backup retention carry over too, except a setting this instance does not allow, such as a memory limit over its maximum, which takes this instance's default. Its schedules carry over turned off: turn on the ones you want in the Schedules tab. The server's files, with the archive's export_metadata.json, may total up to 8 GiB, and must number fewer than 10,000.",
   "serverCreate.import.fileLabel": "Export archive (.zip)",
   "serverCreate.import.submit": "Import server",
   "serverCreate.import.importing": "Importing…",
@@ -2450,6 +2458,7 @@ export const en = {
   "plugins.install": "Upload JAR",
   "plugins.browse": "Browse Modrinth",
   "plugins.downloadClientModpack": "Download client modpack",
+  "plugins.downloadMrpack": "Download .mrpack",
   // Update indicators.
   "plugins.updateAvailable": "Update available: ",
   // Remove dialog. `{name}` is the plugin's display_name; `{noun}` the
@@ -2531,6 +2540,9 @@ export const en = {
     "Storage is unavailable right now, so the request could not be completed. Please try again shortly.",
   "plugins.error.uploadBusy":
     "Too many uploads are being checked right now. Nothing was installed. Please try again shortly.",
+  // 503 catalog_unavailable from the .mrpack download (#4990).
+  "plugins.error.catalogUnavailable":
+    "The version catalog cannot be reached, so the server's loader version could not be found. Please try again later.",
   "plugins.error.downloadTooLarge":
     "The client modpack is too large to download in the browser ({size}). The limit is 512 MiB.",
   "plugins.error.generic": "Something went wrong. Please try again.",
@@ -2564,7 +2576,7 @@ export const en = {
   "plugins.resolve.needsEnableItem": "{plugin} — enable it in the list.",
   "plugins.resolve.conflictsHeading": "Blocked by conflicts",
   "plugins.resolve.conflictItem":
-    "{dependency} cannot be installed — it conflicts with another plugin.",
+    "{dependency} cannot be installed — it conflicts with another {noun}.",
   "plugins.resolve.unresolvableHeading": "Cannot be resolved",
   "plugins.resolve.unresolvableItem":
     "{dependency} — no compatible Modrinth version found.",

@@ -125,15 +125,15 @@ from mc_server_dashboard_api.servers.application.spooled_upload import (
     read_off_loop,
     size_of,
 )
+from mc_server_dashboard_api.servers.domain.author_directory import (
+    AuthorDirectory,
+)
 from mc_server_dashboard_api.servers.domain.backup import (
     Backup,
     BackupHealth,
     BackupId,
     BackupSource,
     BackupStatistics,
-)
-from mc_server_dashboard_api.servers.domain.backup_author_directory import (
-    BackupAuthorDirectory,
 )
 from mc_server_dashboard_api.servers.domain.backup_retention import (
     RetentionPolicy,
@@ -510,7 +510,7 @@ def _keep_unconfirmed_archive(backup: Backup) -> None:
     )
 
 
-class _NullAuthorDirectory(BackupAuthorDirectory):
+class _NullAuthorDirectory(AuthorDirectory):
     """A directory that resolves no names (the default when none is wired)."""
 
     async def usernames_for(self, user_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
@@ -521,7 +521,7 @@ class _NullAuthorDirectory(BackupAuthorDirectory):
 class ListedBackup:
     """A backup with its author's display username resolved (issue #688).
 
-    ``created_by_username`` is resolved through the :class:`BackupAuthorDirectory`
+    ``created_by_username`` is resolved through the :class:`AuthorDirectory`
     seam. It is ``None`` when the backup has no actor (a scheduled backup) or when
     the author id no longer resolves (a deleted user) — the client then falls back
     to showing the raw id.
@@ -539,7 +539,7 @@ class ListBackups:
     returned (no cross-community signal, FR-COMM-3).
 
     Resolves each backup's ``created_by`` to a display username through the
-    :class:`BackupAuthorDirectory` seam (issue #688), in a single batch lookup over
+    :class:`AuthorDirectory` seam (issue #688), in a single batch lookup over
     the page's distinct author ids — never one lookup per row.
 
     Lazily backfills legacy NULL ``size_bytes`` rows on read (issue #661): a row
@@ -556,7 +556,7 @@ class ListBackups:
 
     uow: UnitOfWork
     backup_store: BackupArchiveStore
-    users: BackupAuthorDirectory = _NullAuthorDirectory()
+    users: AuthorDirectory = _NullAuthorDirectory()
 
     async def __call__(
         self, *, community_id: CommunityId, server_id: ServerId

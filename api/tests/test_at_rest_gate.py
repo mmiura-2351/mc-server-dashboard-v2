@@ -250,6 +250,7 @@ _PORT_METHODS: dict[abc.ABCMeta, tuple[frozenset[str], frozenset[str]]] = {
                 "list_versions",
                 "read_version",
                 "retain_if_changed",
+                "record_origin",
             }
         ),
     ),
@@ -326,6 +327,7 @@ _PORT_METHODS: dict[abc.ABCMeta, tuple[frozenset[str], frozenset[str]]] = {
                 "open_working_set_view",
                 "list_file_versions",
                 "retain_file_version",
+                "record_file_version_origin",
                 "read_file_version",
             }
         ),

@@ -2429,6 +2429,8 @@ describe("ServerDetailPage export (minted grant, #2353)", () => {
         [
           // A descriptor past the 2 MiB the import reads (#5025).
           ["export_metadata_too_large", "serverDetail.exportMetadataTooLarge"],
+          // More schedules than the import re-creates (#4988).
+          ["export_too_many_schedules", "serverDetail.exportTooManySchedules"],
           // A zip past the import's member or byte cap (#4988).
           ["export_too_many_files", "serverDetail.exportTooManyFiles"],
           ["export_too_large", "serverDetail.exportTooLarge"],

@@ -3454,9 +3454,10 @@ class FsStorage(Storage):
         rel_path: RelPath,
         source: Path,
         origin: VersionOrigin | None,
-    ) -> None:
+    ) -> str:
         """Copy the current content of ``source`` into ``versions/``, then
-        record ``origin`` beside it when one is given (Section 5)."""
+        record ``origin`` beside it when one is given (Section 5). Returns the
+        new version's id."""
 
         versions = self._versions_dir(community_id, server_id, rel_path)
         versions.mkdir(parents=True, exist_ok=True)
@@ -3464,30 +3465,65 @@ class FsStorage(Storage):
         self._atomic_copy(source, versions / version_id)
         if origin is not None:
             _write_version_origin(versions, version_id, origin)
+        return version_id
 
     async def retain_file_version(
         self,
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: RelPath,
-        *,
-        origin: VersionOrigin | None = None,
+    ) -> VersionId | None:
+        return await self._under_server_lock(
+            community_id,
+            server_id,
+            functools.partial(
+                self._retain_file_version, community_id, server_id, rel_path
+            ),
+        )
+
+    async def record_file_version_origin(
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        version_id: VersionId,
+        origin: VersionOrigin,
     ) -> None:
         await self._under_server_lock(
             community_id,
             server_id,
             functools.partial(
-                self._retain_file_version, community_id, server_id, rel_path, origin
+                self._record_file_version_origin,
+                community_id,
+                server_id,
+                rel_path,
+                version_id,
+                origin,
             ),
         )
+
+    def _record_file_version_origin(
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        version_id: VersionId,
+        origin: VersionOrigin,
+    ) -> None:
+        # Only beside a version still in this file's ring, checked under the lock
+        # the prune takes, so no sidecar outlives its version (Section 5): one the
+        # prune removed (at retention 0, the retain's own) or one this file never
+        # held gets none. An over-long name names no version, as at a read (#4521).
+        versions = self._versions_dir(community_id, server_id, rel_path)
+        if _existing_file(versions / version_id.value):
+            _write_version_origin(versions, version_id.value, origin)
 
     def _retain_file_version(
         self,
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: RelPath,
-        origin: VersionOrigin | None,
-    ) -> None:
+    ) -> VersionId | None:
         # Retain the current authoritative bytes as a version unless they already
         # equal the newest retained version (issue #351): a running edit snapshots
         # the frozen authoritative copy before each edit, and without this dedup
@@ -3501,24 +3537,27 @@ class FsStorage(Storage):
         try:
             current = self._current_dir(community_id, server_id)
         except NotFoundError:
-            return  # never-published server: nothing authoritative to retain
+            return None  # never-published server: nothing authoritative to retain
         target = self._safe_target(current, rel_path)
         # A leaf symlink has no Port-readable content to retain (issue #2429):
         # a no-op, matching the read refusal, checked before ``_existing_file``
         # (which follows the link and would capture the target's bytes).
         if _is_symlink(target):
-            return
+            return None
         # A SOURCE read of the authoritative copy: an over-long name names
         # nothing to retain, so it is the same no-op as a missing file rather than
         # a raw ENAMETOOLONG (issue #2433), keeping this sibling's over-long answer
         # consistent with the other mutations' 404-for-a-source.
         if not _existing_file(target):
-            return  # no authoritative copy yet: nothing to retain
+            return None  # no authoritative copy yet: nothing to retain
         versions = self._versions_dir(community_id, server_id, rel_path)
         if self._matches_newest_version(versions, target):
-            return  # unchanged since the newest retained version: skip the churn
-        self._capture_version(community_id, server_id, rel_path, target, origin)
+            return None  # unchanged since the newest retained version: skip churn
+        version_id = self._capture_version(
+            community_id, server_id, rel_path, target, None
+        )
         self._prune_versions(versions)
+        return VersionId(version_id)
 
     def _matches_newest_version(self, versions: Path, source: Path) -> bool:
         """True if ``source`` equals the newest retained version under ``versions``.
