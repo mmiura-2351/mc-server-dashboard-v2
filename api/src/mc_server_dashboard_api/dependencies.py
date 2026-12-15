@@ -2630,14 +2630,20 @@ def get_import_server(
     deployment gate as the two install paths (issue #1551), so a re-created
     Geyser plugin allocates the imported server's ``bedrock_port``. The cronsim
     calculator checks each imported schedule's cron expression, as a schedule
-    create checks one (issue #4988).
+    create checks one (issue #4988). The plugin cache, ``None`` on the ``fs``
+    backend, takes the jars of an archive with no descriptor, as a restore's
+    reconcile takes them (issue #4988).
     """
 
+    cache: PluginCacheStore | None = getattr(
+        request.app.state, "plugin_cache_store", None
+    )
     return ImportServer(
         create_server=create_server,
         file_store=file_store,
         calculator=CronsimNextRunCalculator(),
         bedrock_port_range=_bedrock_port_range(request),
+        cache=cache,
     )
 
 

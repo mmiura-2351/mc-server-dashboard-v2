@@ -243,10 +243,22 @@ class _FakeImport:
         self.calls: list[dict[str, object]] = []
 
     async def __call__(
-        self, *, community_id: ServersCommunityId, name: str, content: BinaryIO
+        self,
+        *,
+        community_id: ServersCommunityId,
+        name: str,
+        content: BinaryIO,
+        server_type: str | None = None,
+        mc_version: str | None = None,
     ) -> Server:
         self.calls.append(
-            {"community_id": community_id, "name": name, "content": content.read()}
+            {
+                "community_id": community_id,
+                "name": name,
+                "content": content.read(),
+                "server_type": server_type,
+                "mc_version": mc_version,
+            }
         )
         if self._error is not None:
             raise self._error
@@ -2050,7 +2062,13 @@ class _SlotProbingImport(_FakeImport):
         self.held_a_slot: list[bool] = []
 
     async def __call__(
-        self, *, community_id: ServersCommunityId, name: str, content: BinaryIO
+        self,
+        *,
+        community_id: ServersCommunityId,
+        name: str,
+        content: BinaryIO,
+        server_type: str | None = None,
+        mc_version: str | None = None,
     ) -> Server:
         try:
             with self._admission.slot():
@@ -2058,7 +2076,11 @@ class _SlotProbingImport(_FakeImport):
         except UploadBusyError:
             self.held_a_slot.append(True)
         return await super().__call__(
-            community_id=community_id, name=name, content=content
+            community_id=community_id,
+            name=name,
+            content=content,
+            server_type=server_type,
+            mc_version=mc_version,
         )
 
 
