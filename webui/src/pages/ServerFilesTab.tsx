@@ -28,7 +28,12 @@
  * file back via `files/rollback`, refreshing both the content and the list.
  */
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import type { StructuredPatchHunk } from "diff";
 import { zip } from "fflate";
 import {
@@ -2597,8 +2602,17 @@ function Viewer({
         { signal },
       ) as Promise<FileContent>,
   });
+  // While a rollback of the file is in flight, the text in view is the one it
+  // replaces, so no viewer of the file takes typing or a Save (#5117). This
+  // includes one reopened since the rollback started: its draft is out of the
+  // rollback's reach, so it gets none.
+  const rollingBack =
+    useIsMutating({
+      mutationKey: rollbackKey(communityId, serverId, path),
+    }) > 0;
 
   const save = useMutation({
+    mutationKey: saveKey(communityId, serverId, path),
     // Written back in the charset the file was read in (issue #2851).
     mutationFn: async ({ text, charset }: DecodedText) => {
       const content_base64 = encodeTextBase64(text, charset);
@@ -2656,13 +2670,6 @@ function Viewer({
   const contentTooLarge =
     draft === null &&
     (contentState.kind === "pending" ? settledTooLarge : refusedForSize);
-  // When the last rollback landed. Until a read settles after it, the text in
-  // view may be from before it, unless a preview put the version's own there
-  // (#4097): the editor takes no typing then, so nothing typed into that text
-  // is saved over the rollback (#5044).
-  const [rolledBackAt, setRolledBackAt] = useState(0);
-  const rereading =
-    Math.max(content.dataUpdatedAt, content.errorUpdatedAt) < rolledBackAt;
 
   // A 403 read means the cached capabilities are stale (#3361).
   useEffect(() => {
@@ -2671,7 +2678,15 @@ function Viewer({
     }
   }, [content.isError, content.error, onForbidden]);
 
-  if (contentState.kind === "pending" && !contentTooLarge) {
+  // Whether a read has put the file's content in view. A rollback drops the
+  // cached content, so the read after it is pending again (#5117): the head,
+  // and an open History drawer, stay through it.
+  const [shown, setShown] = useState(false);
+  if (contentState.kind === "data" && !shown) {
+    setShown(true);
+  }
+
+  if (contentState.kind === "pending" && !contentTooLarge && !shown) {
     return <p className="sub">{t("files.loading")}</p>;
   }
   // Error when there is nothing to show (initial load failed) or the file is
@@ -2684,7 +2699,8 @@ function Viewer({
     );
   }
 
-  // The current file's content (base64), or `null` when it is too large.
+  // The current file's content (base64), or `null` when it is too large or
+  // read again after a rollback.
   const current =
     contentState.kind === "data" && !contentTooLarge
       ? contentState.data.content_base64
@@ -2746,7 +2762,7 @@ function Viewer({
             <button
               type="button"
               className="btn sm primary"
-              disabled={draft === null || save.isPending || held}
+              disabled={draft === null || save.isPending || held || rollingBack}
               aria-describedby={held ? heldId : undefined}
               onClick={() =>
                 draft !== null &&
@@ -2772,23 +2788,32 @@ function Viewer({
           communityId={communityId}
           serverId={serverId}
           mcVersion={mcVersion}
-          currentContent={current}
+          currentContent={
+            current === null && !contentTooLarge ? undefined : current
+          }
           canRollback={can("file:rollback", { serverId })}
           running={running}
           held={held}
           heldReason={heldReason}
           onClose={() => setHistoryOpen(false)}
           onRolledBack={(versionId) => {
-            setRolledBackAt(Date.now());
-            // A previewed version's text is known: it replaces the cached one
-            // before the draft goes, as a save's does (#4097).
+            // A version's text the drawer read, for a preview or a diff, is
+            // known: it replaces the cached one before the draft goes, as a
+            // save's does (#4097). Any other version drops the cached text,
+            // which is from before the rollback: the viewer, this one or one
+            // reopened, waits for the read and shows its text or its error.
+            // A viewer reopened while the rollback was in flight took no
+            // typing, so it holds no draft. No text from before the rollback
+            // is offered to a Save (#5117).
             const restored = queryClient.getQueryData<FileContent>(
               versionContentKey(communityId, serverId, path, versionId),
             );
             if (restored !== undefined) {
               queryClient.setQueryData(contentKey, restored);
+              queryClient.invalidateQueries({ queryKey: contentKey });
+            } else {
+              queryClient.resetQueries({ queryKey: contentKey });
             }
-            queryClient.invalidateQueries({ queryKey: contentKey });
             setDraft(null);
           }}
           onChangeError={(error, refresh) =>
@@ -2802,9 +2827,13 @@ function Viewer({
         />
       )}
       {current === null ? (
-        <p className="field-error">
-          {t(fileTooLargePresentation(running).key)}
-        </p>
+        contentTooLarge ? (
+          <p className="field-error">
+            {t(fileTooLargePresentation(running).key)}
+          </p>
+        ) : (
+          <p className="sub">{t("files.loading")}</p>
+        )
       ) : isText ? (
         <>
           {running && canEdit && (
@@ -2818,10 +2847,10 @@ function Viewer({
           <textarea
             className="file-editor"
             spellCheck={false}
-            readOnly={!canEdit || rereading}
+            readOnly={!canEdit || rollingBack}
             aria-label={t("files.editorLabel")}
             value={draft ?? decoded.text}
-            onChange={rereading ? undefined : (e) => setDraft(e.target.value)}
+            onChange={rollingBack ? undefined : (e) => setDraft(e.target.value)}
           />
         </>
       ) : (
@@ -2847,6 +2876,16 @@ function versionContentKey(
   versionId: string | null,
 ) {
   return ["files", "version", communityId, serverId, path, versionId];
+}
+
+/** The key of a file's rollback, which its viewers wait on (#5117). */
+function rollbackKey(communityId: string, serverId: string, path: string) {
+  return ["files", "rollback", communityId, serverId, path];
+}
+
+/** The key of a file's save, which its rollback waits on (#5117). */
+function saveKey(communityId: string, serverId: string, path: string) {
+  return ["files", "save", communityId, serverId, path];
 }
 
 /** One version's content read, shared by the preview and the diff view. */
@@ -3114,9 +3153,10 @@ function HistoryDrawer({
   mcVersion: string;
   /**
    * The current file's content (base64): the newest change's other side, or
-   * `null` when it is too large to read (#5044).
+   * `null` when it is too large to read (#5044), or `undefined` while it is
+   * read again after a rollback (#5117).
    */
-  currentContent: string | null;
+  currentContent: string | null | undefined;
   canRollback: boolean;
   /** Not at rest: a rollback republishes the at-rest copy, so none (#4147). */
   running: boolean;
@@ -3144,6 +3184,13 @@ function HistoryDrawer({
       ? heldReason
       : null;
   const refusalId = useId();
+  // A rollback of the file in flight, from this drawer or one closed since,
+  // holds the confirm, and so does a save in flight: one that answered after
+  // the rollback would put the text from before it back (#5117).
+  const busy =
+    useIsMutating({ mutationKey: rollbackKey(communityId, serverId, path) }) +
+      useIsMutating({ mutationKey: saveKey(communityId, serverId, path) }) >
+    0;
 
   const historyKey = ["files", "history", communityId, serverId, path];
   const history = useQuery({
@@ -3163,6 +3210,7 @@ function HistoryDrawer({
   const previewState = classifyQueryResult(preview);
 
   const rollback = useMutation({
+    mutationKey: rollbackKey(communityId, serverId, path),
     mutationFn: (versionId: string) =>
       api.post(
         `${filesBase(communityId, serverId)}/rollback?path=${encodeURIComponent(path)}` as never,
@@ -3226,12 +3274,13 @@ function HistoryDrawer({
               <button
                 type="button"
                 className="btn sm ghost"
+                disabled={index === 0 && currentContent === undefined}
                 onClick={() =>
                   // Newest first: the next newer version is the row above.
                   setComparing({
                     before: version,
                     after: index === 0 ? null : versions[index - 1],
-                    current: currentContent,
+                    current: currentContent ?? null,
                   })
                 }
               >
@@ -3267,7 +3316,7 @@ function HistoryDrawer({
               <button
                 type="button"
                 className="btn danger"
-                disabled={rollback.isPending || refusalReason !== null}
+                disabled={busy || refusalReason !== null}
                 aria-describedby={
                   refusalReason !== null ? refusalId : undefined
                 }
