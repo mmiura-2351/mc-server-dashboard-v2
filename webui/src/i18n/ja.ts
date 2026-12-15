@@ -709,11 +709,12 @@ export const ja: Record<TranslationKey, string> = {
   "backups.health.quarantined": "破損",
   "backups.health.quarantinedTitle":
     "このバックアップのデータは破損していることが判明しています。復元するとワールドが壊れる可能性があります。",
-  // Unreadable (#2374): the archive's bytes are gone, not the world damaged —
-  // nothing can restore it, and the remedy is on the storage side.
+  // Unreadable (#2374): nothing can restore it. Its archive does not read
+  // back, or it holds a file no restore takes, such as a server.properties
+  // past 4 MiB (#5065).
   "backups.health.unreadable": "読み取り不能",
   "backups.health.unreadableTitle":
-    "このバックアップのファイルをストレージから読み出せなかったため、復元できません。壊れているのはワールドではなく、ストレージである可能性が高いです。次に管理者がバックアップの整合性チェックを実行したときに再検査されます。",
+    "このバックアップは復元できません。ファイルをストレージから読み出せなかったか、サーバーが起動に使えないファイルが含まれています。次に管理者がバックアップの整合性チェックを実行したときに再検査されます。",
   "backups.health.unknown": "未検証",
   "backups.health.unknownTitle":
     "このバックアップは検査されていないため、状態は不明です。",
@@ -770,7 +771,7 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーの現在のデータをこのバックアップで上書きします。この操作は元に戻せません。",
   // Hover title on the disabled restore action of an unreadable backup (#2374).
   "backups.restoreUnavailableUnreadable":
-    "このバックアップのファイルをストレージから読み出せなかったため、復元できません。",
+    "このバックアップは復元できません。ファイルをストレージから読み出せなかったか、サーバーが起動に使えないファイルが含まれています。",
   "backups.restoreDialog.prompt": "確認のため RESTORE と入力",
   "backups.restoreDialog.phrase": "RESTORE",
   "backups.restoreDialog.confirm": "バックアップを復元",

@@ -2995,7 +2995,9 @@ export refuses one of more files or bytes (above). It does not check
 refuses that archive. The server itself can write one while it runs, and a
 restore or an import that re-applies the platform keys to a file near 4 MiB
 can leave one (issue #5115). A backup restore refuses a backup whose own file
-is past 4 MiB (`409 backup_unreadable`, whose `detail` says so, issue #5065).
+is past 4 MiB (`409 backup_unreadable`, issue #5065). Its `detail` says so when
+that restore read the archive; a backup the integrity sweep marked
+`unreadable` first is refused without one.
 The upload
 may be as large as the export of such a server in data deflate cannot shrink:
 8 GiB, plus 8 MiB, plus 2 KiB for each member, 8,618,803,200 bytes. A larger
