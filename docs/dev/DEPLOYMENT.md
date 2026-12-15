@@ -3429,14 +3429,14 @@ for them too (CONFIGURATION.md Section 2).
 | A download URL | 8,192 characters | `422 modpack_host_not_allowed` |
 | One downloaded file | 512 MiB | `413 modpack_too_large` |
 | All downloaded files | 2 GiB | `413 modpack_too_large` |
-| The downloads and the publish together | 45 minutes | `502 catalog_upstream_failed` before the server is created, `503 seed_failed` after |
+| Fetching the pack's files, and the publish, together | 45 minutes | `502 catalog_upstream_failed` before the server is created, `503 seed_failed` after |
 
 The 45 minutes keep the creation inside the hour after which the plugin-cache
 GC reclaims a jar no row names, as the rows are added last. A creation counts
 toward the four archive uploads the API admits at a time, for its whole run.
 
 **Storage backend.** The jars go into the plugin cache, which only the `object`
-backend has. On `fs` and `remote-fs` the route answers `503
+backend has. On `fs` and `remote-fs` both creation routes answer `503
 plugin_cache_store_unavailable`, as every plugin install does there.
 
 **The edge.** The creation is one request, which answers once the server and
