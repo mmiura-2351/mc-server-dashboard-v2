@@ -106,6 +106,7 @@ describe("serverImportErrorPresentation", () => {
       "serverCreate.import.error.missing_server_type",
     ],
     [422, "missing_mc_version", "serverCreate.import.error.missing_mc_version"],
+    [422, "unknown_version", "serverCreate.import.error.unknown_version"],
     [
       422,
       "unrecognized_archive_layout",

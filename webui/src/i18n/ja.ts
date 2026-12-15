@@ -1057,6 +1057,8 @@ export const ja: Record<TranslationKey, string> = {
   "files.history.preview.loading": "バージョンを読み込んでいます…",
   "files.history.preview.error": "このバージョンを読み込めませんでした。",
   "files.history.preview.binary": "このバージョンはプレビューできません。",
+  "files.history.preview.tooLarge":
+    "このバージョンは、プレビューできる4 MiBを超えています。",
   "files.history.showChanges": "変更を表示",
   "files.history.diff.titleToVersion": "{from} から {to} までの変更",
   "files.history.diff.titleToCurrent": "{from} から現在のファイルまでの変更",
@@ -1143,7 +1145,9 @@ export const ja: Record<TranslationKey, string> = {
   "files.error.readUnsettled":
     "サーバーがファイルを読み込める状態にありません（起動中・停止中、またはクラッシュしている場合など）。サーバーが稼働中または停止済みになると、このファイルを読み込めます。",
   "files.error.readTooLarge":
-    "サーバーの稼働中に開けるのは4 MiBまでのファイルです。このファイルを開くにはサーバーを停止してください。",
+    "このファイルは、エディターで開ける4 MiBを超えています。代わりにダウンロードしてください。",
+  "files.error.readTooLargeRunning":
+    "このファイルは、エディターで開ける4 MiBを超えています。サーバーを停止してから、ダウンロードしてください。",
   "files.error.generic": "問題が発生しました。もう一度お試しください。",
   "files.dropZone": "ここにファイルをドロップしてアップロード",
   // Multi-select (issue #1462).
@@ -1398,7 +1402,9 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.import.hint":
     "別のインスタンスからエクスポートしたZIPをアップロードします。下記の名前が適用されます。元のサーバーのEULAへの同意は、そのファイルとともに引き継がれます。設定と定期バックアップの保持も引き継がれます。ただし、上限を超えるメモリ制限など、このインスタンスで許可されない設定は、このインスタンスの既定値になります。アーカイブに含まれるスケジュールは無効の状態で引き継がれます。必要なものをスケジュールタブで有効にしてください。サーバーのファイルは、アーカイブの export_metadata.json を含めて合計 8 GiB まで、数は 10,000 未満である必要があります。",
   "serverCreate.import.hintElsewhere":
-    "server.properties を含むサーバーフォルダー、または level.dat を含むワールドのZIPをアップロードし、サーバーの種類とバージョンを選択します。フォルダーやワールドはZIPの最上位に置くことも、ZIP内のただ1つの最上位フォルダーに入れることもできます。ワールドはサーバーの world/ フォルダーに配置されます。下記の名前が適用され、フォルダーのファイルは eula.txt も含めて引き継がれます。mods/ または plugins/ フォルダーのJARは「プラグイン」タブに表示されます。ZIPのエントリはフォルダーを含めて 10,000 個まで、ファイルは合計 8 GiB まで、mods/ または plugins/ の各JARは 512 MiB までです。",
+    "server.properties を含むサーバーフォルダー、または level.dat を含むワールドのZIPをアップロードします。サーバーの種類はサーバーフォルダーのファイルから（Forge、Fabric、Paper、Vanilla）、バージョンはワールドの level.dat から判別します。判別できない場合や、別の種類やバージョンでインポートする場合は、種類を選び、必要ならバージョンも選んでください。フォルダーやワールドはZIPの最上位に置くことも、ZIP内のただ1つの最上位フォルダーに入れることもできます。ワールドはサーバーの world/ フォルダーに配置されます。下記の名前が適用され、フォルダーのファイルは eula.txt も含めて引き継がれます。mods/ または plugins/ フォルダーのJARは「プラグイン」タブに表示されます。ZIPのエントリはフォルダーを含めて 10,000 個まで、ファイルは合計 8 GiB まで、mods/ または plugins/ の各JARは 512 MiB までです。",
+  "serverCreate.import.detect": "アーカイブから判別",
+  "serverCreate.import.detectSub": "ファイルとワールドから",
   "serverCreate.import.fileLabel": "アーカイブ（.zip）",
   "serverCreate.import.submit": "サーバーをインポート",
   "serverCreate.import.importing": "インポートしています…",
@@ -1408,9 +1414,11 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.import.error.descriptor_present":
     "そのアーカイブはこのシステムのエクスポートで、種類とバージョンを自身で指定しています。「このシステムのエクスポート」を選択して、もう一度インポートしてください。サーバーは作成されていません。",
   "serverCreate.import.error.missing_server_type":
-    "そのアーカイブはこのシステムのエクスポートではありません。「他の場所のサーバーフォルダーまたはワールド」を選択し、種類とバージョンを選んでから、もう一度インポートしてください。サーバーは作成されていません。",
+    "そのアーカイブからサーバーの種類を判別できませんでした。ワールドには、どのサーバーで動いていたかの情報がありません。また、サーバーフォルダーのファイルから種類がわからない場合もあります。「他の場所のサーバーフォルダーまたはワールド」を選択し、種類を選んでから、もう一度インポートしてください。サーバーは作成されていません。",
   "serverCreate.import.error.missing_mc_version":
-    "サーバーのバージョンを選んでから、もう一度インポートしてください。サーバーは作成されていません。",
+    "そのアーカイブのワールドの level.dat からバージョンを判別できませんでした。サーバーの種類を選び、続けてバージョンを選んでから、もう一度インポートしてください。サーバーは作成されていません。",
+  "serverCreate.import.error.unknown_version":
+    "そのアーカイブが指定する、またはそのワールドが持つバージョンは、その種類ではこのシステムで提供されていません（スナップショットなど）。他の場所のサーバーフォルダーまたはワールドの場合は、種類とバージョンを選んでから、もう一度インポートしてください。サーバーは作成されていません。",
   "serverCreate.import.error.unrecognized_archive_layout":
     "そのアーカイブはサーバーフォルダーでもワールドでもありません。最上位にも、ただ1つの最上位フォルダーにも、server.properties や level.dat がありません。サーバーは作成されていません。",
   "serverCreate.import.error.invalid_archive":

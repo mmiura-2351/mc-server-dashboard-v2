@@ -2593,10 +2593,18 @@ async def test_update_game_port_refuses_when_properties_vanishes_after_the_check
             self.files["server.properties"] = b"server-port=25565\nrcon.password=tok\n"
 
         async def read_file(
-            self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+            self,
+            *,
+            community_id: CommunityId,
+            server_id: ServerId,
+            rel_path: str,
+            max_bytes: int | None = None,
         ) -> bytes:
             content = await super().read_file(
-                community_id=community_id, server_id=server_id, rel_path=rel_path
+                community_id=community_id,
+                server_id=server_id,
+                rel_path=rel_path,
+                max_bytes=max_bytes,
             )
             if rel_path == "server.properties":
                 del self.files[rel_path]
