@@ -785,8 +785,8 @@ RCON keys and resource pack to it (issue #2621), which can take a file near
 those keys would give. One past 4 MiB is `RestoredPropertiesTooLargeError`,
 answered `409 backup_unreadable` with a `detail` saying so, with `current/`
 untouched (issue #5115). The backup is not recorded `UNREADABLE`: the verdict
-depends on the server's keys as well as the archive, and the probe, which reads
-the archive alone, does not judge it.
+depends on the server's keys as well as the archive, so neither the probe nor
+the upload gate, which read the archive alone, judges it.
 
 An object snapshot can still
 hold two kinds of legacy key, and the backup and `final.tar.gz` writers leave
