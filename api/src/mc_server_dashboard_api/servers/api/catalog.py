@@ -11,8 +11,8 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, status
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, Path, Query, status
+from pydantic import BaseModel, Field
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
@@ -71,6 +71,14 @@ from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, Se
 router = APIRouter(route_class=RequestBodyLimitRoute)
 
 _SERVER_RESOURCE_TYPE = "server"
+
+# The modpack routes cap their values with these too (issue #5089).
+# Modrinth's ids are 8 characters and its slugs at most 64.
+MAX_PROJECT_ID_CHARS = 64
+# Longer than any search a person types. Even with every character
+# percent-encoded to 12, the search URL stays near 3 KiB, far below the 64 KiB
+# past which the HTTP client refuses a URL.
+MAX_QUERY_CHARS = 256
 
 
 # -- Pydantic response models --
@@ -202,7 +210,9 @@ class CatalogProjectDetailResponse(BaseModel):
 
 
 class CatalogInstallRequest(BaseModel):
-    project_id: str
+    # The project id goes into Modrinth's URL (issue #5089). The version id is
+    # only matched against the project's versions, so it needs no cap.
+    project_id: str = Field(min_length=1, max_length=MAX_PROJECT_ID_CHARS)
     version_id: str
 
 
@@ -226,11 +236,14 @@ async def search_catalog(
         ),
     ],
     use_case: Annotated[SearchCatalog, Depends(get_search_catalog)],
-    q: Annotated[str, Query()] = "",
+    q: Annotated[str, Query(max_length=MAX_QUERY_CHARS)] = "",
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> CatalogSearchListResponse:
-    """Search the Modrinth catalog with auto-applied server facets (plugin:read)."""
+    """Search the Modrinth catalog with auto-applied server facets (plugin:read).
+
+    A ``q`` over 256 characters is a 422 before Modrinth is asked.
+    """
 
     try:
         result = await use_case(
@@ -260,7 +273,9 @@ async def search_catalog(
 async def get_catalog_project(
     community_id: uuid.UUID,
     server_id: uuid.UUID,
-    project_id_or_slug: str,
+    project_id_or_slug: Annotated[
+        str, Path(min_length=1, max_length=MAX_PROJECT_ID_CHARS)
+    ],
     _authorized: Annotated[
         object,
         Depends(
@@ -273,7 +288,10 @@ async def get_catalog_project(
     ],
     use_case: Annotated[GetCatalogProject, Depends(get_get_catalog_project)],
 ) -> CatalogProjectDetailResponse:
-    """Fetch catalog project detail + compatible versions (plugin:read)."""
+    """Fetch catalog project detail + compatible versions (plugin:read).
+
+    An id over 64 characters is a 422 before Modrinth is asked.
+    """
 
     try:
         project, versions = await use_case(
@@ -316,7 +334,10 @@ async def install_from_catalog(
     use_case: Annotated[InstallFromCatalog, Depends(get_install_from_catalog)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> PluginResponse:
-    """Install a plugin/mod from the Modrinth catalog (plugin:manage)."""
+    """Install a plugin/mod from the Modrinth catalog (plugin:manage).
+
+    A ``project_id`` over 64 characters is a 422 before Modrinth is asked.
+    """
 
     try:
         plugin = await use_case(

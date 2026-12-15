@@ -40,6 +40,8 @@ from mc_server_dashboard_api.http_body_limit import (
 )
 from mc_server_dashboard_api.http_problem import ProblemException, problem
 from mc_server_dashboard_api.servers.api.catalog import (
+    MAX_PROJECT_ID_CHARS,
+    MAX_QUERY_CHARS,
     CatalogProjectDetailResponse,
     CatalogProjectResponse,
     CatalogSearchListResponse,
@@ -135,14 +137,6 @@ class ModpackServerResponse(BaseModel):
     modpack: ModpackSummary
 
 
-# Modrinth's ids are 8 characters and its slugs at most 64.
-_MAX_PROJECT_ID_CHARS = 64
-# Longer than any search a person types. Even with every character
-# percent-encoded to 12, the search URL stays near 3 KiB, far below the 64 KiB
-# past which the HTTP client refuses a URL.
-_MAX_QUERY_CHARS = 256
-
-
 class ModpackCatalogCreateRequest(BaseModel):
     """A pack's version on Modrinth to create a server from (issue #4987).
 
@@ -150,8 +144,8 @@ class ModpackCatalogCreateRequest(BaseModel):
     """
 
     name: str = Field(min_length=1)
-    project_id: str = Field(min_length=1, max_length=_MAX_PROJECT_ID_CHARS)
-    version_id: str = Field(min_length=1, max_length=_MAX_PROJECT_ID_CHARS)
+    project_id: str = Field(min_length=1, max_length=MAX_PROJECT_ID_CHARS)
+    version_id: str = Field(min_length=1, max_length=MAX_PROJECT_ID_CHARS)
     accept_eula: bool = False
     memory_limit_mb: int | None = None
 
@@ -310,7 +304,7 @@ async def search_modpacks(
         AuthUser, Depends(require_permission(Permission("server:create")))
     ],
     use_case: Annotated[SearchModpacks, Depends(get_search_modpacks)],
-    q: Annotated[str, Query(max_length=_MAX_QUERY_CHARS)] = "",
+    q: Annotated[str, Query(max_length=MAX_QUERY_CHARS)] = "",
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> CatalogSearchListResponse:
@@ -338,7 +332,7 @@ async def search_modpacks(
 async def get_modpack_project(
     community_id: uuid.UUID,
     project_id_or_slug: Annotated[
-        str, Path(min_length=1, max_length=_MAX_PROJECT_ID_CHARS)
+        str, Path(min_length=1, max_length=MAX_PROJECT_ID_CHARS)
     ],
     _authorized: Annotated[
         AuthUser, Depends(require_permission(Permission("server:create")))
