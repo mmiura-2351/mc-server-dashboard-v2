@@ -346,6 +346,7 @@ const CONTENT_TAB_CASES = [
   { serverType: "paper", visible: "plugins", hidden: ["mods"] },
   { serverType: "fabric", visible: "mods", hidden: ["plugins"] },
   { serverType: "forge", visible: "mods", hidden: ["plugins"] },
+  { serverType: "neoforge", visible: "mods", hidden: ["plugins"] },
   { serverType: "vanilla", visible: null, hidden: ["plugins", "mods"] },
 ] as const;
 
@@ -5031,7 +5032,8 @@ describe("ServerDetailPage Overview live streams", () => {
   ] as const)("explains a %s crash", async (reason, key) => {
     await crashWithReason(reason);
 
-    expect(screen.getByText(t(key))).toBeInTheDocument();
+    // The fixture is a paper server: any type but neoforge reads Forge.
+    expect(screen.getByText(t(key, { loader: "Forge" }))).toBeInTheDocument();
     // The Worker's own detail stays visible beside the explanation.
     expect(screen.getByText("boom")).toBeInTheDocument();
   });
@@ -5086,11 +5088,53 @@ describe("ServerDetailPage Overview live streams", () => {
 
     expect(screen.getByText("installer ran out of memory")).toBeInTheDocument();
     expect(
-      screen.getByText(t("serverDetail.crashReason.forgeInstallOutOfMemory")),
+      screen.getByText(
+        t("serverDetail.crashReason.forgeInstallOutOfMemory", {
+          loader: "Forge",
+        }),
+      ),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: t("serverDetail.installLog.view") }),
     ).toBeInTheDocument();
+  });
+
+  // A NeoForge install runs the same supervised phase under the forge_install_*
+  // reasons, so the explanation and the install log name the server's loader
+  // (#4986).
+  it("names NeoForge in the explanation and the install log of a neoforge server", async () => {
+    mockApi.get.mockImplementation((path: string) =>
+      Promise.resolve(
+        path.includes("/files?")
+          ? {
+              path: "logs/forge-install.log",
+              content_base64: btoa("installer output"),
+            }
+          : server({
+              server_type: "neoforge",
+              observed_state: "crashed",
+              crash_reason: "forge_install_java_incompatible",
+              crash_detail: "neoforge install failed",
+            }),
+      ),
+    );
+    renderPage();
+    await screen.findByText("survival");
+
+    const explanation = screen.getByText(
+      t("serverDetail.crashReason.forgeInstallJavaIncompatible", {
+        loader: "NeoForge",
+      }),
+    );
+    expect(explanation).toHaveTextContent("The NeoForge installer");
+    expect(explanation.textContent).not.toMatch(/(?<!Neo)Forge|\{loader\}/);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverDetail.installLog.view") }),
+    );
+    expect(
+      await screen.findByRole("log", { name: "NeoForge install log" }),
+    ).toHaveTextContent("installer output");
   });
 
   // The language switch remounts the page under the query cache, which drops
@@ -5125,7 +5169,9 @@ describe("ServerDetailPage Overview live streams", () => {
 
       expect(
         screen.getByText(
-          t("serverDetail.crashReason.forgeInstallJavaIncompatible"),
+          t("serverDetail.crashReason.forgeInstallJavaIncompatible", {
+            loader: "Forge",
+          }),
         ),
       ).toBeInTheDocument();
       expect(

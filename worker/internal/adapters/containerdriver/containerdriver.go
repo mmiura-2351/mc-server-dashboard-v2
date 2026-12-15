@@ -471,17 +471,18 @@ func (d *Driver) networkHost(serverID string) string {
 // running (or crashed if the install fails); a successful return means the install
 // or launch container was started.
 //
-// A Forge plan reads the working set, so it comes after the leftover/quiescence
-// gate (issue #3355): a container of the server still running, such as an
-// installer an unanswered start left, is ended first, and the plan reads what it
-// left. A JAR plan reads nothing there, and its create's gate is the first.
+// A Forge or NeoForge plan reads the working set, so it comes after the
+// leftover/quiescence gate (issue #3355): a container of the server still
+// running, such as an installer an unanswered start left, is ended first, and the
+// plan reads what it left. A JAR plan reads nothing there, and its create's gate
+// is the first.
 func (d *Driver) Start(ctx context.Context, spec execution.InstanceSpec) (execution.Instance, error) {
 	image, err := d.images.Select(spec.MinecraftVersion)
 	if err != nil {
 		return nil, fmt.Errorf("containerdriver: select image: %w", err)
 	}
 
-	if spec.LaunchMode == execution.LaunchModeForgeArgsfile {
+	if spec.LaunchMode.RunsInstaller() {
 		if err := d.gateWorkingSet(ctx, spec); err != nil {
 			return nil, fmt.Errorf("containerdriver: not planning the launch: %w", err)
 		}
@@ -1046,7 +1047,7 @@ func (d *Driver) clearForgeInstall(spec execution.InstanceSpec) error {
 	if err := removeForgeInstalledMarker(spec.WorkingDir); err != nil {
 		return fmt.Errorf("containerdriver: remove the record of a completed Forge install: %w", err)
 	}
-	if err := cleanForgeInstallArtifacts(spec.WorkingDir, d.logger.With("server_id", spec.ServerID)); err != nil {
+	if err := cleanForgeInstallArtifacts(spec.WorkingDir, spec.LaunchMode, d.logger.With("server_id", spec.ServerID)); err != nil {
 		d.logger.Warn("failed to clean stale Forge artifacts before install",
 			"server_id", spec.ServerID, "err", err)
 	}
@@ -1978,6 +1979,8 @@ func (i *instance) awaitReady() {
 // and returning false success against a removed container while the retried
 // installer keeps running.
 func (i *instance) superviseInstall(installID string) {
+	// Every crash detail opens with the loader the install is for (issue #4986).
+	loader := strings.ToLower(i.loader())
 	// Retry loop: on a non-zero install exit, clean artifacts and re-run the
 	// install container up to maxInstallRetries additional times before giving
 	// up (issue #1128). Transport-error re-attach is per-attempt (issue #881).
@@ -2087,7 +2090,7 @@ func (i *instance) superviseInstall(installID string) {
 				failure = waitErr.Error()
 			}
 			i.finishInstallCrash(execution.CrashReasonForgeInstallFailed,
-				fmt.Sprintf("forge install failed after %d attempts: %s", attempt+1, failure))
+				fmt.Sprintf("%s install failed after %d attempts: %s", loader, attempt+1, failure))
 			return
 		}
 
@@ -2125,7 +2128,7 @@ func (i *instance) superviseInstall(installID string) {
 				i.finishTerminal(execution.StateStopped, "")
 				return
 			}
-			i.finishInstallCrash(execution.CrashReasonForgeInstallFailed, "forge install retry failed: "+err.Error())
+			i.finishInstallCrash(execution.CrashReasonForgeInstallFailed, loader+" install retry failed: "+err.Error())
 			return
 		}
 		if i.beforeRetryStart != nil {
@@ -2141,7 +2144,7 @@ func (i *instance) superviseInstall(installID string) {
 		if err := i.startInstallPhase(newID); err != nil {
 			i.mu.Unlock()
 			i.removeFailedStart(newID, err)
-			i.finishInstallCrash(execution.CrashReasonForgeInstallFailed, "forge install retry failed: "+err.Error())
+			i.finishInstallCrash(execution.CrashReasonForgeInstallFailed, loader+" install retry failed: "+err.Error())
 			return
 		}
 		i.containerID = newID
@@ -2166,12 +2169,12 @@ func (i *instance) superviseInstall(installID string) {
 	launchArgs, found, err := execution.ForgeInstalledLaunch(i.spec, paths)
 	if err != nil {
 		i.removeContainer(installID)
-		i.finishInstallCrash(execution.CrashReasonForgeInstallFailed, "forge re-plan after install failed: "+err.Error())
+		i.finishInstallCrash(execution.CrashReasonForgeInstallFailed, loader+" re-plan after install failed: "+err.Error())
 		return
 	}
 	if !found {
 		i.removeContainer(installID)
-		i.finishInstallCrash(execution.CrashReasonForgeInstallFailed, "forge install produced no args file")
+		i.finishInstallCrash(execution.CrashReasonForgeInstallFailed, loader+" install produced no args file")
 		return
 	}
 	// An install that exited 0 completed: record it with its installer, so the
@@ -2200,7 +2203,7 @@ func (i *instance) superviseInstall(installID string) {
 			i.finishTerminal(execution.StateStopped, "")
 			return
 		}
-		i.finishTerminal(execution.StateCrashed, "forge launch after install failed: "+err.Error())
+		i.finishTerminal(execution.StateCrashed, loader+" launch after install failed: "+err.Error())
 		return
 	}
 
@@ -2235,7 +2238,7 @@ func (i *instance) superviseInstall(installID string) {
 		i.mu.Unlock()
 		i.removeFailedStart(id, err)
 		i.removeContainer(installID)
-		i.finishTerminal(execution.StateCrashed, "forge launch after install failed: "+err.Error())
+		i.finishTerminal(execution.StateCrashed, loader+" launch after install failed: "+err.Error())
 		return
 	}
 	rconDial, running, err := rconDialPort(context.Background(), i.docker, i.network, id, rconPort)
@@ -2243,7 +2246,7 @@ func (i *instance) superviseInstall(installID string) {
 		i.mu.Unlock()
 		i.removeFailedStart(id, err)
 		i.removeContainer(installID)
-		i.finishTerminal(execution.StateCrashed, "forge launch after install failed: "+err.Error())
+		i.finishTerminal(execution.StateCrashed, loader+" launch after install failed: "+err.Error())
 		return
 	}
 	if running {
@@ -2488,22 +2491,34 @@ func (s *installOutputScan) Write(p []byte) (int, error) {
 // stays a generic, retryable one — a missed explanation costs a vaguer message,
 // a wrong one sends the operator after the wrong fix.
 func (i *instance) explainInstallFailure(scan *installOutputScan, oomKilled bool) (reason execution.CrashReason, detail string, ok bool) {
+	name := i.loader()
+	loader := strings.ToLower(name)
 	if scan.outOfMemory || oomKilled {
-		detail = "forge install ran out of memory: no memory limit is set for this server, " +
+		detail = loader + " install ran out of memory: no memory limit is set for this server, " +
 			"so the host or the JVM's default heap was exhausted"
 		if i.spec.MemoryLimitMB > 0 {
-			detail = fmt.Sprintf("forge install ran out of memory: the installer did not fit in the server's "+
-				"%d MiB memory limit; raise the limit and start the server again", i.spec.MemoryLimitMB)
+			detail = fmt.Sprintf("%s install ran out of memory: the installer did not fit in the server's "+
+				"%d MiB memory limit; raise the limit and start the server again", loader, i.spec.MemoryLimitMB)
 		}
 		return execution.CrashReasonForgeInstallOutOfMemory, detail, true
 	}
 	if scan.javaIncompatible {
 		return execution.CrashReasonForgeInstallJavaIncompatible, fmt.Sprintf(
-			"forge install failed: the installer cannot run on the Java runtime selected for Minecraft %s "+
-				"(image %s): java.lang.UnsupportedClassVersionError, the runtime is older than this Forge version needs",
-			i.spec.MinecraftVersion, i.image), true
+			"%s install failed: the installer cannot run on the Java runtime selected for Minecraft %s "+
+				"(image %s): java.lang.UnsupportedClassVersionError, the runtime is older than this %s version needs",
+			loader, i.spec.MinecraftVersion, i.image, name), true
 	}
 	return execution.CrashReasonUnspecified, "", false
+}
+
+// loader names the loader the spec's install phase installs, "Forge" or
+// "NeoForge", for the crash details a user reads (issue #4986). It comes from the
+// launch mode alone, never from the working set.
+func (i *instance) loader() string {
+	if i.spec.LaunchMode == execution.LaunchModeNeoForgeArgsfile {
+		return "NeoForge"
+	}
+	return "Forge"
 }
 
 // oomKilled reports whether the daemon recorded an OOM kill for the exited

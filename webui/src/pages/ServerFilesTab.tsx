@@ -88,6 +88,7 @@ import {
   normalizeState,
   serverAssignedKey,
 } from "./serverState.ts";
+import { isModLoader } from "./serverType.ts";
 import { useFileBrowserParams } from "./urlState.ts";
 import { type NavState, useNavHistory } from "./useNavHistory.ts";
 
@@ -123,7 +124,7 @@ function isContentDirProtected(error: unknown): boolean {
 
 /** The loader-aware noun for the managed-content tab (Mods vs Plugins). */
 function contentTabNoun(serverType: string): string {
-  return serverType === "fabric" || serverType === "forge"
+  return isModLoader(serverType)
     ? t("serverDetail.tab.mods")
     : t("serverDetail.tab.plugins");
 }

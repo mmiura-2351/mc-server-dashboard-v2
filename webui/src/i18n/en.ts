@@ -508,10 +508,11 @@ export const en = {
   "serverDetail.crashBanner.viewConsole": "View Console",
   // Forge install diagnostics (#1093): the explanation of a crash the Worker
   // classified, and the install-log viewer the crash banner offers for it.
+  // `{loader}` is the server's loader, Forge or NeoForge (#4986).
   "serverDetail.crashReason.forgeInstallOutOfMemory":
-    "The Forge installer ran out of memory. Stop the server, raise its memory limit in Settings, then start it again.",
+    "The {loader} installer ran out of memory. Stop the server, raise its memory limit in Settings, then start it again.",
   "serverDetail.crashReason.forgeInstallJavaIncompatible":
-    "The Forge installer cannot run on the Java version this server's Minecraft version selects: it is older than this Forge build needs. Restarting will not help. Ask a platform administrator to check the Java image configured for this Minecraft version, or recreate the server with a different Minecraft or Forge version.",
+    "The {loader} installer cannot run on the Java version this server's Minecraft version selects: it is older than this {loader} build needs. Restarting will not help. Ask a platform administrator to check the Java image configured for this Minecraft version, or recreate the server with a different Minecraft or {loader} version.",
   // A crash of the server process the Worker classified (#3283). The Java the
   // server needs, when it said, is in the crash reason shown above.
   "serverDetail.crashReason.javaIncompatible":
@@ -520,7 +521,7 @@ export const en = {
     "The server ran out of memory and was stopped by the system. To keep this from happening again, stop the server, raise its memory limit in Settings, then start it again.",
   "serverDetail.installLog.view": "View install log",
   "serverDetail.installLog.hide": "Hide install log",
-  "serverDetail.installLog.label": "Forge install log",
+  "serverDetail.installLog.label": "{loader} install log",
   "serverDetail.installLog.loading": "Loading the install log…",
   "serverDetail.installLog.truncated":
     "Showing the last {count} lines. The full log is logs/forge-install.log in the Files tab.",
@@ -1485,10 +1486,12 @@ export const en = {
   "serverCreate.type.paper": "Paper",
   "serverCreate.type.fabric": "Fabric",
   "serverCreate.type.forge": "Forge",
+  "serverCreate.type.neoforge": "NeoForge",
   "serverCreate.typeSub.vanilla": "official",
   "serverCreate.typeSub.paper": "performance fork",
   "serverCreate.typeSub.fabric": "light modding",
   "serverCreate.typeSub.forge": "heavy modding",
+  "serverCreate.typeSub.neoforge": "Forge fork",
   // Step 2 — config & EULA (port field is direct-mode only).
   "serverCreate.portLabel": "Game port",
   "serverCreate.portHint": "Auto-suggested from the next free port.",
@@ -2015,9 +2018,15 @@ export const en = {
   "communitySettings.groups.uuidPlaceholder": "player UUID",
   "communitySettings.groups.usernameLabel": "Username",
   "communitySettings.groups.usernamePlaceholder": "username",
-  "communitySettings.groups.playerFieldsEmpty": "Enter a UUID and username.",
+  "communitySettings.groups.lookUp": "Look up",
+  "communitySettings.groups.playerFieldsEmpty":
+    "Enter a username and a UUID, or look the UUID up.",
   "communitySettings.groups.errInvalidPlayer":
     "That is not a valid player UUID.",
+  "communitySettings.groups.errPlayerNotFound":
+    "No Java Edition account has this name. Offline-mode and Bedrock players need their UUID typed.",
+  "communitySettings.groups.errLookupFailed":
+    "Mojang could not be reached. Try again, or type the UUID.",
   "communitySettings.groups.playerAdded": "Player added.",
   "communitySettings.groups.serversHeading": "Applied to servers",
   "communitySettings.groups.serversLoading": "Loading servers…",
@@ -2305,10 +2314,11 @@ export const en = {
   // Plugins tab (issue #1153). One contiguous block to keep merge conflicts
   // with sibling i18n PRs minimal.
   "serverDetail.tab.plugins": "Plugins",
-  // Loader-aware tab label + noun (#1320): Fabric/Forge servers manage mods,
-  // Paper manages plugins. Three grammatical forms feed the `{…}` placeholders
-  // in the tab strings: `{nouns}` lowercase plural, `{noun}` lowercase
-  // singular, `{Noun}` capitalized singular (Japanese has one invariant form).
+  // Loader-aware tab label + noun (#1320): Fabric/Forge/NeoForge servers manage
+  // mods, Paper manages plugins. Three grammatical forms feed the `{…}`
+  // placeholders in the tab strings: `{nouns}` lowercase plural, `{noun}`
+  // lowercase singular, `{Noun}` capitalized singular (Japanese has one
+  // invariant form).
   "serverDetail.tab.mods": "Mods",
   "plugins.contentNoun.plural.plugins": "plugins",
   "plugins.contentNoun.plural.mods": "mods",
