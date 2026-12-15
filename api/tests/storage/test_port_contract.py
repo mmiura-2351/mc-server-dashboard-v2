@@ -3631,7 +3631,7 @@ async def test_a_pruned_version_leaves_no_origin_sidecar(
 async def test_a_file_named_like_a_sidecar_does_not_stop_the_prune(
     backend: str, tmp_path: Path
 ) -> None:
-    # A file named ``<id>.meta`` beside ``cfg``'s old path has its ring where the
+    # A file named ``<id>.meta`` beside ``cfg``'s old path is named as the
     # sidecar of ``cfg``'s version ``<id>`` would be. Pruning that version removes
     # the version and leaves the other file's ring.
     harness = build_harness(backend, tmp_path, version_retention=2)
@@ -3654,6 +3654,44 @@ async def test_a_file_named_like_a_sidecar_does_not_stop_the_prune(
     assert (
         len(await harness.storage.list_file_versions(community, server, namesake)) == 1
     )
+
+
+# 42 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(42 * 10 + 30)
+@pytest.mark.parametrize(
+    "namesake", ["{}", "{}.meta", "{}/x"], ids=["version", "sidecar", "below-version"]
+)
+async def test_a_file_named_after_a_retained_version_keeps_its_own_ring(
+    harness: StorageHarness, namesake: str
+) -> None:
+    # Issue #5084: after ``cfg`` is deleted, a file at ``cfg/<id>``, at
+    # ``cfg/<id>.meta`` or below ``cfg/<id>``, where ``<id>`` is a version
+    # ``cfg`` retains with its origin, is written, retained and deleted with a
+    # history of its own, and ``cfg``'s history stays as it was.
+    community, server = new_scope()
+    origin = VersionOrigin(actor_id=uuid.uuid4(), operation="file:write")
+    await harness.publish(community, server, {"cfg": b"v0"})
+    await harness.storage.write_file(community, server, _CFG, b"v1", origin=origin)
+    await harness.storage.delete_file(community, server, _CFG, origin=origin)
+    history = await harness.storage.list_file_versions(community, server, _CFG)
+    path = RelPath("cfg/" + namesake.format(history[-1].version_id.value))
+
+    await harness.storage.write_file(community, server, path, b"a")
+    await harness.storage.write_file(community, server, path, b"b", origin=origin)
+    await harness.storage.retain_file_version(community, server, path)
+    await harness.storage.delete_file(community, server, path, origin=origin)
+
+    assert await harness.storage.list_file_versions(community, server, _CFG) == history
+    listed = await harness.storage.list_file_versions(community, server, path)
+    assert [
+        (
+            await harness.storage.read_file_version(
+                community, server, path, version.version_id
+            ),
+            version.origin,
+        )
+        for version in listed
+    ] == [(b"b", origin), (b"b", None), (b"a", origin)]
 
 
 async def test_retain_file_version_dedups_repeated_identical_snapshots(
