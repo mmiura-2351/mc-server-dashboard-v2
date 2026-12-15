@@ -883,7 +883,9 @@ class _FailingPluginListing(FakePluginRepository):
         raise RuntimeError("database went away")
 
 
-def _stopped_server(community_id: uuid.UUID, server_id: uuid.UUID) -> Server:
+def _stopped_server(
+    community_id: uuid.UUID, server_id: uuid.UUID, game_port: int | None = None
+) -> Server:
     return Server(
         id=ServerId(server_id),
         community_id=ServerCommunityId(community_id),
@@ -898,6 +900,7 @@ def _stopped_server(community_id: uuid.UUID, server_id: uuid.UUID) -> Server:
         assigned_worker_id=None,
         created_at=_NOW,
         updated_at=_NOW,
+        game_port=game_port,
     )
 
 
@@ -925,9 +928,10 @@ def _force_restore_through_the_route(
     plugins: FakePluginRepository | None = None,
     lifecycle_lock: LifecycleLock | None = None,
     force: bool = True,
+    game_port: int | None = None,
 ) -> tuple[httpx2.Response, RecordingAuditRecorder, FakeBackupRepository, Backup]:
     servers = FakeServerRepository()
-    servers.seed(_stopped_server(community_id, server_id))
+    servers.seed(_stopped_server(community_id, server_id, game_port))
     backups = backups if backups is not None else FakeBackupRepository()
     backup = _backup_row(server_id, storage_ref)
     backups.seed(backup)
@@ -1001,11 +1005,11 @@ def test_a_restore_refused_for_a_large_server_properties_says_why(
 
 
 def _restore_properties_through_the_route(
-    backend: str, tmp_path: Path, properties: bytes
+    backend: str, tmp_path: Path, properties: bytes, game_port: int | None = None
 ) -> tuple[httpx2.Response, BackupHealth | None, dict[str, bytes]]:
     """Restore a backup holding ``properties`` over a working set holding only
-    ``keep.txt``; return the answer, the backup's recorded health, and the
-    working set after it."""
+    ``keep.txt``, to a server with ``game_port``; return the answer, the
+    backup's recorded health, and the working set after it."""
 
     community_id, server_id = uuid.uuid4(), uuid.uuid4()
     storage: Storage = (
@@ -1030,23 +1034,44 @@ def _restore_properties_through_the_route(
         community_id=community_id,
         server_id=server_id,
         force=False,
+        game_port=game_port,
     )
     persisted = asyncio.run(backups.get_by_id(backup.id))
     live = asyncio.run(drain(storage.open_hydrate_source(*scope)))
     return resp, None if persisted is None else persisted.health, read_tar(live)
 
 
+def _at_4_mib_with_keys(password_length: int) -> bytes:
+    """A 4 MiB server.properties holding the platform keys of a server on port
+    25565, and a password of its own of ``password_length`` characters, which
+    the restore keeps."""
+
+    keys = (
+        b"server-port=25565\nenable-rcon=true\nrcon.port=25575\nrcon.password="
+        + b"p" * password_length
+        + b"\n"
+    )
+    return keys + b"#" * (4 * 1024 * 1024 - len(keys) - 1) + b"\n"
+
+
 @pytest.mark.parametrize("backend", ["fs", "object"])
+@pytest.mark.parametrize(
+    "properties",
+    [b"#" * (4 * 1024 * 1024), _at_4_mib_with_keys(42)],
+    ids=["keys_take_it_past_4_mib", "start_seed_takes_it_past_4_mib"],
+)
 def test_a_restore_the_platform_keys_would_take_past_4_mib_is_refused(
-    backend: str, tmp_path: Path
+    backend: str, properties: bytes, tmp_path: Path
 ) -> None:
     # A root server.properties of 4 MiB, which a backup may hold (issue
     # #5065), grows past it once the restore re-applies the platform keys
-    # (issue #5115), and the Worker would refuse to start the server. Refused
-    # before the publish, so the working set is the prior one. The cause is
-    # this server's keys, not the archive, so the backup is not marked.
+    # (issue #5115), or once the first start writes its 43-character RCON
+    # password over a shorter one the restore kept (issue #4769), and the
+    # Worker would refuse to start the server. Refused before the publish, so
+    # the working set is the prior one. The cause is this server's keys, not
+    # the archive, so the backup is not marked.
     resp, health, live = _restore_properties_through_the_route(
-        backend, tmp_path, b"#" * (4 * 1024 * 1024)
+        backend, tmp_path, properties, game_port=25565
     )
 
     assert resp.status_code == 409
@@ -1061,13 +1086,13 @@ def test_a_restore_the_platform_keys_would_take_past_4_mib_is_refused(
 def test_a_restore_whose_server_properties_stays_at_4_mib_publishes_it(
     backend: str, tmp_path: Path
 ) -> None:
-    # A file that already carries this server's keys (it has no game port)
-    # stays at 4 MiB once they are re-applied, so it restores (issue #5115).
-    keys = b"enable-rcon=true\nrcon.port=25575\nrcon.password=secret\n"
-    properties = keys + b"#" * (4 * 1024 * 1024 - len(keys) - 1) + b"\n"
+    # A file that already carries this server's keys, with a password as long
+    # as the one the first start writes, stays at 4 MiB through the re-apply
+    # and that start, so it restores (issues #5115, #4769).
+    properties = _at_4_mib_with_keys(43)
 
     resp, health, live = _restore_properties_through_the_route(
-        backend, tmp_path, properties
+        backend, tmp_path, properties, game_port=25565
     )
 
     assert resp.status_code == 204
