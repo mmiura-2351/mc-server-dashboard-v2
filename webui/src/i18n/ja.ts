@@ -1054,6 +1054,26 @@ export const ja: Record<TranslationKey, string> = {
   "files.history.preview.loading": "バージョンを読み込んでいます…",
   "files.history.preview.error": "このバージョンを読み込めませんでした。",
   "files.history.preview.binary": "このバージョンはプレビューできません。",
+  "files.history.showChanges": "変更を表示",
+  "files.history.diff.titleToVersion": "{from} から {to} までの変更",
+  "files.history.diff.titleToCurrent": "{from} から現在のファイルまでの変更",
+  "files.history.diff.scope":
+    "この2時点の間にファイルで変わった内容をすべて表示します。実行中のサーバーやバックアップの復元が書き込んだ内容も含みます。",
+  "files.history.diff.close": "変更を閉じる",
+  "files.history.diff.loading": "比較しています…",
+  "files.history.diff.error": "比較するバージョンを読み込めませんでした。",
+  "files.history.diff.tooLarge":
+    "大きすぎるため比較できません。比較できるのは {limit} までのファイルです。",
+  "files.history.diff.binary":
+    "バイナリファイルです。比較できるのはテキストファイルのみです。",
+  "files.history.diff.sizes": "変更前: {before}。変更後: {after}。",
+  "files.history.diff.tooDifferent":
+    "2つのバージョンの違いが大きすぎるため、行ごとには表示できません。",
+  "files.history.diff.bytesOnly":
+    "テキストは同じですが、バイトが異なります。変わったのはバイトオーダーマークか文字コードだけです。",
+  "files.history.diff.identical": "違いはありません",
+  "files.history.diff.noNewline": "ファイル末尾に改行がありません",
+  "files.history.diff.more": "ほか {count} 行は表示していません。",
   "files.rollback.dialogTitle": "ファイルをロールバック",
   "files.rollback.dialogBody":
     "現在のファイルを選択したバージョンで置き換えます。サーバーを停止する必要があります。",
@@ -1367,21 +1387,35 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.genericError":
     "サーバーを作成できませんでした。もう一度お試しください。",
   // Import tab.
-  "serverCreate.import.heading": "ZIPエクスポートからインポート",
+  "serverCreate.import.heading": "ZIPからインポート",
+  "serverCreate.import.sourceLabel": "アーカイブの種類",
+  "serverCreate.import.sourceExport": "このシステムのエクスポート",
+  "serverCreate.import.sourceElsewhere":
+    "他の場所のサーバーフォルダーまたはワールド",
   "serverCreate.import.hint":
-    "別のインスタンスからエクスポートしたZIPをアップロードします。下記の名前が適用されます。元のサーバーのEULAへの同意は、そのファイルとともに引き継がれます。設定と定期バックアップの保持も引き継がれます。ただし、上限を超えるメモリ制限など、このインスタンスで許可されない設定は、このインスタンスの既定値になります。スケジュールは無効の状態で引き継がれます。必要なものをスケジュールタブで有効にしてください。サーバーのファイルは、アーカイブの export_metadata.json を含めて合計 8 GiB まで、数は 10,000 未満である必要があります。",
-  "serverCreate.import.fileLabel": "エクスポートアーカイブ（.zip）",
+    "別のインスタンスからエクスポートしたZIPをアップロードします。下記の名前が適用されます。元のサーバーのEULAへの同意は、そのファイルとともに引き継がれます。設定と定期バックアップの保持も引き継がれます。ただし、上限を超えるメモリ制限など、このインスタンスで許可されない設定は、このインスタンスの既定値になります。アーカイブに含まれるスケジュールは無効の状態で引き継がれます。必要なものをスケジュールタブで有効にしてください。サーバーのファイルは、アーカイブの export_metadata.json を含めて合計 8 GiB まで、数は 10,000 未満である必要があります。",
+  "serverCreate.import.hintElsewhere":
+    "server.properties を含むサーバーフォルダー、または level.dat を含むワールドのZIPをアップロードし、サーバーの種類とバージョンを選択します。フォルダーやワールドはZIPの最上位に置くことも、ZIP内のただ1つの最上位フォルダーに入れることもできます。ワールドはサーバーの world/ フォルダーに配置されます。下記の名前が適用され、フォルダーのファイルは eula.txt も含めて引き継がれます。mods/ または plugins/ フォルダーのJARは「プラグイン」タブに表示されます。ZIPのエントリはフォルダーを含めて 10,000 個まで、ファイルは合計 8 GiB まで、mods/ または plugins/ の各JARは 512 MiB までです。",
+  "serverCreate.import.fileLabel": "アーカイブ（.zip）",
   "serverCreate.import.submit": "サーバーをインポート",
   "serverCreate.import.importing": "インポートしています…",
   "serverCreate.import.noFile": "インポートするZIPファイルを選択してください。",
   "serverCreate.import.error.invalid_export_metadata":
-    "そのアーカイブは有効なサーバーエクスポートではありません。",
+    "そのアーカイブの export_metadata.json は、このシステムで読み取れる形式ではありません。サーバーは作成されていません。",
+  "serverCreate.import.error.descriptor_present":
+    "そのアーカイブはこのシステムのエクスポートで、種類とバージョンを自身で指定しています。「このシステムのエクスポート」を選択して、もう一度インポートしてください。サーバーは作成されていません。",
+  "serverCreate.import.error.missing_server_type":
+    "そのアーカイブはこのシステムのエクスポートではありません。「他の場所のサーバーフォルダーまたはワールド」を選択し、種類とバージョンを選んでから、もう一度インポートしてください。サーバーは作成されていません。",
+  "serverCreate.import.error.missing_mc_version":
+    "サーバーのバージョンを選んでから、もう一度インポートしてください。サーバーは作成されていません。",
+  "serverCreate.import.error.unrecognized_archive_layout":
+    "そのアーカイブはサーバーフォルダーでもワールドでもありません。最上位にも、ただ1つの最上位フォルダーにも、server.properties や level.dat がありません。サーバーは作成されていません。",
   "serverCreate.import.error.invalid_archive":
     "そのファイルをZIPアーカイブとして読み取れませんでした。破損している、途中で切れている、パスワードで保護されている、エントリ名に制御文字が含まれている、または同じパスがファイルとフォルダーの両方になっている可能性があります。サーバーは作成されていません。",
   "serverCreate.import.error.platform_managed_path":
     "そのアーカイブには server.properties/ 配下のファイルが含まれています。server.properties はファイルとして管理されるため、該当のエントリを削除するか移動してからインポートしてください。",
   "serverCreate.import.error.reserved_name":
-    "そのアーカイブの最上位に、名前が .mcsd_generation で始まるエントリがあります。このような名前はプラットフォームが使用するため予約されています。該当のエントリを削除するか名前を変更してからインポートしてください。",
+    "そのアーカイブのサーバーの最上位に、名前が .mcsd_generation で始まるエントリがあります。このような名前はプラットフォームが使用するため予約されています。該当のエントリを削除するか名前を変更してからインポートしてください。",
   "serverCreate.import.error.path_too_deep":
     "そのアーカイブには、128 階層より深いフォルダーにあるエントリが含まれています。浅いフォルダーに移動してからインポートしてください。",
   "serverCreate.import.error.name_too_long":
@@ -1398,7 +1432,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.import.error.seed_failed_deleted":
     "サーバーは作成されましたが、インポートが完了する前に削除されたため、何も残っていません。もう一度インポートしてください。",
   "serverCreate.import.tooLarge":
-    "そのアーカイブはインポートするには大きすぎます。インポートできるのは、ファイルの合計がアーカイブの export_metadata.json を含めて 8 GiB 以下、ファイル数が 10,000 未満、server.properties が 4 MiB 以下のサーバーです。",
+    "そのアーカイブはインポートするには大きすぎます。インポートできるのは、ファイルの合計がアーカイブの export_metadata.json を含めて 8 GiB 以下、ファイル数が 10,000 未満、server.properties が 4 MiB 以下のサーバーです。他の場所のサーバーフォルダーやワールドでは、mods/ または plugins/ フォルダーの各JARも 512 MiB 以下である必要があります。",
   // Modpack tab (issue #4987); see en.ts.
   "serverCreate.modpack.heading": "Modrinth のモッドパックから作成",
   "serverCreate.modpack.hint":
@@ -2241,6 +2275,8 @@ export const ja: Record<TranslationKey, string> = {
     "Bedrock ポートはすでに使用されています。もう一度お試しください。",
   "plugins.error.notFound":
     "{Noun}が見つかりません。削除された可能性があります。",
+  "plugins.error.serverNotFound":
+    "このサーバーはもう存在しないか、アクセスできなくなっています。",
   "plugins.error.jarMissing":
     "{noun}の保存済みファイルが見つかりません。{noun}を削除して、もう一度インストールしてください。",
   "plugins.error.workerUnavailable":
