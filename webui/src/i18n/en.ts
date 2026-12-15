@@ -1635,7 +1635,7 @@ export const en = {
   // entries count toward the 10,000. A field left to detect is detected: the
   // type from a server folder's names, the version from its world's level.dat.
   "serverCreate.import.hintElsewhere":
-    "Upload a ZIP of a server folder, which holds server.properties, or of a world, which holds level.dat. The server's type is detected from a server folder's files (Forge, Fabric, Paper or vanilla), and its version from its world's level.dat; choose either yourself if it cannot be detected, or to import as another. The folder or world may sit at the top of the ZIP or inside its one top-level folder; a world is placed in the server's world/ folder. The name below applies; the folder's files carry over, its eula.txt included, and the jars in its mods/ or plugins/ folder are listed in the Plugins tab. The ZIP may hold up to 10,000 entries, folders included, and its files may total up to 8 GiB, each jar in mods/ or plugins/ up to 512 MiB.",
+    "Upload a ZIP of a server folder, which holds server.properties, or of a world, which holds level.dat. The server's type is detected from a server folder's files (Forge, Fabric, Paper or vanilla), and its version from its world's level.dat. When either cannot be detected or should be another, choose the type, and then its version if need be. The folder or world may sit at the top of the ZIP or inside its one top-level folder; a world is placed in the server's world/ folder. The name below applies; the folder's files carry over, its eula.txt included, and the jars in its mods/ or plugins/ folder are listed in the Plugins tab. The ZIP may hold up to 10,000 entries, folders included, and its files may total up to 8 GiB, each jar in mods/ or plugins/ up to 512 MiB.",
   // The first type card and version option of an archive from elsewhere
   // (issue #4988): the field is not sent, and the API detects it.
   "serverCreate.import.detect": "Detect from the archive",
@@ -1653,7 +1653,12 @@ export const en = {
   "serverCreate.import.error.missing_server_type":
     "The server type of that archive could not be detected: a world does not say what ran it, and a server folder's files may not tell its type. Choose “A server folder or world from elsewhere”, pick its type, and import again. Nothing was created.",
   "serverCreate.import.error.missing_mc_version":
-    "The version of that archive could not be detected from its world's level.dat. Pick the server's version and import again. Nothing was created.",
+    "The version of that archive could not be detected from its world's level.dat. Pick the server's type, then its version, and import again. Nothing was created.",
+  // A version the catalog does not offer for the type (issue #4988): one an
+  // export names, or one detected from a world, a snapshot's say, with nothing
+  // picked. The create tab's text assumes the user picked it.
+  "serverCreate.import.error.unknown_version":
+    "The version that archive names, or that its world holds, is not one this system offers for its type: a snapshot's, say. For a server folder or world from elsewhere, pick its type and a version, and import again. Nothing was created.",
   "serverCreate.import.error.unrecognized_archive_layout":
     "That archive is neither a server folder nor a world: neither its top nor its one top-level folder holds server.properties or level.dat. Nothing was created.",
   // Also an entry whose name carries a control character, which no server file

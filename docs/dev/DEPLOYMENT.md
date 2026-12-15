@@ -3187,9 +3187,9 @@ client-only mod's jar is removed from the working set when the plugin cache
 holds a copy, as a side change to client removes it. Each jar is read whole,
 so one over 512 MiB, the plugin upload's cap, is refused
 (`413 file_too_large`) before the server is created. A jar that cannot be read
-once the files are written is `503 seed_failed`, and so is a store outage
-while a client-only mod's jar is removed, after the rows are written. The
-server can start either way.
+once the files are written is `503 seed_failed`, and the server can start. So
+is a store outage while a client-only mod's jar is removed, after the rows are
+written, which may leave that jar in place.
 
 #### What is detected
 
@@ -3214,8 +3214,8 @@ decides:
 `server.properties` names, `world` without one, and the world's own for a
 world. A world saved before Minecraft 1.9 has none. The name then passes the
 version check a given one does, so a snapshot's, or one the catalog does not
-list for the type, is `422 unknown_version`: pick the version and import
-again.
+list for the type, is `422 unknown_version`: pick the type and a version
+and import again.
 
 `level.dat` is the uploader's, so its reader is bounded: it reads that one
 file, at most 16 MiB of it, inflates at most 16 MiB, follows at most 512

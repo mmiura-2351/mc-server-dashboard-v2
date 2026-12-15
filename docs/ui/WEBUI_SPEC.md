@@ -1022,15 +1022,18 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    server folder holding `server.properties` and a world holding `level.dat`,
    at the ZIP's top or in its one top-level folder, says the type is detected
    from a server folder's files (Forge, Fabric, Paper or vanilla) and the
-   version from its world's `level.dat`, and either may be chosen when it is
-   not detected or should be another, says a world goes under `world/` and the
-   jars of `mods/` or `plugins/` are listed in the Plugins tab, and names the
-   limits: 10,000 entries, folders included, 8 GiB of files, and 512 MiB a
-   jar. A 422 `descriptor_present` says to choose "An export from this
+   version from its world's `level.dat`, and that the type, then its version
+   if need be, may be chosen when either is not detected or should be
+   another, says a world goes under `world/` and the jars of `mods/` or
+   `plugins/` are listed in the Plugins tab, and names the limits: 10,000
+   entries, folders included, 8 GiB of files, and 512 MiB a jar. A 422 `descriptor_present` says to choose "An export from this
    system", a 422 `missing_server_type` that the type could not be detected and
    to choose "A server folder or world from elsewhere" and pick it, a 422
    `missing_mc_version` that the version could not be detected from the
-   world's `level.dat` and to pick it, and a 422
+   world's `level.dat` and to pick the type, then the version, a 422
+   `unknown_version` that the version the archive names or its world holds is
+   not offered for its type, a snapshot's say, and, for an archive from
+   elsewhere, to pick its type and a version, and a 422
    `unrecognized_archive_layout` that the archive holds neither layout; each
    says nothing was created. An import answering 413
    `file_too_large` created nothing; its message names those limits, the

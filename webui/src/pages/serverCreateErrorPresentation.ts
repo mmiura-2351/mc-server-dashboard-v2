@@ -88,6 +88,9 @@ const IMPORT_ERROR_KEY: Record<string, TranslationKey> = {
   descriptor_present: "serverCreate.import.error.descriptor_present",
   missing_server_type: "serverCreate.import.error.missing_server_type",
   missing_mc_version: "serverCreate.import.error.missing_mc_version",
+  // A version the catalog does not offer, which a detected one can be with
+  // nothing picked, so the create tab's text does not fit (issue #4988).
+  unknown_version: "serverCreate.import.error.unknown_version",
   unrecognized_archive_layout:
     "serverCreate.import.error.unrecognized_archive_layout",
   // A body the zip reader cannot read: not a zip, truncated, or a damaged or
