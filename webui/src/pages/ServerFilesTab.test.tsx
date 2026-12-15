@@ -2391,6 +2391,67 @@ describe("ServerFilesTab history + rollback", () => {
     ).not.toBeInTheDocument();
   });
 
+  // A version over 4 MiB has no preview to show after its rollback (#4097), so
+  // the text from before it stays in view until the read lands: what is typed
+  // into it then is not kept, and the read's 413 leaves nothing to save.
+  it("saves nothing typed while a rollback's read is in flight (#5044)", async () => {
+    let reads = 0;
+    let refuse: (error: unknown) => void = () => {};
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files/history")) {
+        return Promise.resolve({
+          path: "a.txt",
+          versions: [version(VID1, { size: MAX_EDIT_BYTES + 1 })],
+        });
+      }
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        reads += 1;
+        return reads === 1
+          ? Promise.resolve({
+              path: "a.txt",
+              content_base64: encodeUtf8Base64("small current\n"),
+            })
+          : new Promise((_resolve, reject) => {
+              refuse = reject;
+            });
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(
+          listing([{ name: "a.txt", kind: "file", size: 14 }]),
+        );
+      }
+      return Promise.resolve(server());
+    });
+    mockApi.post.mockResolvedValue(undefined);
+    renderPage(undefined, createQueryClient());
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("files.history.rollback") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.rollback.confirm") }),
+    );
+    await screen.findByText(t("files.rolledBack"));
+    await waitFor(() => expect(reads).toBe(2));
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.change(editor, { target: { value: "small current\ntyped\n" } });
+    await act(async () => {
+      refuse(new ApiError(413, { reason: "file_too_large" }));
+    });
+
+    expect(
+      await screen.findByText(t("files.error.readTooLarge")),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: t("files.save") }),
+    ).not.toBeInTheDocument();
+    expect(mockApi.put).not.toHaveBeenCalled();
+  });
+
   it("shows a not-previewable message for a binary version", async () => {
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("/files/version")) {
