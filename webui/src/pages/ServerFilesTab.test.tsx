@@ -2631,28 +2631,18 @@ describe("ServerFilesTab history + rollback", () => {
     ).toBeDisabled();
   });
 
-  // A save that answers while a rollback's read is in flight is read after:
-  // that read may have started before the save's write (#5117).
-  it("reads the file again after a save that answers during a rollback's read (#5117)", async () => {
-    let reads = 0;
+  // A save in flight holds the rollback's confirm (#5117): one that answered
+  // after the rollback would put the text from before it back in the editor.
+  it("holds a rollback while a save of the file is in flight (#5117)", async () => {
     let saved: (value: unknown) => void = () => {};
-    let answer: (content: unknown) => void = () => {};
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("/files/history")) {
         return Promise.resolve({ path: "a.txt", versions: [version(VID1)] });
       }
       if (path.includes("/files?path=") && !path.includes("list=")) {
-        reads += 1;
-        if (reads === 2) {
-          return new Promise((resolve) => {
-            answer = resolve;
-          });
-        }
         return Promise.resolve({
           path: "a.txt",
-          content_base64: encodeUtf8Base64(
-            reads === 1 ? "current\n" : "server-truth\n",
-          ),
+          content_base64: encodeUtf8Base64("current\n"),
         });
       }
       if (path.includes("/files?path=")) {
@@ -2678,23 +2668,17 @@ describe("ServerFilesTab history + rollback", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: t("files.history.rollback") }),
     );
-    fireEvent.click(
-      screen.getByRole("button", { name: t("files.rollback.confirm") }),
-    );
-    await screen.findByText(t("files.rolledBack"));
-    await waitFor(() => expect(reads).toBe(2));
+    const confirm = screen.getByRole("button", {
+      name: t("files.rollback.confirm"),
+    });
+
+    expect(confirm).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(mockApi.post).not.toHaveBeenCalled();
     await act(async () => {
       saved(undefined);
     });
-    await act(async () => {
-      answer({ path: "a.txt", content_base64: encodeUtf8Base64("restored\n") });
-    });
-    fireEvent.keyDown(document, { key: "Escape" });
-
-    expect(await screen.findByLabelText(t("files.editorLabel"))).toHaveValue(
-      "server-truth\n",
-    );
-    expect(reads).toBe(3);
+    await waitFor(() => expect(confirm).toBeEnabled());
   });
 
   it("shows a not-previewable message for a binary version", async () => {
