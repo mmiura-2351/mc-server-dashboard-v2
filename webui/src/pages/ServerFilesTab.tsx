@@ -62,11 +62,12 @@ import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { UploadProgress } from "../components/UploadProgress.tsx";
 import { useUploadProgress } from "../components/useUploadProgress.ts";
-import { humanizeBytes } from "../format.ts";
+import { humanizeBytes, shortId } from "../format.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
+import { operationLabel } from "./auditShared.tsx";
 import {
   type DecodedText,
   decodeBase64Text,
@@ -104,6 +105,7 @@ type DirEntry = components["schemas"]["DirEntryResponse"];
 type ServerResponse = components["schemas"]["ServerResponse"];
 type SearchResult = components["schemas"]["SearchResponse"];
 type FileVersions = components["schemas"]["FileVersionsResponse"];
+type FileVersion = components["schemas"]["FileVersionResponse"];
 type FileDownloadGrant = components["schemas"]["FileDownloadGrantResponse"];
 
 /** Only a regular file can be opened and only a directory browsed into. */
@@ -2803,6 +2805,32 @@ function versionContentKey(
   return ["files", "version", communityId, serverId, path, versionId];
 }
 
+/**
+ * Who changed the file away from a version, and how (#4989): the username, or
+ * the shortened id of a user who no longer exists, and the operation's audit
+ * label. A version with no recorded origin says so.
+ */
+function ChangeOrigin({ version }: { version: FileVersion }) {
+  if (version.operation === null) {
+    return (
+      <span className="sub files-history-origin">
+        {t("files.history.notRecorded")}
+      </span>
+    );
+  }
+  const author =
+    version.changed_by_username ??
+    (version.changed_by !== null ? shortId(version.changed_by) : null);
+  return (
+    <span className="files-history-origin">
+      {author !== null && (
+        <span title={version.changed_by ?? undefined}>{author}</span>
+      )}
+      <span className="badge">{operationLabel(version.operation)}</span>
+    </span>
+  );
+}
+
 function HistoryDrawer({
   path,
   communityId,
@@ -2919,20 +2947,21 @@ function HistoryDrawer({
         <p className="sub">{t("files.history.empty")}</p>
       ) : (
         <ul className="files-history-list">
-          {historyState.data.versions.map((versionId) => (
-            <li key={versionId} className="files-history-row">
+          {historyState.data.versions.map((version) => (
+            <li key={version.version_id} className="files-history-row">
               <button
                 type="button"
                 className="link files-history-date"
-                onClick={() => setPreviewing(versionId)}
+                onClick={() => setPreviewing(version.version_id)}
               >
-                {versionDate(versionId).toLocaleString()}
+                {versionDate(version.version_id).toLocaleString()}
               </button>
+              <ChangeOrigin version={version} />
               {canRollback && (
                 <button
                   type="button"
                   className="btn sm ghost"
-                  onClick={() => setConfirming(versionId)}
+                  onClick={() => setConfirming(version.version_id)}
                 >
                   {t("files.history.rollback")}
                 </button>

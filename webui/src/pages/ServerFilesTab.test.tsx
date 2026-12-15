@@ -2027,6 +2027,23 @@ describe("ServerFilesTab search", () => {
 const VID1 = "01750852800000000000-a1b2c3d4"; // 2025-06-25T12:00:00Z
 const VID2 = "01750939200000000000-b2c3d4e5"; // 2025-06-26T12:00:00Z
 
+type FileVersion = components["schemas"]["FileVersionResponse"];
+
+// A history entry, with no recorded origin unless one is given (#4989).
+function version(
+  versionId: string,
+  origin: Partial<FileVersion> = {},
+): FileVersion {
+  return {
+    version_id: versionId,
+    size: 3,
+    changed_by: null,
+    changed_by_username: null,
+    operation: null,
+    ...origin,
+  };
+}
+
 describe("versionDate helper", () => {
   it("converts a nanosecond-timestamp version ID to the correct Date", () => {
     const d = versionDate(VID1);
@@ -2040,7 +2057,7 @@ describe("ServerFilesTab history + rollback", () => {
       if (path.includes("/files/history")) {
         return Promise.resolve({
           path: "a b.txt",
-          versions: [VID1, VID2],
+          versions: [version(VID1), version(VID2)],
         });
       }
       if (path.includes("/files?path=") && !path.includes("list=")) {
@@ -2080,10 +2097,59 @@ describe("ServerFilesTab history + rollback", () => {
     );
   });
 
+  it("shows who made each change and how, and Not recorded without an origin", async () => {
+    // Each row names the user who changed the file away from that version,
+    // and the operation by its audit label (#4989).
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files/history")) {
+        return Promise.resolve({
+          path: "a.txt",
+          versions: [
+            version(VID2, {
+              changed_by: "0b6f3c1e-1111-4222-8333-944455556666",
+              changed_by_username: "alice",
+              operation: "file:write",
+            }),
+            version(VID1),
+          ],
+        });
+      }
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        return Promise.resolve({
+          path: "a.txt",
+          content_base64: encodeUtf8Base64("hi\n"),
+        });
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(listing([{ name: "a.txt", kind: "file" }]));
+      }
+      return Promise.resolve(server());
+    });
+    renderPage();
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
+
+    const drawer = await screen.findByRole("dialog", {
+      name: t("files.history.title"),
+    });
+    const [changed, unrecorded] =
+      await within(drawer).findAllByRole("listitem");
+    expect(within(changed).getByText("alice")).toBeInTheDocument();
+    expect(
+      within(changed).getByText(t("communitySettings.audit.op.file:write")),
+    ).toBeInTheDocument();
+    expect(
+      within(unrecorded).getByText(t("files.history.notRecorded")),
+    ).toBeInTheDocument();
+  });
+
   it("rolls back to a version after confirm with {version_id} body and an encoded path", async () => {
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("/files/history")) {
-        return Promise.resolve({ path: "a b.txt", versions: [VID1] });
+        return Promise.resolve({ path: "a b.txt", versions: [version(VID1)] });
       }
       if (path.includes("/files?path=") && !path.includes("list=")) {
         return Promise.resolve({
@@ -2131,7 +2197,7 @@ describe("ServerFilesTab history + rollback", () => {
         });
       }
       if (path.includes("/files/history")) {
-        return Promise.resolve({ path: "a b.txt", versions: [VID1] });
+        return Promise.resolve({ path: "a b.txt", versions: [version(VID1)] });
       }
       if (path.includes("/files?path=") && !path.includes("list=")) {
         return Promise.resolve({
@@ -2179,7 +2245,7 @@ describe("ServerFilesTab history + rollback", () => {
         });
       }
       if (path.includes("/files/history")) {
-        return Promise.resolve({ path: "a b.txt", versions: [VID1] });
+        return Promise.resolve({ path: "a b.txt", versions: [version(VID1)] });
       }
       if (path.includes("/files?path=") && !path.includes("list=")) {
         reads += 1;
@@ -2227,7 +2293,7 @@ describe("ServerFilesTab history + rollback", () => {
     let landed = false;
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("/files/history")) {
-        return Promise.resolve({ path: "a b.txt", versions: [VID1] });
+        return Promise.resolve({ path: "a b.txt", versions: [version(VID1)] });
       }
       if (path.includes("/files?path=") && !path.includes("list=")) {
         reads += 1;
@@ -2279,7 +2345,7 @@ describe("ServerFilesTab history + rollback", () => {
         });
       }
       if (path.includes("/files/history")) {
-        return Promise.resolve({ path: "a b.txt", versions: [VID1] });
+        return Promise.resolve({ path: "a b.txt", versions: [version(VID1)] });
       }
       if (path.includes("/files?path=") && !path.includes("list=")) {
         return Promise.resolve({
@@ -2311,7 +2377,7 @@ describe("ServerFilesTab history + rollback", () => {
   it("Escape closes only the rollback confirm, leaving the history drawer open", async () => {
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("/files/history")) {
-        return Promise.resolve({ path: "a b.txt", versions: [VID1] });
+        return Promise.resolve({ path: "a b.txt", versions: [version(VID1)] });
       }
       if (path.includes("/files?path=") && !path.includes("list=")) {
         return Promise.resolve({
@@ -2376,7 +2442,7 @@ describe("ServerFilesTab history + rollback", () => {
     mockCan = (code) => code !== "file:rollback";
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("/files/history")) {
-        return Promise.resolve({ path: "a.txt", versions: [VID1] });
+        return Promise.resolve({ path: "a.txt", versions: [version(VID1)] });
       }
       if (path.includes("/files?path=") && !path.includes("list=")) {
         return Promise.resolve({
@@ -2405,7 +2471,7 @@ describe("ServerFilesTab history + rollback", () => {
   async function openRollbackConfirm(srv: Record<string, unknown> = {}) {
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("/files/history")) {
-        return Promise.resolve({ path: "a.txt", versions: [VID1] });
+        return Promise.resolve({ path: "a.txt", versions: [version(VID1)] });
       }
       if (path.includes("/files?path=") && !path.includes("list=")) {
         return Promise.resolve({
@@ -6036,7 +6102,7 @@ describe("ServerFilesTab a stopped server its Worker still holds", () => {
   function routeHeld(srv: Record<string, unknown> = held) {
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("/files/history")) {
-        return Promise.resolve({ path: "a.txt", versions: [VID1] });
+        return Promise.resolve({ path: "a.txt", versions: [version(VID1)] });
       }
       if (path.includes("/files?path=") && !path.includes("list=")) {
         return Promise.resolve({

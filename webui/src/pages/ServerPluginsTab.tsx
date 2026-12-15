@@ -351,6 +351,22 @@ export function ServerPluginsTab({
     onError,
   });
 
+  // The ZIP is built incrementally with no Content-Length, so an oversize mod
+  // set trips the download cap mid-stream. That is not an ApiError, so it
+  // needs its own size-bearing message (#2355).
+  const onModpackError = (error: unknown) => {
+    if (error instanceof DownloadTooLargeError) {
+      showToast(
+        t("plugins.error.downloadTooLarge", {
+          size: humanizeBytes(error.size),
+        }),
+        "error",
+      );
+      return;
+    }
+    onError(error);
+  };
+
   const downloadModpackMutation = useMutation({
     mutationFn: () =>
       downloadFile(
@@ -360,21 +376,20 @@ export function ServerPluginsTab({
         ),
         "mods.zip",
       ),
-    // The ZIP is built incrementally with no Content-Length, so an oversize mod
-    // set trips the download cap mid-stream. That is not an ApiError, so it
-    // needs its own size-bearing message (#2355).
-    onError: (error) => {
-      if (error instanceof DownloadTooLargeError) {
-        showToast(
-          t("plugins.error.downloadTooLarge", {
-            size: humanizeBytes(error.size),
-          }),
-          "error",
-        );
-        return;
-      }
-      onError(error);
-    },
+    onError: onModpackError,
+  });
+
+  // The same mods as a Modrinth modpack (#4990), streamed the same way.
+  const downloadMrpackMutation = useMutation({
+    mutationFn: () =>
+      downloadFile(
+        apiPath(
+          "/api/communities/{community_id}/servers/{server_id}/client-mods/mrpack",
+          { community_id: communityId, server_id: serverId },
+        ),
+        `${server.name}.mrpack`,
+      ),
+    onError: onModpackError,
   });
 
   const uploadMutation = useMutation({
@@ -442,6 +457,12 @@ export function ServerPluginsTab({
   );
   // Side column + client modpack download are mod-loader features (issue #1342).
   const showSide = isModLoader(server.server_type);
+  // The `.mrpack` route names a loader for these types only
+  // (`LOADER_SERVER_TYPES` in servers/application/mrpack.py) and answers 422
+  // for any other, NeoForge included (#4990).
+  const showMrpack =
+    hasClientMods &&
+    (server.server_type === "fabric" || server.server_type === "forge");
 
   return (
     <section className="plugins">
@@ -523,6 +544,16 @@ export function ServerPluginsTab({
               onClick={() => downloadModpackMutation.mutate()}
             >
               {t("plugins.downloadClientModpack")}
+            </button>
+          )}
+          {showMrpack && (
+            <button
+              type="button"
+              className="btn"
+              disabled={downloadMrpackMutation.isPending}
+              onClick={() => downloadMrpackMutation.mutate()}
+            >
+              {t("plugins.downloadMrpack")}
             </button>
           )}
         </div>
