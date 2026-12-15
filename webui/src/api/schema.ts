@@ -2388,9 +2388,10 @@ export interface paths {
          *     file content, so it is gated by ``file:read`` like the current-file read
          *     route — ``file:history`` enumerates versions but does not grant content
          *     access. Authoritative-only like ``/history``; an unknown path/version is 404,
-         *     a traversal-unsafe path is 422 ``invalid_path``, and a malformed version id is
-         *     422 ``invalid_version_id``. The bytes are base64-encoded for JSON transport,
-         *     matching the read route.
+         *     a traversal-unsafe path is 422 ``invalid_path``, a malformed version id is
+         *     422 ``invalid_version_id``, and a version past the read route's cap is 413
+         *     ``file_too_large`` (issue #5044). The bytes are base64-encoded for JSON
+         *     transport, matching the read route.
          */
         get: operations["read_file_version_api_communities__community_id__servers__server_id__files_version_get"];
         put?: never;
