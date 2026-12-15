@@ -771,6 +771,22 @@ export interface paths {
          *     way, before the archive is opened, and so is a root ``server.properties``
          *     over 4 MiB, the most the Worker reads.
          *
+         *     **The source's settings (issue #4988).** The metadata's ``config`` and
+         *     ``backup_retention`` become the new server's; an archive without them gets
+         *     this deployment's defaults. A ``config`` that is not an object, breaks the
+         *     bounds a create's is held to (64 KiB, 8 levels, no ``null``, finite
+         *     numbers) or carries a NUL or a lone surrogate, and a ``backup_retention``
+         *     that is no retention policy, are 422 ``invalid_export_metadata``, refused
+         *     before the row is created. The keys only a start writes
+         *     (``resolved_jar_sha256``, ``resolved_jar_source``,
+         *     ``delivered_jar_sha256``) are dropped, as a create drops them. A value a
+         *     create would refuse with 422 -- ``backup_interval_hours``, and a
+         *     ``snapshot_interval_seconds``, ``memory_limit_mb`` or ``cpu_millis`` of a
+         *     bad shape or out of range, such as a memory limit over this deployment's
+         *     ``memory_limit.max_mb`` -- is dropped instead, with a ``WARNING`` naming
+         *     the key, and this deployment's default applies. So is a
+         *     ``backup_retention`` with a count over 10,000, which leaves no policy.
+         *
          *     **An archive that does not read (issue #3769).** A body the zip reader fails
          *     on — not a zip at all, cut short, damage the reader detects in a member, or an
          *     encrypted member, the metadata included — is 422 ``invalid_archive``, refused
@@ -1575,7 +1591,9 @@ export interface paths {
          *     copy is only well-defined at rest). A server whose create seed or import did
          *     not finish is 409 ``creation_incomplete`` (issue #4069): its archive would
          *     import as a whole server that can start. The zip carries the working set plus
-         *     an ``export_metadata.json`` descriptor. One the import would refuse as past
+         *     an ``export_metadata.json`` descriptor, which holds the server's ``config``,
+         *     less the keys only a start writes, and its ``backup_retention`` (issue
+         *     #4988). One the import would refuse as past
          *     its 2 MiB cap is 409 ``export_metadata_too_large``, before any byte is sent
          *     (issue #5025). So is a zip past the import's archive caps (issue #4988): more
          *     than 10,000 members, the descriptor among them, so more than 9,999 files, is
@@ -1632,7 +1650,9 @@ export interface paths {
          *     copy is only well-defined at rest). A server whose create seed or import did
          *     not finish is 409 ``creation_incomplete`` (issue #4069): its archive would
          *     import as a whole server that can start. The zip carries the working set plus
-         *     an ``export_metadata.json`` descriptor. One the import would refuse as past
+         *     an ``export_metadata.json`` descriptor, which holds the server's ``config``,
+         *     less the keys only a start writes, and its ``backup_retention`` (issue
+         *     #4988). One the import would refuse as past
          *     its 2 MiB cap is 409 ``export_metadata_too_large``, before any byte is sent
          *     (issue #5025). So is a zip past the import's archive caps (issue #4988): more
          *     than 10,000 members, the descriptor among them, so more than 9,999 files, is

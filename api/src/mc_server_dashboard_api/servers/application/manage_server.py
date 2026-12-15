@@ -45,6 +45,9 @@ from mc_server_dashboard_api.servers.domain.deleted_server_reclaim import (
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    InvalidCpuAllocationError,
+    InvalidMemoryLimitError,
+    InvalidSnapshotIntervalError,
     LifecycleLockLostError,
     PermissionDeniedError,
     PortAlreadyTakenError,
@@ -152,6 +155,14 @@ _SAFE_CONFIG_KEYS = frozenset({SNAPSHOT_INTERVAL_CONFIG_KEY})
 # ``server.properties`` as a bogus override — the deliberate breaking change that
 # tells a client the key is gone.
 _RETIRED_CONFIG_KEYS = frozenset({"backup_interval_hours"})
+
+# The errors :meth:`CreateServer._check_config` refuses a config value with.
+_CONFIG_REFUSALS = (
+    RetiredConfigKeyError,
+    InvalidSnapshotIntervalError,
+    InvalidMemoryLimitError,
+    InvalidCpuAllocationError,
+)
 
 # Config keys consumed by the platform (resource limits, scheduler cadences)
 # that are NOT server.properties overrides (issue #1209). Everything else in the
@@ -314,6 +325,12 @@ class CreateServer:
     ``new_server_defaults`` false it is left out: import passes that, so an
     imported server keeps the settings its archive carries.
 
+    Import passes its archive's config and ``backup_retention`` too (issue
+    #4988), the latter in the shape ``RetentionPolicy.to_json`` gives, and
+    ``drop_refused_config``: a config value this deployment refuses is then
+    dropped rather than refused (:meth:`_drop_refused_config`), as the archive
+    may come from a deployment that takes it.
+
     The RCON password is generated via the injected ``token_generator`` (default a
     ``secrets``-backed random token), kept injectable so tests are deterministic;
     the secret lives only in ``server.properties`` (the worker's canonical source),
@@ -351,6 +368,8 @@ class CreateServer:
         game_port: int | None = None,
         slug: str | None = None,
         new_server_defaults: bool = True,
+        backup_retention: dict[str, Any] | None = None,
+        drop_refused_config: bool = False,
         populate: Callable[[Server, HeldLifecycleLock], Awaitable[None]] | None = None,
         after_creation: Callable[[Server, HeldLifecycleLock], Awaitable[Server]]
         | None = None,
@@ -363,17 +382,11 @@ class CreateServer:
             # before staging the row so an unprovisionable server is never created.
             raise UnsupportedEditionError(mc_edition)
         parsed_type = _parse_server_type(server_type)
-        # A retired platform key (``backup_interval_hours``, #1840) 422s before
-        # the row is staged, so it is never written into server.properties as a
-        # bogus override.
-        _reject_retired_config_keys(config)
         # System-managed JAR keys are silently stripped from client input (#1965):
         # a client-supplied value could pin an arbitrary pooled JAR.
         _strip_system_jar_keys(config)
-        # A snapshot-interval override carried on config is validated as update
-        # validates it (issue #4940): a bad shape or range 422s before the row is
-        # staged.
-        override_from_config(config, floor=self.min_interval_seconds)
+        if drop_refused_config:
+            self._drop_refused_config(config)
         # Apply the operator-configurable default when the request omits the key
         # (issue #1069). The default is injected into the config so it persists on
         # the row and is visible in responses. An explicit value takes precedence.
@@ -382,16 +395,7 @@ class CreateServer:
             and MEMORY_LIMIT_CONFIG_KEY not in config
         ):
             config[MEMORY_LIMIT_CONFIG_KEY] = self.default_memory_limit_mb
-        # A per-server memory limit carried on config (#705) is validated before
-        # the row is staged: a bad shape/range 422s. The ceiling is overridden
-        # by the operator-configurable max (issue #1069). Range only — host
-        # capacity is the deferred placement sub-issue #710.
-        memory_limit_from_config(config, ceiling_mb=self.max_memory_limit_mb)
-        # The per-server CPU allocation carried on config (#722) is validated the
-        # same way: a bad shape/range 422s before the row is staged. It is a soft
-        # relative share, not a hard cap; range only — host capacity is the
-        # deferred placement sub-issue #710.
-        cpu_allocation_from_config(config)
+        self._check_config(config)
         await self.version_validator.validate(
             server_type=server_type, version=mc_version
         )
@@ -450,6 +454,7 @@ class CreateServer:
                             config=config,
                             game_port=assigned_port,
                             slug=assigned_slug,
+                            backup_retention=backup_retention,
                             # A new server is at rest: the operator has not asked it to
                             # run, and no Worker has reported on it (DATABASE.md
                             # Section 7).
@@ -495,6 +500,46 @@ class CreateServer:
                     ) from exc
                 raise
         return server
+
+    def _check_config(self, config: dict[str, Any]) -> None:
+        """Refuse a ``config`` value this deployment does not take, before the row.
+
+        Each check raises one of :data:`_CONFIG_REFUSALS`, which create answers
+        with 422, and reads one key alone: a retired platform key
+        (``backup_interval_hours``, #1840), never written into server.properties
+        as a bogus override; a snapshot-interval override of a bad shape, or
+        under the floor or over the maximum, as update validates it (issue
+        #4940); a memory limit (#705) and a CPU allocation (#722) of a bad
+        shape or out of range, the memory ceiling the operator-configurable max
+        (issue #1069). Range only: host capacity is the deferred placement
+        sub-issue #710.
+        """
+
+        _reject_retired_config_keys(config)
+        override_from_config(config, floor=self.min_interval_seconds)
+        memory_limit_from_config(config, ceiling_mb=self.max_memory_limit_mb)
+        cpu_allocation_from_config(config)
+
+    def _drop_refused_config(self, config: dict[str, Any]) -> None:
+        """Drop each key of ``config`` :meth:`_check_config` refuses (issue #4988).
+
+        An import's config is a server's of another deployment, which may take
+        values this one refuses, such as a memory limit over its max. Each key
+        is checked alone, and one refused is dropped, so this deployment's
+        default applies to it as to a key never given, with a ``WARNING`` that
+        names the key. Its value is the archive's, so it is not logged.
+        """
+
+        for key in list(config):
+            try:
+                self._check_config({key: config[key]})
+            except _CONFIG_REFUSALS:
+                del config[key]
+                _logger.warning(
+                    "dropped the config key %s, whose value this deployment "
+                    "refuses: its default applies",
+                    key,
+                )
 
     async def _row_gone(self, server_id: ServerId) -> bool:
         """Whether the row a failed creation committed is gone (issue #4416).

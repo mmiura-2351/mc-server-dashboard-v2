@@ -102,7 +102,10 @@ from mc_server_dashboard_api.servers.domain.backup import (
     BackupSource,
     BackupStatistics,
 )
-from mc_server_dashboard_api.servers.domain.backup_retention import RetentionPolicy
+from mc_server_dashboard_api.servers.domain.backup_retention import (
+    MAX_RETENTION_COUNT,
+    RetentionPolicy,
+)
 from mc_server_dashboard_api.servers.domain.control_plane import (
     WorkerUnavailableError,
 )
@@ -159,11 +162,6 @@ _BACKUP_MEDIA_TYPE = "application/gzip"
 _DOWNLOAD_PATH = (
     "/communities/{community_id}/servers/{server_id}/backups/{backup_id}/download"
 )
-
-# The largest retention count a policy write takes (issue #4519). It is a sanity
-# bound, not a product limit: no real policy comes near it (10,000 days is about
-# 27 years), and at it the day and week windows stay inside the ``date`` range.
-_MAX_RETENTION_COUNT = 10_000
 
 
 def _grant_resource(request: Request) -> str:
@@ -511,10 +509,10 @@ class RetentionPolicyBody(BaseModel):
     The same shape is the response of a successful PUT.
     """
 
-    keep_last: int | None = Field(default=None, le=_MAX_RETENTION_COUNT)
-    daily: int | None = Field(default=None, le=_MAX_RETENTION_COUNT)
-    weekly: int | None = Field(default=None, le=_MAX_RETENTION_COUNT)
-    monthly: int | None = Field(default=None, le=_MAX_RETENTION_COUNT)
+    keep_last: int | None = Field(default=None, le=MAX_RETENTION_COUNT)
+    daily: int | None = Field(default=None, le=MAX_RETENTION_COUNT)
+    weekly: int | None = Field(default=None, le=MAX_RETENTION_COUNT)
+    monthly: int | None = Field(default=None, le=MAX_RETENTION_COUNT)
 
     @classmethod
     def from_policy(cls, policy: RetentionPolicy) -> "RetentionPolicyBody":
