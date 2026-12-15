@@ -2337,6 +2337,27 @@ button.file-empty-menu:focus-visible {
   gap: 6px;
   font-size: 13px;
 }
+/* A change's line diff (#4989): each line keeps its `+`/`-` prefix. */
+.file-diff {
+  margin: 0;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text);
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px;
+}
+.file-diff-add {
+  color: var(--green);
+}
+.file-diff-del {
+  color: var(--red);
+}
+.file-diff-hunk {
+  color: var(--text-dim);
+}
 
 /* Players tab — attached op/whitelist groups (issue #453, WEBUI_SPEC.md 6.8). */
 .players .card + .card {

@@ -1054,6 +1054,26 @@ export const ja: Record<TranslationKey, string> = {
   "files.history.preview.loading": "バージョンを読み込んでいます…",
   "files.history.preview.error": "このバージョンを読み込めませんでした。",
   "files.history.preview.binary": "このバージョンはプレビューできません。",
+  "files.history.showChanges": "変更を表示",
+  "files.history.diff.titleToVersion": "{from} から {to} までの変更",
+  "files.history.diff.titleToCurrent": "{from} から現在のファイルまでの変更",
+  "files.history.diff.scope":
+    "この2時点の間にファイルで変わった内容をすべて表示します。実行中のサーバーやバックアップの復元が書き込んだ内容も含みます。",
+  "files.history.diff.close": "変更を閉じる",
+  "files.history.diff.loading": "比較しています…",
+  "files.history.diff.error": "比較するバージョンを読み込めませんでした。",
+  "files.history.diff.tooLarge":
+    "大きすぎるため比較できません。比較できるのは {limit} までのファイルです。",
+  "files.history.diff.binary":
+    "バイナリファイルです。比較できるのはテキストファイルのみです。",
+  "files.history.diff.sizes": "変更前: {before}。変更後: {after}。",
+  "files.history.diff.tooDifferent":
+    "2つのバージョンの違いが大きすぎるため、行ごとには表示できません。",
+  "files.history.diff.bytesOnly":
+    "テキストは同じですが、バイトが異なります。変わったのはバイトオーダーマークか文字コードだけです。",
+  "files.history.diff.identical": "違いはありません",
+  "files.history.diff.noNewline": "ファイル末尾に改行がありません",
+  "files.history.diff.more": "ほか {count} 行は表示していません。",
   "files.rollback.dialogTitle": "ファイルをロールバック",
   "files.rollback.dialogBody":
     "現在のファイルを選択したバージョンで置き換えます。サーバーを停止する必要があります。",
