@@ -176,8 +176,8 @@ export function ServerPluginsTab({
     }
     showToast(tn(pluginErrorPresentation(error, operation)), "error");
   };
-  // Every operation but the upload, enable and disable installs a catalog's
-  // jar or none.
+  // Every operation but the upload, enable, disable and the client-mods
+  // downloads installs a catalog's jar or none.
   const onError = (error: unknown) => showError(error, "catalog");
   const onToggleError = (error: unknown) => showError(error, "toggle");
 
@@ -364,7 +364,7 @@ export function ServerPluginsTab({
       );
       return;
     }
-    onError(error);
+    showError(error, "download");
   };
 
   const downloadModpackMutation = useMutation({

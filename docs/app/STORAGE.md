@@ -1537,8 +1537,11 @@ process that dies between the file's creation and the rename leaves it in
 `incoming/`, and the sweep reclaims it like any staging leftover (Section
 4.3): at the next startup before the API serves, and on each periodic pass.
 The parent directories that a failed or killed write created stay in
-`current/`, empty: they are ordinary directories, and the Files API deletes
-them. A live write's staged file is pinned by the same
+`current/`, empty. The Files API deletes each of them except the server
+type's content directory itself (`plugins/` on Paper, `mods/` on Fabric and
+Forge; vanilla has none): it refuses to delete or rename that directory
+(`409 content_dir_protected`). Nothing needs to remove it: the server's
+plugins or mods go there. A live write's staged file is pinned by the same
 in-process lease as a transfer's staging directory, so a pass that overlaps
 the write leaves it alone. `incoming/` and the live snapshot are on one
 filesystem, since every snapshot is renamed out of `incoming/` (Section

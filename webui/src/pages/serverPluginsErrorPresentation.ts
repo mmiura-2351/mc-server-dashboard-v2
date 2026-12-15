@@ -64,10 +64,11 @@ const PLUGIN_REASON_PRESENTATION: Record<string, TranslationKey> = {
 
 /**
  * What the failed operation does with a jar: installs the user's own file
- * ("upload"), moves an installed one by an enable or disable ("toggle"), or
- * installs a catalog's or none ("catalog").
+ * ("upload"), moves an installed one by an enable or disable ("toggle"),
+ * installs a catalog's or none ("catalog"), or downloads the server's client
+ * mods as `mods.zip` or a `.mrpack` ("download").
  */
-export type PluginJarOperation = "upload" | "toggle" | "catalog";
+export type PluginJarOperation = "upload" | "toggle" | "catalog" | "download";
 
 /**
  * Select the Plugins-tab toast key for a failed operation.
@@ -86,6 +87,10 @@ export type PluginJarOperation = "upload" | "toggle" | "catalog";
  * each the same way. One message names them all. A symlink at the name an enable
  * or a disable takes that points out of the server's files refuses it with
  * `invalid_path` (#4680), which that message names too.
+ *
+ * The client-mods downloads answer 404 `not_found` alike for a server that is
+ * gone and for a caller no longer a member of its community (REQUIREMENTS.md
+ * Section 6.4), never for a mod (#5102).
  */
 export function pluginErrorPresentation(
   error: unknown,
@@ -102,6 +107,9 @@ export function pluginErrorPresentation(
   }
   if (operation === "toggle" && error.reason === "invalid_path") {
     return "plugins.error.inTheWay";
+  }
+  if (operation === "download" && error.reason === "not_found") {
+    return "plugins.error.serverNotFound";
   }
   if (error.reason !== undefined) {
     const presentation = PLUGIN_REASON_PRESENTATION[error.reason];
