@@ -18,9 +18,13 @@ cases and authorization Ports faked (NFR-TEST-1, no database). Verifies:
 from __future__ import annotations
 
 import datetime as dt
+import errno
 import io
 import json
+import logging
+import os
 import random
+import tempfile
 import uuid
 import zipfile
 from collections.abc import AsyncIterator
@@ -32,6 +36,7 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.datastructures import UploadFile
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import Outcome
@@ -86,6 +91,7 @@ from mc_server_dashboard_api.servers.application.export_import import (
     ServerExport,
     export_download_grant_resource,
 )
+from mc_server_dashboard_api.servers.application.files import ArchiveSpill
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
@@ -2006,6 +2012,46 @@ def test_import_seed_failure_is_503_and_audits_the_committed_row() -> None:
         )
     ]
     assert recorder.events[0].actor_id == _user.id.value
+
+
+async def _spool_on_a_full_disk(_self: UploadFile, _data: bytes) -> None:
+    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+
+def _spill_on_a_full_disk(_self: ArchiveSpill, *_args: object, **_kw: object) -> None:
+    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+
+@pytest.mark.parametrize(
+    ("owner", "method", "full"),
+    [
+        pytest.param(UploadFile, "write", _spool_on_a_full_disk, id="upload-spool"),
+        pytest.param(ArchiveSpill, "fill", _spill_on_a_full_disk, id="member-spill"),
+    ],
+)
+def test_an_import_that_fills_the_disk_is_507_and_logs_enospc(
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    owner: type,
+    method: str,
+    full: object,
+) -> None:
+    # Issue #5056: the upload's spool answered 400 bad_request with no errno
+    # logged, and the members' spill 500 internal_error.
+    uow, file_store = ServersFakeUnitOfWork(), FakeFileStore()
+    app = _app(member=True, allow=True, import_=_real_import(uow, file_store))
+    monkeypatch.setattr(owner, method, full)
+    caplog.set_level(logging.WARNING)
+
+    resp = _post_archive(app, _export_zip())
+
+    assert resp.status_code == 507
+    assert resp.json()["reason"] == "insufficient_storage"
+    [record] = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert "ENOSPC" in record.getMessage()
+    assert tempfile.gettempdir() in record.getMessage()
+    assert uow.servers.by_id == {}
+    assert file_store.files == {}
 
 
 class _ClientJarRemovalOutageStore(FakeFileStore):

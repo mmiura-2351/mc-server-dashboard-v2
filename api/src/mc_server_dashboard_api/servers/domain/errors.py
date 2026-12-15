@@ -630,6 +630,17 @@ class UploadBusyError(ServerError):
     """
 
 
+class InsufficientStorageError(ServerError):
+    """The API's temporary directory filled while an import spilled the archive's
+    members there (issue #5056).
+
+    The disk or its quota is full (``ENOSPC`` or ``EDQUOT``), before the server
+    row is created, so nothing is left behind. An operator frees space, and the
+    same import then succeeds. The use case logs a WARNING naming the errno and
+    the directory; the edge maps this to 507 ``insufficient_storage``.
+    """
+
+
 class FileAlreadyExistsError(ServerError):
     """A rename targeted a destination path that already exists (issue #259).
 

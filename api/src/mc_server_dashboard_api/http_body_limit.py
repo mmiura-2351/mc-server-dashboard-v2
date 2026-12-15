@@ -90,12 +90,21 @@ problem ``detail``, which can echo an archive member's name. It is INFO, and not
 rate-limited, because the server's access log already writes one line for each
 request, so a client can make this one no more often than that one; a rate limit
 would drop the line an operator looks for to learn why one upload failed.
+
+**A spool that fills the disk is 507** (issue #5056). An upload's multipart
+part is spooled to the API's temporary directory as it arrives. When that
+directory fills (``ENOSPC``, or ``EDQUOT`` for a quota), the framework answers
+its 400 for any body it fails to read. On an upload route the answer is 507
+``insufficient_storage`` instead, and one WARNING line names the method, the
+path template, the errno and the directory, beside the INFO line above.
 """
 
 from __future__ import annotations
 
 import asyncio
+import errno
 import logging
+import tempfile
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any, TypeVar
@@ -108,7 +117,12 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from mc_server_dashboard_api.http_problem import problem, problem_reason
+from mc_server_dashboard_api.http_problem import (
+    INSUFFICIENT_STORAGE_REASON,
+    ProblemException,
+    problem,
+    problem_reason,
+)
 from mc_server_dashboard_api.http_request_text import refusing_unstorable_text
 
 _logger = logging.getLogger(__name__)
@@ -261,16 +275,60 @@ class RequestBodyLimitRoute(APIRoute):
             try:
                 return await handler(request)
             except (StarletteHTTPException, RequestValidationError) as exc:
+                refusal: StarletteHTTPException | RequestValidationError = exc
+                full = _full_spool_errno(exc)
+                if full is not None:
+                    _logger.warning(
+                        "upload spool full: %s %s hit %s writing in %s",
+                        request.method,
+                        path,
+                        full,
+                        tempfile.gettempdir(),
+                    )
+                    refusal = problem(
+                        status.HTTP_507_INSUFFICIENT_STORAGE,
+                        INSUFFICIENT_STORAGE_REASON,
+                    )
                 _logger.info(
                     "upload refused: %s %s answered %d %s",
                     request.method,
                     path,
-                    _status_of(exc),
-                    problem_reason(exc),
+                    _status_of(refusal),
+                    problem_reason(refusal),
                 )
-                raise
+                if refusal is exc:
+                    raise
+                raise refusal from exc
 
         return handle
+
+
+# The errnos of a full disk and of a full quota (module docstring).
+_FULL_DISK_ERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT})
+
+
+def _full_spool_errno(
+    exc: StarletteHTTPException | RequestValidationError,
+) -> str | None:
+    """The errno's name, when ``exc`` is the framework's 400 for a body whose
+    spool filled the disk (module docstring); else ``None``.
+
+    FastAPI raises that 400 ``from`` the exception the body read raised
+    (``fastapi/routing.py``, ``raise http_error from e``), which is how the
+    ``OSError`` is told apart from a malformed body. FastAPI does not document
+    the chaining; the import's full-spool test fails if it stops.
+    """
+
+    if (
+        not isinstance(exc, StarletteHTTPException)
+        or isinstance(exc, ProblemException)
+        or exc.status_code != status.HTTP_400_BAD_REQUEST
+    ):
+        return None
+    fault = exc.__cause__
+    if not isinstance(fault, OSError) or fault.errno not in _FULL_DISK_ERRNOS:
+        return None
+    return errno.errorcode[fault.errno]
 
 
 def _status_of(exc: StarletteHTTPException | RequestValidationError) -> int:

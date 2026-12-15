@@ -108,7 +108,11 @@ from mc_server_dashboard_api.http_content_disposition import content_disposition
 from mc_server_dashboard_api.http_datetime import UtcDatetime
 from mc_server_dashboard_api.http_head import head_response
 from mc_server_dashboard_api.http_offset import QueryOffset
-from mc_server_dashboard_api.http_problem import ProblemException, problem
+from mc_server_dashboard_api.http_problem import (
+    INSUFFICIENT_STORAGE_REASON,
+    ProblemException,
+    problem,
+)
 from mc_server_dashboard_api.http_streaming import (
     ClosingStreamingResponse,
     aclose_stream,
@@ -187,6 +191,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     FileTooLargeError,
     FinalSnapshotRefusedError,
     ImportSourceError,
+    InsufficientStorageError,
     InvalidCpuAllocationError,
     InvalidExportMetadataError,
     InvalidFilePathError,
@@ -973,6 +978,12 @@ async def import_server(
         # its entry count or its root server.properties exceeded the import's
         # caps (issues #262, #4988).
         raise _too_large() from exc
+    except InsufficientStorageError as exc:
+        # The temporary directory filled while the members were spilled, before
+        # the row (issue #5056); the use case logged it.
+        raise problem(
+            status.HTTP_507_INSUFFICIENT_STORAGE, INSUFFICIENT_STORAGE_REASON
+        ) from exc
     except PortAlreadyTakenError as exc:
         # Import assigns the game port itself (#243), but the assignment is a
         # taken-set read inside the create transaction while the INSERT lands at

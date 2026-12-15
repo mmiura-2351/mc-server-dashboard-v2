@@ -59,9 +59,11 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import errno
 import json
 import logging
 import math
+import tempfile
 import uuid
 import zipfile
 from collections.abc import AsyncIterator, Callable, Iterable, Sequence
@@ -129,6 +131,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ExportTooManySchedulesError,
     FileTooLargeError,
     ImportSourceError,
+    InsufficientStorageError,
     InvalidExportMetadataError,
     InvalidFilePathError,
     InvalidRetentionPolicyError,
@@ -185,6 +188,9 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 )
 
 _logger = logging.getLogger(__name__)
+
+# The errnos of a full disk and of a full quota (issue #5056).
+_FULL_DISK_ERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT})
 
 # The export-format version (the metadata ``format`` field). Bumped only on a
 # breaking change to the descriptor shape; the import refuses any other value so a
@@ -945,7 +951,9 @@ class ImportServer:
     to re-apply the platform's keys. The dry run refuses one over
     :data:`MAX_EDIT_BYTES`, and the publish reads and parses it on a thread
     (issue #4988): on the event loop, one of 4 MiB held every other request for
-    about 1.3 s.
+    about 1.3 s. A spill that fills the temporary directory (``ENOSPC``, or
+    ``EDQUOT`` for a quota) is :class:`InsufficientStorageError`, before the
+    row, with a ``WARNING`` naming the errno and the directory (issue #5056).
 
     On publish, the imported ``server.properties`` has every platform-managed key
     re-applied (issue #2621) via :func:`apply_platform_properties`: the archive
@@ -1112,15 +1120,26 @@ class ImportServer:
         # Spill the entries the publish writes, on the same pool and before the
         # row's lifecycle lock is taken, so the lock is not held while this waits
         # for a thread of that pool (issue #3912). The same call maps each to the
-        # path it is written at (issue #4988).
-        writes = await run_archive_validation(
-            _spill_writes,
-            spill,
-            content,
-            placement=placement,
-            max_bytes=self.max_decompressed_bytes,
-            max_entries=self.max_entries,
-        )
+        # path it is written at (issue #4988). A spill that fills the temporary
+        # directory is an operator's to clear, before the row (issue #5056).
+        try:
+            writes = await run_archive_validation(
+                _spill_writes,
+                spill,
+                content,
+                placement=placement,
+                max_bytes=self.max_decompressed_bytes,
+                max_entries=self.max_entries,
+            )
+        except OSError as exc:
+            if exc.errno not in _FULL_DISK_ERRNOS:
+                raise
+            _logger.warning(
+                "server import refused: %s spilling the archive's members into %s",
+                errno.errorcode[exc.errno],
+                tempfile.gettempdir(),
+            )
+            raise InsufficientStorageError(str(exc)) from exc
         # An archive with no descriptor sent with no version: the version its
         # world was saved by, read from the spill on the same pool (issue
         # #4988). It then passes the create's validator as a given one does.
