@@ -227,10 +227,12 @@ function Wizard({ communityId }: { communityId: string }) {
 
 // The type and version a server is created as, or an archive from elsewhere is
 // imported as (issue #4988): the catalog's types and the chosen type's versions,
-// with the latest preselected. Its state lives in the form that calls it, so the
-// wizard keeps the choice while step 2 unmounts the picker. `enabled` holds the
-// catalog read back until the picker is shown.
-function useTypeVersionChoice(enabled = true) {
+// with the latest preselected unless `detectable`. Its state lives in the form
+// that calls it, so the wizard keeps the choice while step 2 unmounts the
+// picker. `enabled` holds the catalog read back until the picker is shown. With
+// `detectable`, no type (`null`) and no version (`""`) stand for "detect it
+// from the archive", and are where the choice starts.
+function useTypeVersionChoice(enabled = true, detectable = false) {
   const [type, setType] = useState<CatalogType | null>(null);
   const [version, setVersion] = useState("");
 
@@ -254,16 +256,17 @@ function useTypeVersionChoice(enabled = true) {
   // Preselect the latest version (catalogs list newest first) whenever the list
   // for the selected type loads or changes.
   useEffect(() => {
-    if (versions.length > 0) {
+    if (!detectable && versions.length > 0) {
       setVersion(versions[0]);
     }
-  }, [versions]);
+  }, [versions, detectable]);
 
   return {
     type,
     version,
     setVersion,
-    chooseType: (next: CatalogType) => {
+    detectable,
+    chooseType: (next: CatalogType | null) => {
       setType(next);
       setVersion("");
     },
@@ -287,6 +290,7 @@ function TypeVersionPicker({
     type,
     version,
     setVersion,
+    detectable,
     chooseType,
     typesState,
     catalogTypes,
@@ -304,6 +308,16 @@ function TypeVersionPicker({
   ) : (
     <>
       <div className="type-cards">
+        {detectable && (
+          <button
+            type="button"
+            className={`type-card${type === null ? " selected" : ""}`}
+            onClick={() => chooseType(null)}
+          >
+            <div className="t-name">{t("serverCreate.import.detect")}</div>
+            <div className="t-sub">{t("serverCreate.import.detectSub")}</div>
+          </button>
+        )}
         {catalogTypes.map((typeOption) => (
           <button
             key={typeOption}
@@ -344,6 +358,9 @@ function TypeVersionPicker({
               value={version}
               onChange={(e) => setVersion(e.target.value)}
             >
+              {detectable && (
+                <option value="">{t("serverCreate.import.detect")}</option>
+              )}
               {versions.map((v) => (
                 <option key={v} value={v}>
                   {v}
@@ -848,7 +865,8 @@ function PortFeedback({ state }: { state: PortState }) {
 // ---------------------------------------------------------------------------
 
 // Where an imported archive comes from (issue #4988): an export of this system
-// names its own type and version, and an archive from elsewhere is given them.
+// names its own type and version, and an archive from elsewhere is given them,
+// or has them detected from it.
 type ImportSource = "export" | "elsewhere";
 
 function ImportForm({ communityId }: { communityId: string }) {
@@ -856,7 +874,7 @@ function ImportForm({ communityId }: { communityId: string }) {
   const { showToast } = useToast();
   const [name, setName] = useState("");
   const [source, setSource] = useState<ImportSource>("export");
-  const choice = useTypeVersionChoice(source === "elsewhere");
+  const choice = useTypeVersionChoice(source === "elsewhere", true);
   const [file, setFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [nameError, setNameError] = useState<string | undefined>();
@@ -875,10 +893,15 @@ function ImportForm({ communityId }: { communityId: string }) {
     form.append("file", file);
     form.append("name", name);
     // An export sends neither field: the API refuses them beside its
-    // descriptor (`descriptor_present`).
-    if (source === "elsewhere" && choice.type !== null) {
-      form.append("server_type", choice.type);
-      form.append("mc_version", choice.version);
+    // descriptor (`descriptor_present`). Neither is a field left to detect:
+    // the API detects it from the archive.
+    if (source === "elsewhere") {
+      if (choice.type !== null) {
+        form.append("server_type", choice.type);
+      }
+      if (choice.version !== "") {
+        form.append("mc_version", choice.version);
+      }
     }
     const signal = progress.start(file.size);
     try {
@@ -989,13 +1012,7 @@ function ImportForm({ communityId }: { communityId: string }) {
         <button
           type="submit"
           className="btn primary"
-          disabled={
-            submitting ||
-            serverNameBlank(name) ||
-            !nameOk ||
-            (source === "elsewhere" &&
-              (choice.type === null || choice.version === ""))
-          }
+          disabled={submitting || serverNameBlank(name) || !nameOk}
         >
           {submitting
             ? t("serverCreate.import.importing")

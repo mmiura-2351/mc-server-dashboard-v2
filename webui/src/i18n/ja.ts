@@ -1395,7 +1395,9 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.import.hint":
     "別のインスタンスからエクスポートしたZIPをアップロードします。下記の名前が適用されます。元のサーバーのEULAへの同意は、そのファイルとともに引き継がれます。設定と定期バックアップの保持も引き継がれます。ただし、上限を超えるメモリ制限など、このインスタンスで許可されない設定は、このインスタンスの既定値になります。アーカイブに含まれるスケジュールは無効の状態で引き継がれます。必要なものをスケジュールタブで有効にしてください。サーバーのファイルは、アーカイブの export_metadata.json を含めて合計 8 GiB まで、数は 10,000 未満である必要があります。",
   "serverCreate.import.hintElsewhere":
-    "server.properties を含むサーバーフォルダー、または level.dat を含むワールドのZIPをアップロードし、サーバーの種類とバージョンを選択します。フォルダーやワールドはZIPの最上位に置くことも、ZIP内のただ1つの最上位フォルダーに入れることもできます。ワールドはサーバーの world/ フォルダーに配置されます。下記の名前が適用され、フォルダーのファイルは eula.txt も含めて引き継がれます。mods/ または plugins/ フォルダーのJARは「プラグイン」タブに表示されます。ZIPのエントリはフォルダーを含めて 10,000 個まで、ファイルは合計 8 GiB まで、mods/ または plugins/ の各JARは 512 MiB までです。",
+    "server.properties を含むサーバーフォルダー、または level.dat を含むワールドのZIPをアップロードします。サーバーの種類はサーバーフォルダーのファイルから（Forge、Fabric、Paper、バニラ）、バージョンはワールドの level.dat から判別します。判別できない場合や、別の種類やバージョンでインポートする場合は、自分で選択してください。フォルダーやワールドはZIPの最上位に置くことも、ZIP内のただ1つの最上位フォルダーに入れることもできます。ワールドはサーバーの world/ フォルダーに配置されます。下記の名前が適用され、フォルダーのファイルは eula.txt も含めて引き継がれます。mods/ または plugins/ フォルダーのJARは「プラグイン」タブに表示されます。ZIPのエントリはフォルダーを含めて 10,000 個まで、ファイルは合計 8 GiB まで、mods/ または plugins/ の各JARは 512 MiB までです。",
+  "serverCreate.import.detect": "アーカイブから判別",
+  "serverCreate.import.detectSub": "ファイルとワールドから",
   "serverCreate.import.fileLabel": "アーカイブ（.zip）",
   "serverCreate.import.submit": "サーバーをインポート",
   "serverCreate.import.importing": "インポートしています…",
@@ -1405,9 +1407,9 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.import.error.descriptor_present":
     "そのアーカイブはこのシステムのエクスポートで、種類とバージョンを自身で指定しています。「このシステムのエクスポート」を選択して、もう一度インポートしてください。サーバーは作成されていません。",
   "serverCreate.import.error.missing_server_type":
-    "そのアーカイブはこのシステムのエクスポートではありません。「他の場所のサーバーフォルダーまたはワールド」を選択し、種類とバージョンを選んでから、もう一度インポートしてください。サーバーは作成されていません。",
+    "そのアーカイブからサーバーの種類を判別できませんでした。ワールドには、どのサーバーで動いていたかの情報がありません。また、サーバーフォルダーのファイルから種類がわからない場合もあります。「他の場所のサーバーフォルダーまたはワールド」を選択し、種類を選んでから、もう一度インポートしてください。サーバーは作成されていません。",
   "serverCreate.import.error.missing_mc_version":
-    "サーバーのバージョンを選んでから、もう一度インポートしてください。サーバーは作成されていません。",
+    "そのアーカイブのワールドの level.dat からバージョンを判別できませんでした。サーバーのバージョンを選んでから、もう一度インポートしてください。サーバーは作成されていません。",
   "serverCreate.import.error.unrecognized_archive_layout":
     "そのアーカイブはサーバーフォルダーでもワールドでもありません。最上位にも、ただ1つの最上位フォルダーにも、server.properties や level.dat がありません。サーバーは作成されていません。",
   "serverCreate.import.error.invalid_archive":
