@@ -368,6 +368,9 @@ class FakeFileStore(FileStore):
         # reassigned, so an aliased list is only ever mutated (the #2515
         # aliasing hazard).
         self.events: list[tuple[ServerId, str]] = []
+        # The origin each capturing call was handed, in call order (issue #4989):
+        # write_file, retain_if_changed, delete_file and rollback.
+        self.origins: list[VersionOrigin | None] = []
         # When set, write_file raises to exercise the create seed-failure path
         # (issue #243): the committed row stays, surfaced as a mapped 503.
         self._fail_write = fail_write
@@ -506,6 +509,7 @@ class FakeFileStore(FileStore):
         origin: VersionOrigin | None = None,
     ) -> None:
         self.events.append((server_id, "write-file"))
+        self.origins.append(origin)
         if not isinstance(content, bytes):
             # Off the loop, as both Storage adapters read a file.
             content = await asyncio.to_thread(content.read)
@@ -532,6 +536,7 @@ class FakeFileStore(FileStore):
         origin: VersionOrigin | None = None,
     ) -> None:
         _canonical(rel_path)
+        self.origins.append(origin)
         return None
 
     async def delete_file(
@@ -543,6 +548,7 @@ class FakeFileStore(FileStore):
         origin: VersionOrigin | None = None,
     ) -> None:
         self.events.append((server_id, "delete-file"))
+        self.origins.append(origin)
         # A path the fake does not hold is a MISS, never a silent no-op (issue
         # #3029): fs's ``_existing_file`` gate and the object backend's
         # ``head_object`` probe each raise ``NotFoundError``, which
@@ -863,6 +869,7 @@ class FakeFileStore(FileStore):
         origin: VersionOrigin | None = None,
     ) -> None:
         self.events.append((server_id, "rollback"))
+        self.origins.append(origin)
         _canonical(rel_path)
         return None
 

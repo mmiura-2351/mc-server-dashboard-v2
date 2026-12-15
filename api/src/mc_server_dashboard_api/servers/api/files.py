@@ -161,6 +161,7 @@ from mc_server_dashboard_api.servers.application.files import (
     DeleteFile,
     DownloadFile,
     ListDir,
+    ListedFileVersion,
     ListFileVersions,
     MakeDir,
     ReadFile,
@@ -300,9 +301,39 @@ class DirListingResponse(BaseModel):
     truncated: bool = False
 
 
+class FileVersionResponse(BaseModel):
+    """One retained version: the content from before a change, with who made
+    that change and how (issue #4989)."""
+
+    version_id: str
+    size: int
+    # The user who changed the file away from this version. ``changed_by``,
+    # ``changed_by_username`` and ``operation`` are all null when no origin is
+    # recorded: a version retained before origins were, or by a write that
+    # records none.
+    changed_by: uuid.UUID | None
+    # Resolved at read time; null when the user no longer exists, and the client
+    # then shows ``changed_by``.
+    changed_by_username: str | None
+    # The audit operation code of the change: ``file:write``, ``file:upload``,
+    # ``file:delete`` or ``file:rollback``.
+    operation: str | None
+
+    @classmethod
+    def from_listed(cls, listed: ListedFileVersion) -> "FileVersionResponse":
+        origin = listed.version.origin
+        return cls(
+            version_id=listed.version.version_id,
+            size=listed.version.size,
+            changed_by=None if origin is None else origin.actor_id,
+            changed_by_username=listed.changed_by_username,
+            operation=None if origin is None else origin.operation,
+        )
+
+
 class FileVersionsResponse(BaseModel):
     path: str
-    versions: list[str]
+    versions: list[FileVersionResponse]
 
 
 class RollbackRequest(BaseModel):
@@ -499,6 +530,7 @@ async def write_file(
             server_id=ServerId(server_id),
             rel_path=path,
             content=content,
+            actor_id=authorized.user_id.value,
         )
     except ServerNotFoundError as exc:
         raise _not_found() from exc
@@ -581,7 +613,13 @@ async def list_file_history(
     use_case: Annotated[ListFileVersions, Depends(get_list_file_versions)],
     path: Annotated[str, Query()],
 ) -> FileVersionsResponse:
-    """List retained prior versions of a file (file:history)."""
+    """List retained prior versions of a file, newest first (file:history).
+
+    Each version is the content from before a change, with its size and the
+    change that replaced it: the user who made it, their username, and its
+    audit operation code (issue #4989). The three are null when nothing was
+    recorded, and the username is null when the user no longer exists.
+    """
 
     try:
         versions = await use_case(
@@ -598,7 +636,7 @@ async def list_file_history(
     except ServerFileStorageUnavailableError as exc:
         raise _storage_unavailable() from exc
     return FileVersionsResponse(
-        path=path, versions=[version.version_id for version in versions]
+        path=path, versions=[FileVersionResponse.from_listed(v) for v in versions]
     )
 
 
@@ -716,6 +754,7 @@ async def rollback_file(
             server_id=ServerId(server_id),
             rel_path=path,
             version_id=body.version_id,
+            actor_id=authorized.user_id.value,
         )
     except ServerNotFoundError as exc:
         raise _not_found() from exc
@@ -917,6 +956,7 @@ async def upload_file(
                 filename=filename,
                 content=file.file,
                 extract=extract,
+                actor_id=authorized.user_id.value,
             )
     except UploadBusyError as exc:
         raise _service_unavailable("upload_busy") from exc
@@ -1457,6 +1497,7 @@ async def delete_file(
             community_id=CommunityId(community_id),
             server_id=ServerId(server_id),
             rel_path=path,
+            actor_id=authorized.user_id.value,
         )
     except ServerNotFoundError as exc:
         raise _not_found() from exc

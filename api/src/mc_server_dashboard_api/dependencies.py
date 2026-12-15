@@ -2516,6 +2516,7 @@ def get_list_file_versions(
     return ListFileVersions(
         uow=ServersUnitOfWork(session_factory),
         file_store=file_store,
+        users=IdentityAuthorDirectory(SqlAlchemyUnitOfWork(session_factory)),
     )
 
 

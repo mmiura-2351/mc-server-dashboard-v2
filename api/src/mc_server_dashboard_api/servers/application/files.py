@@ -50,9 +50,9 @@ import zipfile
 import zlib
 from collections.abc import AsyncGenerator, AsyncIterator, Iterator
 from contextlib import nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
-from typing import IO, BinaryIO, cast
+from typing import IO, BinaryIO, Final, cast
 
 from mc_server_dashboard_api.archive_member import (
     UPLOAD_HEADER_LIMITS,
@@ -64,6 +64,7 @@ from mc_server_dashboard_api.archive_member import (
     HeaderCheckedTarInfo,
     HeaderLimitError,
 )
+from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.member_name import (
     MAX_DIRECTORY_DEPTH,
     MAX_MADE_DIRECTORY_PATH_BYTES,
@@ -84,6 +85,7 @@ from mc_server_dashboard_api.servers.application.zip_entries import (
     file_faults_kept_apart,
     open_member,
 )
+from mc_server_dashboard_api.servers.domain.author_directory import AuthorDirectory
 from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     CommandStatus,
@@ -109,6 +111,7 @@ from mc_server_dashboard_api.servers.domain.file_store import (
     FileEntryKind,
     FileStore,
     FileVersion,
+    VersionOrigin,
 )
 from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     LifecycleLock,
@@ -782,9 +785,13 @@ class WriteFile:
         server_id: ServerId,
         rel_path: str,
         content: bytes,
+        actor_id: uuid.UUID | None = None,
     ) -> None:
         if len(content) > MAX_EDIT_BYTES:
             raise FileTooLargeError(str(len(content)))
+        # The version this write captures records who changed the file away from
+        # it (issue #4989); ``None`` records the operation with no user.
+        origin = VersionOrigin(actor_id=actor_id, operation=ops.FILE_WRITE)
         # The write creates the target's missing parents, so a path UNDER the root
         # server.properties name leaves a DIRECTORY at the name (issue #2846).
         _refuse_dir_at_root_properties(str(PurePosixPath(rel_path).parent))
@@ -826,6 +833,7 @@ class WriteFile:
                     server_id=server_id,
                     rel_path=rel_path,
                     content=content,
+                    origin=origin,
                 )
                 return
             if _is_running(server):
@@ -842,7 +850,9 @@ class WriteFile:
                 # the live set and the stop-time snapshot then publishes it as the
                 # new authoritative copy, laundering away whatever it replaced — so
                 # the prior content must be snapshotted HERE or it is lost forever.
-                await self._snapshot_authoritative(community_id, server_id, rel_path)
+                await self._snapshot_authoritative(
+                    community_id, server_id, rel_path, origin
+                )
                 outcome = await self.control_plane.edit_file(
                     worker_id=server.assigned_worker_id,  # type: ignore[arg-type]
                     server_id=server_id,
@@ -928,7 +938,11 @@ class WriteFile:
         await _refuse_platform_key_change(current, content, at_rest=False)
 
     async def _snapshot_authoritative(
-        self, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        origin: VersionOrigin,
     ) -> None:
         """Retain the current authoritative bytes of ``rel_path`` as a version.
 
@@ -949,12 +963,37 @@ class WriteFile:
         - Repeated running edits to the same path snapshot the same frozen
           authoritative bytes each time, but the seam dedups them against the
           newest retained version (#351), so identical snapshots do not churn the
-          bounded version ring and evict distinct at-rest versions.
+          bounded version ring and evict distinct at-rest versions. A skipped
+          capture records no origin, so an older version keeps the one it has.
         """
 
         await self.file_store.retain_if_changed(
-            community_id=community_id, server_id=server_id, rel_path=rel_path
+            community_id=community_id,
+            server_id=server_id,
+            rel_path=rel_path,
+            origin=origin,
         )
+
+
+# The operations the Files use cases record with a version they capture (issue
+# #4989). An origin naming any other code is not one this API wrote, so it lists
+# as not recorded, and no other text a store holds reaches the history.
+_RECORDED_OPERATIONS: Final = frozenset(
+    {ops.FILE_WRITE, ops.FILE_UPLOAD, ops.FILE_DELETE, ops.FILE_ROLLBACK}
+)
+
+
+@dataclass(frozen=True)
+class ListedFileVersion:
+    """A retained version with its recorded user's username resolved (#4989).
+
+    ``version.origin`` is the change that replaced the version's content, or
+    ``None`` when none is recorded. ``changed_by_username`` is ``None`` when no
+    user is recorded or the user no longer exists; the client then shows the id.
+    """
+
+    version: FileVersion
+    changed_by_username: str | None
 
 
 @dataclass(frozen=True)
@@ -966,19 +1005,45 @@ class ListFileVersions:
     retains the prior content before overwriting, and a running edit snapshots the
     authoritative copy before dispatching to the worker (#344), so both branches
     populate history.
+
+    Each version comes with who changed the file away from it, and how, when that
+    was recorded (issue #4989). The users are resolved to usernames at read
+    time, in one batch lookup through the :class:`AuthorDirectory`.
     """
 
     uow: UnitOfWork
     file_store: FileStore
+    users: AuthorDirectory
 
     async def __call__(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
-    ) -> list[FileVersion]:
+    ) -> list[ListedFileVersion]:
         async with self.uow:
             await _load(self.uow, community_id, server_id)
-        return await self.file_store.list_versions(
-            community_id=community_id, server_id=server_id, rel_path=rel_path
-        )
+        versions = [
+            version
+            if version.origin is None
+            or version.origin.operation in _RECORDED_OPERATIONS
+            else replace(version, origin=None)
+            for version in await self.file_store.list_versions(
+                community_id=community_id, server_id=server_id, rel_path=rel_path
+            )
+        ]
+        actors = {
+            version.origin.actor_id
+            for version in versions
+            if version.origin is not None and version.origin.actor_id is not None
+        }
+        usernames = await self.users.usernames_for(list(actors))
+        return [
+            ListedFileVersion(
+                version=version,
+                changed_by_username=None
+                if version.origin is None or version.origin.actor_id is None
+                else usernames.get(version.origin.actor_id),
+            )
+            for version in versions
+        ]
 
 
 @dataclass(frozen=True)
@@ -1039,6 +1104,7 @@ class RollbackFile:
         server_id: ServerId,
         rel_path: str,
         version_id: str,
+        actor_id: uuid.UUID | None = None,
     ) -> None:
         # A version retained before the guard would republish a reserved root
         # entry, a child path recreating the directory (issue #3433).
@@ -1085,6 +1151,7 @@ class RollbackFile:
                 server_id=server_id,
                 rel_path=rel_path,
                 version_id=version_id,
+                origin=VersionOrigin(actor_id=actor_id, operation=ops.FILE_ROLLBACK),
             )
 
 
@@ -1574,8 +1641,10 @@ class UploadFile:
         filename: str,
         content: BinaryIO,
         extract: bool,
+        actor_id: uuid.UUID | None = None,
     ) -> None:
         size = size_of(content)
+        origin = VersionOrigin(actor_id=actor_id, operation=ops.FILE_UPLOAD)
         if size > self.max_bytes:
             raise FileTooLargeError(str(size))
         self.file_store.validate_rel_path(dir_path)
@@ -1703,6 +1772,7 @@ class UploadFile:
                             server_id=server_id,
                             rel_path=_join(dir_path, member.path),
                             content=spill.open(member),
+                            origin=origin,
                         )
                     return
                 _refuse_dir_at_root_properties(
@@ -1731,6 +1801,7 @@ class UploadFile:
                     server_id=server_id,
                     rel_path=_join(dir_path, filename),
                     content=content,
+                    origin=origin,
                 )
 
 
@@ -1987,7 +2058,12 @@ class DeleteFile:
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
 
     async def __call__(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        actor_id: uuid.UUID | None = None,
     ) -> None:
         _refuse_root(rel_path)
         # Another community's server is not found before the lock (issue #4220).
@@ -2045,7 +2121,10 @@ class DeleteFile:
                 # The delete relies on the lifecycle lock (issue #3927).
                 await lock.ensure_held()
                 await self.file_store.delete_file(
-                    community_id=community_id, server_id=server_id, rel_path=rel_path
+                    community_id=community_id,
+                    server_id=server_id,
+                    rel_path=rel_path,
+                    origin=VersionOrigin(actor_id=actor_id, operation=ops.FILE_DELETE),
                 )
 
 
