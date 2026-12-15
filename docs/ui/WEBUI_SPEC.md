@@ -1365,10 +1365,14 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   Download, History and close, and in place of the editor says to download
   the file instead, and, while the server is not at rest, to stop the server
   first, since a download needs it stopped. The read's `413 file_too_large`
-  decides, whatever size the listing shows. One that answers a refetch, after
-  a rollback to a version over 4 MiB say, drops the cached text as a `404`
-  does, unless the editor holds a draft. The history drawer's preview of a
-  version over 4 MiB says it is too large to preview, from the same `413`.
+  decides, whatever size the listing shows. One that answers a refetch drops
+  the cached text as a `404` does, unless the editor holds a draft, which
+  stays to be saved. After a rollback the editor is read-only until a read
+  settles, unless a preview already put the version's text in view (#4097):
+  the text shown until then may be from before the rollback, as for a version
+  over 4 MiB, and nothing typed into it is saved over the rollback. The
+  history drawer's preview of a version over 4 MiB says it is too large to
+  preview, from the same `413`.
 - A folder whose listing answers 404 is gone: on the object backend a folder
   exists only while it holds a file, so deleting or moving its last one removes
   it (`STORAGE.md` Section 3.4). The tab then moves up to the nearest folder
