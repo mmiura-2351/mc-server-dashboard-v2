@@ -886,7 +886,8 @@ class ImportSourceError(ServerError):
     ``descriptor_present`` for an archive that carries ``export_metadata.json``
     sent with a ``server_type`` or an ``mc_version``, which the descriptor
     names itself; ``missing_server_type`` and ``missing_mc_version`` for an
-    archive without one sent without that field; and
+    archive without one sent without that field, which could not be detected
+    from the archive either; and
     ``unrecognized_archive_layout`` for an archive without one that holds
     neither a server folder nor a world. The import refuses each before the
     server row is created.
