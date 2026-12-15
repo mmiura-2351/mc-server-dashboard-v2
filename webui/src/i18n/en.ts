@@ -2017,9 +2017,15 @@ export const en = {
   "communitySettings.groups.uuidPlaceholder": "player UUID",
   "communitySettings.groups.usernameLabel": "Username",
   "communitySettings.groups.usernamePlaceholder": "username",
-  "communitySettings.groups.playerFieldsEmpty": "Enter a UUID and username.",
+  "communitySettings.groups.lookUp": "Look up",
+  "communitySettings.groups.playerFieldsEmpty":
+    "Enter a username and a UUID, or look the UUID up.",
   "communitySettings.groups.errInvalidPlayer":
     "That is not a valid player UUID.",
+  "communitySettings.groups.errPlayerNotFound":
+    "No Java Edition account has this name. Offline-mode and Bedrock players need their UUID typed.",
+  "communitySettings.groups.errLookupFailed":
+    "Mojang could not be reached. Try again, or type the UUID.",
   "communitySettings.groups.playerAdded": "Player added.",
   "communitySettings.groups.serversHeading": "Applied to servers",
   "communitySettings.groups.serversLoading": "Loading servers…",
