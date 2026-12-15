@@ -678,6 +678,16 @@ class ServerFileStorageUnavailableError(ServerError):
     """
 
 
+class FileOriginNotRecordedError(ServerError):
+    """A running edit landed, but recording who made it hit a store outage (#4989).
+
+    The Worker applied the edit; only the user on the version it replaced was not
+    written, so that version lists with no origin. The write route answers 503
+    ``storage_unavailable``, as for any store outage, and audits the edit as made.
+    A repeat is safe, but records no user: its retain finds that version unchanged.
+    """
+
+
 class ContentDirProtectedError(ServerError):
     """A Files API operation targeted the content directory or a managed jar.
 
@@ -946,6 +956,17 @@ class ExportTooLargeError(ServerError):
     than 8 GiB less the descriptor would be refused at import (issue #4988).
     The export refuses it instead, before it streams anything, and so does its
     download grant's pre-flight. The edge maps it to 409 ``export_too_large``.
+    """
+
+
+class ExportTooManySchedulesError(ServerError):
+    """The server has more schedules than the import re-creates.
+
+    The import reads at most 1,000 schedule entries from the descriptor, so the
+    export of a server with more would be refused at import (issue #4988). The
+    export refuses it instead, before it streams anything, and so does its
+    download grant's pre-flight. The edge maps it to 409
+    ``export_too_many_schedules``.
     """
 
 

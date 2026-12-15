@@ -1,7 +1,8 @@
-"""Adapter implementing the servers :class:`BackupAuthorDirectory` over identity.
+"""Adapter implementing the servers :class:`AuthorDirectory` over identity.
 
-This is the edge where the backups read model's "who made this backup?" question
-is answered against the identity user store (issue #688). Only the *adapter*
+This is the edge where the Backups list's "who made this backup?" and the file
+history's "who made this change?" are answered against the identity user store
+(issues #688, #4989). Only the *adapter*
 crosses contexts — the servers domain stays unaware of identity (DATABASE.md
 Section 5) — and it asks only for usernames, in one batched indexed query.
 """
@@ -16,13 +17,13 @@ from mc_server_dashboard_api.identity.domain.unit_of_work import (
 from mc_server_dashboard_api.identity.domain.value_objects import (
     UserId as IdentityUserId,
 )
-from mc_server_dashboard_api.servers.domain.backup_author_directory import (
-    BackupAuthorDirectory,
+from mc_server_dashboard_api.servers.domain.author_directory import (
+    AuthorDirectory,
 )
 
 
-class IdentityBackupAuthorDirectory(BackupAuthorDirectory):
-    """:class:`BackupAuthorDirectory` backed by the identity user repository."""
+class IdentityAuthorDirectory(AuthorDirectory):
+    """:class:`AuthorDirectory` backed by the identity user repository."""
 
     def __init__(self, uow: IdentityUnitOfWork) -> None:
         self._uow = uow

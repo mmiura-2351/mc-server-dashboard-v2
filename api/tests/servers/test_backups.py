@@ -51,14 +51,14 @@ from mc_server_dashboard_api.servers.application.backups import (
 from mc_server_dashboard_api.servers.application.snapshot_scheduler import (
     SnapshotServer,
 )
+from mc_server_dashboard_api.servers.domain.author_directory import (
+    AuthorDirectory,
+)
 from mc_server_dashboard_api.servers.domain.backup import (
     Backup,
     BackupHealth,
     BackupId,
     BackupSource,
-)
-from mc_server_dashboard_api.servers.domain.backup_author_directory import (
-    BackupAuthorDirectory,
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
@@ -159,7 +159,7 @@ def _running(*, server_id: ServerId | None = None) -> Server:
     )
 
 
-class _FakeAuthorDirectory(BackupAuthorDirectory):
+class _FakeAuthorDirectory(AuthorDirectory):
     def __init__(self, usernames: dict[uuid.UUID, str] | None = None) -> None:
         self._usernames = usernames or {}
         self.calls: list[list[uuid.UUID]] = []

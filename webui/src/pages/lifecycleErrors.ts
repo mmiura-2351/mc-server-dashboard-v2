@@ -644,6 +644,8 @@ export function releaseErrorMessage(error: unknown): TranslationKey {
 const EXPORT_409_MESSAGE: Record<string, TranslationKey> = {
   // Its descriptor would pass the 2 MiB the import reads (#5025).
   export_metadata_too_large: "serverDetail.exportMetadataTooLarge",
+  // It has more schedules than the import re-creates (#4988).
+  export_too_many_schedules: "serverDetail.exportTooManySchedules",
   // Its zip would pass the import's member or byte cap (#4988).
   export_too_many_files: "serverDetail.exportTooManyFiles",
   export_too_large: "serverDetail.exportTooLarge",

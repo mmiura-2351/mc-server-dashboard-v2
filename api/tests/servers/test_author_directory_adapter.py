@@ -1,4 +1,4 @@
-"""Tests for the identity-backed backup author directory adapter (issue #688).
+"""Tests for the identity-backed author directory adapter (issue #688).
 
 Verifies the adapter translates raw author UUIDs to display usernames over the
 identity user store: a known author resolves, an unknown author (deleted user) is
@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import uuid
 
-from mc_server_dashboard_api.servers.adapters.backup_author_directory import (
-    IdentityBackupAuthorDirectory,
+from mc_server_dashboard_api.servers.adapters.author_directory import (
+    IdentityAuthorDirectory,
 )
 from tests.identity.fakes import FakeUnitOfWork, make_user
 
@@ -22,7 +22,7 @@ async def test_resolves_known_authors_to_usernames() -> None:
     uow = FakeUnitOfWork()
     uow.users.seed(alice)
     uow.users.seed(bob)
-    directory = IdentityBackupAuthorDirectory(uow)
+    directory = IdentityAuthorDirectory(uow)
 
     resolved = await directory.usernames_for([alice.id.value, bob.id.value])
 
@@ -33,7 +33,7 @@ async def test_omits_unknown_author() -> None:
     alice = make_user(username="alice", email="alice@example.com")
     uow = FakeUnitOfWork()
     uow.users.seed(alice)
-    directory = IdentityBackupAuthorDirectory(uow)
+    directory = IdentityAuthorDirectory(uow)
     deleted = uuid.uuid4()
 
     resolved = await directory.usernames_for([alice.id.value, deleted])
@@ -42,6 +42,6 @@ async def test_omits_unknown_author() -> None:
 
 
 async def test_empty_input_returns_empty() -> None:
-    directory = IdentityBackupAuthorDirectory(FakeUnitOfWork())
+    directory = IdentityAuthorDirectory(FakeUnitOfWork())
 
     assert await directory.usernames_for([]) == {}
