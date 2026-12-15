@@ -1156,6 +1156,11 @@ add up.
   import at its caps holds about 16 GiB there, its upload and its members. They
   take an archive-upload slot first, so at most four archive uploads hold one
   at once.
+- A creation from a modpack (Section 13) holds its `.mrpack` there, as an
+  upload's part or, for a pack picked on Modrinth, as the API downloaded it:
+  up to 512 MiB. Beside it, until the request ends, are the pack's members,
+  unpacked, up to 1 GiB, and the files it downloads that are not jars. It
+  takes an archive-upload slot first, as the extract and the import do.
 - A backup's `.tar.gz` is built there whole, uploaded, then deleted: a backup of
   N bytes needs about 2N free while it is made, and N afterwards. A server
   delete packs its `final.tar.gz` the same way.
@@ -3357,9 +3362,14 @@ Bedrock client. Verify those manually against a live deployment:
 
 `POST /api/communities/{community_id}/servers/modpack` takes a multipart upload
 of a Modrinth modpack, a `.mrpack`, and creates a fresh server from it (issue
-#4987). It needs `server:create`, as create and import do. The request gives
-the `name`, `accept_eula` and `memory_limit_mb`; the game port and the slug are
-assigned as for an import.
+#4987). `POST /api/communities/{community_id}/servers/modpack/catalog` does the
+same for a pack picked on Modrinth: it takes the project and the version, and
+the API fetches that version's `.mrpack` itself. The two read routes beside it,
+`GET /api/communities/{community_id}/modpacks/search` and
+`…/modpacks/projects/{project_id_or_slug}`, list the modpacks for Fabric or
+Forge and a pack's versions. Each needs `server:create`, as create and import
+do. A creation's request gives the `name`, `accept_eula` and
+`memory_limit_mb`; the game port and the slug are assigned as for an import.
 
 What a creation installs:
 
@@ -3394,16 +3404,21 @@ any other host is refused before anything is downloaded (`422
 modpack_host_not_allowed`). The files are looked up on Modrinth's API by their
 SHA-512 in bulk, 100 a request: the largest pack measured, whose index and
 override jars hold 615 files, takes 7 hash lookups. The projects of the files
-found, and the projects their versions require or mark incompatible, are then
-looked up in bulk too, 100 a request. The fetches go through the Modrinth
-client the catalog install uses, so the proxy variables are ignored for them
-too (CONFIGURATION.md Section 2).
+found are then looked up in bulk too, 100 a request, and with them, for each
+jar found that becomes a plugin row, the projects its version requires or marks
+incompatible. A file found anywhere else, such as one under `config/` or a jar
+below `mods/sub/`, adds no such project. A pack picked on Modrinth costs one
+more API request, the list of its project's versions, and its `.mrpack` is
+fetched from the CDN first, under the same rules as the pack's files and
+checked against the SHA-512 Modrinth gives for it. The fetches go through the
+Modrinth client the catalog install uses, so the proxy variables are ignored
+for them too (CONFIGURATION.md Section 2).
 
 **Limits.**
 
 | What | Limit | Refusal |
 | --- | --- | --- |
-| The `.mrpack` body | 512 MiB, plus 1 MiB of multipart envelope | `413 file_too_large` |
+| The `.mrpack` | 512 MiB. An upload's body adds 1 MiB of multipart envelope; a pack picked on Modrinth stops downloading there | `413 file_too_large` |
 | Archive members | 10,000 | `413 file_too_large` |
 | The zip directory | 10,000 members' (2 KiB each), judged before the archive is opened, as for an import | `413 file_too_large` |
 | The archive, unpacked | 1 GiB | `413 file_too_large` |
@@ -3427,6 +3442,8 @@ plugin_cache_store_unavailable`, as every plugin install does there.
 **The edge.** The creation is one request, which answers once the server and
 all its files exist; a large pack takes minutes. Cloudflare Tunnel answers 524
 when the API has not answered within 125 seconds, and refuses a body over
-about 100 MB (Section 8). The API does not stop when the browser's connection
-is lost, so the creation still finishes, and the server appears in the list
-when it does. A refusal or failure after that point is only in the API's log.
+about 100 MB (Section 8). A pack picked on Modrinth is not a request body, so
+only the 125 seconds apply to it. The API does not stop when the browser's
+connection is lost, so the creation still finishes, and the server appears in
+the list when it does. A refusal or failure after that point is only in the
+API's log.
