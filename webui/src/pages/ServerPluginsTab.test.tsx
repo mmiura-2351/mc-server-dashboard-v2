@@ -665,6 +665,85 @@ describe("ServerPluginsTab side + client modpack (issue #1308)", () => {
   });
 });
 
+describe("ServerPluginsTab .mrpack download (#4990)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  function renderTabWith(serverType: string, can: Can = allow) {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    return render(
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <ToastProvider>
+            <ServerPluginsTab
+              server={server({ server_type: serverType })}
+              communityId={CID}
+              can={can}
+            />
+          </ToastProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+  }
+
+  it("offers a reader without plugin:manage the .mrpack, saved under the server's name", async () => {
+    mockDownload.downloadFile.mockResolvedValue(undefined);
+    mockGets({
+      plugins: [plugin({ side: "client" })],
+      validation: EMPTY_VALIDATION,
+    });
+    renderTabWith("fabric", (code) => code === "plugin:read");
+    fireEvent.click(await screen.findByText("Download .mrpack"));
+    await waitFor(() => {
+      expect(mockDownload.downloadFile).toHaveBeenCalledWith(
+        expect.stringContaining(`/servers/${SID}/client-mods/mrpack`),
+        "srv.mrpack",
+      );
+    });
+  });
+
+  // The route lists a loader for Fabric and Forge only: on any other type the
+  // button would only fetch a 422.
+  it.each([
+    ["fabric", "client", true],
+    ["forge", "both", true],
+    ["fabric", "server", false],
+    ["paper", "client", false],
+    ["neoforge", "client", false],
+  ])(
+    "on a %s server with a %s-side mod, shows it: %s",
+    async (serverType, side, shown) => {
+      mockGets({ plugins: [plugin({ side })], validation: EMPTY_VALIDATION });
+      renderTabWith(serverType);
+      await waitFor(() => {
+        expect(screen.getByText("Sodium")).toBeInTheDocument();
+      });
+      expect(screen.queryByText("Download .mrpack") !== null).toBe(shown);
+    },
+  );
+
+  it("says the loader's version could not be resolved on a 503 catalog_unavailable", async () => {
+    mockDownload.downloadFile.mockRejectedValue(
+      new ApiError(503, { reason: "catalog_unavailable" }),
+    );
+    mockGets({
+      plugins: [plugin({ side: "client" })],
+      validation: EMPTY_VALIDATION,
+    });
+    renderTabWith("fabric");
+    fireEvent.click(await screen.findByText("Download .mrpack"));
+    expect(
+      await screen.findByText(t("plugins.error.catalogUnavailable")),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(t("plugins.error.workerUnavailable")),
+    ).not.toBeInTheDocument();
+  });
+});
+
 describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
