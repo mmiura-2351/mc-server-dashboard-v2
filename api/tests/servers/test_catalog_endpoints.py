@@ -451,6 +451,30 @@ def test_get_project_with_a_project_less_dependency_returns_200(
     ]
 
 
+@pytest.mark.parametrize(
+    "suffix",
+    [f"/search?q={'a' * 257}", f"/projects/{'a' * 65}"],
+    ids=["search-query", "project-id"],
+)
+def test_a_query_or_project_id_over_its_cap_is_422_before_modrinth_is_asked(
+    suffix: str,
+) -> None:
+    """A long enough value made the outbound URL too long for the HTTP client,
+    which answered 500 (issue #5089)."""
+
+    search = _FakeUseCase(result=_search_result())
+    get_project = _FakeUseCase(result=_project_detail())
+    client = _client(
+        _app(member=True, allow=True, search=search, get_project=get_project)
+    )
+
+    resp = client.get(_url(uuid.uuid4(), uuid.uuid4(), suffix))
+
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == "validation_error"
+    assert search.calls == get_project.calls == []
+
+
 # --- install from catalog --------------------------------------------------
 
 
