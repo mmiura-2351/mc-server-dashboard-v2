@@ -28,7 +28,12 @@
  * file back via `files/rollback`, refreshing both the content and the list.
  */
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import type { StructuredPatchHunk } from "diff";
 import { zip } from "fflate";
 import {
@@ -2597,12 +2602,14 @@ function Viewer({
         { signal },
       ) as Promise<FileContent>,
   });
-  // A draft is an edit of the cached content, so it goes when a rollback drops
-  // that content (#5117): one typed into a viewer reopened before the rollback
-  // answered, or into the old text as it answered, included.
-  if (content.data === undefined && draft !== null) {
-    setDraft(null);
-  }
+  // While a rollback of the file is in flight, the text in view is the one it
+  // replaces, so no viewer of the file takes typing or a Save (#5117). This
+  // includes one reopened since the rollback started: its draft is out of the
+  // rollback's reach, so it gets none.
+  const rollingBack =
+    useIsMutating({
+      mutationKey: rollbackKey(communityId, serverId, path),
+    }) > 0;
 
   const save = useMutation({
     // Written back in the charset the file was read in (issue #2851).
@@ -2616,13 +2623,21 @@ function Viewer({
     },
     onSuccess: (content_base64, { text }) => {
       showToast(t("files.saved"), "success");
-      // The saved bytes replace the cached ones before the draft goes, so the
-      // editor never falls back to the old text during the refetch (#4295).
-      queryClient.setQueryData<FileContent>(
-        contentKey,
-        (old) => old && { ...old, content_base64 },
-      );
-      queryClient.invalidateQueries({ queryKey: contentKey });
+      if (queryClient.getQueryData(contentKey) === undefined) {
+        // A rollback dropped the cached text, and the read after it may have
+        // started before this write. An invalidate would reuse that read, so
+        // the read starts over (#5117).
+        queryClient.resetQueries({ queryKey: contentKey });
+      } else {
+        // The saved bytes replace the cached ones before the draft goes, so
+        // the editor never falls back to the old text during the refetch
+        // (#4295).
+        queryClient.setQueryData<FileContent>(
+          contentKey,
+          (old) => old && { ...old, content_base64 },
+        );
+        queryClient.invalidateQueries({ queryKey: contentKey });
+      }
       // Text typed since the click on Save is a new draft: keep it.
       setDraft((current) => (current === text ? null : current));
     },
@@ -2754,7 +2769,7 @@ function Viewer({
             <button
               type="button"
               className="btn sm primary"
-              disabled={draft === null || save.isPending || held}
+              disabled={draft === null || save.isPending || held || rollingBack}
               aria-describedby={held ? heldId : undefined}
               onClick={() =>
                 draft !== null &&
@@ -2790,14 +2805,13 @@ function Viewer({
           onClose={() => setHistoryOpen(false)}
           onRolledBack={(versionId) => {
             // A version's text the drawer read, for a preview or a diff, is
-            // known: it replaces the cached one before this viewer's draft
-            // goes, as a save's does (#4097). A draft in a viewer reopened
-            // while the rollback was in flight is not this one's, and stays.
-            // Any other version drops the cached text, which is from before
-            // the rollback: the viewer, this one or one reopened, waits for
-            // the read and shows its text or its error, and a draft goes with
-            // the text it edited, so none of that text is offered to a Save
-            // (#5117).
+            // known: it replaces the cached one before the draft goes, as a
+            // save's does (#4097). Any other version drops the cached text,
+            // which is from before the rollback: the viewer, this one or one
+            // reopened, waits for the read and shows its text or its error.
+            // A viewer reopened while the rollback was in flight took no
+            // typing, so it holds no draft. No text from before the rollback
+            // is offered to a Save (#5117).
             const restored = queryClient.getQueryData<FileContent>(
               versionContentKey(communityId, serverId, path, versionId),
             );
@@ -2840,10 +2854,10 @@ function Viewer({
           <textarea
             className="file-editor"
             spellCheck={false}
-            readOnly={!canEdit}
+            readOnly={!canEdit || rollingBack}
             aria-label={t("files.editorLabel")}
             value={draft ?? decoded.text}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={rollingBack ? undefined : (e) => setDraft(e.target.value)}
           />
         </>
       ) : (
@@ -2869,6 +2883,11 @@ function versionContentKey(
   versionId: string | null,
 ) {
   return ["files", "version", communityId, serverId, path, versionId];
+}
+
+/** The key of a file's rollback, which its viewers wait on (#5117). */
+function rollbackKey(communityId: string, serverId: string, path: string) {
+  return ["files", "rollback", communityId, serverId, path];
 }
 
 /** One version's content read, shared by the preview and the diff view. */
@@ -3186,6 +3205,7 @@ function HistoryDrawer({
   const previewState = classifyQueryResult(preview);
 
   const rollback = useMutation({
+    mutationKey: rollbackKey(communityId, serverId, path),
     mutationFn: (versionId: string) =>
       api.post(
         `${filesBase(communityId, serverId)}/rollback?path=${encodeURIComponent(path)}` as never,
