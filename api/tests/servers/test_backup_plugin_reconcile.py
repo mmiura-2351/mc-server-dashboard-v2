@@ -791,7 +791,9 @@ async def test_a_restored_jar_records_its_version(tracked: bool) -> None:
 class _UnstorableCache(FakePluginCacheStore):
     """A plugin cache whose ``put`` fails the way a store outage does."""
 
-    async def put(self, sha256: str, stream: AsyncIterator[bytes]) -> None:
+    async def put(
+        self, sha256: str, stream: AsyncIterator[bytes], *, rewrite: bool = False
+    ) -> None:
         raise PluginCacheStorageUnavailableError(sha256)
 
 
@@ -943,12 +945,20 @@ class _UnreadableJar(FakeFileStore):
         self._rel_paths = set(rel_paths)
 
     async def read_file(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         if rel_path in self._rel_paths:
             raise self._error
         return await super().read_file(
-            community_id=community_id, server_id=server_id, rel_path=rel_path
+            community_id=community_id,
+            server_id=server_id,
+            rel_path=rel_path,
+            max_bytes=max_bytes,
         )
 
 

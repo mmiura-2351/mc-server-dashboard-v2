@@ -32,11 +32,13 @@ from typing import BinaryIO
 from mc_server_dashboard_api.storage.domain.value_objects import (
     BackupKey,
     CommunityId,
+    FileVersion,
     GenerationStamp,
     JarKey,
     RelPath,
     ServerId,
     VersionId,
+    VersionOrigin,
 )
 from mc_server_dashboard_api.storage.integrity.region import WorkingSetReport
 
@@ -53,6 +55,11 @@ PublisherFence = Callable[[], Awaitable[bool]]
 # the exclusion it started under (issue #3927). It refuses by raising: the error
 # propagates unchanged and nothing past the check is written.
 ExclusionFence = Callable[[], Awaitable[None]]
+
+# The caller's check of the root ``server.properties`` a restore staged, given
+# its bytes, or ``None`` when the staging holds no such file (issue #5115). It
+# refuses by raising: the error propagates unchanged and nothing is published.
+PropertiesCheck = Callable[[bytes | None], Awaitable[None]]
 
 
 class HydrateSource:
@@ -701,6 +708,7 @@ class BackupStore(abc.ABC):
         *,
         force: bool = False,
         fence: ExclusionFence | None = None,
+        check_properties: PropertiesCheck | None = None,
     ) -> WorkingSetReport:
         """Atomically republish a backup into ``current/`` (FR-BAK-4, issue #743).
 
@@ -723,8 +731,9 @@ class BackupStore(abc.ABC):
         :class:`~.errors.ArchiveUnreadableError` — ``force`` or not, ``current``
         untouched — when the archive's bytes do not read back as a ``tar.gz``
         (truncated, or damaged gzip / tar framing; issue #3230), and when the
-        archive holds a member the extraction refuses: an unsafe path on both
-        backends (issue #3237), and on the fs backend a link (issue #3371). An
+        archive holds a member the extraction refuses: an unsafe path or a root
+        ``server.properties`` past 4 MiB on both backends (issues #3237, #5065),
+        and on the fs backend a link (issue #3371). An
         archive inflating past the decompressed-size cap raises
         :class:`~.errors.ArchiveTooLargeError`, ``force`` or not.
 
@@ -744,6 +753,14 @@ class BackupStore(abc.ABC):
         copy is left to the cleanup a failed restore gets. It runs while the lock
         is held, so it must not wait on anything that can wait on this server's
         lock. ``None`` skips it.
+
+        ``check_properties`` is awaited once, without the lock, after the
+        extraction and the integrity gate and before the copy and the fence, with
+        the bytes of the staged root ``server.properties`` file, at most 4 MiB by
+        the member rule, or ``None`` when the staging holds none (issue #5115).
+        The caller judges the file it will rewrite once the restore has
+        published. An error it raises propagates as ``fence``'s does, with
+        nothing bumped or published. ``None`` skips it.
         """
 
     @abc.abstractmethod
@@ -912,7 +929,12 @@ class FileStore(abc.ABC):
 
     @abc.abstractmethod
     async def read_file(
-        self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        *,
+        max_bytes: int | None = None,
     ) -> bytes:
         """Read one file from ``current/``. Raises :class:`~.errors.NotFoundError`.
 
@@ -921,6 +943,13 @@ class FileStore(abc.ABC):
         payload). A large single-file *download* must use
         :meth:`open_file_stream` instead so it does not buffer the whole file in
         RAM (issue #265).
+
+        With ``max_bytes``, a file larger than that is
+        :class:`~.errors.FileTooLargeToReadError`, judged from the size the
+        backend reports for it before any byte of it is read (issue #5044). A
+        backend that learns the size apart from the bytes also counts the bytes,
+        so no read returns more than ``max_bytes``. A missing file is still the
+        miss.
 
         The miss is exactly :meth:`open_file_stream`'s, including a delete racing
         the read (issue #2394): the two must answer the same path the same way or
@@ -1068,13 +1097,15 @@ class FileStore(abc.ABC):
         server_id: ServerId,
         rel_path: RelPath,
         data: bytes | BinaryIO,
+        *,
+        origin: VersionOrigin | None = None,
     ) -> None:
         """Edit one file in ``current/``, retaining the prior version first.
 
         Captures the previous content into ``versions/`` (Section 5) *before*
         overwriting, then writes atomically (Section 4.4) so a concurrent read never
         sees a torn file, nor a listing the write's bytes under any name but the
-        target's.
+        target's. A captured version records ``origin`` when one is given.
 
         ``data`` is the file's bytes, or a binary file read once, from where it
         stands to its end, a chunk at a time (issue #3365): an upload hands over
@@ -1086,13 +1117,19 @@ class FileStore(abc.ABC):
 
     @abc.abstractmethod
     async def delete_file(
-        self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        *,
+        origin: VersionOrigin | None = None,
     ) -> None:
         """Delete one file from ``current/``, retaining the prior content first.
 
         Captures the current content into ``versions/`` (Section 5) *before*
         removing the file, so a delete is reversible the same way an edit is
-        (rollback restores the captured version). Raises
+        (rollback restores the captured version). The version records ``origin``
+        when one is given. Raises
         :class:`~.errors.NotFoundError` for a missing path so a no-op delete is
         not silently reported as a success.
 
@@ -1245,13 +1282,20 @@ class FileVersionStore(abc.ABC):
     @abc.abstractmethod
     async def list_file_versions(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
-    ) -> list[VersionId]:
-        """List retained prior versions of a file, newest-first."""
+    ) -> list[FileVersion]:
+        """List retained prior versions of a file, newest-first.
+
+        Each with its size and the origin its capture recorded, or ``None`` when
+        it recorded none or its record does not read (Section 5).
+        """
 
     @abc.abstractmethod
     async def retain_file_version(
-        self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
-    ) -> None:
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+    ) -> VersionId | None:
         """Retain the current ``current/`` bytes of a file as a version, deduped.
 
         Capture the file's current authoritative content into ``versions/``
@@ -1269,6 +1313,29 @@ class FileVersionStore(abc.ABC):
         Port-readable content to retain, matching the read refusal, so the link's
         target is never captured. Unlike :meth:`FileStore.write_file`, this never
         mutates ``current/`` — it only manages the version ring.
+
+        Returns the id of the version it captured, ``None`` when it captured
+        none. The capture records no origin: the running edit it is for has not
+        happened yet, so :meth:`record_file_version_origin` records one once it
+        has (issue #4989).
+        """
+
+    @abc.abstractmethod
+    async def record_file_version_origin(
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        version_id: VersionId,
+        origin: VersionOrigin,
+    ) -> None:
+        """Record ``origin`` beside a version :meth:`retain_file_version` captured.
+
+        A running edit records who changed the file away from the version only
+        once the Worker has accepted the edit, so a refused one names no user
+        (issue #4989, Section 5). A version no longer in the file's ring, as one
+        the retain's own prune removed at retention 0, or never in it, gets none:
+        no sidecar outlives its version.
         """
 
     @abc.abstractmethod
@@ -1278,8 +1345,15 @@ class FileVersionStore(abc.ABC):
         server_id: ServerId,
         rel_path: RelPath,
         version_id: VersionId,
+        *,
+        max_bytes: int | None = None,
     ) -> bytes:
-        """Read a specific retained version (preview/diff before rollback)."""
+        """Read a specific retained version (preview/diff before rollback).
+
+        With ``max_bytes``, a version larger than that is
+        :class:`~.errors.FileTooLargeToReadError`, as :meth:`FileStore.read_file`
+        refuses a file (issue #5044).
+        """
 
     @abc.abstractmethod
     async def rollback_file(
@@ -1288,11 +1362,14 @@ class FileVersionStore(abc.ABC):
         server_id: ServerId,
         rel_path: RelPath,
         version_id: VersionId,
+        *,
+        origin: VersionOrigin | None = None,
     ) -> None:
         """Restore a file to a retained version.
 
         Implemented as a :meth:`FileStore.write_file` of the old content, so the
-        pre-rollback content is itself retained (rollback is reversible).
+        pre-rollback content is itself retained (rollback is reversible), with
+        ``origin`` recorded.
         """
 
 

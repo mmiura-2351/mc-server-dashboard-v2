@@ -6086,6 +6086,8 @@ func launchModeFor(name string) (execution.LaunchMode, bool) {
 		return execution.LaunchModeJar, true
 	case "forge-argsfile":
 		return execution.LaunchModeForgeArgsfile, true
+	case "neoforge-argsfile":
+		return execution.LaunchModeNeoForgeArgsfile, true
 	default:
 		return 0, false
 	}

@@ -116,6 +116,18 @@ class NotFoundError(StorageError):
     """
 
 
+class FileTooLargeToReadError(StorageError):
+    """A whole-bytes read refused: the file is larger than the caller's cap.
+
+    :meth:`~.port.FileStore.read_file` and
+    :meth:`~.port.FileVersionStore.read_file_version` raise it, given
+    ``max_bytes``, from the size the backend reports for the file (an fs
+    ``fstat``, an object ``HEAD``), before any byte of it is read (issue #5044).
+    An object read also refuses once its ``GET`` delivers more than
+    ``max_bytes``, since a write can replace the object between the two.
+    """
+
+
 class StorageUnavailableError(StorageError):
     """A storage backend failed or was unreachable during an operation (#2555).
 
@@ -220,6 +232,17 @@ class ArchiveUnreadableError(StorageError):
     structurally corrupt") and from :class:`ObjectStoreUnavailableError` ("the store
     could not serve the request"): the bytes are gone, which is neither a verdict
     about the world's contents nor a transient backend condition.
+    """
+
+
+class ArchivePropertiesTooLargeError(ArchiveUnreadableError):
+    """A backup archive holds a root ``server.properties`` past 4 MiB (issue #5065).
+
+    The member rule refuses it (``archive_member.is_oversized_root_properties``),
+    on both backends, in restore and the health probe. It is an
+    :class:`ArchiveUnreadableError`, so every reader reaches the same verdict;
+    the subclass lets the servers seam tell the user why, since a backup the
+    platform writes holds one when its working set did.
     """
 
 

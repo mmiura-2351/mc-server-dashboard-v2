@@ -1,12 +1,12 @@
 /**
  * The "View install log" affordance of the crash banner (issue #1093).
  *
- * When a Forge server crashed in its supervised install phase, the installer's
- * output is in `logs/forge-install.log` in the working set. This reads it
- * through the ordinary files API — no dedicated endpoint, no streaming — only
- * once the operator opens it, and shows the tail: the log is megabytes of
- * download and patch lines, appended to on every attempt, and the failure is
- * at the end.
+ * When a Forge or NeoForge server crashed in its supervised install phase, the
+ * installer's output is in `logs/forge-install.log` in the working set. This
+ * reads it through the ordinary files API — no dedicated endpoint, no
+ * streaming — only once the operator opens it, and shows the tail: the log is
+ * megabytes of download and patch lines, appended to on every attempt, and the
+ * failure is at the end.
  *
  * The files API serves a file only for a server at rest or running (SPEC
  * 6.9). A server that crashed under a running intent is neither, so the read
@@ -64,9 +64,12 @@ function loadErrorKey(error: unknown): TranslationKey {
 export function ForgeInstallLog({
   communityId,
   serverId,
+  loader,
 }: {
   communityId: string;
   serverId: string;
+  /** The loader the log's label names, "Forge" or "NeoForge" (#4986). */
+  loader: string;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -84,7 +87,11 @@ export function ForgeInstallLog({
         )}
       </button>
       {open && (
-        <InstallLogPanel communityId={communityId} serverId={serverId} />
+        <InstallLogPanel
+          communityId={communityId}
+          serverId={serverId}
+          loader={loader}
+        />
       )}
     </div>
   );
@@ -93,9 +100,11 @@ export function ForgeInstallLog({
 function InstallLogPanel({
   communityId,
   serverId,
+  loader,
 }: {
   communityId: string;
   serverId: string;
+  loader: string;
 }) {
   const query = useQuery({
     queryKey: ["files", "content", communityId, serverId, INSTALL_LOG_PATH],
@@ -145,7 +154,7 @@ function InstallLogPanel({
           })}
         </div>
       )}
-      <InstallLogView text={tail.text} />
+      <InstallLogView text={tail.text} loader={loader} />
     </>
   );
 }
@@ -154,7 +163,7 @@ function InstallLogPanel({
  * The tail itself, opened at its end, where the failure is (#3285). It scrolls
  * there once, on mount: the log of a finished install does not grow.
  */
-function InstallLogView({ text }: { text: string }) {
+function InstallLogView({ text, loader }: { text: string; loader: string }) {
   const ref = useRef<HTMLPreElement>(null);
   useLayoutEffect(() => {
     if (ref.current !== null) {
@@ -166,7 +175,7 @@ function InstallLogView({ text }: { text: string }) {
       ref={ref}
       className="log-view install-log-view"
       role="log"
-      aria-label={t("serverDetail.installLog.label")}
+      aria-label={t("serverDetail.installLog.label", { loader })}
     >
       {text}
     </pre>

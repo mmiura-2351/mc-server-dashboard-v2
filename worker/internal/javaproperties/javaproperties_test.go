@@ -17,6 +17,10 @@ import (
 // UNPAIRED surrogate escape has no row either: a Go string cannot hold the lone
 // UTF-16 unit Java keeps, so it is U+FFFD here while the API's Python string
 // holds the surrogate itself (issue #3120); TestParseSurrogateEscapes pins it.
+// The wants are what this package reads, which is what Properties.load of Java
+// 16 and later reads where it does not throw. Java 7 and 8 read some rows
+// otherwise, and Java 11 one of them; the API's table records those readings
+// too (issue #5050).
 var parityCases = []struct {
 	name  string
 	input string
@@ -285,6 +289,19 @@ var parityCases = []struct {
 		input: `motd=a\uZZZZb` + "\n",
 		want:  map[string]string{"motd": "auZZZZb"},
 	},
+	// Java 7 and 8 read the next two otherwise, and Java 11 the second, which
+	// Java 16 and later refuse (issue #5050). The API's table records what each
+	// of them reads; ReplaceKeys writes the seed so that they all read it.
+	{
+		name:  "a comment's trailing backslash before a backslash run",
+		input: "motd=mine\n#\\\n\\\\\\\nrcon.password=OLD\n",
+		want:  map[string]string{"motd": "mine", `\rcon.password`: "OLD"},
+	},
+	{
+		name:  "a unicode escape cut off at the end of a key keeps the u literal",
+		input: "aaaaaaaaaaaaaaaa64=1\nrcon.passwor\\u00\n",
+		want:  map[string]string{"aaaaaaaaaaaaaaaa64": "1", "rcon.passworu00": ""},
+	},
 	{
 		name:  "a surrogate pair escape is one character",
 		input: `motd=\uD83D\uDE00` + "\n",
@@ -316,7 +333,7 @@ func TestParseParity(t *testing.T) {
 // TestParseUTF8KeepsTheGrammar runs the parity table through the 1.20+ reader:
 // the charset changes how a non-ASCII byte decodes, never the grammar, and the
 // table's one non-ASCII input is not valid UTF-8, so it falls back to latin-1.
-// The other 53 inputs are pure ASCII and are asserted against the same wants
+// The other 55 inputs are pure ASCII and are asserted against the same wants
 // TestParseParity asserts for Parse, which is what pins that the two readers
 // agree on every ASCII key and value.
 func TestParseUTF8KeepsTheGrammar(t *testing.T) {

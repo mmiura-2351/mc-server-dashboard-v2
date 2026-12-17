@@ -227,13 +227,15 @@ class LaunchMode(enum.Enum):
 
     ``JAR`` is the historical ``java -jar <jar> nogui`` launch (vanilla / Paper /
     Fabric). ``FORGE_ARGSFILE`` runs the supervised Forge installer on first start
-    then launches via the generated args file (issue #305/#306/#307). The mode is
-    carried explicitly on the command, never inferred from the working-set
-    contents.
+    then launches via the generated args file (issue #305/#306/#307).
+    ``NEOFORGE_ARGSFILE`` does the same for NeoForge, through the args file
+    NeoForge generates (issue #4986). The mode is carried explicitly on the
+    command, never inferred from the working-set contents.
     """
 
     JAR = "jar"
     FORGE_ARGSFILE = "forge_argsfile"
+    NEOFORGE_ARGSFILE = "neoforge_argsfile"
 
 
 @dataclass(frozen=True)

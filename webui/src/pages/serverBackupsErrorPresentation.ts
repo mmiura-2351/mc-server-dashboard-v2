@@ -120,22 +120,31 @@ export function backupErrorPresentation(
 
 /**
  * Select the problem `detail` a Backups-tab toast shows under its message, or
- * `undefined` for none (issue #3892). Only an `invalid_archive`'s shows: it
- * names the member or the header limit refused (issues #3586, #3810), which the
- * message cannot. It is the API's own English text, shown as it is.
+ * `undefined` for none (issue #3892). An `invalid_archive`'s shows: it names
+ * the member or the header limit refused (issues #3586, #3810), which the
+ * message cannot. So does a restore's `backup_unreadable` that carries one: it
+ * says the backup's server.properties is past 4 MiB (issue #5065), or would be
+ * once this server's platform keys are written to it (issue #5115). It is the
+ * API's own English text, shown as it is.
  */
 export function backupErrorDetail(
   reason: string | undefined,
   detail: string | undefined,
 ): string | undefined {
-  return reason === "invalid_archive" && detail !== "" ? detail : undefined;
+  return (reason === "invalid_archive" || reason === "backup_unreadable") &&
+    detail !== ""
+    ? detail
+    : undefined;
 }
 
 /**
  * Select the restore dialog's message. A 409 `server_not_stopped` means the
  * state changed mid-flight, so it names restoring rather than the generic
  * stopped-only operation. A 409 `backup_unreadable` (#2374) means the backup's
- * archive cannot be read back, so no retry or override will restore it. A 503
+ * archive cannot be read back, so no retry or override will restore it. One
+ * with a `detail` (#5065, #5115) was read, and holds a server.properties past
+ * 4 MiB, or one this server's platform keys would take past it: its message
+ * blames no storage, and the detail under it says why. A 503
  * `seed_failed` or `plugin_reconcile_incomplete` (#3269), `publish_incomplete`
  * (#3564), or `restore_incomplete` (#3927), means the backup WAS published and
  * only a follow-up step failed or was skipped, so retrying the restore heals
@@ -149,12 +158,15 @@ export function backupErrorDetail(
 export function backupRestoreErrorPresentation(
   status: number | undefined,
   reason: string | undefined,
+  detail?: string,
 ): TranslationKey {
   if (reason === "server_not_stopped") {
     return "backups.error.notStopped";
   }
   if (reason === "backup_unreadable") {
-    return "backups.error.unreadable";
+    return backupErrorDetail(reason, detail) === undefined
+      ? "backups.error.unreadable"
+      : "backups.error.unrestorable";
   }
   if (
     reason === "seed_failed" ||

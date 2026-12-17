@@ -79,7 +79,7 @@ A request with no body -- neither ``Content-Length`` nor ``Transfer-Encoding``,
 or a length of zero -- has nothing unread, and its response is never touched.
 
 **An upload route's refusals are logged** (issue #3365). A route that declares
-its limit with ``upload=True`` -- the five multipart upload routes -- leaves one
+its limit with ``upload=True`` -- the six multipart upload routes -- leaves one
 INFO line on ``mc_server_dashboard_api.http_body_limit`` for every answer it
 raises: the 413 of either limit above, the 401, 403 or 404 of its own
 dependencies, a 422, and any other refusal. The line names the method, the

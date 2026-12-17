@@ -64,6 +64,12 @@ class _LaunchModeEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_LaunchMode
     so the Worker first runs `java -jar <jar_relpath> --installServer` as a
     supervised phase of the start, then launches via the now-present args file.
     """
+    LAUNCH_MODE_NEOFORGE_ARGSFILE: _LaunchMode.ValueType  # 3
+    """NeoForgeArgsfile is ForgeArgsfile for NeoForge: the same supervised
+    `--installServer` phase, then the launch via the args file NeoForge
+    generates under libraries/net/neoforged/neoforge/*/unix_args.txt. It has no
+    legacy-jar fallback.
+    """
 
 class LaunchMode(_LaunchMode, metaclass=_LaunchModeEnumTypeWrapper):
     """LaunchMode selects how the Worker launches a server's process (issue #305).
@@ -81,6 +87,12 @@ discovered under libraries/net/minecraftforge/forge/*/unix_args.txt in the
 working set. When that args file is absent the working set is uninstalled,
 so the Worker first runs `java -jar <jar_relpath> --installServer` as a
 supervised phase of the start, then launches via the now-present args file.
+"""
+LAUNCH_MODE_NEOFORGE_ARGSFILE: LaunchMode.ValueType  # 3
+"""NeoForgeArgsfile is ForgeArgsfile for NeoForge: the same supervised
+`--installServer` phase, then the launch via the args file NeoForge
+generates under libraries/net/neoforged/neoforge/*/unix_args.txt. It has no
+legacy-jar fallback.
 """
 Global___LaunchMode: _TypeAlias = LaunchMode  # noqa: Y015
 
@@ -446,10 +458,10 @@ class _CrashReasonEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_CrashReas
 
 class CrashReason(_CrashReason, metaclass=_CrashReasonEnumTypeWrapper):
     """CrashReason classifies a SERVER_STATE_CRASHED transition (issue #1093). The
-    FORGE_INSTALL_* values are crashes of the supervised Forge install phase — the
-    launch never started, and the installer's output is in logs/forge-install.log
-    in the working set. The other values are crashes of the server process itself
-    (issue #3283).
+    FORGE_INSTALL_* values are crashes of the supervised Forge or NeoForge install
+    phase — the launch never started, and the installer's output is in
+    logs/forge-install.log in the working set. The other values are crashes of the
+    server process itself (issue #3283).
     """
 
 CRASH_REASON_UNSPECIFIED: CrashReason.ValueType  # 0
@@ -1082,10 +1094,10 @@ class StartServer(_message.Message):
     """
     launch_mode: Global___LaunchMode.ValueType
     """launch_mode selects how the Worker launches the server (a vanilla/Paper JAR
-    launch vs a Forge args-file launch with a supervised installer step). It is
-    carried explicitly on the command, never inferred from the working-set
-    contents. LAUNCH_MODE_UNSPECIFIED is treated as LAUNCH_MODE_JAR for
-    backwards compatibility: a Worker launching it behaves exactly as it did
+    launch vs a Forge or NeoForge args-file launch with a supervised installer
+    step). It is carried explicitly on the command, never inferred from the
+    working-set contents. LAUNCH_MODE_UNSPECIFIED is treated as LAUNCH_MODE_JAR
+    for backwards compatibility: a Worker launching it behaves exactly as it did
     before this field existed (a `java -jar <jar> nogui` launch).
     """
     memory_limit_bytes: _builtins.int

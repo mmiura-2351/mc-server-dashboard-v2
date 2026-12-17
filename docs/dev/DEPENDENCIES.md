@@ -147,10 +147,14 @@ requires manual triage and remediation.
 | Automated security-update PR | Triage within **1 business day**. |
 | High-severity (RCE, auth bypass, etc.) | Patch out-of-band, outside the normal cadence. |
 
-Security work is labeled so it is easy to find, and — as above — is exempt from
-the cooldown. Security-update PRs still require review and all required checks
-before merging; enabling automatic PR creation does not authorize automatic
-merges.
+Security work carries the `security` label, beside its one category label
+([`CONTRIBUTING.md`](CONTRIBUTING.md) Section 5), so
+`gh pr list --state all --label security` finds it. The pull request's author
+applies it. Dependabot applies only `dependencies` (Section 6), so on a
+Dependabot security-update PR whoever triages it applies `security`. As above,
+security work is exempt from the cooldown. Security-update PRs still require
+review and all required checks before merging; enabling automatic PR creation
+does not authorize automatic merges.
 
 The Worker and relay require **Go 1.27.4 or newer** for
 [GO-2026-6859](https://pkg.go.dev/vuln/GO-2026-6859) (HTTP/1 server crash from a
