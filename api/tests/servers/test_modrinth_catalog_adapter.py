@@ -927,3 +927,16 @@ async def test_bulk_lookups_send_a_long_list_in_batches(
     }
     assert sorted(by_hash) == hashes
     assert sorted(projects) == ids
+
+
+@pytest.mark.parametrize("lookup", ["versions_by_sha512", "get_projects"])
+async def test_a_bulk_lookup_answered_404_is_an_upstream_failure(
+    monkeypatch: pytest.MonkeyPatch, lookup: str
+) -> None:
+    """An unknown hash or id is left out of a 200 answer, so a 404 means the
+    endpoint itself failed (issue #4987), not that a project is missing."""
+
+    _route_to(monkeypatch, lambda request: httpx2.Response(404))
+
+    with pytest.raises(CatalogUpstreamFailedError):
+        await getattr(ModrinthCatalog(), lookup)(["a" * 128])

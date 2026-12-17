@@ -22,7 +22,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from mc_server_dashboard_api.servers.application.platform_properties import (
@@ -35,6 +35,7 @@ from mc_server_dashboard_api.servers.domain.bedrock_tunnel import (
     NullBedrockTunnelCredentials,
 )
 from mc_server_dashboard_api.servers.domain.clock import Clock
+from mc_server_dashboard_api.servers.domain.config_bounds import check_config_size
 from mc_server_dashboard_api.servers.domain.cpu_allocation import (
     CPU_ALLOCATION_CONFIG_KEY,
     cpu_allocation_from_config,
@@ -45,6 +46,10 @@ from mc_server_dashboard_api.servers.domain.deleted_server_reclaim import (
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    FileTooLargeError,
+    InvalidCpuAllocationError,
+    InvalidMemoryLimitError,
+    InvalidSnapshotIntervalError,
     LifecycleLockLostError,
     PermissionDeniedError,
     PortAlreadyTakenError,
@@ -52,7 +57,6 @@ from mc_server_dashboard_api.servers.domain.errors import (
     RetiredConfigKeyError,
     ServerAssignedError,
     ServerDeleteIncompleteError,
-    ServerFileNotFoundError,
     ServerNameAlreadyExistsError,
     ServerNotFoundError,
     ServerNotStoppedError,
@@ -78,12 +82,14 @@ from mc_server_dashboard_api.servers.domain.ports import (
     pick_lowest_free_port,
     validate_explicit_port,
 )
+from mc_server_dashboard_api.servers.domain.schedule import Schedule
 from mc_server_dashboard_api.servers.domain.server_properties import (
     PLATFORM_MANAGED_KEYS,
     apply_overrides,
     apply_platform_properties,
     new_rcon_password,
     new_server_properties,
+    properties_fit,
     reads_properties_as_utf8,
     remove_keys,
     same_properties,
@@ -152,6 +158,14 @@ _SAFE_CONFIG_KEYS = frozenset({SNAPSHOT_INTERVAL_CONFIG_KEY})
 # ``server.properties`` as a bogus override — the deliberate breaking change that
 # tells a client the key is gone.
 _RETIRED_CONFIG_KEYS = frozenset({"backup_interval_hours"})
+
+# The errors :meth:`CreateServer._check_config` refuses a config value with.
+_CONFIG_REFUSALS = (
+    RetiredConfigKeyError,
+    InvalidSnapshotIntervalError,
+    InvalidMemoryLimitError,
+    InvalidCpuAllocationError,
+)
 
 # Config keys consumed by the platform (resource limits, scheduler cadences)
 # that are NOT server.properties overrides (issue #1209). Everything else in the
@@ -314,6 +328,15 @@ class CreateServer:
     ``new_server_defaults`` false it is left out: import passes that, so an
     imported server keeps the settings its archive carries.
 
+    Import passes its archive's config and ``backup_retention`` too (issue
+    #4988), the latter in the shape ``RetentionPolicy.to_json`` gives, and
+    ``drop_refused_config``: a config value this deployment refuses is then
+    dropped rather than refused (:meth:`_drop_refused_config`), as the archive
+    may come from a deployment that takes it. It passes its archive's
+    ``schedules`` as well, each already held to a schedule create's rules
+    before this is called: they are added as the new row's, in the
+    transaction that adds the row, so a failure leaves neither.
+
     The RCON password is generated via the injected ``token_generator`` (default a
     ``secrets``-backed random token), kept injectable so tests are deterministic;
     the secret lives only in ``server.properties`` (the worker's canonical source),
@@ -351,6 +374,9 @@ class CreateServer:
         game_port: int | None = None,
         slug: str | None = None,
         new_server_defaults: bool = True,
+        backup_retention: dict[str, Any] | None = None,
+        drop_refused_config: bool = False,
+        schedules: Sequence[Schedule] = (),
         populate: Callable[[Server, HeldLifecycleLock], Awaitable[None]] | None = None,
         after_creation: Callable[[Server, HeldLifecycleLock], Awaitable[Server]]
         | None = None,
@@ -363,17 +389,11 @@ class CreateServer:
             # before staging the row so an unprovisionable server is never created.
             raise UnsupportedEditionError(mc_edition)
         parsed_type = _parse_server_type(server_type)
-        # A retired platform key (``backup_interval_hours``, #1840) 422s before
-        # the row is staged, so it is never written into server.properties as a
-        # bogus override.
-        _reject_retired_config_keys(config)
         # System-managed JAR keys are silently stripped from client input (#1965):
         # a client-supplied value could pin an arbitrary pooled JAR.
         _strip_system_jar_keys(config)
-        # A snapshot-interval override carried on config is validated as update
-        # validates it (issue #4940): a bad shape or range 422s before the row is
-        # staged.
-        override_from_config(config, floor=self.min_interval_seconds)
+        if drop_refused_config:
+            self._drop_refused_config(config)
         # Apply the operator-configurable default when the request omits the key
         # (issue #1069). The default is injected into the config so it persists on
         # the row and is visible in responses. An explicit value takes precedence.
@@ -382,16 +402,11 @@ class CreateServer:
             and MEMORY_LIMIT_CONFIG_KEY not in config
         ):
             config[MEMORY_LIMIT_CONFIG_KEY] = self.default_memory_limit_mb
-        # A per-server memory limit carried on config (#705) is validated before
-        # the row is staged: a bad shape/range 422s. The ceiling is overridden
-        # by the operator-configurable max (issue #1069). Range only — host
-        # capacity is the deferred placement sub-issue #710.
-        memory_limit_from_config(config, ceiling_mb=self.max_memory_limit_mb)
-        # The per-server CPU allocation carried on config (#722) is validated the
-        # same way: a bad shape/range 422s before the row is staged. It is a soft
-        # relative share, not a hard cap; range only — host capacity is the
-        # deferred placement sub-issue #710.
-        cpu_allocation_from_config(config)
+        # The size bound is measured again once the default, and the alias the
+        # edge merged, are in (issue #5082): the edge counts the memory limit
+        # at 7 digits, and a wider one may pass that.
+        check_config_size(config)
+        self._check_config(config)
         await self.version_validator.validate(
             server_type=server_type, version=mc_version
         )
@@ -450,6 +465,7 @@ class CreateServer:
                             config=config,
                             game_port=assigned_port,
                             slug=assigned_slug,
+                            backup_retention=backup_retention,
                             # A new server is at rest: the operator has not asked it to
                             # run, and no Worker has reported on it (DATABASE.md
                             # Section 7).
@@ -463,6 +479,12 @@ class CreateServer:
                             creation_incomplete=True,
                         )
                         await self.uow.servers.add(server)
+                        # An import's schedules, in the row's transaction (issue
+                        # #4988): a failure leaves neither the row nor them.
+                        for schedule in schedules:
+                            await self.uow.schedules.add(
+                                replace(schedule, server_id=server_id)
+                            )
                         # A start may take the lock once it is lost, so the row is not
                         # made visible without it (issues #3927, #4045): a loss here
                         # refuses with no row.
@@ -495,6 +517,46 @@ class CreateServer:
                     ) from exc
                 raise
         return server
+
+    def _check_config(self, config: dict[str, Any]) -> None:
+        """Refuse a ``config`` value this deployment does not take, before the row.
+
+        Each check raises one of :data:`_CONFIG_REFUSALS`, which create answers
+        with 422, and reads one key alone: a retired platform key
+        (``backup_interval_hours``, #1840), never written into server.properties
+        as a bogus override; a snapshot-interval override of a bad shape, or
+        under the floor or over the maximum, as update validates it (issue
+        #4940); a memory limit (#705) and a CPU allocation (#722) of a bad
+        shape or out of range, the memory ceiling the operator-configurable max
+        (issue #1069). Range only: host capacity is the deferred placement
+        sub-issue #710.
+        """
+
+        _reject_retired_config_keys(config)
+        override_from_config(config, floor=self.min_interval_seconds)
+        memory_limit_from_config(config, ceiling_mb=self.max_memory_limit_mb)
+        cpu_allocation_from_config(config)
+
+    def _drop_refused_config(self, config: dict[str, Any]) -> None:
+        """Drop each key of ``config`` :meth:`_check_config` refuses (issue #4988).
+
+        An import's config is a server's of another deployment, which may take
+        values this one refuses, such as a memory limit over its max. Each key
+        is checked alone, and one refused is dropped, so this deployment's
+        default applies to it as to a key never given, with a ``WARNING`` that
+        names the key. Its value is the archive's, so it is not logged.
+        """
+
+        for key in list(config):
+            try:
+                self._check_config({key: config[key]})
+            except _CONFIG_REFUSALS:
+                del config[key]
+                _logger.warning(
+                    "dropped the config key %s, whose value this deployment "
+                    "refuses: its default applies",
+                    key,
+                )
 
     async def _row_gone(self, server_id: ServerId) -> bool:
         """Whether the row a failed creation committed is gone (issue #4416).
@@ -765,6 +827,48 @@ class EnabledBackupSchedules:
             return await self.uow.schedules.enabled_backup_server_ids(server_ids)
 
 
+def _with_row(
+    base: bytes,
+    *,
+    overrides: dict[str, str] | None,
+    removed_overrides: AbstractSet[str],
+    game_port: int | None,
+) -> bytes:
+    """``base`` with what the row says for an edit (:meth:`UpdateServer.
+    _sync_properties`): ``overrides`` applied, ``removed_overrides`` taken out
+    and the tracked ``game_port`` set."""
+
+    updated = base if overrides is None else apply_overrides(base, overrides)
+    if removed_overrides:
+        updated = remove_keys(updated, removed_overrides)
+    if game_port is not None:
+        updated = set_server_port(updated, game_port)
+    return updated
+
+
+def _rewrite_fits(
+    current: bytes,
+    *,
+    overrides: dict[str, str] | None,
+    removed_overrides: AbstractSet[str],
+    game_port: int | None,
+    utf8: bool,
+) -> bool:
+    """Whether the rewrite :func:`_with_row` makes of ``current`` writes
+    nothing, as the server would read the same file, or a file that fits
+    (:func:`properties_fit`)."""
+
+    updated = _with_row(
+        current,
+        overrides=overrides,
+        removed_overrides=removed_overrides,
+        game_port=game_port,
+    )
+    return same_properties(current, updated, utf8=utf8) or properties_fit(
+        updated, game_port=game_port
+    )
+
+
 @dataclass(frozen=True)
 class UpdateServer:
     """Edit a server's name/config/game port (server:update).
@@ -796,6 +900,11 @@ class UpdateServer:
     runs before the state gate (the same 422-before-409 precedence); the file
     rewrite happens after the DB commit (#1705) so a commit failure (e.g. a
     unique-violation race) does not leave the file and row out of step.
+
+    The file is read before the commit too, and an edit whose rewrite would
+    leave it past 4 MiB, as written or once the next start has written its
+    seed over it, is :class:`FileTooLargeError`, with nothing committed (issue
+    #5125, :meth:`_check_properties`).
 
     The inverse divergence, a committed row and a failed file write, is repaired
     by a retry (issue #2825), with the two exceptions below. An edit that finds
@@ -856,13 +965,19 @@ class UpdateServer:
             validate_slug(slug)
         new_name = None if name is None else ServerName(name)
         if config is not None:
-            # A retired platform key (``backup_interval_hours``, #1840) 422s
-            # before any write, so it is never written into server.properties.
-            _reject_retired_config_keys(config)
             # System-managed JAR keys are silently stripped from client input
             # (#1965): the existing on-row values are restored once the
             # server is read from the DB (before the config diff).
             _strip_system_jar_keys(config)
+            # The size bound is measured again with the alias the edge merged,
+            # whose memory limit may be wider than the 7 digits the edge counts,
+            # and without the JAR keys, which only a start writes and an export
+            # leaves out, so a config create takes is one this takes too (issue
+            # #5082). It comes first, as on create.
+            check_config_size(config)
+            # A retired platform key (``backup_interval_hours``, #1840) 422s
+            # before any write, so it is never written into server.properties.
+            _reject_retired_config_keys(config)
             # Validate the overrides carried on config before any write; each
             # raises on a bad value. The snapshot interval (FR-DATA-7) is
             # validated the same way.
@@ -972,14 +1087,6 @@ class UpdateServer:
                         taken.discard(server.game_port)
                     if game_port in taken or game_port in self.port_range.reserved:
                         raise PortAlreadyTakenError(str(game_port))
-                    # The deferred rewrite preserves the file's other keys, so
-                    # it needs a file to preserve. Refuse here -- before the
-                    # commit -- when there is none (issue #2623): refusing after
-                    # the commit would leave the row on the new port with no
-                    # file for it.
-                    await self._read_properties(
-                        community_id=community_id, server_id=server_id, committed=False
-                    )
                     port_changed = True
                     server.game_port = game_port
                 # Only a server no Worker holds has its file brought in line:
@@ -989,6 +1096,14 @@ class UpdateServer:
                 sync_file = (
                     config is not None or game_port is not None
                 ) and server.is_quiescent()
+                if sync_file:
+                    # Before the commit, so a refusal leaves the row as it was.
+                    await self._check_properties(
+                        server,
+                        overrides=overrides,
+                        removed_overrides=removed_overrides,
+                        port_changed=port_changed,
+                    )
                 if slug is not None and slug != server.slug:
                     # Uniqueness check excluding the server's own current slug
                     # (a server renaming to its own slug is a no-op, not a conflict).
@@ -1013,27 +1128,54 @@ class UpdateServer:
                 )
             return server
 
-    async def _read_properties(
-        self, *, community_id: CommunityId, server_id: ServerId, committed: bool
-    ) -> bytes:
-        """Read the at-rest ``server.properties``, refusing when it is absent.
+    async def _check_properties(
+        self,
+        server: Server,
+        *,
+        overrides: dict[str, str] | None,
+        removed_overrides: AbstractSet[str],
+        port_changed: bool,
+    ) -> None:
+        """Refuse, before the commit, an edit :meth:`_sync_properties` could not
+        write.
 
-        A rewrite that keeps the file's other keys cannot run without the file:
-        treating it as empty republishes only the keys being written and drops
-        the rest, ``rcon.password`` included — the credential the control plane
-        quiesces, stops, queries, and sends console commands with (issue #2623).
+        A port change needs the file: the rewrite keeps its other keys, and
+        treating an absent one as empty republishes only the keys being written,
+        without ``rcon.password``, the credential the control plane quiesces,
+        stops, queries and sends console commands with (issue #2623). That is
+        :class:`ServerPropertiesMissingError`. Any other edit seeds an absent
+        file, with the overrides a config of at most 64 KiB holds.
+
+        The rewrite of a file that exists must leave it at most 4 MiB, the most
+        the Worker reads at start, as written and once the next start has
+        written its seed over it, before and after the file's other lines with a
+        43-character password (:func:`properties_fit`, issues #5050, #5125). It
+        is measured with the row's port, the new one for a port change. A
+        rewrite the server would read as the same file writes nothing, so it is
+        not refused. Otherwise it is :class:`FileTooLargeError`. The measure
+        parses the whole file, which takes seconds at 4 MiB of short lines, so
+        it runs on a thread. A store failure reading the file propagates:
+        nothing has committed.
         """
 
-        try:
-            return await self.file_store.read_file(
-                community_id=community_id,
-                server_id=server_id,
-                rel_path=_PROPERTIES_REL_PATH,
-            )
-        except ServerFileNotFoundError as exc:
-            raise ServerPropertiesMissingError(
-                str(server_id.value), committed=committed
-            ) from exc
+        current = await read_properties(
+            self.file_store, community_id=server.community_id, server_id=server.id
+        )
+        if current is None:
+            if port_changed:
+                raise ServerPropertiesMissingError(
+                    str(server.id.value), committed=False
+                )
+            return
+        if not await asyncio.to_thread(
+            _rewrite_fits,
+            current,
+            overrides=overrides,
+            removed_overrides=removed_overrides,
+            game_port=server.game_port,
+            utf8=reads_properties_as_utf8(server.mc_version),
+        ):
+            raise FileTooLargeError(str(server.id.value))
 
     async def _sync_properties(
         self,
@@ -1117,11 +1259,12 @@ class UpdateServer:
             raise ServerPropertiesMissingError(str(server_id.value), committed=True)
         else:
             return
-        updated = base if overrides is None else apply_overrides(base, overrides)
-        if removed_overrides:
-            updated = remove_keys(updated, removed_overrides)
-        if server.game_port is not None:
-            updated = set_server_port(updated, server.game_port)
+        updated = _with_row(
+            base,
+            overrides=overrides,
+            removed_overrides=removed_overrides,
+            game_port=server.game_port,
+        )
         if current is not None and same_properties(
             current, updated, utf8=reads_properties_as_utf8(server.mc_version)
         ):

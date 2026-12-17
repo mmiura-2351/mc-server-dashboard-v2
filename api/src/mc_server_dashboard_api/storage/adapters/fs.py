@@ -82,6 +82,7 @@ from mc_server_dashboard_api.storage.adapters.failure_seam import (
 from mc_server_dashboard_api.storage.domain.errors import (
     ArchiveTooLargeError,
     ArchiveUnreadableError,
+    FileTooLargeToReadError,
     IncompleteTransferError,
     IntegrityCheckError,
     MissingRegionsError,
@@ -111,6 +112,7 @@ from mc_server_dashboard_api.storage.domain.port import (
     JarPoolEntry,
     JarPoolStats,
     KeptBackup,
+    PropertiesCheck,
     PublisherFence,
     SnapshotHandle,
     Storage,
@@ -119,14 +121,19 @@ from mc_server_dashboard_api.storage.domain.port import (
     WorkingSetView,
 )
 from mc_server_dashboard_api.storage.domain.value_objects import (
+    VERSION_ORIGIN_SUFFIX,
     BackupKey,
     CommunityId,
+    FileVersion,
     GenerationStamp,
     JarKey,
     RelPath,
     ServerId,
     SnapshotId,
     VersionId,
+    VersionOrigin,
+    decode_version_origin,
+    encode_version_origin,
     is_reserved_root_member,
     is_version_ring_member,
 )
@@ -2372,6 +2379,7 @@ class FsStorage(Storage):
         *,
         force: bool = False,
         fence: ExclusionFence | None = None,
+        check_properties: PropertiesCheck | None = None,
     ) -> WorkingSetReport:
         archive = (
             self._server_root(community_id, server_id)
@@ -2414,6 +2422,12 @@ class FsStorage(Storage):
             report = await self._run_on_staging(staging, check_working_set, staging)
             if not report.healthy and not force:
                 raise IntegrityCheckError(report)
+            if check_properties is not None:
+                # The caller judges the root server.properties it rewrites once
+                # this publishes, before anything is (issue #5115).
+                await check_properties(
+                    await self._run_on_staging(staging, _staged_properties, staging)
+                )
             # Bump the generation on this authoritative publish (issue #873): a
             # restore replaces ``current/`` just like a snapshot commit, so it MUST
             # advance the store generation. Otherwise a same-worker scratch with
@@ -2780,14 +2794,23 @@ class FsStorage(Storage):
     # --- file read / edit on the authoritative copy (Section 3.4) ----------
 
     async def read_file(
-        self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        *,
+        max_bytes: int | None = None,
     ) -> bytes:
         return await asyncio.to_thread(
-            self._read_file, community_id, server_id, rel_path
+            self._read_file, community_id, server_id, rel_path, max_bytes
         )
 
     def _read_file(
-        self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        max_bytes: int | None,
     ) -> bytes:
         # Resolve and lease the live snapshot so a concurrent publish's post-flip
         # GC cannot delete the snapshot between resolve and read (issue #1953),
@@ -2802,7 +2825,7 @@ class FsStorage(Storage):
             with _open_readable_sync(
                 target, f"file not found: {rel_path.value!r}"
             ) as handle:
-                return handle.read()
+                return _read_whole(handle, max_bytes, rel_path.value)
         finally:
             release()
 
@@ -2954,12 +2977,14 @@ class FsStorage(Storage):
         server_id: ServerId,
         rel_path: RelPath,
         data: bytes | BinaryIO,
+        *,
+        origin: VersionOrigin | None = None,
     ) -> None:
         await self._under_server_lock(
             community_id,
             server_id,
             functools.partial(
-                self._write_file, community_id, server_id, rel_path, data
+                self._write_file, community_id, server_id, rel_path, data, origin
             ),
         )
 
@@ -2969,6 +2994,7 @@ class FsStorage(Storage):
         server_id: ServerId,
         rel_path: RelPath,
         data: bytes | BinaryIO,
+        origin: VersionOrigin | None,
     ) -> None:
         # The working-set root (an empty rel_path, e.g. the file route's default
         # ``path="."``) names a directory, not a file. Writing it would target the
@@ -3024,7 +3050,7 @@ class FsStorage(Storage):
             # consistent.
             captured = target.is_file()
             if captured:
-                self._capture_version(community_id, server_id, rel_path, target)
+                self._capture_version(community_id, server_id, rel_path, target, origin)
             self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
             target.parent.mkdir(parents=True, exist_ok=True)
             # Bump the generation on this authoritative edit (issue #889): an
@@ -3085,16 +3111,27 @@ class FsStorage(Storage):
             self._release_staging(staging)
 
     async def delete_file(
-        self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        *,
+        origin: VersionOrigin | None = None,
     ) -> None:
         await self._under_server_lock(
             community_id,
             server_id,
-            functools.partial(self._delete_file, community_id, server_id, rel_path),
+            functools.partial(
+                self._delete_file, community_id, server_id, rel_path, origin
+            ),
         )
 
     def _delete_file(
-        self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        origin: VersionOrigin | None,
     ) -> None:
         # Resolve ``current`` and check the precondition INSIDE the server lock
         # (issue #899/#920): the resolved snapshot dir is a concurrent commit's
@@ -3124,7 +3161,7 @@ class FsStorage(Storage):
             raise NotFoundError(f"file not found: {rel_path.value!r}")
         # Capture the content BEFORE removing it (Section 5), so a delete is
         # reversible by rollback exactly like an overwrite is.
-        self._capture_version(community_id, server_id, rel_path, target)
+        self._capture_version(community_id, server_id, rel_path, target, origin)
         self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
         # Authoritative edit -> bump the generation (issue #889), before the
         # mutation (issue #3279).
@@ -3425,7 +3462,7 @@ class FsStorage(Storage):
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
     ) -> Path:
         return self._server_root(community_id, server_id).joinpath(
-            "versions", *rel_path.parts
+            "versions", *map(_ring_dir_name, rel_path.parts)
         )
 
     def _capture_version(
@@ -3434,18 +3471,27 @@ class FsStorage(Storage):
         server_id: ServerId,
         rel_path: RelPath,
         source: Path,
-    ) -> None:
-        """Copy the current content of ``source`` into ``versions/``."""
+        origin: VersionOrigin | None,
+    ) -> str:
+        """Copy the current content of ``source`` into ``versions/``, then
+        record ``origin`` beside it when one is given (Section 5). Returns the
+        new version's id."""
 
         versions = self._versions_dir(community_id, server_id, rel_path)
         versions.mkdir(parents=True, exist_ok=True)
         version_id = _new_version_id()
         self._atomic_copy(source, versions / version_id)
+        if origin is not None:
+            _write_version_origin(versions, version_id, origin)
+        return version_id
 
     async def retain_file_version(
-        self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
-    ) -> None:
-        await self._under_server_lock(
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+    ) -> VersionId | None:
+        return await self._under_server_lock(
             community_id,
             server_id,
             functools.partial(
@@ -3453,9 +3499,49 @@ class FsStorage(Storage):
             ),
         )
 
-    def _retain_file_version(
-        self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
+    async def record_file_version_origin(
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        version_id: VersionId,
+        origin: VersionOrigin,
     ) -> None:
+        await self._under_server_lock(
+            community_id,
+            server_id,
+            functools.partial(
+                self._record_file_version_origin,
+                community_id,
+                server_id,
+                rel_path,
+                version_id,
+                origin,
+            ),
+        )
+
+    def _record_file_version_origin(
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        version_id: VersionId,
+        origin: VersionOrigin,
+    ) -> None:
+        # Only beside a version still in this file's ring, checked under the lock
+        # the prune takes, so no sidecar outlives its version (Section 5): one the
+        # prune removed (at retention 0, the retain's own) or one this file never
+        # held gets none. An over-long name names no version, as at a read (#4521).
+        versions = self._versions_dir(community_id, server_id, rel_path)
+        if _existing_file(versions / version_id.value):
+            _write_version_origin(versions, version_id.value, origin)
+
+    def _retain_file_version(
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+    ) -> VersionId | None:
         # Retain the current authoritative bytes as a version unless they already
         # equal the newest retained version (issue #351): a running edit snapshots
         # the frozen authoritative copy before each edit, and without this dedup
@@ -3469,24 +3555,27 @@ class FsStorage(Storage):
         try:
             current = self._current_dir(community_id, server_id)
         except NotFoundError:
-            return  # never-published server: nothing authoritative to retain
+            return None  # never-published server: nothing authoritative to retain
         target = self._safe_target(current, rel_path)
         # A leaf symlink has no Port-readable content to retain (issue #2429):
         # a no-op, matching the read refusal, checked before ``_existing_file``
         # (which follows the link and would capture the target's bytes).
         if _is_symlink(target):
-            return
+            return None
         # A SOURCE read of the authoritative copy: an over-long name names
         # nothing to retain, so it is the same no-op as a missing file rather than
         # a raw ENAMETOOLONG (issue #2433), keeping this sibling's over-long answer
         # consistent with the other mutations' 404-for-a-source.
         if not _existing_file(target):
-            return  # no authoritative copy yet: nothing to retain
+            return None  # no authoritative copy yet: nothing to retain
         versions = self._versions_dir(community_id, server_id, rel_path)
         if self._matches_newest_version(versions, target):
-            return  # unchanged since the newest retained version: skip the churn
-        self._capture_version(community_id, server_id, rel_path, target)
+            return None  # unchanged since the newest retained version: skip churn
+        version_id = self._capture_version(
+            community_id, server_id, rel_path, target, None
+        )
         self._prune_versions(versions)
+        return VersionId(version_id)
 
     def _matches_newest_version(self, versions: Path, source: Path) -> bool:
         """True if ``source`` equals the newest retained version under ``versions``.
@@ -3509,6 +3598,13 @@ class FsStorage(Storage):
         existing = _ring_members(versions)
         excess = len(existing) - self._version_retention
         for name in existing[:excess] if excess > 0 else []:
+            # The origin first, so a fault between the two leaves no sidecar
+            # without its version (Section 5). Only a regular file is a sidecar:
+            # a directory there is the ring of a file named ``<id>.meta`` from
+            # before such a name took a leading DEL (issue #5084).
+            sidecar = versions / (name + VERSION_ORIGIN_SUFFIX)
+            if sidecar.is_file():
+                sidecar.unlink()
             (versions / name).unlink(missing_ok=True)
 
     def _prune_after_edit(
@@ -3537,14 +3633,12 @@ class FsStorage(Storage):
 
     async def list_file_versions(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
-    ) -> list[VersionId]:
+    ) -> list[FileVersion]:
         versions = self._versions_dir(community_id, server_id, rel_path)
         # An over-long path names no ring: no versions, not ENAMETOOLONG (#4521).
         if not await asyncio.to_thread(_existing_dir, versions):
             return []
-        names = await asyncio.to_thread(_ring_members, versions)
-        # Newest-first (Section 3.5); version ids are time-ordered (_new_version_id).
-        return [VersionId(name) for name in reversed(names)]
+        return await asyncio.to_thread(_list_ring, versions)
 
     async def read_file_version(
         self,
@@ -3552,6 +3646,8 @@ class FsStorage(Storage):
         server_id: ServerId,
         rel_path: RelPath,
         version_id: VersionId,
+        *,
+        max_bytes: int | None = None,
     ) -> bytes:
         versions = self._versions_dir(community_id, server_id, rel_path)
         path = versions / version_id.value
@@ -3559,7 +3655,9 @@ class FsStorage(Storage):
         # an over-long name is (#2394), not ENAMETOOLONG (#4521).
         if not await asyncio.to_thread(_existing_file, path):
             raise NotFoundError(f"version not found: {version_id.value}")
-        return await asyncio.to_thread(path.read_bytes)
+        return await asyncio.to_thread(
+            _read_path_whole, path, max_bytes, version_id.value
+        )
 
     async def rollback_file(
         self,
@@ -3567,13 +3665,15 @@ class FsStorage(Storage):
         server_id: ServerId,
         rel_path: RelPath,
         version_id: VersionId,
+        *,
+        origin: VersionOrigin | None = None,
     ) -> None:
         # Rollback = write_file of the old content, so the pre-rollback content is
         # itself retained and rollback is reversible (Section 3.5).
         old = await self.read_file_version(
             community_id, server_id, rel_path, version_id
         )
-        await self.write_file(community_id, server_id, rel_path, old)
+        await self.write_file(community_id, server_id, rel_path, old, origin=origin)
 
 
 # --- module-level filesystem/tar helpers (run on worker threads) -----------
@@ -3683,11 +3783,28 @@ def _new_version_id() -> str:
     return f"{time.time_ns():020d}-{uuid.uuid4().hex[:8]}"
 
 
+def _ring_dir_name(part: str) -> str:
+    """The name path component ``part`` takes below ``versions/`` (issue #5084).
+
+    A ring keeps its versions and their origin sidecars as files named ``<id>``
+    and ``<id>.meta``, beside the rings of the paths below its file. So a
+    component with one of those names takes a leading DEL, which no
+    ``RelPath`` component holds: otherwise the ring of ``cfg/<id>`` would be
+    the directory where ``cfg``'s version ``<id>`` is a file. Any other
+    component keeps its name.
+    """
+
+    if is_version_ring_member(part.removesuffix(VERSION_ORIGIN_SUFFIX)):
+        return "\x7f" + part
+    return part
+
+
 def _ring_members(versions_dir: Path) -> list[str]:
     """Return sorted names of direct-child files matching the version-id format.
 
-    Excludes child directories (whose names may collide with the prefix scan)
-    and dotfiles (temp files), preventing cross-ring pollution (issue #1952).
+    Excludes child directories (a ring kept under a version-id name from before
+    issue #5084) and dotfiles (temp files), preventing cross-ring pollution
+    (issue #1952).
     """
 
     return sorted(
@@ -3695,6 +3812,65 @@ def _ring_members(versions_dir: Path) -> list[str]:
         for p in versions_dir.iterdir()
         if is_version_ring_member(p.name) and p.is_file()
     )
+
+
+def _list_ring(versions_dir: Path) -> list[FileVersion]:
+    """The ring's versions newest-first, each with its size and origin.
+
+    Ids are time-ordered (:func:`_new_version_id`). Read without the server lock,
+    so a member a concurrent prune removes after the directory read is not one.
+    """
+
+    found: list[FileVersion] = []
+    for name in reversed(_ring_members(versions_dir)):
+        try:
+            size = (versions_dir / name).stat().st_size
+        except FileNotFoundError:
+            continue
+        found.append(
+            FileVersion(
+                version_id=VersionId(name),
+                size=size,
+                origin=_read_version_origin(versions_dir, name),
+            )
+        )
+    return found
+
+
+def _read_version_origin(versions_dir: Path, name: str) -> VersionOrigin | None:
+    """The origin recorded beside version ``name``: none when no file is there,
+    or when it does not parse."""
+
+    try:
+        raw = (versions_dir / (name + VERSION_ORIGIN_SUFFIX)).read_bytes()
+    except OSError as exc:
+        if exc.errno in _NOT_A_READABLE_FILE:
+            return None
+        raise
+    return decode_version_origin(raw)
+
+
+def _write_version_origin(
+    versions_dir: Path, version_id: str, origin: VersionOrigin
+) -> None:
+    """Write the origin sidecar of version ``version_id``: a temp sibling,
+    fsynced, then an atomic rename. A crash leaves only the dot-prefixed temp,
+    which the sweep reclaims as it does a capture's (Section 5)."""
+
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(versions_dir), prefix=f".{version_id}.", suffix=".tmp"
+    )
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(encode_version_origin(origin))
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp, versions_dir / (version_id + VERSION_ORIGIN_SUFFIX))
+        _fsync_dir(versions_dir)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _file_sha256(path: Path) -> str:
@@ -3941,6 +4117,15 @@ def _raise_walk_fault(exc: OSError) -> None:
 
     if exc.errno != errno.ENOENT:
         raise exc
+
+
+def _staged_properties(staging: Path) -> bytes | None:
+    """The bytes of the root ``server.properties`` file a restore staged, or
+    ``None`` when the staging holds none (issue #5115). The member rule holds it
+    to 4 MiB, and the extraction writes no link."""
+
+    path = staging / "server.properties"
+    return path.read_bytes() if path.is_file() else None
 
 
 def _fsync_tree(root: Path) -> None:
@@ -4447,6 +4632,25 @@ def _list_entries(target: Path, not_found: str) -> list[DirEntry]:
     if children and not entries and not target.is_dir():
         raise NotFoundError(not_found)
     return entries
+
+
+def _read_whole(handle: io.BufferedReader, max_bytes: int | None, name: str) -> bytes:
+    """An opened file's bytes, or past ``max_bytes`` a refusal with none read.
+
+    The size judged is ``fstat`` on the handle, the file that was opened, as
+    :func:`_size_of_readable` sizes one (issue #5044).
+    """
+
+    if max_bytes is not None and os.fstat(handle.fileno()).st_size > max_bytes:
+        raise FileTooLargeToReadError(f"{name!r} is over {max_bytes} bytes")
+    return handle.read()
+
+
+def _read_path_whole(path: Path, max_bytes: int | None, name: str) -> bytes:
+    """:func:`_read_whole` of the file at ``path``."""
+
+    with open(path, "rb") as handle:
+        return _read_whole(handle, max_bytes, name)
 
 
 def _size_of_readable(path: Path, not_found: str) -> int:

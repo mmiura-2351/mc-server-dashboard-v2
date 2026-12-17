@@ -976,13 +976,23 @@ function RestoreDialog({
       }
       // The API has recorded the backup unreadable (#3230, #4824), so no retry
       // can restore it: the list is read again and the row shows it (#4899).
+      // One the platform keys would take past 4 MiB is not recorded (#5115),
+      // and its row stays as it was.
       if (problem?.reason === "backup_unreadable") {
         onDone();
         onClose();
       }
       showToast(
-        t(backupRestoreErrorPresentation(problem?.status, problem?.reason)),
+        t(
+          backupRestoreErrorPresentation(
+            problem?.status,
+            problem?.reason,
+            problem?.detail,
+          ),
+        ),
         "error",
+        undefined,
+        backupErrorDetail(problem?.reason, problem?.detail),
       );
     },
   });

@@ -39,6 +39,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Awaitable, Callable
 
+from mc_server_dashboard_api.archive_member import MAX_SERVER_PROPERTIES_BYTES
 from mc_server_dashboard_api.http_streaming import aclose_stream
 from mc_server_dashboard_api.servers.domain.backup_store import (
     BackupArchiveStore,
@@ -61,6 +62,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerId,
 )
 from mc_server_dashboard_api.storage.domain.errors import (
+    ArchivePropertiesTooLargeError,
     ArchiveTooLargeError,
     ArchiveUnreadableError,
     IntegrityCheckError,
@@ -78,6 +80,14 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
 )
 from mc_server_dashboard_api.storage.domain.value_objects import (
     ServerId as StorageServerId,
+)
+
+# What a restore's answer says of a backup whose root server.properties is past
+# the cap (issue #5065), as BackupUnreadableError.refusal.
+_PROPERTIES_TOO_LARGE = (
+    "The backup's server.properties is larger than "
+    f"{MAX_SERVER_PROPERTIES_BYTES >> 20} MiB ({MAX_SERVER_PROPERTIES_BYTES} "
+    "bytes), the largest a server can start with."
 )
 
 
@@ -207,11 +217,17 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
         storage_ref: str,
         force: bool = False,
         fence: Callable[[], Awaitable[None]] | None = None,
+        check_properties: Callable[[bytes | None], Awaitable[None]] | None = None,
     ) -> int:
         community, server = _scope(community_id, server_id)
         try:
             report = await self._storage.restore_backup(
-                community, server, BackupKey(storage_ref), force=force, fence=fence
+                community,
+                server,
+                BackupKey(storage_ref),
+                force=force,
+                fence=fence,
+                check_properties=check_properties,
             )
         except NotFoundError as exc:
             raise BackupNotFoundError(storage_ref) from exc
@@ -228,8 +244,18 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
             # #3230): truncated, or damaged gzip / tar framing — or they hold
             # nothing a restore can stage, an unsafe member or a bomb past the
             # decompressed-size cap (issue #3237). The same verdict the sweep's
-            # probe reaches, so it crosses the seam as the same error.
-            raise BackupUnreadableError(storage_ref, why=str(exc)) from exc
+            # probe reaches, so it crosses the seam as the same error. Of those
+            # causes only a root server.properties past 4 MiB is named to the
+            # user (issue #5065): the platform's own backup can hold one.
+            raise BackupUnreadableError(
+                storage_ref,
+                why=str(exc),
+                refusal=(
+                    _PROPERTIES_TOO_LARGE
+                    if isinstance(exc, ArchivePropertiesTooLargeError)
+                    else None
+                ),
+            ) from exc
         except (
             RestorePartiallyPublishedError,
             RestorePublicationUnknownError,

@@ -59,6 +59,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerFileNotFoundError,
     ServerFileStorageUnavailableError,
 )
+from mc_server_dashboard_api.servers.domain.file_store import VersionOrigin
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     ServerId,
@@ -169,6 +170,12 @@ _CALLS: dict[str, _Call] = {
     ),
     "retain_if_changed": lambda r: r.seam.retain_if_changed(
         **r.scope, rel_path="server.properties"
+    ),
+    "record_origin": lambda r: r.seam.record_origin(
+        **r.scope,
+        rel_path="server.properties",
+        version_id="0" * 20 + "-abcdef01",
+        origin=VersionOrigin(actor_id=None, operation="file:write"),
     ),
     "delete_file": lambda r: r.seam.delete_file(
         **r.scope, rel_path="server.properties"
@@ -461,7 +468,12 @@ async def _with_a_full_ring(
         await rig.seam.write_file(
             **rig.scope, rel_path="server.properties", content=b"motd=%d\n" % n
         )
-    versions = await rig.seam.list_versions(**rig.scope, rel_path="server.properties")
+    versions = [
+        version.version_id
+        for version in await rig.seam.list_versions(
+            **rig.scope, rel_path="server.properties"
+        )
+    ]
     assert len(versions) == _RING
     return rig, versions
 
@@ -484,7 +496,12 @@ async def test_write_with_a_full_ring_is_still_finished_by_a_repeat() -> None:
 
     assert await rig.read("server.properties") == b"motd=new\n"
     assert await rig.generation() == before + 2
-    after = await rig.seam.list_versions(**rig.scope, rel_path="server.properties")
+    after = [
+        version.version_id
+        for version in await rig.seam.list_versions(
+            **rig.scope, rel_path="server.properties"
+        )
+    ]
     assert len(after) == _RING
     # Two captures for one logical write: the two oldest versions are gone.
     assert set(versions[-2:]).isdisjoint(after)
@@ -521,7 +538,7 @@ async def test_retain_with_a_full_ring_is_still_a_no_op_on_repeat() -> None:
         await rig.seam.list_versions(**rig.scope, rel_path="server.properties")
         == interrupted
     )
-    assert set(versions) <= set(interrupted)
+    assert set(versions) <= {version.version_id for version in interrupted}
 
 
 async def test_rollback_to_the_oldest_version_of_a_full_ring_converges_on_repeat() -> (
@@ -602,9 +619,12 @@ async def test_rollback_interrupted_at_its_bump_keeps_the_version_it_restores(
     monkeypatch.undo()
     rig.faults.clear()
     assert await rig.read("server.properties") == unchanged
-    assert oldest in await rig.seam.list_versions(
-        **rig.scope, rel_path="server.properties"
-    )
+    assert oldest in [
+        version.version_id
+        for version in await rig.seam.list_versions(
+            **rig.scope, rel_path="server.properties"
+        )
+    ]
 
     await _rollback()
 

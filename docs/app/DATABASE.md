@@ -568,7 +568,7 @@ rules: the request rule refuses it, like a NUL, as `422 validation_error`
 |---|---|---|
 | `config_invalid_shape` | The top level must be a JSON object, and the blob may not nest deeper than **8** (`MAX_CONFIG_DEPTH`). Depth counts the innermost value: a scalar is depth 1 and every enclosing object or array adds one, so a flat blob of scalar overrides is depth 2, and a blob at exactly the cap is still accepted. Every number must be finite: `NaN`, `Infinity` and `-Infinity`, and a number too large for a double such as `1e999`, are no JSON value the column stores (#4521) | Send an object rather than an array or a scalar; flatten the value that nests deeper; send a finite number |
 | `config_null_value` | No value anywhere in the blob may be JSON `null` — a `null` is never a meaningful `server.properties`-style value, and it is the shape a key-presence smuggle exploited | Give the key a real value, or remove the key |
-| `config_too_large` | The blob's JSON serialization, measured in UTF-8 bytes (not the request body), may not exceed **64 KiB** (`MAX_CONFIG_BYTES`); exactly 64 KiB is accepted | Shorten or remove values until the blob fits |
+| `config_too_large` | The blob's JSON serialization, measured in UTF-8 bytes (not the request body), may not exceed **64 KiB** (`MAX_CONFIG_BYTES`); exactly 64 KiB is accepted. It is measured so that a server's export imports again on any deployment whose default memory limit is under 10,000,000 MiB (issue #5082): with the `memory_limit_mb` alias merged, without the system-written JAR keys the row holds, which an export leaves out (a request that sends them is measured with them), and with each number as the `jsonb` column reads it back. That column prints a number with every digit, so a float from 1e16 up reads back as an integer: `1e300` takes 301 digits. The `memory_limit_mb` entry counts as 7 digits, the built-in 1 TiB ceiling's, or as many as it has when that is more, and a blob without one counts it all the same: an import adds the deployment's default memory limit to a blob without one, and drops one the deployment refuses, and neither then changes the measure. A blob without a memory limit is therefore at most 65,508 bytes as stored. A default of 10,000,000 MiB or more has 8 digits and counts as it is: on a deployment with one, a create, or an import of a blob without a memory limit, can be refused for the digits past 7 | Shorten or remove values until the blob fits |
 
 **A `null` `config`, and how to clear one (issue #3063).** The two routes read
 a top-level `"config": null` differently, by owner decision. The update PATCH
@@ -991,7 +991,7 @@ by the `plugin:read` / `plugin:manage` permission codes (Appendix A).
 | `display_name` | text | operator- / catalog-facing name |
 | `description` | text nullable | optional description |
 | `loader_type` | text | `mod` / `plugin` (CHECK enum) — the loader family the jar targets |
-| `source` | text | `local` / `modrinth` / `geyser` / `unknown` (CHECK enum). `geyser` is GeyserMC's own download API, the only publisher of the Floodgate-Spigot build Modrinth does not carry for Paper ([`BEDROCK.md`](BEDROCK.md)). `unknown` is provenance lost in a backup restore: a jar re-ingested against the restored filesystem is matched by `checksum_sha512` against catalog installs elsewhere to recover its origin, and marked `unknown` only when no match is found — so the loss is recorded honestly instead of asserting a `local` manual upload. `modrinth` / `geyser` are the catalog sources whose latest version is re-resolvable, so only they support an in-place update check; a `local` upload or an `unknown` row has no upstream |
+| `source` | text | `local` / `modrinth` / `geyser` / `unknown` (CHECK enum). `geyser` is GeyserMC's own download API, the only publisher of the Floodgate-Spigot build Modrinth does not carry for Paper ([`BEDROCK.md`](BEDROCK.md)). `unknown` is provenance lost in a backup restore: a jar re-ingested against the restored filesystem is matched by `checksum_sha512` against catalog installs elsewhere to recover its origin, and marked `unknown` only when no match is found — so the loss is recorded honestly instead of asserting a `local` manual upload. A jar of a Modrinth modpack that Modrinth does not know by its SHA-512 is `unknown` too: it was not uploaded by hand, and its origin is not known (issue #4987). `modrinth` / `geyser` are the catalog sources whose latest version is re-resolvable, so only they support an in-place update check; a `local` upload or an `unknown` row has no upstream |
 | `source_project_id` | text nullable | catalog project id, when catalog-sourced; the key catalog dependencies are matched against first. A dependency is also present when its project's id or slug equals a manifest id a row provides (`mod_identifier` or `provides`): a jar uploaded by hand has no project id, and that is how it satisfies one (#4742, #4915). The Plugins checklist makes no catalog request, so it knows a slug only as a row's `catalog_dependencies` stored it ([`../ui/WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 6.14). An install stores the project's canonical id even when the request named its slug, so the one-version-per-project guard sees an install by slug and one by id as the same project (#4738). A row from an install by slug made before that fix holds the slug; the guard also matches the identifier the request sends, so an install that names that slug is refused against it, while one that names the canonical id still passes and adds a second row, as before the fix |
 | `source_version_id` | text nullable | catalog version id, when catalog-sourced |
 | `version_number` | text nullable | the version string as published: the catalog's label for the version, which can differ from the version the jar declares (`v5.4.113-fabric` for `5.4.113`). A dependency's range is not compared with it but with `provided_versions` (#4743). The one exception is Resolve choosing a catalog version to import: it checks the range against this label, because the jar is not downloaded until it is installed |
@@ -1240,6 +1240,13 @@ are `Storage` Port operations (`list_file_versions`, `read_file_version`,
 retention count is bounded by `storage.version_retention` (CONFIGURATION.md
 Section 5.2). There is no `file_edit_history` table in the migration set.
 
+Who changed the file away from a version, and how, is stored beside the
+version too: a `<version-id>.meta` sidecar holds the acting user's id and the
+audit operation code of the change (STORAGE.md Section 5, issue #4989). The
+user id is a soft reference, as `backups.created_by` is: the history resolves
+it to a username at read time, and a deleted user's id stays until its version
+is pruned.
+
 ### Game sessions
 
 Relay-originated player session records (RELAY.md Section 8, Section 14). One row
@@ -1330,7 +1337,7 @@ backup does not retry every tick — it gets the runner's bounded retry (one,
 | `name` | text | operator-chosen; `UNIQUE(server_id, name)`. The API stores it trimmed and writes at most 100 characters (code points, as for a server name, #4521); the column has no limit, so a row written before that rule can hold a longer name, which reads return as stored |
 | `action` | text | `command` / `start` / `stop` / `restart` / `backup` (CHECK enum) |
 | `payload` | jsonb | per-action payload: `{"command": <line>}` for `command`; optional `{"warnings": [{offset_minutes, message}, …]}` for `stop`/`restart` (≤ 5 steps, offsets positive, distinct, ≤ 120 min); `{"only_when_running": <bool>}` for `backup` (required — `true` skips an occurrence that finds the server stopped; CHECK `ck_schedule_backup_only_when_running` holds the key to `backup` rows as a boolean); `{}` otherwise |
-| `cron` | text nullable | 5-field cron expression |
+| `cron` | text nullable | 5-field cron expression. The API writes at most 1,024 characters (#5095); the column has no limit, so a row written before that rule can hold a longer one, which reads return as stored |
 | `interval_seconds` | int nullable | fixed interval, minimum 60 s (domain-validated, matching cron's minute granularity) and at most 2,147,483,647 s, the column's largest value (the HTTP schema's `maximum`, #4521); CHECK exactly one of `cron` / `interval_seconds` is non-NULL (`ck_schedule_cadence_xor`) |
 | `timezone` | text | IANA zone the cron cadence is evaluated in; NOT NULL, defaults `UTC` |
 | `enabled` | bool | NOT NULL |
@@ -1391,12 +1398,17 @@ caller. Routes that follow this rule:
 - a port change answering 409 `server_properties_missing` because the file
   vanished after the pre-commit check (#3448);
 - server create, import, and update answering 503 `seed_failed` (#3483);
-- a resource-pack assign answering 503 `seed_failed` (#4496).
+- a resource-pack assign answering 503 `seed_failed` (#4496);
+- a file write to a running server answering 503 `storage_unavailable`
+  because recording who made it failed after the Worker applied it (#4989).
 
 Every route that refuses a `deletion_incomplete` server (Section 7) records
 `denied` whenever it refuses the server as not at rest, still assigned to a
 Worker, or `deletion_incomplete`, though nothing changed (#5031); a `HEAD`
-probe of the export records nothing.
+probe of the export records nothing. Server delete retries a
+`deletion_incomplete` server instead of refusing it, and records `denied` the
+same way when it refuses the server as not at rest or still assigned to a
+Worker: as `server:delete`, or `server:admin_delete` on the admin route (#5043).
 A route that audits a busy lifecycle lock records an event there too: `denied`
 for a busy lock and `error` for a lost one (Section 7, #3927).
 A mutating file route that answers 503 `storage_unavailable` (a file write,

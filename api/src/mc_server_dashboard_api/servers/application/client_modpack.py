@@ -2,21 +2,37 @@
 
 Players only need the *client* mods of a server's set. These read-only use cases
 expose them per server: :class:`ListClientMods` lists the enabled plugins whose
-side is client-relevant ({``client``, ``both``}), and
+side is client-relevant ({``client``, ``both``}),
 :class:`DownloadClientModpack` streams those jars as a single zip from the
-content-addressed cache (the same blobs the install path stored). Both are
-``plugin:read``; neither mutates the working set.
+content-addressed cache (the same blobs the install path stored), and
+:class:`DownloadClientMrpack` streams them as a Modrinth modpack (issue #4990).
+All are ``plugin:read``; none mutates the working set.
 """
 
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from dataclasses import dataclass
 
 from mc_server_dashboard_api.servers.application.client_modpack_zip import (
+    client_jars,
     stream_client_modpack,
+    stream_zip,
 )
-from mc_server_dashboard_api.servers.domain.errors import ServerNotFoundError
+from mc_server_dashboard_api.servers.application.mrpack import (
+    INDEX_FILENAME,
+    LOADER_IDS,
+    write_client_pack,
+)
+from mc_server_dashboard_api.servers.domain.catalog_provider import CatalogProvider
+from mc_server_dashboard_api.servers.domain.clock import Clock
+from mc_server_dashboard_api.servers.domain.entities import Server
+from mc_server_dashboard_api.servers.domain.errors import (
+    ServerNotFoundError,
+    UnsupportedPluginServerTypeError,
+)
+from mc_server_dashboard_api.servers.domain.loader_versions import LoaderVersions
 from mc_server_dashboard_api.servers.domain.plugin import (
     ServerPlugin,
     content_dir_for_server_type,
@@ -34,14 +50,14 @@ def _is_client_mod(plugin: ServerPlugin) -> bool:
 
 async def _client_mods(
     uow: UnitOfWork, community_id: CommunityId, server_id: ServerId
-) -> list[ServerPlugin]:
+) -> tuple[Server, list[ServerPlugin]]:
     server = await uow.servers.get_by_id(server_id)
     if server is None or server.community_id != community_id:
         raise ServerNotFoundError(str(server_id.value))
     # Verify this server type supports plugins (raises if not).
     content_dir_for_server_type(server.server_type)
     plugins = await uow.plugins.list_for_server(server_id)
-    return [p for p in plugins if _is_client_mod(p)]
+    return server, [p for p in plugins if _is_client_mod(p)]
 
 
 @dataclass(frozen=True)
@@ -54,7 +70,8 @@ class ListClientMods:
         self, *, community_id: CommunityId, server_id: ServerId
     ) -> list[ServerPlugin]:
         async with self.uow:
-            return await _client_mods(self.uow, community_id, server_id)
+            _, mods = await _client_mods(self.uow, community_id, server_id)
+        return mods
 
 
 @dataclass(frozen=True)
@@ -72,5 +89,76 @@ class DownloadClientModpack:
         self, *, community_id: CommunityId, server_id: ServerId
     ) -> AsyncIterator[bytes]:
         async with self.uow:
-            mods = await _client_mods(self.uow, community_id, server_id)
+            _, mods = await _client_mods(self.uow, community_id, server_id)
         return stream_client_modpack(self.cache, mods)
+
+
+@dataclass(frozen=True)
+class ClientMrpack:
+    """A ``.mrpack`` not yet begun: the server's name, to save it under, and the
+    stream of the pack."""
+
+    server_name: str
+    stream: AsyncIterator[bytes]
+
+
+@dataclass(frozen=True)
+class DownloadClientMrpack:
+    """Stream a server's client mods as a Modrinth modpack (plugin:read, #4990).
+
+    The pack holds the client mods ``mods.zip`` holds, under the same names. A
+    server whose type the format names no loader for, Paper, is
+    :class:`UnsupportedPluginServerTypeError`, as vanilla is.
+
+    The stream is not begun here. Its first step resolves the loader version
+    and looks each client jar's SHA-512 up on the catalog, in bulk; neither is
+    stored, so each download runs both. A jar the catalog hosts is listed in
+    the index (:func:`.mrpack.write_client_pack`), and the others are read from
+    the cache into the pack, the index last. So the loader, the lookup and the
+    first embedded jar all fail before the stream's first chunk:
+    :class:`~.version_validator.CatalogUnavailableError`,
+    :class:`CatalogUpstreamFailedError` and the cache's errors.
+    """
+
+    uow: UnitOfWork
+    cache: PluginCacheStore
+    catalog: CatalogProvider
+    loader_versions: LoaderVersions
+    clock: Clock
+
+    async def __call__(
+        self, *, community_id: CommunityId, server_id: ServerId
+    ) -> ClientMrpack:
+        async with self.uow:
+            server, mods = await _client_mods(self.uow, community_id, server_id)
+        if server.server_type not in LOADER_IDS:
+            raise UnsupportedPluginServerTypeError(server.server_type.value)
+        return ClientMrpack(
+            server_name=server.name.value, stream=self._stream(server, mods)
+        )
+
+    async def _stream(
+        self, server: Server, mods: list[ServerPlugin]
+    ) -> AsyncIterator[bytes]:
+        loader_version = await self.loader_versions.current(
+            server_type=server.server_type.value, mc_version=server.mc_version
+        )
+        jars = client_jars(mods)
+        sha512s = sorted(
+            {sha512 for jar in jars if (sha512 := jar.plugin.checksum_sha512)}
+        )
+        matches = await self.catalog.versions_by_sha512(sha512s) if sha512s else {}
+        pack = write_client_pack(
+            server,
+            version_id=self.clock.now().isoformat(),
+            loader_version=loader_version,
+            jars=jars,
+            hosted={sha512: match.file for sha512, match in matches.items()},
+        )
+        # Closed with this stream: ``async for`` does not forward a close, and
+        # the zip may hold a jar's blob open (issue #3234).
+        async with aclosing(
+            stream_zip(self.cache, pack.embedded, [(INDEX_FILENAME, pack.index)])
+        ) as archive:
+            async for chunk in archive:
+                yield chunk

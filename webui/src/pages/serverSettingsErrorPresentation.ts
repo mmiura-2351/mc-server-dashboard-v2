@@ -32,6 +32,8 @@ const SETTINGS_ERROR_KEY: Record<string, TranslationKey> = {
   deletion_incomplete: "common.deletionIncomplete",
   // An export whose descriptor the import would refuse (#5025).
   export_metadata_too_large: "serverDetail.exportMetadataTooLarge",
+  // An export of more schedules than the import re-creates (#4988).
+  export_too_many_schedules: "serverDetail.exportTooManySchedules",
   // An export whose zip the import would refuse for its size (#4988).
   export_too_many_files: "serverDetail.exportTooManyFiles",
   export_too_large: "serverDetail.exportTooLarge",
@@ -54,6 +56,8 @@ const SETTINGS_ERROR_KEY: Record<string, TranslationKey> = {
   config_too_large: "serverDetail.error.configTooLarge",
   config_null_value: "serverDetail.error.configNullValue",
   config_invalid_shape: "serverDetail.error.configInvalidShape",
+  // A save whose server.properties rewrite would pass 4 MiB (#5125).
+  file_too_large: "serverDetail.error.propertiesTooLarge",
 };
 
 /**
