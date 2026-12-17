@@ -15,6 +15,7 @@ import datetime as dt
 import uuid
 from dataclasses import replace
 
+import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -64,6 +65,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerNotFoundError,
 )
 from mc_server_dashboard_api.servers.domain.schedule import (
+    MAX_CRON_LENGTH,
     MAX_WARNING_MESSAGE_BYTES,
     Cadence,
     Schedule,
@@ -831,3 +833,65 @@ def test_warning_message_past_the_limit_is_422(message: str, in_bytes: bool) -> 
         in_bytes=in_bytes,
     )
     assert create.calls == []
+
+
+# --- cron length bound (issue #5095) -----------------------------------------
+#
+# A cron is parsed on the event loop, so a request's cron is held to
+# ``MAX_CRON_LENGTH`` characters before any use case parses it.
+
+
+def _cron_of(length: int) -> str:
+    """A cron that parses, of ``length`` characters: a zero-padded minute."""
+
+    return "0" * (length - len(" * * * *")) + " * * * *"
+
+
+def _cron_requests(
+    cron: str,
+) -> tuple[_FakeUseCase, _FakeUseCase, list[httpx2.Response]]:
+    """Create, edit and preview with ``cron``: the fake create and update use
+    cases, and the three responses."""
+
+    server = uuid.uuid4()
+    create = _FakeUseCase(result=_schedule(server))
+    update = _FakeUseCase(result=_schedule(server))
+    app = _app(
+        member=True,
+        allow=True,
+        create=create,
+        update=update,
+        preview=_preview_use_case(),
+        recorder=_RecordingRecorder(),
+    )
+    client = _client(app)
+    responses = [
+        client.post(
+            _url(uuid.uuid4(), server),
+            json={"name": "nightly", "action": "restart", "cron": cron},
+        ),
+        client.patch(
+            _url(uuid.uuid4(), server, schedule=uuid.uuid4()), json={"cron": cron}
+        ),
+        client.post(_preview_url(uuid.uuid4(), server), json={"cron": cron}),
+    ]
+    return create, update, responses
+
+
+def test_schedule_cron_at_the_limit_is_accepted() -> None:
+    cron = _cron_of(MAX_CRON_LENGTH)
+
+    create, update, responses = _cron_requests(cron)
+
+    assert [r.status_code for r in responses] == [201, 200, 200]
+    assert create.calls[0]["cron"] == cron
+    assert update.calls[0]["cron"] == cron
+
+
+def test_schedule_cron_past_the_limit_is_422() -> None:
+    create, update, responses = _cron_requests(_cron_of(MAX_CRON_LENGTH + 1))
+
+    expected = _validation_problem(["body", "cron"], MAX_CRON_LENGTH, in_bytes=False)
+    assert [r.json() for r in responses] == [expected] * 3
+    # Refused before a use case, the only thing that parses the cron.
+    assert create.calls == [] and update.calls == []

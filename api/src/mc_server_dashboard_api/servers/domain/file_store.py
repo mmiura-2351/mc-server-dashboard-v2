@@ -131,12 +131,19 @@ class FileStore(abc.ABC):
 
     @abc.abstractmethod
     async def read_file(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         """Read one file from the authoritative ``current/`` (FR-FILE-1).
 
         Raises :class:`ServerFileNotFoundError` for a missing path and
         :class:`InvalidFilePathError` for a traversal-unsafe one (FR-FILE-4).
+        With ``max_bytes``, a file larger than that is :class:`FileTooLargeError`,
+        refused from its stored size before it is read (issue #5044).
         """
 
     @abc.abstractmethod
@@ -409,12 +416,15 @@ class FileStore(abc.ABC):
         server_id: ServerId,
         rel_path: str,
         version_id: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         """Read a specific retained version's bytes (preview before rollback).
 
         Raises :class:`ServerFileNotFoundError` for an unknown path/version,
         :class:`InvalidFilePathError` for a traversal-unsafe path, and
-        :class:`InvalidVersionIdError` for a malformed ``version_id``.
+        :class:`InvalidVersionIdError` for a malformed ``version_id``. With
+        ``max_bytes``, a version larger than that is :class:`FileTooLargeError`,
+        as :meth:`read_file` refuses a file (issue #5044).
         """
 
     @abc.abstractmethod

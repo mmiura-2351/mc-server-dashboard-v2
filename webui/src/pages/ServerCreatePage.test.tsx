@@ -1031,6 +1031,73 @@ describe("import tab", () => {
     expect(form.get("file")).toBeInstanceOf(File);
   });
 
+  // An archive from elsewhere is given the type and version picked, and the
+  // API detects the ones left to "Detect from the archive"; an export names its
+  // own, and the API refuses the fields beside it (issue #4988).
+  it("sends only the type and version picked for an archive from elsewhere, and neither for an export", async () => {
+    // Each import is refused, so the form stays for the next.
+    mockPostFormWithProgress.mockRejectedValue(
+      new ApiError(422, { reason: "unrecognized_archive_layout" }),
+    );
+    renderPage();
+    fireEvent.click(await screen.findByText(t("serverCreate.tab.import")));
+    fireEvent.change(
+      await screen.findByLabelText(t("serverCreate.nameLabel")),
+      { target: { value: "restored" } },
+    );
+    fireEvent.change(
+      screen.getByLabelText(t("serverCreate.import.fileLabel")),
+      { target: { files: [new File(["zip"], "server.zip")] } },
+    );
+    const submit = screen.getByRole("button", {
+      name: t("serverCreate.import.submit"),
+    });
+
+    const sent = async (count: number) => {
+      await waitFor(() => {
+        expect(mockPostFormWithProgress).toHaveBeenCalledTimes(count);
+      });
+      await waitFor(() => expect(submit).toBeEnabled());
+      const form = mockPostFormWithProgress.mock.calls[
+        count - 1
+      ][1] as FormData;
+      return [form.get("server_type"), form.get("mc_version")];
+    };
+
+    // Both start at "Detect from the archive", and neither is sent.
+    fireEvent.click(
+      screen.getByLabelText(t("serverCreate.import.sourceElsewhere")),
+    );
+    expect(
+      await screen.findByRole("button", {
+        name: new RegExp(t("serverCreate.import.detect")),
+      }),
+    ).toHaveClass("selected");
+    fireEvent.click(submit);
+    expect(await sent(1)).toEqual([null, null]);
+
+    // A type picked is sent, its version still detected.
+    fireEvent.click(await screen.findByText(t("serverCreate.type.paper")));
+    const version = await screen.findByLabelText(
+      t("serverCreate.versionLabel"),
+    );
+    expect(version).toHaveValue("");
+    fireEvent.click(submit);
+    expect(await sent(2)).toEqual(["paper", null]);
+
+    // And a version picked too.
+    fireEvent.change(version, { target: { value: "1.21.5" } });
+    fireEvent.click(submit);
+    expect(await sent(3)).toEqual(["paper", "1.21.5"]);
+
+    // Back to an export, with both still picked: neither field is sent.
+    fireEvent.click(
+      screen.getByLabelText(t("serverCreate.import.sourceExport")),
+    );
+    fireEvent.click(submit);
+    expect(await sent(4)).toEqual([null, null]);
+  });
+
   // An export of a server that accepted the EULA holds its eula.txt, and the
   // import publishes it, so the first start passes the EULA check (#4828).
   it("says the source server's EULA acceptance carries over (#4828)", async () => {

@@ -108,7 +108,11 @@ from mc_server_dashboard_api.http_content_disposition import content_disposition
 from mc_server_dashboard_api.http_datetime import UtcDatetime
 from mc_server_dashboard_api.http_head import head_response
 from mc_server_dashboard_api.http_offset import QueryOffset
-from mc_server_dashboard_api.http_problem import ProblemException, problem
+from mc_server_dashboard_api.http_problem import (
+    INSUFFICIENT_STORAGE_REASON,
+    ProblemException,
+    problem,
+)
 from mc_server_dashboard_api.http_streaming import (
     ClosingStreamingResponse,
     aclose_stream,
@@ -186,6 +190,8 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ExportTooManySchedulesError,
     FileTooLargeError,
     FinalSnapshotRefusedError,
+    ImportSourceError,
+    InsufficientStorageError,
     InvalidCpuAllocationError,
     InvalidExportMetadataError,
     InvalidFilePathError,
@@ -657,6 +663,11 @@ async def create_server(
         raise _service_unavailable("catalog_unavailable") from exc
     except InvalidServerNameError as exc:
         raise _unprocessable("invalid_server_name") from exc
+    except ConfigTooLargeError as exc:
+        # The config fits as sent, but not with a memory limit of more than 7
+        # digits added, from the memory_limit_mb alias or the default (issue
+        # #5082).
+        raise _unprocessable("config_too_large") from exc
     except RetiredConfigKeyError as exc:
         # The request carried a retired platform key (``backup_interval_hours``,
         # #1840): the backup cadence moved to the general scheduler.
@@ -752,10 +763,13 @@ async def import_server(
     join_config: Annotated[JoinHostnameConfig, Depends(get_join_hostname_config)],
     bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
     admission: Annotated[ArchiveUploadAdmission, Depends(get_archive_upload_admission)],
+    server_type: Annotated[str | None, Form()] = None,
+    mc_version: Annotated[str | None, Form()] = None,
 ) -> ServerResponse:
-    """Import a whole server from a ZIP export (server:create, issue #274).
+    """Import a whole server from a ZIP export, or from a ZIP of a server folder
+    or a world (server:create, issues #274, #4988).
 
-    Multipart: the ``file`` is the export zip; ``name`` comes from the request (the
+    Multipart: the ``file`` is the zip; ``name`` comes from the request (the
     name is NOT taken from the metadata, so the usual uniqueness 409 applies). The
     archive's ``export_metadata.json`` is parsed and validated (wrong/missing format
     or malformed -> 422 ``invalid_export_metadata``; the server_type/version run the
@@ -769,6 +783,43 @@ async def import_server(
     lock is lost, a delete can remove the server, which leaves nothing to delete
     (issue #4416).
 
+    **Where the server is in the archive (issue #4988).** It is read from R:
+    the archive's root, or its single top-level directory when the root holds
+    no file and exactly one directory other than ``__MACOSX`` (a directory
+    entry counts). Members outside R are left out, and every member below it is
+    written at its path relative to R. The descriptor is the
+    ``export_metadata.json`` at R, so an export extracted and zipped again
+    inside a folder still imports as an export, and is never written.
+
+    **An archive with no descriptor (issue #4988).** It is a server folder or a
+    world from elsewhere, and the optional ``server_type`` and ``mc_version``
+    fields name what it is: the edition is ``java``, and both pass the create's
+    validators (422 ``invalid_server_type``, 422 ``unknown_version``, 503
+    ``catalog_unavailable``). A field left out is detected from the archive,
+    and passes the same validators: the type from the names of a server
+    folder's files below R (forge, fabric or paper by the files their
+    installers or first start write, vanilla with no jar in ``mods/`` or
+    ``plugins/``; a world, and a NeoForge or Quilt folder, give none), and the
+    version from ``Data.Version.Name`` in the ``level.dat`` of the world
+    ``level-name`` names (``world`` without one), read within bounds: 16 MiB,
+    512 levels of nesting and 1,000,000 tags. A field sent is used as it is.
+    One neither sent nor detected is 422 ``missing_server_type`` or 422
+    ``missing_mc_version``. An archive with a descriptor sent with either field
+    is 422 ``descriptor_present``: the descriptor names them. With
+    ``server.properties`` at R it is a server folder, written as it is; else
+    with ``level.dat`` at R a world, each member written under ``world/``, the
+    default ``level-name``; else 422 ``unrecognized_archive_layout``. Either
+    way a root ``__MACOSX/`` is left out. The server.properties gets this
+    server's port and RCON keys as an export's does, and a world gets one that
+    holds only the platform keys. Each ``.jar`` or ``.jar.disabled`` directly in
+    the type's content directory gets a plugin row from its own bytes, as a
+    backup restore gives one, and one over 512 MiB, the plugin upload's cap, is
+    413 ``file_too_large``. An empty field is taken as an absent one. Each of
+    these is refused before the row is created. The answers come in this
+    order: an archive that does not read, the descriptor and the fields, the
+    layout, the type, every member, then the version, which is read from the
+    members once they are judged.
+
     **The caps (issue #4988).** An archive whose members decompress to more than
     8 GiB in all, the size a backup is held to, or that holds more than 10,000
     members, directories and ``export_metadata.json`` included, is 413
@@ -778,7 +829,9 @@ async def import_server(
     member. The request body limit is that plus 1 MiB of multipart envelope. A
     zip directory larger than 10,000 members' (2 KiB each) is refused the same
     way, before the archive is opened, and so is a root ``server.properties``
-    over 4 MiB, the most the Worker reads.
+    over 4 MiB, the most the Worker reads, or one the platform keys would take
+    over 4 MiB, as the import and the server's first start write them (issue
+    #5115).
 
     **The source's settings (issue #4988).** The metadata's ``config`` and
     ``backup_retention`` become the new server's; an archive without them gets
@@ -858,6 +911,14 @@ async def import_server(
     ``upload_busy``, refused before its body is read, with no server
     created; sending it again shortly is the remedy.
 
+    **A full temporary directory (issue #5056).** The archive's members are
+    decompressed to the API's temporary directory before the server is
+    created. When that directory fills (``ENOSPC``, or ``EDQUOT`` for a quota)
+    there, the import is 507 ``insufficient_storage``, with no server created,
+    and the API logs a WARNING naming the errno and the directory. The upload
+    is spooled there first: a directory that fills then is still 400
+    ``bad_request``. Freeing space is the remedy.
+
     **The name is checked first (issue #3988).** A ``name`` the server-name rule
     refuses, one over 100 characters included (issue #3915), is 422
     ``invalid_server_name``, before a slot is taken or the archive is read.
@@ -879,7 +940,9 @@ async def import_server(
     in UTF-8, or which carries a NaN or an infinity in a JSON field, at any depth,
     is refused the same way (issue #4262), and so is one with a field nested more
     than 8 levels deep, a scalar counted as one level and each list or object
-    around it as one more (issue #4332).
+    around it as one more (issue #4332). So is one whose ``source_project_id``,
+    or a ``project_id`` in its ``catalog_dependencies`` or ``dependencies``, is
+    over 64 characters, the most a catalog route takes (issue #5108).
     """
 
     try:
@@ -889,11 +952,20 @@ async def import_server(
                 community_id=CommunityId(community_id),
                 name=name,
                 content=file.file,
+                server_type=server_type,
+                mc_version=mc_version,
             )
     except UploadBusyError as exc:
         raise _service_unavailable("upload_busy") from exc
     except InvalidExportMetadataError as exc:
         raise _unprocessable("invalid_export_metadata") from exc
+    except ConfigTooLargeError as exc:
+        # The descriptor's config fits, but not with this deployment's default
+        # memory limit of more than 7 digits added (issue #5082).
+        raise _unprocessable("invalid_export_metadata") from exc
+    except ImportSourceError as exc:
+        # The archive and the fields do not say what to import (issue #4988).
+        raise _unprocessable(exc.reason) from exc
     except UnreadableArchiveError as exc:
         # The zip reader failed on the body's own bytes (issue #3769): the reason
         # the files upload gives the same verdict.
@@ -924,9 +996,15 @@ async def import_server(
         raise _unprocessable(exc.reason) from exc
     except FileTooLargeError as exc:
         # The uploaded archive, its zip directory, its cumulative extracted size,
-        # its entry count or its root server.properties exceeded the import's
-        # caps (issues #262, #4988).
+        # its entry count or its root server.properties, as it is or with the
+        # platform keys, exceeded the import's caps (issues #262, #4988, #5115).
         raise _too_large() from exc
+    except InsufficientStorageError as exc:
+        # The temporary directory filled while the members were spilled, before
+        # the row (issue #5056); the use case logged it.
+        raise problem(
+            status.HTTP_507_INSUFFICIENT_STORAGE, INSUFFICIENT_STORAGE_REASON
+        ) from exc
     except PortAlreadyTakenError as exc:
         # Import assigns the game port itself (#243), but the assignment is a
         # taken-set read inside the create transaction while the INSERT lands at
@@ -1589,6 +1667,15 @@ async def update_server(
     after the commit (#1705), so the row carries the new port while the file may
     not.
 
+    **Size (issue #5125).** The Worker reads at most 4 MiB of
+    ``server.properties`` at start. An edit whose rewrite would leave the file
+    past that, as written or once the next start writes its port and RCON
+    settings over it (before and after the file's other lines, with a
+    43-character password), is 413
+    ``file_too_large``, before the commit, so nothing changes. It is measured
+    with the new port for a port change. A store outage on that read, before
+    the commit, is 503 ``storage_unavailable``, with nothing changed.
+
     **Repair (issue #2825).** On a server at rest that no Worker holds, an edit
     rewrites ``server.properties`` to what the row says for what the edit
     carries, wherever the file says otherwise, changed or not: a ``game_port``
@@ -1654,6 +1741,10 @@ async def update_server(
         raise _unprocessable("invalid_server_name") from exc
     except InvalidSnapshotIntervalError as exc:
         raise _unprocessable("invalid_snapshot_interval") from exc
+    except ConfigTooLargeError as exc:
+        # The config fits as sent, but not with a memory_limit_mb alias of more
+        # than 7 digits merged in (issue #5082).
+        raise _unprocessable("config_too_large") from exc
     except RetiredConfigKeyError as exc:
         # The PATCH carried a retired platform key (``backup_interval_hours``,
         # #1840): the backup cadence moved to the general scheduler.
@@ -1685,6 +1776,17 @@ async def update_server(
                 recorder, ops.SERVER_UPDATE, authorized, community_id, server_id
             )
         raise _conflict("server_properties_missing") from exc
+    except FileTooLargeError as exc:
+        # The server.properties rewrite would leave the file past 4 MiB, as
+        # written or after the next start (issue #5125): refused before the
+        # commit, so nothing changed and nothing is audited.
+        raise _too_large() from exc
+    except ServerFileStorageUnavailableError as exc:
+        # The store failed the server.properties read before the commit (issue
+        # #5125), as the resource-pack assign's read does (#3233): nothing
+        # changed, so nothing is audited and the same request can be sent again.
+        # A failure after the commit is WorkingSetSeedFailedError instead.
+        raise _service_unavailable("storage_unavailable") from exc
     except ServerNameAlreadyExistsError as exc:
         raise _conflict("server_name_exists") from exc
     except InvalidSlugError as exc:

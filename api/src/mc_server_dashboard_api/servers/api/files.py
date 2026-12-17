@@ -75,7 +75,8 @@ every denial into ``invalid_path``. The file-API problem-reason catalog is:
 - ``invalid_version_id`` (422) — a malformed ``version_id`` (outside the
   ``VersionId`` charset) on the rollback / version-preview routes.
 - ``file_too_large`` (413) — a read result or an edit payload past the
-  control-plane file cap (the edge ``MAX_EDIT_BYTES`` cap shares this reason).
+  control-plane file cap (the edge ``MAX_EDIT_BYTES`` cap shares this reason). A
+  read at rest and a version preview are held to the same cap (issue #5044).
 
 A write (``PUT /files``) edits a file branching on server state (Section 6.9) and
 **creates** the target when it does not exist yet — at rest or running alike
@@ -442,8 +443,9 @@ async def read_or_list_files(
         # symlink with the same reason (issue #2432).
         raise _unprocessable(exc.reason) from exc
     except FileTooLargeError as exc:
-        # A running-server read of a file past the control-plane cap (issue #548):
-        # the Worker reports payload_too_large, mapped to 413 like an edit cap.
+        # A read of a file past the control-plane cap: the Worker reports
+        # payload_too_large for a running server (issue #548), and Storage
+        # refuses one at rest from its size (issue #5044), 413 like an edit cap.
         raise _too_large() from exc
     except ServerFilesUnsettledError as exc:
         raise _conflict("server_unsettled") from exc
@@ -496,6 +498,12 @@ async def write_file(
     current bytes, so leaving those keys untouched — the ordinary case for editing
     ``motd`` or ``max-players`` — passes; removing one, or appending a second line
     for one, counts as changing it.
+
+    **Size (issue #5125).** For a server with a port, a write of the root
+    ``server.properties`` that the server's next start would take past 4 MiB,
+    the most the Worker reads, writing its port and RCON settings over it
+    (before and after the file's other lines, with a 43-character password),
+    is 413 ``file_too_large``, as a file past 4 MiB is.
 
     **No directory may stand at that path (issue #2846).** A write to a path
     UNDER the root ``server.properties`` name creates the name as a directory on
@@ -674,9 +682,10 @@ async def read_file_version(
     file content, so it is gated by ``file:read`` like the current-file read
     route — ``file:history`` enumerates versions but does not grant content
     access. Authoritative-only like ``/history``; an unknown path/version is 404,
-    a traversal-unsafe path is 422 ``invalid_path``, and a malformed version id is
-    422 ``invalid_version_id``. The bytes are base64-encoded for JSON transport,
-    matching the read route.
+    a traversal-unsafe path is 422 ``invalid_path``, a malformed version id is
+    422 ``invalid_version_id``, and a version past the read route's cap is 413
+    ``file_too_large`` (issue #5044). The bytes are base64-encoded for JSON
+    transport, matching the read route.
     """
 
     try:
@@ -694,6 +703,8 @@ async def read_file_version(
         raise _unprocessable("invalid_path") from exc
     except InvalidVersionIdError as exc:
         raise _unprocessable("invalid_version_id") from exc
+    except FileTooLargeError as exc:
+        raise _too_large() from exc
     except ServerFileStorageUnavailableError as exc:
         raise _storage_unavailable() from exc
     return FileContentResponse(

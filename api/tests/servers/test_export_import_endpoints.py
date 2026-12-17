@@ -20,10 +20,13 @@ from __future__ import annotations
 import datetime as dt
 import io
 import json
+import logging
 import random
+import tempfile
 import uuid
 import zipfile
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
 from typing import BinaryIO, cast
 
@@ -73,6 +76,7 @@ from mc_server_dashboard_api.servers.adapters.cronsim_next_run_calculator import
 from mc_server_dashboard_api.servers.adapters.file_store import (
     StorageFileStoreAdapter,
 )
+from mc_server_dashboard_api.servers.application import export_import
 from mc_server_dashboard_api.servers.application.archive_validation import (
     ArchiveUploadAdmission,
 )
@@ -85,6 +89,7 @@ from mc_server_dashboard_api.servers.application.export_import import (
     ServerExport,
     export_download_grant_resource,
 )
+from mc_server_dashboard_api.servers.application.files import ArchiveSpill
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
@@ -135,11 +140,13 @@ from tests.servers.fakes import (
     ExitHookUnitOfWork,
     FakeFileStore,
     FakeLifecycleLock,
+    FakePluginCacheStore,
     FakeVersionValidator,
 )
 from tests.servers.fakes import FakeClock as ServersFakeClock
 from tests.servers.fakes import FakeUnitOfWork as ServersFakeUnitOfWork
 from tests.servers.streamed_upload import multipart_from, traced_peak
+from tests.servers.test_backup_plugin_reconcile import _fabric_jar
 from tests.servers.test_export_import import _UNREADABLE_IMPORTS
 from tests.servers.upload_filenames import post_raw_upload
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
@@ -243,10 +250,22 @@ class _FakeImport:
         self.calls: list[dict[str, object]] = []
 
     async def __call__(
-        self, *, community_id: ServersCommunityId, name: str, content: BinaryIO
+        self,
+        *,
+        community_id: ServersCommunityId,
+        name: str,
+        content: BinaryIO,
+        server_type: str | None = None,
+        mc_version: str | None = None,
     ) -> Server:
         self.calls.append(
-            {"community_id": community_id, "name": name, "content": content.read()}
+            {
+                "community_id": community_id,
+                "name": name,
+                "content": content.read(),
+                "server_type": server_type,
+                "mc_version": mc_version,
+            }
         )
         if self._error is not None:
             raise self._error
@@ -1485,6 +1504,122 @@ def _real_import(uow: ServersFakeUnitOfWork, file_store: FileStore) -> ImportSer
     )
 
 
+def _plain_zip(members: dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, mode="w") as zf:
+        for name, data in members.items():
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+def _post_archive(app: object, archive: bytes, **fields: str) -> httpx2.Response:
+    return _client(app).post(
+        f"/api/communities/{uuid.uuid4()}/servers/import",
+        files={"file": ("server.zip", archive, "application/zip")},
+        data={"name": "imported", **fields},
+    )
+
+
+def test_import_of_a_server_folder_given_its_type_and_version_is_201() -> None:
+    # A ZIP of a server folder from another host has no export_metadata.json:
+    # the request names its type and version (issue #4988). Its jars get rows
+    # from their own bytes, as a restore gives them.
+    uow, file_store = ServersFakeUnitOfWork(), FakeFileStore()
+    jar = _fabric_jar("fabric-api")
+    archive = _plain_zip(
+        {
+            "server.properties": b"server-port=1\nenable-rcon=false\nmotd=hi\n",
+            "world/level.dat": b"level",
+            "config/fabric.toml": b"x=1",
+            "mods/fabric-api.jar": jar,
+        }
+    )
+    app = _app(member=True, allow=True, import_=_real_import(uow, file_store))
+
+    resp = _post_archive(app, archive, server_type="fabric", mc_version="1.21.1")
+
+    assert resp.status_code == 201
+    body = resp.json()
+    assert (body["server_type"], body["mc_version"]) == ("fabric", "1.21.1")
+    assert file_store.files["world/level.dat"] == b"level"
+    assert file_store.files["config/fabric.toml"] == b"x=1"
+    assert file_store.files["mods/fabric-api.jar"] == jar
+    props = dict(
+        line.split("=", 1)
+        for line in file_store.files["server.properties"].decode().splitlines()
+        if "=" in line and not line.startswith("#")
+    )
+    assert props["server-port"] == str(body["game_port"])
+    assert props["enable-rcon"] == "true"
+    assert props["rcon.port"] == "25575"
+    assert props["motd"] == "hi"
+    rows = [
+        (row.server_id.value, row.rel_path, row.mod_identifier)
+        for row in uow.plugins.by_id.values()
+    ]
+    assert rows == [(uuid.UUID(body["id"]), "mods/fabric-api.jar", "fabric-api")]
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        {"readme.txt": b"hello"},
+        # Two folders: neither is the server's.
+        {"a/server.properties": b"motd=a", "b/level.dat": b"level"},
+        # The server one folder further down.
+        {"backup/survival/server.properties": b"motd=hi"},
+    ],
+)
+def test_import_of_neither_a_server_folder_nor_a_world_is_422_and_creates_nothing(
+    members: dict[str, bytes],
+) -> None:
+    uow, file_store = ServersFakeUnitOfWork(), FakeFileStore()
+    app = _app(member=True, allow=True, import_=_real_import(uow, file_store))
+
+    resp = _post_archive(
+        app, _plain_zip(members), server_type="vanilla", mc_version="1.21.1"
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == "unrecognized_archive_layout"
+    assert uow.servers.by_id == {}
+    assert file_store.files == {}
+
+
+@pytest.mark.parametrize(
+    ("member", "reason"),
+    [
+        ("survival/server.properties/x", "platform_managed_path"),
+        ("survival/.mcsd_generation", "reserved_name"),
+        ("survival/.mcsd_generation-old/a", "reserved_name"),
+        # A directory entry alone is written nowhere, and refused all the same.
+        ("survival/.mcsd_generation/", "reserved_name"),
+    ],
+)
+@pytest.mark.parametrize("export", [False, True], ids=["foreign", "export"])
+def test_import_judges_each_member_at_the_path_it_is_written_at(
+    member: str, reason: str, export: bool
+) -> None:
+    # Issue #4988: the import reads the server from the archive's single
+    # top-level folder, so each guard judges a member's path below it, the one
+    # the publish writes, never the archive's name for it.
+    uow, file_store = ServersFakeUnitOfWork(), FakeFileStore()
+    members = {"survival/server.properties": b"motd=hi", member: b""}
+    fields: dict[str, str] = {"server_type": "vanilla", "mc_version": "1.21.1"}
+    if export:
+        with zipfile.ZipFile(io.BytesIO(_export_zip())) as zf:
+            members["survival/export_metadata.json"] = zf.read(EXPORT_METADATA_FILENAME)
+        fields = {}
+    app = _app(member=True, allow=True, import_=_real_import(uow, file_store))
+
+    resp = _post_archive(app, _plain_zip(members), **fields)
+
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == reason
+    assert uow.servers.by_id == {}
+    assert file_store.files == {}
+
+
 @pytest.mark.parametrize("member", ["world/a\x01b", "a\x7fb"])
 def test_import_of_a_member_no_path_may_name_is_422_and_creates_nothing(
     member: str,
@@ -1877,6 +2012,79 @@ def test_import_seed_failure_is_503_and_audits_the_committed_row() -> None:
     assert recorder.events[0].actor_id == _user.id.value
 
 
+def _spill_on_a_full_disk() -> ArchiveSpill:
+    # A real buffered file whose every write fails with ENOSPC, so the spill's
+    # own flush and close meet the full disk too.
+    return ArchiveSpill(_file=open("/dev/full", "w+b"))  # noqa: SIM115
+
+
+def test_an_import_whose_spill_fills_the_disk_is_507_and_logs_enospc(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Issue #5056: the members' spill answered 500 internal_error.
+    uow, file_store = ServersFakeUnitOfWork(), FakeFileStore()
+    app = _app(member=True, allow=True, import_=_real_import(uow, file_store))
+    monkeypatch.setattr(export_import, "ArchiveSpill", _spill_on_a_full_disk)
+    caplog.set_level(logging.WARNING)
+
+    resp = _post_archive(app, _export_zip())
+
+    assert resp.status_code == 507
+    assert resp.json()["reason"] == "insufficient_storage"
+    [record] = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert "ENOSPC" in record.getMessage()
+    assert tempfile.gettempdir() in record.getMessage()
+    assert uow.servers.by_id == {}
+    assert file_store.files == {}
+
+
+class _ClientJarRemovalOutageStore(FakeFileStore):
+    """A store that is down when a client-only jar is removed from it."""
+
+    async def delete_file(
+        self,
+        *,
+        community_id: ServersCommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        origin: VersionOrigin | None = None,
+    ) -> None:
+        raise ServerFileStorageUnavailableError(rel_path)
+
+
+def test_import_whose_client_only_jar_removal_fails_is_503_and_audited() -> None:
+    # Issue #4988: the reconcile that gives the jars of an archive from
+    # elsewhere their rows removes a client-only mod's jar once the plugin
+    # cache holds it. A store outage there leaves a whole working set, so it is
+    # the 503 the other reconcile failures answer, with the import audited, not
+    # an unmapped 500.
+    community = uuid.uuid4()
+    uow = ServersFakeUnitOfWork()
+    file_store = _ClientJarRemovalOutageStore()
+    recorder = RecordingAuditRecorder()
+    import_ = replace(_real_import(uow, file_store), cache=FakePluginCacheStore())
+    app = _app(member=True, allow=True, import_=import_, recorder=recorder)
+    archive = _plain_zip(
+        {
+            "server.properties": b"motd=hi\n",
+            "mods/client.jar": _fabric_jar("client-mod", environment="client"),
+        }
+    )
+
+    resp = _client(app).post(
+        f"/api/communities/{community}/servers/import",
+        files={"file": ("server.zip", archive, "application/zip")},
+        data={"name": "imported", "server_type": "fabric", "mc_version": "1.21.1"},
+    )
+
+    assert (resp.status_code, resp.json()["reason"]) == (503, "seed_failed")
+    [server_id] = uow.servers.by_id
+    assert resp.json()["server_id"] == str(server_id.value)
+    assert [(e.operation, e.target_id) for e in recorder.events] == [
+        (ops.SERVER_IMPORT, server_id.value)
+    ]
+
+
 def test_import_whose_server_is_deleted_before_its_plugin_rows_is_503() -> None:
     # Issue #3065: once the import's lifecycle lock is lost, a delete can take it
     # and remove the server before its plugin rows are re-created. The re-read
@@ -2050,7 +2258,13 @@ class _SlotProbingImport(_FakeImport):
         self.held_a_slot: list[bool] = []
 
     async def __call__(
-        self, *, community_id: ServersCommunityId, name: str, content: BinaryIO
+        self,
+        *,
+        community_id: ServersCommunityId,
+        name: str,
+        content: BinaryIO,
+        server_type: str | None = None,
+        mc_version: str | None = None,
     ) -> Server:
         try:
             with self._admission.slot():
@@ -2058,7 +2272,11 @@ class _SlotProbingImport(_FakeImport):
         except UploadBusyError:
             self.held_a_slot.append(True)
         return await super().__call__(
-            community_id=community_id, name=name, content=content
+            community_id=community_id,
+            name=name,
+            content=content,
+            server_type=server_type,
+            mc_version=mc_version,
         )
 
 

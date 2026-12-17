@@ -21,7 +21,9 @@ destination (issue #4351), or any entry at a directory rename's destination
 (issue #3030), is the same 409 the never-clobber rename returns. A write whose
 target is a directory (``PathIsADirectoryError``) is
 :class:`FileIsADirectoryError`, still a 422 ``invalid_path`` on the file routes,
-so that a start can name it (issue #4608).
+so that a start can name it (issue #4608). A read refused past its cap
+(``FileTooLargeToReadError``) is :class:`FileTooLargeError`, the 413
+``file_too_large`` a running read past the Worker's cap answers (issue #5044).
 
 The last is the store outage (issue #3233), translated on every method, reads and
 writes alike. The seam only names it; whether a route answers 503
@@ -41,6 +43,7 @@ from typing import BinaryIO
 from mc_server_dashboard_api.servers.domain.errors import (
     FileAlreadyExistsError,
     FileIsADirectoryError,
+    FileTooLargeError,
     InvalidFilePathError,
     InvalidVersionIdError,
     ServerFileNotFoundError,
@@ -61,6 +64,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 )
 from mc_server_dashboard_api.shielded_cleanup import shielded_cleanup
 from mc_server_dashboard_api.storage.domain.errors import (
+    FileTooLargeToReadError,
     NameTooLongError,
     NotFoundError,
     PathIsADirectoryError,
@@ -258,17 +262,26 @@ class StorageFileStoreAdapter(FileStore):
         return _rel_path(rel_path).value
 
     async def read_file(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         community, server = _scope(community_id, server_id)
         try:
-            return await self._storage.read_file(community, server, _rel_path(rel_path))
+            return await self._storage.read_file(
+                community, server, _rel_path(rel_path), max_bytes=max_bytes
+            )
         except StorageUnavailableError as exc:
             raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
         except _PATH_REFUSED as exc:
             raise _refused(rel_path, exc) from exc
         except NotFoundError as exc:
             raise ServerFileNotFoundError(str(server_id.value)) from exc
+        except FileTooLargeToReadError as exc:
+            raise FileTooLargeError(str(exc)) from exc
 
     def open_file_stream(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
@@ -857,11 +870,16 @@ class StorageFileStoreAdapter(FileStore):
         server_id: ServerId,
         rel_path: str,
         version_id: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         community, server = _scope(community_id, server_id)
         try:
             return await self._storage.read_file_version(
-                community, server, _rel_path(rel_path), _version_id(version_id)
+                community,
+                server,
+                _rel_path(rel_path),
+                _version_id(version_id),
+                max_bytes=max_bytes,
             )
         except StorageUnavailableError as exc:
             raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
@@ -869,6 +887,8 @@ class StorageFileStoreAdapter(FileStore):
             raise _refused(rel_path, exc) from exc
         except NotFoundError as exc:
             raise ServerFileNotFoundError(str(server_id.value)) from exc
+        except FileTooLargeToReadError as exc:
+            raise FileTooLargeError(str(exc)) from exc
 
     async def rollback(
         self,

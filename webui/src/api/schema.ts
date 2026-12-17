@@ -746,9 +746,10 @@ export interface paths {
         put?: never;
         /**
          * Import Server
-         * @description Import a whole server from a ZIP export (server:create, issue #274).
+         * @description Import a whole server from a ZIP export, or from a ZIP of a server folder
+         *     or a world (server:create, issues #274, #4988).
          *
-         *     Multipart: the ``file`` is the export zip; ``name`` comes from the request (the
+         *     Multipart: the ``file`` is the zip; ``name`` comes from the request (the
          *     name is NOT taken from the metadata, so the usual uniqueness 409 applies). The
          *     archive's ``export_metadata.json`` is parsed and validated (wrong/missing format
          *     or malformed -> 422 ``invalid_export_metadata``; the server_type/version run the
@@ -762,6 +763,43 @@ export interface paths {
          *     lock is lost, a delete can remove the server, which leaves nothing to delete
          *     (issue #4416).
          *
+         *     **Where the server is in the archive (issue #4988).** It is read from R:
+         *     the archive's root, or its single top-level directory when the root holds
+         *     no file and exactly one directory other than ``__MACOSX`` (a directory
+         *     entry counts). Members outside R are left out, and every member below it is
+         *     written at its path relative to R. The descriptor is the
+         *     ``export_metadata.json`` at R, so an export extracted and zipped again
+         *     inside a folder still imports as an export, and is never written.
+         *
+         *     **An archive with no descriptor (issue #4988).** It is a server folder or a
+         *     world from elsewhere, and the optional ``server_type`` and ``mc_version``
+         *     fields name what it is: the edition is ``java``, and both pass the create's
+         *     validators (422 ``invalid_server_type``, 422 ``unknown_version``, 503
+         *     ``catalog_unavailable``). A field left out is detected from the archive,
+         *     and passes the same validators: the type from the names of a server
+         *     folder's files below R (forge, fabric or paper by the files their
+         *     installers or first start write, vanilla with no jar in ``mods/`` or
+         *     ``plugins/``; a world, and a NeoForge or Quilt folder, give none), and the
+         *     version from ``Data.Version.Name`` in the ``level.dat`` of the world
+         *     ``level-name`` names (``world`` without one), read within bounds: 16 MiB,
+         *     512 levels of nesting and 1,000,000 tags. A field sent is used as it is.
+         *     One neither sent nor detected is 422 ``missing_server_type`` or 422
+         *     ``missing_mc_version``. An archive with a descriptor sent with either field
+         *     is 422 ``descriptor_present``: the descriptor names them. With
+         *     ``server.properties`` at R it is a server folder, written as it is; else
+         *     with ``level.dat`` at R a world, each member written under ``world/``, the
+         *     default ``level-name``; else 422 ``unrecognized_archive_layout``. Either
+         *     way a root ``__MACOSX/`` is left out. The server.properties gets this
+         *     server's port and RCON keys as an export's does, and a world gets one that
+         *     holds only the platform keys. Each ``.jar`` or ``.jar.disabled`` directly in
+         *     the type's content directory gets a plugin row from its own bytes, as a
+         *     backup restore gives one, and one over 512 MiB, the plugin upload's cap, is
+         *     413 ``file_too_large``. An empty field is taken as an absent one. Each of
+         *     these is refused before the row is created. The answers come in this
+         *     order: an archive that does not read, the descriptor and the fields, the
+         *     layout, the type, every member, then the version, which is read from the
+         *     members once they are judged.
+         *
          *     **The caps (issue #4988).** An archive whose members decompress to more than
          *     8 GiB in all, the size a backup is held to, or that holds more than 10,000
          *     members, directories and ``export_metadata.json`` included, is 413
@@ -771,7 +809,9 @@ export interface paths {
          *     member. The request body limit is that plus 1 MiB of multipart envelope. A
          *     zip directory larger than 10,000 members' (2 KiB each) is refused the same
          *     way, before the archive is opened, and so is a root ``server.properties``
-         *     over 4 MiB, the most the Worker reads.
+         *     over 4 MiB, the most the Worker reads, or one the platform keys would take
+         *     over 4 MiB, as the import and the server's first start write them (issue
+         *     #5115).
          *
          *     **The source's settings (issue #4988).** The metadata's ``config`` and
          *     ``backup_retention`` become the new server's; an archive without them gets
@@ -851,6 +891,14 @@ export interface paths {
          *     ``upload_busy``, refused before its body is read, with no server
          *     created; sending it again shortly is the remedy.
          *
+         *     **A full temporary directory (issue #5056).** The archive's members are
+         *     decompressed to the API's temporary directory before the server is
+         *     created. When that directory fills (``ENOSPC``, or ``EDQUOT`` for a quota)
+         *     there, the import is 507 ``insufficient_storage``, with no server created,
+         *     and the API logs a WARNING naming the errno and the directory. The upload
+         *     is spooled there first: a directory that fills then is still 400
+         *     ``bad_request``. Freeing space is the remedy.
+         *
          *     **The name is checked first (issue #3988).** A ``name`` the server-name rule
          *     refuses, one over 100 characters included (issue #3915), is 422
          *     ``invalid_server_name``, before a slot is taken or the archive is read.
@@ -872,7 +920,9 @@ export interface paths {
          *     in UTF-8, or which carries a NaN or an infinity in a JSON field, at any depth,
          *     is refused the same way (issue #4262), and so is one with a field nested more
          *     than 8 levels deep, a scalar counted as one level and each list or object
-         *     around it as one more (issue #4332).
+         *     around it as one more (issue #4332). So is one whose ``source_project_id``,
+         *     or a ``project_id`` in its ``catalog_dependencies`` or ``dependencies``, is
+         *     over 64 characters, the most a catalog route takes (issue #5108).
          */
         post: operations["import_server_api_communities__community_id__servers_import_post"];
         delete?: never;
@@ -1052,6 +1102,15 @@ export interface paths {
          *     after the commit (#1705), so the row carries the new port while the file may
          *     not.
          *
+         *     **Size (issue #5125).** The Worker reads at most 4 MiB of
+         *     ``server.properties`` at start. An edit whose rewrite would leave the file
+         *     past that, as written or once the next start writes its port and RCON
+         *     settings over it (before and after the file's other lines, with a
+         *     43-character password), is 413
+         *     ``file_too_large``, before the commit, so nothing changes. It is measured
+         *     with the new port for a port change. A store outage on that read, before
+         *     the commit, is 503 ``storage_unavailable``, with nothing changed.
+         *
          *     **Repair (issue #2825).** On a server at rest that no Worker holds, an edit
          *     rewrites ``server.properties`` to what the row says for what the edit
          *     carries, wherever the file says otherwise, changed or not: a ``game_port``
@@ -1211,7 +1270,9 @@ export interface paths {
          *     directory, which the platform's own writes cannot survive. It is refused here,
          *     before the archive is stored, as 422 ``platform_managed_path`` — the same
          *     answer the files-API doors give. Only the ROOT name is guarded: a nested
-         *     ``backups/server.properties/…`` member is ordinary user data.
+         *     ``backups/server.properties/…`` member is ordinary user data. A root
+         *     ``server.properties`` file over 4 MiB, the most the Worker reads at start,
+         *     is 422 ``invalid_archive``, which a restore would refuse too (issue #5065).
          *
          *     **The generation marker's name is reserved (issue #3433).** A member at a
          *     root name starting ``.mcsd_generation`` — the Worker's generation marker — or
@@ -1403,7 +1464,18 @@ export interface paths {
          *     (#2374) is refused with 409 ``backup_unreadable`` whatever ``force`` says: its
          *     archive could not be read back, so there is nothing to restore. So is one
          *     holding a member whose path is past the member-name rule's 847 bytes (#4278),
-         *     which no object key holds, before anything is published. So is one whose
+         *     which no object key holds, before anything is published, and one whose root
+         *     ``server.properties`` is over 4 MiB, the most the Worker reads at start
+         *     (#5065), with the working set left as it was. That answer carries a
+         *     ``detail`` saying so, since the platform's own backup of a working set
+         *     holding such a file is one; the restore marks the backup ``unreadable``,
+         *     so a later attempt is refused without one. So is one whose root
+         *     ``server.properties`` would be over 4 MiB once this server's platform keys
+         *     (its port, RCON keys and resource pack) are written to it, as the restore
+         *     and the server's next start write them (#5115), before
+         *     anything is published; its answer carries a ``detail`` saying so too, and
+         *     the backup is not marked, as the cause is this server's keys as much as
+         *     the archive. So is one whose
          *     archive is missing from the store (#4824), which the restore marks
          *     ``unreadable``; 404 ``not_found`` is for a backup that does not exist.
          *
@@ -1865,6 +1937,12 @@ export interface paths {
          *     current bytes, so leaving those keys untouched — the ordinary case for editing
          *     ``motd`` or ``max-players`` — passes; removing one, or appending a second line
          *     for one, counts as changing it.
+         *
+         *     **Size (issue #5125).** For a server with a port, a write of the root
+         *     ``server.properties`` that the server's next start would take past 4 MiB,
+         *     the most the Worker reads, writing its port and RCON settings over it
+         *     (before and after the file's other lines, with a 43-character password),
+         *     is 413 ``file_too_large``, as a file past 4 MiB is.
          *
          *     **No directory may stand at that path (issue #2846).** A write to a path
          *     UNDER the root ``server.properties`` name creates the name as a directory on
@@ -2394,9 +2472,10 @@ export interface paths {
          *     file content, so it is gated by ``file:read`` like the current-file read
          *     route — ``file:history`` enumerates versions but does not grant content
          *     access. Authoritative-only like ``/history``; an unknown path/version is 404,
-         *     a traversal-unsafe path is 422 ``invalid_path``, and a malformed version id is
-         *     422 ``invalid_version_id``. The bytes are base64-encoded for JSON transport,
-         *     matching the read route.
+         *     a traversal-unsafe path is 422 ``invalid_path``, a malformed version id is
+         *     422 ``invalid_version_id``, and a version past the read route's cap is 413
+         *     ``file_too_large`` (issue #5044). The bytes are base64-encoded for JSON
+         *     transport, matching the read route.
          */
         get: operations["read_file_version_api_communities__community_id__servers__server_id__files_version_get"];
         put?: never;
@@ -2829,11 +2908,22 @@ export interface paths {
         /**
          * Assign Resource Pack
          * @description Assign a resource pack to a server (server:update, issue #1177).
+         *
+         *     A ``server.properties`` the pack keys would take past 4 MiB, the most the
+         *     Worker reads at start, as written or once the server's next start writes
+         *     its port and RCON settings over it, is 413 ``file_too_large``, before the
+         *     assignment changes (issue #5125).
          */
         post: operations["assign_resource_pack_api_communities__community_id__servers__server_id__resource_pack_post"];
         /**
          * Unassign Resource Pack
          * @description Unassign the resource pack from a server (server:update, issue #1177).
+         *
+         *     A ``server.properties`` past 4 MiB once its pack keys are cleared, as written
+         *     or once the server's next start writes its port and RCON settings over it,
+         *     is 413 ``file_too_large``, before the file or the assignment changes (issue
+         *     #5125). A file the server reads the same once cleared is not written, so
+         *     the assignment is removed whatever the file's size.
          */
         delete: operations["unassign_resource_pack_api_communities__community_id__servers__server_id__resource_pack_delete"];
         options?: never;
@@ -4097,8 +4187,12 @@ export interface components {
         Body_import_server_api_communities__community_id__servers_import_post: {
             /** File */
             file: string;
+            /** Mc Version */
+            mc_version?: string | null;
             /** Name */
             name: string;
+            /** Server Type */
+            server_type?: string | null;
         };
         /** Body_install_plugin_api_communities__community_id__servers__server_id__plugins_post */
         Body_install_plugin_api_communities__community_id__servers__server_id__plugins_post: {

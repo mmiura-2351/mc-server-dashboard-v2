@@ -665,6 +665,9 @@ export const ja: Record<TranslationKey, string> = {
   // four are reachable here.
   "serverDetail.error.configTooLarge":
     "設定の上書きが大きすぎます。全体で64KiB以内に収まるよう、値を短くするか削除してください。",
+  // See en.ts (#5125).
+  "serverDetail.error.propertiesTooLarge":
+    "この変更を適用すると、server.properties がサーバーの起動時に読める上限の 4 MiB を超えます（書き込んだ時点、または次回の起動時にポートと RCON の設定が書き込まれた時点で）。変更は行われていません。ファイルタブで server.properties を短くしてから、もう一度お試しください。",
   "serverDetail.error.configNullValue":
     "値が null になっている上書きがあります。実際の値を入力するか、その行を削除してください。",
   "serverDetail.error.configInvalidShape":
@@ -709,11 +712,12 @@ export const ja: Record<TranslationKey, string> = {
   "backups.health.quarantined": "破損",
   "backups.health.quarantinedTitle":
     "このバックアップのデータは破損していることが判明しています。復元するとワールドが壊れる可能性があります。",
-  // Unreadable (#2374): the archive's bytes are gone, not the world damaged —
-  // nothing can restore it, and the remedy is on the storage side.
+  // Unreadable (#2374): nothing can restore it. Its archive does not read
+  // back, or it holds a file no restore takes, such as a server.properties
+  // past 4 MiB (#5065).
   "backups.health.unreadable": "読み取り不能",
   "backups.health.unreadableTitle":
-    "このバックアップのファイルをストレージから読み出せなかったため、復元できません。壊れているのはワールドではなく、ストレージである可能性が高いです。次に管理者がバックアップの整合性チェックを実行したときに再検査されます。",
+    "このバックアップは復元できません。バックアップファイルをストレージから読み出せなかったか、その中にサーバーが起動に使えないファイルが含まれています。次に管理者がバックアップの整合性チェックを実行したときに再検査されます。",
   "backups.health.unknown": "未検証",
   "backups.health.unknownTitle":
     "このバックアップは検査されていないため、状態は不明です。",
@@ -770,7 +774,7 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーの現在のデータをこのバックアップで上書きします。この操作は元に戻せません。",
   // Hover title on the disabled restore action of an unreadable backup (#2374).
   "backups.restoreUnavailableUnreadable":
-    "このバックアップのファイルをストレージから読み出せなかったため、復元できません。",
+    "このバックアップは復元できません。バックアップファイルをストレージから読み出せなかったか、その中にサーバーが起動に使えないファイルが含まれています。",
   "backups.restoreDialog.prompt": "確認のため RESTORE と入力",
   "backups.restoreDialog.phrase": "RESTORE",
   "backups.restoreDialog.confirm": "バックアップを復元",
@@ -800,6 +804,8 @@ export const ja: Record<TranslationKey, string> = {
     "バックアップを復元する前にサーバーを停止してください。",
   "backups.error.unreadable":
     "このバックアップのファイルをストレージから読み出せなかったため、復元できません。",
+  "backups.error.unrestorable":
+    "このバックアップは復元できません。含まれている server.properties では、このサーバーを起動できません。",
   "backups.error.restoreIncomplete":
     "バックアップは復元されましたが、後続の処理が完了しませんでした。もう一度復元してください。",
   "backups.error.restoreOutcomeUnknown":
@@ -1054,6 +1060,8 @@ export const ja: Record<TranslationKey, string> = {
   "files.history.preview.loading": "バージョンを読み込んでいます…",
   "files.history.preview.error": "このバージョンを読み込めませんでした。",
   "files.history.preview.binary": "このバージョンはプレビューできません。",
+  "files.history.preview.tooLarge":
+    "このバージョンは、プレビューできる4 MiBを超えています。",
   "files.history.showChanges": "変更を表示",
   "files.history.diff.titleToVersion": "{from} から {to} までの変更",
   "files.history.diff.titleToCurrent": "{from} から現在のファイルまでの変更",
@@ -1095,7 +1103,7 @@ export const ja: Record<TranslationKey, string> = {
     "ファイルサイズが512 MiBのアップロード上限を超えています。",
   "files.error.notFound": "ファイルまたはディレクトリが見つかりません。",
   "files.error.fileTooLarge":
-    "ファイルサイズが上限を超えています（アップロード: 512 MiB、編集: 4 MiB）。",
+    "ファイルサイズが上限を超えています（アップロード: 512 MiB、編集: 4 MiB）。server.properties の編集は、次回の起動時にポートと RCON の設定が書き込まれた後も 4 MiB 以内に収まる必要があります。",
   "files.error.invalidPath": "ファイルパスが無効です。",
   "files.error.isDirectory":
     "ディレクトリをファイルとして開くことはできません。",
@@ -1140,7 +1148,9 @@ export const ja: Record<TranslationKey, string> = {
   "files.error.readUnsettled":
     "サーバーがファイルを読み込める状態にありません（起動中・停止中、またはクラッシュしている場合など）。サーバーが稼働中または停止済みになると、このファイルを読み込めます。",
   "files.error.readTooLarge":
-    "サーバーの稼働中に開けるのは4 MiBまでのファイルです。このファイルを開くにはサーバーを停止してください。",
+    "このファイルは、エディターで開ける4 MiBを超えています。代わりにダウンロードしてください。",
+  "files.error.readTooLargeRunning":
+    "このファイルは、エディターで開ける4 MiBを超えています。サーバーを停止してから、ダウンロードしてください。",
   "files.error.generic": "問題が発生しました。もう一度お試しください。",
   "files.dropZone": "ここにファイルをドロップしてアップロード",
   // Multi-select (issue #1462).
@@ -1387,21 +1397,39 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.genericError":
     "サーバーを作成できませんでした。もう一度お試しください。",
   // Import tab.
-  "serverCreate.import.heading": "ZIPエクスポートからインポート",
+  "serverCreate.import.heading": "ZIPからインポート",
+  "serverCreate.import.sourceLabel": "アーカイブの種類",
+  "serverCreate.import.sourceExport": "このシステムのエクスポート",
+  "serverCreate.import.sourceElsewhere":
+    "他の場所のサーバーフォルダーまたはワールド",
   "serverCreate.import.hint":
-    "別のインスタンスからエクスポートしたZIPをアップロードします。下記の名前が適用されます。元のサーバーのEULAへの同意は、そのファイルとともに引き継がれます。設定と定期バックアップの保持も引き継がれます。ただし、上限を超えるメモリ制限など、このインスタンスで許可されない設定は、このインスタンスの既定値になります。スケジュールは無効の状態で引き継がれます。必要なものをスケジュールタブで有効にしてください。サーバーのファイルは、アーカイブの export_metadata.json を含めて合計 8 GiB まで、数は 10,000 未満である必要があります。",
-  "serverCreate.import.fileLabel": "エクスポートアーカイブ（.zip）",
+    "別のインスタンスからエクスポートしたZIPをアップロードします。下記の名前が適用されます。元のサーバーのEULAへの同意は、そのファイルとともに引き継がれます。設定と定期バックアップの保持も引き継がれます。ただし、上限を超えるメモリ制限など、このインスタンスで許可されない設定は、このインスタンスの既定値になります。アーカイブに含まれるスケジュールは無効の状態で引き継がれます。必要なものをスケジュールタブで有効にしてください。サーバーのファイルは、アーカイブの export_metadata.json を含めて合計 8 GiB まで、数は 10,000 未満である必要があります。",
+  "serverCreate.import.hintElsewhere":
+    "server.properties を含むサーバーフォルダー、または level.dat を含むワールドのZIPをアップロードします。サーバーの種類はサーバーフォルダーのファイルから（Forge、Fabric、Paper、Vanilla）、バージョンはワールドの level.dat から判別します。判別できない場合や、別の種類やバージョンでインポートする場合は、種類を選び、必要ならバージョンも選んでください。フォルダーやワールドはZIPの最上位に置くことも、ZIP内のただ1つの最上位フォルダーに入れることもできます。ワールドはサーバーの world/ フォルダーに配置されます。下記の名前が適用され、フォルダーのファイルは eula.txt も含めて引き継がれます。mods/ または plugins/ フォルダーのJARは「プラグイン」タブに表示されます。ZIPのエントリはフォルダーを含めて 10,000 個まで、ファイルは合計 8 GiB まで、mods/ または plugins/ の各JARは 512 MiB までです。",
+  "serverCreate.import.detect": "アーカイブから判別",
+  "serverCreate.import.detectSub": "ファイルとワールドから",
+  "serverCreate.import.fileLabel": "アーカイブ（.zip）",
   "serverCreate.import.submit": "サーバーをインポート",
   "serverCreate.import.importing": "インポートしています…",
   "serverCreate.import.noFile": "インポートするZIPファイルを選択してください。",
   "serverCreate.import.error.invalid_export_metadata":
-    "そのアーカイブは有効なサーバーエクスポートではありません。",
+    "そのアーカイブの export_metadata.json は、このシステムで読み取れる形式ではありません。サーバーは作成されていません。",
+  "serverCreate.import.error.descriptor_present":
+    "そのアーカイブはこのシステムのエクスポートで、種類とバージョンを自身で指定しています。「このシステムのエクスポート」を選択して、もう一度インポートしてください。サーバーは作成されていません。",
+  "serverCreate.import.error.missing_server_type":
+    "そのアーカイブからサーバーの種類を判別できませんでした。ワールドには、どのサーバーで動いていたかの情報がありません。また、サーバーフォルダーのファイルから種類がわからない場合もあります。「他の場所のサーバーフォルダーまたはワールド」を選択し、種類を選んでから、もう一度インポートしてください。サーバーは作成されていません。",
+  "serverCreate.import.error.missing_mc_version":
+    "そのアーカイブのワールドの level.dat からバージョンを判別できませんでした。サーバーの種類を選び、続けてバージョンを選んでから、もう一度インポートしてください。サーバーは作成されていません。",
+  "serverCreate.import.error.unknown_version":
+    "そのアーカイブが指定する、またはそのワールドが持つバージョンは、その種類ではこのシステムで提供されていません（スナップショットなど）。他の場所のサーバーフォルダーまたはワールドの場合は、種類とバージョンを選んでから、もう一度インポートしてください。サーバーは作成されていません。",
+  "serverCreate.import.error.unrecognized_archive_layout":
+    "そのアーカイブはサーバーフォルダーでもワールドでもありません。最上位にも、ただ1つの最上位フォルダーにも、server.properties や level.dat がありません。サーバーは作成されていません。",
   "serverCreate.import.error.invalid_archive":
     "そのファイルをZIPアーカイブとして読み取れませんでした。破損している、途中で切れている、パスワードで保護されている、エントリ名に制御文字が含まれている、または同じパスがファイルとフォルダーの両方になっている可能性があります。サーバーは作成されていません。",
   "serverCreate.import.error.platform_managed_path":
     "そのアーカイブには server.properties/ 配下のファイルが含まれています。server.properties はファイルとして管理されるため、該当のエントリを削除するか移動してからインポートしてください。",
   "serverCreate.import.error.reserved_name":
-    "そのアーカイブの最上位に、名前が .mcsd_generation で始まるエントリがあります。このような名前はプラットフォームが使用するため予約されています。該当のエントリを削除するか名前を変更してからインポートしてください。",
+    "そのアーカイブのサーバーの最上位に、名前が .mcsd_generation で始まるエントリがあります。このような名前はプラットフォームが使用するため予約されています。該当のエントリを削除するか名前を変更してからインポートしてください。",
   "serverCreate.import.error.path_too_deep":
     "そのアーカイブには、128 階層より深いフォルダーにあるエントリが含まれています。浅いフォルダーに移動してからインポートしてください。",
   "serverCreate.import.error.name_too_long":
@@ -1418,7 +1446,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.import.error.seed_failed_deleted":
     "サーバーは作成されましたが、インポートが完了する前に削除されたため、何も残っていません。もう一度インポートしてください。",
   "serverCreate.import.tooLarge":
-    "そのアーカイブはインポートするには大きすぎます。インポートできるのは、ファイルの合計がアーカイブの export_metadata.json を含めて 8 GiB 以下、ファイル数が 10,000 未満、server.properties が 4 MiB 以下のサーバーです。",
+    "そのアーカイブはインポートするには大きすぎます。インポートできるのは、ファイルの合計がアーカイブの export_metadata.json を含めて 8 GiB 以下、ファイル数が 10,000 未満、server.properties が新しいサーバーのポートと RCON の設定を書き込んでも 4 MiB 以下のサーバーです。他の場所のサーバーフォルダーやワールドでは、mods/ または plugins/ フォルダーの各JARも 512 MiB 以下である必要があります。",
   // Modpack tab (issue #4987); see en.ts.
   "serverCreate.modpack.heading": "Modrinth のモッドパックから作成",
   "serverCreate.modpack.hint":
@@ -1449,7 +1477,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.modpack.error.uploadFailed":
     "アップロードが完了する前に止まりました。もう一度試す前にサーバー一覧を確認してください。Modrinth にある大きなパックは、代わりに検索から選んでください。その場合はダッシュボードが自らダウンロードします。",
   "serverCreate.modpack.error.file_too_large":
-    "そのモッドパックは大きすぎます。.mrpack は 512 MiB 以下、エントリ数 10,000 以下、展開後 1 GiB 以下で、overrides 内の jar は 512 MiB 以下、server.properties は 4 MiB 以下である必要があります。サーバーは作成されていません。",
+    "そのモッドパックは大きすぎます。.mrpack は 512 MiB 以下、エントリ数 10,000 以下、展開後 1 GiB 以下で、overrides 内の jar は 512 MiB 以下、server.properties は新しいサーバーのポートと RCON の設定を書き込んでも 4 MiB 以下である必要があります。サーバーは作成されていません。",
   "serverCreate.modpack.error.modpack_too_large":
     "そのモッドパックはインストールする内容が多すぎます。インデックスは 2 MiB 以下、ファイル数は 2,000 以下、ダウンロード量は 2 GiB 以下である必要があります。サーバーは作成されていません。",
   "serverCreate.modpack.error.invalid_archive":
@@ -2261,6 +2289,8 @@ export const ja: Record<TranslationKey, string> = {
     "Bedrock ポートはすでに使用されています。もう一度お試しください。",
   "plugins.error.notFound":
     "{Noun}が見つかりません。削除された可能性があります。",
+  "plugins.error.serverNotFound":
+    "このサーバーはもう存在しないか、アクセスできなくなっています。",
   "plugins.error.jarMissing":
     "{noun}の保存済みファイルが見つかりません。{noun}を削除して、もう一度インストールしてください。",
   "plugins.error.workerUnavailable":

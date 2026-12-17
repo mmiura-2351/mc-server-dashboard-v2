@@ -98,6 +98,20 @@ describe("serverImportErrorPresentation", () => {
     ],
     // An archive the zip reader cannot read at all (issue #3769).
     [422, "invalid_archive", "serverCreate.import.error.invalid_archive"],
+    // What the archive is, and what the request says it is (issue #4988).
+    [422, "descriptor_present", "serverCreate.import.error.descriptor_present"],
+    [
+      422,
+      "missing_server_type",
+      "serverCreate.import.error.missing_server_type",
+    ],
+    [422, "missing_mc_version", "serverCreate.import.error.missing_mc_version"],
+    [422, "unknown_version", "serverCreate.import.error.unknown_version"],
+    [
+      422,
+      "unrecognized_archive_layout",
+      "serverCreate.import.error.unrecognized_archive_layout",
+    ],
     [
       422,
       "platform_managed_path",

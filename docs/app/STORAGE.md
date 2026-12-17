@@ -95,7 +95,7 @@ across servers (FR-VER-3) and contain no Community data.
 │               │   ├── restore-<backup-id>/  # a backup being extracted before publish (Section 4.1)
 │               │   └── write-<id>            # the staged bytes of one single-file write (Section 4.4)
 │               ├── versions/                 # retained per-file versions for rollback (Section 5)
-│               │   └── <relative-file-path>/
+│               │   └── <relative-file-path>/ # fs: a component named <version-id> or <version-id>.meta is led by DEL (Section 5)
 │               │       ├── <version-id>      # an immutable prior content of that file
 │               │       ├── <version-id>.meta # optional: who changed the file away from that version, and how (Section 5)
 │               │       └── ...
@@ -520,7 +520,7 @@ depend on a Worker.
 | `list_backup_entries(community_id, server_id) -> [BackupEntry]` | Enumerate a server's backup archives with their store times | The archives `list_backups` lists, each with `modified_at`: the file's mtime on fs, the object's `LastModified` on the object backend. The row-less archive reclaim (Section 4.3) ages a deleted server's archives by it. |
 | `record_kept_backup(community_id, server_id, BackupKey \| None)` | Record the archive `DeleteServer` keeps | Writes `kept-backup.json` at the server root (Section 2.1) in one atomic step: a temp sibling and a rename on fs, one PUT on object. It replaces any earlier record. `None` records that no archive is kept. |
 | `list_stored_servers() -> [StoredServer]` | Enumerate every server the store holds data for, with its kept-archive record | One entry per `communities/<id>/servers/<id>/` directory or prefix. A name that is not an id is skipped. The record is `None` when the server has none, or one that does not read as a record. The row-less archive reclaim (Section 4.3) reads it for the servers with no row. |
-| `restore_backup(community_id, server_id, BackupKey, *, force=False, fence=None)` | Atomically republish a backup into `current/` | Atomic publish (Section 4). Caller must ensure the server is **stopped** (FR-BAK-4); `Storage` enforces atomicity, the application enforces the stop precondition. A restore replaces `current/`, so it **bumps the working-set generation** like a `commit_snapshot` — otherwise a same-Worker scratch with `held == store` would skip the post-restore hydrate on the next start and boot the PRE-restore world. The publisher is stamped with the `api-restore` sentinel (no producing Worker), so the publish-time guard (Section 8) treats an in-flight stale snapshot from a real Worker as a different-publisher publish and refuses it, closing the restore-clobber window. The extracted backup is validated through the integrity gate: a corrupt backup is refused with `IntegrityCheckError` (carrying the `WorkingSetReport`); `current/` is left untouched. Quarantining the backup is an application-layer concern — the caller receives the report and decides what to do. `force=True` (the `?force=true` API override, operator-only) publishes despite corruption and returns the `WorkingSetReport` so the caller can quarantine and audit. An archive whose bytes do not read back as a `tar.gz` at all — truncated, or damaged gzip/tar framing — raises `ArchiveUnreadableError` whatever `force` says, with `current/` untouched (Section 7.3, `UNREADABLE` vs. `QUARANTINED`). A restore **bypasses the missing-region gate (Section 4.5) by design**: that gate diffs a staged set against the prior `current/` to catch a Worker accidentally dropping live regions, but a backup is a **complete, self-consistent set captured as a whole** — it is the authoritative replacement, not an incremental delta over `current/`, so a backup that legitimately holds fewer regions than the current world (an older/smaller world being restored) is exactly the intended operation and must not be refused. The structural `.mca` integrity gate applies regardless (a backup cannot be *internally* corrupt); only the prior-set partial-loss comparison is skipped. **Restore marker↔flip window:** as in `commit_snapshot`, the generation/publisher marker is written *before* the `current` flip (Section 2 generation marker), so a failure between the two leaves the prior world live at the advanced generation with the `api-restore` publisher: holders of the old generation hydrate it again and an in-flight stale snapshot is refused. The accepted cost: a stopped Worker's unpublished scratch progress is displaced and lost by that hydrate on its next start. The per-server lock serializes the window so no concurrent publish can interleave. A failure *after* the flip — the fs parent-dir fsync, an object pointer write the store applied but whose response was lost — leaves the restored world live at the advanced generation and raises `RestorePartiallyPublishedError` carrying the `WorkingSetReport` and the failure as its `cause`. The caller treats it as a published restore whose later step failed: it quarantines a forced corrupt backup, runs its post-restore steps over the live working set, and audits a forced corrupt restore as published (#3564). On fs a replace of `current` that returned is a known flip, so a failure after it is reported as published with no re-read. A replace that raised may still have renamed (a remote filesystem such as NFS can apply a rename and report it failed), so one read of the link settles it: naming the restored snapshot, it published; naming the prior one, it did not and the failure is re-raised; anything else, or a failed read, is `RestorePublicationUnknownError`. On the object backend a failed pointer write is confirmed by re-reading the pointer (up to 3 reads with a short backoff); when no read answers, `RestorePublicationUnknownError` (same fields) says the restore may have published, and the caller handles it the same way. The copied snapshot is never deleted once its pointer write was attempted. On both backends a failed staging cleanup (on fs, its path probe can itself raise on a failing mount) is logged rather than raised over the outcome on its way out, and the sweep reclaims what is left. `fence` is the caller's async check that it still holds the exclusion it started under (`RestoreBackup` passes its lifecycle lock's, DATABASE.md Section 7), awaited once under the per-server lock after the lock-free extraction and copy and before the generation bump; what it raises propagates with nothing bumped or published. It runs while the lock is held, so it must not wait on anything that can wait on this server's lock; `None` skips it. |
+| `restore_backup(community_id, server_id, BackupKey, *, force=False, fence=None, check_properties=None)` | Atomically republish a backup into `current/` | Atomic publish (Section 4). Caller must ensure the server is **stopped** (FR-BAK-4); `Storage` enforces atomicity, the application enforces the stop precondition. A restore replaces `current/`, so it **bumps the working-set generation** like a `commit_snapshot` — otherwise a same-Worker scratch with `held == store` would skip the post-restore hydrate on the next start and boot the PRE-restore world. The publisher is stamped with the `api-restore` sentinel (no producing Worker), so the publish-time guard (Section 8) treats an in-flight stale snapshot from a real Worker as a different-publisher publish and refuses it, closing the restore-clobber window. The extracted backup is validated through the integrity gate: a corrupt backup is refused with `IntegrityCheckError` (carrying the `WorkingSetReport`); `current/` is left untouched. Quarantining the backup is an application-layer concern — the caller receives the report and decides what to do. `force=True` (the `?force=true` API override, operator-only) publishes despite corruption and returns the `WorkingSetReport` so the caller can quarantine and audit. An archive whose bytes do not read back as a `tar.gz` at all — truncated, or damaged gzip/tar framing — raises `ArchiveUnreadableError` whatever `force` says, with `current/` untouched (Section 7.3, `UNREADABLE` vs. `QUARANTINED`). A restore **bypasses the missing-region gate (Section 4.5) by design**: that gate diffs a staged set against the prior `current/` to catch a Worker accidentally dropping live regions, but a backup is a **complete, self-consistent set captured as a whole** — it is the authoritative replacement, not an incremental delta over `current/`, so a backup that legitimately holds fewer regions than the current world (an older/smaller world being restored) is exactly the intended operation and must not be refused. The structural `.mca` integrity gate applies regardless (a backup cannot be *internally* corrupt); only the prior-set partial-loss comparison is skipped. **Restore marker↔flip window:** as in `commit_snapshot`, the generation/publisher marker is written *before* the `current` flip (Section 2 generation marker), so a failure between the two leaves the prior world live at the advanced generation with the `api-restore` publisher: holders of the old generation hydrate it again and an in-flight stale snapshot is refused. The accepted cost: a stopped Worker's unpublished scratch progress is displaced and lost by that hydrate on its next start. The per-server lock serializes the window so no concurrent publish can interleave. A failure *after* the flip — the fs parent-dir fsync, an object pointer write the store applied but whose response was lost — leaves the restored world live at the advanced generation and raises `RestorePartiallyPublishedError` carrying the `WorkingSetReport` and the failure as its `cause`. The caller treats it as a published restore whose later step failed: it quarantines a forced corrupt backup, runs its post-restore steps over the live working set, and audits a forced corrupt restore as published (#3564). On fs a replace of `current` that returned is a known flip, so a failure after it is reported as published with no re-read. A replace that raised may still have renamed (a remote filesystem such as NFS can apply a rename and report it failed), so one read of the link settles it: naming the restored snapshot, it published; naming the prior one, it did not and the failure is re-raised; anything else, or a failed read, is `RestorePublicationUnknownError`. On the object backend a failed pointer write is confirmed by re-reading the pointer (up to 3 reads with a short backoff); when no read answers, `RestorePublicationUnknownError` (same fields) says the restore may have published, and the caller handles it the same way. The copied snapshot is never deleted once its pointer write was attempted. On both backends a failed staging cleanup (on fs, its path probe can itself raise on a failing mount) is logged rather than raised over the outcome on its way out, and the sweep reclaims what is left. `fence` is the caller's async check that it still holds the exclusion it started under (`RestoreBackup` passes its lifecycle lock's, DATABASE.md Section 7), awaited once under the per-server lock after the lock-free extraction and copy and before the generation bump; what it raises propagates with nothing bumped or published. It runs while the lock is held, so it must not wait on anything that can wait on this server's lock; `None` skips it. `check_properties` is the caller's async check of the staged root `server.properties` file, given its bytes (at most 4 MiB by the member rule, Section 3.3), or `None` when the staging holds none (issue #5115). It is awaited once, without the lock, after the extraction and the integrity gate and before the copy and `fence`; what it raises propagates with nothing bumped or published. `RestoreBackup` refuses there a file that the platform keys it re-applies after the publish, or the server's next start, would take past 4 MiB; `None` skips it. |
 | `delete_backup(community_id, server_id, BackupKey)` | Remove a backup archive | Idempotent. |
 | `open_backup(community_id, server_id, BackupKey, byte_range=None) -> ReadStream` | Stream a stored archive (or one byte range of it) in its native format | Download: yields the archive bytes **verbatim** — the adapter-internal `tar.gz` (Section 2), no recompression. `NotFoundError` for an unknown key. `byte_range` is an **inclusive** `(first, last)` pair the caller has already resolved against `backup_size`, and the stream then yields exactly `last - first + 1` bytes — how a download interrupted mid-transfer resumes. It is a real ranged read (an object-store ranged GET; a filesystem seek), never a prefix discarded off the full stream: serving the tail of a multi-GB archive must not re-read its head. |
 | `put_backup(community_id, server_id, WriteStream) -> BackupKey` | Store an uploaded archive verbatim under a fresh key | Upload: the **application** has already validated the archive (opens, reads to its gzip end, and every member passes the one archive member rule below) before this is called; `Storage` only stores the bytes, so the new backup is restorable through `restore_backup` like a created one. The gate reads each member header as restore does (issue #3828), so a header restore refuses, such as a GNU sparse map that cannot describe a file (issue #3802), is refused at upload too. |
@@ -560,7 +560,8 @@ before the rule or before the cap was lowered (issue #3979), or one written of
 a working set a snapshot ingest took before it held the rule, can hold one.
 Nothing migrates it. The restore answers `409 backup_unreadable` and the
 integrity sweep marks it `unreadable`, as for any archive nothing can be
-restored from. The answer does not say which; the restore's and the sweep's
+restored from. The answer does not say which, but for a root
+`server.properties` past 4 MiB (below); the restore's and the sweep's
 WARNING lines carry the store's reason. Like restore and the probe, the gate reads `\` as an ordinary
 name character, so `world\..\level.dat` is one name (issue #4274). Restore
 writes it under that name on both backends. On object that takes a store that
@@ -746,19 +747,52 @@ only when it is then:
 - at a canonical name, with no empty or `.` segment — `world//level.dat`,
   `world/./level.dat` and `././level.dat` (a second `./` once the root prefix
   is gone) are refused (issue #3574). The one trailing `/` tar writes on a
-  directory member is fine; and
+  directory member is fine;
 - at a name with no NUL — no file system holds one in a name, so no backup the
   platform writes has one. Only a PAX record can carry one, `path` or
   `GNU.sparse.name`, and the rule refuses either. The reason is
   `has a NUL character` (issue #4387). Other control characters
-  stay: a running server can create a name with one.
+  stay: a running server can create a name with one; and
+- for the root `server.properties` file, at most 4 MiB
+  (`archive_member.MAX_SERVER_PROPERTIES_BYTES`, issue #5065), the most the
+  Worker reads at start and the cap the import and the files API hold the file
+  to. A restore of a larger one would leave a server that cannot start. The
+  size is the member's, the one its header gives. The platform keys a restore
+  re-applies after the publish, and the server's next start, can grow a
+  smaller one past 4 MiB, which the servers restore refuses before the publish
+  (below, issue #5115).
+  Every root `server.properties` member is judged, so of several the one a
+  restore keeps, the last, is judged too. A same-named file deeper in the
+  tree is ordinary user data.
 
 An archive holding a refused member reads fine, but nothing can be restored
 from it, so restore and the probe both raise `ArchiveUnreadableError` whatever
 `force` says, with `current/` untouched. The servers seam answers restore with
 `409 backup_unreadable`, and the sweep records `UNREADABLE` (Section 7.3). The
 platform's own producers never emit such a member: the Worker's pack and the fs
-writer name members after real directory entries. An object snapshot can still
+writer name members after real directory entries. The one exception is a root
+`server.properties` past 4 MiB, which a backup holds when its working set did.
+So its refusal alone is `ArchivePropertiesTooLargeError`, an
+`ArchiveUnreadableError` whose restore answer carries a `detail` saying the
+file is past 4 MiB (issue #5065). The restore records the backup `UNREADABLE`
+as for any other, so a later attempt is refused from that verdict without a
+read, and with no `detail`.
+
+A root `server.properties` the rule takes can still leave a server that cannot
+start: after the publish, the servers restore re-applies this server's port,
+RCON keys and resource pack to it (issue #2621), and the server's next start
+writes its port and RCON lines before and after the file's other lines, with
+a fresh 43-character RCON password (issues #4769, #5050). Either can take a
+file near 4 MiB past it. So `restore_backup` hands
+the staged file to the caller's `check_properties` before it publishes, and
+`RestoreBackup` measures the file those keys would give, as published and
+after that start. One past 4 MiB is `RestoredPropertiesTooLargeError`,
+answered `409 backup_unreadable` with a `detail` saying so, with `current/`
+untouched (issue #5115). The backup is not recorded `UNREADABLE`: the verdict
+depends on the server's keys as well as the archive, so neither the probe nor
+the upload gate, which read the archive alone, judges it.
+
+An object snapshot can still
 hold two kinds of legacy key, and the backup and `final.tar.gz` writers leave
 both out (issue #3574):
 
@@ -887,7 +921,7 @@ paths are not part of this Port.
 
 | Operation | Purpose | Notes |
 |---|---|---|
-| `read_file(community_id, server_id, rel_path) -> bytes` | Read one file from `current/` (whole bytes) | `rel_path` is validated against traversal (Section 6). Whole-bytes by design: the small-edit / preview read, and the base64-payload `GET ?path=` route where the bytes *are* the JSON body. A large single-file **download** uses `open_file_stream`. |
+| `read_file(community_id, server_id, rel_path, max_bytes=None) -> bytes` | Read one file from `current/` (whole bytes) | `rel_path` is validated against traversal (Section 6). Whole-bytes by design: the small-edit / preview read, and the base64-payload `GET ?path=` route where the bytes *are* the JSON body. A large single-file **download** uses `open_file_stream`. With `max_bytes`, a larger file is `FileTooLargeToReadError`, judged from its size (an fs `fstat` of the opened file, an object `HEAD`) before any of it is read. An object read also counts the bytes its `GET` delivers and refuses past the cap, since a write can replace the object between the two. The `GET ?path=` route passes the 4 MiB edit cap (#5044). |
 | `open_file_stream(community_id, server_id, rel_path) -> ReadStream` | Open a chunked read stream over one file in `current/` | The per-file analogue of `open_hydrate_source`: a large single-file download streams without buffering the whole file in RAM. Same lease contract — the live snapshot is resolved and the active-reader lease taken on the FIRST iteration, released on finish/early-close/error (Section 4.2). `NotFoundError` for a missing file or unpublished snapshot. |
 | `list_dir(community_id, server_id, rel_path) -> [entry]` | Browse a directory in `current/` | Same path validation. |
 | `write_file(community_id, server_id, rel_path, bytes \| BinaryIO, origin=None)` | Edit one file in `current/`, retaining the prior version | Captures the prior content into `versions/` (Section 5) before overwriting, recording `origin` beside it when one is given. The per-file write is atomic (Section 4.4). A binary file is read once, from where it stands to its end, a chunk at a time: fs copies it into the file it stages under `incoming/`, and object uploads it in 8 MiB parts, each read off the event loop. The plugin install hands over its upload's spool so (issue #3365). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
@@ -1013,7 +1047,7 @@ Serve versioned edits (FR-FILE-3). See Section 5 for the retention scheme.
 | `list_file_versions(community_id, server_id, rel_path) -> [FileVersion]` | List retained prior versions of a file | Ordered newest-first. Each is its `VersionId`, its size in bytes and its origin, or none when no origin reads (Section 5). Versions are storage-only — the ids are enumerated from the backend, not from a DB index (Section 5). |
 | `retain_file_version(community_id, server_id, rel_path) -> VersionId \| None` | Retain a file's current content as a version unless it equals the newest | The capture a running server's edit makes first (Section 5). Returns the captured version's id, or none when it captured none. Records no origin. Never changes `current/`. |
 | `record_file_version_origin(community_id, server_id, rel_path, VersionId, VersionOrigin)` | Record who changed a file away from a version `retain_file_version` captured | Written once the Worker has accepted the running edit the capture was for, so a refused edit names no user. A version no longer in the file's ring, or never in it, gets none, so no sidecar outlives its version (Section 5). |
-| `read_file_version(community_id, server_id, rel_path, VersionId) -> bytes` | Read a specific retained version | For preview/diff before rollback. |
+| `read_file_version(community_id, server_id, rel_path, VersionId, max_bytes=None) -> bytes` | Read a specific retained version | For preview/diff before rollback. With `max_bytes`, a larger version is `FileTooLargeToReadError`, as `read_file` refuses a file; the preview route passes the 4 MiB edit cap (#5044). |
 | `rollback_file(community_id, server_id, rel_path, VersionId, origin=None)` | Restore a file to a retained version | Implemented as a `write_file` of the old content with `origin`, so the pre-rollback content is itself retained (rollback is reversible) and the generation bump + `api-edit` sentinel ride that delegated write. |
 
 ---
@@ -1537,8 +1571,11 @@ process that dies between the file's creation and the rename leaves it in
 `incoming/`, and the sweep reclaims it like any staging leftover (Section
 4.3): at the next startup before the API serves, and on each periodic pass.
 The parent directories that a failed or killed write created stay in
-`current/`, empty: they are ordinary directories, and the Files API deletes
-them. A live write's staged file is pinned by the same
+`current/`, empty. The Files API deletes each of them except the server
+type's content directory itself (`plugins/` on Paper, `mods/` on Fabric and
+Forge; vanilla has none): it refuses to delete or rename that directory
+(`409 content_dir_protected`). Nothing needs to remove it: the server's
+plugins or mods go there. A live write's staged file is pinned by the same
 in-process lease as a transfer's staging directory, so a pass that overlaps
 the write leaves it alone. `incoming/` and the live snapshot are on one
 filesystem, since every snapshot is renamed out of `incoming/` (Section
@@ -2323,11 +2360,25 @@ removed, as the retain's own prune does at a retention of 0, or one the file
 never held, gets none. A
 `.meta` name is not a ring member, so no enumerator takes it for a version. On
 fs, only a regular file at that name is a sidecar. A directory there is the ring
-of a user file named `<version-id>.meta`, so it is neither read nor pruned as a
-sidecar. On the object backend, a capture with an origin costs one more `PUT`,
+of a user file named `<version-id>.meta` from before such a name took a leading
+DEL (below), so it is neither read nor pruned as a sidecar. On the object
+backend, a capture with an origin costs one more `PUT`,
 a running edit's record costs a `HEAD` and a `PUT`, pruning a
 version that has one costs one more `DELETE`, and a history list costs one
 `GET` for each version that has one, issued together, beside its one listing.
+
+**On fs, a ring's path never names a ring entry** (issue #5084). A file's ring
+directory holds its versions and sidecars beside the rings of the paths below
+that name, which exist once the file is replaced by a directory. So in the
+path of a ring, a component named `<version-id>` or `<version-id>.meta` takes a
+leading DEL (0x7F), which no `rel_path` component holds (Section 6). Without
+it, after `cfg` was deleted, the ring of a file `cfg/<id>` was the name where
+`cfg`'s version `<id>` is a file: its second write answered 409, and its
+retain and delete a raw error. Every other component keeps its name, so no
+other ring moved. A ring kept before this for a path with such a component
+stays under its old name and no longer lists. Only a user who typed a version
+id as a name made one. The object backend needs no escape, since a key and a
+prefix of the same name coexist.
 
 **An edit prunes only once it has landed** (issue #4475). `write_file` and
 `delete_file` capture the prior content before the generation bump, but prune
