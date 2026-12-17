@@ -72,6 +72,7 @@ async def test_resolves_server_jar_with_newest_stable_loader_and_installer() -> 
     catalog, _ = _catalog()
     source = await catalog.resolve(ServerType.FABRIC, "1.21.1")
     assert source.url == _server_jar_url("1.21.1", "0.16.5", "1.0.1")
+    assert source.loader_version == "0.16.5"
     # The fabric meta API publishes no checksum for the generated launcher JAR.
     assert source.expected_hash is None
     assert source.hash_algorithm is None

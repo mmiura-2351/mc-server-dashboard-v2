@@ -640,23 +640,31 @@ func TestStartJarLaunchMode(t *testing.T) {
 	}
 }
 
-// A "forge-argsfile" launch mode threads LaunchModeForgeArgsfile onto the spec so
-// the driver runs the install-then-launch sequence (#305).
+// A "forge-argsfile" or "neoforge-argsfile" launch mode threads its execution
+// LaunchMode onto the spec so the driver runs the install-then-launch sequence
+// (#305, #4986).
 func TestStartForgeLaunchMode(t *testing.T) {
-	d := &fakeDriver{}
-	m := newManager(t, d, nil)
-	seedScratch(t, m, s1)
-	cmd := startCmd()
-	cmd.LaunchMode = "forge-argsfile"
+	for name, want := range map[string]execution.LaunchMode{
+		"forge-argsfile":    execution.LaunchModeForgeArgsfile,
+		"neoforge-argsfile": execution.LaunchModeNeoForgeArgsfile,
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := &fakeDriver{}
+			m := newManager(t, d, nil)
+			seedScratch(t, m, s1)
+			cmd := startCmd()
+			cmd.LaunchMode = name
 
-	if res := m.Handle(context.Background(), cmd); !res.Success {
-		t.Fatalf("StartServer = %+v, want success", res)
-	}
-	d.mu.Lock()
-	got := d.started[0].LaunchMode
-	d.mu.Unlock()
-	if got != execution.LaunchModeForgeArgsfile {
-		t.Fatalf("LaunchMode = %v, want LaunchModeForgeArgsfile", got)
+			if res := m.Handle(context.Background(), cmd); !res.Success {
+				t.Fatalf("StartServer = %+v, want success", res)
+			}
+			d.mu.Lock()
+			got := d.started[0].LaunchMode
+			d.mu.Unlock()
+			if got != want {
+				t.Fatalf("LaunchMode = %v, want %v", got, want)
+			}
+		})
 	}
 }
 

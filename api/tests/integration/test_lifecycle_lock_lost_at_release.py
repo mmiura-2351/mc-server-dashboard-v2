@@ -23,6 +23,9 @@ from dataclasses import replace
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
+from mc_server_dashboard_api.servers.adapters.cronsim_next_run_calculator import (
+    CronsimNextRunCalculator,
+)
 from mc_server_dashboard_api.servers.adapters.lifecycle_lock import PgLifecycleLock
 from mc_server_dashboard_api.servers.adapters.store_capacity import (
     UnmeasuredStoreCapacity,
@@ -244,6 +247,7 @@ async def test_an_import_is_returned_although_its_session_ended_after_the_plugin
         create_server=replace(_create_server(uow, store), lifecycle_lock=lock),
         file_store=store,
         bedrock_port_range=_BEDROCK_RANGE,
+        calculator=CronsimNextRunCalculator(),
     )(community_id=CommunityId(community), name="imported", content=io.BytesIO(archive))
 
     assert lock.ended == 1

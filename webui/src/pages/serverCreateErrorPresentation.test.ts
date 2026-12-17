@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   serverCreateErrorPresentation,
   serverImportErrorPresentation,
+  serverModpackErrorPresentation,
 } from "./serverCreateErrorPresentation.ts";
 
 describe("serverCreateErrorPresentation", () => {
@@ -97,6 +98,20 @@ describe("serverImportErrorPresentation", () => {
     ],
     // An archive the zip reader cannot read at all (issue #3769).
     [422, "invalid_archive", "serverCreate.import.error.invalid_archive"],
+    // What the archive is, and what the request says it is (issue #4988).
+    [422, "descriptor_present", "serverCreate.import.error.descriptor_present"],
+    [
+      422,
+      "missing_server_type",
+      "serverCreate.import.error.missing_server_type",
+    ],
+    [422, "missing_mc_version", "serverCreate.import.error.missing_mc_version"],
+    [422, "unknown_version", "serverCreate.import.error.unknown_version"],
+    [
+      422,
+      "unrecognized_archive_layout",
+      "serverCreate.import.error.unrecognized_archive_layout",
+    ],
     [
       422,
       "platform_managed_path",
@@ -154,5 +169,26 @@ describe("serverImportErrorPresentation", () => {
       target: "toast",
       key: "serverCreate.genericError",
     });
+  });
+});
+
+describe("serverModpackErrorPresentation", () => {
+  // A crafted pack names any number of loaders, of any length, and a host of
+  // any length; the toast quotes at most 100 characters of each.
+  it("cuts a long loader list or host short", () => {
+    const long = "x".repeat(100_000);
+    const bounded = `${"x".repeat(100)}…`;
+    const loaders = (names: string[]) =>
+      serverModpackErrorPresentation(422, "unsupported_modpack_loader", {
+        loaders: names,
+      }).params?.loaders;
+
+    expect(loaders([long])).toBe(bounded);
+    expect(loaders(Array(10_000).fill("x"))).toBe(`${"x, ".repeat(33)}x…`);
+    expect(
+      serverModpackErrorPresentation(422, "modpack_host_not_allowed", {
+        host: long,
+      }).params?.host,
+    ).toBe(bounded);
   });
 });

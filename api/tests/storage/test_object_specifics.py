@@ -46,6 +46,7 @@ from mc_server_dashboard_api.storage.adapters.object_store import (
 from mc_server_dashboard_api.storage.domain.errors import (
     ArchiveTooLargeError,
     ArchiveUnreadableError,
+    FileTooLargeToReadError,
     IntegrityCheckError,
     MissingRegionsError,
     ObjectStoreUnavailableError,
@@ -247,6 +248,22 @@ async def test_a_file_of_one_part_is_written_in_one_put(
     [key] = [key for key in store.objects if key.endswith("/m.bin")]
     assert store.objects[key] == data
     assert store.upload_calls.get(key, 0) == multipart_uploads
+
+
+async def test_a_capped_read_counts_the_body_its_head_understated() -> None:
+    """A body past ``max_bytes`` is refused though its HEAD sized it within the
+    cap (issue #5044): a write can replace the object between the read's HEAD
+    and its GET, so the cap holds on the bytes that arrive."""
+
+    store, storage = _store_and_storage()
+    community, server = new_scope()
+    await _publish(storage, community, server, {"f": b"F"})
+    await storage.write_file(community, server, RelPath("m.bin"), io.BytesIO(b"m" * 10))
+    [key] = [key for key in store.objects if key.endswith("/m.bin")]
+    store.declared_sizes[key] = 6
+
+    with pytest.raises(FileTooLargeToReadError):
+        await storage.read_file(community, server, RelPath("m.bin"), max_bytes=6)
 
 
 @pytest.mark.parametrize("phase", [PublishPhase.AFTER_STAGE, PublishPhase.AFTER_MOVE])

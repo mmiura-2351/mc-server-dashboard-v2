@@ -130,6 +130,7 @@ class _BlockingBackupStore(FakeBackupArchiveStore):
         storage_ref: str,
         force: bool = False,
         fence: Callable[[], Awaitable[None]] | None = None,
+        check_properties: Callable[[bytes | None], Awaitable[None]] | None = None,
     ) -> int:
         self.entered.set()
         await self.release.wait()
@@ -139,6 +140,7 @@ class _BlockingBackupStore(FakeBackupArchiveStore):
             storage_ref=storage_ref,
             force=force,
             fence=fence,
+            check_properties=check_properties,
         )
 
 

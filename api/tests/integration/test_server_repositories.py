@@ -47,6 +47,9 @@ from mc_server_dashboard_api.core.adapters.database import create_session_factor
 from mc_server_dashboard_api.fleet.adapters.real_time_events import (
     InProcessRealTimeEvents,
 )
+from mc_server_dashboard_api.servers.adapters.cronsim_next_run_calculator import (
+    CronsimNextRunCalculator,
+)
 from mc_server_dashboard_api.servers.adapters.repositories import (
     SqlAlchemyServerRepository,
 )
@@ -782,7 +785,11 @@ def _export_archive(**overrides: object) -> bytes:
 
 
 def _importer(factory: object) -> ImportServer:
-    return ImportServer(create_server=_creator(factory), file_store=FakeFileStore())
+    return ImportServer(
+        create_server=_creator(factory),
+        file_store=FakeFileStore(),
+        calculator=CronsimNextRunCalculator(),
+    )
 
 
 async def test_import_racing_a_taken_game_port_reports_port_taken(

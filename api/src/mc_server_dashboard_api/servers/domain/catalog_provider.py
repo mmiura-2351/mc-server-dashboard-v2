@@ -9,6 +9,12 @@ from __future__ import annotations
 
 import abc
 from dataclasses import dataclass, field
+from typing import BinaryIO
+
+# The longest project id or slug a catalog request carries, the catalog and
+# modpack routes' (issue #5089) and an import's (issue #5108). Modrinth's ids
+# are 8 characters and its slugs at most 64.
+MAX_PROJECT_ID_CHARS = 64
 
 
 @dataclass(frozen=True)
@@ -137,6 +143,17 @@ class CatalogProvider(abc.ABC):
     ) -> CatalogSearchResponse: ...
 
     @abc.abstractmethod
+    async def search_modpacks(
+        self,
+        *,
+        query: str,
+        loaders: list[str],
+        limit: int = 20,
+        offset: int = 0,
+    ) -> CatalogSearchResponse:
+        """Modpack projects with a version for any of ``loaders``."""
+
+    @abc.abstractmethod
     async def get_project(self, project_id_or_slug: str) -> CatalogProject: ...
 
     @abc.abstractmethod
@@ -170,3 +187,11 @@ class CatalogProvider(abc.ABC):
 
     @abc.abstractmethod
     async def download_file(self, url: str) -> bytes: ...
+
+    @abc.abstractmethod
+    async def download_file_to(
+        self, url: str, out: BinaryIO, *, max_bytes: int
+    ) -> None:
+        """Write the file at ``url`` to ``out``, with the checks
+        :meth:`download_file` makes. A file of more than ``max_bytes`` is
+        :class:`FileTooLargeError`, raised as the bytes received pass it."""

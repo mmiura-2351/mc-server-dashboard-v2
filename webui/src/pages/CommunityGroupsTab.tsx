@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { useReducer, useState } from "react";
 import { ApiError, api } from "../api/client.ts";
 import { attachmentsKeys, groupsKeys } from "../api/communityQueryKeys.ts";
 import { MAX_NAME_LENGTH, nameFits } from "../api/limits.ts";
@@ -35,8 +35,9 @@ const KIND_CLASS: Record<string, string> = {
   whitelist: "whitelist",
 };
 
-// Map a create/rename/add-player rejection to a specific message; otherwise the
-// generic one (groups.py: 409 group_name_exists, 422 invalid_player).
+// Map a create/rename/add-player/lookup rejection to a specific message;
+// otherwise the generic one (groups.py: 409 group_name_exists, 422
+// invalid_player, 404 player_not_found, 502 player_lookup_failed).
 function groupErrorMessage(error: unknown): TranslationKey {
   if (error instanceof ApiError) {
     if (error.reason === "group_name_exists") {
@@ -45,9 +46,20 @@ function groupErrorMessage(error: unknown): TranslationKey {
     if (error.reason === "invalid_player") {
       return "communitySettings.groups.errInvalidPlayer";
     }
+    if (error.reason === "player_not_found") {
+      return "communitySettings.groups.errPlayerNotFound";
+    }
+    if (error.reason === "player_lookup_failed") {
+      return "communitySettings.groups.errLookupFailed";
+    }
   }
   return "communitySettings.groups.error";
 }
+
+// The names a Java Edition account can have. Any other name is answered
+// "not found" without a request, which also keeps a name such as `..` out of
+// the URL path (WEBUI_SPEC.md 6.10).
+const JAVA_NAME = /^[A-Za-z0-9_]{1,16}$/;
 
 // Groups tab (WEBUI_SPEC.md 6.10): op/whitelist groups with create/rename/
 // delete; an expandable detail panel per group manages its players (uuid +
@@ -489,6 +501,67 @@ function PlayerRow({
   );
 }
 
+type PlayerForm = {
+  username: string;
+  uuid: string;
+  // The UUID the last lookup filled in: editing the username clears it, so
+  // Add gets a looked-up pair or a typed one, never a mix. A typed UUID stays.
+  lookedUpUuid: string | null;
+  error: string | null;
+};
+
+type PlayerFormAction =
+  | { type: "editUsername"; value: string }
+  | { type: "editUuid"; value: string }
+  | { type: "lookedUp"; name: string; player: PlayerResponse }
+  | { type: "lookUpFailed"; name: string; error: string }
+  | { type: "error"; error: string | null }
+  | { type: "added" };
+
+const EMPTY_PLAYER_FORM: PlayerForm = {
+  username: "",
+  uuid: "",
+  lookedUpUuid: null,
+  error: null,
+};
+
+// One reducer holds the add-player form, so a lookup answer and an edit apply
+// in the order they happened, whatever the render timing. An answer for a
+// name the user has since edited is dropped, with no message: filling it
+// would overwrite the edit with another account.
+function playerFormReducer(
+  state: PlayerForm,
+  action: PlayerFormAction,
+): PlayerForm {
+  switch (action.type) {
+    case "editUsername":
+      return state.uuid === state.lookedUpUuid
+        ? { ...state, username: action.value, uuid: "", lookedUpUuid: null }
+        : { ...state, username: action.value };
+    case "editUuid":
+      return { ...state, uuid: action.value };
+    case "lookedUp":
+      if (action.name !== state.username.trim()) {
+        return state;
+      }
+      return {
+        username: action.player.username,
+        uuid: action.player.uuid,
+        lookedUpUuid: action.player.uuid,
+        error: null,
+      };
+    case "lookUpFailed":
+      if (action.name !== state.username.trim()) {
+        return state;
+      }
+      return { ...state, error: action.error };
+    case "error":
+      return { ...state, error: action.error };
+    case "added":
+      return EMPTY_PLAYER_FORM;
+  }
+}
+
 function AddPlayerForm({
   communityId,
   groupId,
@@ -499,9 +572,31 @@ function AddPlayerForm({
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
   const queryClient = useQueryClient();
-  const [uuid, setUuid] = useState("");
-  const [username, setUsername] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [{ username, uuid, error }, dispatch] = useReducer(
+    playerFormReducer,
+    EMPTY_PLAYER_FORM,
+  );
+
+  const lookUp = useMutation({
+    mutationFn: (name: string) =>
+      api.get(
+        apiPath("/api/communities/{community_id}/player-profiles/{username}", {
+          community_id: communityId,
+          username: name,
+        }),
+      ),
+    onSuccess: (player, name) => dispatch({ type: "lookedUp", name, player }),
+    onError: (err, name) => {
+      if (onForbidden(err)) {
+        return;
+      }
+      dispatch({
+        type: "lookUpFailed",
+        name,
+        error: t(groupErrorMessage(err)),
+      });
+    },
+  });
 
   const add = useMutation({
     mutationFn: (body: { uuid: string; username: string }) =>
@@ -520,47 +615,73 @@ function AddPlayerForm({
       queryClient.invalidateQueries({
         queryKey: attachmentsKeys.all(communityId),
       });
-      setUuid("");
-      setUsername("");
-      setError(null);
+      dispatch({ type: "added" });
     },
     onError: (err) => {
       if (onForbidden(err)) {
         return;
       }
-      setError(t(groupErrorMessage(err)));
+      dispatch({ type: "error", error: t(groupErrorMessage(err)) });
     },
   });
+
+  const lookUpPlayer = () => {
+    const trimmedName = username.trim();
+    if (!JAVA_NAME.test(trimmedName)) {
+      dispatch({
+        type: "error",
+        error: t("communitySettings.groups.errPlayerNotFound"),
+      });
+      return;
+    }
+    dispatch({ type: "error", error: null });
+    lookUp.mutate(trimmedName);
+  };
 
   const submit = () => {
     const trimmedUuid = uuid.trim();
     const trimmedName = username.trim();
     if (trimmedUuid.length === 0 || trimmedName.length === 0) {
-      setError(t("communitySettings.groups.playerFieldsEmpty"));
+      dispatch({
+        type: "error",
+        error: t("communitySettings.groups.playerFieldsEmpty"),
+      });
       return;
     }
-    setError(null);
+    dispatch({ type: "error", error: null });
     add.mutate({ uuid: trimmedUuid, username: trimmedName });
   };
 
   return (
     <div className="group-add-player">
       <label className="field">
-        {t("communitySettings.groups.uuidLabel")}
-        <input
-          type="text"
-          value={uuid}
-          placeholder={t("communitySettings.groups.uuidPlaceholder")}
-          onChange={(e) => setUuid(e.target.value)}
-        />
-      </label>
-      <label className="field">
         {t("communitySettings.groups.usernameLabel")}
         <input
           type="text"
           value={username}
           placeholder={t("communitySettings.groups.usernamePlaceholder")}
-          onChange={(e) => setUsername(e.target.value)}
+          onChange={(e) =>
+            dispatch({ type: "editUsername", value: e.target.value })
+          }
+        />
+      </label>
+      <button
+        type="button"
+        className="btn"
+        disabled={username.trim().length === 0 || lookUp.isPending}
+        onClick={lookUpPlayer}
+      >
+        {t("communitySettings.groups.lookUp")}
+      </button>
+      <label className="field">
+        {t("communitySettings.groups.uuidLabel")}
+        <input
+          type="text"
+          value={uuid}
+          placeholder={t("communitySettings.groups.uuidPlaceholder")}
+          onChange={(e) =>
+            dispatch({ type: "editUuid", value: e.target.value })
+          }
         />
       </label>
       <button

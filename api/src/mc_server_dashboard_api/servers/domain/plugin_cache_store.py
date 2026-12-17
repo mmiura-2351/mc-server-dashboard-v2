@@ -44,8 +44,15 @@ class PluginCacheStore(abc.ABC):
     """
 
     @abc.abstractmethod
-    async def put(self, sha256: str, stream: ByteStream) -> None:
-        """Store a jar blob under its content address (idempotent dedup)."""
+    async def put(
+        self, sha256: str, stream: ByteStream, *, rewrite: bool = False
+    ) -> None:
+        """Store a jar blob under its content address (idempotent dedup).
+
+        A blob already cached is left as it is, its store time with it, unless
+        ``rewrite``: then it is written again, which restarts its store time,
+        the age the GC's safety window reads (issue #4987).
+        """
 
     @abc.abstractmethod
     def open(self, sha256: str) -> ByteStream:

@@ -59,6 +59,7 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
     RelPath,
     ServerId,
     VersionId,
+    VersionOrigin,
 )
 from tests.storage.fake_s3 import FakeS3Store
 from tests.storage.faulty_s3 import Faults, faulty_s3_factory
@@ -109,7 +110,8 @@ class _Rig:
         await storage.commit_snapshot(handle)
         # Rewriting the file retains its first content as a version.
         await storage.write_file(*self.scope, _FILE, b"motd=new\n")
-        (self.version,) = await storage.list_file_versions(*self.scope, _FILE)
+        (listed,) = await storage.list_file_versions(*self.scope, _FILE)
+        self.version = listed.version_id
         self.backup = await storage.create_backup_from_current(*self.scope)
         self.jar = await storage.put_jar(stream_of(b"jar-bytes"))
         self.begun = await storage.begin_snapshot(*self.scope)
@@ -227,6 +229,9 @@ _CALLS: dict[str, _Call] = {
     # --- file versions (Section 3.5)
     "list_file_versions": lambda r: r.storage.list_file_versions(*r.scope, _FILE),
     "retain_file_version": lambda r: r.storage.retain_file_version(*r.scope, _FILE),
+    "record_file_version_origin": lambda r: r.storage.record_file_version_origin(
+        *r.scope, _FILE, r.version, VersionOrigin(actor_id=None, operation="file:write")
+    ),
     "read_file_version": lambda r: r.storage.read_file_version(
         *r.scope, _FILE, r.version
     ),

@@ -293,7 +293,7 @@ describe("fileReadErrorPresentation", () => {
       { key: "files.error.isDirectory" },
     ],
     [
-      "maps an oversized file to the running-read cap, not the edit cap",
+      "maps an oversized file to the read cap, not the edit cap",
       new ApiError(413, { reason: "file_too_large" }),
       { key: "files.error.readTooLarge" },
     ],
@@ -328,7 +328,7 @@ describe("fileReadErrorPresentation", () => {
       { key: "files.openError" },
     ],
   ])("%s", (_name, error, expected) => {
-    expect(fileReadErrorPresentation(error)).toEqual(expected);
+    expect(fileReadErrorPresentation(error, false)).toEqual(expected);
   });
 });
 
