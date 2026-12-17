@@ -250,6 +250,7 @@ _PORT_METHODS: dict[abc.ABCMeta, tuple[frozenset[str], frozenset[str]]] = {
                 "list_versions",
                 "read_version",
                 "retain_if_changed",
+                "record_origin",
             }
         ),
     ),
@@ -326,6 +327,7 @@ _PORT_METHODS: dict[abc.ABCMeta, tuple[frozenset[str], frozenset[str]]] = {
                 "open_working_set_view",
                 "list_file_versions",
                 "retain_file_version",
+                "record_file_version_origin",
                 "read_file_version",
             }
         ),
@@ -348,10 +350,11 @@ _WRITES_ALLOWED: dict[tuple[str, str], tuple[dict[str, int], str]] = {
         "the create-time seed, under the lifecycle lock taken before the row "
         "commits: no Worker has held the server yet (#4045)",
     ),
-    ("servers/application/export_import.py", "ImportServer.__call__"): (
+    ("servers/application/export_import.py", "publish_working_set"): (
         {"write_file": 1},
-        "publishes the archive in CreateServer's populate callback, inside the "
-        "same lock hold (#4045)",
+        "the publish of a new server's working set, which the import and the "
+        "modpack creation call in CreateServer's populate callback, inside the "
+        "same lock hold (#4045, #4987)",
     ),
     ("servers/application/lifecycle.py", "StartServer.__call__"): (
         {"write_file": 1},

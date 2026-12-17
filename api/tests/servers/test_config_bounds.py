@@ -12,6 +12,10 @@ from mc_server_dashboard_api.servers.domain.config_bounds import (
     ConfigTooLargeError,
     validate_config,
 )
+from mc_server_dashboard_api.servers.domain.memory_limit import (
+    MEMORY_LIMIT_CEILING_MB,
+    MEMORY_LIMIT_CONFIG_KEY,
+)
 
 
 def test_flat_config_passes_unchanged() -> None:
@@ -43,8 +47,10 @@ def test_beyond_depth_cap_is_invalid_shape() -> None:
 
 
 def test_at_size_bound_passes() -> None:
-    # One key whose value pads the serialization to exactly the ceiling.
-    overhead = len('{"k": ""}')
+    # One key whose value pads the serialization to exactly the ceiling, with
+    # the widest memory limit counted in (issue #5082).
+    widest = f', "{MEMORY_LIMIT_CONFIG_KEY}": {MEMORY_LIMIT_CEILING_MB}'
+    overhead = len('{"k": ""}') + len(widest)
     value = "a" * (MAX_CONFIG_BYTES - overhead)
     config = {"k": value}
     assert validate_config(config) is config

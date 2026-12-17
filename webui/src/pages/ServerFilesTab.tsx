@@ -28,7 +28,13 @@
  * file back via `files/rollback`, refreshing both the content and the list.
  */
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import type { StructuredPatchHunk } from "diff";
 import { zip } from "fflate";
 import {
   useCallback,
@@ -53,6 +59,7 @@ import {
   MAX_DOWNLOAD_BYTES,
   saveUrlAs,
 } from "../api/download.ts";
+import { MAX_EDIT_BYTES } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { isComposing } from "../components/isComposing.ts";
@@ -62,11 +69,17 @@ import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { UploadProgress } from "../components/UploadProgress.tsx";
 import { useUploadProgress } from "../components/useUploadProgress.ts";
-import { humanizeBytes } from "../format.ts";
+import { humanizeBytes, shortId } from "../format.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
+import { operationLabel } from "./auditShared.tsx";
+import {
+  base64ByteLength,
+  diffFileContents,
+  type FileDiff,
+} from "./fileDiff.ts";
 import {
   type DecodedText,
   decodeBase64Text,
@@ -80,6 +93,8 @@ import {
   fileReadErrorPresentation,
   fileRollbackErrorPresentation,
   fileSaveErrorPresentation,
+  fileTooLargePresentation,
+  fileVersionReadErrorPresentation,
 } from "./serverFilesErrorPresentation.ts";
 import {
   atRestWriteRefusal,
@@ -87,6 +102,7 @@ import {
   normalizeState,
   serverAssignedKey,
 } from "./serverState.ts";
+import { isModLoader } from "./serverType.ts";
 import { useFileBrowserParams } from "./urlState.ts";
 import { type NavState, useNavHistory } from "./useNavHistory.ts";
 
@@ -103,6 +119,7 @@ type DirEntry = components["schemas"]["DirEntryResponse"];
 type ServerResponse = components["schemas"]["ServerResponse"];
 type SearchResult = components["schemas"]["SearchResponse"];
 type FileVersions = components["schemas"]["FileVersionsResponse"];
+type FileVersion = components["schemas"]["FileVersionResponse"];
 type FileDownloadGrant = components["schemas"]["FileDownloadGrantResponse"];
 
 /** Only a regular file can be opened and only a directory browsed into. */
@@ -121,7 +138,7 @@ function isContentDirProtected(error: unknown): boolean {
 
 /** The loader-aware noun for the managed-content tab (Mods vs Plugins). */
 function contentTabNoun(serverType: string): string {
-  return serverType === "fabric" || serverType === "forge"
+  return isModLoader(serverType)
     ? t("serverDetail.tab.mods")
     : t("serverDetail.tab.plugins");
 }
@@ -2585,8 +2602,17 @@ function Viewer({
         { signal },
       ) as Promise<FileContent>,
   });
+  // While a rollback of the file is in flight, the text in view is the one it
+  // replaces, so no viewer of the file takes typing or a Save (#5117). This
+  // includes one reopened since the rollback started: its draft is out of the
+  // rollback's reach, so it gets none.
+  const rollingBack =
+    useIsMutating({
+      mutationKey: rollbackKey(communityId, serverId, path),
+    }) > 0;
 
   const save = useMutation({
+    mutationKey: saveKey(communityId, serverId, path),
     // Written back in the charset the file was read in (issue #2851).
     mutationFn: async ({ text, charset }: DecodedText) => {
       const content_base64 = encodeTextBase64(text, charset);
@@ -2628,6 +2654,22 @@ function Viewer({
     draft === null &&
     content.error instanceof ApiError &&
     content.error.status === 404;
+  // A read refused for its size, the first or a refetch, says the file is over
+  // the 4 MiB the API reads (#5044). The head stays, for its Download and
+  // History, and the cached content, from before a rollback to a version over
+  // 4 MiB say, is neither shown nor offered to a Save. A draft keeps the
+  // editor, as for a file gone. A refetch of a read that left no data forgets
+  // its error, so the last settled read's verdict is kept: the head and an
+  // open History drawer stay through a rollback or a focus refetch.
+  const refusedForSize =
+    content.error instanceof ApiError && content.error.status === 413;
+  const [settledTooLarge, setSettledTooLarge] = useState(refusedForSize);
+  if (contentState.kind !== "pending" && refusedForSize !== settledTooLarge) {
+    setSettledTooLarge(refusedForSize);
+  }
+  const contentTooLarge =
+    draft === null &&
+    (contentState.kind === "pending" ? settledTooLarge : refusedForSize);
 
   // A 403 read means the cached capabilities are stale (#3361).
   useEffect(() => {
@@ -2636,22 +2678,37 @@ function Viewer({
     }
   }, [content.isError, content.error, onForbidden]);
 
-  if (contentState.kind === "pending") {
+  // Whether a read has put the file's content in view. A rollback drops the
+  // cached content, so the read after it is pending again (#5117): the head,
+  // and an open History drawer, stay through it.
+  const [shown, setShown] = useState(false);
+  if (contentState.kind === "data" && !shown) {
+    setShown(true);
+  }
+
+  if (contentState.kind === "pending" && !contentTooLarge && !shown) {
     return <p className="sub">{t("files.loading")}</p>;
   }
   // Error when there is nothing to show (initial load failed) or the file is
   // gone. Any other failed background refetch retains `data`, so the cached
   // content keeps rendering through transient API blips (#1805).
-  if (contentState.kind === "error" || contentGone) {
-    const presentation = fileReadErrorPresentation(content.error);
+  if (!contentTooLarge && (contentState.kind === "error" || contentGone)) {
+    const presentation = fileReadErrorPresentation(content.error, running);
     return (
       <p className="field-error">{t(presentation.key, presentation.params)}</p>
     );
   }
 
-  const decoded = isProbablyText(contentState.data.content_base64)
-    ? decodeBase64Text(contentState.data.content_base64, { path, mcVersion })
-    : null;
+  // The current file's content (base64), or `null` when it is too large or
+  // read again after a rollback.
+  const current =
+    contentState.kind === "data" && !contentTooLarge
+      ? contentState.data.content_base64
+      : null;
+  const decoded =
+    current !== null && isProbablyText(current)
+      ? decodeBase64Text(current, { path, mcVersion })
+      : null;
   const isText = decoded !== null;
   const downloadName = path.split("/").at(-1) ?? path;
 
@@ -2705,7 +2762,7 @@ function Viewer({
             <button
               type="button"
               className="btn sm primary"
-              disabled={draft === null || save.isPending || held}
+              disabled={draft === null || save.isPending || held || rollingBack}
               aria-describedby={held ? heldId : undefined}
               onClick={() =>
                 draft !== null &&
@@ -2731,21 +2788,32 @@ function Viewer({
           communityId={communityId}
           serverId={serverId}
           mcVersion={mcVersion}
+          currentContent={
+            current === null && !contentTooLarge ? undefined : current
+          }
           canRollback={can("file:rollback", { serverId })}
           running={running}
           held={held}
           heldReason={heldReason}
           onClose={() => setHistoryOpen(false)}
           onRolledBack={(versionId) => {
-            // A previewed version's text is known: it replaces the cached one
-            // before the draft goes, as a save's does (#4097).
+            // A version's text the drawer read, for a preview or a diff, is
+            // known: it replaces the cached one before the draft goes, as a
+            // save's does (#4097). Any other version drops the cached text,
+            // which is from before the rollback: the viewer, this one or one
+            // reopened, waits for the read and shows its text or its error.
+            // A viewer reopened while the rollback was in flight took no
+            // typing, so it holds no draft. No text from before the rollback
+            // is offered to a Save (#5117).
             const restored = queryClient.getQueryData<FileContent>(
               versionContentKey(communityId, serverId, path, versionId),
             );
             if (restored !== undefined) {
               queryClient.setQueryData(contentKey, restored);
+              queryClient.invalidateQueries({ queryKey: contentKey });
+            } else {
+              queryClient.resetQueries({ queryKey: contentKey });
             }
-            queryClient.invalidateQueries({ queryKey: contentKey });
             setDraft(null);
           }}
           onChangeError={(error, refresh) =>
@@ -2758,7 +2826,15 @@ function Viewer({
           }
         />
       )}
-      {isText ? (
+      {current === null ? (
+        contentTooLarge ? (
+          <p className="field-error">
+            {t(fileTooLargePresentation(running).key)}
+          </p>
+        ) : (
+          <p className="sub">{t("files.loading")}</p>
+        )
+      ) : isText ? (
         <>
           {running && canEdit && (
             <p className="field-hint">{t("files.runningNotice")}</p>
@@ -2771,10 +2847,10 @@ function Viewer({
           <textarea
             className="file-editor"
             spellCheck={false}
-            readOnly={!canEdit}
+            readOnly={!canEdit || rollingBack}
             aria-label={t("files.editorLabel")}
             value={draft ?? decoded.text}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={rollingBack ? undefined : (e) => setDraft(e.target.value)}
           />
         </>
       ) : (
@@ -2802,11 +2878,267 @@ function versionContentKey(
   return ["files", "version", communityId, serverId, path, versionId];
 }
 
+/** The key of a file's rollback, which its viewers wait on (#5117). */
+function rollbackKey(communityId: string, serverId: string, path: string) {
+  return ["files", "rollback", communityId, serverId, path];
+}
+
+/** The key of a file's save, which its rollback waits on (#5117). */
+function saveKey(communityId: string, serverId: string, path: string) {
+  return ["files", "save", communityId, serverId, path];
+}
+
+/** One version's content read, shared by the preview and the diff view. */
+function versionContentQuery(
+  communityId: string,
+  serverId: string,
+  path: string,
+  versionId: string | null,
+) {
+  return {
+    queryKey: versionContentKey(communityId, serverId, path, versionId),
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      api.get(
+        `${filesBase(communityId, serverId)}/version?path=${encodeURIComponent(path)}&version_id=${encodeURIComponent(versionId ?? "")}` as never,
+        { signal },
+      ) as Promise<FileContent>,
+  };
+}
+
+/** One change in the History drawer: a version and what replaced it. */
+interface FileChange {
+  /** The content from just before the change. */
+  before: FileVersion;
+  /** The next newer version, or `null` for the newest: then the current file. */
+  after: FileVersion | null;
+  /**
+   * The current file's content (base64) when the change was opened, or `null`
+   * when it is too large to read (#5044).
+   */
+  current: string | null;
+}
+
+/** The most diff lines the view renders; the rest are counted. */
+const MAX_DIFF_LINES = 1000;
+
+/**
+ * A change's line diff as text (#4989): a unified diff, each line prefixed
+ * `+`, `-` or a space, so colour is not the only signal.
+ */
+function DiffLines({ hunks }: { hunks: StructuredPatchHunk[] }) {
+  const lines = hunks.flatMap((hunk) => [
+    `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`,
+    ...hunk.lines,
+  ]);
+  return (
+    <>
+      <pre className="file-diff">
+        {lines.slice(0, MAX_DIFF_LINES).map((line, index) => (
+          <span
+            // biome-ignore lint/suspicious/noArrayIndexKey: lines are positional and can repeat
+            key={index}
+            className={
+              line.startsWith("+")
+                ? "file-diff-add"
+                : line.startsWith("-")
+                  ? "file-diff-del"
+                  : line.startsWith("@@")
+                    ? "file-diff-hunk"
+                    : undefined
+            }
+          >
+            {line.startsWith("\\")
+              ? `\\ ${t("files.history.diff.noNewline")}`
+              : line}
+            {"\n"}
+          </span>
+        ))}
+      </pre>
+      {lines.length > MAX_DIFF_LINES && (
+        <p className="sub">
+          {t("files.history.diff.more", {
+            count: lines.length - MAX_DIFF_LINES,
+          })}
+        </p>
+      )}
+    </>
+  );
+}
+
+/**
+ * What one change did to the file (#4989), from its version to the next newer
+ * one or the current file. The sizes are checked before any read: a side over
+ * the edit cap is neither read nor compared.
+ */
+function ChangeDiff({
+  change,
+  path,
+  communityId,
+  serverId,
+  mcVersion,
+  onClose,
+}: {
+  change: FileChange;
+  path: string;
+  communityId: string;
+  serverId: string;
+  mcVersion: string;
+  onClose: () => void;
+}) {
+  const { before, after, current } = change;
+  const beforeSize = before.size;
+  // A current file too large to read is over the cap, of no size known here.
+  const afterSize =
+    after !== null
+      ? after.size
+      : current !== null
+        ? base64ByteLength(current)
+        : null;
+  const oversized =
+    beforeSize > MAX_EDIT_BYTES ||
+    afterSize === null ||
+    afterSize > MAX_EDIT_BYTES;
+  const beforeRead = useQuery({
+    ...versionContentQuery(communityId, serverId, path, before.version_id),
+    enabled: !oversized,
+  });
+  const afterRead = useQuery({
+    ...versionContentQuery(
+      communityId,
+      serverId,
+      path,
+      after?.version_id ?? null,
+    ),
+    enabled: !oversized && after !== null,
+  });
+  const beforeContent = beforeRead.data?.content_base64;
+  const afterContent =
+    after === null ? (current ?? undefined) : afterRead.data?.content_base64;
+  // A read the API refused for its size is too large as well (#5044).
+  const tooLarge =
+    oversized ||
+    [beforeRead.error, afterRead.error].some(
+      (error) => error instanceof ApiError && error.status === 413,
+    );
+  const failed =
+    (beforeContent === undefined && beforeRead.isError) ||
+    (afterContent === undefined && afterRead.isError);
+
+  const [diff, setDiff] = useState<FileDiff | null>(null);
+  useEffect(() => {
+    if (beforeContent === undefined || afterContent === undefined) {
+      return;
+    }
+    // Run after the next frame, so "Comparing…" paints before the diff,
+    // bounded by its edit length, holds the main thread.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const frame = requestAnimationFrame(() => {
+      timer = setTimeout(() =>
+        setDiff(
+          diffFileContents(beforeContent, afterContent, { path, mcVersion }),
+        ),
+      );
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, [beforeContent, afterContent, path, mcVersion]);
+
+  const sizes = afterSize !== null && (
+    <p className="sub">
+      {t("files.history.diff.sizes", {
+        before: humanizeBytes(beforeSize),
+        after: humanizeBytes(afterSize),
+      })}
+    </p>
+  );
+  const from = versionDate(before.version_id).toLocaleString();
+  return (
+    <Modal
+      open
+      title={
+        after === null
+          ? t("files.history.diff.titleToCurrent", { from })
+          : t("files.history.diff.titleToVersion", {
+              from,
+              to: versionDate(after.version_id).toLocaleString(),
+            })
+      }
+      onClose={onClose}
+      footer={
+        <button type="button" className="btn ghost" onClick={onClose}>
+          {t("files.history.diff.close")}
+        </button>
+      }
+    >
+      <p className="field-hint">{t("files.history.diff.scope")}</p>
+      {tooLarge ? (
+        <>
+          <p className="sub">
+            {t("files.history.diff.tooLarge", {
+              limit: humanizeBytes(MAX_EDIT_BYTES),
+            })}
+          </p>
+          {sizes}
+        </>
+      ) : failed ? (
+        <p className="field-error">{t("files.history.diff.error")}</p>
+      ) : diff === null ? (
+        <p className="sub">{t("files.history.diff.loading")}</p>
+      ) : diff.kind === "binary" ? (
+        <>
+          <p className="sub">{t("files.history.diff.binary")}</p>
+          {sizes}
+        </>
+      ) : diff.kind === "tooDifferent" ? (
+        <p className="sub">{t("files.history.diff.tooDifferent")}</p>
+      ) : diff.kind === "bytesOnly" ? (
+        <>
+          <p className="sub">{t("files.history.diff.bytesOnly")}</p>
+          {sizes}
+        </>
+      ) : diff.hunks.length === 0 ? (
+        <p className="sub">{t("files.history.diff.identical")}</p>
+      ) : (
+        <DiffLines hunks={diff.hunks} />
+      )}
+    </Modal>
+  );
+}
+
+/**
+ * Who changed the file away from a version, and how (#4989): the username, or
+ * the shortened id of a user who no longer exists, and the operation's audit
+ * label. A version with no recorded origin says so.
+ */
+function ChangeOrigin({ version }: { version: FileVersion }) {
+  if (version.operation === null) {
+    return (
+      <span className="sub files-history-origin">
+        {t("files.history.notRecorded")}
+      </span>
+    );
+  }
+  const author =
+    version.changed_by_username ??
+    (version.changed_by !== null ? shortId(version.changed_by) : null);
+  return (
+    <span className="files-history-origin">
+      {author !== null && (
+        <span title={version.changed_by ?? undefined}>{author}</span>
+      )}
+      <span className="badge">{operationLabel(version.operation)}</span>
+    </span>
+  );
+}
+
 function HistoryDrawer({
   path,
   communityId,
   serverId,
   mcVersion,
+  currentContent,
   canRollback,
   running,
   held,
@@ -2819,6 +3151,12 @@ function HistoryDrawer({
   communityId: string;
   serverId: string;
   mcVersion: string;
+  /**
+   * The current file's content (base64): the newest change's other side, or
+   * `null` when it is too large to read (#5044), or `undefined` while it is
+   * read again after a rollback (#5117).
+   */
+  currentContent: string | null | undefined;
   canRollback: boolean;
   /** Not at rest: a rollback republishes the at-rest copy, so none (#4147). */
   running: boolean;
@@ -2836,6 +3174,8 @@ function HistoryDrawer({
   // The version selected for a read-only content preview, or `null` when the
   // preview is closed. Keyed query fetches only while a version is selected.
   const [previewing, setPreviewing] = useState<string | null>(null);
+  // The change whose diff is open, or `null` when none is.
+  const [comparing, setComparing] = useState<FileChange | null>(null);
   // Why the confirm is held, if it is: the rollback's own words while the
   // server is not at rest (#4147), the release reason while it is held.
   const refusalReason: TranslationKey | null = running
@@ -2844,6 +3184,13 @@ function HistoryDrawer({
       ? heldReason
       : null;
   const refusalId = useId();
+  // A rollback of the file in flight, from this drawer or one closed since,
+  // holds the confirm, and so does a save in flight: one that answered after
+  // the rollback would put the text from before it back (#5117).
+  const busy =
+    useIsMutating({ mutationKey: rollbackKey(communityId, serverId, path) }) +
+      useIsMutating({ mutationKey: saveKey(communityId, serverId, path) }) >
+    0;
 
   const historyKey = ["files", "history", communityId, serverId, path];
   const history = useQuery({
@@ -2856,18 +3203,14 @@ function HistoryDrawer({
   });
 
   const preview = useQuery({
-    queryKey: versionContentKey(communityId, serverId, path, previewing),
+    ...versionContentQuery(communityId, serverId, path, previewing),
     enabled: previewing !== null,
-    queryFn: ({ signal }) =>
-      api.get(
-        `${filesBase(communityId, serverId)}/version?path=${encodeURIComponent(path)}&version_id=${encodeURIComponent(previewing ?? "")}` as never,
-        { signal },
-      ) as Promise<FileContent>,
   });
   const historyState = classifyQueryResult(history);
   const previewState = classifyQueryResult(preview);
 
   const rollback = useMutation({
+    mutationKey: rollbackKey(communityId, serverId, path),
     mutationFn: (versionId: string) =>
       api.post(
         `${filesBase(communityId, serverId)}/rollback?path=${encodeURIComponent(path)}` as never,
@@ -2918,20 +3261,36 @@ function HistoryDrawer({
         <p className="sub">{t("files.history.empty")}</p>
       ) : (
         <ul className="files-history-list">
-          {historyState.data.versions.map((versionId) => (
-            <li key={versionId} className="files-history-row">
+          {historyState.data.versions.map((version, index, versions) => (
+            <li key={version.version_id} className="files-history-row">
               <button
                 type="button"
                 className="link files-history-date"
-                onClick={() => setPreviewing(versionId)}
+                onClick={() => setPreviewing(version.version_id)}
               >
-                {versionDate(versionId).toLocaleString()}
+                {versionDate(version.version_id).toLocaleString()}
+              </button>
+              <ChangeOrigin version={version} />
+              <button
+                type="button"
+                className="btn sm ghost"
+                disabled={index === 0 && currentContent === undefined}
+                onClick={() =>
+                  // Newest first: the next newer version is the row above.
+                  setComparing({
+                    before: version,
+                    after: index === 0 ? null : versions[index - 1],
+                    current: currentContent ?? null,
+                  })
+                }
+              >
+                {t("files.history.showChanges")}
               </button>
               {canRollback && (
                 <button
                   type="button"
                   className="btn sm ghost"
-                  onClick={() => setConfirming(versionId)}
+                  onClick={() => setConfirming(version.version_id)}
                 >
                   {t("files.history.rollback")}
                 </button>
@@ -2957,7 +3316,7 @@ function HistoryDrawer({
               <button
                 type="button"
                 className="btn danger"
-                disabled={rollback.isPending || refusalReason !== null}
+                disabled={busy || refusalReason !== null}
                 aria-describedby={
                   refusalReason !== null ? refusalId : undefined
                 }
@@ -3004,7 +3363,9 @@ function HistoryDrawer({
                the cached preview keeps rendering through transient
                blips (#1805). */
           previewState.kind === "error" ? (
-            <p className="field-error">{t("files.history.preview.error")}</p>
+            <p className="field-error">
+              {t(fileVersionReadErrorPresentation(preview.error).key)}
+            </p>
           ) : isProbablyText(previewState.data.content_base64) ? (
             <textarea
               className="file-editor"
@@ -3022,6 +3383,16 @@ function HistoryDrawer({
             <p className="sub">{t("files.history.preview.binary")}</p>
           )}
         </Modal>
+      )}
+      {comparing !== null && (
+        <ChangeDiff
+          change={comparing}
+          path={path}
+          communityId={communityId}
+          serverId={serverId}
+          mcVersion={mcVersion}
+          onClose={() => setComparing(null)}
+        />
       )}
     </Modal>
   );

@@ -60,6 +60,9 @@ from mc_server_dashboard_api.fleet.adapters.real_time_events import (
 from mc_server_dashboard_api.servers.adapters import (
     lifecycle_lock as lifecycle_lock_mod,
 )
+from mc_server_dashboard_api.servers.adapters.cronsim_next_run_calculator import (
+    CronsimNextRunCalculator,
+)
 from mc_server_dashboard_api.servers.adapters.file_store import StorageFileStoreAdapter
 from mc_server_dashboard_api.servers.adapters.lifecycle_lock import PgLifecycleLock
 from mc_server_dashboard_api.servers.adapters.unit_of_work import (
@@ -80,6 +83,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerCreationIncompleteError,
     WorkingSetSeedFailedError,
 )
+from mc_server_dashboard_api.servers.domain.file_store import VersionOrigin
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
@@ -151,6 +155,7 @@ class _ParkingFileStore(StorageFileStoreAdapter):
         server_id: ServerId,
         rel_path: str,
         content: bytes | BinaryIO,
+        origin: VersionOrigin | None = None,
     ) -> None:
         if rel_path == self._park_at and not self.parked.is_set():
             self.server_id = server_id
@@ -161,6 +166,7 @@ class _ParkingFileStore(StorageFileStoreAdapter):
             server_id=server_id,
             rel_path=rel_path,
             content=content,
+            origin=origin,
         )
 
 
@@ -178,6 +184,7 @@ class _FailingFileStore(StorageFileStoreAdapter):
         server_id: ServerId,
         rel_path: str,
         content: bytes | BinaryIO,
+        origin: VersionOrigin | None = None,
     ) -> None:
         if rel_path == self._fail_at:
             raise OSError("forced storage write failure")
@@ -186,6 +193,7 @@ class _FailingFileStore(StorageFileStoreAdapter):
             server_id=server_id,
             rel_path=rel_path,
             content=content,
+            origin=origin,
         )
 
 
@@ -364,7 +372,11 @@ def _begin_creation(
             )
         )
         return task, file_store, True
-    importer = ImportServer(create_server=create, file_store=file_store)
+    importer = ImportServer(
+        create_server=create,
+        file_store=file_store,
+        calculator=CronsimNextRunCalculator(),
+    )
     task = asyncio.create_task(
         importer(
             community_id=community_id, name="survival", content=io.BytesIO(_archive())
@@ -521,9 +533,11 @@ async def test_a_start_after_a_failed_creation_is_refused(
         sleep=RecordingSleep(returns=3),
     )
     creation = (
-        ImportServer(create_server=create, file_store=file_store)(
-            community_id=community_id, name="survival", content=io.BytesIO(_archive())
-        )
+        ImportServer(
+            create_server=create,
+            file_store=file_store,
+            calculator=CronsimNextRunCalculator(),
+        )(community_id=community_id, name="survival", content=io.BytesIO(_archive()))
         if failure == "import"
         else create(
             community_id=community_id,

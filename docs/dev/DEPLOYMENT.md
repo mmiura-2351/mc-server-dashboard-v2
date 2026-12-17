@@ -1156,6 +1156,19 @@ add up.
   import at its caps holds about 16 GiB there, its upload and its members. They
   take an archive-upload slot first, so at most four archive uploads hold one
   at once.
+- When this directory fills (`ENOSPC`, or `EDQUOT` for a quota) while a
+  server import decompresses its members, the import answers 507
+  `insufficient_storage`, with no server created, and the API logs a WARNING
+  naming the errno and the directory. When it fills while an upload's part is
+  spooled, on any upload route, the request still answers 400 `bad_request`
+  and the log names no errno (issue #5056). Either way, free space and send it
+  again.
+- A creation from a modpack (Section 13) holds its `.mrpack` there, as an
+  upload's part or, for a pack picked on Modrinth, as the API downloaded it:
+  up to 512 MiB. Beside it, until the request ends, are the pack's members,
+  unpacked, up to 1 GiB, and the files it downloads that are not jars. It
+  takes an archive-upload slot before it downloads or unpacks anything, as the
+  extract and the import do; an uploaded part is spooled before that, as above.
 - A backup's `.tar.gz` is built there whole, uploaded, then deleted: a backup of
   N bytes needs about 2N free while it is made, and N afterwards. A server
   delete packs its `final.tar.gz` the same way.
@@ -1504,6 +1517,19 @@ A server whose working set has **no** `server.properties` at launch gets the
 whole file a new server is created with. Anything else at the name — a link or
 another entry that is not a regular file, one larger than 4 MiB, a permission
 problem — fails the start with an error naming the file, and nothing is written.
+The seed grows the file: the worker writes its lines both before and after
+the file's other lines (issue #5050), so a file that already holds them grows
+by one more copy, 109 bytes with a five-digit port, by the difference where
+its RCON password is shorter than the seed's 43 characters, and by up to 3
+bytes that close its last line. So the API refuses a write
+that would leave the file over 4 MiB, as written or once that seed is written
+over it, before it changes anything (issues #5115, #5125): a settings `PATCH`,
+a resource-pack assign or unassign and a file-editor save answer `413
+file_too_large`, as do an import and a creation from a modpack before the
+server exists, and a restore answers `409 backup_unreadable`. A file uploaded,
+renamed or rolled back onto that name in the Files tab, or edited outside the
+API, is not measured so; if it is past 4 MiB at launch, or the start's seed
+takes it past, the start fails as above.
 
 **The exception: a server with no assigned port.** A row with `game_port = NULL`
 (see below) has no seed, so its start writes nothing. The worker publishes the
@@ -2957,51 +2983,115 @@ A whole server moves in and out as a single ZIP archive:
   is refused as well (409 `export_metadata_too_large`, issue #5025), before
   any byte is sent, and so is its download grant. The import would refuse the
   archive, and the export never leaves a plugin row out to fit it. Removing
-  some of the server's plugins or mods makes it exportable again. A server
+  some of the server's plugins or mods, or of its schedules when the export
+  carries them (below), makes it exportable again. An export that carries
+  more than the 1,000 schedules the import re-creates is refused the same
+  way (409 `export_too_many_schedules`, issue #4988); deleting some of the
+  server's schedules makes it exportable again. A server
   whose archive would pass the import's caps (below) is refused the same way:
   more than 9,999 files is 409 `export_too_many_files`, and files that with
   the `export_metadata.json` take more than 8 GiB are 409 `export_too_large`
   (issue #4988). The export and its download grant list the working set to
   count them, at the sizes the listings give, and read no file. A backup
-  download keeps a copy of a server of too many files, and the Files tab's
-  folder download of any server; neither is importable.
+  download keeps a copy of a server of too many files whose files take at most
+  8 GiB and number, with its folders, at most 1,000,000, a backup's own caps,
+  and the Files tab's folder download of any server; neither is importable. A
+  server refused for too many files may be past a backup's caps as well.
 - **Import** — `POST /api/communities/{community_id}/servers/import` takes a multipart
   ZIP upload, creates a fresh server (auto-assigned game port; EULA is **not**
   implied — the imported working set carries its own `eula.txt` if any), and
   publishes the archive contents as the new server's initial working set. The new
-  server's `name` comes from the request, not the archive.
+  server's `name` comes from the request, not the archive. The archive is an
+  export, or a server folder or world from elsewhere given its type and version
+  ([An archive from elsewhere](#an-archive-from-elsewhere), issue #4988).
 
 The import reads an archive whose members decompress to at most 8 GiB in all,
 the size a backup is held to, in at most 10,000 members, directories and
 `export_metadata.json` included. So a server of at most 9,999 files, which
-take at most 8 GiB less its `export_metadata.json` (at most 2 MiB), exports
-and imports again, and the export refuses a larger one (above). The upload
+take at most 8 GiB less its `export_metadata.json` (at most 2 MiB), and whose
+root `server.properties` stays at most 4 MiB once the import and the server's
+first start write the platform keys to it, exports and imports again, and the
+export refuses one of more files or bytes (above). It does not check
+`server.properties`: a server whose file is larger exports, and the import
+refuses that archive. The server itself can write one while it runs. A
+backup restore refuses a backup whose own file is past 4 MiB
+(`409 backup_unreadable`, issue #5065). Its `detail` says so when that restore
+read the archive; a backup the integrity sweep marked `unreadable` first is
+refused without one. The restore re-applies this server's port, RCON keys and
+resource pack to the file, and the server's next start writes its port and
+RCON lines before and after the file's other lines, with a fresh RCON
+password (issues #4769, #5050). Either can take a file near
+4 MiB past it, so the restore refuses such a backup too, before it publishes, with the same answer and a
+`detail` saying so; that backup is not marked `unreadable` (issue #5115).
+The upload
 may be as large as the export of such a server in data deflate cannot shrink:
 8 GiB, plus 8 MiB, plus 2 KiB for each member, 8,618,803,200 bytes. A larger
 upload, an archive past either cap, one whose zip directory is larger than
 10,000 members' (2 KiB each), and one whose root `server.properties` is over
 4 MiB, the most the Worker reads, are refused (`413 file_too_large`) before
-the server is created (issue #4988). The files upload's extract keeps its
-512 MiB. The export writes a file of 2 GiB or more, and one deflate could take
+the server is created (issue #4988). So is one whose `server.properties` the
+platform keys would take past 4 MiB, as the import and the server's first
+start write them (issue #5115).
+The files upload's extract keeps its 512 MiB. The export writes a file of 2 GiB or more, and one deflate could take
 past 2 GiB, in zip64 form; before, the download broke off at such a file, and
 so did a folder download.
 
-An export carries the working set's files, the server's type and version, and
-its plugin rows (below). A server made by import does not get these from the
-source server:
+An export carries the working set's files, the server's type and version, its
+`config` settings and backup retention policy, its plugin rows (below), and
+its schedules when the exporter may read them.
 
-- the source's `config` settings: `memory_limit_mb` becomes the deployment
-  default (`memory_limit.default_mb`, CONFIGURATION.md Section 5.9; with no
-  default it stays unset, and the server runs under `memory_limit.max_mb` when
-  that is set and with no limit otherwise), and `cpu_millis` and
-  `snapshot_interval_seconds` are unset. The
-  server.properties overrides the source's `config` recorded are not in the new
-  server's `config` either, though their values stay in the `server.properties`
-  the archive carries;
-- the backup retention policy;
+The new server's `config` is the source's (issue #4988): `memory_limit_mb`,
+`cpu_millis`, `snapshot_interval_seconds` and the server.properties overrides,
+whose values the archive's `server.properties` holds as well. The keys only a
+start writes (`resolved_jar_sha256`, `resolved_jar_source`,
+`delivered_jar_sha256`) are not carried. A value this deployment refuses, where
+a create would answer 422, is dropped, and the import logs a `WARNING` naming
+the key: a `memory_limit_mb` over `memory_limit.max_mb`, a
+`snapshot_interval_seconds` under `snapshot.min_interval_seconds`, and any
+`backup_interval_hours`, `memory_limit_mb`, `cpu_millis` or
+`snapshot_interval_seconds` of a bad shape or out of range. A dropped
+`memory_limit_mb`, or one the source never had, becomes the deployment default
+(`memory_limit.default_mb`, CONFIGURATION.md Section 5.9; with no default it
+stays unset, and the server runs under `memory_limit.max_mb` when that is set
+and with no limit otherwise), and a dropped `cpu_millis` or
+`snapshot_interval_seconds` is unset. A backup retention policy with a count
+over 10,000, the most a policy write takes, is dropped the same way, and the
+new server has none. An archive from before these keys gets the defaults.
+
+The export carries the server's schedules only when the exporter holds
+`schedule:read` on the server as well as the `file:read` the export needs
+(issue #4988). A schedule holds console commands and warning text, which the
+API otherwise shows only behind `schedule:read`, so the check is made for the
+same user at the grant mint and again at the download. Without it the
+descriptor has no `schedules`, and the new server gets none.
+
+The new server gets a schedule for each of the export's (issue #4988), with
+its name, action, cadence, timezone, command, warning steps and backup
+`only_when_running`, and every one **disabled**, whether or not it was enabled
+on the source: the copy starts, stops, backs up or sends nothing on the
+source's timetable until someone enables a schedule. Each is held to the rules
+a schedule create holds its request to, and an archive with one they refuse,
+two of one name, or more than 1,000 is refused (`422
+invalid_export_metadata`) before the server is created. The schedules are
+added in the transaction that adds the server, so a failure leaves neither.
+They have no author and no run history: the source's are not carried. The
+import needs `server:create` only, not the schedule permissions a create of
+each would: the schedules are the new server's own, and disabled.
+
+A schedule saved before one of those rules existed still exports, and the
+import then refuses the whole archive (`422 invalid_export_metadata`). Such a
+schedule has a name over 100 characters, a warning at or past its interval, a
+warning message over 1,442 bytes, a command over one console line of 1,446
+bytes (issue #3363), a cron expression over 1,024 characters (issue #5095), or
+a cron expression that never fires. No request can save one today. Editing the
+schedule on the source server so that it meets the rule, or deleting it, and
+exporting again fixes it.
+
+A server made by import does not get these from the source server:
+
 - the resource-pack assignment (import clears the resource-pack keys in
   `server.properties`);
-- schedules;
+- whether each schedule is enabled, its author and its run history (above);
 - backups;
 - empty directories: the archive holds files only;
 - a file or directory whose own name carries a C0 control character or DEL, a
@@ -3028,7 +3118,11 @@ source server:
 
 ### Export format (`format: 1`)
 
-`export_metadata.json` lives at the root of the ZIP and carries:
+`export_metadata.json` lives at the root of the ZIP and carries the fields
+below. An export extracted and zipped again inside one folder still imports as
+an export: the import reads the server from that folder
+([An archive from elsewhere](#an-archive-from-elsewhere)).
+
 
 | field         | meaning                                              |
 | ------------- | ---------------------------------------------------- |
@@ -3038,6 +3132,9 @@ source server:
 | `mc_version`  | the Minecraft version                                |
 | `server_type` | the server type (`vanilla` / `paper` / `fabric` / `forge`) |
 | `exported_at` | the export timestamp (ISO 8601, UTC)                 |
+| `config`      | the server's `config`, less the keys only a start writes; optional, `{}` when absent |
+| `backup_retention` | the server's backup retention policy (`{"keep_last": N}` or `{"daily": D, "weekly": W, "monthly": M}`), or `null`; optional |
+| `schedules`   | the server's schedules, each with the fields of a schedule create's request (`name`, `action`, `cron`, `interval_seconds`, `timezone`, `command`, `warning_steps`, `only_when_running`) and `enabled`; written only for an exporter who holds `schedule:read`; optional, `[]` when absent. The import reads no other field, `enabled` included |
 | `plugins`     | the server's plugin and mod rows (file path, name, source, version, checksums, enabled state, metadata); import creates a row for each |
 
 On import the `format` field must equal `1`, and `server_type` / `mc_version` are
@@ -3048,9 +3145,152 @@ itself is never written into the new working set. The import reads at most
 most-downloaded server-side mods and plugins on Modrinth, or 165 of the
 largest (issue #5020), and at most 4,000 plugin rows,
 more than 2 MiB holds at the smallest row the export writes. It refuses a
-larger one (`422 invalid_export_metadata`).
+larger one (`422 invalid_export_metadata`). It refuses the same way a
+`config` that is not an object, is over 64 KiB as
+[`../app/DATABASE.md`](../app/DATABASE.md) Section 7 measures it, nests more
+than 8 levels, or
+holds a `null`, a NaN or an infinity, a NUL or a lone surrogate, and a
+`backup_retention` that is not `null` or one of the two policy shapes. A
+`config` within those bounds takes at most about 0.72 MiB of the 2 MiB. It
+refuses the same way more than 1,000 `schedules`, and a schedule a schedule
+create would refuse (an unknown action, a cadence that is not one cron
+expression or one interval of 60 seconds to 2,147,483,647, a cron expression
+over 1,024 characters, refused before it is parsed, or one that does not
+parse or never fires in its timezone, an unknown timezone, a
+payload its action does not take, a name over 100 characters, a command over
+one console line), or
+that shares its name with another (issue #4988). 1,000 schedules took about
+0.06 ms each of the import's event loop on PostgreSQL.
 
-Only archives produced by this system's export (`format: 1`) are importable.
+### An archive from elsewhere
+
+The import also takes a ZIP of a server folder or of a world that this system
+did not export (issue #4988). Such an archive has no `export_metadata.json`,
+so what it is comes from two more multipart fields, `server_type` and
+`mc_version`, or, for a field the request leaves out, from the archive itself
+([What is detected](#what-is-detected)). Either passes the same checks a
+create's does. The edition is Java's.
+
+**Where the server is.** The import reads the server from R: the ZIP's single
+top-level folder when the ZIP's root holds no file and exactly one folder
+other than `__MACOSX`, and the ZIP's root otherwise. A folder entry counts, and
+names are compared byte for byte. Every member below R is written at its path
+relative to R, and every member outside R is left out. The descriptor is the
+`export_metadata.json` at R. So a folder zipped with the Finder or Explorer,
+which puts the folder at the top, imports as the same folder zipped from
+inside, and so does an export zipped again that way.
+
+**What it is.** With no descriptor at R:
+
+| R holds | The import |
+|---|---|
+| `server.properties` | writes the server folder as it is |
+| `level.dat`, and no `server.properties` | writes it under `world/`, the default `level-name` |
+| neither | refuses it, `422 unrecognized_archive_layout` |
+
+A root `__MACOSX/` is left out of either. An archive with a descriptor sent
+with either field is `422 descriptor_present`: an export names its own type
+and version. With no descriptor, a field the request leaves out and the
+archive does not tell is `422 missing_server_type` or `422 missing_mc_version`.
+Each is refused before the server is created, in this order: an archive that
+does not read, the descriptor and the fields, the layout and the type, every
+member, and last the version, which is read from the members once they are
+judged.
+
+**The guards.** Every check the import makes on a member is made on the path
+it is written at, below R and under `world/` for a world: the root
+`server.properties` path, the reserved `.mcsd_generation` names, the path and
+member-name rules (`docs/app/STORAGE.md` Section 6), and no path both a file
+and a folder. A link or special member, an absolute path and a `..` are
+refused as before, wherever they are in the ZIP.
+
+**What it keeps.** Every file below R is kept, `eula.txt`, `server.jar` and
+`libraries/` included: the Worker replaces `server.jar` at every start and
+installs Forge again when its installer differs. The `server.properties` gets
+this server's port and RCON keys and loses the resource-pack keys, as an
+export's does, and a world gets one holding the platform's keys only, as an
+export with none does. The new server's `config` is that of an export from
+before the `config` key: the deployment's default memory limit, if one is set,
+and nothing else. It gets no schedules and no backup retention policy.
+
+**Plugin rows.** Each `.jar` or `.jar.disabled` directly in the type's content
+directory (`mods/` or `plugins/`) gets a row, as a backup restore gives a jar
+with none (issue #1336): its manifest parsed, its enabled state from its name,
+and its catalog origin found by its SHA-512 among the rows of this deployment,
+or `unknown` when none matches. A Geyser among them gets a Bedrock port. A
+client-only mod's jar is removed from the working set when the plugin cache
+holds a copy, as a side change to client removes it. Each jar is read whole,
+so one over 512 MiB, the plugin upload's cap, is refused
+(`413 file_too_large`) before the server is created. A jar that cannot be read
+once the files are written is `503 seed_failed`, and the server can start. So
+is a store outage while a client-only mod's jar is removed, after the rows are
+written, which may leave that jar in place.
+
+#### What is detected
+
+A field the request leaves out is detected from the archive. A field the
+request sends is used as it is, whatever the archive says.
+
+**The type** is read from the names of the files below R, and only for a
+server folder: a world does not say what ran it. The first row a name matches
+decides:
+
+| A file below R | The type |
+|---|---|
+| under `libraries/net/neoforged/neoforge/`, `libraries/net/neoforged/forge/` (NeoForge 1.20.1), `libraries/net/neoforged/fancymodloader/` or `libraries/org/quiltmc/quilt-loader/`, or `quilt-server-launch.jar` | not detected: NeoForge or Quilt, which the platform does not run |
+| under `libraries/net/minecraftforge/forge/`, or a root `forge-*.jar` | `forge` |
+| `fabric-server-launcher.properties`, or under `libraries/net/fabricmc/fabric-loader/` | `fabric` |
+| `bukkit.yml` | `paper`; Spigot and Purpur write it too |
+| a `.jar` or `.jar.disabled` anywhere in `mods/` or `plugins/` | not detected |
+| none of these | `vanilla` |
+
+**The version** is `Data.Version.Name` in the world's `level.dat`: the
+`level.dat` of the folder that `level-name` in the archive's
+`server.properties` names, `world` without one, and the world's own for a
+world. A world saved before Minecraft 1.9 has none. The name then passes the
+version check a given one does, so a snapshot's, or one the catalog does not
+list for the type, is `422 unknown_version`: pick the type and a version
+and import again.
+
+`level.dat` is the uploader's, so its reader is bounded: it reads that one
+file, at most 16 MiB of it, inflates at most 16 MiB, follows at most 512
+levels of nesting and passes at most 1,000,000 tags, keeping no value but the
+name. A file past a bound, one that is not gzip, is cut short, or holds an
+unknown tag or a negative length, and a Bedrock `level.dat`, give no version.
+Detection runs on the archive-validation pool. The `level.dat` files measured
+at the reader's bounds held it for at most 0.61 s. Finding `level-name` first
+parses `server.properties`, which the 4 MiB bound on that file holds: a
+4 MiB line of non-ASCII text took about 2.5 s.
+
+**Known limits.**
+
+- It takes a Java server only. A Bedrock world holds a `level.dat` too, so with
+  the fields given it imports as a world, which a Java server cannot load.
+  Without them it is refused, as neither is detected.
+- `server-ip` is not a platform-managed key, so the imported
+  `server.properties` keeps the old host's value. An address the container
+  does not hold can stop the server binding its port: clear the key in the
+  Files tab before the first start.
+- A member name that the ZIP does not flag as UTF-8 is read as CP437, so a
+  tool that writes names in the system code page garbles every non-ASCII name.
+  A world's own top-level folder is replaced by `world/`, so its name does not
+  matter. In a server folder a non-ASCII name inside it is stored garbled: a
+  `level-name` in Japanese no longer matches its folder, so the version is
+  not detected from it and the server makes a new world, and a long name can
+  pass 255 bytes garbled and be refused (`422 name_too_long`). This system's
+  export flags its names.
+- A ZIP written with `\` as its separator, as some Windows tools write one,
+  holds names with `\` in them, which the platform stores as they are: `\`
+  is an ordinary name character. Such an archive matches no layout, unless
+  its root files do, and then imports flat.
+- The source's Forge or Fabric loader build is not kept: the platform runs the
+  build its catalog resolves for the Minecraft version.
+- A server imports with any number of jars, but its export is refused once
+  its `export_metadata.json` would pass 2 MiB even after its plugin rows give
+  up what they may (409 `export_metadata_too_large`, above). Each row this
+  import gives a jar holds the jar's SHA-512, and with the plugin cache its
+  SHA-256, and took 706 to 818 bytes of the descriptor in the jars measured,
+  so such a server stops exporting at 2,563 to 2,970 jars.
 
 ## 12. Relay (game ingress)
 
@@ -3352,3 +3592,93 @@ Bedrock client. Verify those manually against a live deployment:
    typed). Expect Floodgate auth (no Java account) and, on an older Java
    server version, degraded compatibility unless ViaVersion is installed (see
    `docs/app/BEDROCK.md` "Limitations").
+
+## 13. Server from a Modrinth modpack (`.mrpack`)
+
+`POST /api/communities/{community_id}/servers/modpack` takes a multipart upload
+of a Modrinth modpack, a `.mrpack`, and creates a fresh server from it (issue
+#4987). `POST /api/communities/{community_id}/servers/modpack/catalog` does the
+same for a pack picked on Modrinth: it takes the project and the version, and
+the API fetches that version's `.mrpack` itself. The two read routes beside it,
+`GET /api/communities/{community_id}/modpacks/search` and
+`…/modpacks/projects/{project_id_or_slug}`, list the modpacks for Fabric or
+Forge and a pack's versions. Each needs `server:create`, as create and import
+do. A creation's request gives the `name`, `accept_eula` and
+`memory_limit_mb`; the game port and the slug are assigned as for an import.
+
+What a creation installs:
+
+- The server's type and version are the pack's. A pack for Fabric
+  (`fabric-loader`) makes a `fabric` server, and one for Forge (`forge`) a
+  `forge` server, at the pack's Minecraft version. A pack for any other loader,
+  Quilt and NeoForge among them, for none, or for two is refused (`422
+  unsupported_modpack_loader`).
+- The loader build is the platform's. The server runs the build the platform
+  resolves at each start, not the one the pack names; the answer shows the
+  pack's (`modpack.loader_version`). A mod that needs a newer Forge build than
+  the recommended one stops the server at its start, with the loader's own
+  error in the server's log.
+- A jar directly in `mods/` becomes a plugin row: `modrinth`, with its project
+  and version, when Modrinth knows the jar's SHA-512, and `unknown` when it
+  does not. A jar that the pack's `env` or its Modrinth project marks
+  unsupported on a server is a row with side `client`: cached and listed in the
+  Plugins tab, but not deployed. The side control deploys it if that was wrong.
+  Any other file the pack lists is a plain file of the working set, except a
+  client-only one, which is not downloaded.
+- `overrides/` and then `server-overrides/` are copied over those files;
+  `client-overrides/` is not used. The pack's `server.properties` has its
+  `server-port`, `enable-rcon` and `rcon.port` replaced with the server's and
+  its resource-pack keys cleared, as an import's does. An `rcon.password` it
+  sets stays in the file until the server's first start writes a fresh one.
+  Its `eula.txt` is not written: the EULA is accepted only through
+  `accept_eula`.
+
+**Downloads.** Each file is fetched from `cdn.modrinth.com` over HTTPS, one at
+a time, and checked against the SHA-512 the pack gives. A pack with a file on
+any other host is refused before anything is downloaded (`422
+modpack_host_not_allowed`). The files are looked up on Modrinth's API by their
+SHA-512 in bulk, 100 a request: the largest pack measured, whose index and
+override jars hold 615 files, takes 7 hash lookups. The projects of the files
+found are then looked up in bulk too, 100 a request, and with them, for each
+jar found that becomes a plugin row, the projects its version requires or marks
+incompatible. A file found anywhere else, such as one under `config/` or a jar
+below `mods/sub/`, adds no such project. A pack picked on Modrinth costs one
+more API request, the list of its project's versions, and its `.mrpack` is
+fetched from the CDN first, under the same rules as the pack's files and
+checked against the SHA-512 Modrinth gives for it. The fetches go through the
+Modrinth client the catalog install uses, so the proxy variables are ignored
+for them too (CONFIGURATION.md Section 2).
+
+**Limits.**
+
+| What | Limit | Refusal |
+| --- | --- | --- |
+| The `.mrpack` | 512 MiB. An upload's body adds 1 MiB of multipart envelope; a pack picked on Modrinth stops downloading there | `413 file_too_large` |
+| Archive members | 10,000 | `413 file_too_large` |
+| The zip directory | 10,000 members' (2 KiB each), judged before the archive is opened, as for an import | `413 file_too_large` |
+| The archive, unpacked | 1 GiB | `413 file_too_large` |
+| A jar in `overrides/` or `server-overrides/` | 512 MiB, the plugin upload's | `413 file_too_large` |
+| A root `server.properties` | 4 MiB, also with the server's port and RCON settings written to it and once its first start writes them (#5125) | `413 file_too_large` |
+| `modrinth.index.json` | 2 MiB | `413 modpack_too_large` |
+| Files the index lists | 2,000 | `413 modpack_too_large` |
+| A download URL | 8,192 characters | `422 modpack_host_not_allowed` |
+| One downloaded file | 512 MiB | `413 modpack_too_large` |
+| All downloaded files | 2 GiB | `413 modpack_too_large` |
+| Fetching the pack's files, and the publish, together | 45 minutes | `502 catalog_upstream_failed` before the server is created, `503 seed_failed` after |
+
+The 45 minutes keep the creation inside the hour after which the plugin-cache
+GC reclaims a jar no row names, as the rows are added last. A creation counts
+toward the four archive uploads the API admits at a time, for its whole run.
+
+**Storage backend.** The jars go into the plugin cache, which only the `object`
+backend has. On `fs` and `remote-fs` both creation routes answer `503
+plugin_cache_store_unavailable`, as every plugin install does there.
+
+**The edge.** The creation is one request, which answers once the server and
+all its files exist; a large pack takes minutes. Cloudflare Tunnel answers 524
+when the API has not answered within 125 seconds, and refuses a body over
+about 100 MB (Section 8). A pack picked on Modrinth is not a request body, so
+only the 125 seconds apply to it. The API does not stop when the browser's
+connection is lost, so the creation still finishes, and the server appears in
+the list when it does. A refusal or failure after that point is only in the
+API's log.

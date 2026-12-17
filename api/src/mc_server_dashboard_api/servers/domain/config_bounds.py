@@ -7,7 +7,11 @@ standard-library-only checks before staging:
 
 - a serialized-size ceiling (:data:`MAX_CONFIG_BYTES`), generous for any real
   server configuration but small enough that the column cannot be abused as bulk
-  storage;
+  storage. It is measured so that a server's export imports again on any
+  deployment (issue #5082, :func:`check_config_size`): with each number as its
+  ``jsonb`` column reads it back, and with the memory limit counted at its
+  widest, present or not, as an import may add this deployment's default to a
+  config or drop a value this deployment refuses;
 - a shape sanity rule: the top level must be a JSON object, and the structure may
   not nest deeper than :data:`MAX_CONFIG_DEPTH` — a flat-ish settings blob never
   approaches that, while a pathologically nested payload is rejected — and every
@@ -28,9 +32,14 @@ from __future__ import annotations
 
 import json
 import math
+from decimal import Decimal
 from typing import Any
 
 from mc_server_dashboard_api.servers.domain.errors import ServerError
+from mc_server_dashboard_api.servers.domain.memory_limit import (
+    MEMORY_LIMIT_CEILING_MB,
+    MEMORY_LIMIT_CONFIG_KEY,
+)
 
 # 64 KiB: a real server.properties-style config is a few KiB at most, so this is
 # generous headroom while still bounding the row against bulk-storage abuse.
@@ -39,6 +48,10 @@ MAX_CONFIG_BYTES = 64 * 1024
 # A flat-ish settings blob nests one or two levels; 8 is comfortable headroom and
 # the recursive check below is cheap (linear in the node count, bounded depth).
 MAX_CONFIG_DEPTH = 8
+
+# The digits the memory limit is counted at, at the least: the built-in 1 TiB
+# ceiling's 7, which hold every default under 10,000,000 MiB (issue #5082).
+_WIDEST_MEMORY_LIMIT_DIGITS = len(str(MEMORY_LIMIT_CEILING_MB))
 
 
 class ConfigTooLargeError(ServerError):
@@ -60,8 +73,8 @@ def validate_config(config: Any) -> dict[str, Any]:
     Raises :class:`ConfigInvalidShapeError` when the top level is not an object,
     the structure nests beyond :data:`MAX_CONFIG_DEPTH`, or a number is not finite,
     :class:`ConfigNullValueError` when any value is ``null``, and
-    :class:`ConfigTooLargeError` when its JSON serialization exceeds
-    :data:`MAX_CONFIG_BYTES`.
+    :class:`ConfigTooLargeError` when its JSON serialization, as the row reads
+    it back, exceeds :data:`MAX_CONFIG_BYTES` (:func:`check_config_size`).
     """
 
     if not isinstance(config, dict):
@@ -72,12 +85,72 @@ def validate_config(config: Any) -> dict[str, Any]:
         raise ConfigInvalidShapeError("config numbers must be finite")
     if _has_null(config):
         raise ConfigNullValueError("config may not contain a null value")
+    check_config_size(config)
+    return config
+
+
+def check_config_size(config: dict[str, Any]) -> None:
+    """Raise :class:`ConfigTooLargeError` when ``config``, as its ``jsonb``
+    column reads it back and with its memory limit at its widest, is past
+    :data:`MAX_CONFIG_BYTES` (issue #5082).
+
+    ``config`` holds only finite numbers (:func:`validate_config`).
+    """
+
     # ``ensure_ascii=False`` so multibyte values are sized by their real UTF-8
     # byte length rather than escaped ASCII, matching what the column stores.
     size = len(json.dumps(config, ensure_ascii=False).encode("utf-8"))
+    size += _jsonb_growth(config) + _memory_limit_short_of_widest(config)
     if size > MAX_CONFIG_BYTES:
         raise ConfigTooLargeError("config exceeds the size limit")
-    return config
+
+
+def _memory_limit_short_of_widest(config: dict[str, Any]) -> int:
+    """How many bytes ``config``'s ``memory_limit_mb`` entry is short of its
+    widest, :data:`_WIDEST_MEMORY_LIMIT_DIGITS` digits: the whole entry when
+    ``config`` has none.
+
+    A create or an update adds no limit to a config without one, and an import
+    adds this deployment's default to it, as it does once it drops a limit this
+    deployment refuses. Counted at its widest, present or not, the entry takes
+    as many bytes after either as before, so a config that fits here fits
+    there.
+    """
+
+    if MEMORY_LIMIT_CONFIG_KEY in config:
+        value = json.dumps(config[MEMORY_LIMIT_CONFIG_KEY], ensure_ascii=False)
+        return max(0, _WIDEST_MEMORY_LIMIT_DIGITS - len(value.encode("utf-8")))
+    entry = len(f'"{MEMORY_LIMIT_CONFIG_KEY}": ') + _WIDEST_MEMORY_LIMIT_DIGITS
+    # ``, `` joins it to the other keys.
+    return entry + 2 if config else entry
+
+
+def _jsonb_growth(value: Any) -> int:
+    """How many bytes longer the JSON of ``value`` is once ``jsonb`` reads it back.
+
+    ``jsonb`` stores a number as a ``numeric``, whose scale is the digits after
+    its point less its exponent, never below 0, and prints it with every digit;
+    one of scale 0 reads back as an integer. Python writes each float of
+    magnitude 1e16 or more with an exponent of 16 or more and at most 16 digits
+    after the point (``1e+300``), so of scale 0: ``1e300`` reads back as 301
+    digits, and ``1.2345678901234567e+19`` 2 bytes shorter than it is written.
+    It writes any other float with a point or a negative exponent (``0.1``,
+    ``1e-05``), so of a scale above 0, and that one reads back as the float it
+    was. Each length is counted, not printed, so a body of such floats takes no
+    more memory than it does as sent.
+    """
+
+    if isinstance(value, float):
+        written = repr(value)
+        if "e+" not in written:
+            return 0
+        number = Decimal(written)
+        return (number < 0) + number.adjusted() + 1 - len(written)
+    if isinstance(value, dict):
+        return sum(_jsonb_growth(v) for v in value.values())
+    if isinstance(value, list):
+        return sum(_jsonb_growth(v) for v in value)
+    return 0
 
 
 def _has_null(value: Any) -> bool:

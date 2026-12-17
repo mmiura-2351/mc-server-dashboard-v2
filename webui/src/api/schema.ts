@@ -594,6 +594,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/communities/{community_id}/modpacks/projects/{project_id_or_slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Modpack Project
+         * @description A modpack project on Modrinth and every version of it (server:create, #4987).
+         *
+         *     Each version carries its ``loaders`` and ``game_versions``. A version for a
+         *     loader no server type runs is listed too; a creation from it is 422
+         *     ``unsupported_modpack_loader``. An id over 64 characters is a 422 before
+         *     Modrinth is asked. 404 ``catalog_project_not_found`` when
+         *     Modrinth has no such project, 502 ``catalog_upstream_failed`` when it fails.
+         */
+        get: operations["get_modpack_project_api_communities__community_id__modpacks_projects__project_id_or_slug__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/communities/{community_id}/modpacks/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Modpacks
+         * @description Search Modrinth for modpacks to create a server from (server:create, #4987).
+         *
+         *     The hits are modpack projects with a version for Fabric or Forge, the
+         *     loaders a pack can make a server of. A ``q`` over 256 characters is a 422
+         *     before Modrinth is asked. 502 ``catalog_upstream_failed`` when Modrinth
+         *     fails.
+         */
+        get: operations["search_modpacks_api_communities__community_id__modpacks_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/communities/{community_id}/player-profiles/{username}": {
         parameters: {
             query?: never;
@@ -695,9 +746,10 @@ export interface paths {
         put?: never;
         /**
          * Import Server
-         * @description Import a whole server from a ZIP export (server:create, issue #274).
+         * @description Import a whole server from a ZIP export, or from a ZIP of a server folder
+         *     or a world (server:create, issues #274, #4988).
          *
-         *     Multipart: the ``file`` is the export zip; ``name`` comes from the request (the
+         *     Multipart: the ``file`` is the zip; ``name`` comes from the request (the
          *     name is NOT taken from the metadata, so the usual uniqueness 409 applies). The
          *     archive's ``export_metadata.json`` is parsed and validated (wrong/missing format
          *     or malformed -> 422 ``invalid_export_metadata``; the server_type/version run the
@@ -711,6 +763,43 @@ export interface paths {
          *     lock is lost, a delete can remove the server, which leaves nothing to delete
          *     (issue #4416).
          *
+         *     **Where the server is in the archive (issue #4988).** It is read from R:
+         *     the archive's root, or its single top-level directory when the root holds
+         *     no file and exactly one directory other than ``__MACOSX`` (a directory
+         *     entry counts). Members outside R are left out, and every member below it is
+         *     written at its path relative to R. The descriptor is the
+         *     ``export_metadata.json`` at R, so an export extracted and zipped again
+         *     inside a folder still imports as an export, and is never written.
+         *
+         *     **An archive with no descriptor (issue #4988).** It is a server folder or a
+         *     world from elsewhere, and the optional ``server_type`` and ``mc_version``
+         *     fields name what it is: the edition is ``java``, and both pass the create's
+         *     validators (422 ``invalid_server_type``, 422 ``unknown_version``, 503
+         *     ``catalog_unavailable``). A field left out is detected from the archive,
+         *     and passes the same validators: the type from the names of a server
+         *     folder's files below R (forge, fabric or paper by the files their
+         *     installers or first start write, vanilla with no jar in ``mods/`` or
+         *     ``plugins/``; a world, and a NeoForge or Quilt folder, give none), and the
+         *     version from ``Data.Version.Name`` in the ``level.dat`` of the world
+         *     ``level-name`` names (``world`` without one), read within bounds: 16 MiB,
+         *     512 levels of nesting and 1,000,000 tags. A field sent is used as it is.
+         *     One neither sent nor detected is 422 ``missing_server_type`` or 422
+         *     ``missing_mc_version``. An archive with a descriptor sent with either field
+         *     is 422 ``descriptor_present``: the descriptor names them. With
+         *     ``server.properties`` at R it is a server folder, written as it is; else
+         *     with ``level.dat`` at R a world, each member written under ``world/``, the
+         *     default ``level-name``; else 422 ``unrecognized_archive_layout``. Either
+         *     way a root ``__MACOSX/`` is left out. The server.properties gets this
+         *     server's port and RCON keys as an export's does, and a world gets one that
+         *     holds only the platform keys. Each ``.jar`` or ``.jar.disabled`` directly in
+         *     the type's content directory gets a plugin row from its own bytes, as a
+         *     backup restore gives one, and one over 512 MiB, the plugin upload's cap, is
+         *     413 ``file_too_large``. An empty field is taken as an absent one. Each of
+         *     these is refused before the row is created. The answers come in this
+         *     order: an archive that does not read, the descriptor and the fields, the
+         *     layout, the type, every member, then the version, which is read from the
+         *     members once they are judged.
+         *
          *     **The caps (issue #4988).** An archive whose members decompress to more than
          *     8 GiB in all, the size a backup is held to, or that holds more than 10,000
          *     members, directories and ``export_metadata.json`` included, is 413
@@ -720,7 +809,37 @@ export interface paths {
          *     member. The request body limit is that plus 1 MiB of multipart envelope. A
          *     zip directory larger than 10,000 members' (2 KiB each) is refused the same
          *     way, before the archive is opened, and so is a root ``server.properties``
-         *     over 4 MiB, the most the Worker reads.
+         *     over 4 MiB, the most the Worker reads, or one the platform keys would take
+         *     over 4 MiB, as the import and the server's first start write them (issue
+         *     #5115).
+         *
+         *     **The source's settings (issue #4988).** The metadata's ``config`` and
+         *     ``backup_retention`` become the new server's; an archive without them gets
+         *     this deployment's defaults. A ``config`` that is not an object, breaks the
+         *     bounds a create's is held to (64 KiB, 8 levels, no ``null``, finite
+         *     numbers) or carries a NUL or a lone surrogate, and a ``backup_retention``
+         *     that is no retention policy, are 422 ``invalid_export_metadata``, refused
+         *     before the row is created. The keys only a start writes
+         *     (``resolved_jar_sha256``, ``resolved_jar_source``,
+         *     ``delivered_jar_sha256``) are dropped, as a create drops them. A value a
+         *     create would refuse with 422 -- ``backup_interval_hours``, and a
+         *     ``snapshot_interval_seconds``, ``memory_limit_mb`` or ``cpu_millis`` of a
+         *     bad shape or out of range, such as a memory limit over this deployment's
+         *     ``memory_limit.max_mb`` -- is dropped instead, with a ``WARNING`` naming
+         *     the key, and this deployment's default applies. So is a
+         *     ``backup_retention`` with a count over 10,000, which leaves no policy.
+         *
+         *     **The source's schedules (issue #4988).** Each of the metadata's
+         *     ``schedules`` becomes one of the new server's, created **disabled**, so the
+         *     copy runs nothing on the source's timetable until someone enables it. Each
+         *     is held to every rule a schedule create holds its request to: the cadence,
+         *     the cron expression in its timezone, the action and its payload, the
+         *     name's length, and no two with one name. An entry that fails, or more than
+         *     1,000 entries, is 422 ``invalid_export_metadata``, refused before the row is
+         *     created. The schedules are added in the transaction that adds the row, so
+         *     a failure leaves neither. An entry's ``enabled``, and any id, author or run
+         *     time it carries, are not read. The caller needs ``server:create`` only: the
+         *     schedules are the new server's own, and disabled.
          *
          *     **An archive that does not read (issue #3769).** A body the zip reader fails
          *     on — not a zip at all, cut short, damage the reader detects in a member, or an
@@ -765,11 +884,20 @@ export interface paths {
          *     conditions.
          *
          *     **Only a few archive uploads at a time (issue #3912).** This route reads the
-         *     archive on the small pool the backup upload and the files upload's extract
-         *     validate on, and counts toward the limit they share: at most four archive
-         *     uploads at a time across the three routes. One past that is 503
+         *     archive on the small pool the backup upload, the files upload's extract and
+         *     the creation from a modpack validate on, and counts toward the limit they
+         *     share: at most four archive uploads at a time across the four routes. One
+         *     past that is 503
          *     ``upload_busy``, refused before its body is read, with no server
          *     created; sending it again shortly is the remedy.
+         *
+         *     **A full temporary directory (issue #5056).** The archive's members are
+         *     decompressed to the API's temporary directory before the server is
+         *     created. When that directory fills (``ENOSPC``, or ``EDQUOT`` for a quota)
+         *     there, the import is 507 ``insufficient_storage``, with no server created,
+         *     and the API logs a WARNING naming the errno and the directory. The upload
+         *     is spooled there first: a directory that fills then is still 400
+         *     ``bad_request``. Freeing space is the remedy.
          *
          *     **The name is checked first (issue #3988).** A ``name`` the server-name rule
          *     refuses, one over 100 characters included (issue #3915), is 422
@@ -792,9 +920,111 @@ export interface paths {
          *     in UTF-8, or which carries a NaN or an infinity in a JSON field, at any depth,
          *     is refused the same way (issue #4262), and so is one with a field nested more
          *     than 8 levels deep, a scalar counted as one level and each list or object
-         *     around it as one more (issue #4332).
+         *     around it as one more (issue #4332). So is one whose ``source_project_id``,
+         *     or a ``project_id`` in its ``catalog_dependencies`` or ``dependencies``, is
+         *     over 64 characters, the most a catalog route takes (issue #5108).
          */
         post: operations["import_server_api_communities__community_id__servers_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/communities/{community_id}/servers/modpack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Server From Modpack
+         * @description Create a server from an uploaded Modrinth modpack (server:create, #4987).
+         *
+         *     Multipart: ``file`` is the ``.mrpack``; ``name``, ``accept_eula`` and
+         *     ``memory_limit_mb`` are create's. The server's type and version are the
+         *     pack's: ``fabric-loader`` is ``fabric`` and ``forge`` is ``forge``, and any
+         *     other loader, none, or two is 422 ``unsupported_modpack_loader``, whose
+         *     ``loaders`` member lists the pack's. The server runs the loader build the
+         *     platform resolves, not the one the pack names, which the answer's
+         *     ``modpack.loader_version`` shows.
+         *
+         *     Each file of the pack is downloaded from ``cdn.modrinth.com``, over HTTPS,
+         *     and checked against its SHA-512 (502 ``checksum_mismatch``); a file with no
+         *     such URL is 422 ``modpack_host_not_allowed``, whose ``host`` member names
+         *     its host, before any download. A jar directly in ``mods/`` becomes a plugin
+         *     row, ``modrinth`` when the catalog knows its SHA-512 and ``unknown`` when
+         *     not; one the pack's ``env`` or its Modrinth project marks unsupported on a
+         *     server is a row with ``side`` ``client``, cached and not deployed, and any
+         *     other such file is not downloaded. ``overrides/`` and then
+         *     ``server-overrides/`` are copied over the files; ``client-overrides/`` is
+         *     not used. The pack's ``server.properties`` has its ``server-port``,
+         *     ``enable-rcon`` and ``rcon.port`` replaced with the server's and its
+         *     resource-pack keys cleared; an ``rcon.password`` it sets stays in the file
+         *     until the server's first start writes a fresh one. Its ``eula.txt`` is not
+         *     written: ``accept_eula`` decides.
+         *
+         *     Every refusal below comes before the server is created, so it leaves none:
+         *     422 ``invalid_server_name`` before a slot is taken; 422
+         *     ``invalid_memory_limit`` and 409 ``server_name_exists`` before any download;
+         *     503 ``upload_busy`` when four archive uploads are admitted, the limit the
+         *     import shares; 503 ``plugin_cache_store_unavailable`` on a storage backend
+         *     with no plugin cache; 413 ``file_too_large`` for a body over 512 MiB, more
+         *     than 10,000 archive members or a zip directory larger than 10,000 members'
+         *     (2 KiB each), more than 1 GiB unpacked, a jar of the
+         *     overrides over 512 MiB, or a root ``server.properties`` over 4 MiB; 413
+         *     ``modpack_too_large`` for an index over 2 MiB, more than 2,000 files or more
+         *     than 2 GiB to download; 422 ``invalid_archive`` for a body the zip reader
+         *     fails on; ``invalid_modpack_index`` for a missing or malformed index;
+         *     ``unknown_version`` and 503 ``catalog_unavailable`` as create; 422
+         *     ``modpack_host_not_allowed`` before any download; 422 ``invalid_path``,
+         *     ``platform_managed_path``, ``reserved_name``, ``path_too_deep``,
+         *     ``name_too_long``, ``path_too_long`` or ``invalid_filename`` for a path the
+         *     working set cannot hold; 502 ``catalog_upstream_failed`` when Modrinth or a
+         *     download fails or the fetch passes 45 minutes; 503 ``storage_unavailable``
+         *     when the plugin cache fails; and the import's 409 ``port_taken`` /
+         *     ``slug_taken`` and 503 ``port_range_exhausted`` / ``slug_exhausted``. A
+         *     failure after the row is created is 503 ``seed_failed``, as for an import.
+         */
+        post: operations["create_server_from_modpack_api_communities__community_id__servers_modpack_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/communities/{community_id}/servers/modpack/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Server From Catalog Modpack
+         * @description Create a server from a pack's version on Modrinth (server:create, #4987).
+         *
+         *     JSON: ``project_id`` (the id or slug) and ``version_id`` name the version,
+         *     as the two read routes list them; ``name``, ``accept_eula`` and
+         *     ``memory_limit_mb`` are create's. The API fetches the version's
+         *     ``.mrpack``, its primary file or else its first, from ``cdn.modrinth.com``
+         *     as it fetches a pack's files, and checks it against the SHA-512 Modrinth
+         *     gives (502 ``checksum_mismatch``). The pack is then created from as the
+         *     upload route creates from an uploaded one, with the same answer and every
+         *     refusal of that route, each leaving no server. Beside them: 404
+         *     ``catalog_project_not_found`` when the project, the version or a
+         *     ``.mrpack`` in it is not on Modrinth, after the name and memory-limit
+         *     checks; 413 ``file_too_large`` when the ``.mrpack`` is over 512 MiB, the
+         *     download stopped there; and 502 ``catalog_upstream_failed`` when Modrinth
+         *     or the download fails. The download counts toward the archive-upload slot
+         *     the creation holds.
+         */
+        post: operations["create_server_from_catalog_modpack_api_communities__community_id__servers_modpack_catalog_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -871,6 +1101,15 @@ export interface paths {
          *     during the rewrite itself is 503 ``seed_failed``; that write is deferred to
          *     after the commit (#1705), so the row carries the new port while the file may
          *     not.
+         *
+         *     **Size (issue #5125).** The Worker reads at most 4 MiB of
+         *     ``server.properties`` at start. An edit whose rewrite would leave the file
+         *     past that, as written or once the next start writes its port and RCON
+         *     settings over it (before and after the file's other lines, with a
+         *     43-character password), is 413
+         *     ``file_too_large``, before the commit, so nothing changes. It is measured
+         *     with the new port for a port change. A store outage on that read, before
+         *     the commit, is 503 ``storage_unavailable``, with nothing changed.
          *
          *     **Repair (issue #2825).** On a server at rest that no Worker holds, an edit
          *     rewrites ``server.properties`` to what the row says for what the edit
@@ -1031,7 +1270,9 @@ export interface paths {
          *     directory, which the platform's own writes cannot survive. It is refused here,
          *     before the archive is stored, as 422 ``platform_managed_path`` — the same
          *     answer the files-API doors give. Only the ROOT name is guarded: a nested
-         *     ``backups/server.properties/…`` member is ordinary user data.
+         *     ``backups/server.properties/…`` member is ordinary user data. A root
+         *     ``server.properties`` file over 4 MiB, the most the Worker reads at start,
+         *     is 422 ``invalid_archive``, which a restore would refuse too (issue #5065).
          *
          *     **The generation marker's name is reserved (issue #3433).** A member at a
          *     root name starting ``.mcsd_generation`` — the Worker's generation marker — or
@@ -1223,7 +1464,18 @@ export interface paths {
          *     (#2374) is refused with 409 ``backup_unreadable`` whatever ``force`` says: its
          *     archive could not be read back, so there is nothing to restore. So is one
          *     holding a member whose path is past the member-name rule's 847 bytes (#4278),
-         *     which no object key holds, before anything is published. So is one whose
+         *     which no object key holds, before anything is published, and one whose root
+         *     ``server.properties`` is over 4 MiB, the most the Worker reads at start
+         *     (#5065), with the working set left as it was. That answer carries a
+         *     ``detail`` saying so, since the platform's own backup of a working set
+         *     holding such a file is one; the restore marks the backup ``unreadable``,
+         *     so a later attempt is refused without one. So is one whose root
+         *     ``server.properties`` would be over 4 MiB once this server's platform keys
+         *     (its port, RCON keys and resource pack) are written to it, as the restore
+         *     and the server's next start write them (#5115), before
+         *     anything is published; its answer carries a ``detail`` saying so too, and
+         *     the backup is not marked, as the cause is this server's keys as much as
+         *     the archive. So is one whose
          *     archive is missing from the store (#4824), which the restore marks
          *     ``unreadable``; 404 ``not_found`` is for a backup that does not exist.
          *
@@ -1262,6 +1514,8 @@ export interface paths {
         /**
          * Install From Catalog
          * @description Install a plugin/mod from the Modrinth catalog (plugin:manage).
+         *
+         *     A ``project_id`` over 64 characters is a 422 before Modrinth is asked.
          */
         post: operations["install_from_catalog_api_communities__community_id__servers__server_id__catalog_install_post"];
         delete?: never;
@@ -1280,6 +1534,8 @@ export interface paths {
         /**
          * Get Catalog Project
          * @description Fetch catalog project detail + compatible versions (plugin:read).
+         *
+         *     An id over 64 characters is a 422 before Modrinth is asked.
          */
         get: operations["get_catalog_project_api_communities__community_id__servers__server_id__catalog_projects__project_id_or_slug__get"];
         put?: never;
@@ -1300,6 +1556,8 @@ export interface paths {
         /**
          * Search Catalog
          * @description Search the Modrinth catalog with auto-applied server facets (plugin:read).
+         *
+         *     A ``q`` over 256 characters is a 422 before Modrinth is asked.
          */
         get: operations["search_catalog_api_communities__community_id__servers__server_id__catalog_search_get"];
         put?: never;
@@ -1390,6 +1648,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/communities/{community_id}/servers/{server_id}/client-mods/mrpack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Client Mrpack
+         * @description Download a server's client mods as a Modrinth modpack (plugin:read, #4990).
+         *
+         *     The mods of ``mods.zip``, as ``<server name>.mrpack``: an index naming the
+         *     Minecraft version and the loader build a start resolves, which lists each
+         *     jar Modrinth hosts for the launcher to download, and embeds the others. A
+         *     Paper or vanilla server is ``422`` ``unsupported_server_type``.
+         *
+         *     The ``GET`` begins the pack before the headers, as the ``mods.zip`` download
+         *     does, so these answer a status and no pack: ``502``
+         *     ``catalog_upstream_failed`` when the Modrinth lookup fails, ``503``
+         *     ``catalog_unavailable`` when the loader version cannot be resolved, and, for
+         *     the first embedded jar, ``409`` ``plugin_jar_missing`` and ``503``
+         *     ``storage_unavailable``. A later embedded jar missing or unreachable closes
+         *     the connection before the pack's final chunk.
+         *
+         *     **Probe**: a ``HEAD`` answers with the ``GET``'s headers and no body. It
+         *     resolves no loader, looks nothing up and opens no jar. Neither declares a
+         *     ``Content-Length``, and neither is audited, as for ``mods.zip``.
+         */
+        get: operations["download_client_mrpack_api_communities__community_id__servers__server_id__client_mods_mrpack_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        /**
+         * Download Client Mrpack
+         * @description Download a server's client mods as a Modrinth modpack (plugin:read, #4990).
+         *
+         *     The mods of ``mods.zip``, as ``<server name>.mrpack``: an index naming the
+         *     Minecraft version and the loader build a start resolves, which lists each
+         *     jar Modrinth hosts for the launcher to download, and embeds the others. A
+         *     Paper or vanilla server is ``422`` ``unsupported_server_type``.
+         *
+         *     The ``GET`` begins the pack before the headers, as the ``mods.zip`` download
+         *     does, so these answer a status and no pack: ``502``
+         *     ``catalog_upstream_failed`` when the Modrinth lookup fails, ``503``
+         *     ``catalog_unavailable`` when the loader version cannot be resolved, and, for
+         *     the first embedded jar, ``409`` ``plugin_jar_missing`` and ``503``
+         *     ``storage_unavailable``. A later embedded jar missing or unreachable closes
+         *     the connection before the pack's final chunk.
+         *
+         *     **Probe**: a ``HEAD`` answers with the ``GET``'s headers and no body. It
+         *     resolves no loader, looks nothing up and opens no jar. Neither declares a
+         *     ``Content-Length``, and neither is audited, as for ``mods.zip``.
+         */
+        head: operations["download_client_mrpack_api_communities__community_id__servers__server_id__client_mods_mrpack_head"];
+        patch?: never;
+        trace?: never;
+    };
     "/api/communities/{community_id}/servers/{server_id}/command": {
         parameters: {
             query?: never;
@@ -1425,9 +1741,16 @@ export interface paths {
          *     copy is only well-defined at rest). A server whose create seed or import did
          *     not finish is 409 ``creation_incomplete`` (issue #4069): its archive would
          *     import as a whole server that can start. The zip carries the working set plus
-         *     an ``export_metadata.json`` descriptor. One the import would refuse as past
-         *     its 2 MiB cap is 409 ``export_metadata_too_large``, before any byte is sent
-         *     (issue #5025). So is a zip past the import's archive caps (issue #4988): more
+         *     an ``export_metadata.json`` descriptor, which holds the server's ``config``,
+         *     less the keys only a start writes, and its ``backup_retention`` (issue
+         *     #4988). It holds the server's schedules, which an import creates disabled,
+         *     only when the caller also holds ``schedule:read`` on the server: they carry
+         *     console commands and warning text. Without it the descriptor has none, and
+         *     the import creates none (issue #4988). One the import
+         *     would refuse as past its 2 MiB cap is 409 ``export_metadata_too_large``,
+         *     before any byte is sent (issue #5025), and one of more than the 1,000
+         *     schedules an import re-creates is 409 ``export_too_many_schedules`` (issue
+         *     #4988). So is a zip past the import's archive caps (issue #4988): more
          *     than 10,000 members, the descriptor among them, so more than 9,999 files, is
          *     409 ``export_too_many_files``, and members that decompress to more than 8 GiB,
          *     the descriptor's bytes included, are 409 ``export_too_large``. The working set
@@ -1482,9 +1805,16 @@ export interface paths {
          *     copy is only well-defined at rest). A server whose create seed or import did
          *     not finish is 409 ``creation_incomplete`` (issue #4069): its archive would
          *     import as a whole server that can start. The zip carries the working set plus
-         *     an ``export_metadata.json`` descriptor. One the import would refuse as past
-         *     its 2 MiB cap is 409 ``export_metadata_too_large``, before any byte is sent
-         *     (issue #5025). So is a zip past the import's archive caps (issue #4988): more
+         *     an ``export_metadata.json`` descriptor, which holds the server's ``config``,
+         *     less the keys only a start writes, and its ``backup_retention`` (issue
+         *     #4988). It holds the server's schedules, which an import creates disabled,
+         *     only when the caller also holds ``schedule:read`` on the server: they carry
+         *     console commands and warning text. Without it the descriptor has none, and
+         *     the import creates none (issue #4988). One the import
+         *     would refuse as past its 2 MiB cap is 409 ``export_metadata_too_large``,
+         *     before any byte is sent (issue #5025), and one of more than the 1,000
+         *     schedules an import re-creates is 409 ``export_too_many_schedules`` (issue
+         *     #4988). So is a zip past the import's archive caps (issue #4988): more
          *     than 10,000 members, the descriptor among them, so more than 9,999 files, is
          *     409 ``export_too_many_files``, and members that decompress to more than 8 GiB,
          *     the descriptor's bytes included, are 409 ``export_too_large``. The working set
@@ -1554,8 +1884,12 @@ export interface paths {
          *     once the Web UI mints first the download is never reached, and the denial
          *     would otherwise vanish from the audit log. The pre-flight also builds the
          *     descriptor, so one the import would refuse is the download's 409
-         *     ``export_metadata_too_large`` (issue #5025), and counts the zip's members,
-         *     so one past the import's archive caps is the download's 409
+         *     ``export_metadata_too_large`` (issue #5025), and one of more schedules
+         *     than the import re-creates is the download's 409
+         *     ``export_too_many_schedules`` (issue #4988). It holds the schedules, as the
+         *     download's does, only when the caller holds ``schedule:read`` on the server.
+         *     It also counts the zip's
+         *     members, so one past the import's archive caps is the download's 409
          *     ``export_too_many_files`` or ``export_too_large`` (issue #4988). The count
          *     lists the working set, which the zip does first, so a store outage is the
          *     download's 503 ``storage_unavailable`` (issue #4758).
@@ -1603,6 +1937,12 @@ export interface paths {
          *     current bytes, so leaving those keys untouched — the ordinary case for editing
          *     ``motd`` or ``max-players`` — passes; removing one, or appending a second line
          *     for one, counts as changing it.
+         *
+         *     **Size (issue #5125).** For a server with a port, a write of the root
+         *     ``server.properties`` that the server's next start would take past 4 MiB,
+         *     the most the Worker reads, writing its port and RCON settings over it
+         *     (before and after the file's other lines, with a 43-character password),
+         *     is 413 ``file_too_large``, as a file past 4 MiB is.
          *
          *     **No directory may stand at that path (issue #2846).** A write to a path
          *     UNDER the root ``server.properties`` name creates the name as a directory on
@@ -1835,7 +2175,12 @@ export interface paths {
         };
         /**
          * List File History
-         * @description List retained prior versions of a file (file:history).
+         * @description List retained prior versions of a file, newest first (file:history).
+         *
+         *     Each version is the content from before a change, with its size and the
+         *     change that replaced it: the user who made it, their username, and its
+         *     audit operation code (issue #4989). The three are null when nothing was
+         *     recorded, and the username is null when the user no longer exists.
          */
         get: operations["list_file_history_api_communities__community_id__servers__server_id__files_history_get"];
         put?: never;
@@ -2127,9 +2472,10 @@ export interface paths {
          *     file content, so it is gated by ``file:read`` like the current-file read
          *     route — ``file:history`` enumerates versions but does not grant content
          *     access. Authoritative-only like ``/history``; an unknown path/version is 404,
-         *     a traversal-unsafe path is 422 ``invalid_path``, and a malformed version id is
-         *     422 ``invalid_version_id``. The bytes are base64-encoded for JSON transport,
-         *     matching the read route.
+         *     a traversal-unsafe path is 422 ``invalid_path``, a malformed version id is
+         *     422 ``invalid_version_id``, and a version past the read route's cap is 413
+         *     ``file_too_large`` (issue #5044). The bytes are base64-encoded for JSON
+         *     transport, matching the read route.
          */
         get: operations["read_file_version_api_communities__community_id__servers__server_id__files_version_get"];
         put?: never;
@@ -2214,11 +2560,21 @@ export interface paths {
          * Resolve Plugin Dependencies
          * @description Plan dependency auto-resolution (plugin:read, issue #1309).
          *
-         *     Computes the transitive closure of the server's required deps: each is
-         *     classified already-satisfied (present in range), needs-import (a Modrinth
-         *     project@version to install), or unresolvable (no Modrinth match). A dep is
-         *     blocked when it is conflicting (it conflicts with another plugin) or only
-         *     blocked imports require it. Read-only: nothing is downloaded or installed.
+         *     Computes the transitive closure of the server's required deps. Each entry's
+         *     ``status`` is one of:
+         *
+         *     * ``already_satisfied`` -- present in range.
+         *     * ``needs_enable`` -- only disabled plugins provide it, and an enabled plugin
+         *       or an import requires it; ``disabled_providers`` names them.
+         *     * ``needs_import`` -- a Modrinth project@version to install
+         *       (``will_import``).
+         *     * ``unresolvable`` -- no Modrinth match.
+         *     * ``depth_exceeded`` -- missing at ``depth`` 10 or deeper, so it is
+         *       reported rather than looked up.
+         *
+         *     A dep is blocked when it is conflicting (it conflicts with another plugin)
+         *     or only blocked imports require it. Read-only: nothing is downloaded or
+         *     installed.
          */
         post: operations["resolve_plugin_dependencies_api_communities__community_id__servers__server_id__plugins_resolve_post"];
         delete?: never;
@@ -2552,11 +2908,22 @@ export interface paths {
         /**
          * Assign Resource Pack
          * @description Assign a resource pack to a server (server:update, issue #1177).
+         *
+         *     A ``server.properties`` the pack keys would take past 4 MiB, the most the
+         *     Worker reads at start, as written or once the server's next start writes
+         *     its port and RCON settings over it, is 413 ``file_too_large``, before the
+         *     assignment changes (issue #5125).
          */
         post: operations["assign_resource_pack_api_communities__community_id__servers__server_id__resource_pack_post"];
         /**
          * Unassign Resource Pack
          * @description Unassign the resource pack from a server (server:update, issue #1177).
+         *
+         *     A ``server.properties`` past 4 MiB once its pack keys are cleared, as written
+         *     or once the server's next start writes its port and RCON settings over it,
+         *     is 413 ``file_too_large``, before the file or the assignment changes (issue
+         *     #5125). A file the server reads the same once cleared is not written, so
+         *     the assignment is removed whatever the file's size.
          */
         delete: operations["unassign_resource_pack_api_communities__community_id__servers__server_id__resource_pack_delete"];
         options?: never;
@@ -3802,12 +4169,30 @@ export interface components {
             /** Unknown Size Count */
             unknown_size_count: number;
         };
+        /** Body_create_server_from_modpack_api_communities__community_id__servers_modpack_post */
+        Body_create_server_from_modpack_api_communities__community_id__servers_modpack_post: {
+            /**
+             * Accept Eula
+             * @default false
+             */
+            accept_eula: boolean;
+            /** File */
+            file: string;
+            /** Memory Limit Mb */
+            memory_limit_mb?: number | null;
+            /** Name */
+            name: string;
+        };
         /** Body_import_server_api_communities__community_id__servers_import_post */
         Body_import_server_api_communities__community_id__servers_import_post: {
             /** File */
             file: string;
+            /** Mc Version */
+            mc_version?: string | null;
             /** Name */
             name: string;
+            /** Server Type */
+            server_type?: string | null;
         };
         /** Body_install_plugin_api_communities__community_id__servers__server_id__plugins_post */
         Body_install_plugin_api_communities__community_id__servers__server_id__plugins_post: {
@@ -4189,12 +4574,29 @@ export interface components {
          * @enum {string}
          */
         FileEntryKind: "file" | "directory" | "symlink" | "other";
+        /**
+         * FileVersionResponse
+         * @description One retained version: the content from before a change, with who made
+         *     that change and how (issue #4989).
+         */
+        FileVersionResponse: {
+            /** Changed By */
+            changed_by: string | null;
+            /** Changed By Username */
+            changed_by_username: string | null;
+            /** Operation */
+            operation: string | null;
+            /** Size */
+            size: number;
+            /** Version Id */
+            version_id: string;
+        };
         /** FileVersionsResponse */
         FileVersionsResponse: {
             /** Path */
             path: string;
             /** Versions */
-            versions: string[];
+            versions: components["schemas"]["FileVersionResponse"][];
         };
         /** GameSessionListResponse */
         GameSessionListResponse: {
@@ -4431,6 +4833,59 @@ export interface components {
             directory: string;
             /** Missing */
             missing: string[];
+        };
+        /**
+         * ModpackCatalogCreateRequest
+         * @description A pack's version on Modrinth to create a server from (issue #4987).
+         *
+         *     ``project_id`` is the project's id or slug.
+         */
+        ModpackCatalogCreateRequest: {
+            /**
+             * Accept Eula
+             * @default false
+             */
+            accept_eula: boolean;
+            /** Memory Limit Mb */
+            memory_limit_mb?: number | null;
+            /** Name */
+            name: string;
+            /** Project Id */
+            project_id: string;
+            /** Version Id */
+            version_id: string;
+        };
+        /** ModpackServerResponse */
+        ModpackServerResponse: {
+            modpack: components["schemas"]["ModpackSummary"];
+            server: components["schemas"]["ServerResponse"];
+        };
+        /**
+         * ModpackSummary
+         * @description What a creation from a modpack did (issue #4987).
+         *
+         *     ``loader`` and ``loader_version`` are what the pack asked for; the server
+         *     runs the loader build the platform resolves. ``mods`` counts the plugin rows
+         *     made, ``client_only`` those of them not deployed, ``files`` the other files
+         *     written and ``skipped`` the client-only files not fetched.
+         */
+        ModpackSummary: {
+            /** Client Only */
+            client_only: number;
+            /** Files */
+            files: number;
+            /** Loader */
+            loader: string;
+            /** Loader Version */
+            loader_version: string;
+            /** Mods */
+            mods: number;
+            /** Name */
+            name: string;
+            /** Skipped */
+            skipped: number;
+            /** Version Id */
+            version_id: string;
         };
         /** PlatformAdminRequest */
         PlatformAdminRequest: {
@@ -7383,6 +7838,109 @@ export interface operations {
             };
         };
     };
+    get_modpack_project_api_communities__community_id__modpacks_projects__project_id_or_slug__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                community_id: string;
+                project_id_or_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogProjectDetailResponse"];
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    search_modpacks_api_communities__community_id__modpacks_search_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                community_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogSearchListResponse"];
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     look_up_player_api_communities__community_id__player_profiles__username__get: {
         parameters: {
             query?: never;
@@ -7811,6 +8369,112 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ServerResponse"];
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_server_from_modpack_api_communities__community_id__servers_modpack_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                community_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_create_server_from_modpack_api_communities__community_id__servers_modpack_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModpackServerResponse"];
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_server_from_catalog_modpack_api_communities__community_id__servers_modpack_catalog_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                community_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModpackCatalogCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModpackServerResponse"];
                 };
             };
             /** @description No valid credential */
@@ -8844,6 +9508,106 @@ export interface operations {
                 };
                 content: {
                     "application/zip": string;
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    download_client_mrpack_api_communities__community_id__servers__server_id__client_mods_mrpack_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                community_id: string;
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-modrinth-modpack+zip": string;
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    download_client_mrpack_api_communities__community_id__servers__server_id__client_mods_mrpack_head: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                community_id: string;
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-modrinth-modpack+zip": string;
                 };
             };
             /** @description No valid credential */

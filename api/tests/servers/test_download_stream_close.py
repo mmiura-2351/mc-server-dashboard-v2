@@ -31,7 +31,15 @@ from starlette.types import Message
 
 from mc_server_dashboard_api.audit.domain.events import AuditEvent
 from mc_server_dashboard_api.audit.domain.recorder import AuditRecorder
-from mc_server_dashboard_api.community.domain.value_objects import AuthUser, UserId
+from mc_server_dashboard_api.community.domain.permission_checker import (
+    PermissionChecker,
+)
+from mc_server_dashboard_api.community.domain.value_objects import (
+    AuthUser,
+    Permission,
+    ResourceRef,
+    UserId,
+)
 from mc_server_dashboard_api.servers.adapters.backup_store import (
     StorageBackupStoreAdapter,
 )
@@ -139,6 +147,14 @@ def _request() -> Request:
 
 _AUTHORIZED = AuthUser(user_id=UserId(uuid.uuid4()))
 
+
+class _Allowed(PermissionChecker):
+    async def can(
+        self, *, user: AuthUser, operation: Permission, resource: ResourceRef
+    ) -> bool:
+        return True
+
+
 # Builds the download on a rig: returns the call of its route handler, and the
 # keys of the object bodies its body is read from.
 _Route = Callable[[], Awaitable[Response]]
@@ -245,6 +261,7 @@ async def _export(rig: _Rig) -> tuple[_Route, Callable[[str], bool]]:
             server_id=rig.server.id.value,
             authorized=_AUTHORIZED,
             use_case=use_case,
+            checker=_Allowed(),
             recorder=RecordingAuditRecorder(),
         )
 

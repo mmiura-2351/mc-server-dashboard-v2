@@ -68,6 +68,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerNotFoundError,
     WorkingSetSeedFailedError,
 )
+from mc_server_dashboard_api.servers.domain.file_store import VersionOrigin
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.resource_pack import (
     ResourcePack,
@@ -284,13 +285,21 @@ class _DeletePackOnReadFileStore(FakeFileStore):
         self._pack_id = pack_id
 
     async def read_file(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         async with ServersUnitOfWork(create_session_factory(self._engine)) as racer:
             await racer.resource_packs.delete(self._pack_id)
             await racer.commit()
         return await super().read_file(
-            community_id=community_id, server_id=server_id, rel_path=rel_path
+            community_id=community_id,
+            server_id=server_id,
+            rel_path=rel_path,
+            max_bytes=max_bytes,
         )
 
 
@@ -368,12 +377,14 @@ class _LandThenFailFileStore(FakeFileStore):
         server_id: ServerId,
         rel_path: str,
         content: bytes | BinaryIO,
+        origin: VersionOrigin | None = None,
     ) -> None:
         await super().write_file(
             community_id=community_id,
             server_id=server_id,
             rel_path=rel_path,
             content=content,
+            origin=origin,
         )
         if self.outage:
             raise ServerFileStorageUnavailableError(str(server_id.value))
