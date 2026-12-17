@@ -346,6 +346,7 @@ const CONTENT_TAB_CASES = [
   { serverType: "paper", visible: "plugins", hidden: ["mods"] },
   { serverType: "fabric", visible: "mods", hidden: ["plugins"] },
   { serverType: "forge", visible: "mods", hidden: ["plugins"] },
+  { serverType: "neoforge", visible: "mods", hidden: ["plugins"] },
   { serverType: "vanilla", visible: null, hidden: ["plugins", "mods"] },
 ] as const;
 
@@ -2422,13 +2423,25 @@ describe("ServerDetailPage export (minted grant, #2353)", () => {
     expect(clicks).toHaveLength(0);
   });
 
-  it.each(["actions-bar", "danger-zone"])(
-    "says why when the %s mint refuses a descriptor the import would refuse (#5025)",
-    async (surface) => {
+  it.each(
+    (["actions-bar", "danger-zone"] as const).flatMap((surface) =>
+      (
+        [
+          // A descriptor past the 2 MiB the import reads (#5025).
+          ["export_metadata_too_large", "serverDetail.exportMetadataTooLarge"],
+          // More schedules than the import re-creates (#4988).
+          ["export_too_many_schedules", "serverDetail.exportTooManySchedules"],
+          // A zip past the import's member or byte cap (#4988).
+          ["export_too_many_files", "serverDetail.exportTooManyFiles"],
+          ["export_too_large", "serverDetail.exportTooLarge"],
+        ] as const
+      ).map(([reason, key]) => [surface, reason, key] as const),
+    ),
+  )(
+    "says why when the %s mint refuses an archive the import would refuse (%s)",
+    async (surface, reason, key) => {
       routeGet({ srv: released });
-      mockApi.post.mockRejectedValue(
-        new ApiError(409, { reason: "export_metadata_too_large" }),
-      );
+      mockApi.post.mockRejectedValue(new ApiError(409, { reason }));
       renderPage();
 
       await screen.findByText("survival");
@@ -2445,9 +2458,7 @@ describe("ServerDetailPage export (minted grant, #2353)", () => {
         }),
       );
 
-      expect(
-        await screen.findByText(t("serverDetail.exportMetadataTooLarge")),
-      ).toBeInTheDocument();
+      expect(await screen.findByText(t(key))).toBeInTheDocument();
       expect(clicks).toHaveLength(0);
     },
   );
@@ -4725,6 +4736,164 @@ describe("ServerDetailPage Overview live streams", () => {
     expect(screen.getByText(t("serverDetail.metric.idle"))).toBeInTheDocument();
   });
 
+  // The online players card (#4985): drawn from the latest metrics frame.
+  function playersFrame(extra: Record<string, unknown>) {
+    return serverFrame("metrics", {
+      cpu_millis: 1500,
+      memory_bytes: 2 * 1024 * 1024,
+      ...extra,
+    });
+  }
+
+  function onlineNames(): string[] {
+    const list = screen.getByRole("list", {
+      name: t("serverDetail.online.heading"),
+    });
+    return within(list)
+      .getAllByRole("listitem")
+      .map((item) => {
+        // Each name sits alone in its own <bdi>, so a bidi control in one
+        // name cannot reorder the names around it.
+        expect(item.querySelector("bdi")?.textContent).toBe(item.textContent);
+        return item.textContent ?? "";
+      });
+  }
+
+  it("lists the names of the players in the latest frame", async () => {
+    mockApi.get.mockResolvedValue(server({ observed_state: "running" }));
+    renderPage();
+    await screen.findByText("survival");
+
+    act(() => {
+      MockWebSocket.last().open();
+      MockWebSocket.last().message(
+        playersFrame({ player_count: 1, player_names: ["Steve"] }),
+      );
+      MockWebSocket.last().message(
+        playersFrame({
+          player_count: 3,
+          player_names: ["§a[Admin] Alex", "‮evil", "Bob"],
+        }),
+      );
+    });
+
+    // The server's order, with the formatting codes removed.
+    expect(onlineNames()).toEqual(["[Admin] Alex", "‮evil", "Bob"]);
+    expect(screen.queryByText("Steve")).not.toBeInTheDocument();
+  });
+
+  it("says nobody is online when the frame lists no names", async () => {
+    mockApi.get.mockResolvedValue(server({ observed_state: "running" }));
+    renderPage();
+    await screen.findByText("survival");
+
+    act(() => {
+      MockWebSocket.last().open();
+      MockWebSocket.last().message(
+        playersFrame({ player_count: 0, player_names: [] }),
+      );
+    });
+
+    expect(screen.getByText(t("serverDetail.online.none"))).toBeInTheDocument();
+  });
+
+  it("counts the players the list leaves out", async () => {
+    mockApi.get.mockResolvedValue(server({ observed_state: "running" }));
+    renderPage();
+    await screen.findByText("survival");
+
+    // The Worker sends at most 100 names; the count stays the total.
+    const names = Array.from({ length: 100 }, (_, i) => `player${i}`);
+    act(() => {
+      MockWebSocket.last().open();
+      MockWebSocket.last().message(
+        playersFrame({ player_count: 103, player_names: names }),
+      );
+    });
+
+    expect(onlineNames()).toEqual(names);
+    expect(
+      screen.getByText(t("serverDetail.online.more", { count: 3 })),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["missing", {}],
+    ["null", { player_names: null }],
+  ])("shows the count alone when player_names is %s", async (_, extra) => {
+    mockApi.get.mockResolvedValue(server({ observed_state: "running" }));
+    renderPage();
+    await screen.findByText("survival");
+
+    act(() => {
+      MockWebSocket.last().open();
+      MockWebSocket.last().message(playersFrame({ player_count: 4, ...extra }));
+    });
+
+    expect(
+      screen.getByText(t("serverDetail.online.namesUnknown", { count: 4 })),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("list", { name: t("serverDetail.online.heading") }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("drops the online players card when the server goes to rest", async () => {
+    mockApi.get.mockResolvedValue(server({ observed_state: "running" }));
+    renderPage();
+    await screen.findByText("survival");
+
+    act(() => {
+      MockWebSocket.last().open();
+      MockWebSocket.last().message(
+        playersFrame({ player_count: 1, player_names: ["Alex"] }),
+      );
+    });
+    expect(onlineNames()).toEqual(["Alex"]);
+
+    act(() => {
+      MockWebSocket.last().message(
+        serverFrame("status", { state: "stopped", detail: "" }),
+      );
+    });
+    expect(
+      screen.queryByText(t("serverDetail.online.heading")),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Alex")).not.toBeInTheDocument();
+  });
+
+  it("drops the live players when the socket is down and a read finds the server at rest (#5079)", async () => {
+    mockApi.get.mockResolvedValue(server({ observed_state: "running" }));
+    renderPage();
+    await screen.findByText("survival");
+
+    act(() => {
+      MockWebSocket.last().open();
+      MockWebSocket.last().message(
+        playersFrame({ player_count: 1, player_names: ["Alex"] }),
+      );
+    });
+    expect(onlineNames()).toEqual(["Alex"]);
+
+    // The socket drops, and its REST fallback reads the server stopped.
+    mockApi.get.mockResolvedValue(
+      server({ observed_state: "stopped", desired_state: "stopped" }),
+    );
+    act(() => {
+      MockWebSocket.last().fail();
+    });
+
+    // The strip holds no sample, so no player count, and no card.
+    expect(
+      await screen.findByText(t("serverDetail.metric.idle")),
+    ).toBeInTheDocument();
+    expect(screen.getByText(t("dashboard.state.stopped"))).toBeInTheDocument();
+    expect(
+      screen.queryByText(t("serverDetail.online.heading")),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Alex")).not.toBeInTheDocument();
+  });
+
   it("switches to the Console tab via the tail link", async () => {
     mockApi.get.mockResolvedValue(server({ observed_state: "running" }));
     renderPage();
@@ -4897,7 +5066,8 @@ describe("ServerDetailPage Overview live streams", () => {
   ] as const)("explains a %s crash", async (reason, key) => {
     await crashWithReason(reason);
 
-    expect(screen.getByText(t(key))).toBeInTheDocument();
+    // The fixture is a paper server: any type but neoforge reads Forge.
+    expect(screen.getByText(t(key, { loader: "Forge" }))).toBeInTheDocument();
     // The Worker's own detail stays visible beside the explanation.
     expect(screen.getByText("boom")).toBeInTheDocument();
   });
@@ -4952,11 +5122,53 @@ describe("ServerDetailPage Overview live streams", () => {
 
     expect(screen.getByText("installer ran out of memory")).toBeInTheDocument();
     expect(
-      screen.getByText(t("serverDetail.crashReason.forgeInstallOutOfMemory")),
+      screen.getByText(
+        t("serverDetail.crashReason.forgeInstallOutOfMemory", {
+          loader: "Forge",
+        }),
+      ),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: t("serverDetail.installLog.view") }),
     ).toBeInTheDocument();
+  });
+
+  // A NeoForge install runs the same supervised phase under the forge_install_*
+  // reasons, so the explanation and the install log name the server's loader
+  // (#4986).
+  it("names NeoForge in the explanation and the install log of a neoforge server", async () => {
+    mockApi.get.mockImplementation((path: string) =>
+      Promise.resolve(
+        path.includes("/files?")
+          ? {
+              path: "logs/forge-install.log",
+              content_base64: btoa("installer output"),
+            }
+          : server({
+              server_type: "neoforge",
+              observed_state: "crashed",
+              crash_reason: "forge_install_java_incompatible",
+              crash_detail: "neoforge install failed",
+            }),
+      ),
+    );
+    renderPage();
+    await screen.findByText("survival");
+
+    const explanation = screen.getByText(
+      t("serverDetail.crashReason.forgeInstallJavaIncompatible", {
+        loader: "NeoForge",
+      }),
+    );
+    expect(explanation).toHaveTextContent("The NeoForge installer");
+    expect(explanation.textContent).not.toMatch(/(?<!Neo)Forge|\{loader\}/);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverDetail.installLog.view") }),
+    );
+    expect(
+      await screen.findByRole("log", { name: "NeoForge install log" }),
+    ).toHaveTextContent("installer output");
   });
 
   // The language switch remounts the page under the query cache, which drops
@@ -4991,7 +5203,9 @@ describe("ServerDetailPage Overview live streams", () => {
 
       expect(
         screen.getByText(
-          t("serverDetail.crashReason.forgeInstallJavaIncompatible"),
+          t("serverDetail.crashReason.forgeInstallJavaIncompatible", {
+            loader: "Forge",
+          }),
         ),
       ).toBeInTheDocument();
       expect(

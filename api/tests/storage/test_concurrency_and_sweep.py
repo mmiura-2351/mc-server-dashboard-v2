@@ -657,6 +657,15 @@ async def _restore(
     return await storage.current_generation(community, server)
 
 
+async def _retain(
+    storage: FsStorage, community: CommunityId, server: ServerId
+) -> object:
+    # A captured version's id is fresh each run; that one was captured is fixed.
+    return (
+        await storage.retain_file_version(community, server, RelPath("f")) is not None
+    )
+
+
 _LOCK_WAITERS = [
     pytest.param(_settled_generation, 2, id="settled_generation"),
     pytest.param(_second_commit, 3, id="commit_snapshot"),
@@ -687,11 +696,7 @@ _LOCK_WAITERS = [
         id="rename_dir",
     ),
     pytest.param(lambda st, c, s: st.make_dir(c, s, RelPath("n")), None, id="make_dir"),
-    pytest.param(
-        lambda st, c, s: st.retain_file_version(c, s, RelPath("f")),
-        None,
-        id="retain_file_version",
-    ),
+    pytest.param(_retain, True, id="retain_file_version"),
     pytest.param(
         lambda st, c, s: st.prune_to_final_snapshot(c, s),
         None,

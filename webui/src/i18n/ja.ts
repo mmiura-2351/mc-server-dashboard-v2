@@ -413,16 +413,16 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーがクラッシュしました。次に試しても同じ理由で失敗するため、自動では再起動されません。サーバーを停止し、原因を解消してから、もう一度起動してください。詳細はコンソールで確認してください。",
   "serverDetail.crashBanner.viewConsole": "コンソールを表示",
   "serverDetail.crashReason.forgeInstallOutOfMemory":
-    "Forge インストーラーがメモリ不足で終了しました。サーバーを停止し、設定でメモリ上限を引き上げてから、もう一度起動してください。",
+    "{loader} インストーラーがメモリ不足で終了しました。サーバーを停止し、設定でメモリ上限を引き上げてから、もう一度起動してください。",
   "serverDetail.crashReason.forgeInstallJavaIncompatible":
-    "このサーバーの Minecraft バージョンに対して選択される Java では Forge インストーラーを実行できません（この Forge ビルドが必要とするバージョンより古い Java です）。再起動しても解決しません。プラットフォーム管理者に、この Minecraft バージョン用の Java イメージ設定の確認を依頼するか、別の Minecraft / Forge バージョンでサーバーを作り直してください。",
+    "このサーバーの Minecraft バージョンに対して選択される Java では {loader} インストーラーを実行できません（この {loader} ビルドが必要とするバージョンより古い Java です）。再起動しても解決しません。プラットフォーム管理者に、この Minecraft バージョン用の Java イメージ設定の確認を依頼するか、別の Minecraft / {loader} バージョンでサーバーを作り直してください。",
   "serverDetail.crashReason.javaIncompatible":
     "このサーバーの Minecraft バージョンに対して選択される Java ではサーバーを実行できません（より新しい Java が必要です）。サーバーが報告した場合は、必要なバージョンが上のクラッシュ理由に記載されています。サーバーを停止し、プラットフォーム管理者にこの Minecraft バージョン用の Java イメージ設定の確認を依頼してください。",
   "serverDetail.crashReason.outOfMemory":
     "サーバーがメモリ不足になり、システムによって停止されました。再発を防ぐには、サーバーを停止し、設定でメモリ上限を引き上げてから、もう一度起動してください。",
   "serverDetail.installLog.view": "インストールログを表示",
   "serverDetail.installLog.hide": "インストールログを隠す",
-  "serverDetail.installLog.label": "Forge インストールログ",
+  "serverDetail.installLog.label": "{loader} インストールログ",
   "serverDetail.installLog.loading": "インストールログを読み込み中…",
   "serverDetail.installLog.truncated":
     "末尾の {count} 行を表示しています。ログ全体は「ファイル」タブの logs/forge-install.log で確認できます。",
@@ -455,6 +455,12 @@ export const ja: Record<TranslationKey, string> = {
   // Before the first metrics frame arrives, vs. no stream while not running.
   "serverDetail.metric.collecting": "収集中…",
   "serverDetail.metric.idle": "停止中はメトリクスがありません",
+  // Overview online players card (issue #4985, WEBUI_SPEC.md 6.4).
+  "serverDetail.online.heading": "オンラインのプレイヤー",
+  "serverDetail.online.none": "オンラインのプレイヤーはいません",
+  "serverDetail.online.more": "他 {count} 人",
+  "serverDetail.online.namesUnknown":
+    "{count} 人がオンラインです。サーバーはプレイヤー名を報告していません。",
   "serverDetail.logTailHeading": "最近のログ",
   "serverDetail.openConsole": "コンソールを開く",
   "serverDetail.logTailEmpty": "まだログ出力がありません。",
@@ -602,7 +608,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.danger.heading": "危険な操作",
   "serverDetail.danger.exportTitle": "サーバーをエクスポート",
   "serverDetail.danger.exportDesc":
-    "サーバーのすべてのファイルをZIPアーカイブとしてダウンロードします。",
+    "サーバーのすべてのファイルをZIPアーカイブとしてダウンロードします。サーバーのスケジュールは、閲覧できる場合にのみ含まれます。",
   "serverDetail.danger.exportButton": "ZIPをエクスポート",
   "serverDetail.danger.deleteTitle": "サーバーを削除",
   "serverDetail.danger.deleteDesc":
@@ -623,7 +629,16 @@ export const ja: Record<TranslationKey, string> = {
     "エクスポートを準備できませんでした: サーバーのファイルを保管しているストレージを現在利用できません。しばらくしてから再試行してください。解決しない場合は、プラットフォーム管理者にストレージの確認を依頼してください。",
   // 409 export_metadata_too_large on either Export's grant mint (#5025); see en.ts.
   "serverDetail.exportMetadataTooLarge":
-    "サーバーをエクスポートできませんでした: プラグインやModの情報が大きすぎてインポートで読み込めないため、何もエクスポートしていません。プラグインやModをいくつか削除してから、もう一度エクスポートしてください。",
+    "サーバーをエクスポートできませんでした: プラグインやMod、またはスケジュールの情報が大きすぎてインポートで読み込めないため、何もエクスポートしていません。プラグイン、Mod、スケジュールのいずれかをいくつか削除してから、もう一度エクスポートしてください。",
+  // 409 export_too_many_schedules on either Export's grant mint (#4988); see en.ts.
+  "serverDetail.exportTooManySchedules":
+    "サーバーをエクスポートできませんでした: スケジュールの数がインポートで扱える 1,000 個を超えているため、何もエクスポートしていません。スケジュールをいくつか削除してから、もう一度エクスポートしてください。",
+  // 409 export_too_many_files / export_too_large on either Export's grant mint
+  // (#4988); see en.ts.
+  "serverDetail.exportTooManyFiles":
+    "サーバーをエクスポートできませんでした: ファイル数がインポートで扱える 9,999 個を超えているため、何もエクスポートしていません。ファイルのコピーを残すには、ファイルタブからフォルダをダウンロードしてください。ファイルの合計が 8 GiB 以下で、ファイルとフォルダの数が 1,000,000 以下なら、バックアップタブからバックアップをダウンロードすることもできます。",
+  "serverDetail.exportTooLarge":
+    "サーバーをエクスポートできませんでした: ファイルとエクスポートの export_metadata.json の合計が、インポートで扱える 8 GiB を超えているため、何もエクスポートしていません。ファイルのコピーを残すには、ファイルタブからフォルダをダウンロードしてください。",
   "serverDetail.deleted": "サーバーを削除しました。",
   "serverDetail.error.notStopped":
     "この変更を行う前にサーバーを停止してください。",
@@ -650,6 +665,9 @@ export const ja: Record<TranslationKey, string> = {
   // four are reachable here.
   "serverDetail.error.configTooLarge":
     "設定の上書きが大きすぎます。全体で64KiB以内に収まるよう、値を短くするか削除してください。",
+  // See en.ts (#5125).
+  "serverDetail.error.propertiesTooLarge":
+    "この変更を適用すると、server.properties がサーバーの起動時に読める上限の 4 MiB を超えます（書き込んだ時点、または次回の起動時にポートと RCON の設定が書き込まれた時点で）。変更は行われていません。ファイルタブで server.properties を短くしてから、もう一度お試しください。",
   "serverDetail.error.configNullValue":
     "値が null になっている上書きがあります。実際の値を入力するか、その行を削除してください。",
   "serverDetail.error.configInvalidShape":
@@ -694,11 +712,12 @@ export const ja: Record<TranslationKey, string> = {
   "backups.health.quarantined": "破損",
   "backups.health.quarantinedTitle":
     "このバックアップのデータは破損していることが判明しています。復元するとワールドが壊れる可能性があります。",
-  // Unreadable (#2374): the archive's bytes are gone, not the world damaged —
-  // nothing can restore it, and the remedy is on the storage side.
+  // Unreadable (#2374): nothing can restore it. Its archive does not read
+  // back, or it holds a file no restore takes, such as a server.properties
+  // past 4 MiB (#5065).
   "backups.health.unreadable": "読み取り不能",
   "backups.health.unreadableTitle":
-    "このバックアップのファイルをストレージから読み出せなかったため、復元できません。壊れているのはワールドではなく、ストレージである可能性が高いです。次に管理者がバックアップの整合性チェックを実行したときに再検査されます。",
+    "このバックアップは復元できません。バックアップファイルをストレージから読み出せなかったか、その中にサーバーが起動に使えないファイルが含まれています。次に管理者がバックアップの整合性チェックを実行したときに再検査されます。",
   "backups.health.unknown": "未検証",
   "backups.health.unknownTitle":
     "このバックアップは検査されていないため、状態は不明です。",
@@ -755,7 +774,7 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーの現在のデータをこのバックアップで上書きします。この操作は元に戻せません。",
   // Hover title on the disabled restore action of an unreadable backup (#2374).
   "backups.restoreUnavailableUnreadable":
-    "このバックアップのファイルをストレージから読み出せなかったため、復元できません。",
+    "このバックアップは復元できません。バックアップファイルをストレージから読み出せなかったか、その中にサーバーが起動に使えないファイルが含まれています。",
   "backups.restoreDialog.prompt": "確認のため RESTORE と入力",
   "backups.restoreDialog.phrase": "RESTORE",
   "backups.restoreDialog.confirm": "バックアップを復元",
@@ -785,6 +804,8 @@ export const ja: Record<TranslationKey, string> = {
     "バックアップを復元する前にサーバーを停止してください。",
   "backups.error.unreadable":
     "このバックアップのファイルをストレージから読み出せなかったため、復元できません。",
+  "backups.error.unrestorable":
+    "このバックアップは復元できません。含まれている server.properties では、このサーバーを起動できません。",
   "backups.error.restoreIncomplete":
     "バックアップは復元されましたが、後続の処理が完了しませんでした。もう一度復元してください。",
   "backups.error.restoreOutcomeUnknown":
@@ -1030,7 +1051,8 @@ export const ja: Record<TranslationKey, string> = {
   "files.history.error": "バージョン履歴を読み込めませんでした。",
   "files.history.empty": "以前のバージョンはまだ保存されていません。",
   "files.history.hint":
-    "最新のバージョンのみが保持され（既定で10件）、古いものは破棄されます。",
+    "各行はファイルへの1回の変更で、変更した日時と人、変更直前の内容を示します。ある行にロールバックすると、その変更とそれ以降の変更がすべて取り消されます。ファイルを作成した人と、保持されている最も古い内容を書いた人は表示されません。最新のバージョンのみが保持され（既定で10件）、古いものは破棄されます。",
+  "files.history.notRecorded": "記録なし",
   "files.history.rollback": "ロールバック",
   "files.history.close": "閉じる",
   "files.history.preview.title": "バージョンのプレビュー",
@@ -1038,6 +1060,28 @@ export const ja: Record<TranslationKey, string> = {
   "files.history.preview.loading": "バージョンを読み込んでいます…",
   "files.history.preview.error": "このバージョンを読み込めませんでした。",
   "files.history.preview.binary": "このバージョンはプレビューできません。",
+  "files.history.preview.tooLarge":
+    "このバージョンは、プレビューできる4 MiBを超えています。",
+  "files.history.showChanges": "変更を表示",
+  "files.history.diff.titleToVersion": "{from} から {to} までの変更",
+  "files.history.diff.titleToCurrent": "{from} から現在のファイルまでの変更",
+  "files.history.diff.scope":
+    "この2時点の間にファイルで変わった内容をすべて表示します。実行中のサーバーやバックアップの復元が書き込んだ内容も含みます。",
+  "files.history.diff.close": "変更を閉じる",
+  "files.history.diff.loading": "比較しています…",
+  "files.history.diff.error": "比較するバージョンを読み込めませんでした。",
+  "files.history.diff.tooLarge":
+    "大きすぎるため比較できません。比較できるのは {limit} までのファイルです。",
+  "files.history.diff.binary":
+    "バイナリファイルです。比較できるのはテキストファイルのみです。",
+  "files.history.diff.sizes": "変更前: {before}。変更後: {after}。",
+  "files.history.diff.tooDifferent":
+    "2つのバージョンの違いが大きすぎるため、行ごとには表示できません。",
+  "files.history.diff.bytesOnly":
+    "テキストは同じですが、バイトが異なります。変わったのはバイトオーダーマークか文字コードだけです。",
+  "files.history.diff.identical": "違いはありません",
+  "files.history.diff.noNewline": "ファイル末尾に改行がありません",
+  "files.history.diff.more": "ほか {count} 行は表示していません。",
   "files.rollback.dialogTitle": "ファイルをロールバック",
   "files.rollback.dialogBody":
     "現在のファイルを選択したバージョンで置き換えます。サーバーを停止する必要があります。",
@@ -1059,7 +1103,7 @@ export const ja: Record<TranslationKey, string> = {
     "ファイルサイズが512 MiBのアップロード上限を超えています。",
   "files.error.notFound": "ファイルまたはディレクトリが見つかりません。",
   "files.error.fileTooLarge":
-    "ファイルサイズが上限を超えています（アップロード: 512 MiB、編集: 4 MiB）。",
+    "ファイルサイズが上限を超えています（アップロード: 512 MiB、編集: 4 MiB）。server.properties の編集は、次回の起動時にポートと RCON の設定が書き込まれた後も 4 MiB 以内に収まる必要があります。",
   "files.error.invalidPath": "ファイルパスが無効です。",
   "files.error.isDirectory":
     "ディレクトリをファイルとして開くことはできません。",
@@ -1104,7 +1148,9 @@ export const ja: Record<TranslationKey, string> = {
   "files.error.readUnsettled":
     "サーバーがファイルを読み込める状態にありません（起動中・停止中、またはクラッシュしている場合など）。サーバーが稼働中または停止済みになると、このファイルを読み込めます。",
   "files.error.readTooLarge":
-    "サーバーの稼働中に開けるのは4 MiBまでのファイルです。このファイルを開くにはサーバーを停止してください。",
+    "このファイルは、エディターで開ける4 MiBを超えています。代わりにダウンロードしてください。",
+  "files.error.readTooLargeRunning":
+    "このファイルは、エディターで開ける4 MiBを超えています。サーバーを停止してから、ダウンロードしてください。",
   "files.error.generic": "問題が発生しました。もう一度お試しください。",
   "files.dropZone": "ここにファイルをドロップしてアップロード",
   // Multi-select (issue #1462).
@@ -1244,6 +1290,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.denied": "サーバーを作成する権限がありません。",
   "serverCreate.tab.new": "新規サーバー",
   "serverCreate.tab.import": "ZIPをインポート",
+  "serverCreate.tab.modpack": "モッドパック",
   // Wizard step rail.
   "serverCreate.step.type": "種類とバージョン",
   "serverCreate.step.config": "設定とEULA",
@@ -1264,10 +1311,12 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.type.paper": "Paper",
   "serverCreate.type.fabric": "Fabric",
   "serverCreate.type.forge": "Forge",
+  "serverCreate.type.neoforge": "NeoForge",
   "serverCreate.typeSub.vanilla": "公式",
   "serverCreate.typeSub.paper": "高性能フォーク",
   "serverCreate.typeSub.fabric": "軽量Mod",
   "serverCreate.typeSub.forge": "本格Mod",
+  "serverCreate.typeSub.neoforge": "Forgeフォーク",
   // Step 2 — config & EULA (port field is direct-mode only).
   "serverCreate.portLabel": "ゲームポート",
   "serverCreate.portHint": "空いている次のポートを自動入力しました。",
@@ -1348,21 +1397,39 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.genericError":
     "サーバーを作成できませんでした。もう一度お試しください。",
   // Import tab.
-  "serverCreate.import.heading": "ZIPエクスポートからインポート",
+  "serverCreate.import.heading": "ZIPからインポート",
+  "serverCreate.import.sourceLabel": "アーカイブの種類",
+  "serverCreate.import.sourceExport": "このシステムのエクスポート",
+  "serverCreate.import.sourceElsewhere":
+    "他の場所のサーバーフォルダーまたはワールド",
   "serverCreate.import.hint":
-    "別のインスタンスからエクスポートしたZIPをアップロードします。下記の名前が適用されます。元のサーバーのEULAへの同意は、そのファイルとともに引き継がれます。サーバーのファイルは合計 8 GiB まで、数は 10,000 未満である必要があります。",
-  "serverCreate.import.fileLabel": "エクスポートアーカイブ（.zip）",
+    "別のインスタンスからエクスポートしたZIPをアップロードします。下記の名前が適用されます。元のサーバーのEULAへの同意は、そのファイルとともに引き継がれます。設定と定期バックアップの保持も引き継がれます。ただし、上限を超えるメモリ制限など、このインスタンスで許可されない設定は、このインスタンスの既定値になります。アーカイブに含まれるスケジュールは無効の状態で引き継がれます。必要なものをスケジュールタブで有効にしてください。サーバーのファイルは、アーカイブの export_metadata.json を含めて合計 8 GiB まで、数は 10,000 未満である必要があります。",
+  "serverCreate.import.hintElsewhere":
+    "server.properties を含むサーバーフォルダー、または level.dat を含むワールドのZIPをアップロードします。サーバーの種類はサーバーフォルダーのファイルから（Forge、Fabric、Paper、Vanilla）、バージョンはワールドの level.dat から判別します。判別できない場合や、別の種類やバージョンでインポートする場合は、種類を選び、必要ならバージョンも選んでください。フォルダーやワールドはZIPの最上位に置くことも、ZIP内のただ1つの最上位フォルダーに入れることもできます。ワールドはサーバーの world/ フォルダーに配置されます。下記の名前が適用され、フォルダーのファイルは eula.txt も含めて引き継がれます。mods/ または plugins/ フォルダーのJARは「プラグイン」タブに表示されます。ZIPのエントリはフォルダーを含めて 10,000 個まで、ファイルは合計 8 GiB まで、mods/ または plugins/ の各JARは 512 MiB までです。",
+  "serverCreate.import.detect": "アーカイブから判別",
+  "serverCreate.import.detectSub": "ファイルとワールドから",
+  "serverCreate.import.fileLabel": "アーカイブ（.zip）",
   "serverCreate.import.submit": "サーバーをインポート",
   "serverCreate.import.importing": "インポートしています…",
   "serverCreate.import.noFile": "インポートするZIPファイルを選択してください。",
   "serverCreate.import.error.invalid_export_metadata":
-    "そのアーカイブは有効なサーバーエクスポートではありません。",
+    "そのアーカイブの export_metadata.json は、このシステムで読み取れる形式ではありません。サーバーは作成されていません。",
+  "serverCreate.import.error.descriptor_present":
+    "そのアーカイブはこのシステムのエクスポートで、種類とバージョンを自身で指定しています。「このシステムのエクスポート」を選択して、もう一度インポートしてください。サーバーは作成されていません。",
+  "serverCreate.import.error.missing_server_type":
+    "そのアーカイブからサーバーの種類を判別できませんでした。ワールドには、どのサーバーで動いていたかの情報がありません。また、サーバーフォルダーのファイルから種類がわからない場合もあります。「他の場所のサーバーフォルダーまたはワールド」を選択し、種類を選んでから、もう一度インポートしてください。サーバーは作成されていません。",
+  "serverCreate.import.error.missing_mc_version":
+    "そのアーカイブのワールドの level.dat からバージョンを判別できませんでした。サーバーの種類を選び、続けてバージョンを選んでから、もう一度インポートしてください。サーバーは作成されていません。",
+  "serverCreate.import.error.unknown_version":
+    "そのアーカイブが指定する、またはそのワールドが持つバージョンは、その種類ではこのシステムで提供されていません（スナップショットなど）。他の場所のサーバーフォルダーまたはワールドの場合は、種類とバージョンを選んでから、もう一度インポートしてください。サーバーは作成されていません。",
+  "serverCreate.import.error.unrecognized_archive_layout":
+    "そのアーカイブはサーバーフォルダーでもワールドでもありません。最上位にも、ただ1つの最上位フォルダーにも、server.properties や level.dat がありません。サーバーは作成されていません。",
   "serverCreate.import.error.invalid_archive":
     "そのファイルをZIPアーカイブとして読み取れませんでした。破損している、途中で切れている、パスワードで保護されている、エントリ名に制御文字が含まれている、または同じパスがファイルとフォルダーの両方になっている可能性があります。サーバーは作成されていません。",
   "serverCreate.import.error.platform_managed_path":
     "そのアーカイブには server.properties/ 配下のファイルが含まれています。server.properties はファイルとして管理されるため、該当のエントリを削除するか移動してからインポートしてください。",
   "serverCreate.import.error.reserved_name":
-    "そのアーカイブの最上位に、名前が .mcsd_generation で始まるエントリがあります。このような名前はプラットフォームが使用するため予約されています。該当のエントリを削除するか名前を変更してからインポートしてください。",
+    "そのアーカイブのサーバーの最上位に、名前が .mcsd_generation で始まるエントリがあります。このような名前はプラットフォームが使用するため予約されています。該当のエントリを削除するか名前を変更してからインポートしてください。",
   "serverCreate.import.error.path_too_deep":
     "そのアーカイブには、128 階層より深いフォルダーにあるエントリが含まれています。浅いフォルダーに移動してからインポートしてください。",
   "serverCreate.import.error.name_too_long":
@@ -1379,7 +1446,84 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.import.error.seed_failed_deleted":
     "サーバーは作成されましたが、インポートが完了する前に削除されたため、何も残っていません。もう一度インポートしてください。",
   "serverCreate.import.tooLarge":
-    "そのアーカイブはインポートするには大きすぎます。インポートできるのは、ファイルの合計が 8 GiB 以下、ファイル数が 10,000 未満、server.properties が 4 MiB 以下のサーバーです。",
+    "そのアーカイブはインポートするには大きすぎます。インポートできるのは、ファイルの合計がアーカイブの export_metadata.json を含めて 8 GiB 以下、ファイル数が 10,000 未満、server.properties が新しいサーバーのポートと RCON の設定を書き込んでも 4 MiB 以下のサーバーです。他の場所のサーバーフォルダーやワールドでは、mods/ または plugins/ フォルダーの各JARも 512 MiB 以下である必要があります。",
+  // Modpack tab (issue #4987); see en.ts.
+  "serverCreate.modpack.heading": "Modrinth のモッドパックから作成",
+  "serverCreate.modpack.hint":
+    "サーバーには、パックの Minecraft バージョン、ローダー（Fabric または Forge）、Mod、その他のファイルが使われます。パックまたは Modrinth がクライアント専用としている Mod は、記録されますが配置されません。サーバーが実行するローダーのビルドはこのダッシュボードが決めるもので、パックが指定するビルドと異なる場合があります。",
+  "serverCreate.modpack.source": "取得元",
+  "serverCreate.modpack.sourceSearch": "Modrinth で検索",
+  "serverCreate.modpack.sourceUpload": ".mrpack ファイルをアップロード",
+  "serverCreate.modpack.searchLabel": "モッドパックを検索",
+  "serverCreate.modpack.searchPlaceholder": "モッドパックを検索…",
+  "serverCreate.modpack.searchLoading": "検索しています…",
+  "serverCreate.modpack.searchError":
+    "Modrinth を検索できませんでした。しばらくしてからもう一度お試しください。",
+  "serverCreate.modpack.versionsLoading": "バージョンを読み込んでいます…",
+  "serverCreate.modpack.versionsError":
+    "このモッドパックのバージョンを読み込めませんでした。しばらくしてからもう一度お試しください。",
+  "serverCreate.modpack.versionMeta": "Minecraft {versions} 用 {loaders}",
+  "serverCreate.modpack.loaderUnsupported":
+    "{loaders} を実行するサーバーの種類はありません。",
+  "serverCreate.modpack.fileLabel": "モッドパックファイル（.mrpack）",
+  "serverCreate.modpack.running":
+    "モッドパックからの作成では、パックのファイルをすべてダウンロードするため、大きなパックでは数分かかることがあります。完了するとサーバー一覧に表示されます。",
+  "serverCreate.modpack.created":
+    "サーバーを作成しました。Mod は {mods} 個で、そのうち {clientOnly} 個はクライアント専用のため配置されていません。パックが指定するローダーは {loader} {loaderVersion} ですが、サーバーはこのダッシュボードが決めるビルドを実行します。",
+  "serverCreate.modpack.error.noAnswer":
+    "応答がなかったため、サーバーはまだ作成中の可能性があります。大きなモッドパックでは数分かかることがあり、完了するとサーバー一覧に表示されます。もう一度試す前に一覧を確認してください。",
+  "serverCreate.modpack.error.uploadTooLarge":
+    "アップロードが大きすぎるため、ダッシュボードに届く前に拒否されました。パックが Modrinth にある場合は、代わりに検索から選んでください。その場合はダッシュボードが自らダウンロードします。",
+  "serverCreate.modpack.error.uploadFailed":
+    "アップロードが完了する前に止まりました。もう一度試す前にサーバー一覧を確認してください。Modrinth にある大きなパックは、代わりに検索から選んでください。その場合はダッシュボードが自らダウンロードします。",
+  "serverCreate.modpack.error.file_too_large":
+    "そのモッドパックは大きすぎます。.mrpack は 512 MiB 以下、エントリ数 10,000 以下、展開後 1 GiB 以下で、overrides 内の jar は 512 MiB 以下、server.properties は新しいサーバーのポートと RCON の設定を書き込んでも 4 MiB 以下である必要があります。サーバーは作成されていません。",
+  "serverCreate.modpack.error.modpack_too_large":
+    "そのモッドパックはインストールする内容が多すぎます。インデックスは 2 MiB 以下、ファイル数は 2,000 以下、ダウンロード量は 2 GiB 以下である必要があります。サーバーは作成されていません。",
+  "serverCreate.modpack.error.invalid_archive":
+    "そのファイルをモッドパックのアーカイブとして読み取れませんでした。破損している、途中で切れている、またはパスワードで保護されている可能性があります。サーバーは作成されていません。",
+  "serverCreate.modpack.error.invalid_modpack_index":
+    "そのファイルは有効な Modrinth モッドパックではありません。modrinth.index.json がないか、形式が正しくありません。サーバーは作成されていません。",
+  "serverCreate.modpack.error.unsupported_modpack_loader":
+    "このモッドパックは {loaders} 用です。サーバーを作成できるのは、ローダーが Fabric または Forge のどちらか一つであるパックだけです。サーバーは作成されていません。",
+  "serverCreate.modpack.error.unsupported_modpack_loader_none":
+    "このモッドパックは Mod ローダーを指定していません。サーバーを作成できるのは、Fabric または Forge 用のパックだけです。サーバーは作成されていません。",
+  "serverCreate.modpack.error.modpack_host_not_allowed":
+    "このモッドパックのファイルのダウンロード元が {host} になっています。ファイルは cdn.modrinth.com から HTTPS でのみダウンロードします。サーバーは作成されていません。",
+  "serverCreate.modpack.error.modpack_host_not_allowed_unnamed":
+    "このモッドパックに、ファイルのダウンロード元として唯一使える cdn.modrinth.com の HTTPS アドレスがないファイルがあります。サーバーは作成されていません。",
+  "serverCreate.modpack.error.unknown_version":
+    "このモッドパックの Minecraft バージョンは、そのローダーではバージョンカタログにありません。サーバーは作成されていません。",
+  "serverCreate.modpack.error.invalid_path":
+    "このモッドパックには、サーバーに置けないパスのファイルがあります（サーバーのフォルダーの外、リンク、ファイルとフォルダーを兼ねるパスなど）。サーバーは作成されていません。",
+  "serverCreate.modpack.error.platform_managed_path":
+    "このモッドパックは server.properties/ 配下にファイルを置こうとしていますが、server.properties はファイルとして管理されます。サーバーは作成されていません。",
+  "serverCreate.modpack.error.reserved_name":
+    "このモッドパックの最上位に、名前が .mcsd_generation で始まるファイルがあります。この名前はプラットフォームが使用するため予約されています。サーバーは作成されていません。",
+  "serverCreate.modpack.error.path_too_deep":
+    "このモッドパックには、128 階層より深いフォルダーにあるファイルがあります。サーバーは作成されていません。",
+  "serverCreate.modpack.error.name_too_long":
+    "このモッドパックには、名前が 255 バイトを超えるファイルがあります。サーバーは作成されていません。",
+  "serverCreate.modpack.error.path_too_long":
+    "このモッドパックには、パスが 847 バイトを超えるファイルがあります。サーバーは作成されていません。",
+  "serverCreate.modpack.error.invalid_filename":
+    "このモッドパックには、ファイル名が長すぎるなど、Mod の名前として使えない jar があります。サーバーは作成されていません。",
+  "serverCreate.modpack.error.checksum_mismatch":
+    "モッドパックのためにダウンロードしたファイルのチェックサムが一致しなかったため、サーバーは作成されていません。もう一度お試しください。繰り返し起きる場合は、Modrinth 上のパックのファイルが変更された可能性があります。",
+  "serverCreate.modpack.error.catalog_upstream_failed":
+    "Modrinth が応答しないか、Modrinth からのダウンロードが失敗したか時間切れになりました。サーバーは作成されていません。しばらくしてからもう一度お試しください。",
+  "serverCreate.modpack.error.catalog_project_not_found":
+    "そのモッドパックまたはバージョンは Modrinth にもうないか、そのバージョンに .mrpack ファイルがありません。サーバーは作成されていません。",
+  "serverCreate.modpack.error.storage_unavailable":
+    "Mod のキャッシュに書き込めなかったため、サーバーは作成されていません。しばらくしてからもう一度お試しください。",
+  "serverCreate.modpack.error.plugin_cache_store_unavailable":
+    "このダッシュボードのストレージには Mod のキャッシュがないため、モッドパックからサーバーを作成できません。プラットフォーム管理者に相談してください。",
+  "serverCreate.modpack.error.address_taken":
+    "作成中に、このサーバーに割り当てようとしたゲームポートまたは参加アドレス名を他のサーバーが取得しました。サーバーは作成されていません。もう一度試すと別のものが割り当てられます。",
+  "serverCreate.modpack.error.slug_exhausted":
+    "このサーバーに割り当てられる空きの参加アドレス名が見つかりませんでした。サーバーは作成されていません。もう一度お試しください。",
+  "serverCreate.modpack.error.seed_failed":
+    "サーバーは作成されましたが、モッドパックからの作成が完了しなかったため、サーバーは不完全です。サーバーを削除してから、もう一度作成してください。",
 
   // Community settings (WEBUI_SPEC.md 6.10).
   "communitySettings.loading": "読み込み中…",
@@ -1762,10 +1906,15 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.groups.uuidPlaceholder": "プレイヤーUUID",
   "communitySettings.groups.usernameLabel": "ユーザー名",
   "communitySettings.groups.usernamePlaceholder": "ユーザー名",
+  "communitySettings.groups.lookUp": "UUIDを検索",
   "communitySettings.groups.playerFieldsEmpty":
-    "UUIDとユーザー名を入力してください。",
+    "ユーザー名とUUIDを入力するか、UUIDを検索してください。",
   "communitySettings.groups.errInvalidPlayer":
     "有効なプレイヤーUUIDではありません。",
+  "communitySettings.groups.errPlayerNotFound":
+    "この名前の Java 版アカウントはありません。オフラインモードと Bedrock 版のプレイヤーはUUIDを入力してください。",
+  "communitySettings.groups.errLookupFailed":
+    "Mojang に接続できませんでした。もう一度試すか、UUIDを入力してください。",
   "communitySettings.groups.playerAdded": "プレイヤーを追加しました。",
   "communitySettings.groups.serversHeading": "適用中のサーバー",
   "communitySettings.groups.serversLoading": "サーバーを読み込んでいます…",
@@ -2030,8 +2179,8 @@ export const ja: Record<TranslationKey, string> = {
 
   // Plugins tab (issue #1153).
   "serverDetail.tab.plugins": "プラグイン",
-  // Loader-aware tab label + noun (#1320): Fabric/Forge は Mod、Paper はプラグイン
-  // を管理する。日本語では語形は一つだが、英語の `{nouns}` / `{noun}` / `{Noun}`
+  // Loader-aware tab label + noun (#1320): Fabric/Forge/NeoForge は Mod、Paper は
+  // プラグインを管理する。日本語では語形は一つだが、英語の `{nouns}` / `{noun}` / `{Noun}`
   // と対になるよう三つのキーを揃える。
   "serverDetail.tab.mods": "Mod",
   "plugins.contentNoun.plural.plugins": "プラグイン",
@@ -2076,6 +2225,7 @@ export const ja: Record<TranslationKey, string> = {
   "plugins.install": "JARをアップロード",
   "plugins.browse": "Modrinthで検索",
   "plugins.downloadClientModpack": "クライアント用ModをDL",
+  "plugins.downloadMrpack": ".mrpackをDL",
   "plugins.updateAvailable": "更新あり: ",
   "plugins.removeDialog.title": "{name}を削除しますか？",
   "plugins.removeDialog.body": "この{noun}をサーバーから完全に削除します。",
@@ -2139,6 +2289,8 @@ export const ja: Record<TranslationKey, string> = {
     "Bedrock ポートはすでに使用されています。もう一度お試しください。",
   "plugins.error.notFound":
     "{Noun}が見つかりません。削除された可能性があります。",
+  "plugins.error.serverNotFound":
+    "このサーバーはもう存在しないか、アクセスできなくなっています。",
   "plugins.error.jarMissing":
     "{noun}の保存済みファイルが見つかりません。{noun}を削除して、もう一度インストールしてください。",
   "plugins.error.workerUnavailable":
@@ -2147,6 +2299,8 @@ export const ja: Record<TranslationKey, string> = {
     "現在ストレージを利用できないため、操作を完了できませんでした。しばらくしてから再度お試しください。",
   "plugins.error.uploadBusy":
     "現在、確認中のアップロードが多すぎます。何もインストールされていません。しばらくしてから再度お試しください。",
+  "plugins.error.catalogUnavailable":
+    "バージョンカタログに接続できないため、サーバーのローダーのバージョンを確認できませんでした。しばらくしてからもう一度お試しください。",
   "plugins.error.downloadTooLarge":
     "クライアント用Modのサイズ ({size}) がブラウザでのダウンロード上限 (512 MiB) を超えています。",
   "plugins.error.generic": "エラーが発生しました。もう一度お試しください。",
@@ -2180,7 +2334,7 @@ export const ja: Record<TranslationKey, string> = {
   "plugins.resolve.needsEnableItem": "{plugin} — 一覧で有効にしてください。",
   "plugins.resolve.conflictsHeading": "競合によりブロック",
   "plugins.resolve.conflictItem":
-    "{dependency} はインストールできません（他のプラグインと競合します）。",
+    "{dependency} はインストールできません（他の{noun}と競合します）。",
   "plugins.resolve.unresolvableHeading": "解決できません",
   "plugins.resolve.unresolvableItem":
     "{dependency} — 互換性のある Modrinth バージョンが見つかりません。",

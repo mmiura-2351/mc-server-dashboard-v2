@@ -81,6 +81,12 @@ export interface MetricsFrame {
   cpuMillis: number;
   memoryBytes: number;
   playerCount: number;
+  /**
+   * The online players' names as the server's `list` printed them, at most
+   * 100, so it can be shorter than `playerCount`. `[]` when nobody is online,
+   * `null` when the Worker could not read them (WEBUI_SPEC.md 2.6).
+   */
+  playerNames: string[] | null;
 }
 
 /**
@@ -451,11 +457,13 @@ export function parseServerFrame(raw: string): ServerFrame | null {
     };
   }
   if (stream === "metrics") {
-    const { cpu_millis, memory_bytes, player_count } = payload as {
-      cpu_millis?: unknown;
-      memory_bytes?: unknown;
-      player_count?: unknown;
-    };
+    const { cpu_millis, memory_bytes, player_count, player_names } =
+      payload as {
+        cpu_millis?: unknown;
+        memory_bytes?: unknown;
+        player_count?: unknown;
+        player_names?: unknown;
+      };
     if (
       typeof cpu_millis !== "number" ||
       typeof memory_bytes !== "number" ||
@@ -468,6 +476,11 @@ export function parseServerFrame(raw: string): ServerFrame | null {
       cpuMillis: cpu_millis,
       memoryBytes: memory_bytes,
       playerCount: player_count,
+      playerNames:
+        Array.isArray(player_names) &&
+        player_names.every((name) => typeof name === "string")
+          ? player_names
+          : null,
     };
   }
   return null;

@@ -20,6 +20,7 @@ import tarfile
 import tempfile
 import threading
 import tracemalloc
+import uuid
 import zlib
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
@@ -44,14 +45,17 @@ from mc_server_dashboard_api.storage.domain.errors import (
 from mc_server_dashboard_api.storage.domain.port import (
     API_EDIT_PUBLISHER,
     RESTORE_PUBLISHER,
+    Storage,
     SubtreeExtent,
 )
 from mc_server_dashboard_api.storage.domain.value_objects import (
     BackupKey,
     CommunityId,
+    FileVersion,
     JarKey,
     RelPath,
     ServerId,
+    VersionOrigin,
 )
 from mc_server_dashboard_api.storage.integrity.region import ReasonCode
 from tests import gzip_shapes
@@ -1249,7 +1253,7 @@ async def _edit_rollback_file(
         community, server, RelPath("a.txt")
     )
     await harness.storage.rollback_file(
-        community, server, RelPath("a.txt"), versions[0]
+        community, server, RelPath("a.txt"), versions[0].version_id
     )
     return 2
 
@@ -2537,6 +2541,52 @@ async def test_archive_member_rule_admits_the_clean_control_on_both_backends(
     assert read_tar(blob) == _CLEAN_MEMBERS
 
 
+# The largest server.properties the Worker reads at start (issue #5065).
+_PROPERTIES_CAP = 4 * 1024 * 1024
+
+
+def _properties_targz(size: int) -> bytes:
+    """A backup of one root ``server.properties`` of ``size`` bytes."""
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        info = tarfile.TarInfo("server.properties")
+        info.size = size
+        tar.addfile(info, io.BytesIO(b"#" * size))
+    return buf.getvalue()
+
+
+# 10 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(10 * 10 + 30)
+async def test_a_root_server_properties_past_4_mib_is_refused_on_both_backends(
+    harness: StorageHarness,
+) -> None:
+    """A backup whose root ``server.properties`` is one byte past 4 MiB is
+    ``ArchiveUnreadableError`` at restore and in the health probe, the live
+    snapshot untouched; one of exactly 4 MiB restores (issue #5065)."""
+
+    community, server = new_scope()
+    live = {"world/region/r.0.0.mca": healthy_region_bytes()}
+    await harness.publish(community, server, live)
+    over = await harness.storage.put_backup(
+        community, server, stream_of(_properties_targz(_PROPERTIES_CAP + 1))
+    )
+    at_cap = await harness.storage.put_backup(
+        community, server, stream_of(_properties_targz(_PROPERTIES_CAP))
+    )
+
+    with pytest.raises(ArchiveUnreadableError):
+        await harness.storage.restore_backup(community, server, over)
+    with pytest.raises(ArchiveUnreadableError):
+        await harness.storage.check_backup_health(community, server, over)
+    blob = await drain(harness.storage.open_hydrate_source(community, server))
+    assert read_tar(blob) == live
+
+    await harness.storage.restore_backup(community, server, at_cap)
+    blob = await drain(harness.storage.open_hydrate_source(community, server))
+    assert read_tar(blob) == {"server.properties": b"#" * _PROPERTIES_CAP}
+
+
 def _nul_named_targz() -> bytes:
     """One file member whose name carries a NUL (issue #4387), in a PAX ``path``
     record. Only a PAX record can carry one, ``path`` or ``GNU.sparse.name``: a
@@ -3087,7 +3137,7 @@ async def test_write_file_overwrites_and_retains_prior_version(
     assert len(versions) == 1
     assert (
         await harness.storage.read_file_version(
-            community, server, RelPath("cfg"), versions[0]
+            community, server, RelPath("cfg"), versions[0].version_id
         )
         == b"v1"
     )
@@ -3406,7 +3456,9 @@ async def test_version_retention_is_count_bounded(backend: str, tmp_path: Path) 
     )
     assert len(versions) == 3  # bounded; oldest pruned (Section 5)
     contents = [
-        await harness.storage.read_file_version(community, server, RelPath("cfg"), v)
+        await harness.storage.read_file_version(
+            community, server, RelPath("cfg"), v.version_id
+        )
         for v in versions
     ]
     assert contents[0] == b"v6"  # newest-first
@@ -3425,7 +3477,9 @@ async def test_rollback_restores_and_is_reversible(
     versions = await harness.storage.list_file_versions(
         community, server, RelPath("cfg")
     )
-    await harness.storage.rollback_file(community, server, RelPath("cfg"), versions[0])
+    await harness.storage.rollback_file(
+        community, server, RelPath("cfg"), versions[0].version_id
+    )
     assert (
         await harness.storage.read_file(community, server, RelPath("cfg")) == b"first"
     )
@@ -3434,9 +3488,210 @@ async def test_rollback_restores_and_is_reversible(
         community, server, RelPath("cfg")
     )
     latest = await harness.storage.read_file_version(
-        community, server, RelPath("cfg"), versions_after[0]
+        community, server, RelPath("cfg"), versions_after[0].version_id
     )
     assert latest == b"second"
+
+
+# --- a version's origin and size (issue #4989) -----------------------------
+
+_CFG = RelPath("cfg")
+
+
+async def _rollback_to_oldest(
+    storage: Storage, community: CommunityId, server: ServerId, origin: VersionOrigin
+) -> None:
+    *_, oldest = await storage.list_file_versions(community, server, _CFG)
+    await storage.rollback_file(
+        community, server, _CFG, oldest.version_id, origin=origin
+    )
+
+
+async def _retain_then_record(
+    storage: Storage, community: CommunityId, server: ServerId, origin: VersionOrigin
+) -> None:
+    # A running edit's capture, which records its origin once the edit lands.
+    captured = await storage.retain_file_version(community, server, _CFG)
+    assert captured is not None
+    await storage.record_file_version_origin(community, server, _CFG, captured, origin)
+
+
+# Each operation that captures a version, called with an origin on a ``cfg``
+# whose current content differs from its newest version.
+_CAPTURES: dict[
+    str, Callable[[Storage, CommunityId, ServerId, VersionOrigin], Awaitable[None]]
+] = {
+    "write_file": lambda storage, community, server, origin: storage.write_file(
+        community, server, _CFG, b"v3", origin=origin
+    ),
+    "delete_file": lambda storage, community, server, origin: storage.delete_file(
+        community, server, _CFG, origin=origin
+    ),
+    "retain_file_version": _retain_then_record,
+    "rollback_file": _rollback_to_oldest,
+}
+
+
+# 20 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(20 * 10 + 30)
+@pytest.mark.parametrize("capture", sorted(_CAPTURES))
+async def test_a_capture_given_an_origin_lists_it_on_its_version(
+    harness: StorageHarness, capture: str
+) -> None:
+    community, server = new_scope()
+    await harness.publish(community, server, {"cfg": b"v1"})
+    await harness.storage.write_file(community, server, _CFG, b"v2")
+    origin = VersionOrigin(actor_id=uuid.uuid4(), operation="file:write")
+
+    await _CAPTURES[capture](harness.storage, community, server, origin)
+
+    newest, older = await harness.storage.list_file_versions(community, server, _CFG)
+    assert newest.origin == origin
+    assert older.origin is None
+
+
+# 18 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(18 * 10 + 30)
+async def test_a_listed_version_carries_the_size_of_its_content(
+    harness: StorageHarness,
+) -> None:
+    community, server = new_scope()
+    await harness.publish(community, server, {"cfg": b"a"})
+    await harness.storage.write_file(community, server, _CFG, b"bbb")
+    await harness.storage.write_file(community, server, _CFG, b"cc")
+
+    versions = await harness.storage.list_file_versions(community, server, _CFG)
+
+    held = [
+        await harness.storage.read_file_version(community, server, _CFG, v.version_id)
+        for v in versions
+    ]
+    assert held == [b"bbb", b"a"]
+    assert [v.size for v in versions] == [len(content) for content in held]
+
+
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(14 * 10 + 30)
+@pytest.mark.parametrize(
+    ("origin", "sidecar"),
+    [
+        (None, None),
+        (VersionOrigin(actor_id=uuid.uuid4(), operation="file:write"), None),
+        (VersionOrigin(actor_id=uuid.uuid4(), operation="file:write"), b'{"actor'),
+        (VersionOrigin(actor_id=uuid.uuid4(), operation="file:write"), b"[" * 200000),
+    ],
+    ids=[
+        "captured-without-origin",
+        "sidecar-missing",
+        "sidecar-not-json",
+        "sidecar-nested-too-deep",
+    ],
+)
+async def test_a_version_without_a_readable_origin_lists_with_none(
+    harness: StorageHarness, origin: VersionOrigin | None, sidecar: bytes | None
+) -> None:
+    community, server = new_scope()
+    await harness.publish(community, server, {"cfg": b"v1"})
+    await harness.storage.write_file(community, server, _CFG, b"v2", origin=origin)
+    [version] = await harness.storage.list_file_versions(community, server, _CFG)
+    if origin is not None:
+        harness.put_version_sidecar(
+            community, server, _CFG, version.version_id.value, sidecar
+        )
+
+    assert await harness.storage.list_file_versions(community, server, _CFG) == [
+        FileVersion(version_id=version.version_id, size=2, origin=None)
+    ]
+
+
+# 38 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(38 * 10 + 30)
+async def test_a_pruned_version_leaves_no_origin_sidecar(
+    backend: str, tmp_path: Path
+) -> None:
+    harness = build_harness(backend, tmp_path, version_retention=2)
+    community, server = new_scope()
+    await harness.publish(community, server, {"cfg": b"v0"})
+    origin = VersionOrigin(actor_id=uuid.uuid4(), operation="file:write")
+    for n in range(1, 5):
+        await harness.storage.write_file(
+            community, server, _CFG, f"v{n}".encode(), origin=origin
+        )
+
+    listed = await harness.storage.list_file_versions(community, server, _CFG)
+
+    assert len(listed) == 2
+    assert set(harness.version_sidecars(community, server, _CFG)) == {
+        version.version_id.value for version in listed
+    }
+
+
+# 40 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(40 * 10 + 30)
+async def test_a_file_named_like_a_sidecar_does_not_stop_the_prune(
+    backend: str, tmp_path: Path
+) -> None:
+    # A file named ``<id>.meta`` beside ``cfg``'s old path is named as the
+    # sidecar of ``cfg``'s version ``<id>`` would be. Pruning that version removes
+    # the version and leaves the other file's ring.
+    harness = build_harness(backend, tmp_path, version_retention=2)
+    community, server = new_scope()
+    await harness.publish(community, server, {"cfg": b"v0"})
+    await harness.storage.write_file(community, server, _CFG, b"v1")
+    [oldest] = await harness.storage.list_file_versions(community, server, _CFG)
+    await harness.storage.delete_file(community, server, _CFG)
+    namesake = RelPath(f"cfg/{oldest.version_id.value}.meta")
+    await harness.storage.write_file(community, server, namesake, b"a")
+    await harness.storage.write_file(community, server, namesake, b"b")
+    await harness.storage.delete_dir(community, server, _CFG)
+    await harness.storage.write_file(community, server, _CFG, b"v2")
+
+    await harness.storage.write_file(community, server, _CFG, b"v3")
+
+    listed = await harness.storage.list_file_versions(community, server, _CFG)
+    assert len(listed) == 2
+    assert oldest.version_id not in {version.version_id for version in listed}
+    assert (
+        len(await harness.storage.list_file_versions(community, server, namesake)) == 1
+    )
+
+
+# 42 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(42 * 10 + 30)
+@pytest.mark.parametrize(
+    "namesake", ["{}", "{}.meta", "{}/x"], ids=["version", "sidecar", "below-version"]
+)
+async def test_a_file_named_after_a_retained_version_keeps_its_own_ring(
+    harness: StorageHarness, namesake: str
+) -> None:
+    # Issue #5084: after ``cfg`` is deleted, a file at ``cfg/<id>``, at
+    # ``cfg/<id>.meta`` or below ``cfg/<id>``, where ``<id>`` is a version
+    # ``cfg`` retains with its origin, is written, retained and deleted with a
+    # history of its own, and ``cfg``'s history stays as it was.
+    community, server = new_scope()
+    origin = VersionOrigin(actor_id=uuid.uuid4(), operation="file:write")
+    await harness.publish(community, server, {"cfg": b"v0"})
+    await harness.storage.write_file(community, server, _CFG, b"v1", origin=origin)
+    await harness.storage.delete_file(community, server, _CFG, origin=origin)
+    history = await harness.storage.list_file_versions(community, server, _CFG)
+    path = RelPath("cfg/" + namesake.format(history[-1].version_id.value))
+
+    await harness.storage.write_file(community, server, path, b"a")
+    await harness.storage.write_file(community, server, path, b"b", origin=origin)
+    await harness.storage.retain_file_version(community, server, path)
+    await harness.storage.delete_file(community, server, path, origin=origin)
+
+    assert await harness.storage.list_file_versions(community, server, _CFG) == history
+    listed = await harness.storage.list_file_versions(community, server, path)
+    assert [
+        (
+            await harness.storage.read_file_version(
+                community, server, path, version.version_id
+            ),
+            version.origin,
+        )
+        for version in listed
+    ] == [(b"b", origin), (b"b", None), (b"a", origin)]
 
 
 async def test_retain_file_version_dedups_repeated_identical_snapshots(
@@ -3458,7 +3713,7 @@ async def test_retain_file_version_dedups_repeated_identical_snapshots(
     assert len(versions) == 1
     assert (
         await harness.storage.read_file_version(
-            community, server, RelPath("cfg"), versions[0]
+            community, server, RelPath("cfg"), versions[0].version_id
         )
         == b"frozen"
     )
@@ -3489,7 +3744,7 @@ async def test_retain_file_version_retains_again_when_content_changes(
     # newest-first: the second retain captured the now-current b"bb".
     assert (
         await harness.storage.read_file_version(
-            community, server, RelPath("cfg"), versions[0]
+            community, server, RelPath("cfg"), versions[0].version_id
         )
         == b"bb"
     )
@@ -3531,7 +3786,9 @@ async def test_retain_file_version_does_not_evict_distinct_at_rest_versions(
     # The ring is unchanged across the 20 repeats: every identical snapshot deduped.
     assert after == baseline
     contents = [
-        await harness.storage.read_file_version(community, server, RelPath("cfg"), v)
+        await harness.storage.read_file_version(
+            community, server, RelPath("cfg"), v.version_id
+        )
         for v in after
     ]
     # current/ (b"v2") was retained once, leaving two distinct earlier versions; the
@@ -3607,7 +3864,9 @@ async def test_file_history_isolated_from_same_named_directory_children(
     )
     assert len(parent_versions) == 2
     parent_contents = [
-        await harness.storage.read_file_version(community, server, RelPath("config"), v)
+        await harness.storage.read_file_version(
+            community, server, RelPath("config"), v.version_id
+        )
         for v in parent_versions
     ]
     assert b"v2" in parent_contents
@@ -3620,7 +3879,7 @@ async def test_file_history_isolated_from_same_named_directory_children(
     assert len(child_versions) == 1
     assert (
         await harness.storage.read_file_version(
-            community, server, RelPath("config/paper.yml"), child_versions[0]
+            community, server, RelPath("config/paper.yml"), child_versions[0].version_id
         )
         == b"child-v1"
     )
@@ -3668,7 +3927,9 @@ async def test_child_ring_does_not_count_against_parent_retention(
     )
     assert len(parent_versions) == 3
     parent_contents = [
-        await harness.storage.read_file_version(community, server, RelPath("config"), v)
+        await harness.storage.read_file_version(
+            community, server, RelPath("config"), v.version_id
+        )
         for v in parent_versions
     ]
     # Newest-first: p4, p3, p2 (the edits that produced retained versions are
@@ -3721,7 +3982,7 @@ async def test_retain_dedup_ignores_child_ring_versions(
     assert len(parent_versions) == 1
     assert (
         await harness.storage.read_file_version(
-            community, server, RelPath("config"), parent_versions[0]
+            community, server, RelPath("config"), parent_versions[0].version_id
         )
         == b"shared"
     )
@@ -3751,7 +4012,7 @@ async def test_delete_file_removes_and_retains_prior_content(
     assert len(versions) == 1
     assert (
         await harness.storage.read_file_version(
-            community, server, RelPath("cfg"), versions[0]
+            community, server, RelPath("cfg"), versions[0].version_id
         )
         == b"keep-me"
     )

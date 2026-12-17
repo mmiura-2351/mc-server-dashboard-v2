@@ -296,10 +296,10 @@ message StartServer {
   string minecraft_version = 3;
 
   // launch_mode selects how the Worker launches the server (a vanilla/Paper JAR
-  // launch vs a Forge args-file launch with a supervised installer step). It is
-  // carried explicitly on the command, never inferred from the working-set
-  // contents. LAUNCH_MODE_UNSPECIFIED is treated as LAUNCH_MODE_JAR for
-  // backwards compatibility: a Worker launching it behaves exactly as it did
+  // launch vs a Forge or NeoForge args-file launch with a supervised installer
+  // step). It is carried explicitly on the command, never inferred from the
+  // working-set contents. LAUNCH_MODE_UNSPECIFIED is treated as LAUNCH_MODE_JAR
+  // for backwards compatibility: a Worker launching it behaves exactly as it did
   // before this field existed (a `java -jar <jar> nogui` launch).
   LaunchMode launch_mode = 4;
 
@@ -364,6 +364,11 @@ enum LaunchMode {
   // so the Worker first runs `java -jar <jar_relpath> --installServer` as a
   // supervised phase of the start, then launches via the now-present args file.
   LAUNCH_MODE_FORGE_ARGSFILE = 2;
+  // NeoForgeArgsfile is ForgeArgsfile for NeoForge: the same supervised
+  // `--installServer` phase, then the launch via the args file NeoForge
+  // generates under libraries/net/neoforged/neoforge/*/unix_args.txt. It has no
+  // legacy-jar fallback.
+  LAUNCH_MODE_NEOFORGE_ARGSFILE = 3;
 }
 
 // StopServer stops a running server. A graceful stop takes an event-driven
@@ -828,10 +833,10 @@ message StatusChange {
 }
 
 // CrashReason classifies a SERVER_STATE_CRASHED transition (issue #1093). The
-// FORGE_INSTALL_* values are crashes of the supervised Forge install phase — the
-// launch never started, and the installer's output is in logs/forge-install.log
-// in the working set. The other values are crashes of the server process itself
-// (issue #3283).
+// FORGE_INSTALL_* values are crashes of the supervised Forge or NeoForge install
+// phase — the launch never started, and the installer's output is in
+// logs/forge-install.log in the working set. The other values are crashes of the
+// server process itself (issue #3283).
 enum CrashReason {
   // Unspecified is every crash the Worker does not classify (a crash of the
   // server process it has no specific evidence for, or a crash reported by an
@@ -905,6 +910,18 @@ message Metrics {
   uint64 memory_bytes = 2;
   // player_count is the number of connected players, when known.
   uint32 player_count = 3;
+  // player_names is set when the Worker read the connected players' names, and
+  // unset when it could not. It holds at most 100 names, so it can be shorter
+  // than player_count.
+  PlayerNames player_names = 4;
+}
+
+// PlayerNames is the names of a server's connected players (FR-MON-3).
+message PlayerNames {
+  // names are the names as the server's `list` command prints them, in its
+  // order: on Minecraft 1.13 and later a team's prefix and suffix are part of
+  // a name. Each is 1 to 128 bytes of UTF-8 without a control character.
+  repeated string names = 1;
 }
 
 // Heartbeat is the periodic liveness signal (FR-WRK-2). Its cadence is the

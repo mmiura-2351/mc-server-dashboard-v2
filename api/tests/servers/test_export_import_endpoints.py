@@ -20,10 +20,13 @@ from __future__ import annotations
 import datetime as dt
 import io
 import json
+import logging
 import random
+import tempfile
 import uuid
 import zipfile
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
 from typing import BinaryIO, cast
 
@@ -67,9 +70,13 @@ from mc_server_dashboard_api.identity.application.authenticate_request import (
     AuthenticateRequest,
 )
 from mc_server_dashboard_api.identity.domain.entities import User
+from mc_server_dashboard_api.servers.adapters.cronsim_next_run_calculator import (
+    CronsimNextRunCalculator,
+)
 from mc_server_dashboard_api.servers.adapters.file_store import (
     StorageFileStoreAdapter,
 )
+from mc_server_dashboard_api.servers.application import export_import
 from mc_server_dashboard_api.servers.application.archive_validation import (
     ArchiveUploadAdmission,
 )
@@ -82,6 +89,7 @@ from mc_server_dashboard_api.servers.application.export_import import (
     ServerExport,
     export_download_grant_resource,
 )
+from mc_server_dashboard_api.servers.application.files import ArchiveSpill
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
@@ -101,8 +109,18 @@ from mc_server_dashboard_api.servers.domain.errors import (
     UnreadableArchiveError,
     UploadBusyError,
 )
-from mc_server_dashboard_api.servers.domain.file_store import FileEntry, FileStore
+from mc_server_dashboard_api.servers.domain.file_store import (
+    FileEntry,
+    FileStore,
+    VersionOrigin,
+)
 from mc_server_dashboard_api.servers.domain.ports import PortRange
+from mc_server_dashboard_api.servers.domain.schedule import (
+    Cadence,
+    Schedule,
+    ScheduleAction,
+    ScheduleId,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId as ServersCommunityId,
 )
@@ -122,11 +140,13 @@ from tests.servers.fakes import (
     ExitHookUnitOfWork,
     FakeFileStore,
     FakeLifecycleLock,
+    FakePluginCacheStore,
     FakeVersionValidator,
 )
 from tests.servers.fakes import FakeClock as ServersFakeClock
 from tests.servers.fakes import FakeUnitOfWork as ServersFakeUnitOfWork
 from tests.servers.streamed_upload import multipart_from, traced_peak
+from tests.servers.test_backup_plugin_reconcile import _fabric_jar
 from tests.servers.test_export_import import _UNREADABLE_IMPORTS
 from tests.servers.upload_filenames import post_raw_upload
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
@@ -180,7 +200,11 @@ class _FakeExport:
         self.stream_started = False
 
     async def __call__(
-        self, *, community_id: ServersCommunityId, server_id: ServerId
+        self,
+        *,
+        community_id: ServersCommunityId,
+        server_id: ServerId,
+        with_schedules: bool = False,
     ) -> ServerExport:
         if self._error is not None:
             raise self._error
@@ -205,7 +229,11 @@ class _FakeResolveExport:
         self._error = error
 
     async def __call__(
-        self, *, community_id: ServersCommunityId, server_id: ServerId
+        self,
+        *,
+        community_id: ServersCommunityId,
+        server_id: ServerId,
+        with_schedules: bool = False,
     ) -> None:
         if self._error is not None:
             raise self._error
@@ -222,10 +250,22 @@ class _FakeImport:
         self.calls: list[dict[str, object]] = []
 
     async def __call__(
-        self, *, community_id: ServersCommunityId, name: str, content: BinaryIO
+        self,
+        *,
+        community_id: ServersCommunityId,
+        name: str,
+        content: BinaryIO,
+        server_type: str | None = None,
+        mc_version: str | None = None,
     ) -> Server:
         self.calls.append(
-            {"community_id": community_id, "name": name, "content": content.read()}
+            {
+                "community_id": community_id,
+                "name": name,
+                "content": content.read(),
+                "server_type": server_type,
+                "mc_version": mc_version,
+            }
         )
         if self._error is not None:
             raise self._error
@@ -634,6 +674,167 @@ def test_export_whose_descriptor_the_import_would_refuse_is_409_and_audits_denie
     assert [(e.operation, e.outcome) for e in recorder.events] == [
         (ops.SERVER_EXPORT, Outcome.DENIED)
     ]
+
+
+@pytest.mark.parametrize(
+    ("files", "reason"),
+    [
+        pytest.param({"a.txt": b"a", "world/b.dat": b"b"}, "export_too_many_files"),
+        pytest.param({"world/b.dat": bytes(4096)}, "export_too_large"),
+    ],
+)
+@pytest.mark.parametrize("route", ["export", "download-grant"])
+def test_export_past_the_import_caps_is_409_and_audits_denied(
+    route: str, files: dict[str, bytes], reason: str
+) -> None:
+    # The import reads at most so many members, the descriptor among them, and
+    # so many decompressed bytes, so a zip past either is refused before any
+    # byte is sent, rather than written for its own import to refuse (issue
+    # #4988). Small caps are injected: 2 members and 4 KiB. The grant's
+    # pre-flight answers what the export would, and a HEAD probe records nothing.
+    community = uuid.uuid4()
+    server = _server_entity(community_id=community)
+    uow = ServersFakeUnitOfWork()
+    uow.servers.seed(server)
+    store = FakeFileStore()
+    store.files.update(files)
+    caps = {"max_entries": 2, "max_decompressed_bytes": 4096}
+    recorder = RecordingAuditRecorder()
+    if route == "export":
+        export = ExportServer(
+            uow=uow, clock=ServersFakeClock(_NOW), file_store=store, **caps
+        )
+        app = _app(member=True, allow=True, export=export, recorder=recorder)
+    else:
+        resolve = ResolveServerExport(
+            uow=uow, clock=ServersFakeClock(_NOW), file_store=store, **caps
+        )
+        app = _app(member=True, allow=True, resolve_export=resolve, recorder=recorder)
+    client = _client(app)
+    if route == "export":
+        probe = client.head(_export_url(community, server.id.value), headers=_bearer())
+        assert probe.status_code == 409
+        assert recorder.events == []
+        resp = client.get(_export_url(community, server.id.value), headers=_bearer())
+    else:
+        resp = _mint(client, community, server.id.value)
+    assert resp.status_code == 409
+    assert resp.headers["content-type"] == "application/problem+json"
+    assert resp.json()["reason"] == reason
+    assert [(e.operation, e.outcome) for e in recorder.events] == [
+        (ops.SERVER_EXPORT, Outcome.DENIED)
+    ]
+
+
+@pytest.mark.parametrize("route", ["export", "download-grant"])
+def test_export_of_more_schedules_than_the_import_takes_is_409_and_audits_denied(
+    route: str,
+) -> None:
+    # The import re-creates at most 1,000 schedules, so a server with more is
+    # refused before any byte is sent, rather than exported for its own import
+    # to refuse (issue #4988). The grant's pre-flight answers what the export
+    # would, and a HEAD probe records nothing.
+    community = uuid.uuid4()
+    server = _server_entity(community_id=community)
+    uow = ServersFakeUnitOfWork()
+    uow.servers.seed(server)
+    for i in range(1001):
+        uow.schedules.seed(
+            Schedule(
+                id=ScheduleId.new(),
+                server_id=server.id,
+                name=f"restart {i}",
+                action=ScheduleAction.RESTART,
+                cadence=Cadence.from_cron("0 4 * * *"),
+                enabled=False,
+                created_at=_NOW,
+                updated_at=_NOW,
+            )
+        )
+    store = FakeFileStore()
+    recorder = RecordingAuditRecorder()
+    if route == "export":
+        export = ExportServer(uow=uow, clock=ServersFakeClock(_NOW), file_store=store)
+        app = _app(member=True, allow=True, export=export, recorder=recorder)
+    else:
+        resolve = ResolveServerExport(
+            uow=uow, clock=ServersFakeClock(_NOW), file_store=store
+        )
+        app = _app(member=True, allow=True, resolve_export=resolve, recorder=recorder)
+    client = _client(app)
+    if route == "export":
+        probe = client.head(_export_url(community, server.id.value), headers=_bearer())
+        assert probe.status_code == 409
+        assert recorder.events == []
+        resp = client.get(_export_url(community, server.id.value), headers=_bearer())
+    else:
+        resp = _mint(client, community, server.id.value)
+    assert resp.status_code == 409
+    assert resp.headers["content-type"] == "application/problem+json"
+    assert resp.json()["reason"] == "export_too_many_schedules"
+    assert [(e.operation, e.outcome) for e in recorder.events] == [
+        (ops.SERVER_EXPORT, Outcome.DENIED)
+    ]
+
+
+class _AllButScheduleRead(PermissionChecker):
+    async def can(
+        self, *, user: AuthUser, operation: Permission, resource: ResourceRef
+    ) -> bool:
+        return operation.value != "schedule:read"
+
+
+@pytest.mark.parametrize("reads_schedules", [True, False])
+def test_export_carries_schedules_only_for_a_holder_of_schedule_read(
+    reads_schedules: bool,
+) -> None:
+    # A schedule carries console commands and warning text, which the schedule
+    # routes show only behind schedule:read, and the file:read an export needs
+    # does not imply it. So the grant's pre-flight and the download it redeems
+    # write the schedules only for a caller who holds it too (issue #4988).
+    community = uuid.uuid4()
+    server = _server_entity(community_id=community)
+    uow = ServersFakeUnitOfWork()
+    uow.servers.seed(server)
+    uow.schedules.seed(
+        Schedule(
+            id=ScheduleId.new(),
+            server_id=server.id,
+            name="greet",
+            action=ScheduleAction.COMMAND,
+            cadence=Cadence.from_cron("0 4 * * *"),
+            enabled=True,
+            created_at=_NOW,
+            updated_at=_NOW,
+            command="say hello",
+        )
+    )
+    store = FakeFileStore()
+    app = _app(
+        member=True,
+        allow=True,
+        export=ExportServer(uow=uow, clock=ServersFakeClock(_NOW), file_store=store),
+        resolve_export=ResolveServerExport(
+            uow=uow, clock=ServersFakeClock(_NOW), file_store=store
+        ),
+    )
+    if not reads_schedules:
+        cast(FastAPI, app).dependency_overrides[get_permission_checker] = (
+            _AllButScheduleRead
+        )
+    client = _client(app)
+    minted = _mint(client, community, server.id.value)
+    assert minted.status_code == 200
+
+    resp = client.get(minted.json()["download_url"])
+
+    assert resp.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+        metadata = json.loads(zf.read(EXPORT_METADATA_FILENAME))
+    if reads_schedules:
+        assert [entry["command"] for entry in metadata["schedules"]] == ["say hello"]
+    else:
+        assert "schedules" not in metadata
 
 
 def test_export_without_any_credential_is_401() -> None:
@@ -1098,7 +1299,7 @@ class _UnlistableFileStore(FakeFileStore):
         raise self._error
 
 
-@pytest.mark.parametrize("route", ["export", "download-grant"])
+@pytest.mark.parametrize("route", ["export", "export-count", "download-grant"])
 @pytest.mark.parametrize(
     ("stream_error", "expected"),
     [
@@ -1113,18 +1314,25 @@ def test_export_whose_store_fails_on_open_answers_a_status(
     used to run after the 200 was sent, so a store that failed there was an
     aborted 200 rather than a status the client could act on. The grant's
     pre-flight lists the working-set root too, so the mint answers the same
-    status and issues no grant (issue #4758)."""
+    status and issues no grant (issue #4758). The export counts the zip's
+    members before its stream exists, a listing too, and answers the same
+    status when that fails (issue #4988)."""
 
     recorder = RecordingAuditRecorder()
     community = uuid.uuid4()
     server = _server_entity(community_id=community)
-    if route == "export":
-        app = _app(
-            member=True,
-            allow=True,
-            export=_FakeExport(stream_error=stream_error),
-            recorder=recorder,
-        )
+    if route.startswith("export"):
+        if route == "export":
+            export: _FakeExport | ExportServer = _FakeExport(stream_error=stream_error)
+        else:
+            uow = ServersFakeUnitOfWork()
+            uow.servers.seed(server)
+            export = ExportServer(
+                uow=uow,
+                clock=ServersFakeClock(_NOW),
+                file_store=_UnlistableFileStore(stream_error),
+            )
+        app = _app(member=True, allow=True, export=export, recorder=recorder)
         resp = _client(app).get(
             _export_url(community, server.id.value), headers=_bearer()
         )
@@ -1248,6 +1456,7 @@ def test_import_of_an_unreadable_archive_is_422_and_creates_nothing(
                 port_range=PortRange(start=25565, end=25664),
             ),
             file_store=file_store,
+            calculator=CronsimNextRunCalculator(),
         ),
     )
     resp = _client(app).post(
@@ -1291,7 +1500,124 @@ def _real_import(uow: ServersFakeUnitOfWork, file_store: FileStore) -> ImportSer
             port_range=PortRange(start=25565, end=25664),
         ),
         file_store=file_store,
+        calculator=CronsimNextRunCalculator(),
     )
+
+
+def _plain_zip(members: dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, mode="w") as zf:
+        for name, data in members.items():
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+def _post_archive(app: object, archive: bytes, **fields: str) -> httpx2.Response:
+    return _client(app).post(
+        f"/api/communities/{uuid.uuid4()}/servers/import",
+        files={"file": ("server.zip", archive, "application/zip")},
+        data={"name": "imported", **fields},
+    )
+
+
+def test_import_of_a_server_folder_given_its_type_and_version_is_201() -> None:
+    # A ZIP of a server folder from another host has no export_metadata.json:
+    # the request names its type and version (issue #4988). Its jars get rows
+    # from their own bytes, as a restore gives them.
+    uow, file_store = ServersFakeUnitOfWork(), FakeFileStore()
+    jar = _fabric_jar("fabric-api")
+    archive = _plain_zip(
+        {
+            "server.properties": b"server-port=1\nenable-rcon=false\nmotd=hi\n",
+            "world/level.dat": b"level",
+            "config/fabric.toml": b"x=1",
+            "mods/fabric-api.jar": jar,
+        }
+    )
+    app = _app(member=True, allow=True, import_=_real_import(uow, file_store))
+
+    resp = _post_archive(app, archive, server_type="fabric", mc_version="1.21.1")
+
+    assert resp.status_code == 201
+    body = resp.json()
+    assert (body["server_type"], body["mc_version"]) == ("fabric", "1.21.1")
+    assert file_store.files["world/level.dat"] == b"level"
+    assert file_store.files["config/fabric.toml"] == b"x=1"
+    assert file_store.files["mods/fabric-api.jar"] == jar
+    props = dict(
+        line.split("=", 1)
+        for line in file_store.files["server.properties"].decode().splitlines()
+        if "=" in line and not line.startswith("#")
+    )
+    assert props["server-port"] == str(body["game_port"])
+    assert props["enable-rcon"] == "true"
+    assert props["rcon.port"] == "25575"
+    assert props["motd"] == "hi"
+    rows = [
+        (row.server_id.value, row.rel_path, row.mod_identifier)
+        for row in uow.plugins.by_id.values()
+    ]
+    assert rows == [(uuid.UUID(body["id"]), "mods/fabric-api.jar", "fabric-api")]
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        {"readme.txt": b"hello"},
+        # Two folders: neither is the server's.
+        {"a/server.properties": b"motd=a", "b/level.dat": b"level"},
+        # The server one folder further down.
+        {"backup/survival/server.properties": b"motd=hi"},
+    ],
+)
+def test_import_of_neither_a_server_folder_nor_a_world_is_422_and_creates_nothing(
+    members: dict[str, bytes],
+) -> None:
+    uow, file_store = ServersFakeUnitOfWork(), FakeFileStore()
+    app = _app(member=True, allow=True, import_=_real_import(uow, file_store))
+
+    resp = _post_archive(
+        app, _plain_zip(members), server_type="vanilla", mc_version="1.21.1"
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == "unrecognized_archive_layout"
+    assert uow.servers.by_id == {}
+    assert file_store.files == {}
+
+
+@pytest.mark.parametrize(
+    ("member", "reason"),
+    [
+        ("survival/server.properties/x", "platform_managed_path"),
+        ("survival/.mcsd_generation", "reserved_name"),
+        ("survival/.mcsd_generation-old/a", "reserved_name"),
+        # A directory entry alone is written nowhere, and refused all the same.
+        ("survival/.mcsd_generation/", "reserved_name"),
+    ],
+)
+@pytest.mark.parametrize("export", [False, True], ids=["foreign", "export"])
+def test_import_judges_each_member_at_the_path_it_is_written_at(
+    member: str, reason: str, export: bool
+) -> None:
+    # Issue #4988: the import reads the server from the archive's single
+    # top-level folder, so each guard judges a member's path below it, the one
+    # the publish writes, never the archive's name for it.
+    uow, file_store = ServersFakeUnitOfWork(), FakeFileStore()
+    members = {"survival/server.properties": b"motd=hi", member: b""}
+    fields: dict[str, str] = {"server_type": "vanilla", "mc_version": "1.21.1"}
+    if export:
+        with zipfile.ZipFile(io.BytesIO(_export_zip())) as zf:
+            members["survival/export_metadata.json"] = zf.read(EXPORT_METADATA_FILENAME)
+        fields = {}
+    app = _app(member=True, allow=True, import_=_real_import(uow, file_store))
+
+    resp = _post_archive(app, _plain_zip(members), **fields)
+
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == reason
+    assert uow.servers.by_id == {}
+    assert file_store.files == {}
 
 
 @pytest.mark.parametrize("member", ["world/a\x01b", "a\x7fb"])
@@ -1456,6 +1782,7 @@ def test_import_refuses_a_server_name(
                 port_range=PortRange(start=25565, end=25664),
             ),
             file_store=file_store,
+            calculator=CronsimNextRunCalculator(),
         ),
     )
     resp = post_raw_upload(
@@ -1606,6 +1933,7 @@ class _FailingWorldWriteStore(FakeFileStore):
         server_id: ServerId,
         rel_path: str,
         content: bytes | BinaryIO,
+        origin: VersionOrigin | None = None,
     ) -> None:
         if rel_path.startswith("world/"):
             raise RuntimeError("forced storage write failure")
@@ -1614,6 +1942,7 @@ class _FailingWorldWriteStore(FakeFileStore):
             server_id=server_id,
             rel_path=rel_path,
             content=content,
+            origin=origin,
         )
 
 
@@ -1637,6 +1966,7 @@ def test_import_seed_failure_is_503_and_audits_the_committed_row() -> None:
                 port_range=PortRange(start=25565, end=25664),
             ),
             file_store=file_store,
+            calculator=CronsimNextRunCalculator(),
         ),
         recorder=recorder,
     )
@@ -1680,6 +2010,79 @@ def test_import_seed_failure_is_503_and_audits_the_committed_row() -> None:
         )
     ]
     assert recorder.events[0].actor_id == _user.id.value
+
+
+def _spill_on_a_full_disk() -> ArchiveSpill:
+    # A real buffered file whose every write fails with ENOSPC, so the spill's
+    # own flush and close meet the full disk too.
+    return ArchiveSpill(_file=open("/dev/full", "w+b"))  # noqa: SIM115
+
+
+def test_an_import_whose_spill_fills_the_disk_is_507_and_logs_enospc(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Issue #5056: the members' spill answered 500 internal_error.
+    uow, file_store = ServersFakeUnitOfWork(), FakeFileStore()
+    app = _app(member=True, allow=True, import_=_real_import(uow, file_store))
+    monkeypatch.setattr(export_import, "ArchiveSpill", _spill_on_a_full_disk)
+    caplog.set_level(logging.WARNING)
+
+    resp = _post_archive(app, _export_zip())
+
+    assert resp.status_code == 507
+    assert resp.json()["reason"] == "insufficient_storage"
+    [record] = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert "ENOSPC" in record.getMessage()
+    assert tempfile.gettempdir() in record.getMessage()
+    assert uow.servers.by_id == {}
+    assert file_store.files == {}
+
+
+class _ClientJarRemovalOutageStore(FakeFileStore):
+    """A store that is down when a client-only jar is removed from it."""
+
+    async def delete_file(
+        self,
+        *,
+        community_id: ServersCommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        origin: VersionOrigin | None = None,
+    ) -> None:
+        raise ServerFileStorageUnavailableError(rel_path)
+
+
+def test_import_whose_client_only_jar_removal_fails_is_503_and_audited() -> None:
+    # Issue #4988: the reconcile that gives the jars of an archive from
+    # elsewhere their rows removes a client-only mod's jar once the plugin
+    # cache holds it. A store outage there leaves a whole working set, so it is
+    # the 503 the other reconcile failures answer, with the import audited, not
+    # an unmapped 500.
+    community = uuid.uuid4()
+    uow = ServersFakeUnitOfWork()
+    file_store = _ClientJarRemovalOutageStore()
+    recorder = RecordingAuditRecorder()
+    import_ = replace(_real_import(uow, file_store), cache=FakePluginCacheStore())
+    app = _app(member=True, allow=True, import_=import_, recorder=recorder)
+    archive = _plain_zip(
+        {
+            "server.properties": b"motd=hi\n",
+            "mods/client.jar": _fabric_jar("client-mod", environment="client"),
+        }
+    )
+
+    resp = _client(app).post(
+        f"/api/communities/{community}/servers/import",
+        files={"file": ("server.zip", archive, "application/zip")},
+        data={"name": "imported", "server_type": "fabric", "mc_version": "1.21.1"},
+    )
+
+    assert (resp.status_code, resp.json()["reason"]) == (503, "seed_failed")
+    [server_id] = uow.servers.by_id
+    assert resp.json()["server_id"] == str(server_id.value)
+    assert [(e.operation, e.target_id) for e in recorder.events] == [
+        (ops.SERVER_IMPORT, server_id.value)
+    ]
 
 
 def test_import_whose_server_is_deleted_before_its_plugin_rows_is_503() -> None:
@@ -1746,6 +2149,7 @@ def test_import_whose_server_is_deleted_before_its_working_set_names_no_server()
             lifecycle_lock=lock,
         ),
         file_store=file_store,
+        calculator=CronsimNextRunCalculator(),
     )
     app = _app(member=True, allow=True, import_=import_)
 
@@ -1854,7 +2258,13 @@ class _SlotProbingImport(_FakeImport):
         self.held_a_slot: list[bool] = []
 
     async def __call__(
-        self, *, community_id: ServersCommunityId, name: str, content: BinaryIO
+        self,
+        *,
+        community_id: ServersCommunityId,
+        name: str,
+        content: BinaryIO,
+        server_type: str | None = None,
+        mc_version: str | None = None,
     ) -> Server:
         try:
             with self._admission.slot():
@@ -1862,7 +2272,11 @@ class _SlotProbingImport(_FakeImport):
         except UploadBusyError:
             self.held_a_slot.append(True)
         return await super().__call__(
-            community_id=community_id, name=name, content=content
+            community_id=community_id,
+            name=name,
+            content=content,
+            server_type=server_type,
+            mc_version=mc_version,
         )
 
 
@@ -1918,6 +2332,7 @@ async def test_an_import_is_published_from_its_spool(
             port_range=PortRange(start=25565, end=25664),
         ),
         file_store=file_store,
+        calculator=CronsimNextRunCalculator(),
     )
     app = cast(FastAPI, _app(member=True, allow=True, import_=import_server))
     data = random.randbytes(_STREAMED_BYTES)

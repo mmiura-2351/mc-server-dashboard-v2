@@ -25,6 +25,7 @@ import {
 } from "vitest";
 import { ApiError } from "../api/client.ts";
 import { DownloadTooLargeError } from "../api/download.ts";
+import { MAX_EDIT_BYTES } from "../api/limits.ts";
 import type { components } from "../api/schema.ts";
 import { setAccessToken } from "../auth/tokenStore.ts";
 import { ToastProvider } from "../components/Toast.tsx";
@@ -36,6 +37,7 @@ import { ja } from "../i18n/ja.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { createQueryClient } from "../queryClient.ts";
 import { installMockWebSocket, MockWebSocket } from "../test/mockWebSocket.ts";
+import { MAX_DIFF_EDIT_LENGTH } from "./fileDiff.ts";
 import { encodeUtf8Base64 } from "./fileText.ts";
 import { ServerDetailPage } from "./ServerDetailPage.tsx";
 import { ServerFilesTab, versionDate } from "./ServerFilesTab.tsx";
@@ -2027,6 +2029,23 @@ describe("ServerFilesTab search", () => {
 const VID1 = "01750852800000000000-a1b2c3d4"; // 2025-06-25T12:00:00Z
 const VID2 = "01750939200000000000-b2c3d4e5"; // 2025-06-26T12:00:00Z
 
+type FileVersion = components["schemas"]["FileVersionResponse"];
+
+// A history entry, with no recorded origin unless one is given (#4989).
+function version(
+  versionId: string,
+  origin: Partial<FileVersion> = {},
+): FileVersion {
+  return {
+    version_id: versionId,
+    size: 3,
+    changed_by: null,
+    changed_by_username: null,
+    operation: null,
+    ...origin,
+  };
+}
+
 describe("versionDate helper", () => {
   it("converts a nanosecond-timestamp version ID to the correct Date", () => {
     const d = versionDate(VID1);
@@ -2040,7 +2059,7 @@ describe("ServerFilesTab history + rollback", () => {
       if (path.includes("/files/history")) {
         return Promise.resolve({
           path: "a b.txt",
-          versions: [VID1, VID2],
+          versions: [version(VID1), version(VID2)],
         });
       }
       if (path.includes("/files?path=") && !path.includes("list=")) {
@@ -2080,10 +2099,59 @@ describe("ServerFilesTab history + rollback", () => {
     );
   });
 
+  it("shows who made each change and how, and Not recorded without an origin", async () => {
+    // Each row names the user who changed the file away from that version,
+    // and the operation by its audit label (#4989).
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files/history")) {
+        return Promise.resolve({
+          path: "a.txt",
+          versions: [
+            version(VID2, {
+              changed_by: "0b6f3c1e-1111-4222-8333-944455556666",
+              changed_by_username: "alice",
+              operation: "file:write",
+            }),
+            version(VID1),
+          ],
+        });
+      }
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        return Promise.resolve({
+          path: "a.txt",
+          content_base64: encodeUtf8Base64("hi\n"),
+        });
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(listing([{ name: "a.txt", kind: "file" }]));
+      }
+      return Promise.resolve(server());
+    });
+    renderPage();
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
+
+    const drawer = await screen.findByRole("dialog", {
+      name: t("files.history.title"),
+    });
+    const [changed, unrecorded] =
+      await within(drawer).findAllByRole("listitem");
+    expect(within(changed).getByText("alice")).toBeInTheDocument();
+    expect(
+      within(changed).getByText(t("communitySettings.audit.op.file:write")),
+    ).toBeInTheDocument();
+    expect(
+      within(unrecorded).getByText(t("files.history.notRecorded")),
+    ).toBeInTheDocument();
+  });
+
   it("rolls back to a version after confirm with {version_id} body and an encoded path", async () => {
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("/files/history")) {
-        return Promise.resolve({ path: "a b.txt", versions: [VID1] });
+        return Promise.resolve({ path: "a b.txt", versions: [version(VID1)] });
       }
       if (path.includes("/files?path=") && !path.includes("list=")) {
         return Promise.resolve({
@@ -2131,7 +2199,7 @@ describe("ServerFilesTab history + rollback", () => {
         });
       }
       if (path.includes("/files/history")) {
-        return Promise.resolve({ path: "a b.txt", versions: [VID1] });
+        return Promise.resolve({ path: "a b.txt", versions: [version(VID1)] });
       }
       if (path.includes("/files?path=") && !path.includes("list=")) {
         return Promise.resolve({
@@ -2179,7 +2247,7 @@ describe("ServerFilesTab history + rollback", () => {
         });
       }
       if (path.includes("/files/history")) {
-        return Promise.resolve({ path: "a b.txt", versions: [VID1] });
+        return Promise.resolve({ path: "a b.txt", versions: [version(VID1)] });
       }
       if (path.includes("/files?path=") && !path.includes("list=")) {
         reads += 1;
@@ -2227,7 +2295,7 @@ describe("ServerFilesTab history + rollback", () => {
     let landed = false;
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("/files/history")) {
-        return Promise.resolve({ path: "a b.txt", versions: [VID1] });
+        return Promise.resolve({ path: "a b.txt", versions: [version(VID1)] });
       }
       if (path.includes("/files?path=") && !path.includes("list=")) {
         reads += 1;
@@ -2269,6 +2337,350 @@ describe("ServerFilesTab history + rollback", () => {
     expect(reads).toBe(2);
   });
 
+  // A rollback to a version over 4 MiB leaves a file the read refuses (#5044):
+  // the text from before it is neither shown nor offered to a Save over it.
+  it("offers no save of the old text after a rollback to a version over 4 MiB (#5044)", async () => {
+    let reads = 0;
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files/history")) {
+        return Promise.resolve({
+          path: "a.txt",
+          versions: [version(VID1, { size: MAX_EDIT_BYTES + 1 })],
+        });
+      }
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        reads += 1;
+        return reads === 1
+          ? Promise.resolve({
+              path: "a.txt",
+              content_base64: encodeUtf8Base64("small current\n"),
+            })
+          : Promise.reject(new ApiError(413, { reason: "file_too_large" }));
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(
+          listing([{ name: "a.txt", kind: "file", size: 14 }]),
+        );
+      }
+      return Promise.resolve(server());
+    });
+    mockApi.post.mockResolvedValue(undefined);
+    renderPage(undefined, createQueryClient());
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("files.history.rollback") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.rollback.confirm") }),
+    );
+    await screen.findByText(t("files.rolledBack"));
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    expect(
+      await screen.findByText(t("files.error.readTooLarge")),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByLabelText(t("files.editorLabel")),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: t("files.save") }),
+    ).not.toBeInTheDocument();
+  });
+
+  // A version over 4 MiB has no preview to show after its rollback (#4097), so
+  // the text from before it leaves the view until the read lands (#5117), and
+  // the read's 413 leaves nothing to save.
+  it("offers no old text to type into while a rollback's read is in flight (#5044)", async () => {
+    let reads = 0;
+    let refuse: (error: unknown) => void = () => {};
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files/history")) {
+        return Promise.resolve({
+          path: "a.txt",
+          versions: [version(VID1, { size: MAX_EDIT_BYTES + 1 })],
+        });
+      }
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        reads += 1;
+        return reads === 1
+          ? Promise.resolve({
+              path: "a.txt",
+              content_base64: encodeUtf8Base64("small current\n"),
+            })
+          : new Promise((_resolve, reject) => {
+              refuse = reject;
+            });
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(
+          listing([{ name: "a.txt", kind: "file", size: 14 }]),
+        );
+      }
+      return Promise.resolve(server());
+    });
+    mockApi.post.mockResolvedValue(undefined);
+    renderPage(undefined, createQueryClient());
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("files.history.rollback") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.rollback.confirm") }),
+    );
+    await screen.findByText(t("files.rolledBack"));
+    await waitFor(() => expect(reads).toBe(2));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(editor).not.toBeInTheDocument();
+    await act(async () => {
+      refuse(new ApiError(413, { reason: "file_too_large" }));
+    });
+
+    expect(
+      await screen.findByText(t("files.error.readTooLarge")),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: t("files.save") }),
+    ).not.toBeInTheDocument();
+    expect(mockApi.put).not.toHaveBeenCalled();
+  });
+
+  // A rollback to a version not previewed drops the text from before it
+  // (#5117): a read after it that fails shows its error, not that text.
+  it("offers no save of the old text when a rollback's read fails (#5117)", async () => {
+    let reads = 0;
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files/history")) {
+        return Promise.resolve({ path: "a.txt", versions: [version(VID1)] });
+      }
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        reads += 1;
+        return reads === 1
+          ? Promise.resolve({
+              path: "a.txt",
+              content_base64: encodeUtf8Base64("current\n"),
+            })
+          : Promise.reject(new ApiError(500, { reason: "internal" }));
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(listing([{ name: "a.txt", kind: "file" }]));
+      }
+      return Promise.resolve(server());
+    });
+    mockApi.post.mockResolvedValue(undefined);
+    renderPage();
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("files.history.rollback") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.rollback.confirm") }),
+    );
+    await screen.findByText(t("files.rolledBack"));
+    await waitFor(() => expect(reads).toBe(2));
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    expect(await screen.findByText(t("files.openError"))).toBeInTheDocument();
+    expect(
+      screen.queryByLabelText(t("files.editorLabel")),
+    ).not.toBeInTheDocument();
+  });
+
+  // The text from before a rollback is not in the cache a reopened viewer
+  // reads from (#5117): it waits for the file's read instead.
+  it("offers no save of the old text in a viewer reopened during a rollback's read (#5117)", async () => {
+    let reads = 0;
+    let answer: (content: unknown) => void = () => {};
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files/history")) {
+        return Promise.resolve({ path: "a.txt", versions: [version(VID1)] });
+      }
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        reads += 1;
+        return reads === 1
+          ? Promise.resolve({
+              path: "a.txt",
+              content_base64: encodeUtf8Base64("current\n"),
+            })
+          : new Promise((resolve) => {
+              answer = resolve;
+            });
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(listing([{ name: "a.txt", kind: "file" }]));
+      }
+      return Promise.resolve(server());
+    });
+    mockApi.post.mockResolvedValue(undefined);
+    renderPage();
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("files.history.rollback") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.rollback.confirm") }),
+    );
+    await screen.findByText(t("files.rolledBack"));
+    await waitFor(() => expect(reads).toBe(2));
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.closeViewer") }),
+    );
+    fireEvent.click(await screen.findByText(/a\.txt/));
+
+    expect(await screen.findByText(t("files.loading"))).toBeInTheDocument();
+    expect(
+      screen.queryByLabelText(t("files.editorLabel")),
+    ).not.toBeInTheDocument();
+    await act(async () => {
+      answer({ path: "a.txt", content_base64: encodeUtf8Base64("restored\n") });
+    });
+    expect(await screen.findByLabelText(t("files.editorLabel"))).toHaveValue(
+      "restored\n",
+    );
+  });
+
+  // A viewer reopened while the rollback of a version the drawer read is in
+  // flight takes no typing until it answers (#5117), so no draft of the text
+  // from before the rollback outlives it.
+  it("offers no save of the old text typed into a viewer reopened while the rollback of a previewed version is in flight (#5117)", async () => {
+    let reads = 0;
+    let landed: (value: unknown) => void = () => {};
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files/version")) {
+        return Promise.resolve({
+          path: "a.txt",
+          content_base64: encodeUtf8Base64("restored\n"),
+        });
+      }
+      if (path.includes("/files/history")) {
+        return Promise.resolve({ path: "a.txt", versions: [version(VID1)] });
+      }
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        reads += 1;
+        return Promise.resolve({
+          path: "a.txt",
+          content_base64: encodeUtf8Base64(
+            reads <= 2 ? "current\n" : "restored\n",
+          ),
+        });
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(listing([{ name: "a.txt", kind: "file" }]));
+      }
+      return Promise.resolve(server());
+    });
+    mockApi.post.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          landed = resolve;
+        }),
+    );
+    renderPage();
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
+    fireEvent.click(
+      await screen.findByText(versionDate(VID1).toLocaleString()),
+    );
+    await screen.findByDisplayValue(/restored/);
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.history.preview.close") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.history.rollback") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.rollback.confirm") }),
+    );
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalled());
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.closeViewer") }),
+    );
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    await waitFor(() => expect(reads).toBe(2));
+    fireEvent.change(editor, { target: { value: "current\ntyped\n" } });
+    await act(async () => {
+      landed(undefined);
+    });
+
+    await screen.findByText(t("files.rolledBack"));
+    await waitFor(() => expect(editor).toHaveValue("restored\n"));
+    expect(
+      screen.getByRole("button", { name: t("files.save") }),
+    ).toBeDisabled();
+  });
+
+  // A save in flight holds the rollback's confirm (#5117): one that answered
+  // after the rollback would put the text from before it back in the editor.
+  it("holds a rollback while a save of the file is in flight (#5117)", async () => {
+    let saved: (value: unknown) => void = () => {};
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files/history")) {
+        return Promise.resolve({ path: "a.txt", versions: [version(VID1)] });
+      }
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        return Promise.resolve({
+          path: "a.txt",
+          content_base64: encodeUtf8Base64("current\n"),
+        });
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(listing([{ name: "a.txt", kind: "file" }]));
+      }
+      return Promise.resolve(server());
+    });
+    mockApi.put.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          saved = resolve;
+        }),
+    );
+    mockApi.post.mockResolvedValue(undefined);
+    renderPage();
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.change(editor, { target: { value: "current\ntyped\n" } });
+    fireEvent.click(screen.getByRole("button", { name: t("files.save") }));
+    fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("files.history.rollback") }),
+    );
+    const confirm = screen.getByRole("button", {
+      name: t("files.rollback.confirm"),
+    });
+
+    expect(confirm).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(mockApi.post).not.toHaveBeenCalled();
+    await act(async () => {
+      saved(undefined);
+    });
+    await waitFor(() => expect(confirm).toBeEnabled());
+  });
+
   it("shows a not-previewable message for a binary version", async () => {
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("/files/version")) {
@@ -2279,7 +2691,7 @@ describe("ServerFilesTab history + rollback", () => {
         });
       }
       if (path.includes("/files/history")) {
-        return Promise.resolve({ path: "a b.txt", versions: [VID1] });
+        return Promise.resolve({ path: "a b.txt", versions: [version(VID1)] });
       }
       if (path.includes("/files?path=") && !path.includes("list=")) {
         return Promise.resolve({
@@ -2311,7 +2723,7 @@ describe("ServerFilesTab history + rollback", () => {
   it("Escape closes only the rollback confirm, leaving the history drawer open", async () => {
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("/files/history")) {
-        return Promise.resolve({ path: "a b.txt", versions: [VID1] });
+        return Promise.resolve({ path: "a b.txt", versions: [version(VID1)] });
       }
       if (path.includes("/files?path=") && !path.includes("list=")) {
         return Promise.resolve({
@@ -2376,7 +2788,7 @@ describe("ServerFilesTab history + rollback", () => {
     mockCan = (code) => code !== "file:rollback";
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("/files/history")) {
-        return Promise.resolve({ path: "a.txt", versions: [VID1] });
+        return Promise.resolve({ path: "a.txt", versions: [version(VID1)] });
       }
       if (path.includes("/files?path=") && !path.includes("list=")) {
         return Promise.resolve({
@@ -2405,7 +2817,7 @@ describe("ServerFilesTab history + rollback", () => {
   async function openRollbackConfirm(srv: Record<string, unknown> = {}) {
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("/files/history")) {
-        return Promise.resolve({ path: "a.txt", versions: [VID1] });
+        return Promise.resolve({ path: "a.txt", versions: [version(VID1)] });
       }
       if (path.includes("/files?path=") && !path.includes("list=")) {
         return Promise.resolve({
@@ -2495,6 +2907,196 @@ describe("ServerFilesTab history + rollback", () => {
     expect(
       await screen.findByText(t("common.serverAssigned")),
     ).toBeInTheDocument();
+  });
+});
+
+describe("ServerFilesTab history diff view (#4989)", () => {
+  // The drawer's reads for a.txt: the history, each version's content by id,
+  // and the current file.
+  function mockHistory(
+    versions: FileVersion[],
+    contents: Record<string, string>,
+    current: string,
+  ) {
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files/version")) {
+        const id = path.split("version_id=")[1];
+        return Promise.resolve({
+          path: "a.txt",
+          content_base64: encodeUtf8Base64(contents[id]),
+        });
+      }
+      if (path.includes("/files/history")) {
+        return Promise.resolve({ path: "a.txt", versions });
+      }
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        return Promise.resolve({
+          path: "a.txt",
+          content_base64: encodeUtf8Base64(current),
+        });
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(listing([{ name: "a.txt", kind: "file" }]));
+      }
+      return Promise.resolve(server());
+    });
+  }
+
+  // Opens "Show changes" on the drawer's row `row` and returns its dialog.
+  async function showChanges(row: number) {
+    renderPage();
+    await openFiles();
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
+    const drawer = await screen.findByRole("dialog", {
+      name: t("files.history.title"),
+    });
+    const rows = await within(drawer).findAllByRole("listitem");
+    fireEvent.click(
+      within(rows[row]).getByRole("button", {
+        name: t("files.history.showChanges"),
+      }),
+    );
+    const dialogs = await screen.findAllByRole("dialog");
+    return dialogs[dialogs.length - 1];
+  }
+
+  it("shows the lines a change removed and added, up to the next version or the current file", async () => {
+    mockHistory(
+      [version(VID2), version(VID1)],
+      { [VID1]: "alpha\nbeta\ngamma\n", [VID2]: "alpha\nBETA\ngamma\n" },
+      "alpha\nBETA\ngamma\ndelta\n",
+    );
+    const older = await showChanges(1);
+    expect(older).toHaveAccessibleName(
+      t("files.history.diff.titleToVersion", {
+        from: versionDate(VID1).toLocaleString(),
+        to: versionDate(VID2).toLocaleString(),
+      }),
+    );
+    expect(await within(older).findByText("-beta")).toBeInTheDocument();
+    expect(within(older).getByText("+BETA")).toBeInTheDocument();
+    expect(within(older).queryByText("+delta")).not.toBeInTheDocument();
+    fireEvent.click(
+      within(older).getByRole("button", {
+        name: t("files.history.diff.close"),
+      }),
+    );
+
+    const drawer = screen.getByRole("dialog", {
+      name: t("files.history.title"),
+    });
+    fireEvent.click(
+      within(within(drawer).getAllByRole("listitem")[0]).getByRole("button", {
+        name: t("files.history.showChanges"),
+      }),
+    );
+    const newest = await screen.findByRole("dialog", {
+      name: t("files.history.diff.titleToCurrent", {
+        from: versionDate(VID2).toLocaleString(),
+      }),
+    });
+    expect(await within(newest).findByText("+delta")).toBeInTheDocument();
+    expect(within(newest).queryByText("-beta")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["this version", 1, 0],
+    ["the next version", 0, 1],
+  ])(
+    "reads nothing and says too large when %s is over the edit cap",
+    async (_side, olderExtra, newerExtra) => {
+      const olderSize = MAX_EDIT_BYTES + olderExtra;
+      const newerSize = MAX_EDIT_BYTES + newerExtra;
+      mockHistory(
+        [
+          version(VID2, { size: newerSize }),
+          version(VID1, { size: olderSize }),
+        ],
+        {},
+        "current\n",
+      );
+      const dialog = await showChanges(1);
+
+      expect(
+        await within(dialog).findByText(
+          t("files.history.diff.tooLarge", {
+            limit: humanizeBytes(MAX_EDIT_BYTES),
+          }),
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).getByText(
+          t("files.history.diff.sizes", {
+            before: humanizeBytes(olderSize),
+            after: humanizeBytes(newerSize),
+          }),
+        ),
+      ).toBeInTheDocument();
+      expect(mockApi.get).not.toHaveBeenCalledWith(
+        expect.stringContaining("/files/version"),
+        expect.anything(),
+      );
+    },
+  );
+
+  it("says binary with both sizes, and shows no lines, when a side is binary", async () => {
+    mockHistory(
+      [version(VID1, { size: 7 })],
+      { [VID1]: "\u0000binary" },
+      "current\n",
+    );
+    const dialog = await showChanges(0);
+
+    expect(
+      await within(dialog).findByText(t("files.history.diff.binary")),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        t("files.history.diff.sizes", {
+          before: humanizeBytes(7),
+          after: humanizeBytes(8),
+        }),
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText("+current")).not.toBeInTheDocument();
+  });
+
+  it("says too different when the edit bound is reached", async () => {
+    // Every line differs, so the edit length is twice the line count.
+    const lines = MAX_DIFF_EDIT_LENGTH / 2 + 1;
+    const text = (word: string) =>
+      Array.from({ length: lines }, (_, i) => `${word} ${i}\n`).join("");
+    mockHistory([version(VID1)], { [VID1]: text("old") }, text("new"));
+    const dialog = await showChanges(0);
+
+    expect(
+      await within(dialog).findByText(t("files.history.diff.tooDifferent")),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText("+new 0")).not.toBeInTheDocument();
+  });
+
+  it("says No differences when both sides are the same", async () => {
+    mockHistory([version(VID1)], { [VID1]: "same\n" }, "same\n");
+    const dialog = await showChanges(0);
+
+    expect(
+      await within(dialog).findByText(t("files.history.diff.identical")),
+    ).toBeInTheDocument();
+  });
+
+  it("says only the bytes differ when a change drops a byte order mark", async () => {
+    // The charset rule drops the BOM, so the two texts are equal.
+    mockHistory([version(VID1)], { [VID1]: "﻿key: 1\n" }, "key: 1\n");
+    const dialog = await showChanges(0);
+
+    expect(
+      await within(dialog).findByText(t("files.history.diff.bytesOnly")),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).queryByText(t("files.history.diff.identical")),
+    ).not.toBeInTheDocument();
   });
 });
 
@@ -2645,6 +3247,65 @@ describe("ServerFilesTab viewer read errors (#3361)", () => {
       expect(contentGets()).toHaveLength(1);
     },
   );
+
+  // A stopped server's read is capped at 4 MiB too (#5044), so stopping the
+  // server opens nothing: the message points to the download instead. The
+  // read is sent whatever size the listing shows, and its 413 decides.
+  it("points a stopped server's file over 4 MiB to its download, in en and ja (#5044)", async () => {
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        return Promise.reject(new ApiError(413, { reason: "file_too_large" }));
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(
+          listing([
+            { name: "data.bin", kind: "file", size: MAX_EDIT_BYTES + 1 },
+          ]),
+        );
+      }
+      return Promise.resolve(server());
+    });
+    renderPage(undefined, createQueryClient());
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/data\.bin/));
+
+    expect(
+      await screen.findByText(t("files.error.readTooLarge")),
+    ).toBeInTheDocument();
+    expect(contentGets()).toHaveLength(1);
+    expect(en["files.error.readTooLarge"]).toMatch(/\bDownload it\b/);
+    expect(en["files.error.readTooLarge"]).not.toMatch(/\bStop the server\b/);
+    expect(ja["files.error.readTooLarge"]).toMatch(/ダウンロード/);
+    expect(ja["files.error.readTooLarge"]).not.toMatch(/停止/);
+  });
+
+  // The viewer's head stays above the hint (#5044): its History is the way to
+  // the versions that can undo the change that made the file too large.
+  it("opens the History of a file over 4 MiB (#5044)", async () => {
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files/history")) {
+        return Promise.resolve({ path: "data.bin", versions: [version(VID1)] });
+      }
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        return Promise.reject(new ApiError(413, { reason: "file_too_large" }));
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(listing([{ name: "data.bin", kind: "file" }]));
+      }
+      return Promise.resolve(server());
+    });
+    renderPage(undefined, createQueryClient());
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/data\.bin/));
+    await screen.findByText(t("files.error.readTooLarge"));
+    fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
+
+    expect(
+      await screen.findByText(versionDate(VID1).toLocaleString()),
+    ).toBeInTheDocument();
+  });
 
   it("routes a 403 read through onForbidden and keeps the open message", async () => {
     mockApi.get.mockImplementation((path: string) => {
@@ -6036,7 +6697,7 @@ describe("ServerFilesTab a stopped server its Worker still holds", () => {
   function routeHeld(srv: Record<string, unknown> = held) {
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("/files/history")) {
-        return Promise.resolve({ path: "a.txt", versions: [VID1] });
+        return Promise.resolve({ path: "a.txt", versions: [version(VID1)] });
       }
       if (path.includes("/files?path=") && !path.includes("list=")) {
         return Promise.resolve({

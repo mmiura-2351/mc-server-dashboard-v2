@@ -216,6 +216,7 @@ from mc_server_dashboard_api.servers.api import backups as server_backups
 from mc_server_dashboard_api.servers.api import catalog as server_catalog
 from mc_server_dashboard_api.servers.api import files as server_files
 from mc_server_dashboard_api.servers.api import groups as server_groups
+from mc_server_dashboard_api.servers.api import modpacks as server_modpacks
 from mc_server_dashboard_api.servers.api import plugins as server_plugins
 from mc_server_dashboard_api.servers.api import ports as server_ports
 from mc_server_dashboard_api.servers.api import resource_packs as server_resource_packs
@@ -285,7 +286,6 @@ from mc_server_dashboard_api.servers.application.warn_missing_ports import (
 )
 from mc_server_dashboard_api.servers.domain.errors import (
     LifecycleLockLostError,
-    ServerPartlyDeletedError,
 )
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.store_capacity import StoreCapacity
@@ -731,18 +731,6 @@ async def _lifecycle_lock_lost(_request: Request, _exc: Exception) -> JSONRespon
     """
 
     return problem_response(status.HTTP_503_SERVICE_UNAVAILABLE, "lifecycle_lock_lost")
-
-
-async def _deletion_incomplete(_request: Request, _exc: Exception) -> JSONResponse:
-    """Answer an operation on a server whose delete did not finish (issue #4813).
-
-    The delete got past its working-set prune and the row stayed, so deleting
-    the server again is the one thing left to do. Every route that refuses it
-    maps it itself, to record its ``denied`` audit row (issue #5031); this
-    answers the same 409 for a caller that does not.
-    """
-
-    return problem_response(status.HTTP_409_CONFLICT, "deletion_incomplete")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -1867,7 +1855,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # The OpenAPI document declares that one shape (issue #2883).
     install_problem_openapi(app)
     app.add_exception_handler(LifecycleLockLostError, _lifecycle_lock_lost)
-    app.add_exception_handler(ServerPartlyDeletedError, _deletion_incomplete)
     # Bound how much request body a route reads (issue #3363), and how much a
     # request without a valid credential can make it read (issue #3561).
     # Registered before everything below so it sits inside all of it, next to
@@ -1935,6 +1922,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api_router.include_router(roles.router, responses=unauthorized)
     api_router.include_router(grants.router, responses=unauthorized)
     api_router.include_router(servers.router, responses=unauthorized)
+    api_router.include_router(server_modpacks.router, responses=unauthorized)
     api_router.include_router(server_ports.router, responses=unauthorized)
     api_router.include_router(server_files.router, responses=unauthorized)
     api_router.include_router(server_backups.router, responses=unauthorized)

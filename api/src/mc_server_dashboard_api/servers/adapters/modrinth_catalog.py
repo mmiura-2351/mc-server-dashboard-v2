@@ -7,8 +7,10 @@ descriptive User-Agent.
 
 from __future__ import annotations
 
+import asyncio
 import json
-from typing import Any
+from collections.abc import Awaitable, Callable
+from typing import Any, BinaryIO
 from urllib.parse import quote
 
 import httpx2
@@ -87,34 +89,43 @@ class ModrinthCatalog(CatalogProvider):
         facets: list[list[str]] = [[f"categories:{loader}"]]
         if game_versions:
             facets.append([f"versions:{v}" for v in game_versions])
+        return await self._search(
+            query=query, facets=facets, limit=limit, offset=offset
+        )
+
+    async def search_modpacks(
+        self,
+        *,
+        query: str,
+        loaders: list[str],
+        limit: int = 20,
+        offset: int = 0,
+    ) -> CatalogSearchResponse:
+        # Outer list = AND, inner list = OR: a modpack for any of the loaders.
+        facets = [
+            ["project_type:modpack"],
+            [f"categories:{loader}" for loader in loaders],
+        ]
+        return await self._search(
+            query=query, facets=facets, limit=limit, offset=offset
+        )
+
+    async def _search(
+        self, *, query: str, facets: list[list[str]], limit: int, offset: int
+    ) -> CatalogSearchResponse:
         params: dict[str, str | int] = {
             "query": query,
             "facets": json.dumps(facets),
             "limit": limit,
             "offset": offset,
         }
-        data = await self._get_json("/search", params=params)
-        with wrap_shape_errors("modrinth"):
-            hits = [
-                CatalogSearchResult(
-                    project_id=h["project_id"],
-                    slug=h.get("slug", ""),
-                    title=h.get("title", ""),
-                    description=h.get("description", ""),
-                    author=h.get("author", ""),
-                    icon_url=h.get("icon_url"),
-                    downloads=h.get("downloads", 0),
-                    categories=h.get("categories", []),
-                    latest_game_versions=h.get("versions", []),
-                )
-                for h in data.get("hits", [])
-            ]
-            return CatalogSearchResponse(
-                hits=hits,
-                total_hits=data.get("total_hits", 0),
-                offset=data.get("offset", offset),
-                limit=data.get("limit", limit),
-            )
+        # A query that matches nothing answers 200 with no hits, so a 404 means
+        # the endpoint itself failed.
+        try:
+            data = await self._get_json("/search", params=params)
+        except CatalogProjectNotFoundError as exc:
+            raise CatalogUpstreamFailedError(str(exc)) from exc
+        return self._parse_search(data, limit=limit, offset=offset)
 
     async def get_project(self, project_id_or_slug: str) -> CatalogProject:
         data = await self._get_json(f"/project/{quote(project_id_or_slug, safe='')}")
@@ -131,8 +142,12 @@ class ModrinthCatalog(CatalogProvider):
                 "hashes": sha512s[start : start + _LOOKUP_BATCH],
                 "algorithm": "sha512",
             }
-            # The answer leaves out a hash Modrinth does not know.
-            data = await self._send("POST", "/version_files", body=body)
+            # The answer leaves out a hash Modrinth does not know, so a 404 means
+            # the endpoint itself failed.
+            try:
+                data = await self._send("POST", "/version_files", body=body)
+            except CatalogProjectNotFoundError as exc:
+                raise CatalogUpstreamFailedError(str(exc)) from exc
             with wrap_shape_errors("modrinth"):
                 for sha512, v in data.items():
                     version = self._parse_version(v)
@@ -147,8 +162,12 @@ class ModrinthCatalog(CatalogProvider):
         found: dict[str, CatalogProject] = {}
         for start in range(0, len(project_ids), _LOOKUP_BATCH):
             ids = json.dumps(project_ids[start : start + _LOOKUP_BATCH])
-            # The answer leaves out an id Modrinth does not know.
-            data = await self._get_json("/projects", params={"ids": ids})
+            # The answer leaves out an id Modrinth does not know, so a 404 means
+            # the endpoint itself failed.
+            try:
+                data = await self._get_json("/projects", params={"ids": ids})
+            except CatalogProjectNotFoundError as exc:
+                raise CatalogUpstreamFailedError(str(exc)) from exc
             with wrap_shape_errors("modrinth"):
                 for p in data:
                     project = self._parse_project(p, author=None)
@@ -199,6 +218,38 @@ class ModrinthCatalog(CatalogProvider):
         return found
 
     async def download_file(self, url: str) -> bytes:
+        chunks: list[bytes] = []
+
+        async def keep(chunk: bytes) -> None:
+            chunks.append(chunk)
+
+        await self._download(url, keep, max_bytes=_MAX_DOWNLOAD_BYTES)
+        return b"".join(chunks)
+
+    async def download_file_to(
+        self, url: str, out: BinaryIO, *, max_bytes: int
+    ) -> None:
+        async def write(chunk: bytes) -> None:
+            await asyncio.to_thread(out.write, chunk)
+
+        await self._download(url, write, max_bytes=max_bytes)
+
+    # -- internal helpers --
+
+    async def _download(
+        self,
+        url: str,
+        sink: Callable[[bytes], Awaitable[None]],
+        *,
+        max_bytes: int,
+    ) -> None:
+        """Hand the body at ``url`` to ``sink`` a chunk at a time.
+
+        Each hop must be HTTPS on an allowed host and is pinned to a checked
+        address; the bytes received past ``max_bytes`` are
+        :class:`FileTooLargeError` before ``sink`` sees them.
+        """
+
         logical_url = url
         pinned = await pin_download_url(logical_url, _ALLOWED_DOWNLOAD_HOSTS)
         try:
@@ -225,16 +276,15 @@ class ModrinthCatalog(CatalogProvider):
                             )
                             continue
                         response.raise_for_status()
-                        chunks: list[bytes] = []
                         total = 0
                         async for chunk in response.aiter_bytes():
                             total += len(chunk)
-                            if total > _MAX_DOWNLOAD_BYTES:
+                            if total > max_bytes:
                                 raise FileTooLargeError(
-                                    f"download exceeds {_MAX_DOWNLOAD_BYTES} bytes"
+                                    f"download exceeds {max_bytes} bytes"
                                 )
-                            chunks.append(chunk)
-                        return b"".join(chunks)
+                            await sink(chunk)
+                        return
                 raise CatalogUpstreamFailedError("too many redirects")
         except (FileTooLargeError, CatalogUpstreamFailedError):
             raise
@@ -244,8 +294,6 @@ class ModrinthCatalog(CatalogProvider):
             raise CatalogUpstreamFailedError(str(exc)) from exc
         except httpx2.TransportError as exc:
             raise CatalogUpstreamFailedError(str(exc)) from exc
-
-    # -- internal helpers --
 
     async def _resolve_author(self, team_id: str | None) -> str | None:
         """Resolve a project's author to its team owner's username (issue #2163).
@@ -329,6 +377,30 @@ class ModrinthCatalog(CatalogProvider):
             raise CatalogUpstreamFailedError(str(exc)) from exc
 
     @staticmethod
+    def _parse_search(data: Any, *, limit: int, offset: int) -> CatalogSearchResponse:
+        with wrap_shape_errors("modrinth"):
+            hits = [
+                CatalogSearchResult(
+                    project_id=h["project_id"],
+                    slug=h.get("slug", ""),
+                    title=h.get("title", ""),
+                    description=h.get("description", ""),
+                    author=h.get("author", ""),
+                    icon_url=h.get("icon_url"),
+                    downloads=h.get("downloads", 0),
+                    categories=h.get("categories", []),
+                    latest_game_versions=h.get("versions", []),
+                )
+                for h in data.get("hits", [])
+            ]
+            return CatalogSearchResponse(
+                hits=hits,
+                total_hits=data.get("total_hits", 0),
+                offset=data.get("offset", offset),
+                limit=data.get("limit", limit),
+            )
+
+    @staticmethod
     def _parse_project(data: dict, *, author: str | None) -> CatalogProject:  # type: ignore[type-arg]
         return CatalogProject(
             project_id=data["id"],
@@ -348,11 +420,15 @@ class ModrinthCatalog(CatalogProvider):
 
     @staticmethod
     def _parse_version(v: dict) -> CatalogVersion:  # type: ignore[type-arg]
+        # A version file's url and filename are used as text: the url is
+        # fetched, the filename matched. One of another type, or with a lone
+        # surrogate, is a malformed answer (issue #4987), and so is a size that
+        # is not a non-negative integer (issue #5098).
         files = [
             CatalogFile(
-                url=f.get("url", ""),
-                filename=f.get("filename", ""),
-                size=f.get("size", 0),
+                url=_file_text(f.get("url", "")),
+                filename=_file_text(f.get("filename", "")),
+                size=_file_size(f.get("size", 0)),
                 sha512=f.get("hashes", {}).get("sha512", ""),
                 primary=f.get("primary", False),
                 sha1=f.get("hashes", {}).get("sha1", ""),
@@ -381,3 +457,27 @@ class ModrinthCatalog(CatalogProvider):
             date_published=v.get("date_published", ""),
             dependencies=dependencies,
         )
+
+
+def _file_text(value: Any) -> str:
+    """``value`` if it is a string that encodes as UTF-8, else a
+    :class:`TypeError`, which :func:`wrap_shape_errors` reports as an upstream
+    failure."""
+
+    if not isinstance(value, str):
+        raise TypeError(f"a version file field is {type(value).__name__}")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise TypeError("a version file field holds a lone surrogate") from exc
+    return value
+
+
+def _file_size(value: Any) -> int:
+    """``value`` if it is a non-negative integer, else a :class:`TypeError`,
+    which :func:`wrap_shape_errors` reports as an upstream failure. A
+    ``bool`` is an ``int`` to Python, not to JSON, so it is refused too."""
+
+    if type(value) is not int or value < 0:
+        raise TypeError("a version file size is not a non-negative integer")
+    return value

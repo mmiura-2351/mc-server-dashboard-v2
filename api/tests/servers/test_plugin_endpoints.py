@@ -23,6 +23,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
+import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -43,6 +44,7 @@ from mc_server_dashboard_api.community.domain.value_objects import (
 from mc_server_dashboard_api.dependencies import (
     get_apply_plugin_resolution,
     get_audit_recorder,
+    get_catalog_provider,
     get_check_plugin_update,
     get_check_updates,
     get_current_user,
@@ -72,6 +74,7 @@ from mc_server_dashboard_api.servers.application.archive_validation import (
     ArchiveUploadAdmission,
 )
 from mc_server_dashboard_api.servers.application.catalog import (
+    CheckPluginUpdate,
     CheckUpdates,
     InstallFromCatalog,
     PluginDependencyInfo,
@@ -838,6 +841,125 @@ def test_check_plugin_update_returns_200() -> None:
     resp = client.get(_url(uuid.uuid4(), uuid.uuid4(), f"/{p.id.value}/updates"))
     assert resp.status_code == 200
     assert resp.json()["latest_version"] is None
+
+
+def test_check_plugin_update_shows_a_gone_project_with_no_update(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A project the catalog no longer finds answered 500 here, while the batch
+    # check shows its plugin with no update (#5058).
+    community_id, server_id = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        Server(
+            id=ServerId(server_id),
+            community_id=ServersCommunityId(community_id),
+            name=ServerName("survival"),
+            mc_edition="java",
+            mc_version="1.21.1",
+            server_type=ServerType.FABRIC,
+            config={},
+            desired_state=DesiredState.STOPPED,
+            observed_state=ObservedState.STOPPED,
+            observed_at=_NOW,
+            assigned_worker_id=None,
+            created_at=_NOW,
+            updated_at=_NOW,
+        )
+    )
+    p = replace(
+        _plugin(server_id=server_id),
+        source=PluginSource.MODRINTH,
+        source_project_id="proj-gone",
+        source_version_id="ver-1",
+    )
+    uow.plugins.seed(p)
+    app = _app(member=True, allow=True)
+    app.dependency_overrides[get_check_plugin_update] = lambda: CheckPluginUpdate(  # type: ignore[attr-defined]
+        uow=uow, catalog=get_catalog_provider()
+    )
+    client = _client(app)
+    sent: list[str] = []
+
+    def _upstream(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request.url.path)
+        return httpx2.Response(404)
+
+    real_init = httpx2.AsyncClient.__init__
+
+    def _mock_init(self: httpx2.AsyncClient, **kwargs: Any) -> None:
+        real_init(self, transport=httpx2.MockTransport(_upstream), **kwargs)
+
+    monkeypatch.setattr(httpx2.AsyncClient, "__init__", _mock_init)
+
+    resp = client.get(_url(community_id, server_id, f"/{p.id.value}/updates"))
+
+    assert sent == ["/v2/project/proj-gone/version"]
+    assert resp.status_code == 200
+    assert resp.json()["latest_version"] is None
+
+
+@pytest.mark.parametrize("size", ["big", True, -1], ids=["string", "bool", "negative"])
+def test_check_plugin_update_with_a_malformed_file_size_is_502(
+    monkeypatch: pytest.MonkeyPatch, size: object
+) -> None:
+    # A version file's size that is not a non-negative integer is a malformed
+    # answer, as a malformed url is (#5098). A string answered 500 here.
+    community_id, server_id = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        Server(
+            id=ServerId(server_id),
+            community_id=ServersCommunityId(community_id),
+            name=ServerName("survival"),
+            mc_edition="java",
+            mc_version="1.21.1",
+            server_type=ServerType.FABRIC,
+            config={},
+            desired_state=DesiredState.STOPPED,
+            observed_state=ObservedState.STOPPED,
+            observed_at=_NOW,
+            assigned_worker_id=None,
+            created_at=_NOW,
+            updated_at=_NOW,
+        )
+    )
+    p = replace(
+        _plugin(server_id=server_id),
+        source=PluginSource.MODRINTH,
+        source_project_id="proj-1",
+        source_version_id="ver-1",
+    )
+    uow.plugins.seed(p)
+    app = _app(member=True, allow=True)
+    app.dependency_overrides[get_check_plugin_update] = lambda: CheckPluginUpdate(  # type: ignore[attr-defined]
+        uow=uow, catalog=get_catalog_provider()
+    )
+    client = _client(app)
+    version = {
+        "id": "ver-2",
+        "files": [
+            {
+                "url": "https://cdn.modrinth.com/data/proj-1/versions/ver-2/p.jar",
+                "filename": "p.jar",
+                "size": size,
+                "hashes": {"sha512": "a" * 128},
+                "primary": True,
+            }
+        ],
+    }
+    real_init = httpx2.AsyncClient.__init__
+
+    def _mock_init(self: httpx2.AsyncClient, **kwargs: Any) -> None:
+        transport = httpx2.MockTransport(lambda r: httpx2.Response(200, json=[version]))
+        real_init(self, transport=transport, **kwargs)
+
+    monkeypatch.setattr(httpx2.AsyncClient, "__init__", _mock_init)
+
+    resp = client.get(_url(community_id, server_id, f"/{p.id.value}/updates"))
+
+    assert resp.status_code == 502
+    assert resp.json()["reason"] == "catalog_upstream_failed"
 
 
 # --- update plugin ---------------------------------------------------------
@@ -2335,7 +2457,9 @@ class _HashingPluginCache(FakePluginCacheStore):
         super().__init__()
         self.digests: dict[str, str] = {}
 
-    async def put(self, sha256: str, stream: AsyncIterator[bytes]) -> None:
+    async def put(
+        self, sha256: str, stream: AsyncIterator[bytes], *, rewrite: bool = False
+    ) -> None:
         digest = hashlib.sha256()
         async for chunk in stream:
             digest.update(chunk)

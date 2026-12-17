@@ -21,7 +21,9 @@ destination (issue #4351), or any entry at a directory rename's destination
 (issue #3030), is the same 409 the never-clobber rename returns. A write whose
 target is a directory (``PathIsADirectoryError``) is
 :class:`FileIsADirectoryError`, still a 422 ``invalid_path`` on the file routes,
-so that a start can name it (issue #4608).
+so that a start can name it (issue #4608). A read refused past its cap
+(``FileTooLargeToReadError``) is :class:`FileTooLargeError`, the 413
+``file_too_large`` a running read past the Worker's cap answers (issue #5044).
 
 The last is the store outage (issue #3233), translated on every method, reads and
 writes alike. The seam only names it; whether a route answers 503
@@ -41,16 +43,20 @@ from typing import BinaryIO
 from mc_server_dashboard_api.servers.domain.errors import (
     FileAlreadyExistsError,
     FileIsADirectoryError,
+    FileTooLargeError,
     InvalidFilePathError,
     InvalidVersionIdError,
     ServerFileNotFoundError,
     ServerFileStorageUnavailableError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import (
+    ArchiveTally,
     FileEntry,
     FileEntryKind,
     FileStore,
+    FileVersion,
     SubtreeExtent,
+    VersionOrigin,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
@@ -58,6 +64,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 )
 from mc_server_dashboard_api.shielded_cleanup import shielded_cleanup
 from mc_server_dashboard_api.storage.domain.errors import (
+    FileTooLargeToReadError,
     NameTooLongError,
     NotFoundError,
     PathIsADirectoryError,
@@ -77,6 +84,9 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
 )
 from mc_server_dashboard_api.storage.domain.value_objects import (
     ServerId as StorageServerId,
+)
+from mc_server_dashboard_api.storage.domain.value_objects import (
+    VersionOrigin as StorageVersionOrigin,
 )
 
 _LOG = logging.getLogger(__name__)
@@ -188,6 +198,23 @@ def _left_out_of_export(
     return None
 
 
+async def _check_zip_root(
+    view: WorkingSetView, server_id: ServerId, rel_path: str
+) -> None:
+    """Refuse a zip of a directory the pinned ``view`` does not list.
+
+    Checked through the PINNED view so the check and the walk see the same
+    snapshot (issue #1966 review finding 1).
+    """
+
+    try:
+        await view.list_dir(_rel_path(rel_path))
+    except _PATH_REFUSED as exc:
+        raise _refused(rel_path, exc) from exc
+    except NotFoundError as exc:
+        raise ServerFileNotFoundError(str(server_id.value)) from exc
+
+
 def _scope(
     community_id: CommunityId, server_id: ServerId
 ) -> tuple[StorageCommunityId, StorageServerId]:
@@ -216,6 +243,12 @@ def _version_id(raw: str) -> VersionId:
         raise InvalidVersionIdError(raw) from exc
 
 
+def _storage_origin(origin: VersionOrigin | None) -> StorageVersionOrigin | None:
+    if origin is None:
+        return None
+    return StorageVersionOrigin(actor_id=origin.actor_id, operation=origin.operation)
+
+
 class StorageFileStoreAdapter(FileStore):
     """Bind the servers file seam to the Storage file/version slices."""
 
@@ -229,17 +262,26 @@ class StorageFileStoreAdapter(FileStore):
         return _rel_path(rel_path).value
 
     async def read_file(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         community, server = _scope(community_id, server_id)
         try:
-            return await self._storage.read_file(community, server, _rel_path(rel_path))
+            return await self._storage.read_file(
+                community, server, _rel_path(rel_path), max_bytes=max_bytes
+            )
         except StorageUnavailableError as exc:
             raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
         except _PATH_REFUSED as exc:
             raise _refused(rel_path, exc) from exc
         except NotFoundError as exc:
             raise ServerFileNotFoundError(str(server_id.value)) from exc
+        except FileTooLargeToReadError as exc:
+            raise FileTooLargeError(str(exc)) from exc
 
     def open_file_stream(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
@@ -317,11 +359,16 @@ class StorageFileStoreAdapter(FileStore):
         server_id: ServerId,
         rel_path: str,
         content: bytes | BinaryIO,
+        origin: VersionOrigin | None = None,
     ) -> None:
         community, server = _scope(community_id, server_id)
         try:
             await self._storage.write_file(
-                community, server, _rel_path(rel_path), content
+                community,
+                server,
+                _rel_path(rel_path),
+                content,
+                origin=_storage_origin(origin),
             )
         except StorageUnavailableError as exc:
             raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
@@ -333,12 +380,42 @@ class StorageFileStoreAdapter(FileStore):
             raise FileAlreadyExistsError(rel_path) from exc
 
     async def retain_if_changed(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+    ) -> str | None:
+        community, server = _scope(community_id, server_id)
+        try:
+            captured = await self._storage.retain_file_version(
+                community, server, _rel_path(rel_path)
+            )
+        except StorageUnavailableError as exc:
+            raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
+        except _PATH_REFUSED as exc:
+            raise _refused(rel_path, exc) from exc
+        return None if captured is None else captured.value
+
+    async def record_origin(
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        version_id: str,
+        origin: VersionOrigin,
     ) -> None:
         community, server = _scope(community_id, server_id)
         try:
-            await self._storage.retain_file_version(
-                community, server, _rel_path(rel_path)
+            await self._storage.record_file_version_origin(
+                community,
+                server,
+                _rel_path(rel_path),
+                VersionId(version_id),
+                StorageVersionOrigin(
+                    actor_id=origin.actor_id, operation=origin.operation
+                ),
             )
         except StorageUnavailableError as exc:
             raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
@@ -346,11 +423,18 @@ class StorageFileStoreAdapter(FileStore):
             raise _refused(rel_path, exc) from exc
 
     async def delete_file(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        origin: VersionOrigin | None = None,
     ) -> None:
         community, server = _scope(community_id, server_id)
         try:
-            await self._storage.delete_file(community, server, _rel_path(rel_path))
+            await self._storage.delete_file(
+                community, server, _rel_path(rel_path), origin=_storage_origin(origin)
+            )
         except StorageUnavailableError as exc:
             raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
         except _PATH_REFUSED as exc:
@@ -476,6 +560,40 @@ class StorageFileStoreAdapter(FileStore):
         # #274) appended after the subtree's files.
         return self._download_dir_gen(community_id, server_id, rel_path, extra=extra)
 
+    async def tally_export(
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        extra: list[tuple[str, bytes]],
+        max_members: int,
+        max_bytes: int,
+    ) -> ArchiveTally:
+        # The zip's own steps up to its first read: the pinned view, the check
+        # of the requested root and the walk, with what the export leaves out
+        # left out here too (issue #4988).
+        community, server = _scope(community_id, server_id)
+        members = len(extra)
+        size = sum(len(content) for _name, content in extra)
+        try:
+            async with self._storage.open_working_set_view(community, server) as view:
+                await _check_zip_root(view, server_id, rel_path)
+                walk = self._walk_files(view, server_id, rel_path)
+                try:
+                    async for arcname, _path, file_size in walk:
+                        if _left_out_of_export(rel_path, arcname, extra):
+                            continue
+                        members += 1
+                        size += file_size
+                        if members > max_members or size > max_bytes:
+                            break
+                finally:
+                    await _aclose(walk)
+        except StorageUnavailableError as exc:
+            raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
+        return ArchiveTally(members=members, size=size)
+
     async def _download_dir_gen(
         self,
         community_id: CommunityId,
@@ -521,14 +639,7 @@ class StorageFileStoreAdapter(FileStore):
         # Pin one snapshot for the entire walk via the active-reader lease so a
         # concurrent restore/publish cannot tear the zip mid-stream (issue #1966).
         async with self._storage.open_working_set_view(community, server) as view:
-            # Verify the directory exists through the PINNED view so the check
-            # and the walk see the same snapshot (issue #1966 review finding 1).
-            try:
-                await view.list_dir(_rel_path(rel_path))
-            except _PATH_REFUSED as exc:
-                raise _refused(rel_path, exc) from exc
-            except NotFoundError as exc:
-                raise ServerFileNotFoundError(str(server_id.value)) from exc
+            await _check_zip_root(view, server_id, rel_path)
             # An unseekable sink drives zipfile's streaming mode (data
             # descriptors, no seek-back to patch headers), so each entry's
             # bytes can be flushed out as soon as they are written. Peak memory
@@ -540,7 +651,7 @@ class StorageFileStoreAdapter(FileStore):
                 sink, mode="w", compression=zipfile.ZIP_DEFLATED
             ) as zf:
                 members = self._closing_members(
-                    self._walk_files(view, server_id, rel_path)
+                    view, self._walk_files(view, server_id, rel_path)
                 )
                 owned.push_async_callback(_aclose, members)
                 async for arcname, size, member_stream in members:
@@ -613,11 +724,13 @@ class StorageFileStoreAdapter(FileStore):
                 yield out
 
     async def _closing_members(
-        self, walk: AsyncIterator[tuple[str, int, AsyncIterator[bytes]]]
+        self, view: WorkingSetView, walk: AsyncIterator[tuple[str, str, int]]
     ) -> AsyncIterator[tuple[str, int, AsyncIterator[bytes]]]:
-        """Yield the walk's members, closing each one's stream when it is done with.
+        """Yield the walk's members, each with a stream closed when done with.
 
-        The zip loop reads a member through a stream it may leave early — a
+        Each file is handed back as the view's per-file stream, so the caller
+        copies it into the zip chunk-by-chunk (bounded memory, issue #265). The
+        zip loop reads a member through a stream it may leave early — a
         skipped member, a failure, or the whole download being closed while one
         is open. When the loop moves on to the next member, or this generator is
         closed, the member's stream (and the client it holds) is closed, and so
@@ -625,7 +738,8 @@ class StorageFileStoreAdapter(FileStore):
         """
 
         try:
-            async for arcname, size, member_stream in walk:
+            async for arcname, path, size in walk:
+                member_stream = self._view_file_stream(view, path)
                 try:
                     yield arcname, size, member_stream
                 finally:
@@ -635,16 +749,15 @@ class StorageFileStoreAdapter(FileStore):
 
     async def _walk_files(
         self, view: WorkingSetView, server_id: ServerId, rel_path: str
-    ) -> AsyncIterator[tuple[str, int, AsyncIterator[bytes]]]:
-        """Yield ``(arcname, size, byte_stream)`` for every file under ``rel_path``.
+    ) -> AsyncIterator[tuple[str, str, int]]:
+        """Yield ``(arcname, path, size)`` for every file under ``rel_path``.
 
         Depth-first. Arcnames are relative to ``rel_path`` so the zip contains the
-        subtree itself, not the path leading to it. ``size`` is the file's size
-        as its listing gives it. Each file is handed back as
-        the view's per-file stream so the caller copies it into the zip
-        chunk-by-chunk (bounded memory, issue #265). All reads go through the
-        pinned :class:`WorkingSetView` so a concurrent publish cannot tear the walk
-        (issue #1966).
+        subtree itself, not the path leading to it. ``path`` is the file's path
+        in the working set, and ``size`` its size as its listing gives it. The
+        walk only lists: a file is read by whoever opens it. All listings go
+        through the pinned :class:`WorkingSetView` so a concurrent publish cannot
+        tear the walk (issue #1966).
         """
 
         base = "" if rel_path in ("", ".") else rel_path.rstrip("/")
@@ -698,11 +811,7 @@ class StorageFileStoreAdapter(FileStore):
                     stack.append(child)
                     continue
                 arcname = child[len(base) + 1 :] if base else child
-                yield (
-                    arcname,
-                    entry.size,
-                    self._view_file_stream(view, child),
-                )
+                yield arcname, child, entry.size
 
     def _view_file_stream(
         self, view: WorkingSetView, rel_path: str
@@ -728,7 +837,7 @@ class StorageFileStoreAdapter(FileStore):
 
     async def list_versions(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
-    ) -> list[str]:
+    ) -> list[FileVersion]:
         community, server = _scope(community_id, server_id)
         try:
             versions = await self._storage.list_file_versions(
@@ -740,7 +849,19 @@ class StorageFileStoreAdapter(FileStore):
             raise _refused(rel_path, exc) from exc
         except NotFoundError as exc:
             raise ServerFileNotFoundError(str(server_id.value)) from exc
-        return [version.value for version in versions]
+        return [
+            FileVersion(
+                version_id=version.version_id.value,
+                size=version.size,
+                origin=None
+                if version.origin is None
+                else VersionOrigin(
+                    actor_id=version.origin.actor_id,
+                    operation=version.origin.operation,
+                ),
+            )
+            for version in versions
+        ]
 
     async def read_version(
         self,
@@ -749,11 +870,16 @@ class StorageFileStoreAdapter(FileStore):
         server_id: ServerId,
         rel_path: str,
         version_id: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         community, server = _scope(community_id, server_id)
         try:
             return await self._storage.read_file_version(
-                community, server, _rel_path(rel_path), _version_id(version_id)
+                community,
+                server,
+                _rel_path(rel_path),
+                _version_id(version_id),
+                max_bytes=max_bytes,
             )
         except StorageUnavailableError as exc:
             raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
@@ -761,6 +887,8 @@ class StorageFileStoreAdapter(FileStore):
             raise _refused(rel_path, exc) from exc
         except NotFoundError as exc:
             raise ServerFileNotFoundError(str(server_id.value)) from exc
+        except FileTooLargeToReadError as exc:
+            raise FileTooLargeError(str(exc)) from exc
 
     async def rollback(
         self,
@@ -769,11 +897,16 @@ class StorageFileStoreAdapter(FileStore):
         server_id: ServerId,
         rel_path: str,
         version_id: str,
+        origin: VersionOrigin | None = None,
     ) -> None:
         community, server = _scope(community_id, server_id)
         try:
             await self._storage.rollback_file(
-                community, server, _rel_path(rel_path), _version_id(version_id)
+                community,
+                server,
+                _rel_path(rel_path),
+                _version_id(version_id),
+                origin=_storage_origin(origin),
             )
         except StorageUnavailableError as exc:
             raise ServerFileStorageUnavailableError(str(server_id.value)) from exc

@@ -217,7 +217,7 @@ async def test_edit_history_rollback_round_trip(tmp_path: Path) -> None:
         community_id=cid,
         server_id=sid,
         rel_path="server.properties",
-        version_id=versions[-1],
+        version_id=versions[-1].version_id,
     )
     rolled = await adapter.read_file(
         community_id=cid, server_id=sid, rel_path="server.properties"
@@ -252,7 +252,7 @@ async def test_read_version_returns_retained_bytes(tmp_path: Path) -> None:
         community_id=cid,
         server_id=sid,
         rel_path="server.properties",
-        version_id=versions[0],
+        version_id=versions[0].version_id,
     )
     assert out == b"motd=original"
     # current/ is untouched by the preview read.
@@ -1296,7 +1296,7 @@ async def test_retain_if_changed_retains_again_when_authoritative_changes(
         StorageCommunityId(community),
         StorageServerId(server),
         RelPath("server.properties"),
-        VersionId(version_ids[0]),
+        VersionId(version_ids[0].version_id),
     )
     assert newest == b"motd=v2"
 

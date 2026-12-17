@@ -116,7 +116,19 @@ const (
 	// first runs the installer (`java -jar <jar> --installServer`) as a supervised
 	// phase of the start.
 	LaunchModeForgeArgsfile
+	// LaunchModeNeoForgeArgsfile is LaunchModeForgeArgsfile for NeoForge: the
+	// same supervised install, then the launch via the args file NeoForge
+	// generates (libraries/net/neoforged/neoforge/*/unix_args.txt). It has no
+	// legacy-jar launch.
+	LaunchModeNeoForgeArgsfile
 )
+
+// RunsInstaller reports whether the mode installs the server with a supervised
+// installer (`java -jar <jar> --installServer`) before its first launch: the
+// Forge and the NeoForge args-file launches.
+func (m LaunchMode) RunsInstaller() bool {
+	return m == LaunchModeForgeArgsfile || m == LaunchModeNeoForgeArgsfile
+}
 
 // InstanceSpec is everything a driver needs to launch one server instance. It is
 // backend-neutral: a now-removed host-process, container, or future k8s driver all consume
@@ -231,6 +243,10 @@ type MetricsSample struct {
 	CPUMillis   uint32
 	MemoryBytes uint64
 	PlayerCount uint32
+	// PlayerNames are the connected players' names, at most 100, when
+	// PlayerNamesKnown is set. It is unset when the driver could not read them.
+	PlayerNames      []string
+	PlayerNamesKnown bool
 }
 
 // LogSource is an optional capability an Instance may implement to stream its

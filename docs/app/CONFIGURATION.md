@@ -168,7 +168,9 @@ may legitimately carry unrelated prefixed names.
 
 The API's outbound catalog fetches — the Minecraft version manifests and server
 JARs (Mojang, PaperMC, Fabric, Forge) and the plugin catalogs (Modrinth,
-GeyserMC) — **ignore the standard HTTP client environment variables**:
+GeyserMC) — and its player lookup (Mojang's profile lookup, which the player
+groups' add-player form calls, issue #4984) **ignore the standard HTTP client
+environment variables**:
 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` (either case) and
 `SSL_CERT_FILE` / `SSL_CERT_DIR`. They always connect directly and verify TLS
 against the system CA store. An outbound proxy is not supported: ignoring the
@@ -177,8 +179,9 @@ checked IP address and its tests verify (`ssrf_guard.py`, issues #1598, #1989).
 The path through a proxy is untested, and httpcore2 2.13.1 changed how
 `sni_hostname` is handled over an HTTP proxy (issue #3329). A host that reaches
 the internet only through an egress proxy cannot install versions or catalog
-plugins. The store capacity probe's GET to
-`storage.object.seaweedfs_volume_url` ignores them too. The object store client
+plugins, and its operators type a player's UUID instead of looking it up. The
+store capacity probe's GET to `storage.object.seaweedfs_volume_url` ignores
+them too. The object store client
 (`storage.object.endpoint`) is not covered by this rule.
 
 The tables below give the **logical key name**. The environment-variable form
@@ -1316,7 +1319,11 @@ named the installer. A Forge install, the first
 attempt or a retry, passes both checks before it removes that record and the
 stale install artifacts an earlier install left, and removes nothing when it is
 refused ([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 6, "Forge servers
-install on first start"). The commands that touch the working set of
+install on first start"). A NeoForge start, the `neoforge-argsfile` launch mode,
+does all of this the same way and keeps the same record: what its install leaves
+to launch is the args file under `libraries/net/neoforged/neoforge/<version>/`,
+never a legacy jar, and the stale artifact a reinstall removes is the args file
+of the NeoForge build it replaces. The commands that touch the working set of
 a server with no running instance take the same care. Such a server is busy while the driver
 keeps an id for it whose container the daemon still knows or cannot inspect
 within 10 s, lists a running container of it, or cannot list its containers
@@ -1340,7 +1347,7 @@ kept ids like the hydrate, and keeps the scratch while the server is busy. A
 registration lists every scratch dir the Worker has, with a working set or not,
 so the next one offers it again. A failed start that a reconnect had reported as
 `starting` is then reported `crashed` rather than `stopped` while the server is
-busy. A Forge
+busy. A Forge or NeoForge
 installer's output is followed into
 `logs/forge-install.log` for as long as the install runs. Once the installer
 exits, the driver waits at most 5 s for the rest of that output, so a stalled log

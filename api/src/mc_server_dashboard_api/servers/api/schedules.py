@@ -84,6 +84,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
 )
 from mc_server_dashboard_api.servers.domain.schedule import (
     DEFAULT_TIMEZONE,
+    MAX_CRON_LENGTH,
     MAX_INTERVAL_SECONDS,
     Schedule,
     ScheduleAction,
@@ -108,7 +109,7 @@ class WarningStepBody(BaseModel):
 class CreateScheduleRequest(BaseModel):
     name: str = Field(min_length=1)
     action: ScheduleAction
-    cron: str | None = None
+    cron: str | None = Field(default=None, max_length=MAX_CRON_LENGTH)
     interval_seconds: int | None = Field(default=None, le=MAX_INTERVAL_SECONDS)
     timezone: str = DEFAULT_TIMEZONE
     enabled: bool = True
@@ -129,7 +130,7 @@ class UpdateScheduleRequest(BaseModel):
     clears the steps (distinct from omitting it). The action is immutable."""
 
     name: str | None = Field(default=None, min_length=1)
-    cron: str | None = None
+    cron: str | None = Field(default=None, max_length=MAX_CRON_LENGTH)
     interval_seconds: int | None = Field(default=None, le=MAX_INTERVAL_SECONDS)
     timezone: str | None = None
     enabled: bool | None = None
@@ -348,7 +349,7 @@ class PreviewScheduleRequest(BaseModel):
     that schedule's exact grid, jitter included (issue #4796).
     """
 
-    cron: str | None = None
+    cron: str | None = Field(default=None, max_length=MAX_CRON_LENGTH)
     interval_seconds: int | None = Field(default=None, le=MAX_INTERVAL_SECONDS)
     timezone: str = DEFAULT_TIMEZONE
     schedule_id: uuid.UUID | None = None

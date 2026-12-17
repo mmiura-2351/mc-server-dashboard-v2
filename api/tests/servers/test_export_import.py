@@ -32,6 +32,7 @@ import struct
 import threading
 import tracemalloc
 import uuid
+import warnings
 import zipfile
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import replace
@@ -41,6 +42,9 @@ from typing import Any, BinaryIO
 
 import pytest
 
+from mc_server_dashboard_api.servers.adapters.cronsim_next_run_calculator import (
+    CronsimNextRunCalculator,
+)
 from mc_server_dashboard_api.servers.adapters.file_store import StorageFileStoreAdapter
 from mc_server_dashboard_api.servers.application import export_import, files
 from mc_server_dashboard_api.servers.application.export_import import (
@@ -55,15 +59,25 @@ from mc_server_dashboard_api.servers.application.files import (
     _archive_entries,
 )
 from mc_server_dashboard_api.servers.application.lifecycle import StartServer
-from mc_server_dashboard_api.servers.application.manage_server import CreateServer
+from mc_server_dashboard_api.servers.application.manage_server import (
+    CreateServer,
+    UpdateServer,
+)
 from mc_server_dashboard_api.servers.application.plugins import (
     InstallPlugin,
     TogglePlugin,
 )
+from mc_server_dashboard_api.servers.domain.config_bounds import (
+    MAX_CONFIG_BYTES,
+    ConfigTooLargeError,
+)
 from mc_server_dashboard_api.servers.domain.display_name import checked_display_name
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    ExportTooLargeError,
+    ExportTooManyFilesError,
     FileTooLargeError,
+    ImportSourceError,
     InvalidExportMetadataError,
     InvalidFilePathError,
     InvalidServerNameError,
@@ -76,7 +90,11 @@ from mc_server_dashboard_api.servers.domain.errors import (
     UnreadableArchiveError,
     WorkingSetSeedFailedError,
 )
-from mc_server_dashboard_api.servers.domain.file_store import FileStore
+from mc_server_dashboard_api.servers.domain.file_store import FileStore, VersionOrigin
+from mc_server_dashboard_api.servers.domain.memory_limit import (
+    MEMORY_LIMIT_CEILING_MB,
+    MEMORY_LIMIT_CONFIG_KEY,
+)
 from mc_server_dashboard_api.servers.domain.plugin import (
     LoaderType,
     PluginId,
@@ -84,6 +102,14 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     ServerPlugin,
 )
 from mc_server_dashboard_api.servers.domain.ports import PortRange
+from mc_server_dashboard_api.servers.domain.schedule import (
+    MAX_CRON_LENGTH,
+    Cadence,
+    Schedule,
+    ScheduleAction,
+    ScheduleId,
+    WarningStep,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     DesiredState,
@@ -311,7 +337,9 @@ async def test_export_then_import_round_trips_files_and_metadata() -> None:
     dst_uow = FakeUnitOfWork()
     dst_store = FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     server = await imp(
         community_id=CommunityId(community),
@@ -334,6 +362,416 @@ async def test_export_then_import_round_trips_files_and_metadata() -> None:
     assert EXPORT_METADATA_FILENAME not in dst_store.files
 
 
+# --- config and backup retention (issue #4988) -----------------------------
+
+
+async def _import_descriptor(
+    metadata: bytes,
+    *,
+    calculator: CronsimNextRunCalculator | None = None,
+    **create_fields: Any,
+) -> tuple[Server | None, FakeUnitOfWork]:
+    """Import an archive of ``metadata`` alone, ``create_fields`` set on its
+    :class:`CreateServer`: the server, or ``None`` when the import refuses it as
+    :class:`InvalidExportMetadataError`."""
+
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    imp = ImportServer(
+        create_server=replace(_create_server(dst_uow, dst_store), **create_fields),
+        file_store=dst_store,
+        calculator=calculator or CronsimNextRunCalculator(),
+    )
+    try:
+        server = await imp(
+            community_id=CommunityId(uuid.uuid4()),
+            name="imported",
+            content=io.BytesIO(_zip({EXPORT_METADATA_FILENAME: metadata})),
+        )
+    except InvalidExportMetadataError:
+        return None, dst_uow
+    return server, dst_uow
+
+
+async def test_export_then_import_carries_config_and_backup_retention() -> None:
+    community, src_id = uuid.uuid4(), uuid.uuid4()
+    source = _server(community_id=community, server_id=src_id)
+    carried = {
+        "memory_limit_mb": 2048,
+        "cpu_millis": 1500,
+        "snapshot_interval_seconds": 900,
+        "motd": "hi",
+    }
+    # The keys only the start path writes are left out of the descriptor.
+    source.config = {
+        **carried,
+        "resolved_jar_sha256": "a" * 64,
+        "resolved_jar_source": "mojang:1.21.1",
+        "delivered_jar_sha256": "a" * 64,
+    }
+    source.backup_retention = {"daily": 7, "weekly": 4, "monthly": 6}
+    src_uow = FakeUnitOfWork()
+    src_uow.servers.seed(source)
+    src_store = FakeFileStore()
+    src_store.files["server.properties"] = b"motd=hi\n"
+    export = ExportServer(uow=src_uow, clock=FakeClock(_NOW), file_store=src_store)
+    archive = await _drain(
+        (
+            await export(
+                community_id=CommunityId(community), server_id=ServerId(src_id)
+            )
+        ).stream
+    )
+    with zipfile.ZipFile(io.BytesIO(archive)) as zf:
+        meta = json.loads(zf.read(EXPORT_METADATA_FILENAME))
+    assert meta["config"] == carried
+
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    imp = ImportServer(
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
+    )
+    server = await imp(
+        community_id=CommunityId(community),
+        name="imported",
+        content=io.BytesIO(archive),
+    )
+
+    stored = dst_uow.servers.by_id[server.id]
+    assert stored.config == carried
+    assert stored.backup_retention == {"daily": 7, "weekly": 4, "monthly": 6}
+
+
+# A ``config`` no row can hold, or a ``backup_retention`` the policy's shape
+# refuses, refuses the whole import before the row is created.
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        _metadata(config=[]),
+        _metadata(config=None),
+        _metadata(config={"motd": "x" * (64 * 1024)}),
+        # 9 levels: the object, then 7 lists around a string.
+        _metadata(config={"k": [[[[[[["a"]]]]]]]}),
+        # Deeper than the bound's own walk recurses.
+        _metadata(config={"k": "DEEP"}).replace(b'"DEEP"', b"[" * 1000 + b"]" * 1000),
+        _metadata(config={"motd": {"a": None}}),
+        _metadata(config={"motd": "a\x00b"}),
+        _metadata(config={"motd\x00": "a"}),
+        _metadata(config={"motd": "\ud800"}),
+        _metadata(config={"k": float("nan")}),
+        _metadata(backup_retention={"keep_last": 0}),
+        _metadata(backup_retention={"keep_last": 3, "daily": 1}),
+        _metadata(backup_retention=[3]),
+    ],
+)
+async def test_import_refuses_a_config_or_retention_no_row_can_hold(
+    metadata: bytes,
+) -> None:
+    server, dst_uow = await _import_descriptor(metadata)
+
+    assert server is None
+    assert len(dst_uow.servers.by_id) == 0
+
+
+async def test_import_strips_the_system_jar_keys_from_the_descriptors_config() -> None:
+    # A crafted descriptor cannot pin a pooled JAR (issue #1965).
+    server, _ = await _import_descriptor(
+        _metadata(
+            config={
+                "motd": "hi",
+                "resolved_jar_sha256": "a" * 64,
+                "resolved_jar_source": "mojang:1.21.1",
+                "delivered_jar_sha256": "a" * 64,
+            }
+        )
+    )
+
+    assert server is not None
+    assert server.config == {"motd": "hi"}
+
+
+# A value this deployment refuses is dropped, so its default applies, and the
+# import goes on (#4988's OD-5).
+@pytest.mark.parametrize(
+    ("fields", "dropped"),
+    [
+        # Over this deployment's memory_limit.max_mb.
+        ({"config": {"memory_limit_mb": 8192, "motd": "hi"}}, "memory_limit_mb"),
+        # Under its snapshot floor.
+        (
+            {"config": {"snapshot_interval_seconds": 60, "motd": "hi"}},
+            "snapshot_interval_seconds",
+        ),
+        ({"config": {"cpu_millis": 50, "motd": "hi"}}, "cpu_millis"),
+        # Retired by the general scheduler (issue #1840).
+        (
+            {"config": {"backup_interval_hours": 6, "motd": "hi"}},
+            "backup_interval_hours",
+        ),
+        # Past the 10,000 a retention write takes (issue #4519).
+        (
+            {"config": {"motd": "hi"}, "backup_retention": {"keep_last": 10_001}},
+            "backup_retention",
+        ),
+    ],
+)
+async def test_import_drops_a_value_this_deployment_refuses(
+    fields: dict[str, Any], dropped: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING):
+        server, _ = await _import_descriptor(
+            _metadata(**fields),
+            default_memory_limit_mb=2048,
+            max_memory_limit_mb=4096,
+            min_interval_seconds=300,
+        )
+
+    assert server is not None
+    assert server.config == {"memory_limit_mb": 2048, "motd": "hi"}
+    assert server.backup_retention is None
+    warned = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert len(warned) == 1
+    assert dropped in warned[0].getMessage()
+
+
+async def test_a_config_a_patch_takes_imports_where_a_default_applies() -> None:
+    # A PATCH adds no default memory limit, and the import adds this
+    # deployment's, as wide as the built-in ceiling's 7 digits allows. So a
+    # config without one is measured as if it carried the widest, and the
+    # export of the widest a PATCH takes still imports (issue #5082).
+    community, src_id = uuid.uuid4(), uuid.uuid4()
+    src_uow = FakeUnitOfWork()
+    src_uow.servers.seed(_server(community_id=community, server_id=src_id))
+    src_store = FakeFileStore()
+    src_store.files["server.properties"] = b"motd=hi\n"
+    widest = len(f', "{MEMORY_LIMIT_CONFIG_KEY}": {MEMORY_LIMIT_CEILING_MB}')
+    fill = MAX_CONFIG_BYTES - len('{"pad": ""}') - widest
+
+    async def patch(pad: int) -> None:
+        async def allow(_permission: str) -> bool:
+            return True
+
+        await UpdateServer(
+            uow=src_uow,
+            clock=FakeClock(_NOW),
+            file_store=src_store,
+            port_range=_PORT_RANGE,
+        )(
+            community_id=CommunityId(community),
+            server_id=ServerId(src_id),
+            config={"pad": "a" * pad},
+            authorize=allow,
+        )
+
+    with pytest.raises(ConfigTooLargeError):
+        await patch(fill + 1)
+    await patch(fill)
+    export = ExportServer(uow=src_uow, clock=FakeClock(_NOW), file_store=src_store)
+    archive = await _drain(
+        (
+            await export(
+                community_id=CommunityId(community), server_id=ServerId(src_id)
+            )
+        ).stream
+    )
+
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    server = await ImportServer(
+        create_server=replace(
+            _create_server(dst_uow, dst_store),
+            default_memory_limit_mb=MEMORY_LIMIT_CEILING_MB,
+        ),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
+    )(
+        community_id=CommunityId(community),
+        name="imported",
+        content=io.BytesIO(archive),
+    )
+
+    assert dst_uow.servers.by_id[server.id].config == {
+        "pad": "a" * fill,
+        MEMORY_LIMIT_CONFIG_KEY: MEMORY_LIMIT_CEILING_MB,
+    }
+
+
+# --- schedules (issue #4988) -----------------------------------------------
+
+
+def _schedule(server_id: uuid.UUID, name: str, **fields: Any) -> Schedule:
+    return Schedule(
+        id=ScheduleId.new(),
+        server_id=ServerId(server_id),
+        name=name,
+        created_at=_NOW,
+        updated_at=_NOW,
+        **{"action": ScheduleAction.START, "enabled": False, **fields},
+    )
+
+
+async def test_export_then_import_carries_schedules_disabled() -> None:
+    community, src_id = uuid.uuid4(), uuid.uuid4()
+    src_uow = FakeUnitOfWork()
+    src_uow.servers.seed(_server(community_id=community, server_id=src_id))
+    for schedule in (
+        _schedule(
+            src_id,
+            "nightly restart",
+            action=ScheduleAction.RESTART,
+            cadence=Cadence.from_cron("0 4 * * *"),
+            timezone="Asia/Tokyo",
+            enabled=True,
+            next_run_at=_NOW + dt.timedelta(hours=1),
+            warning_steps=(WarningStep(offset_minutes=5, message="restart in 5"),),
+            last_run_at=_NOW,
+            created_by=uuid.uuid4(),
+        ),
+        _schedule(
+            src_id,
+            "backup",
+            action=ScheduleAction.BACKUP,
+            cadence=Cadence.from_interval(3600),
+            enabled=True,
+            next_run_at=_NOW + dt.timedelta(hours=1),
+            only_when_running=False,
+        ),
+        _schedule(
+            src_id,
+            "greet",
+            action=ScheduleAction.COMMAND,
+            cadence=Cadence.from_cron("*/30 * * * *"),
+            command="say hello",
+        ),
+    ):
+        src_uow.schedules.seed(schedule)
+    export = ExportServer(
+        uow=src_uow, clock=FakeClock(_NOW), file_store=FakeFileStore()
+    )
+    archive = await _drain(
+        (
+            await export(
+                community_id=CommunityId(community),
+                server_id=ServerId(src_id),
+                with_schedules=True,
+            )
+        ).stream
+    )
+
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    server = await ImportServer(
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
+    )(community_id=CommunityId(community), name="imported", content=io.BytesIO(archive))
+
+    def carried(schedule: Schedule) -> tuple[object, ...]:
+        return (
+            schedule.name,
+            schedule.action,
+            schedule.cadence,
+            schedule.timezone,
+            schedule.command,
+            schedule.warning_steps,
+            schedule.only_when_running,
+        )
+
+    copies = await dst_uow.schedules.list_for_server(server.id)
+    sources = await src_uow.schedules.list_for_server(ServerId(src_id))
+    assert [carried(s) for s in copies] == [carried(s) for s in sources]
+    # Every copy is disabled, and none takes the source's author or run times.
+    for copy in copies:
+        assert (copy.enabled, copy.next_run_at, copy.last_run_at) == (False, None, None)
+        assert copy.created_by is None
+
+
+def _schedule_entry(name: object = "nightly", **fields: object) -> dict[str, object]:
+    return {"name": name, "action": "restart", "cron": "0 4 * * *", **fields}
+
+
+# A schedule entry a schedule create would refuse refuses the whole import,
+# before the row is created.
+@pytest.mark.parametrize(
+    "entries",
+    [
+        pytest.param([_schedule_entry(cron="not a cron")], id="bad cron"),
+        pytest.param([_schedule_entry(action="explode")], id="unknown action"),
+        pytest.param([_schedule_entry(timezone="Mars/Olympus")], id="unknown zone"),
+        pytest.param([_schedule_entry(command="say hi")], id="command on a restart"),
+        pytest.param(
+            [_schedule_entry(cron=None, interval_seconds=2**31)], id="interval too long"
+        ),
+        pytest.param(
+            [_schedule_entry(action="command", command="x" * 1447)],
+            id="command past a console line",
+        ),
+        pytest.param([_schedule_entry(name="a\x00b")], id="NUL in name"),
+        pytest.param([_schedule_entry(name=7)], id="name not a string"),
+        pytest.param(
+            [_schedule_entry(), _schedule_entry(" nightly ")], id="one name twice"
+        ),
+    ],
+)
+async def test_import_refuses_a_schedule_the_schedule_rules_refuse(
+    entries: object,
+) -> None:
+    server, dst_uow = await _import_descriptor(_metadata(schedules=entries))
+
+    assert server is None
+    assert dst_uow.servers.by_id == {}
+    assert dst_uow.schedules.by_id == {}
+
+
+@pytest.mark.parametrize(("count", "imports"), [(1000, True), (1001, False)])
+async def test_import_takes_at_most_1000_schedules(count: int, imports: bool) -> None:
+    server, dst_uow = await _import_descriptor(
+        _metadata(schedules=[_schedule_entry(f"restart {i}") for i in range(count)])
+    )
+
+    if imports:
+        assert server is not None
+        assert len(await dst_uow.schedules.list_for_server(server.id)) == count
+    else:
+        assert server is None
+        assert dst_uow.servers.by_id == {}
+        assert dst_uow.schedules.by_id == {}
+
+
+class _RecordingCalculator(CronsimNextRunCalculator):
+    """Records each cron expression it is asked to validate."""
+
+    def __init__(self) -> None:
+        self.validated: list[str] = []
+
+    def validate(self, expr: str, tz: str, after: dt.datetime) -> None:
+        self.validated.append(expr)
+        super().validate(expr, tz, after)
+
+
+@pytest.mark.parametrize(
+    ("length", "imports"), [(MAX_CRON_LENGTH, True), (MAX_CRON_LENGTH + 1, False)]
+)
+async def test_import_takes_a_cron_of_at_most_the_bound(
+    length: int, imports: bool
+) -> None:
+    # A cron that parses, of ``length`` characters (issue #5095).
+    cron = "0" * (length - len(" * * * *")) + " * * * *"
+    calculator = _RecordingCalculator()
+
+    server, dst_uow = await _import_descriptor(
+        _metadata(schedules=[_schedule_entry(cron=cron)]), calculator=calculator
+    )
+
+    if imports:
+        assert server is not None
+        [schedule] = await dst_uow.schedules.list_for_server(server.id)
+        assert schedule.cadence.cron == cron
+    else:
+        assert server is None
+        assert dst_uow.servers.by_id == {}
+        # Refused before the cron is parsed.
+        assert calculator.validated == []
+
+
 # --- import: RCON enforcement (issue #335) ---------------------------------
 
 
@@ -343,7 +781,9 @@ async def test_import_enforces_rcon_on_disabled_properties() -> None:
     community = uuid.uuid4()
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     archive = _zip(
         {
@@ -373,7 +813,9 @@ async def test_import_preserves_existing_non_empty_rcon_password() -> None:
     community = uuid.uuid4()
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     archive = _zip(
         {
@@ -404,7 +846,9 @@ async def test_import_seeds_rcon_when_archive_has_no_properties() -> None:
     community = uuid.uuid4()
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     archive = _zip({EXPORT_METADATA_FILENAME: _metadata(), "world/level.dat": b"\x00"})
     server = await imp(
@@ -439,7 +883,9 @@ async def test_import_does_not_add_the_new_server_sync_chunk_writes(
     # when the archive has no file.
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     archive = _zip({EXPORT_METADATA_FILENAME: _metadata(), **members})
     await imp(
@@ -481,6 +927,7 @@ async def test_import_republishes_the_db_game_port_over_the_archives() -> None:
             dst_uow, dst_store, port_range=PortRange(start=26590, end=26600)
         ),
         file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     server = await imp(
         community_id=CommunityId(community),
@@ -523,7 +970,9 @@ async def test_import_clears_the_archives_resource_pack_keys() -> None:
 
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     await imp(
         community_id=CommunityId(community),
@@ -566,7 +1015,9 @@ async def test_import_reapplies_the_platform_keys_to_a_dot_slash_properties_memb
         }
     )
     server = await ImportServer(
-        create_server=_create_server(FakeUnitOfWork(), store), file_store=store
+        create_server=_create_server(FakeUnitOfWork(), store),
+        file_store=store,
+        calculator=CronsimNextRunCalculator(),
     )(community_id=community, name="fresh", content=io.BytesIO(archive))
 
     props = _parse_properties(
@@ -596,7 +1047,9 @@ async def test_import_does_not_publish_a_dot_slash_metadata_member(
         }
     )
     server = await ImportServer(
-        create_server=_create_server(FakeUnitOfWork(), store), file_store=store
+        create_server=_create_server(FakeUnitOfWork(), store),
+        file_store=store,
+        calculator=CronsimNextRunCalculator(),
     )(community_id=community, name="fresh", content=io.BytesIO(archive))
 
     assert not await store.path_exists(
@@ -645,7 +1098,9 @@ async def test_an_export_holding_stale_marker_entries_imports(
     )
 
     server = await ImportServer(
-        create_server=_create_server(FakeUnitOfWork(), store), file_store=store
+        create_server=_create_server(FakeUnitOfWork(), store),
+        file_store=store,
+        calculator=CronsimNextRunCalculator(),
     )(community_id=community, name="fresh", content=io.BytesIO(archive))
 
     assert (
@@ -770,7 +1225,9 @@ _UNREADABLE_IMPORTS = [
 async def test_import_of_an_unreadable_archive_creates_nothing(content: bytes) -> None:
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     with pytest.raises(UnreadableArchiveError):
         await imp(
@@ -782,23 +1239,244 @@ async def test_import_of_an_unreadable_archive_creates_nothing(content: bytes) -
     assert dst_store.files == {}
 
 
-async def test_import_rejects_missing_metadata() -> None:
+@pytest.mark.parametrize(
+    ("members", "fields", "reason"),
+    [
+        # A world does not say what ran it, though it says its version
+        # (issue #4988).
+        (
+            {
+                "level.dat": (
+                    Path(__file__).parent / "import_fixtures" / "level-1.20.4.dat"
+                ).read_bytes(),
+                "region/r.0.0.mca": b"r",
+            },
+            {},
+            "missing_server_type",
+        ),
+        (
+            {"server.properties": b"motd=hi"},
+            {"server_type": "paper"},
+            "missing_mc_version",
+        ),
+        # An export names its type and version itself, however its descriptor's
+        # name spells the root.
+        (
+            {EXPORT_METADATA_FILENAME: _metadata(), "a.txt": b"A"},
+            {"server_type": "paper", "mc_version": "1.21.1"},
+            "descriptor_present",
+        ),
+        (
+            {f"./{EXPORT_METADATA_FILENAME}": _metadata()},
+            {"mc_version": "1.21.1"},
+            "descriptor_present",
+        ),
+    ],
+)
+async def test_import_refuses_an_archive_its_fields_do_not_match(
+    members: dict[str, bytes], fields: dict[str, str], reason: str
+) -> None:
+    # Issue #4988: an archive with no descriptor needs the type and version
+    # from the request, and one with a descriptor takes neither.
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
-    with pytest.raises(InvalidExportMetadataError):
+    with pytest.raises(ImportSourceError) as raised:
         await imp(
             community_id=CommunityId(uuid.uuid4()),
             name="x",
-            content=io.BytesIO(_zip({"server.properties": b"motd=hi"})),
+            content=io.BytesIO(_zip(members)),
+            **fields,
         )
+    assert raised.value.reason == reason
+    assert dst_uow.servers.by_id == {}
+    assert dst_store.files == {}
+
+
+# --- an archive this system did not export (issue #4988) --------------------
+
+
+async def _import_with_fields(
+    members: dict[str, bytes],
+    *,
+    server_type: str = "vanilla",
+    mc_version: str = "1.21.1",
+    **import_fields: Any,
+) -> tuple[Server, FakeUnitOfWork, FakeFileStore]:
+    """Import an archive of ``members`` with ``server_type`` and ``mc_version``."""
+
+    uow, store = FakeUnitOfWork(), FakeFileStore()
+    server = await ImportServer(
+        create_server=_create_server(uow, store),
+        file_store=store,
+        calculator=CronsimNextRunCalculator(),
+        **import_fields,
+    )(
+        community_id=CommunityId(uuid.uuid4()),
+        name="fresh",
+        content=io.BytesIO(_zip(members)),
+        server_type=server_type,
+        mc_version=mc_version,
+    )
+    return server, uow, store
+
+
+_SERVER_FOLDER = {
+    "server.properties": b"server-port=1\nenable-rcon=false\nmotd=hi\n",
+    "world/level.dat": b"level",
+    "world/region/r.0.0.mca": b"region",
+    "config/a.toml": b"a=1",
+}
+
+
+async def test_a_server_folder_in_one_folder_imports_to_the_same_paths() -> None:
+    # macOS's archiver zips a folder with its directory entries, and adds a
+    # root __MACOSX/ beside it: the import reads the server from the folder,
+    # and leaves __MACOSX/ out. It leaves it out of a server folder zipped
+    # from inside too.
+    _, _, flat = await _import_with_fields(
+        {**_SERVER_FOLDER, "__MACOSX/._server.properties": b"\x00\x05\x16\x07"}
+    )
+    wrapped = {
+        "survival/": b"",
+        "survival/world/": b"",
+        **{f"survival/{path}": data for path, data in _SERVER_FOLDER.items()},
+        "__MACOSX/": b"",
+        "__MACOSX/survival/._server.properties": b"\x00\x05\x16\x07",
+        "__MACOSX/._survival": b"\x00\x05\x16\x07",
+    }
+
+    _, _, store = await _import_with_fields(wrapped)
+
+    assert sorted(store.files) == sorted(flat.files)
+    assert sorted(store.files) == sorted(_SERVER_FOLDER)
+    for path, data in _SERVER_FOLDER.items():
+        if path != "server.properties":
+            assert store.files[path] == data
+    assert _parse_properties(store.files["server.properties"])["motd"] == "hi"
+
+
+@pytest.mark.parametrize("top", ["", "New World/"])
+async def test_a_world_imports_under_world(top: str) -> None:
+    world = {
+        "level.dat": b"level",
+        "region/r.0.0.mca": b"region",
+        "data/raids.dat": b"raids",
+    }
+
+    server, _, store = await _import_with_fields(
+        {f"{top}{path}": data for path, data in world.items()}
+    )
+
+    assert sorted(store.files) == sorted(
+        ["server.properties", *(f"world/{path}" for path in world)]
+    )
+    for path, data in world.items():
+        assert store.files[f"world/{path}"] == data
+    # The one a create seeds: this server's port and RCON keys.
+    props = _parse_properties(store.files["server.properties"])
+    assert props["server-port"] == str(server.game_port)
+    assert props["enable-rcon"] == "true"
+
+
+async def test_an_export_zipped_again_in_one_folder_imports_as_an_export() -> None:
+    # An export extracted and zipped again inside a folder keeps its
+    # descriptor there: its plugin rows come from it, not from the jars, and
+    # its files land at their paths without the folder or the descriptor.
+    community = uuid.uuid4()
+    src_id = uuid.uuid4()
+    src_uow = FakeUnitOfWork()
+    src_uow.servers.seed(
+        _server(community_id=community, server_id=src_id, server_type=ServerType.FABRIC)
+    )
+    src_uow.plugins.seed(_plugin(server_id=src_id))
+    src_store = FakeFileStore()
+    src_store.files["mods/fabric-api.jar"] = b"\x00jar"
+    src_store.files["world/level.dat"] = b"level"
+    export = ExportServer(uow=src_uow, clock=FakeClock(_NOW), file_store=src_store)
+    archive = await _drain(
+        (
+            await export(
+                community_id=CommunityId(community), server_id=ServerId(src_id)
+            )
+        ).stream
+    )
+    with zipfile.ZipFile(io.BytesIO(archive)) as zf:
+        wrapped = {f"survival/{info.filename}": zf.read(info) for info in zf.infolist()}
+    wrapped["__MACOSX/survival/._world"] = b"\x00\x05\x16\x07"
+
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    server = await ImportServer(
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
+    )(
+        community_id=CommunityId(community),
+        name="imported",
+        content=io.BytesIO(_zip(wrapped)),
+    )
+
+    assert server.server_type is ServerType.FABRIC
+    assert sorted(dst_store.files) == [
+        "mods/fabric-api.jar",
+        "server.properties",
+        "world/level.dat",
+    ]
+    assert dst_store.files["world/level.dat"] == b"level"
+    [row] = await dst_uow.plugins.list_for_server(server.id)
+    assert (row.rel_path, row.source, row.source_project_id) == (
+        "mods/fabric-api.jar",
+        PluginSource.MODRINTH,
+        "proj-1",
+    )
+
+
+@pytest.mark.parametrize(("size", "refused"), [(1024, False), (1025, True)])
+async def test_a_jar_the_reconcile_reads_whole_is_held_to_the_plugin_cap(
+    size: int, refused: bool
+) -> None:
+    # The jars of an archive with no descriptor get their rows from their own
+    # bytes, read whole, so one is held to the plugin upload's cap, injected
+    # small here; a jar below the content directory is not read.
+    members = {
+        "server.properties": b"motd=hi",
+        "mods/big.jar": b"\x00" * size,
+        "mods/sub/bigger.jar": b"\x00" * 4096,
+    }
+    if refused:
+        uow, store = FakeUnitOfWork(), FakeFileStore()
+        with pytest.raises(FileTooLargeError):
+            await ImportServer(
+                create_server=_create_server(uow, store),
+                file_store=store,
+                calculator=CronsimNextRunCalculator(),
+                max_jar_bytes=1024,
+            )(
+                community_id=CommunityId(uuid.uuid4()),
+                name="fresh",
+                content=io.BytesIO(_zip(members)),
+                server_type="fabric",
+                mc_version="1.21.1",
+            )
+        assert uow.servers.by_id == {}
+        assert store.files == {}
+        return
+    server, uow, _ = await _import_with_fields(
+        members, server_type="fabric", max_jar_bytes=1024
+    )
+    rows = await uow.plugins.list_for_server(server.id)
+    assert [row.rel_path for row in rows] == ["mods/big.jar"]
 
 
 async def test_import_rejects_wrong_format_version() -> None:
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     bad = _zip({EXPORT_METADATA_FILENAME: _metadata(format=99)})
     with pytest.raises(InvalidExportMetadataError):
@@ -812,7 +1490,9 @@ async def test_import_rejects_wrong_format_version() -> None:
 async def test_import_rejects_malformed_json() -> None:
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     bad = _zip({EXPORT_METADATA_FILENAME: b"{not json"})
     with pytest.raises(InvalidExportMetadataError):
@@ -831,7 +1511,9 @@ async def test_import_reads_a_descriptor_up_to_2_mib(size: int, refused: bool) -
     # whitespace after the JSON value, so only the size can refuse it.
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     archive = _zip({EXPORT_METADATA_FILENAME: _metadata().ljust(size)})
     if refused:
@@ -856,7 +1538,9 @@ async def test_import_reads_up_to_4000_plugin_entries(rows: int, refused: bool) 
     # The cap DEPLOYMENT.md Section 11 states (issue #4836).
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     entries = [
         _plugin_entry(rel_path=f"mods/{i}.jar", filename=f"{i}.jar")
@@ -905,7 +1589,9 @@ async def test_import_assigns_game_port() -> None:
     community = uuid.uuid4()
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     archive = _zip({EXPORT_METADATA_FILENAME: _metadata()})
     server = await imp(
@@ -921,7 +1607,9 @@ async def test_import_reads_its_spool_only_off_the_event_loop() -> None:
     # read on the archive pool, so a large import stalls no other request.
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     region = random.randbytes(3 * 1024 * 1024)
     spool = ThreadRecordingSpool(
@@ -945,13 +1633,17 @@ async def test_a_fault_reading_the_spool_fails_the_import() -> None:
     clean = FaultingSpool(archive)
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     await ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )(community_id=CommunityId(uuid.uuid4()), name="fresh", content=clean)
 
     for fault_on in range(1, clean.reads + 1):
         dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
         imp = ImportServer(
-            create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+            create_server=_create_server(dst_uow, dst_store),
+            file_store=dst_store,
+            calculator=CronsimNextRunCalculator(),
         )
         with pytest.raises(OSError) as raised:
             await imp(
@@ -1002,6 +1694,7 @@ async def test_an_export_at_the_import_caps_imports_and_one_byte_more_does_not(
             file_store=store,
             max_decompressed_bytes=max_decompressed,
             max_entries=max_entries,
+            calculator=CronsimNextRunCalculator(),
         )
 
     at_caps = await export(max_decompressed)
@@ -1019,6 +1712,82 @@ async def test_an_export_at_the_import_caps_imports_and_one_byte_more_does_not(
             community_id=community, name="fresh", content=io.BytesIO(past)
         )
     assert len(uow.servers.by_id) == 0
+
+
+@pytest.mark.parametrize("backend", ["fs", "object"])
+async def test_an_export_at_its_limits_imports_and_one_past_either_is_refused(
+    backend: str, tmp_path: Path
+) -> None:
+    # The descriptor is a member, so the export's limits are the import's caps
+    # less it: one file fewer than the member cap, and the byte cap less the
+    # descriptor's bytes (issue #4988). Small caps are injected into both doors
+    # and the import. At the limits the export goes ahead and imports; one file
+    # or one byte more is refused by both doors.
+    max_decompressed, max_entries = 64 * 1024, 4
+    store = _storage_file_store(backend, tmp_path)
+    community = CommunityId(uuid.uuid4())
+    server_id = ServerId(uuid.uuid4())
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_server(community_id=community.value, server_id=server_id.value))
+    resolve = ResolveServerExport(
+        uow=uow,
+        clock=FakeClock(_NOW),
+        file_store=store,
+        max_decompressed_bytes=max_decompressed,
+        max_entries=max_entries,
+    )
+    export = ExportServer(
+        uow=uow,
+        clock=FakeClock(_NOW),
+        file_store=store,
+        max_decompressed_bytes=max_decompressed,
+        max_entries=max_entries,
+    )
+
+    async def exported() -> bytes:
+        started = await export(community_id=community, server_id=server_id)
+        return await _drain(started.stream)
+
+    async def write(path: str, size: int) -> None:
+        await store.write_file(
+            community_id=community,
+            server_id=server_id,
+            rel_path=path,
+            content=bytes(size),
+        )
+
+    with zipfile.ZipFile(io.BytesIO(await exported())) as zf:
+        descriptor = zf.getinfo(EXPORT_METADATA_FILENAME).file_size
+
+    # Nested, so the count descends as the zip's walk does.
+    data = max_decompressed - descriptor
+    await write("a.txt", data - 2)
+    await write("world/b.dat", 1)
+    await write("world/region/c.mca", 1)
+    await resolve(community_id=community, server_id=server_id)
+    archive = await exported()
+    dst_uow = FakeUnitOfWork()
+    await ImportServer(
+        create_server=_create_server(dst_uow, store),
+        file_store=store,
+        max_decompressed_bytes=max_decompressed,
+        max_entries=max_entries,
+        calculator=CronsimNextRunCalculator(),
+    )(community_id=community, name="fresh", content=io.BytesIO(archive))
+    assert len(dst_uow.servers.by_id) == 1
+
+    await write("a.txt", data - 1)
+    with pytest.raises(ExportTooLargeError):
+        await resolve(community_id=community, server_id=server_id)
+    with pytest.raises(ExportTooLargeError):
+        await export(community_id=community, server_id=server_id)
+
+    await write("a.txt", data - 2)
+    await write("world/d.txt", 0)
+    with pytest.raises(ExportTooManyFilesError):
+        await resolve(community_id=community, server_id=server_id)
+    with pytest.raises(ExportTooManyFilesError):
+        await export(community_id=community, server_id=server_id)
 
 
 async def test_import_refuses_a_zip_directory_larger_than_its_members_take() -> None:
@@ -1040,6 +1809,7 @@ async def test_import_refuses_a_zip_directory_larger_than_its_members_take() -> 
         create_server=_create_server(dst_uow, dst_store),
         file_store=dst_store,
         max_entries=4,
+        calculator=CronsimNextRunCalculator(),
     )
 
     with pytest.raises(FileTooLargeError):
@@ -1051,42 +1821,117 @@ async def test_import_refuses_a_zip_directory_larger_than_its_members_take() -> 
     assert len(dst_uow.servers.by_id) == 0
 
 
-async def test_import_refuses_a_root_server_properties_over_4_mib() -> None:
+def _at_4_mib_with_keys(password_length: int) -> bytes:
+    """A 4 MiB server.properties holding the platform keys an import gives a
+    server from ``_PORT_RANGE`` with no other server, and a password of its
+    own of ``password_length`` characters, which the import keeps."""
+
+    keys = (
+        b"server-port=25565\nenable-rcon=true\nrcon.port=25575\nrcon.password="
+        + b"p" * password_length
+        + b"\n"
+    )
+    return keys + b"#" * (MAX_EDIT_BYTES - len(keys) - 1) + b"\n"
+
+
+def _at_4_mib_after_a_start(past: int) -> bytes:
+    """A server.properties holding the platform keys an import gives a server
+    from ``_PORT_RANGE`` with no other server, which its first start leaves
+    ``past`` bytes past 4 MiB: it writes the same lines, 109 bytes, before and
+    after the file's other lines (issue #5050)."""
+
+    keys = (
+        b"server-port=25565\nenable-rcon=true\nrcon.port=25575\nrcon.password="
+        + b"p" * 43
+        + b"\n"
+    )
+    return keys + b"#" * (MAX_EDIT_BYTES - 2 * len(keys) - 1 + past) + b"\n"
+
+
+@pytest.mark.parametrize(
+    ("properties", "imported"),
+    [
+        (_at_4_mib_after_a_start(0), True),
+        (_at_4_mib_after_a_start(1), False),
+        (_at_4_mib_with_keys(42), False),
+        (b"#" * (MAX_EDIT_BYTES - 1) + b"\n", False),
+        (b"#" * MAX_EDIT_BYTES + b"\n", False),
+    ],
+    ids=[
+        "a_start_leaves_it_at_4_mib",
+        "a_start_takes_it_a_byte_past_4_mib",
+        "start_seed_takes_it_past_4_mib",
+        "keys_take_it_past_4_mib",
+        "past_4_mib",
+    ],
+)
+async def test_import_refuses_a_root_server_properties_over_4_mib(
+    properties: bytes, imported: bool
+) -> None:
     # The publish reads the root server.properties whole and parses it, which
     # took 32 bytes of memory for each byte of it (issue #4988). One past
     # 4 MiB, the most the Worker reads, is refused before the row is created.
-    def archive(size: int) -> io.BytesIO:
-        return io.BytesIO(
-            _zip(
-                {
-                    EXPORT_METADATA_FILENAME: _metadata(),
-                    "server.properties": b"#" * (size - 1) + b"\n",
-                }
-            )
-        )
-
-    at_cap_uow, at_cap_store = FakeUnitOfWork(), FakeFileStore()
-    await ImportServer(
-        create_server=_create_server(at_cap_uow, at_cap_store),
-        file_store=at_cap_store,
-    )(
-        community_id=CommunityId(uuid.uuid4()),
-        name="fresh",
-        content=archive(MAX_EDIT_BYTES),
+    # So is one that the platform keys would take past it (issue #5115), and
+    # one the first start would: it writes its port and RCON lines, a
+    # 43-character password among them, before and after the file's other
+    # lines (issues #4769, #5050). One that start leaves at 4 MiB is published.
+    archive = _zip(
+        {EXPORT_METADATA_FILENAME: _metadata(), "server.properties": properties}
     )
-    assert len(at_cap_uow.servers.by_id) == 1
+    uow, store = FakeUnitOfWork(), FakeFileStore()
+    use_case = ImportServer(
+        create_server=_create_server(uow, store),
+        file_store=store,
+        calculator=CronsimNextRunCalculator(),
+    )
 
-    over_uow, over_store = FakeUnitOfWork(), FakeFileStore()
-    with pytest.raises(FileTooLargeError):
-        await ImportServer(
-            create_server=_create_server(over_uow, over_store),
-            file_store=over_store,
-        )(
+    if imported:
+        await use_case(
             community_id=CommunityId(uuid.uuid4()),
             name="fresh",
-            content=archive(MAX_EDIT_BYTES + 1),
+            content=io.BytesIO(archive),
         )
-    assert len(over_uow.servers.by_id) == 0
+        assert len(uow.servers.by_id) == 1
+        assert store.writes[-1] == ("server.properties", properties)
+    else:
+        with pytest.raises(FileTooLargeError):
+            await use_case(
+                community_id=CommunityId(uuid.uuid4()),
+                name="fresh",
+                content=io.BytesIO(archive),
+            )
+        assert len(uow.servers.by_id) == 0
+        assert store.writes == []
+
+
+async def test_import_reads_only_the_last_of_several_root_server_properties() -> None:
+    # Members of one name are admitted, and the last one wins, as on the files
+    # upload's extract. The import parsed every root server.properties, about
+    # 1.45 s a copy at 4 MiB, and 8 GiB holds about 2,000 copies (issue #4988).
+    # It now reads and writes only the one it publishes.
+    buf = io.BytesIO()
+    with warnings.catch_warnings():
+        # zipfile warns of a duplicate name, and writes it.
+        warnings.simplefilter("ignore", UserWarning)
+        with zipfile.ZipFile(buf, mode="w") as zf:
+            zf.writestr(EXPORT_METADATA_FILENAME, _metadata())
+            for motd in ("first", "second", "last"):
+                zf.writestr("server.properties", f"motd={motd}\n")
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    server = await ImportServer(
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
+    )(community_id=CommunityId(uuid.uuid4()), name="fresh", content=buf)
+
+    published = [
+        _parse_properties(content)
+        for path, content in dst_store.writes
+        if path == "server.properties"
+    ]
+    # The create's seed, then the archive's last copy, its keys re-applied.
+    assert [props.get("motd") for props in published][1:] == ["last"]
+    assert published[-1]["server-port"] == str(server.game_port)
 
 
 async def test_import_counts_directory_members_toward_the_entry_cap() -> None:
@@ -1105,6 +1950,7 @@ async def test_import_counts_directory_members_toward_the_entry_cap() -> None:
         create_server=_create_server(dst_uow, dst_store),
         file_store=dst_store,
         max_entries=5,
+        calculator=CronsimNextRunCalculator(),
     )
     with pytest.raises(FileTooLargeError):
         await imp(
@@ -1121,7 +1967,9 @@ async def test_import_zip_slip_entry_creates_no_row() -> None:
     community = uuid.uuid4()
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     archive = _zip({EXPORT_METADATA_FILENAME: _metadata(), "../escape.txt": b"pwned"})
     with pytest.raises(InvalidFilePathError):
@@ -1142,7 +1990,9 @@ async def test_import_publish_failure_is_seed_failed() -> None:
         # Let create's own seeding (server.properties / eula.txt) succeed, but fail
         # the import publish of a working-set file, so the failure exercises the
         # import publish posture rather than create's seeding posture.
-        async def write_file(self, *, community_id, server_id, rel_path, content):  # type: ignore[no-untyped-def]
+        async def write_file(  # type: ignore[no-untyped-def]
+            self, *, community_id, server_id, rel_path, content, origin=None
+        ):
             if rel_path.startswith("world/"):
                 raise RuntimeError("forced storage write failure")
             await super().write_file(
@@ -1150,12 +2000,14 @@ async def test_import_publish_failure_is_seed_failed() -> None:
                 server_id=server_id,
                 rel_path=rel_path,
                 content=content,
+                origin=origin,
             )
 
     failing_store = _FailWorldStore()
     imp = ImportServer(
         create_server=_create_server(dst_uow, failing_store),
         file_store=failing_store,
+        calculator=CronsimNextRunCalculator(),
     )
     archive = _zip({EXPORT_METADATA_FILENAME: _metadata(), "world/level.dat": b"\x00"})
     with pytest.raises(WorkingSetSeedFailedError):
@@ -1182,6 +2034,7 @@ class _FailingWriteStore(FakeFileStore):
         server_id: ServerId,
         rel_path: str,
         content: bytes | BinaryIO,
+        origin: VersionOrigin | None = None,
     ) -> None:
         if rel_path == self._fail_at:
             raise OSError("forced storage write failure")
@@ -1190,6 +2043,7 @@ class _FailingWriteStore(FakeFileStore):
             server_id=server_id,
             rel_path=rel_path,
             content=content,
+            origin=origin,
         )
 
 
@@ -1235,7 +2089,11 @@ async def test_an_import_whose_publish_failed_cannot_start(fail_at: str) -> None
     community = CommunityId(uuid.uuid4())
     uow = FakeUnitOfWork()
     store = _FailingWriteStore(fail_at)
-    imp = ImportServer(create_server=_create_server(uow, store), file_store=store)
+    imp = ImportServer(
+        create_server=_create_server(uow, store),
+        file_store=store,
+        calculator=CronsimNextRunCalculator(),
+    )
 
     with pytest.raises(WorkingSetSeedFailedError) as exc_info:
         await imp(
@@ -1272,6 +2130,7 @@ async def test_a_cancelled_import_cannot_start() -> None:
             server_id: ServerId,
             rel_path: str,
             content: bytes | BinaryIO,
+            origin: VersionOrigin | None = None,
         ) -> None:
             if rel_path == "world/region/r.0.0.mca":
                 parked.set()
@@ -1281,10 +2140,15 @@ async def test_a_cancelled_import_cannot_start() -> None:
                 server_id=server_id,
                 rel_path=rel_path,
                 content=content,
+                origin=origin,
             )
 
     store = _ParkingStore()
-    imp = ImportServer(create_server=_create_server(uow, store), file_store=store)
+    imp = ImportServer(
+        create_server=_create_server(uow, store),
+        file_store=store,
+        calculator=CronsimNextRunCalculator(),
+    )
     importing = asyncio.create_task(
         imp(
             community_id=community,
@@ -1316,6 +2180,7 @@ async def test_a_finished_import_can_start(plugins: str | None) -> None:
         create_server=_create_server(uow, store),
         file_store=store,
         bedrock_port_range=_BEDROCK_RANGE,
+        calculator=CronsimNextRunCalculator(),
     )
 
     server = await imp(
@@ -1363,7 +2228,9 @@ async def test_imports_reading_together_leave_the_default_executor_free(
     imports = []
     for n, store in enumerate(stores):
         use_case = ImportServer(
-            create_server=_create_server(FakeUnitOfWork(), store), file_store=store
+            create_server=_create_server(FakeUnitOfWork(), store),
+            file_store=store,
+            calculator=CronsimNextRunCalculator(),
         )
         archive = _zip(
             {EXPORT_METADATA_FILENAME: _metadata(), "a.txt": f"world {n}".encode()}
@@ -1509,7 +2376,9 @@ async def test_import_recreates_plugin_records_from_metadata() -> None:
     dst_uow = FakeUnitOfWork()
     dst_store = FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     server = await imp(
         community_id=CommunityId(community),
@@ -1593,7 +2462,9 @@ async def test_an_export_of_60_modrinth_mods_imports() -> None:
 
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     server = await imp(
         community_id=CommunityId(community),
@@ -1637,7 +2508,9 @@ async def test_the_export_of_a_server_given_a_jar_with_a_2_mib_id_imports() -> N
 
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     server = await imp(
         community_id=CommunityId(community),
@@ -1684,7 +2557,9 @@ async def test_the_export_of_a_server_given_the_crafted_jars_imports(name: str) 
 
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     server = await imp(
         community_id=CommunityId(community),
@@ -1707,7 +2582,9 @@ async def test_import_old_archive_without_plugins_succeeds() -> None:
     dst_uow = FakeUnitOfWork()
     dst_store = FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     archive = _zip({EXPORT_METADATA_FILENAME: _metadata(), "world/level.dat": b"\x00"})
     server = await imp(
@@ -1731,7 +2608,9 @@ async def test_import_refuses_the_name_before_reading_the_archive(
     monkeypatch.setattr(export_import, "run_archive_validation", read)
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     with pytest.raises(InvalidServerNameError):
         await imp(
@@ -1758,7 +2637,9 @@ def _plugin_entry(**overrides: object) -> dict[str, object]:
 async def _imported_plugin(entry: dict[str, object]) -> ServerPlugin:
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     server = await imp(
         community_id=CommunityId(uuid.uuid4()),
@@ -1925,6 +2806,22 @@ def _nested(levels: int) -> object:
             id="nul-in-a-key",
         ),
         pytest.param(_plugin_entry(source_project_id=5), id="not-a-string"),
+        # A catalog id goes into the catalog's URL, so one longer than any
+        # catalog route takes refuses the entry (issue #5108).
+        pytest.param(
+            _plugin_entry(source="modrinth", source_project_id="a" * 65),
+            id="source-project-id-65",
+        ),
+        pytest.param(
+            _plugin_entry(catalog_dependencies=[{"project_id": "a" * 65}]),
+            id="catalog-dependency-project-id-65",
+        ),
+        pytest.param(
+            _plugin_entry(
+                dependencies=[{"mod_identifier": "lib", "project_id": "a" * 65}]
+            ),
+            id="dependency-project-id-65",
+        ),
         # A JSON field nests at most 8 levels (issue #4332).
         pytest.param(
             _plugin_entry(dependencies=[{"a": _nested(7)}]), id="nests-9-levels"
@@ -1958,7 +2855,9 @@ def _nested(levels: int) -> object:
 async def test_import_refuses_an_unsafe_plugin_entry(entry: object) -> None:
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     with pytest.raises(InvalidExportMetadataError):
         await imp(
@@ -1987,7 +2886,9 @@ async def test_import_refuses_a_plugin_rel_path_that_names_no_jar(
 ) -> None:
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     with pytest.raises(InvalidExportMetadataError):
         await imp(
@@ -2013,7 +2914,9 @@ async def test_import_refuses_metadata_nested_deeper_than_the_parser_goes() -> N
     # 40,000 bytes of brackets, under the metadata cap.
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     metadata = _metadata(
         server_type="fabric", plugins=[_plugin_entry(provides="DEEP")]
@@ -2033,7 +2936,9 @@ async def test_import_refuses_two_plugin_entries_with_one_rel_path() -> None:
     # row had committed (issue #4002), so the entries are refused before it.
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     entries = [_plugin_entry(), _plugin_entry(filename="other.jar")]
     with pytest.raises(InvalidExportMetadataError):
@@ -2059,7 +2964,9 @@ async def test_import_refuses_plugin_entries_on_a_server_type_without_plugins() 
     # file in it (issue #4002).
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     with pytest.raises(InvalidExportMetadataError):
         await imp(
@@ -2100,7 +3007,9 @@ async def test_import_takes_a_plugin_entry_as_exported(
 ) -> None:
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     entry = _plugin_entry(**overrides)
     server = await imp(
@@ -2189,7 +3098,11 @@ async def test_a_plugin_imported_at_the_name_bound_can_be_disabled() -> None:
         }
     )
     uow, store = FakeUnitOfWork(), FakeFileStore()
-    imp = ImportServer(create_server=_create_server(uow, store), file_store=store)
+    imp = ImportServer(
+        create_server=_create_server(uow, store),
+        file_store=store,
+        calculator=CronsimNextRunCalculator(),
+    )
     server = await imp(
         community_id=community, name="imported", content=io.BytesIO(archive)
     )
@@ -2208,7 +3121,9 @@ async def test_a_plugin_imported_at_the_name_bound_can_be_disabled() -> None:
     )
     again_uow, again_store = FakeUnitOfWork(), FakeFileStore()
     again = await ImportServer(
-        create_server=_create_server(again_uow, again_store), file_store=again_store
+        create_server=_create_server(again_uow, again_store),
+        file_store=again_store,
+        calculator=CronsimNextRunCalculator(),
     )(
         community_id=community,
         name="again",
@@ -2260,6 +3175,7 @@ async def test_import_with_geyser_allocates_bedrock_port() -> None:
         create_server=_create_server(dst_uow, dst_store),
         file_store=dst_store,
         bedrock_port_range=_BEDROCK_RANGE,
+        calculator=CronsimNextRunCalculator(),
     )
     server = await imp(
         community_id=CommunityId(community),
@@ -2278,6 +3194,7 @@ async def test_import_without_geyser_does_not_allocate_bedrock_port() -> None:
         create_server=_create_server(dst_uow, dst_store),
         file_store=dst_store,
         bedrock_port_range=_BEDROCK_RANGE,
+        calculator=CronsimNextRunCalculator(),
     )
     server = await imp(
         community_id=CommunityId(community),
@@ -2296,7 +3213,9 @@ async def test_import_geyser_without_gate_leaves_port_unset() -> None:
 
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     server = await imp(
         community_id=CommunityId(community),
@@ -2325,6 +3244,7 @@ async def test_import_geyser_exhausted_bedrock_window_is_seed_failed() -> None:
         create_server=_create_server(dst_uow, dst_store),
         file_store=dst_store,
         bedrock_port_range=PortRange(start=19132, end=19132),
+        calculator=CronsimNextRunCalculator(),
     )
     with pytest.raises(WorkingSetSeedFailedError):
         await imp(
@@ -2369,6 +3289,7 @@ async def test_import_geyser_port_racer_is_seed_failed() -> None:
         create_server=_create_server(dst_uow, dst_store),
         file_store=dst_store,
         bedrock_port_range=_BEDROCK_RANGE,
+        calculator=CronsimNextRunCalculator(),
     )
     with pytest.raises(WorkingSetSeedFailedError):
         await imp(
@@ -2420,6 +3341,7 @@ async def test_import_geyser_does_not_clobber_concurrent_patch() -> None:
         create_server=_create_server(dst_uow, dst_store),
         file_store=dst_store,
         bedrock_port_range=_BEDROCK_RANGE,
+        calculator=CronsimNextRunCalculator(),
     )
     server = await imp(
         community_id=CommunityId(community),
@@ -2462,6 +3384,7 @@ async def test_import_plugins_takes_lifecycle_lock() -> None:
         create_server=replace(_create_server(dst_uow, dst_store), lifecycle_lock=lock),
         file_store=dst_store,
         bedrock_port_range=_BEDROCK_RANGE,
+        calculator=CronsimNextRunCalculator(),
     )
     server = await imp(
         community_id=CommunityId(community),
@@ -2496,6 +3419,7 @@ async def test_import_plugins_that_lost_the_lock_commits_no_plugin_rows() -> Non
             ),
             file_store=dst_store,
             bedrock_port_range=_BEDROCK_RANGE,
+            calculator=CronsimNextRunCalculator(),
         )(
             community_id=CommunityId(community),
             name="imported",
@@ -2531,6 +3455,7 @@ async def test_import_publishes_inside_the_lock_its_create_took() -> None:
     imp = ImportServer(
         create_server=replace(_create_server(dst_uow, dst_store), lifecycle_lock=lock),
         file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     archive = _zip(
         {
@@ -2584,6 +3509,7 @@ async def test_import_reads_its_entries_before_the_lock_and_the_row(
     imp = ImportServer(
         create_server=replace(_create_server(dst_uow, dst_store), lifecycle_lock=lock),
         file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     archive = _zip({EXPORT_METADATA_FILENAME: _metadata(), "world/level.dat": b"x"})
 
@@ -2609,6 +3535,7 @@ async def test_import_that_lost_the_lock_before_its_publish_writes_no_member() -
     imp = ImportServer(
         create_server=replace(_create_server(dst_uow, dst_store), lifecycle_lock=lock),
         file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     archive = _zip({EXPORT_METADATA_FILENAME: _metadata(), "world/level.dat": b"x"})
 
@@ -2638,7 +3565,9 @@ async def test_import_member_under_root_properties_creates_no_row() -> None:
     community = uuid.uuid4()
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     archive = _zip(
         {
@@ -2667,7 +3596,9 @@ async def test_import_member_under_a_nested_properties_dir_is_published() -> Non
     community = uuid.uuid4()
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     archive = _zip(
         {
@@ -2702,7 +3633,9 @@ async def test_import_member_at_the_reserved_marker_name_creates_no_row(
     community = uuid.uuid4()
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     archive = _zip({EXPORT_METADATA_FILENAME: _metadata(), member: b"X"})
 
@@ -2726,7 +3659,9 @@ async def test_import_directory_member_at_the_reserved_marker_name_creates_no_ro
     community = uuid.uuid4()
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     archive = _zip({EXPORT_METADATA_FILENAME: _metadata(), member: b""})
 
@@ -2747,7 +3682,9 @@ async def test_import_nested_directory_member_with_the_marker_name_is_accepted()
     community = uuid.uuid4()
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     archive = _zip(
         {
@@ -2770,7 +3707,9 @@ async def test_import_member_under_a_nested_marker_name_is_published() -> None:
     community = uuid.uuid4()
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     archive = _zip(
         {EXPORT_METADATA_FILENAME: _metadata(), "world/.mcsd_generation": b"X"}
@@ -2819,7 +3758,9 @@ async def test_import_member_the_rule_refuses_creates_no_row(
     community = uuid.uuid4()
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     archive = _zip({EXPORT_METADATA_FILENAME: _metadata(), member: b"X"})
 
@@ -2841,7 +3782,9 @@ async def test_import_member_naming_the_root_creates_no_row(member: str) -> None
     community = uuid.uuid4()
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     archive = _zip({EXPORT_METADATA_FILENAME: _metadata(), "a.txt": b"A", member: b"X"})
 
@@ -2862,7 +3805,9 @@ async def test_import_member_the_rule_admits_is_published(member: str) -> None:
     community = uuid.uuid4()
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
-        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
     )
     archive = _zip({EXPORT_METADATA_FILENAME: _metadata(), member: b"X"})
 

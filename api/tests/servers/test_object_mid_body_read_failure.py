@@ -201,9 +201,10 @@ async def test_file_version_read_mid_body_failure_is_an_outage_not_a_miss() -> N
         rel_path="server.properties",
         content=b"motd=new",
     )
-    [version_id] = await adapter.list_versions(
+    [version] = await adapter.list_versions(
         community_id=community, server_id=server, rel_path="server.properties"
     )
+    version_id = version.version_id
     key = _only_key(backing, under="versions", ending=f"/{version_id}")
     backing.read_aborts[key] = [_ABORT_AT]
 

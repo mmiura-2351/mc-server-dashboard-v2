@@ -525,7 +525,7 @@ anonymous limit, plus at most one chunk as the server received it, before its
 401. No route keeps a list of public routes, and no route changes how it
 receives its request.
 
-A refusal on one of the five upload routes, these 413s included, leaves one INFO
+A refusal on one of the six upload routes, these 413s included, leaves one INFO
 line on `mc_server_dashboard_api.http_body_limit`: the method, the route's path
 template, the status and the reason, and nothing else the request carried
 beyond the correlation ID every line carries (issue
@@ -1338,7 +1338,7 @@ left to clean up: an abandoned one, an abuse case, an owner who left.
    |---|---|---|---|
    | `GET /admin/communities/{cid}/servers` | `ListServers` | per server: `id`, `name`, `desired_state`, `observed_state`, `worker_assigned`, `final_snapshot_refusal`, `working_set_torn_worker_id` | none (a read) |
    | `POST /admin/communities/{cid}/servers/{sid}/stop` | `StopServer`, graceful | the same seven fields | `server:admin_stop`: `success`, or `denied` / `error` on a refused or failed stop |
-   | `DELETE /admin/communities/{cid}/servers/{sid}` | `DeleteServer` | `204` | `server:admin_delete`: `success`, or `error` on a delete that failed after its prune began ([`DATABASE.md`](DATABASE.md) Section 9) |
+   | `DELETE /admin/communities/{cid}/servers/{sid}` | `DeleteServer` | `204` | `server:admin_delete`: `success`, `denied` on a delete refused as not at rest or still assigned, or `error` on a delete that failed after its prune began ([`DATABASE.md`](DATABASE.md) Section 9) |
    | `POST /admin/communities/{cid}/servers/{sid}/clear-torn-working-set` | `ClearTornWorkingSet` | `204`, idempotent | `server:admin_clear_torn_working_set`: `success` |
 
    They run the member routes' use cases and give the member routes' answers.

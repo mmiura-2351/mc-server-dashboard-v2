@@ -191,13 +191,21 @@ branches on exactly one contract:
     `extract=true`, only for a tar.gz past the header limits or the gzip
     member cap, naming the limit. Other `invalid_archive` answers, a server
     import's among them, carry none.
+  - `409 backup_unreadable` from a restore (`POST …/backups/{id}/restore`)
+    whose read found the backup's root `server.properties` past 4 MiB: that it
+    is, and the cap (issue #5065). So does one whose read found that file
+    would be past 4 MiB once this server's platform keys are written to it,
+    by the restore and the server's next start: that it would be, and the cap
+    (issue #5115). Other `backup_unreadable`
+    answers carry none.
   - `409 store_not_owned` from `POST /versions/jar-pool/gc`: the store owner
     marker and both installations ([`STORAGE.md`](STORAGE.md) Section 4.3).
   - The held-stop `503 worker_unavailable` above.
 - A `503` with `reason: "seed_failed"` from a server create or import adds a
   `server_id` extension member naming the server the request created: its row
   committed, but its working set or, for an import, its plugin rows did not
-  finish. The member tells the caller which server it created, as a `201`
+  finish, or, for an import of an archive from elsewhere, the rows did and the
+  removal of a client-only mod's jar after them did not. The member tells the caller which server it created, as a `201`
   would have, so the Web UI can open it (issue #4068). It is absent when a
   delete removed that server before the request ended, which leaves nothing
   to open (issue #4416). The same reason on other routes does not carry it.
@@ -207,7 +215,10 @@ branches on exactly one contract:
   It carries no other member. It stands in for the route's `401`, so a client
   refreshes its access token and sends the request again. A body past the
   route's own cap is a different `413` reason (`request_too_large`,
-  `file_too_large`, ...) and does not ask for a refresh.
+  `file_too_large`, ...) and does not ask for a refresh. So is a request
+  that would leave a file past its cap, such as a settings `PATCH` or a
+  resource-pack change that would take `server.properties` past 4 MiB
+  (`file_too_large`, issue #5125).
 - A `503` with `reason: "database_unavailable"` can answer any request while
   the API's database is unavailable: it refuses the connection, is full, is
   starting up or shutting down, no pooled connection to it frees up in time, or
@@ -222,6 +233,16 @@ branches on exactly one contract:
   with its traceback logged. An outage during a lifecycle-lock check answers
   `503 lifecycle_lock_lost` instead ([`DATABASE.md`](DATABASE.md) Section 7),
   which is retryable as well.
+- A `507` with `reason: "insufficient_storage"` says the API's temporary
+  directory filled (`ENOSPC`, or `EDQUOT` for a quota) while a server import
+  decompressed its archive's members there, before the server is created
+  (issue #5056). Only that route answers it, and only then: an upload whose
+  part fills the directory while it is spooled still answers `400
+  bad_request`, on every upload route. It carries no other member. The API
+  logs one WARNING line naming the errno and the directory. Freeing space is
+  the remedy; the same request then succeeds. A full store is not answered
+  so: it keeps the answers its routes give ([`STORAGE.md`](STORAGE.md)
+  Section 3).
 
 Reason codes the `/auth/*` endpoints emit:
 
@@ -383,7 +404,9 @@ A grant is:
   (`backup:read` for a backup, `file:read` for an export or a file) on redemption
   with the grant's subject, so a permission revocation, a membership removal, or a
   deactivated account takes effect immediately even on a URL already minted
-  (403 / 404 / 401 respectively).
+  (403 / 404 / 401 respectively). An export also asks, at the mint and again at
+  the download, whether that subject holds `schedule:read` on the server: its
+  `export_metadata.json` carries the server's schedules only then (issue #4988).
 - **Not interchangeable with an access token, in either direction.** A grant
   presented as `Authorization: Bearer …` is 401 on every endpoint, and an ordinary
   access token presented as `?grant=` is rejected. Without that separation a grant
@@ -467,10 +490,14 @@ exist is 404 and a traversal-unsafe one 422 `invalid_path`; an export or file
 download of a running server is 409 `server_unsettled`. The backup and export
 mints also make the store call their downloads make first: the backup mint
 reads the archive's size, a stat or `HEAD`, and the export mint lists the
-working-set root. So a backup whose archive is missing is 404, and a store
+working set. So a backup whose archive is missing is 404, and a store
 outage is 503 `storage_unavailable` at either mint. The export mint also
 builds the export's `export_metadata.json`, so one the import would refuse is
-409 `export_metadata_too_large` (issue #5025). Issuance is
+409 `export_metadata_too_large` (issue #5025) and one of more schedules
+than the import re-creates is 409 `export_too_many_schedules` (issue #4988),
+and its listing counts the
+files the export would write, so an archive past the import's caps is 409
+`export_too_many_files` or `export_too_large` (issue #4988). Issuance is
 not audited on success: bytes leave the system at redemption, which records the
 download's own operation with the grant's subject as actor. A mint that *fails*
 its pre-flight does record the DENIED row the download would have recorded —

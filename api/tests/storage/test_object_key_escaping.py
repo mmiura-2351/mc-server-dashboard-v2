@@ -175,7 +175,8 @@ async def test_the_version_ring_keeps_a_name_that_is_not_utf8(
 
     await storage.write_file(community, server, path, b"v2")
 
-    (version,) = await storage.list_file_versions(community, server, path)
+    (listed,) = await storage.list_file_versions(community, server, path)
+    version = listed.version_id
     assert await storage.read_file_version(community, server, path, version) == b"v1"
     await storage.rollback_file(community, server, path, version)
     assert await storage.read_file(community, server, path) == b"v1"

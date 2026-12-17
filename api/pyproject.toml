@@ -25,7 +25,7 @@ dependencies = [
     # (Section 3) as of this change; cap the next minor. 0.142.0+ ships the
     # native OpenTelemetry HTTP metrics the app records with (#3563).
     "fastapi>=0.165.0,<0.166",          # 2026-11-07
-    "uvicorn>=0.55.0,<0.56",            # 2026-05-24
+    "uvicorn>=0.56.0,<0.57",            # 2026-05-24
     # Structured-concurrency primitives. Already in the tree through Starlette,
     # which cancels a streaming response through an anyio cancel scope when the
     # client disconnects; the download streams shield their resource cleanup
@@ -46,7 +46,7 @@ dependencies = [
     # still ships (deprecated since 14.0) — dropping it is what would break #507,
     # so the guard test there stays the tripwire.
     "websockets>=17.4,<18",             # 2026-07-31
-    "pydantic-settings>=2.16.3,<3",     # 2026-06-19
+    "pydantic-settings>=2.16.4,<3",     # 2026-06-19
     # FastAPI multipart parsing for the file-upload endpoint (issue #259):
     # ``UploadFile``/``Form`` need python-multipart. 0.0.x library, so the
     # standing cap is the next minor (Section 1); a tighter temporary cap holds
@@ -57,7 +57,7 @@ dependencies = [
     # Persistence adapter: async SQLAlchemy over asyncpg, migrations via Alembic.
     "sqlalchemy[asyncio]>=2.1.9,<3",   # 2026-05-24
     "asyncpg>=0.32.0,<0.33",            # 2025-11-24
-    "alembic>=1.18.4,<2",               # 2026-02-10
+    "alembic>=1.20.1,<2",               # 2026-02-10
     # Password-hashing adapters behind the PasswordHasher Port (FR-AUTH-3,
     # CONFIGURATION.md Section 5.3). argon2 is the default selector; bcrypt is
     # the alternative. Both released well outside the 7-day cooldown (Section 3).

@@ -229,6 +229,7 @@ adapter on the other side of the wire may fulfil it (e.g. the API's
 | `ServerRouteResolver` | Resolve a relay join's slug to the server's routing facts (RELAY.md Sections 4 and 6) | servers-backed adapter |
 | `SessionSink` | Persist relay-reported game sessions (RELAY.md Sections 6 and 8) | servers-backed adapter (`game_session` table) |
 | `VersionCatalog` / JAR source | List MC versions/types, resolve & fetch the JAR (FR-VER-1, FR-VER-2) | external-manifest client with retry + cache fallback |
+| `PlayerDirectory` | Find the Java Edition account that has a username, for a player group's add-player form (REQUIREMENTS.md Section 2.1, issue #4984) | Mojang profile-lookup client, no cache |
 | `RealTimeEvents` | Relay status/log/metric events to subscribed clients (FR-MON-1, FR-MON-2, FR-MON-4) | WebSocket/SSE publisher |
 | `AuditWriter` | Fire-after-commit, must-not-raise audit recording (FR-AUD-1, FR-AUD-2) | DB-backed writer |
 | repositories (`<Entity>Repository`) + `UnitOfWork` | Persist core entities (REQUIREMENTS.md Appendix B) transactionally | DB adapter. Model in DATABASE.md |

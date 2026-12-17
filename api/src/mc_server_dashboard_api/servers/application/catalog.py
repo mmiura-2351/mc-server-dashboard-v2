@@ -278,6 +278,7 @@ async def _resolve_sha512_content(
     catalog: CatalogProvider,
     cache: PluginCacheStore,
     file: CatalogFile,
+    rewrite: bool = False,
 ) -> tuple[bytes, str]:
     """Resolve a file whose published integrity hash is SHA-512 (Modrinth).
 
@@ -285,7 +286,8 @@ async def _resolve_sha512_content(
     published SHA-512 against a cached SHA-256 whose blob still exists, the bytes
     are served from the cache and the HTTP download is skipped. Otherwise the jar
     is downloaded, its SHA-512 verified against the catalog hash, its SHA-256
-    computed, and the blob stored once (dedup-on-ingest).
+    computed, and the blob stored once (dedup-on-ingest). With ``rewrite`` the
+    blob is written either way, which restarts its store time (issue #4987).
     """
 
     if not file.sha512:
@@ -303,6 +305,8 @@ async def _resolve_sha512_content(
                 raise CatalogChecksumMismatchError(
                     f"cached blob {cached_sha256} failed SHA-512 re-verification"
                 )
+            if rewrite:
+                await ingest_into_cache(cache, cached, rewrite=True)
             return cached, cached_sha256
 
     content = await catalog.download_file(file.url)
@@ -311,7 +315,7 @@ async def _resolve_sha512_content(
         raise CatalogChecksumMismatchError(
             f"expected {file.sha512}, got {computed_hash}"
         )
-    sha256 = await ingest_into_cache(cache, content)
+    sha256 = await ingest_into_cache(cache, content, rewrite=rewrite)
     return content, sha256
 
 
@@ -623,6 +627,31 @@ class PluginDependencyInfo:
 _CATALOG_CONCURRENCY = 5  # Max parallel Modrinth API calls
 
 
+async def _latest_update(
+    catalog: CatalogProvider,
+    plugin: ServerPlugin,
+    loader: str,
+    mc_version: str,
+) -> PluginUpdateInfo:
+    """Look *plugin*'s catalog project up for a newer version.
+
+    A project the catalog does not find has no update (issues #4859, #5058).
+    An upstream failure propagates.
+    """
+    try:
+        versions = await catalog.list_versions(
+            plugin.source_project_id or "",
+            loader=loader,
+            game_versions=[mc_version],
+        )
+    except CatalogProjectNotFoundError:
+        return PluginUpdateInfo(plugin=plugin, latest_version=None)
+    latest = versions[0] if versions else None
+    if latest and latest.version_id != plugin.source_version_id:
+        return PluginUpdateInfo(plugin=plugin, latest_version=latest)
+    return PluginUpdateInfo(plugin=plugin, latest_version=None)
+
+
 async def _check_one(
     catalog: CatalogProvider,
     plugin: ServerPlugin,
@@ -630,20 +659,15 @@ async def _check_one(
     mc_version: str,
     sem: asyncio.Semaphore,
 ) -> PluginUpdateInfo:
-    """Check a single plugin for updates, bounded by *sem*."""
+    """Check a single plugin for updates, bounded by *sem*.
+
+    An upstream failure shows the plugin with no update.
+    """
     async with sem:
         try:
-            versions = await catalog.list_versions(
-                plugin.source_project_id or "",
-                loader=loader,
-                game_versions=[mc_version],
-            )
-        except (CatalogUpstreamFailedError, CatalogProjectNotFoundError):
+            return await _latest_update(catalog, plugin, loader, mc_version)
+        except CatalogUpstreamFailedError:
             return PluginUpdateInfo(plugin=plugin, latest_version=None)
-        latest = versions[0] if versions else None
-        if latest and latest.version_id != plugin.source_version_id:
-            return PluginUpdateInfo(plugin=plugin, latest_version=latest)
-        return PluginUpdateInfo(plugin=plugin, latest_version=None)
 
 
 @dataclass(frozen=True)
@@ -732,15 +756,7 @@ class CheckPluginUpdate:
             return PluginUpdateInfo(plugin=plugin, latest_version=None)
 
         loader = modrinth_loader_for_server_type(server.server_type)
-        versions = await self.catalog.list_versions(
-            plugin.source_project_id or "",
-            loader=loader,
-            game_versions=[server.mc_version],
-        )
-        latest = versions[0] if versions else None
-        if latest and latest.version_id != plugin.source_version_id:
-            return PluginUpdateInfo(plugin=plugin, latest_version=latest)
-        return PluginUpdateInfo(plugin=plugin, latest_version=None)
+        return await _latest_update(self.catalog, plugin, loader, server.mc_version)
 
 
 @dataclass(frozen=True)

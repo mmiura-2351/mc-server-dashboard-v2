@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -1112,7 +1113,10 @@ func TestQuickCommandStillSerializesWithinServer(t *testing.T) {
 func TestHandlerEventsForwardedAsFrames(t *testing.T) {
 	status := StatusEvent{ServerID: "srv-1", State: "running", Detail: "ready"}
 	logLine := LogEvent{ServerID: "srv-1", Line: "hello", Stream: LogStreamStderr}
-	metrics := MetricsEvent{ServerID: "srv-1", CPUMillis: 250, MemoryBytes: 4096, PlayerCount: 3}
+	metrics := MetricsEvent{
+		ServerID: "srv-1", CPUMillis: 250, MemoryBytes: 4096,
+		PlayerCount: 3, PlayerNames: []string{"Alex", "Steve", "Notch"}, PlayerNamesKnown: true,
+	}
 	tests := []struct {
 		name   string
 		emit   func(h *fakeHandler)
@@ -1160,7 +1164,7 @@ func TestHandlerEventsForwardedAsFrames(t *testing.T) {
 			tc.emit(handler)
 
 			waitFor(t, func() bool { return len(tc.frames(transport)) == 1 })
-			if got := tc.frames(transport)[0]; got != tc.want {
+			if got := tc.frames(transport)[0]; !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("forwarded frame = %+v, want %+v", got, tc.want)
 			}
 

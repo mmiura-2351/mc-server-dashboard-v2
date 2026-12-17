@@ -36,6 +36,7 @@ from mc_server_dashboard_api.community.domain.value_objects import (
 )
 from mc_server_dashboard_api.dependencies import (
     get_audit_recorder,
+    get_catalog_provider,
     get_create_server,
     get_current_user,
     get_get_catalog_project,
@@ -45,7 +46,10 @@ from mc_server_dashboard_api.dependencies import (
     get_search_catalog,
 )
 from mc_server_dashboard_api.servers.adapters.modrinth_catalog import ModrinthCatalog
-from mc_server_dashboard_api.servers.application.catalog import GetCatalogProject
+from mc_server_dashboard_api.servers.application.catalog import (
+    GetCatalogProject,
+    SearchCatalog,
+)
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogProject,
     CatalogSearchResponse,
@@ -311,6 +315,57 @@ def test_search_catalog_upstream_failure_is_502() -> None:
     assert resp.json()["reason"] == "catalog_upstream_failed"
 
 
+def test_search_answered_404_by_modrinth_is_502(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A query that matches nothing answers 200 with no hits, so a 404 from
+    Modrinth's search endpoint is an upstream failure (issue #5086)."""
+
+    server = Server(
+        id=ServerId.new(),
+        community_id=ServerCommunityId(uuid.uuid4()),
+        name=ServerName("fabric"),
+        mc_edition="java",
+        mc_version="1.21.1",
+        server_type=ServerType.FABRIC,
+        config={},
+        desired_state=DesiredState.STOPPED,
+        observed_state=ObservedState.STOPPED,
+        observed_at=None,
+        assigned_worker_id=None,
+        created_at=_NOW,
+        updated_at=_NOW,
+    )
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    sent: list[str] = []
+
+    def _upstream(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request.url.path)
+        return httpx2.Response(404)
+
+    app = _app(member=True, allow=True)
+    _shared_app.dependency_overrides[get_search_catalog] = lambda: SearchCatalog(
+        uow=uow, catalog=get_catalog_provider()
+    )
+    client = _client(app)
+    real_init = httpx2.AsyncClient.__init__
+
+    def _mock_init(self: httpx2.AsyncClient, **kwargs: Any) -> None:
+        real_init(self, transport=httpx2.MockTransport(_upstream), **kwargs)
+
+    monkeypatch.setattr(httpx2.AsyncClient, "__init__", _mock_init)
+
+    resp = client.get(
+        _url(server.community_id.value, server.id.value, "/search"),
+        params={"q": "test"},
+    )
+
+    assert sent == ["/v2/search"]
+    assert resp.status_code == 502
+    assert resp.json()["reason"] == "catalog_upstream_failed"
+
+
 def test_gateway_and_dependency_catalog_reasons_differ() -> None:
     """The two catalog failures stay tellable apart from the reason (issue #2406).
 
@@ -449,6 +504,41 @@ def test_get_project_with_a_project_less_dependency_returns_200(
             "dependency_type": "required",
         }
     ]
+
+
+@pytest.mark.parametrize(
+    ("method", "suffix", "body"),
+    [
+        ("GET", f"/search?q={'a' * 257}", None),
+        ("GET", f"/projects/{'a' * 65}", None),
+        ("POST", "/install", {"project_id": "a" * 65, "version_id": "v"}),
+    ],
+    ids=["search-query", "project-id", "install-project-id"],
+)
+def test_a_query_or_project_id_over_its_cap_is_422_before_modrinth_is_asked(
+    method: str, suffix: str, body: dict[str, str] | None
+) -> None:
+    """A long enough value made the outbound URL too long for the HTTP client,
+    which answered 500 (issue #5089)."""
+
+    search = _FakeUseCase(result=_search_result())
+    get_project = _FakeUseCase(result=_project_detail())
+    install = _FakeUseCase(result=_plugin())
+    client = _client(
+        _app(
+            member=True,
+            allow=True,
+            search=search,
+            get_project=get_project,
+            install=install,
+        )
+    )
+
+    resp = client.request(method, _url(uuid.uuid4(), uuid.uuid4(), suffix), json=body)
+
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == "validation_error"
+    assert search.calls == get_project.calls == install.calls == []
 
 
 # --- install from catalog --------------------------------------------------

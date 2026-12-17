@@ -91,8 +91,9 @@ type Command struct {
 	// Driver is the requested execution backend for StartServer.
 	Driver string
 	// LaunchMode is the requested launch shape for StartServer (issue #305). It is
-	// the wire LaunchMode name ("jar" / "forge-argsfile"); empty (an unset field)
-	// is treated as the JAR launch, the historical behavior.
+	// the wire LaunchMode name ("jar" / "forge-argsfile" / "neoforge-argsfile");
+	// empty (an unset field) is treated as the JAR launch, the historical
+	// behavior.
 	LaunchMode string
 	// JarRelpath is the server JAR path for StartServer (relative to the working
 	// set).
@@ -455,6 +456,10 @@ type MetricsEvent struct {
 	CPUMillis   uint32
 	MemoryBytes uint64
 	PlayerCount uint32
+	// PlayerNames are the connected players' names, at most 100, when
+	// PlayerNamesKnown is set. It is unset when the Worker could not read them.
+	PlayerNames      []string
+	PlayerNamesKnown bool
 }
 
 // CommandHandler executes the lifecycle/console commands and surfaces observed

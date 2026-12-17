@@ -44,6 +44,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     LifecycleTransitionConflictError,
     WorkingSetSeedFailedError,
 )
+from mc_server_dashboard_api.servers.domain.file_store import VersionOrigin
 from mc_server_dashboard_api.servers.domain.groups import (
     GroupId,
     GroupKind,
@@ -103,12 +104,14 @@ class _VersionedFileStore(FakeFileStore, StoreGenerationReader):
         server_id: ServerId,
         rel_path: str,
         content: bytes | BinaryIO,
+        origin: VersionOrigin | None = None,
     ) -> None:
         await super().write_file(
             community_id=community_id,
             server_id=server_id,
             rel_path=rel_path,
             content=content,
+            origin=origin,
         )
         self.generation += 1
 

@@ -22,6 +22,10 @@ const ForgeInstallLogMaxBytes = 3 * 1024 * 1024
 // version segment is globbed and the single match is expected at launch time.
 const forgeArgsfileGlob = "libraries/net/minecraftforge/forge/*/unix_args.txt"
 
+// neoforgeArgsfileGlob matches the args file NeoForge's installer generates, in a
+// directory stamped with the NeoForge version as Forge's is (issue #4986).
+const neoforgeArgsfileGlob = "libraries/net/neoforged/neoforge/*/unix_args.txt"
+
 // forgeUserJVMArgs is the optional user JVM args file the Forge launch reads
 // before the generated args file; Forge ships it next to the server on install.
 const forgeUserJVMArgs = "user_jvm_args.txt"
@@ -115,12 +119,12 @@ type PathResolver struct {
 // BuildLaunchPlan resolves how to launch the server described by spec, given a
 // PathResolver that answers for the working set and maps its paths onto the
 // driver's command line (issue #305). For LaunchModeJar it returns the historical
-// JAR launch. For LaunchModeForgeArgsfile it launches a recorded install of the
+// JAR launch. For a mode that RunsInstaller it launches a recorded install of the
 // installer at hand (ForgeInstalledMarker) through what that install left
 // (ForgeInstalledLaunch), and otherwise returns NeedsInstall with the installer
 // args; an ambiguous install output is an error.
 func BuildLaunchPlan(spec InstanceSpec, paths PathResolver) (LaunchPlan, error) {
-	if spec.LaunchMode == LaunchModeForgeArgsfile {
+	if spec.LaunchMode.RunsInstaller() {
 		return forgePlan(spec, paths)
 	}
 	return LaunchPlan{LaunchArgs: jarLaunchArgs(spec, paths.Resolve(spec.JarRelpath))}, nil
@@ -158,15 +162,16 @@ func recordNames(paths PathResolver, fingerprint string) bool {
 	return ok && string(record) == fingerprint
 }
 
-// ForgeInstalledLaunch resolves the launch of what a Forge install left in the
-// working set: the args-file launch when exactly one args file is present,
-// otherwise the legacy jar launch when exactly one legacy jar is (Forge for
-// MC <=1.16.x, issue #1093). found is false when neither is present; more than
-// one of either is an error. It does not ask whether the install completed: the
-// driver calls it once an installer exited 0, and BuildLaunchPlan only with the
-// install recorded.
+// ForgeInstalledLaunch resolves the launch of what a Forge or NeoForge install
+// (spec.LaunchMode) left in the working set: the args-file launch when exactly one
+// args file of that loader is present, otherwise, for Forge only, the legacy jar
+// launch when exactly one legacy jar is (Forge for MC <=1.16.x, issue #1093).
+// found is false when neither is present; more than one of either is an error. It
+// does not ask whether the install completed: the driver calls it once an
+// installer exited 0, and BuildLaunchPlan only with the install recorded.
 func ForgeInstalledLaunch(spec InstanceSpec, paths PathResolver) (launchArgs []string, found bool, err error) {
-	rel, found, err := resolveForgeArgsfile(paths)
+	argsfileGlob, hasLegacyJar := installOutputs(spec.LaunchMode)
+	rel, found, err := resolveForgeArgsfile(paths, argsfileGlob)
 	if err != nil {
 		return nil, false, err
 	}
@@ -176,6 +181,9 @@ func ForgeInstalledLaunch(spec InstanceSpec, paths PathResolver) (launchArgs []s
 			jvmArgsPath = paths.Resolve(forgeUserJVMArgs)
 		}
 		return forgeLaunchArgs(spec, jvmArgsPath, paths.Resolve(rel)), true, nil
+	}
+	if !hasLegacyJar {
+		return nil, false, nil
 	}
 	rel, found, err = ResolveLegacyForgeJar(paths)
 	if err != nil || !found {
@@ -265,21 +273,40 @@ func ResolveLegacyForgeJar(paths PathResolver) (relpath string, found bool, err 
 }
 
 // ForgeInstallArtifactGlobs returns the working-dir-relative slash patterns of
-// the outputs a Forge install leaves behind, which the driver removes before a
-// (re-)install so it starts from a clean slate (issue #1127): the generated args
-// files and the legacy launch jars in the working set root. Neither matches the
-// installer jar (always server.jar) or user_jvm_args.txt.
-func ForgeInstallArtifactGlobs() []string {
-	return []string{forgeArgsfileGlob, legacyForgeJarGlob}
+// the outputs an install of the mode's loader leaves behind, which the driver
+// removes before a (re-)install so it starts from a clean slate (issue #1127):
+// the generated args files, and for Forge the legacy launch jars in the working
+// set root. A NeoForge reinstall so removes the args file of the build it
+// replaces (issue #4986). None matches the installer jar (always server.jar) or
+// user_jvm_args.txt.
+func ForgeInstallArtifactGlobs(mode LaunchMode) []string {
+	argsfileGlob, hasLegacyJar := installOutputs(mode)
+	if !hasLegacyJar {
+		return []string{argsfileGlob}
+	}
+	return []string{argsfileGlob, legacyForgeJarGlob}
 }
 
-// resolveForgeArgsfile looks for the Forge args file in the working set,
+// installOutputs returns what an install of the mode's loader leaves to launch:
+// the glob of its args file, and whether it may leave a legacy launch jar
+// instead (Forge only). It is a fixed table on the mode, never read from the
+// working set.
+func installOutputs(mode LaunchMode) (argsfileGlob string, hasLegacyJar bool) {
+	switch mode {
+	case LaunchModeNeoForgeArgsfile:
+		return neoforgeArgsfileGlob, false
+	default:
+		return forgeArgsfileGlob, true
+	}
+}
+
+// resolveForgeArgsfile looks for the args file matching glob in the working set,
 // reporting whether exactly one match exists. It returns ("", false, nil) when no
 // match exists (install needed), the single match's working-dir-relative slash
 // path with found=true when exactly one exists, and ErrForgeArgsfileAmbiguous
 // when more than one matches.
-func resolveForgeArgsfile(paths PathResolver) (relpath string, found bool, err error) {
-	matches, err := paths.Files(forgeArgsfileGlob)
+func resolveForgeArgsfile(paths PathResolver, glob string) (relpath string, found bool, err error) {
+	matches, err := paths.Files(glob)
 	if err != nil {
 		return "", false, fmt.Errorf("execution: find Forge args file: %w", err)
 	}
@@ -289,6 +316,6 @@ func resolveForgeArgsfile(paths PathResolver) (relpath string, found bool, err e
 	case 1:
 		return matches[0], true, nil
 	default:
-		return "", false, fmt.Errorf("%w: %d under %s", ErrForgeArgsfileAmbiguous, len(matches), forgeArgsfileGlob)
+		return "", false, fmt.Errorf("%w: %d under %s", ErrForgeArgsfileAmbiguous, len(matches), glob)
 	}
 }

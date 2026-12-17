@@ -65,6 +65,17 @@ MIN_INTERVAL_SECONDS = 60
 # preview's five occurrences stay inside ``datetime``'s range.
 MAX_INTERVAL_SECONDS = 2**31 - 1
 
+# The cron-expression ceiling, in characters (issue #5095). Parsing a cron runs
+# on the event loop, and a 1 MiB one held it about 0.5 s. An expression that
+# names each value of each field once, in its longest spelling (every minute,
+# hour and day, ``L`` and ``LW``, the month names, and every weekday, ``#`` and
+# ``L`` form), is 627 characters; only one that repeats a value or pads it with
+# zeros is longer. At this bound a parse takes about 0.3 ms. The HTTP schema
+# holds a new cron to it, and so does a create from an import's descriptor
+# (``new_schedule``); the entity does not, so a row written before the bound
+# still loads.
+MAX_CRON_LENGTH = 1024
+
 # The interval jitter is at most this fraction of the interval, so it staggers
 # schedules sharing a cadence without meaningfully changing that cadence (the
 # ``snapshot_cadence.JITTER_FRACTION`` pattern).

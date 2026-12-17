@@ -75,7 +75,8 @@ every denial into ``invalid_path``. The file-API problem-reason catalog is:
 - ``invalid_version_id`` (422) — a malformed ``version_id`` (outside the
   ``VersionId`` charset) on the rollback / version-preview routes.
 - ``file_too_large`` (413) — a read result or an edit payload past the
-  control-plane file cap (the edge ``MAX_EDIT_BYTES`` cap shares this reason).
+  control-plane file cap (the edge ``MAX_EDIT_BYTES`` cap shares this reason). A
+  read at rest and a version preview are held to the same cap (issue #5044).
 
 A write (``PUT /files``) edits a file branching on server state (Section 6.9) and
 **creates** the target when it does not exist yet — at rest or running alike
@@ -161,6 +162,7 @@ from mc_server_dashboard_api.servers.application.files import (
     DeleteFile,
     DownloadFile,
     ListDir,
+    ListedFileVersion,
     ListFileVersions,
     MakeDir,
     ReadFile,
@@ -181,6 +183,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     CommandDispatchError,
     ContentDirProtectedError,
     FileAlreadyExistsError,
+    FileOriginNotRecordedError,
     FileTooLargeError,
     InvalidFilePathError,
     InvalidVersionIdError,
@@ -300,9 +303,39 @@ class DirListingResponse(BaseModel):
     truncated: bool = False
 
 
+class FileVersionResponse(BaseModel):
+    """One retained version: the content from before a change, with who made
+    that change and how (issue #4989)."""
+
+    version_id: str
+    size: int
+    # The user who changed the file away from this version. ``changed_by``,
+    # ``changed_by_username`` and ``operation`` are all null when no origin is
+    # recorded: a version retained before origins were, or by a write that
+    # records none.
+    changed_by: uuid.UUID | None
+    # Resolved at read time; null when the user no longer exists, and the client
+    # then shows ``changed_by``.
+    changed_by_username: str | None
+    # The audit operation code of the change: ``file:write``, ``file:upload``,
+    # ``file:delete`` or ``file:rollback``.
+    operation: str | None
+
+    @classmethod
+    def from_listed(cls, listed: ListedFileVersion) -> "FileVersionResponse":
+        origin = listed.version.origin
+        return cls(
+            version_id=listed.version.version_id,
+            size=listed.version.size,
+            changed_by=None if origin is None else origin.actor_id,
+            changed_by_username=listed.changed_by_username,
+            operation=None if origin is None else origin.operation,
+        )
+
+
 class FileVersionsResponse(BaseModel):
     path: str
-    versions: list[str]
+    versions: list[FileVersionResponse]
 
 
 class RollbackRequest(BaseModel):
@@ -410,8 +443,9 @@ async def read_or_list_files(
         # symlink with the same reason (issue #2432).
         raise _unprocessable(exc.reason) from exc
     except FileTooLargeError as exc:
-        # A running-server read of a file past the control-plane cap (issue #548):
-        # the Worker reports payload_too_large, mapped to 413 like an edit cap.
+        # A read of a file past the control-plane cap: the Worker reports
+        # payload_too_large for a running server (issue #548), and Storage
+        # refuses one at rest from its size (issue #5044), 413 like an edit cap.
         raise _too_large() from exc
     except ServerFilesUnsettledError as exc:
         raise _conflict("server_unsettled") from exc
@@ -465,6 +499,12 @@ async def write_file(
     ``motd`` or ``max-players`` — passes; removing one, or appending a second line
     for one, counts as changing it.
 
+    **Size (issue #5125).** For a server with a port, a write of the root
+    ``server.properties`` that the server's next start would take past 4 MiB,
+    the most the Worker reads, writing its port and RCON settings over it
+    (before and after the file's other lines, with a 43-character password),
+    is 413 ``file_too_large``, as a file past 4 MiB is.
+
     **No directory may stand at that path (issue #2846).** A write to a path
     UNDER the root ``server.properties`` name creates the name as a directory on
     the way, which the key guard above cannot see (a directory carries no keys)
@@ -499,6 +539,7 @@ async def write_file(
             server_id=ServerId(server_id),
             rel_path=path,
             content=content,
+            actor_id=authorized.user_id.value,
         )
     except ServerNotFoundError as exc:
         raise _not_found() from exc
@@ -559,6 +600,14 @@ async def write_file(
         raise _service_unavailable("worker_unavailable") from exc
     except CommandDispatchError as exc:
         raise _conflict("command_failed") from exc
+    except FileOriginNotRecordedError as exc:
+        # The Worker applied the edit, then recording its user hit a store outage
+        # (issue #4989). The edit stands, so it is audited as the success path
+        # does, as a server update's seed_failed is (#3483).
+        await _record_file(
+            recorder, ops.FILE_WRITE, authorized, community_id, server_id
+        )
+        raise _storage_unavailable() from exc
     except ServerFileStorageUnavailableError as exc:
         raise _storage_unavailable() from exc
     await _record_file(recorder, ops.FILE_WRITE, authorized, community_id, server_id)
@@ -581,7 +630,13 @@ async def list_file_history(
     use_case: Annotated[ListFileVersions, Depends(get_list_file_versions)],
     path: Annotated[str, Query()],
 ) -> FileVersionsResponse:
-    """List retained prior versions of a file (file:history)."""
+    """List retained prior versions of a file, newest first (file:history).
+
+    Each version is the content from before a change, with its size and the
+    change that replaced it: the user who made it, their username, and its
+    audit operation code (issue #4989). The three are null when nothing was
+    recorded, and the username is null when the user no longer exists.
+    """
 
     try:
         versions = await use_case(
@@ -597,7 +652,9 @@ async def list_file_history(
         raise _unprocessable("invalid_path") from exc
     except ServerFileStorageUnavailableError as exc:
         raise _storage_unavailable() from exc
-    return FileVersionsResponse(path=path, versions=versions)
+    return FileVersionsResponse(
+        path=path, versions=[FileVersionResponse.from_listed(v) for v in versions]
+    )
 
 
 @router.get("/communities/{community_id}/servers/{server_id}/files/version")
@@ -625,9 +682,10 @@ async def read_file_version(
     file content, so it is gated by ``file:read`` like the current-file read
     route — ``file:history`` enumerates versions but does not grant content
     access. Authoritative-only like ``/history``; an unknown path/version is 404,
-    a traversal-unsafe path is 422 ``invalid_path``, and a malformed version id is
-    422 ``invalid_version_id``. The bytes are base64-encoded for JSON transport,
-    matching the read route.
+    a traversal-unsafe path is 422 ``invalid_path``, a malformed version id is
+    422 ``invalid_version_id``, and a version past the read route's cap is 413
+    ``file_too_large`` (issue #5044). The bytes are base64-encoded for JSON
+    transport, matching the read route.
     """
 
     try:
@@ -645,6 +703,8 @@ async def read_file_version(
         raise _unprocessable("invalid_path") from exc
     except InvalidVersionIdError as exc:
         raise _unprocessable("invalid_version_id") from exc
+    except FileTooLargeError as exc:
+        raise _too_large() from exc
     except ServerFileStorageUnavailableError as exc:
         raise _storage_unavailable() from exc
     return FileContentResponse(
@@ -714,6 +774,7 @@ async def rollback_file(
             server_id=ServerId(server_id),
             rel_path=path,
             version_id=body.version_id,
+            actor_id=authorized.user_id.value,
         )
     except ServerNotFoundError as exc:
         raise _not_found() from exc
@@ -915,6 +976,7 @@ async def upload_file(
                 filename=filename,
                 content=file.file,
                 extract=extract,
+                actor_id=authorized.user_id.value,
             )
     except UploadBusyError as exc:
         raise _service_unavailable("upload_busy") from exc
@@ -1455,6 +1517,7 @@ async def delete_file(
             community_id=CommunityId(community_id),
             server_id=ServerId(server_id),
             rel_path=path,
+            actor_id=authorized.user_id.value,
         )
     except ServerNotFoundError as exc:
         raise _not_found() from exc

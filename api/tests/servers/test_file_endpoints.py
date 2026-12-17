@@ -86,6 +86,9 @@ from mc_server_dashboard_api.identity.application.authenticate_request import (
     AuthenticateRequest,
 )
 from mc_server_dashboard_api.identity.domain.entities import User
+from mc_server_dashboard_api.servers.adapters.author_directory import (
+    IdentityAuthorDirectory,
+)
 from mc_server_dashboard_api.servers.adapters.file_store import StorageFileStoreAdapter
 from mc_server_dashboard_api.servers.api.files import (
     MAX_EDIT_BASE64_CHARS,
@@ -115,7 +118,11 @@ from mc_server_dashboard_api.servers.application.files import (
     WriteFile,
     file_download_grant_resource,
 )
-from mc_server_dashboard_api.servers.domain.control_plane import WorkerUnavailableError
+from mc_server_dashboard_api.servers.domain.control_plane import (
+    CommandOutcome,
+    CommandStatus,
+    WorkerUnavailableError,
+)
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     FileAlreadyExistsError,
@@ -135,7 +142,11 @@ from mc_server_dashboard_api.servers.domain.errors import (
     UnreadableArchiveError,
     UploadBusyError,
 )
-from mc_server_dashboard_api.servers.domain.file_store import FileEntry, FileEntryKind
+from mc_server_dashboard_api.servers.domain.file_store import (
+    FileEntry,
+    FileEntryKind,
+    VersionOrigin,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId as ServerCommunityId,
 )
@@ -144,6 +155,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ObservedState,
     ServerName,
     ServerType,
+    WorkerId,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerId as ServerScopeId,
@@ -151,6 +163,13 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 from mc_server_dashboard_api.storage.adapters import fs as fs_adapter
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
+from mc_server_dashboard_api.storage.domain.value_objects import (
+    CommunityId as StorageCommunityId,
+)
+from mc_server_dashboard_api.storage.domain.value_objects import RelPath
+from mc_server_dashboard_api.storage.domain.value_objects import (
+    ServerId as StorageServerId,
+)
 from tests.audit.fakes import RecordingAuditRecorder
 from tests.client_utils import enter_client
 from tests.community.fakes import FakeAuthzUnitOfWork
@@ -165,6 +184,7 @@ from tests.servers.upload_filenames import (
     post_raw_upload,
     refused_filenames,
 )
+from tests.storage.conftest import build_harness
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 from tests.storage.faulty_s3 import Faults, faulty_s3_factory
 from tests.test_http_body_limit import _request
@@ -240,6 +260,7 @@ class _FakeUpload:
         filename: str,
         content: BinaryIO,
         extract: bool,
+        actor_id: uuid.UUID | None = None,
     ) -> None:
         self.calls.append(
             {
@@ -705,6 +726,65 @@ def test_read_payload_too_large_is_413() -> None:
     assert resp.json()["reason"] == "file_too_large"
 
 
+# Far less than the file the reads below are refused: what the request may hold
+# when it reads none of the file.
+_UNREAD_PEAK = 1024 * 1024
+
+
+# Two writes on the fs backend, at most 8 fsyncs, at 10 s each plus 30 s (#3651).
+@pytest.mark.timeout(8 * 10 + 30)
+@pytest.mark.parametrize("route", ["file", "version"])
+@pytest.mark.parametrize("backend", ["fs", "object"])
+async def test_a_stopped_read_past_the_edit_cap_is_refused_before_it_is_read(
+    backend: str, route: str, shared_app: FastAPI, tmp_path: Path
+) -> None:
+    # A stopped server's file and a retained version are capped at the 4 MiB a
+    # running read is, with the running read's 413 (issue #5044). The store's
+    # size refuses them, so the request holds none of the file.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    file_store = StorageFileStoreAdapter(
+        storage=build_harness(backend, tmp_path).storage
+    )
+    cid, sid = ServerCommunityId(community), ServerScopeId(server)
+    await file_store.write_file(
+        community_id=cid,
+        server_id=sid,
+        rel_path="big.bin",
+        content=b"x" * (MAX_EDIT_BYTES + 1),
+    )
+    query = "path=big.bin"
+    if route == "version":
+        await file_store.write_file(
+            community_id=cid, server_id=sid, rel_path="big.bin", content=b"small"
+        )
+        [version] = await file_store.list_versions(
+            community_id=cid, server_id=sid, rel_path="big.bin"
+        )
+        query += f"&version_id={version.version_id}"
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_read_file] = lambda: ReadFile(
+        uow=uow, control_plane=FakeControlPlane(), file_store=file_store
+    )
+    app.dependency_overrides[get_read_file_version] = lambda: ReadFileVersion(
+        uow=uow, file_store=file_store
+    )
+    url = _url(community, server, "/version" if route == "version" else "")
+
+    async with shared_app.router.lifespan_context(shared_app):
+        # The app's first request builds what later ones reuse, about 2 MiB: an
+        # untraced one first, so the peak is this request's own.
+        await _request(app, "GET", url, iter(()), query="path=absent&version_id=1")
+        result, peak = await traced_peak(
+            _request(app, "GET", url, iter(()), query=query)
+        )
+
+    assert result.status == 413, result.body
+    assert result.json() == _FILE_TOO_LARGE
+    assert peak < _UNREAD_PEAK, peak
+
+
 def test_list_not_a_directory_surfaces_reason() -> None:
     app = _app(
         member=True,
@@ -925,14 +1005,347 @@ def test_write_under_a_file_parent_is_409() -> None:
 # --- history / rollback ----------------------------------------------------
 
 
-def test_history_lists_versions() -> None:
-    app = _app(member=True, allow=True, history=_FakeUseCase(result=["v2", "v1"]))
-    client = _client(app)
-    resp = client.get(
-        _url(uuid.uuid4(), uuid.uuid4(), "/history"), params={"path": "f"}
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(14 * 10 + 30)
+async def test_a_write_lists_its_user_operation_and_size_in_the_history(
+    tmp_path: Path,
+) -> None:
+    # A version records who changed the file away from it, and how (issue
+    # #4989). Through the real PUT and history routes, WriteFile,
+    # ListFileVersions, the identity-backed directory and fs Storage.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    file_store = StorageFileStoreAdapter(storage=FsStorage(tmp_path))
+    await file_store.write_file(
+        community_id=ServerCommunityId(community),
+        server_id=ServerScopeId(server),
+        rel_path="f.txt",
+        content=b"before",
     )
+    alice = make_user(username="alice", email="alice@example.com")
+    identity = IdentityFakeUnitOfWork()
+    identity.users.seed(alice)
+    app = cast(FastAPI, _app(member=True, allow=True, subject=alice))
+    app.dependency_overrides[get_write_file] = lambda: WriteFile(
+        uow=uow, control_plane=FakeControlPlane(), file_store=file_store
+    )
+    app.dependency_overrides[get_list_file_versions] = lambda: ListFileVersions(
+        uow=uow, file_store=file_store, users=IdentityAuthorDirectory(identity)
+    )
+    client = _client(app)
+
+    written = client.put(
+        _url(community, server),
+        params={"path": "f.txt"},
+        json={"content_base64": base64.b64encode(b"after").decode()},
+    )
+    resp = client.get(_url(community, server, "/history"), params={"path": "f.txt"})
+
+    assert written.status_code == 204
     assert resp.status_code == 200
-    assert resp.json()["versions"] == ["v2", "v1"]
+    [entry] = resp.json()["versions"]
+    assert {key: value for key, value in entry.items() if key != "version_id"} == {
+        "size": len(b"before"),
+        "changed_by": str(alice.id.value),
+        "changed_by_username": "alice",
+        "operation": ops.FILE_WRITE,
+    }
+
+
+# 8 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(8 * 10 + 30)
+async def test_a_running_edit_the_worker_refuses_leaves_no_user_on_the_version(
+    tmp_path: Path,
+) -> None:
+    # A running edit retains the authoritative copy before the Worker edits the
+    # live set (#344). Its user belongs on that version only once the Worker
+    # accepts the edit (issue #4989): the next edit's retain dedups against the
+    # version and records nothing, so a refused user's name would stay on it.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    row = _stopped_server(community, server)
+    row.desired_state = DesiredState.RUNNING
+    row.observed_state = ObservedState.RUNNING
+    row.assigned_worker_id = WorkerId(uuid.uuid4())
+    uow = FakeUnitOfWork()
+    uow.servers.seed(row)
+    file_store = StorageFileStoreAdapter(storage=FsStorage(tmp_path))
+    await file_store.write_file(
+        community_id=ServerCommunityId(community),
+        server_id=ServerScopeId(server),
+        rel_path="f.txt",
+        content=b"before",
+    )
+    erin = make_user(username="erin", email="erin@example.com")
+    frank = make_user(username="frank", email="frank@example.com")
+    identity = IdentityFakeUnitOfWork()
+    identity.users.seed(erin)
+    identity.users.seed(frank)
+    app = cast(FastAPI, _app(member=True, allow=True, subject=erin))
+    refused = FakeControlPlane(
+        outcome=CommandOutcome(status=CommandStatus.FILE_ACCESS_DENIED)
+    )
+    app.dependency_overrides[get_write_file] = lambda: WriteFile(
+        uow=uow, control_plane=refused, file_store=file_store
+    )
+    app.dependency_overrides[get_list_file_versions] = lambda: ListFileVersions(
+        uow=uow, file_store=file_store, users=IdentityAuthorDirectory(identity)
+    )
+    client = _client(app)
+
+    def edit() -> httpx2.Response:
+        return client.put(
+            _url(community, server),
+            params={"path": "f.txt"},
+            json={"content_base64": base64.b64encode(b"after").decode()},
+        )
+
+    by_erin = edit()
+    app.dependency_overrides[get_current_user] = lambda: frank
+    app.dependency_overrides[get_write_file] = lambda: WriteFile(
+        uow=uow, control_plane=FakeControlPlane(), file_store=file_store
+    )
+    by_frank = edit()
+    resp = client.get(_url(community, server, "/history"), params={"path": "f.txt"})
+
+    assert by_erin.status_code == 422
+    assert by_frank.status_code == 204
+    [entry] = resp.json()["versions"]
+    assert {key: value for key, value in entry.items() if key != "version_id"} == {
+        "size": len(b"before"),
+        "changed_by": None,
+        "changed_by_username": None,
+        "operation": None,
+    }
+
+
+# 8 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(8 * 10 + 30)
+@pytest.mark.parametrize("backend", ["fs", "object"])
+async def test_an_accepted_running_edit_at_retention_0_leaves_no_sidecar(
+    backend: str, tmp_path: Path
+) -> None:
+    # At retention 0 the retain's own prune removes the version it captured, so
+    # the accepted edit's user has no version to go beside (issue #4989): it is
+    # not recorded, rather than left in a sidecar nothing lists or prunes.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    row = _stopped_server(community, server)
+    row.desired_state = DesiredState.RUNNING
+    row.observed_state = ObservedState.RUNNING
+    row.assigned_worker_id = WorkerId(uuid.uuid4())
+    uow = FakeUnitOfWork()
+    uow.servers.seed(row)
+    harness = build_harness(backend, tmp_path, version_retention=0)
+    file_store = StorageFileStoreAdapter(storage=harness.storage)
+    await file_store.write_file(
+        community_id=ServerCommunityId(community),
+        server_id=ServerScopeId(server),
+        rel_path="f.txt",
+        content=b"before",
+    )
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_write_file] = lambda: WriteFile(
+        uow=uow, control_plane=FakeControlPlane(), file_store=file_store
+    )
+
+    resp = _client(app).put(
+        _url(community, server),
+        params={"path": "f.txt"},
+        json={"content_base64": base64.b64encode(b"after").decode()},
+    )
+
+    assert resp.status_code == 204
+    sidecars = harness.version_sidecars(
+        StorageCommunityId(community), StorageServerId(server), RelPath("f.txt")
+    )
+    assert sidecars == {}
+
+
+class _OriginOutageFileStore(FakeFileStore):
+    async def record_origin(
+        self,
+        *,
+        community_id: ServerCommunityId,
+        server_id: ServerScopeId,
+        rel_path: str,
+        version_id: str,
+        origin: VersionOrigin,
+    ) -> None:
+        raise ServerFileStorageUnavailableError(str(server_id.value))
+
+
+def test_a_running_edit_whose_user_is_not_recorded_is_audited_as_made() -> None:
+    # The Worker applied the edit, then recording its user hit a store outage
+    # (issue #4989). The edit stands, so it is audited as the success path does;
+    # the 503 tells the caller the store is failing.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    row = _stopped_server(community, server)
+    row.desired_state = DesiredState.RUNNING
+    row.observed_state = ObservedState.RUNNING
+    row.assigned_worker_id = WorkerId(uuid.uuid4())
+    uow = FakeUnitOfWork()
+    uow.servers.seed(row)
+    store = _OriginOutageFileStore()
+    store.files["f.txt"] = b"old"
+    recorder = RecordingAuditRecorder()
+    app = cast(FastAPI, _app(member=True, allow=True, recorder=recorder))
+    app.dependency_overrides[get_write_file] = lambda: WriteFile(
+        uow=uow, control_plane=FakeControlPlane(), file_store=store
+    )
+
+    resp = _client(app).put(
+        _url(community, server),
+        params={"path": "f.txt"},
+        json={"content_base64": base64.b64encode(b"new").decode()},
+    )
+
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "storage_unavailable"
+    assert [(e.operation, e.outcome) for e in recorder.events] == [
+        (ops.FILE_WRITE, Outcome.SUCCESS)
+    ]
+
+
+@pytest.mark.parametrize(
+    "door", ["upload", "upload-extract", "delete", "rollback", "running-write"]
+)
+def test_a_files_change_passes_its_user_and_operation_to_the_store(
+    door: str,
+) -> None:
+    # Each Files change records its user and operation with the version it
+    # captures (issue #4989). A write to a running server records them on the
+    # authoritative copy it retains. Through the real routes and use cases.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    row = _stopped_server(community, server)
+    if door == "running-write":
+        row.desired_state = DesiredState.RUNNING
+        row.observed_state = ObservedState.RUNNING
+        row.assigned_worker_id = WorkerId(uuid.uuid4())
+    uow = FakeUnitOfWork()
+    uow.servers.seed(row)
+    store = FakeFileStore()
+    store.files["f.txt"] = b"old"
+    user = make_user()
+    app = cast(FastAPI, _app(member=True, allow=True, subject=user))
+    app.dependency_overrides[get_upload_file] = lambda: UploadFile(
+        uow=uow, file_store=store
+    )
+    app.dependency_overrides[get_delete_file] = lambda: DeleteFile(
+        uow=uow, file_store=store
+    )
+    app.dependency_overrides[get_rollback_file] = lambda: RollbackFile(
+        uow=uow, file_store=store
+    )
+    app.dependency_overrides[get_write_file] = lambda: WriteFile(
+        uow=uow, control_plane=FakeControlPlane(), file_store=store
+    )
+    client = _client(app)
+    url = _url(community, server)
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("f.txt", b"new")
+    sends: dict[str, tuple[Callable[[], httpx2.Response], str]] = {
+        "upload": (
+            lambda: client.post(
+                f"{url}/upload",
+                params={"path": "."},
+                files={"file": ("f.txt", b"new", "text/plain")},
+            ),
+            ops.FILE_UPLOAD,
+        ),
+        "upload-extract": (
+            lambda: client.post(
+                f"{url}/upload",
+                params={"path": ".", "extract": "true"},
+                files={"file": ("f.zip", archive.getvalue(), "application/zip")},
+            ),
+            ops.FILE_UPLOAD,
+        ),
+        "delete": (
+            lambda: client.delete(url, params={"path": "f.txt"}),
+            ops.FILE_DELETE,
+        ),
+        "rollback": (
+            lambda: client.post(
+                f"{url}/rollback",
+                params={"path": "f.txt"},
+                json={"version_id": "00000000000000000001-deadbeef"},
+            ),
+            ops.FILE_ROLLBACK,
+        ),
+        "running-write": (
+            lambda: client.put(
+                url,
+                params={"path": "f.txt"},
+                json={"content_base64": base64.b64encode(b"new").decode()},
+            ),
+            ops.FILE_WRITE,
+        ),
+    }
+    send, operation = sends[door]
+
+    assert send().status_code == 204
+    assert store.origins == [VersionOrigin(actor_id=user.id.value, operation=operation)]
+
+
+# 28 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(28 * 10 + 30)
+async def test_a_history_entry_with_no_known_origin_or_user_lists_nulls(
+    tmp_path: Path,
+) -> None:
+    # A version with no origin lists null for all three fields, and one whose
+    # user is gone lists the id with a null username (issue #4989). An
+    # operation this API never records, a lone surrogate here, lists as no
+    # origin, so stored text cannot break the response or reach the drawer.
+    # Through the real history route, ListFileVersions and fs Storage.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    file_store = StorageFileStoreAdapter(storage=FsStorage(tmp_path))
+    gone = uuid.uuid4()
+    for content, origin in (
+        (b"a", None),
+        (b"bb", None),
+        (b"ccc", VersionOrigin(actor_id=gone, operation=ops.FILE_WRITE)),
+        (b"dddd", VersionOrigin(actor_id=gone, operation="\ud800")),
+    ):
+        await file_store.write_file(
+            community_id=ServerCommunityId(community),
+            server_id=ServerScopeId(server),
+            rel_path="f.txt",
+            content=content,
+            origin=origin,
+        )
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_list_file_versions] = lambda: ListFileVersions(
+        uow=uow,
+        file_store=file_store,
+        users=IdentityAuthorDirectory(IdentityFakeUnitOfWork()),
+    )
+
+    resp = _client(app).get(
+        _url(community, server, "/history"), params={"path": "f.txt"}
+    )
+
+    assert resp.status_code == 200
+    not_recorded = {
+        "changed_by": None,
+        "changed_by_username": None,
+        "operation": None,
+    }
+    assert [
+        {key: value for key, value in entry.items() if key != "version_id"}
+        for entry in resp.json()["versions"]
+    ] == [
+        {"size": 3, **not_recorded},
+        {
+            "size": 2,
+            "changed_by": str(gone),
+            "changed_by_username": None,
+            "operation": ops.FILE_WRITE,
+        },
+        {"size": 1, **not_recorded},
+    ]
 
 
 def test_version_returns_base64_content() -> None:
@@ -1137,7 +1550,7 @@ async def test_a_rollback_below_a_file_is_409_destination_exists(
         rel_path="a/b.txt",
         content=b"v2",
     )
-    [version_id] = await file_store.list_versions(
+    [version] = await file_store.list_versions(
         community_id=community_id, server_id=server_id, rel_path="a/b.txt"
     )
     await file_store.delete_dir(
@@ -1154,7 +1567,7 @@ async def test_a_rollback_below_a_file_is_409_destination_exists(
     resp = _client(app).post(
         _url(community, server, "/rollback"),
         params={"path": "a/b.txt"},
-        json={"version_id": version_id},
+        json={"version_id": version.version_id},
     )
 
     assert resp.status_code == 409
@@ -1209,7 +1622,9 @@ async def test_an_over_long_name_at_a_version_door_is_a_miss_on_fs(
         )
     app = cast(FastAPI, _app(member=True, allow=True))
     app.dependency_overrides[get_list_file_versions] = lambda: ListFileVersions(
-        uow=uow, file_store=file_store
+        uow=uow,
+        file_store=file_store,
+        users=IdentityAuthorDirectory(IdentityFakeUnitOfWork()),
     )
     app.dependency_overrides[get_read_file_version] = lambda: ReadFileVersion(
         uow=uow, file_store=file_store
@@ -1748,6 +2163,7 @@ class _SlotProbingUpload(_FakeUpload):
         filename: str,
         content: BinaryIO,
         extract: bool,
+        actor_id: uuid.UUID | None = None,
     ) -> None:
         try:
             with self._admission.slot():
@@ -1761,6 +2177,7 @@ class _SlotProbingUpload(_FakeUpload):
             filename=filename,
             content=content,
             extract=extract,
+            actor_id=actor_id,
         )
 
 

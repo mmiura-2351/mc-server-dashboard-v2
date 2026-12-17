@@ -64,6 +64,12 @@ class _LaunchModeEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_LaunchMode
     so the Worker first runs `java -jar <jar_relpath> --installServer` as a
     supervised phase of the start, then launches via the now-present args file.
     """
+    LAUNCH_MODE_NEOFORGE_ARGSFILE: _LaunchMode.ValueType  # 3
+    """NeoForgeArgsfile is ForgeArgsfile for NeoForge: the same supervised
+    `--installServer` phase, then the launch via the args file NeoForge
+    generates under libraries/net/neoforged/neoforge/*/unix_args.txt. It has no
+    legacy-jar fallback.
+    """
 
 class LaunchMode(_LaunchMode, metaclass=_LaunchModeEnumTypeWrapper):
     """LaunchMode selects how the Worker launches a server's process (issue #305).
@@ -81,6 +87,12 @@ discovered under libraries/net/minecraftforge/forge/*/unix_args.txt in the
 working set. When that args file is absent the working set is uninstalled,
 so the Worker first runs `java -jar <jar_relpath> --installServer` as a
 supervised phase of the start, then launches via the now-present args file.
+"""
+LAUNCH_MODE_NEOFORGE_ARGSFILE: LaunchMode.ValueType  # 3
+"""NeoForgeArgsfile is ForgeArgsfile for NeoForge: the same supervised
+`--installServer` phase, then the launch via the args file NeoForge
+generates under libraries/net/neoforged/neoforge/*/unix_args.txt. It has no
+legacy-jar fallback.
 """
 Global___LaunchMode: _TypeAlias = LaunchMode  # noqa: Y015
 
@@ -446,10 +458,10 @@ class _CrashReasonEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_CrashReas
 
 class CrashReason(_CrashReason, metaclass=_CrashReasonEnumTypeWrapper):
     """CrashReason classifies a SERVER_STATE_CRASHED transition (issue #1093). The
-    FORGE_INSTALL_* values are crashes of the supervised Forge install phase — the
-    launch never started, and the installer's output is in logs/forge-install.log
-    in the working set. The other values are crashes of the server process itself
-    (issue #3283).
+    FORGE_INSTALL_* values are crashes of the supervised Forge or NeoForge install
+    phase — the launch never started, and the installer's output is in
+    logs/forge-install.log in the working set. The other values are crashes of the
+    server process itself (issue #3283).
     """
 
 CRASH_REASON_UNSPECIFIED: CrashReason.ValueType  # 0
@@ -1082,10 +1094,10 @@ class StartServer(_message.Message):
     """
     launch_mode: Global___LaunchMode.ValueType
     """launch_mode selects how the Worker launches the server (a vanilla/Paper JAR
-    launch vs a Forge args-file launch with a supervised installer step). It is
-    carried explicitly on the command, never inferred from the working-set
-    contents. LAUNCH_MODE_UNSPECIFIED is treated as LAUNCH_MODE_JAR for
-    backwards compatibility: a Worker launching it behaves exactly as it did
+    launch vs a Forge or NeoForge args-file launch with a supervised installer
+    step). It is carried explicitly on the command, never inferred from the
+    working-set contents. LAUNCH_MODE_UNSPECIFIED is treated as LAUNCH_MODE_JAR
+    for backwards compatibility: a Worker launching it behaves exactly as it did
     before this field existed (a `java -jar <jar> nogui` launch).
     """
     memory_limit_bytes: _builtins.int
@@ -1909,6 +1921,7 @@ class Metrics(_message.Message):
     CPU_MILLIS_FIELD_NUMBER: _builtins.int
     MEMORY_BYTES_FIELD_NUMBER: _builtins.int
     PLAYER_COUNT_FIELD_NUMBER: _builtins.int
+    PLAYER_NAMES_FIELD_NUMBER: _builtins.int
     cpu_millis: _builtins.int
     """cpu_millis is CPU usage in thousandths of a core (1000 == one full core)."""
     memory_bytes: _builtins.int
@@ -1917,20 +1930,55 @@ class Metrics(_message.Message):
     """
     player_count: _builtins.int
     """player_count is the number of connected players, when known."""
+    @_builtins.property
+    def player_names(self) -> Global___PlayerNames:
+        """player_names is set when the Worker read the connected players' names, and
+        unset when it could not. It holds at most 100 names, so it can be shorter
+        than player_count.
+        """
+
     def __init__(
         self,
         *,
         cpu_millis: _builtins.int = ...,
         memory_bytes: _builtins.int = ...,
         player_count: _builtins.int = ...,
+        player_names: Global___PlayerNames | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["player_names", b"player_names"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["cpu_millis", b"cpu_millis", "memory_bytes", b"memory_bytes", "player_count", b"player_count"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["cpu_millis", b"cpu_millis", "memory_bytes", b"memory_bytes", "player_count", b"player_count", "player_names", b"player_names"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
 Global___Metrics: _TypeAlias = Metrics  # noqa: Y015
+
+@_typing.final
+class PlayerNames(_message.Message):
+    """PlayerNames is the names of a server's connected players (FR-MON-3)."""
+
+    DESCRIPTOR: _descriptor.Descriptor
+
+    NAMES_FIELD_NUMBER: _builtins.int
+    @_builtins.property
+    def names(self) -> _containers.RepeatedScalarFieldContainer[_builtins.str]:
+        """names are the names as the server's `list` command prints them, in its
+        order: on Minecraft 1.13 and later a team's prefix and suffix are part of
+        a name. Each is 1 to 128 bytes of UTF-8 without a control character.
+        """
+
+    def __init__(
+        self,
+        *,
+        names: _abc.Iterable[_builtins.str] | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["names", b"names"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___PlayerNames: _TypeAlias = PlayerNames  # noqa: Y015
 
 @_typing.final
 class Heartbeat(_message.Message):

@@ -46,6 +46,9 @@ from typing import IO, BinaryIO
 
 import pytest
 
+from mc_server_dashboard_api.servers.adapters.author_directory import (
+    IdentityAuthorDirectory,
+)
 from mc_server_dashboard_api.servers.application import files
 from mc_server_dashboard_api.servers.application.files import (
     MAX_EDIT_BYTES,
@@ -92,10 +95,13 @@ from mc_server_dashboard_api.servers.domain.errors import (
     UnreadableArchiveError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import (
+    ArchiveTally,
     FileEntry,
     FileEntryKind,
     FileStore,
+    FileVersion,
     SubtreeExtent,
+    VersionOrigin,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
@@ -110,6 +116,7 @@ from mc_server_dashboard_api.storage.adapters.fs import _write_tar_gz
 from mc_server_dashboard_api.storage.domain.errors import PathTraversalError
 from mc_server_dashboard_api.storage.domain.value_objects import RelPath
 from tests import gzip_shapes
+from tests.identity.fakes import FakeUnitOfWork as IdentityFakeUnitOfWork
 from tests.servers import archive_cap_shapes
 from tests.servers.executor_starvation import (
     IN_FLIGHT,
@@ -126,6 +133,9 @@ from tests.storage.helpers import (
 )
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
+
+# A directory that knows no user, for the history listings below.
+_NO_USERS = IdentityAuthorDirectory(IdentityFakeUnitOfWork())
 
 
 def _canonical(rel_path: str) -> str:
@@ -252,7 +262,12 @@ class FakeFileStore(FileStore):
         return _canonical(rel_path)
 
     async def read_file(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         self.read_paths.append(rel_path)
         if self.bad_path:
@@ -270,6 +285,8 @@ class FakeFileStore(FileStore):
             # A loop is inside this miss rather than beside it: ELOOP is one of the
             # errnos the adapter reads as "no readable file" (issue #2817).
             raise ServerFileNotFoundError(str(server_id.value))
+        if max_bytes is not None and len(self.files[key]) > max_bytes:
+            raise FileTooLargeError(rel_path)
         return self.files[key]
 
     def open_file_stream(
@@ -365,6 +382,7 @@ class FakeFileStore(FileStore):
         server_id: ServerId,
         rel_path: str,
         content: bytes | BinaryIO,
+        origin: VersionOrigin | None = None,
     ) -> None:
         if self.bad_path:
             raise InvalidFilePathError(rel_path)
@@ -395,8 +413,12 @@ class FakeFileStore(FileStore):
         self.writes.append((rel_path, content))
 
     async def retain_if_changed(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
-    ) -> None:
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+    ) -> str | None:
         if self.bad_path:
             raise InvalidFilePathError(rel_path)
         path = _canonical(rel_path)
@@ -406,7 +428,7 @@ class FakeFileStore(FileStore):
         # ``current/``.
         key = _seeded_key(self.files, path, container="files", holds="file")
         if key is None:
-            return
+            return None
         existing = self._history(path)
         if existing:
             newest = existing[0]
@@ -417,16 +439,34 @@ class FakeFileStore(FileStore):
             # whose bytes sit at ``./f`` is one version, not a miss that churns a
             # spurious second copy into the ring.
             if self._retained(path, newest) == self.files[key]:
-                return
+                return None
         self._version_seq += 1
         version_id = f"v{self._version_seq}"
         history = self._version_key(path)
         self.version_bytes[(history, version_id)] = self.files[key]
         self.versions.setdefault(history, []).insert(0, version_id)
         self.retained.append((rel_path, self.files[key]))
+        return version_id
+
+    async def record_origin(
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        version_id: str,
+        origin: VersionOrigin,
+    ) -> None:
+        # This fake lists no origins (``list_versions``), so it keeps none.
+        return None
 
     async def delete_file(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        origin: VersionOrigin | None = None,
     ) -> None:
         if self.bad_path:
             raise InvalidFilePathError(rel_path)
@@ -558,6 +598,21 @@ class FakeFileStore(FileStore):
         extra: list[tuple[str, bytes]],
     ) -> AsyncIterator[bytes]:
         return self._download_dir_gen(community_id, server_id, rel_path, extra=extra)
+
+    async def tally_export(
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        extra: list[tuple[str, bytes]],
+        max_members: int,
+        max_bytes: int,
+    ) -> ArchiveTally:
+        # Only the export counts its archive, and its tests use the shared fake.
+        raise AssertionError(
+            "tally_export is pinned on tests.servers.fakes.FakeFileStore"
+        )
 
     async def _download_dir_gen(
         self,
@@ -704,8 +759,16 @@ class FakeFileStore(FileStore):
 
     async def list_versions(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
-    ) -> list[str]:
-        return self._history(_canonical(rel_path))
+    ) -> list[FileVersion]:
+        path = _canonical(rel_path)
+        return [
+            FileVersion(
+                version_id=version_id,
+                size=len(self._retained(path, version_id) or b""),
+                origin=None,
+            )
+            for version_id in self._history(path)
+        ]
 
     async def read_version(
         self,
@@ -714,12 +777,15 @@ class FakeFileStore(FileStore):
         server_id: ServerId,
         rel_path: str,
         version_id: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         # Mirror Storage.read_file_version: serve the retained bytes; an unknown
         # (rel_path, version_id) is a missing version (404).
         data = self._retained(_canonical(rel_path), version_id)
         if data is None:
             raise ServerFileNotFoundError(str(server_id.value))
+        if max_bytes is not None and len(data) > max_bytes:
+            raise FileTooLargeError(rel_path)
         return data
 
     async def rollback(
@@ -729,6 +795,7 @@ class FakeFileStore(FileStore):
         server_id: ServerId,
         rel_path: str,
         version_id: str,
+        origin: VersionOrigin | None = None,
     ) -> None:
         self.rollbacks.append((rel_path, version_id))
         # Restore the retained bytes through write_file so rollback is itself
@@ -1192,11 +1259,14 @@ async def test_file_store_write_file_lands_on_the_file_a_spelling_names() -> Non
     )
 
     assert store.files == {"./notes.txt": b"new"}
-    assert await store.list_versions(
-        community_id=CommunityId(community),
-        server_id=ServerId(server_id),
-        rel_path="./notes.txt",
-    ) == ["v1"]
+    assert [
+        version.version_id
+        for version in await store.list_versions(
+            community_id=CommunityId(community),
+            server_id=ServerId(server_id),
+            rel_path="./notes.txt",
+        )
+    ] == ["v1"]
     # The observation list records the argument as passed, unchanged by any of it.
     assert store.writes == [("notes.txt", b"new")]
 
@@ -1333,11 +1403,14 @@ async def test_file_store_version_reads_answer_every_spelling() -> None:
     store.versions["f"] = ["v1"]
     store.version_bytes[("f", "v1")] = b"old-content"
 
-    assert await store.list_versions(
-        community_id=CommunityId(community),
-        server_id=ServerId(server_id),
-        rel_path="./f",
-    ) == ["v1"]
+    assert [
+        version.version_id
+        for version in await store.list_versions(
+            community_id=CommunityId(community),
+            server_id=ServerId(server_id),
+            rel_path="./f",
+        )
+    ] == ["v1"]
     assert (
         await store.read_version(
             community_id=CommunityId(community),
@@ -1371,11 +1444,14 @@ async def test_file_store_retain_if_changed_dedups_across_spellings() -> None:
     )
 
     assert store.retained == []
-    assert await store.list_versions(
-        community_id=CommunityId(community),
-        server_id=ServerId(server_id),
-        rel_path="f",
-    ) == ["v1"]
+    assert [
+        version.version_id
+        for version in await store.list_versions(
+            community_id=CommunityId(community),
+            server_id=ServerId(server_id),
+            rel_path="f",
+        )
+    ] == ["v1"]
 
 
 async def test_file_store_version_reads_span_the_spellings_of_one_history() -> None:
@@ -1410,11 +1486,14 @@ async def test_file_store_version_reads_span_the_spellings_of_one_history() -> N
     # And the listing answers an alias spelling with that ring. The order asserted
     # is the seeded list's own, not a merge of two seeds, so it holds however the
     # seeds are written.
-    assert await store.list_versions(
-        community_id=CommunityId(community),
-        server_id=ServerId(server_id),
-        rel_path="f//",
-    ) == ["v1", "v2"]
+    assert [
+        version.version_id
+        for version in await store.list_versions(
+            community_id=CommunityId(community),
+            server_id=ServerId(server_id),
+            rel_path="f//",
+        )
+    ] == ["v1", "v2"]
 
 
 @pytest.mark.parametrize("spellings", [("f", "./f"), ("./f", "f")])
@@ -2268,22 +2347,20 @@ def _props_writer(
     server_id: uuid.UUID,
     current: bytes | None,
     running_worker: uuid.UUID | None = None,
+    game_port: int | None = None,
 ) -> tuple[WriteFile, FakeFileStore, FakeControlPlane]:
     """A WriteFile over a server whose server.properties holds *current*."""
 
     uow = FakeUnitOfWork()
-    _seed(
-        uow,
-        _server(
-            community_id=community,
-            server_id=server_id,
-            desired=(DesiredState.RUNNING if running_worker else DesiredState.STOPPED),
-            observed=(
-                ObservedState.RUNNING if running_worker else ObservedState.STOPPED
-            ),
-            worker=running_worker,
-        ),
+    server = _server(
+        community_id=community,
+        server_id=server_id,
+        desired=(DesiredState.RUNNING if running_worker else DesiredState.STOPPED),
+        observed=(ObservedState.RUNNING if running_worker else ObservedState.STOPPED),
+        worker=running_worker,
     )
+    server.game_port = game_port
+    _seed(uow, server)
     store = FakeFileStore()
     if current is not None:
         store.files["server.properties"] = current
@@ -2328,6 +2405,88 @@ async def test_write_properties_leaving_platform_keys_alone_is_allowed() -> None
         content=incoming,
     )
     assert store.writes == [("server.properties", incoming)]
+
+
+@pytest.mark.parametrize(
+    ("game_port", "refused"),
+    [
+        pytest.param(25565, None, id="a server with a port"),
+        pytest.param(None, "enable-rcon", id="a server without one"),
+    ],
+)
+async def test_write_properties_compares_the_start_the_server_gets(
+    game_port: int | None, refused: str | None
+) -> None:
+    # Java 7, 8 and 11 throw on the colour code a digit short, so a server up
+    # to Minecraft 1.13.2 reads nothing from that line on. A start of a server
+    # with a port writes the port and RCON lines before it (issue #5050); one
+    # without a port starts without them.
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    current = b"motd=hi\n" + _CURRENT_PROPS.replace(b"motd=hi\n", b"")
+    use_case, store, _ = _props_writer(
+        community=community,
+        server_id=server_id,
+        current=current,
+        game_port=game_port,
+    )
+    incoming = current.replace(b"motd=hi", rb"motd=\uA7aWelcome")
+    write = use_case(
+        community_id=CommunityId(community),
+        server_id=ServerId(server_id),
+        rel_path="server.properties",
+        content=incoming,
+    )
+    if refused is None:
+        await write
+        assert store.writes == [("server.properties", incoming)]
+    else:
+        with pytest.raises(PlatformManagedKeyError) as excinfo:
+            await write
+        assert excinfo.value.key == refused
+        assert store.writes == []
+
+
+@pytest.mark.parametrize(
+    ("past", "refused"),
+    [(0, False), (1, True)],
+    ids=["a_start_leaves_it_at_4_mib", "a_start_takes_it_a_byte_past_4_mib"],
+)
+async def test_write_properties_a_start_would_take_past_4_mib_is_too_large(
+    past: int, refused: bool
+) -> None:
+    # The edit is at most 4 MiB, but each start of a server with a port writes
+    # its port and RCON lines, 109 bytes on port 25565, both before and after
+    # the file's other lines (issues #4769, #5050). A file that already holds
+    # those lines grows by 109 bytes. One that start would take past the 4 MiB
+    # the Worker reads is refused, as one past 4 MiB is, and the file stays as
+    # it was (#5125).
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    use_case, store, _ = _props_writer(
+        community=community,
+        server_id=server_id,
+        current=_CURRENT_PROPS,
+        game_port=25565,
+    )
+    keys = _CURRENT_PROPS.replace(b"rcon.password=tok", b"rcon.password=" + b"p" * 43)
+    size = MAX_EDIT_BYTES - 109 + past
+    incoming = keys + b"#" * (size - len(keys) - 1) + b"\n"
+
+    async def _write() -> None:
+        await use_case(
+            community_id=CommunityId(community),
+            server_id=ServerId(server_id),
+            rel_path="server.properties",
+            content=incoming,
+        )
+
+    if refused:
+        with pytest.raises(FileTooLargeError):
+            await _write()
+        assert store.files == {"server.properties": _CURRENT_PROPS}
+        assert store.writes == []
+    else:
+        await _write()
+        assert store.writes == [("server.properties", incoming)]
 
 
 async def test_write_properties_dropping_rcon_port_is_refused() -> None:
@@ -2627,7 +2786,7 @@ async def test_write_running_versions_prior_authoritative_content() -> None:
 
     # A version of the pre-edit content is now retained (history is non-empty),
     # and rolling back to it once at rest restores the prior bytes.
-    versions = await ListFileVersions(uow=uow, file_store=store)(
+    versions = await ListFileVersions(uow=uow, file_store=store, users=_NO_USERS)(
         community_id=CommunityId(community),
         server_id=ServerId(server_id),
         rel_path="ops.json",
@@ -2641,7 +2800,7 @@ async def test_write_running_versions_prior_authoritative_content() -> None:
         community_id=CommunityId(community),
         server_id=ServerId(server_id),
         rel_path="ops.json",
-        version_id=versions[0],
+        version_id=versions[0].version.version_id,
     )
     assert store.files["ops.json"] == b"rcon=old"
 
@@ -2680,7 +2839,7 @@ async def test_write_running_repeated_edits_retain_one_authoritative_version() -
     # version — the rest were deduped against it.
     assert [d[0] for d in cp.dispatched] == ["edit_file"] * 15
     assert store.retained == [("ops.json", b"rcon=old")]
-    versions = await ListFileVersions(uow=uow, file_store=store)(
+    versions = await ListFileVersions(uow=uow, file_store=store, users=_NO_USERS)(
         community_id=CommunityId(community),
         server_id=ServerId(server_id),
         rel_path="ops.json",
@@ -3241,12 +3400,15 @@ async def test_history_lists_versions() -> None:
     )
     store = FakeFileStore()
     store.versions["f"] = ["v2", "v1"]
-    use_case = ListFileVersions(uow=uow, file_store=store)
-    assert await use_case(
-        community_id=CommunityId(community),
-        server_id=ServerId(server_id),
-        rel_path="f",
-    ) == ["v2", "v1"]
+    use_case = ListFileVersions(uow=uow, file_store=store, users=_NO_USERS)
+    assert [
+        listed.version.version_id
+        for listed in await use_case(
+            community_id=CommunityId(community),
+            server_id=ServerId(server_id),
+            rel_path="f",
+        )
+    ] == ["v2", "v1"]
 
 
 async def test_read_version_returns_retained_bytes() -> None:
@@ -5167,7 +5329,12 @@ class _BodyReadTrapFileStore(FakeFileStore):
     """
 
     async def read_file(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         raise AssertionError(f"read the whole body of {rel_path!r}")
 
@@ -5727,12 +5894,20 @@ async def test_search_by_name_returns_a_dirent_no_download_can_fetch() -> None:
 
     class _RefusingLeafFileStore(FakeFileStore):
         async def read_file(
-            self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+            self,
+            *,
+            community_id: CommunityId,
+            server_id: ServerId,
+            rel_path: str,
+            max_bytes: int | None = None,
         ) -> bytes:
             if rel_path == "config/outside.txt":
                 raise InvalidFilePathError(rel_path)
             return await super().read_file(
-                community_id=community_id, server_id=server_id, rel_path=rel_path
+                community_id=community_id,
+                server_id=server_id,
+                rel_path=rel_path,
+                max_bytes=max_bytes,
             )
 
     community, server_id = uuid.uuid4(), uuid.uuid4()
@@ -6322,7 +6497,7 @@ async def test_platform_key_comparison_does_not_block_the_event_loop(
     release = threading.Event()
 
     def blocking_compare(
-        current: bytes, incoming: bytes, *, at_rest: bool
+        current: bytes, incoming: bytes, *, at_rest: bool, seeded: bool
     ) -> list[str]:
         comparing.set()
         assert release.wait(timeout=10), "the event loop never ran while comparing"
@@ -6431,7 +6606,9 @@ async def test_delete_root_properties_over_the_edit_cap_is_allowed(
     store.files["server.properties"] = oversized
     compared: list[tuple[bytes, bytes]] = []
 
-    def record_compare(current: bytes, incoming: bytes, *, at_rest: bool) -> list[str]:
+    def record_compare(
+        current: bytes, incoming: bytes, *, at_rest: bool, seeded: bool
+    ) -> list[str]:
         compared.append((current, incoming))
         return []
 

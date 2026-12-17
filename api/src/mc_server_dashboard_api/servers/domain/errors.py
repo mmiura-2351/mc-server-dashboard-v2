@@ -630,6 +630,17 @@ class UploadBusyError(ServerError):
     """
 
 
+class InsufficientStorageError(ServerError):
+    """The API's temporary directory filled while an import spilled the archive's
+    members there (issue #5056).
+
+    The disk or its quota is full (``ENOSPC`` or ``EDQUOT``), before the server
+    row is created, so nothing is left behind. An operator frees space, and the
+    same import then succeeds. The use case logs a WARNING naming the errno and
+    the directory; the edge maps this to 507 ``insufficient_storage``.
+    """
+
+
 class FileAlreadyExistsError(ServerError):
     """A rename targeted a destination path that already exists (issue #259).
 
@@ -675,6 +686,16 @@ class ServerFileStorageUnavailableError(ServerError):
     #4231), and a removal deletes its jar before its row. A file delete or rename
     interrupted after its mutation answers a repeat with a 404 or a 409 that
     shows what stands.
+    """
+
+
+class FileOriginNotRecordedError(ServerError):
+    """A running edit landed, but recording who made it hit a store outage (#4989).
+
+    The Worker applied the edit; only the user on the version it replaced was not
+    written, so that version lists with no origin. The write route answers 503
+    ``storage_unavailable``, as for any store outage, and audits the edit as made.
+    A repeat is safe, but records no user: its retain finds that version unchanged.
     """
 
 
@@ -811,11 +832,38 @@ class BackupUnreadableError(ServerError):
     the cap, or that the archive is missing. The sweep and the restore log it, so
     an operator can tell the cases apart; no answer carries it (issue #3975). It
     is ``None`` for a backup already recorded ``UNREADABLE``.
+
+    ``refusal`` is the cause the restore's answer names, as its problem
+    ``detail``, fixed text for the user: a root ``server.properties`` past
+    4 MiB, which a backup the platform writes holds when its working set did
+    (issue #5065), and one the platform keys would take past it, at the
+    restore or at the server's next start (:class:`RestoredPropertiesTooLargeError`,
+    issue #5115). ``None`` for any
+    other.
     """
 
-    def __init__(self, storage_ref: str, *, why: str | None = None) -> None:
+    def __init__(
+        self, storage_ref: str, *, why: str | None = None, refusal: str | None = None
+    ) -> None:
         super().__init__(storage_ref)
         self.why = why
+        self.refusal = refusal
+
+
+class RestoredPropertiesTooLargeError(BackupUnreadableError):
+    """A restore would leave a root ``server.properties`` past 4 MiB (issue #5115).
+
+    The backup's own file is at most 4 MiB, but the platform keys the restore
+    re-applies (this server's port, its RCON keys and its resource pack), or
+    the port and RCON lines the server's next start writes before and after
+    its other lines, with a fresh RCON password (issues #4769, #5050), would
+    take it past 4 MiB, the most the Worker
+    reads and writes at start. The restore refuses
+    it before anything is published, with the answer and the ``refusal`` an
+    unreadable backup's past-4-MiB file gets. Unlike that one, it is not marked
+    ``UNREADABLE``: the cause is this server's keys as much as the archive, and
+    the integrity sweep, which reads the archive alone, would revise the mark.
+    """
 
 
 class BackupStorageUnavailableError(ServerError):
@@ -853,17 +901,86 @@ class InvalidBackupArchiveError(ServerError):
 
 
 class InvalidExportMetadataError(ServerError):
-    """A server-import archive carried a missing/malformed ``export_metadata.json``.
+    """A server-import archive carried a malformed ``export_metadata.json``.
 
-    The import (issue #274) reads the descriptor from the uploaded zip's root and
+    The import (issue #274) reads the descriptor from the uploaded zip and
     validates its ``format`` version and required fields before creating anything.
-    A missing or oversized metadata member, malformed JSON, an unsupported format
+    An oversized metadata member, malformed JSON, an unsupported format
     version (legacy incompatibility is loud, not silent), or a missing field is
-    rejected; the edge maps this to 422. A body or member the zip reader cannot
-    read is :class:`UnreadableArchiveError` instead (issue #3769). The
+    rejected; the edge maps this to 422. An archive with no descriptor is a
+    foreign one (:class:`ImportSourceError`, issue #4988). A body or member the
+    zip reader cannot read is :class:`UnreadableArchiveError` instead (issue
+    #3769). The
     ``server_type`` /
     ``mc_version`` themselves are validated downstream by the shared create path
     (the version validator), which yields its own distinct 422 reasons.
+    """
+
+
+class ImportSourceError(ServerError):
+    """An import whose archive and request do not say what to import (#4988).
+
+    ``reason`` is the 422 problem reason the edge renders:
+    ``descriptor_present`` for an archive that carries ``export_metadata.json``
+    sent with a ``server_type`` or an ``mc_version``, which the descriptor
+    names itself; ``missing_server_type`` and ``missing_mc_version`` for an
+    archive without one sent without that field, which could not be detected
+    from the archive either; and
+    ``unrecognized_archive_layout`` for an archive without one that holds
+    neither a server folder nor a world. The import refuses each before the
+    server row is created.
+    """
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class InvalidModpackIndexError(ServerError):
+    """A ``.mrpack``'s ``modrinth.index.json`` is missing or not the format's (#4987).
+
+    No index at the archive's root, an index that is not JSON, a
+    ``formatVersion`` other than ``1``, a ``game`` other than ``minecraft``, no
+    ``minecraft`` dependency, or a file entry without a path, a SHA-512, a size
+    or a download URL, or two entries with one path. The creation refuses it
+    before the server row is created. The edge maps this to 422
+    ``invalid_modpack_index``.
+    """
+
+
+class UnsupportedModpackLoaderError(ServerError):
+    """A ``.mrpack`` asks for a loader the platform runs no server for (#4987).
+
+    ``loaders`` are the dependency ids of the pack's index other than
+    ``minecraft``, sorted, so the message can name them: none, two, or one other
+    than ``fabric-loader`` and ``forge``. The edge maps this to 422
+    ``unsupported_modpack_loader``.
+    """
+
+    def __init__(self, loaders: list[str]) -> None:
+        super().__init__(", ".join(loaders))
+        self.loaders = loaders
+
+
+class ModpackHostNotAllowedError(ServerError):
+    """A ``.mrpack`` file has no HTTPS download URL on an allowed host (#4987).
+
+    ``host`` is the host of the file's first URL, ``""`` when it names none.
+    Refused before any download. The edge maps this to 422
+    ``modpack_host_not_allowed``.
+    """
+
+    def __init__(self, host: str) -> None:
+        super().__init__(host)
+        self.host = host
+
+
+class ModpackTooLargeError(ServerError):
+    """A ``.mrpack`` asks for more than a creation fetches (#4987).
+
+    Its index is over its size cap, it lists more files than the cap, or its
+    files are, or download to, more bytes than the cap. The edge maps this to
+    413 ``modpack_too_large``.
     """
 
 
@@ -876,6 +993,39 @@ class ExportMetadataTooLargeError(ServerError):
     before it streams anything, and so does its download grant's pre-flight. The
     owner decided an export never drops plugin rows to fit. The edge maps it to
     409 ``export_metadata_too_large``.
+    """
+
+
+class ExportTooManyFilesError(ServerError):
+    """The server's export would hold more members than the import reads.
+
+    The import reads at most 10,000 members, its ``export_metadata.json``
+    among them, so the export of more than 9,999 files would be refused at
+    import (issue #4988). The export refuses it instead, before it streams
+    anything, and so does its download grant's pre-flight. The edge maps it to
+    409 ``export_too_many_files``.
+    """
+
+
+class ExportTooLargeError(ServerError):
+    """The server's export would decompress to more bytes than the import reads.
+
+    The import reads members that decompress to at most 8 GiB, its
+    ``export_metadata.json`` among them, so the export of files that take more
+    than 8 GiB less the descriptor would be refused at import (issue #4988).
+    The export refuses it instead, before it streams anything, and so does its
+    download grant's pre-flight. The edge maps it to 409 ``export_too_large``.
+    """
+
+
+class ExportTooManySchedulesError(ServerError):
+    """The server has more schedules than the import re-creates.
+
+    The import reads at most 1,000 schedule entries from the descriptor, so the
+    export of a server with more would be refused at import (issue #4988). The
+    export refuses it instead, before it streams anything, and so does its
+    download grant's pre-flight. The edge maps it to 409
+    ``export_too_many_schedules``.
     """
 
 
@@ -919,6 +1069,23 @@ class GroupAttachmentNotFoundError(ServerError):
     """A detach targeted a group/server pair that is not attached (issue #276).
 
     The edge maps this to 404.
+    """
+
+
+class PlayerNotFoundError(ServerError):
+    """No Java Edition account has the looked-up username (issue #4984).
+
+    The edge maps this to 404 ``player_not_found``.
+    """
+
+
+class PlayerLookupFailedError(ServerError):
+    """The player directory could not answer a username lookup (issue #4984).
+
+    Any answer from Mojang but a profile or "no such name": another status, a
+    transport error, an SSRF refusal, or a body too large or malformed to read.
+    The edge maps this to 502 ``player_lookup_failed``, as a catalog upstream
+    failure is 502 ``catalog_upstream_failed``.
     """
 
 

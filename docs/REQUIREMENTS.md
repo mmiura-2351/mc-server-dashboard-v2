@@ -95,6 +95,7 @@ but not built.
 - Runtime data staging between authoritative storage and stateless Workers.
 - File management (including extended file operations) and server ZIP
   import/export.
+- Creating a server from a Modrinth modpack (FR-SRV-6).
 - Backup management, including backup upload/download (off-host).
 - OP / whitelist player groups synced to the server.
 - Version management, version-catalog admin, and JAR pool garbage collection.
@@ -326,6 +327,12 @@ Requirements:
   state.
 - FR-SRV-5: Server commands (e.g. RCON) issued via the API are forwarded to the
   owning Worker over the control plane.
+- FR-SRV-6: A member with the permission to create a server can create one from
+  a Modrinth modpack (`.mrpack`) for Fabric or Forge, uploaded or picked from a
+  search of Modrinth. The server takes the pack's type and version, the pack's
+  mods become its plugins, and the pack's files are downloaded from Modrinth's
+  CDN and checked against the SHA-512 the pack gives (docs/dev/DEPLOYMENT.md
+  Section 13).
 
 ### 6.6 Execution Backends & ExecutionDriver
 
@@ -466,7 +473,9 @@ the snapshot and gives up what that snapshot would have saved.
   the authoritative Storage copy when the server is stopped, and route to the
   Worker's live working set (over the control plane) when it is running.
 - FR-FILE-3: Each file edit is versioned: the system retains prior versions and
-  can roll a file back to any retained version.
+  can roll a file back to any retained version. A version captured by a Files
+  edit, upload, delete or rollback records who made the change that replaced
+  it, and through which operation, and the file history shows them.
 - FR-FILE-4: Path-traversal protection is enforced inside the Storage adapter and
   on any Worker-side file access.
 
@@ -536,7 +545,8 @@ the snapshot and gives up what that snapshot would have saved.
   control plane and made available to clients in real time.
 - FR-MON-2: Server log output is streamed from the Worker to the API and relayed
   to subscribed clients.
-- FR-MON-3: Basic runtime metrics (e.g. up/down, resource usage if available)
+- FR-MON-3: Basic runtime metrics (e.g. up/down, resource usage if available,
+  and the player count and the players' names when the server gives them)
   are reported by Workers.
 - FR-MON-4: Real-time delivery degrades gracefully: if the real-time transport
   is down, REST endpoints still function and clients simply miss live updates.
@@ -667,8 +677,11 @@ Authoritative codes are `<resource>:<action>` (FR-AUTHZ-3):
 - **File version history** — **not a database entity.** File versioning is a
   Storage-layer mechanism: prior content is retained as immutable blobs under
   `versions/<rel-path>/<version-id>` (STORAGE.md Section 5, DATABASE.md
-  Section 8). Version ids are monotonic and time-derived; mutation attribution
-  is available via **AuditLog** (`file:write` / `file:rollback` events) but is
-  not joinable to a specific version id.
+  Section 8). Version ids are monotonic and time-derived. Attribution is
+  recorded with the version, still not in the database: a `<version-id>.meta`
+  sidecar beside it holds the acting user's id and the audit operation code of
+  the change that replaced it, and the username is resolved from that id at
+  read time. A version without one is "not recorded". **AuditLog** rows
+  (`file:write` / `file:rollback` events) are not joinable to a version id.
 - **AuditLog** — activity trail.
 - **RefreshToken** — persisted session token.

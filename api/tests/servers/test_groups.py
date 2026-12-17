@@ -40,6 +40,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerNotFoundError,
     WorkingSetSeedFailedError,
 )
+from mc_server_dashboard_api.servers.domain.file_store import FileVersion, VersionOrigin
 from mc_server_dashboard_api.servers.domain.groups import (
     DEFAULT_OP_LEVEL,
     GroupId,
@@ -534,7 +535,7 @@ async def test_at_rest_change_that_leaves_the_file_unchanged_writes_nothing(
             community_id=_COMMUNITY, group_id=group.id, server_id=server.id
         )
 
-    async def state() -> tuple[bytes, list[str], int]:
+    async def state() -> tuple[bytes, list[FileVersion], int]:
         return (
             await fs.read_file(
                 community_id=_COMMUNITY, server_id=server.id, rel_path="ops.json"
@@ -576,6 +577,7 @@ class _MiddleFailFileStore(FakeFileStore):
         server_id: ServerId,
         rel_path: str,
         content: bytes | BinaryIO,
+        origin: VersionOrigin | None = None,
     ) -> None:
         if server_id == self._fail_for:
             raise RuntimeError("forced storage write failure")

@@ -644,6 +644,42 @@
         "title": "BackupStatisticsResponse",
         "type": "object"
       },
+      "Body_create_server_from_modpack_api_communities__community_id__servers_modpack_post": {
+        "properties": {
+          "accept_eula": {
+            "default": false,
+            "title": "Accept Eula",
+            "type": "boolean"
+          },
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          },
+          "memory_limit_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Limit Mb"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "name"
+        ],
+        "title": "Body_create_server_from_modpack_api_communities__community_id__servers_modpack_post",
+        "type": "object"
+      },
       "Body_import_server_api_communities__community_id__servers_import_post": {
         "properties": {
           "file": {
@@ -651,10 +687,32 @@
             "title": "File",
             "type": "string"
           },
+          "mc_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mc Version"
+          },
           "name": {
             "minLength": 1,
             "title": "Name",
             "type": "string"
+          },
+          "server_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server Type"
           }
         },
         "required": [
@@ -894,6 +952,8 @@
       "CatalogInstallRequest": {
         "properties": {
           "project_id": {
+            "maxLength": 64,
+            "minLength": 1,
             "title": "Project Id",
             "type": "string"
           },
@@ -1405,6 +1465,7 @@
           "cron": {
             "anyOf": [
               {
+                "maxLength": 1024,
                 "type": "string"
               },
               {
@@ -1700,6 +1761,62 @@
         "title": "FileEntryKind",
         "type": "string"
       },
+      "FileVersionResponse": {
+        "description": "One retained version: the content from before a change, with who made\nthat change and how (issue #4989).",
+        "properties": {
+          "changed_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed By"
+          },
+          "changed_by_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed By Username"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "version_id": {
+            "title": "Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version_id",
+          "size",
+          "changed_by",
+          "changed_by_username",
+          "operation"
+        ],
+        "title": "FileVersionResponse",
+        "type": "object"
+      },
       "FileVersionsResponse": {
         "properties": {
           "path": {
@@ -1708,7 +1825,7 @@
           },
           "versions": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/FileVersionResponse"
             },
             "title": "Versions",
             "type": "array"
@@ -2302,6 +2419,116 @@
         "title": "MissingRegionDirectoryResponse",
         "type": "object"
       },
+      "ModpackCatalogCreateRequest": {
+        "description": "A pack's version on Modrinth to create a server from (issue #4987).\n\n``project_id`` is the project's id or slug.",
+        "properties": {
+          "accept_eula": {
+            "default": false,
+            "title": "Accept Eula",
+            "type": "boolean"
+          },
+          "memory_limit_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Limit Mb"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "project_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Project Id",
+            "type": "string"
+          },
+          "version_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "project_id",
+          "version_id"
+        ],
+        "title": "ModpackCatalogCreateRequest",
+        "type": "object"
+      },
+      "ModpackServerResponse": {
+        "properties": {
+          "modpack": {
+            "$ref": "#/components/schemas/ModpackSummary"
+          },
+          "server": {
+            "$ref": "#/components/schemas/ServerResponse"
+          }
+        },
+        "required": [
+          "server",
+          "modpack"
+        ],
+        "title": "ModpackServerResponse",
+        "type": "object"
+      },
+      "ModpackSummary": {
+        "description": "What a creation from a modpack did (issue #4987).\n\n``loader`` and ``loader_version`` are what the pack asked for; the server\nruns the loader build the platform resolves. ``mods`` counts the plugin rows\nmade, ``client_only`` those of them not deployed, ``files`` the other files\nwritten and ``skipped`` the client-only files not fetched.",
+        "properties": {
+          "client_only": {
+            "title": "Client Only",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "loader": {
+            "title": "Loader",
+            "type": "string"
+          },
+          "loader_version": {
+            "title": "Loader Version",
+            "type": "string"
+          },
+          "mods": {
+            "title": "Mods",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "version_id": {
+            "title": "Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version_id",
+          "loader",
+          "loader_version",
+          "mods",
+          "client_only",
+          "files",
+          "skipped"
+        ],
+        "title": "ModpackSummary",
+        "type": "object"
+      },
       "PlatformAdminRequest": {
         "properties": {
           "grant": {
@@ -2707,6 +2934,7 @@
           "cron": {
             "anyOf": [
               {
+                "maxLength": 1024,
                 "type": "string"
               },
               {
@@ -4243,6 +4471,7 @@
           "cron": {
             "anyOf": [
               {
+                "maxLength": 1024,
                 "type": "string"
               },
               {
@@ -7683,6 +7912,258 @@
         "summary": "Set Member Roles"
       }
     },
+    "/api/communities/{community_id}/modpacks/projects/{project_id_or_slug}": {
+      "get": {
+        "description": "A modpack project on Modrinth and every version of it (server:create, #4987).\n\nEach version carries its ``loaders`` and ``game_versions``. A version for a\nloader no server type runs is listed too; a creation from it is 422\n``unsupported_modpack_loader``. An id over 64 characters is a 422 before\nModrinth is asked. 404 ``catalog_project_not_found`` when\nModrinth has no such project, 502 ``catalog_upstream_failed`` when it fails.",
+        "operationId": "get_modpack_project_api_communities__community_id__modpacks_projects__project_id_or_slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "community_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Community Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id_or_slug",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Project Id Or Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogProjectDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid credential"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Modpack Project"
+      }
+    },
+    "/api/communities/{community_id}/modpacks/search": {
+      "get": {
+        "description": "Search Modrinth for modpacks to create a server from (server:create, #4987).\n\nThe hits are modpack projects with a version for Fabric or Forge, the\nloaders a pack can make a server of. A ``q`` over 256 characters is a 422\nbefore Modrinth is asked. 502 ``catalog_upstream_failed`` when Modrinth\nfails.",
+        "operationId": "search_modpacks_api_communities__community_id__modpacks_search_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "community_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Community Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 256,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogSearchListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid credential"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Search Modpacks"
+      }
+    },
+    "/api/communities/{community_id}/player-profiles/{username}": {
+      "get": {
+        "description": "The Java Edition account that has ``username``, for the add-player form.\n\nAnswers the account's uuid and its own spelling of the name. Nothing is\nstored and the read is not audited.",
+        "operationId": "look_up_player_api_communities__community_id__player_profiles__username__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "community_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Community Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "title": "Username",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayerResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid credential"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Look Up Player"
+      }
+    },
     "/api/communities/{community_id}/roles": {
       "get": {
         "operationId": "list_roles_api_communities__community_id__roles_get",
@@ -8194,7 +8675,7 @@
     },
     "/api/communities/{community_id}/servers/import": {
       "post": {
-        "description": "Import a whole server from a ZIP export (server:create, issue #274).\n\nMultipart: the ``file`` is the export zip; ``name`` comes from the request (the\nname is NOT taken from the metadata, so the usual uniqueness 409 applies). The\narchive's ``export_metadata.json`` is parsed and validated (wrong/missing format\nor malformed -> 422 ``invalid_export_metadata``; the server_type/version run the\nSAME create-path validator). A row is created with an auto-assigned game port\n(#243); ``accept_eula`` is never implied. The archive contents then publish as\nthe initial working set through the hardened extraction (zip-slip / size / entry\ncaps -> 413 / 422). A publish failure after the row commits is 503\n``seed_failed``: the row cannot start, as its working set is only what was\nwritten (issue #4065); delete it and import again. The 503 carries a\n``server_id`` only while the row still exists: once the import's lifecycle\nlock is lost, a delete can remove the server, which leaves nothing to delete\n(issue #4416).\n\n**The caps (issue #4988).** An archive whose members decompress to more than\n8 GiB in all, the size a backup is held to, or that holds more than 10,000\nmembers, directories and ``export_metadata.json`` included, is 413\n``file_too_large``, refused before the row is created. So is a file part over\n8,618,803,200 bytes, which is what the export writes of a working set at both\ncaps whose data deflate cannot shrink: 8 GiB, plus 8 MiB, plus 2 KiB for each\nmember. The request body limit is that plus 1 MiB of multipart envelope. A\nzip directory larger than 10,000 members' (2 KiB each) is refused the same\nway, before the archive is opened, and so is a root ``server.properties``\nover 4 MiB, the most the Worker reads.\n\n**An archive that does not read (issue #3769).** A body the zip reader fails\non \u2014 not a zip at all, cut short, damage the reader detects in a member, or an\nencrypted member, the metadata included \u2014 is 422 ``invalid_archive``, refused\nbefore the row is created, so nothing is left behind.\n\n**No directory may stand at the root ``server.properties`` path (issue\n#2869).** A member named ``server.properties/\u2026`` would publish that name as a\ndirectory, which the platform's own writes cannot survive; it is 422\n``platform_managed_path``, the same answer the files-API doors give. Like every\nother archive rejection it fires before the row is created, so nothing is left\nbehind. Only the ROOT name is guarded: a nested\n``backups/server.properties/\u2026`` member is ordinary user data.\n\n**The generation marker's name is reserved (issue #3433).** A member at a\nroot name starting ``.mcsd_generation`` \u2014 the Worker's generation marker \u2014 or\nunder one is 422 ``reserved_name``, refused before the row is created rather\nthan dropped. A same-named member deeper in the tree is ordinary user data.\n\n**The member-name rule (issue #3973).** A member more than 128 directory\nlevels deep (the root is level 0 and only directories count) is 422\n``path_too_deep``, one with a component past 255 bytes in UTF-8\n``name_too_long`` and one with a path past 847 bytes ``path_too_long``,\nrefused before the row is created. The characters the files-API writes refuse\nare not refused here: an export carries the names its working set held,\nexcept that it leaves out a file or directory whose own name carries a C0\ncontrol character or DEL, and a name that is not UTF-8 (a directory with\neverything below it, either way), and logs a ``WARNING`` naming each\n(issues #4814, #4991, #4586). A\nmember whose name carries a C0 control character or DEL, which the write that\npublishes the member refuses (STORAGE.md Section 6), is 422\n``invalid_archive``, refused before the row is created too (issue #4008),\nand so is a member that names the working-set\nroot, ``.`` say (issue #4002), or one below a path another member is the file\nat, ``a/b`` beside ``a`` (issue #4255).\n\nA racer taking the auto-assigned game port between the assignment and the\ncommit that inserts the row makes the import pick a port again, once (issue\n#4544); a second loss is 409 ``port_taken``. A racer taking the slug there is\n409 ``slug_taken``, and an exhausted slug retry budget is 503\n``slug_exhausted`` (issue #3022) \u2014 the same answers create gives for the same\nconditions.\n\n**Only a few archive uploads at a time (issue #3912).** This route reads the\narchive on the small pool the backup upload and the files upload's extract\nvalidate on, and counts toward the limit they share: at most four archive\nuploads at a time across the three routes. One past that is 503\n``upload_busy``, refused before its body is read, with no server\ncreated; sending it again shortly is the remedy.\n\n**The name is checked first (issue #3988).** A ``name`` the server-name rule\nrefuses, one over 100 characters included (issue #3915), is 422\n``invalid_server_name``, before a slot is taken or the archive is read.\n\n**Plugin entries are checked (issue #3988).** A plugin entry of the metadata\nwhose ``filename`` the plugin upload's rule refuses once sanitized, such as\none over 246 bytes in UTF-8 (issue #4232), or whose ``rel_path`` is no safe\nrelative path, is 422 ``invalid_export_metadata``, refused before the row is\ncreated. So is one whose ``rel_path`` is not ``<content dir>/<name>`` for the\narchive's server type (``mods/`` or ``plugins/``; a vanilla archive carries\nnone), whose ``<name>``, less the ``.disabled`` a disabled plugin's carries,\nis over 246 bytes (issue #4232), whose ``rel_path`` is another entry's, whose\n``loader_type``, ``source`` or ``side`` is not one of its values, or which\ncarries a NUL or a lone surrogate in a field stored as it is given, at any\ndepth (issue #4002); the file name and the display name are made to fit\ninstead. An entry's ``\"display_name\": null`` is taken as a missing one. An\nentry whose ``size_bytes`` is neither ``null`` nor a 64-bit integer, whose\n``sha256`` is over 64 characters, whose ``checksum_sha512`` is over 2,692 bytes\nin UTF-8, or which carries a NaN or an infinity in a JSON field, at any depth,\nis refused the same way (issue #4262), and so is one with a field nested more\nthan 8 levels deep, a scalar counted as one level and each list or object\naround it as one more (issue #4332).",
+        "description": "Import a whole server from a ZIP export, or from a ZIP of a server folder\nor a world (server:create, issues #274, #4988).\n\nMultipart: the ``file`` is the zip; ``name`` comes from the request (the\nname is NOT taken from the metadata, so the usual uniqueness 409 applies). The\narchive's ``export_metadata.json`` is parsed and validated (wrong/missing format\nor malformed -> 422 ``invalid_export_metadata``; the server_type/version run the\nSAME create-path validator). A row is created with an auto-assigned game port\n(#243); ``accept_eula`` is never implied. The archive contents then publish as\nthe initial working set through the hardened extraction (zip-slip / size / entry\ncaps -> 413 / 422). A publish failure after the row commits is 503\n``seed_failed``: the row cannot start, as its working set is only what was\nwritten (issue #4065); delete it and import again. The 503 carries a\n``server_id`` only while the row still exists: once the import's lifecycle\nlock is lost, a delete can remove the server, which leaves nothing to delete\n(issue #4416).\n\n**Where the server is in the archive (issue #4988).** It is read from R:\nthe archive's root, or its single top-level directory when the root holds\nno file and exactly one directory other than ``__MACOSX`` (a directory\nentry counts). Members outside R are left out, and every member below it is\nwritten at its path relative to R. The descriptor is the\n``export_metadata.json`` at R, so an export extracted and zipped again\ninside a folder still imports as an export, and is never written.\n\n**An archive with no descriptor (issue #4988).** It is a server folder or a\nworld from elsewhere, and the optional ``server_type`` and ``mc_version``\nfields name what it is: the edition is ``java``, and both pass the create's\nvalidators (422 ``invalid_server_type``, 422 ``unknown_version``, 503\n``catalog_unavailable``). A field left out is detected from the archive,\nand passes the same validators: the type from the names of a server\nfolder's files below R (forge, fabric or paper by the files their\ninstallers or first start write, vanilla with no jar in ``mods/`` or\n``plugins/``; a world, and a NeoForge or Quilt folder, give none), and the\nversion from ``Data.Version.Name`` in the ``level.dat`` of the world\n``level-name`` names (``world`` without one), read within bounds: 16 MiB,\n512 levels of nesting and 1,000,000 tags. A field sent is used as it is.\nOne neither sent nor detected is 422 ``missing_server_type`` or 422\n``missing_mc_version``. An archive with a descriptor sent with either field\nis 422 ``descriptor_present``: the descriptor names them. With\n``server.properties`` at R it is a server folder, written as it is; else\nwith ``level.dat`` at R a world, each member written under ``world/``, the\ndefault ``level-name``; else 422 ``unrecognized_archive_layout``. Either\nway a root ``__MACOSX/`` is left out. The server.properties gets this\nserver's port and RCON keys as an export's does, and a world gets one that\nholds only the platform keys. Each ``.jar`` or ``.jar.disabled`` directly in\nthe type's content directory gets a plugin row from its own bytes, as a\nbackup restore gives one, and one over 512 MiB, the plugin upload's cap, is\n413 ``file_too_large``. An empty field is taken as an absent one. Each of\nthese is refused before the row is created. The answers come in this\norder: an archive that does not read, the descriptor and the fields, the\nlayout, the type, every member, then the version, which is read from the\nmembers once they are judged.\n\n**The caps (issue #4988).** An archive whose members decompress to more than\n8 GiB in all, the size a backup is held to, or that holds more than 10,000\nmembers, directories and ``export_metadata.json`` included, is 413\n``file_too_large``, refused before the row is created. So is a file part over\n8,618,803,200 bytes, which is what the export writes of a working set at both\ncaps whose data deflate cannot shrink: 8 GiB, plus 8 MiB, plus 2 KiB for each\nmember. The request body limit is that plus 1 MiB of multipart envelope. A\nzip directory larger than 10,000 members' (2 KiB each) is refused the same\nway, before the archive is opened, and so is a root ``server.properties``\nover 4 MiB, the most the Worker reads, or one the platform keys would take\nover 4 MiB, as the import and the server's first start write them (issue\n#5115).\n\n**The source's settings (issue #4988).** The metadata's ``config`` and\n``backup_retention`` become the new server's; an archive without them gets\nthis deployment's defaults. A ``config`` that is not an object, breaks the\nbounds a create's is held to (64 KiB, 8 levels, no ``null``, finite\nnumbers) or carries a NUL or a lone surrogate, and a ``backup_retention``\nthat is no retention policy, are 422 ``invalid_export_metadata``, refused\nbefore the row is created. The keys only a start writes\n(``resolved_jar_sha256``, ``resolved_jar_source``,\n``delivered_jar_sha256``) are dropped, as a create drops them. A value a\ncreate would refuse with 422 -- ``backup_interval_hours``, and a\n``snapshot_interval_seconds``, ``memory_limit_mb`` or ``cpu_millis`` of a\nbad shape or out of range, such as a memory limit over this deployment's\n``memory_limit.max_mb`` -- is dropped instead, with a ``WARNING`` naming\nthe key, and this deployment's default applies. So is a\n``backup_retention`` with a count over 10,000, which leaves no policy.\n\n**The source's schedules (issue #4988).** Each of the metadata's\n``schedules`` becomes one of the new server's, created **disabled**, so the\ncopy runs nothing on the source's timetable until someone enables it. Each\nis held to every rule a schedule create holds its request to: the cadence,\nthe cron expression in its timezone, the action and its payload, the\nname's length, and no two with one name. An entry that fails, or more than\n1,000 entries, is 422 ``invalid_export_metadata``, refused before the row is\ncreated. The schedules are added in the transaction that adds the row, so\na failure leaves neither. An entry's ``enabled``, and any id, author or run\ntime it carries, are not read. The caller needs ``server:create`` only: the\nschedules are the new server's own, and disabled.\n\n**An archive that does not read (issue #3769).** A body the zip reader fails\non \u2014 not a zip at all, cut short, damage the reader detects in a member, or an\nencrypted member, the metadata included \u2014 is 422 ``invalid_archive``, refused\nbefore the row is created, so nothing is left behind.\n\n**No directory may stand at the root ``server.properties`` path (issue\n#2869).** A member named ``server.properties/\u2026`` would publish that name as a\ndirectory, which the platform's own writes cannot survive; it is 422\n``platform_managed_path``, the same answer the files-API doors give. Like every\nother archive rejection it fires before the row is created, so nothing is left\nbehind. Only the ROOT name is guarded: a nested\n``backups/server.properties/\u2026`` member is ordinary user data.\n\n**The generation marker's name is reserved (issue #3433).** A member at a\nroot name starting ``.mcsd_generation`` \u2014 the Worker's generation marker \u2014 or\nunder one is 422 ``reserved_name``, refused before the row is created rather\nthan dropped. A same-named member deeper in the tree is ordinary user data.\n\n**The member-name rule (issue #3973).** A member more than 128 directory\nlevels deep (the root is level 0 and only directories count) is 422\n``path_too_deep``, one with a component past 255 bytes in UTF-8\n``name_too_long`` and one with a path past 847 bytes ``path_too_long``,\nrefused before the row is created. The characters the files-API writes refuse\nare not refused here: an export carries the names its working set held,\nexcept that it leaves out a file or directory whose own name carries a C0\ncontrol character or DEL, and a name that is not UTF-8 (a directory with\neverything below it, either way), and logs a ``WARNING`` naming each\n(issues #4814, #4991, #4586). A\nmember whose name carries a C0 control character or DEL, which the write that\npublishes the member refuses (STORAGE.md Section 6), is 422\n``invalid_archive``, refused before the row is created too (issue #4008),\nand so is a member that names the working-set\nroot, ``.`` say (issue #4002), or one below a path another member is the file\nat, ``a/b`` beside ``a`` (issue #4255).\n\nA racer taking the auto-assigned game port between the assignment and the\ncommit that inserts the row makes the import pick a port again, once (issue\n#4544); a second loss is 409 ``port_taken``. A racer taking the slug there is\n409 ``slug_taken``, and an exhausted slug retry budget is 503\n``slug_exhausted`` (issue #3022) \u2014 the same answers create gives for the same\nconditions.\n\n**Only a few archive uploads at a time (issue #3912).** This route reads the\narchive on the small pool the backup upload, the files upload's extract and\nthe creation from a modpack validate on, and counts toward the limit they\nshare: at most four archive uploads at a time across the four routes. One\npast that is 503\n``upload_busy``, refused before its body is read, with no server\ncreated; sending it again shortly is the remedy.\n\n**A full temporary directory (issue #5056).** The archive's members are\ndecompressed to the API's temporary directory before the server is\ncreated. When that directory fills (``ENOSPC``, or ``EDQUOT`` for a quota)\nthere, the import is 507 ``insufficient_storage``, with no server created,\nand the API logs a WARNING naming the errno and the directory. The upload\nis spooled there first: a directory that fills then is still 400\n``bad_request``. Freeing space is the remedy.\n\n**The name is checked first (issue #3988).** A ``name`` the server-name rule\nrefuses, one over 100 characters included (issue #3915), is 422\n``invalid_server_name``, before a slot is taken or the archive is read.\n\n**Plugin entries are checked (issue #3988).** A plugin entry of the metadata\nwhose ``filename`` the plugin upload's rule refuses once sanitized, such as\none over 246 bytes in UTF-8 (issue #4232), or whose ``rel_path`` is no safe\nrelative path, is 422 ``invalid_export_metadata``, refused before the row is\ncreated. So is one whose ``rel_path`` is not ``<content dir>/<name>`` for the\narchive's server type (``mods/`` or ``plugins/``; a vanilla archive carries\nnone), whose ``<name>``, less the ``.disabled`` a disabled plugin's carries,\nis over 246 bytes (issue #4232), whose ``rel_path`` is another entry's, whose\n``loader_type``, ``source`` or ``side`` is not one of its values, or which\ncarries a NUL or a lone surrogate in a field stored as it is given, at any\ndepth (issue #4002); the file name and the display name are made to fit\ninstead. An entry's ``\"display_name\": null`` is taken as a missing one. An\nentry whose ``size_bytes`` is neither ``null`` nor a 64-bit integer, whose\n``sha256`` is over 64 characters, whose ``checksum_sha512`` is over 2,692 bytes\nin UTF-8, or which carries a NaN or an infinity in a JSON field, at any depth,\nis refused the same way (issue #4262), and so is one with a field nested more\nthan 8 levels deep, a scalar counted as one level and each list or object\naround it as one more (issue #4332). So is one whose ``source_project_id``,\nor a ``project_id`` in its ``catalog_dependencies`` or ``dependencies``, is\nover 64 characters, the most a catalog route takes (issue #5108).",
         "operationId": "import_server_api_communities__community_id__servers_import_post",
         "parameters": [
           {
@@ -8266,6 +8747,158 @@
           }
         ],
         "summary": "Import Server"
+      }
+    },
+    "/api/communities/{community_id}/servers/modpack": {
+      "post": {
+        "description": "Create a server from an uploaded Modrinth modpack (server:create, #4987).\n\nMultipart: ``file`` is the ``.mrpack``; ``name``, ``accept_eula`` and\n``memory_limit_mb`` are create's. The server's type and version are the\npack's: ``fabric-loader`` is ``fabric`` and ``forge`` is ``forge``, and any\nother loader, none, or two is 422 ``unsupported_modpack_loader``, whose\n``loaders`` member lists the pack's. The server runs the loader build the\nplatform resolves, not the one the pack names, which the answer's\n``modpack.loader_version`` shows.\n\nEach file of the pack is downloaded from ``cdn.modrinth.com``, over HTTPS,\nand checked against its SHA-512 (502 ``checksum_mismatch``); a file with no\nsuch URL is 422 ``modpack_host_not_allowed``, whose ``host`` member names\nits host, before any download. A jar directly in ``mods/`` becomes a plugin\nrow, ``modrinth`` when the catalog knows its SHA-512 and ``unknown`` when\nnot; one the pack's ``env`` or its Modrinth project marks unsupported on a\nserver is a row with ``side`` ``client``, cached and not deployed, and any\nother such file is not downloaded. ``overrides/`` and then\n``server-overrides/`` are copied over the files; ``client-overrides/`` is\nnot used. The pack's ``server.properties`` has its ``server-port``,\n``enable-rcon`` and ``rcon.port`` replaced with the server's and its\nresource-pack keys cleared; an ``rcon.password`` it sets stays in the file\nuntil the server's first start writes a fresh one. Its ``eula.txt`` is not\nwritten: ``accept_eula`` decides.\n\nEvery refusal below comes before the server is created, so it leaves none:\n422 ``invalid_server_name`` before a slot is taken; 422\n``invalid_memory_limit`` and 409 ``server_name_exists`` before any download;\n503 ``upload_busy`` when four archive uploads are admitted, the limit the\nimport shares; 503 ``plugin_cache_store_unavailable`` on a storage backend\nwith no plugin cache; 413 ``file_too_large`` for a body over 512 MiB, more\nthan 10,000 archive members or a zip directory larger than 10,000 members'\n(2 KiB each), more than 1 GiB unpacked, a jar of the\noverrides over 512 MiB, or a root ``server.properties`` over 4 MiB; 413\n``modpack_too_large`` for an index over 2 MiB, more than 2,000 files or more\nthan 2 GiB to download; 422 ``invalid_archive`` for a body the zip reader\nfails on; ``invalid_modpack_index`` for a missing or malformed index;\n``unknown_version`` and 503 ``catalog_unavailable`` as create; 422\n``modpack_host_not_allowed`` before any download; 422 ``invalid_path``,\n``platform_managed_path``, ``reserved_name``, ``path_too_deep``,\n``name_too_long``, ``path_too_long`` or ``invalid_filename`` for a path the\nworking set cannot hold; 502 ``catalog_upstream_failed`` when Modrinth or a\ndownload fails or the fetch passes 45 minutes; 503 ``storage_unavailable``\nwhen the plugin cache fails; and the import's 409 ``port_taken`` /\n``slug_taken`` and 503 ``port_range_exhausted`` / ``slug_exhausted``. A\nfailure after the row is created is 503 ``seed_failed``, as for an import.",
+        "operationId": "create_server_from_modpack_api_communities__community_id__servers_modpack_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "community_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Community Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_create_server_from_modpack_api_communities__community_id__servers_modpack_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModpackServerResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid credential"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Server From Modpack"
+      }
+    },
+    "/api/communities/{community_id}/servers/modpack/catalog": {
+      "post": {
+        "description": "Create a server from a pack's version on Modrinth (server:create, #4987).\n\nJSON: ``project_id`` (the id or slug) and ``version_id`` name the version,\nas the two read routes list them; ``name``, ``accept_eula`` and\n``memory_limit_mb`` are create's. The API fetches the version's\n``.mrpack``, its primary file or else its first, from ``cdn.modrinth.com``\nas it fetches a pack's files, and checks it against the SHA-512 Modrinth\ngives (502 ``checksum_mismatch``). The pack is then created from as the\nupload route creates from an uploaded one, with the same answer and every\nrefusal of that route, each leaving no server. Beside them: 404\n``catalog_project_not_found`` when the project, the version or a\n``.mrpack`` in it is not on Modrinth, after the name and memory-limit\nchecks; 413 ``file_too_large`` when the ``.mrpack`` is over 512 MiB, the\ndownload stopped there; and 502 ``catalog_upstream_failed`` when Modrinth\nor the download fails. The download counts toward the archive-upload slot\nthe creation holds.",
+        "operationId": "create_server_from_catalog_modpack_api_communities__community_id__servers_modpack_catalog_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "community_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Community Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModpackCatalogCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModpackServerResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid credential"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Server From Catalog Modpack"
       }
     },
     "/api/communities/{community_id}/servers/{server_id}": {
@@ -8409,7 +9042,7 @@
         "summary": "Read Server"
       },
       "patch": {
-        "description": "Edit a server's name/config/game port.\n\n**Permission gate.** Every edit requires ``server:update`` (a missing\npermission is 403 carrying it in the ``permission`` member, #425/#555;\nLayer-1 membership is checked at the edge \u2014 non-member -> 404). The former\nper-key branch (issue #458) that routed a ``backup_interval_hours`` edit to\n``backup:schedule`` is gone: the backup cadence moved to the general\nscheduler (its own ``schedule:*`` surface), so that config key is retired\n(#1840).\n\n**A name is at most 100 characters (issue #3915)**, counted as create counts\nthem; a longer one is 422 ``invalid_server_name``. The check is on the name\nsent, even when it equals the stored one: a server stored with a longer name\nkeeps it, and a PATCH that leaves ``name`` out still edits the rest.\n\n**A null field is not sent (issue #3063).** Every field of this PATCH reads\n``null`` as left out, so ``\"config\": null`` leaves the stored config\nunchanged; beside it, ``memory_limit_mb`` is 422\n``memory_limit_requires_config``. A sent ``config`` replaces the stored one,\nso ``\"config\": {}`` clears every key except the system-written\n``resolved_jar_*`` ones, which keep the row's values (DATABASE.md Section 7).\n\n**Error precedence (issue #115).** Validation runs first: config-bounds\n(``config_too_large`` / ``config_invalid_shape`` / ``config_null_value``),\na retired config key (``retired_config_key``), the cadence-override\nfloor/maximum/shape (``invalid_snapshot_interval``; the maximum is one year,\n31536000 seconds, issue #4940), and the game-port range\n(``port_out_of_range``) are 422 and are evaluated before any state gating.\nOnly then does the state gate apply: an edit that requires the server to be at\nrest but finds it running is 409 (``server_not_stopped``). So a below-floor\noverride (or an out-of-range port) on a running server is a 422, not a 409. A\nPATCH still carrying the retired ``backup_interval_hours`` key is\n``retired_config_key`` (422).\n\n**Cadence-knob split (issue #115).** A config update that touches only the\noperationally-safe ``snapshot_interval_seconds`` key bypasses the at-rest gate\nand is accepted while the server runs; the snapshot scheduler picks up the new\nvalue on its next tick. Any other config change \u2014 a name change, or a\ngame-port change \u2014 keeps the at-rest requirement.\n\n**Game port (issue #311).** A new ``game_port`` is at rest only, validated\nlike create (422 ``port_out_of_range`` / 409 ``port_taken``), and rewrites\n``server-port`` in the at-rest ``server.properties`` so the DB and bind port\nstay in sync. The rewrite preserves every other key in the file, so a server\nwith no ``server.properties`` at all is refused with 409\n``server_properties_missing`` before the commit (issue #2623) \u2014 republishing a\nport-only file would drop ``rcon.password`` and leave the control plane unable\nto quiesce, stop, query, or send commands to the server. If the file vanishes\nafter that check, the deferred write answers the same 409 over a committed\nport change, which is audited as a success (issue #3448). A storage failure\nduring the rewrite itself is 503 ``seed_failed``; that write is deferred to\nafter the commit (#1705), so the row carries the new port while the file may\nnot.\n\n**Repair (issue #2825).** On a server at rest that no Worker holds, an edit\nrewrites ``server.properties`` to what the row says for what the edit\ncarries, wherever the file says otherwise, changed or not: a ``game_port``\nor a ``config`` the tracked port, and a ``config`` the overrides when it\nchanges them or equals the stored config. A ``config`` that changes only\nother keys, such as the memory limit, leaves the file's overrides alone.\nSo re-sending the request that answered 503 ``seed_failed`` writes what it\ndid not, unless a ``config`` edit in between changed only such other keys:\nthe re-sent ``config`` then neither changes the overrides nor equals the\nstored config, so it writes no overrides into ``server.properties``, though\nit still commits and undoes that edit. Send the stored config then. An\noverride the failed request removed stays in the file, where the files API\ncan remove it.",
+        "description": "Edit a server's name/config/game port.\n\n**Permission gate.** Every edit requires ``server:update`` (a missing\npermission is 403 carrying it in the ``permission`` member, #425/#555;\nLayer-1 membership is checked at the edge \u2014 non-member -> 404). The former\nper-key branch (issue #458) that routed a ``backup_interval_hours`` edit to\n``backup:schedule`` is gone: the backup cadence moved to the general\nscheduler (its own ``schedule:*`` surface), so that config key is retired\n(#1840).\n\n**A name is at most 100 characters (issue #3915)**, counted as create counts\nthem; a longer one is 422 ``invalid_server_name``. The check is on the name\nsent, even when it equals the stored one: a server stored with a longer name\nkeeps it, and a PATCH that leaves ``name`` out still edits the rest.\n\n**A null field is not sent (issue #3063).** Every field of this PATCH reads\n``null`` as left out, so ``\"config\": null`` leaves the stored config\nunchanged; beside it, ``memory_limit_mb`` is 422\n``memory_limit_requires_config``. A sent ``config`` replaces the stored one,\nso ``\"config\": {}`` clears every key except the system-written\n``resolved_jar_*`` ones, which keep the row's values (DATABASE.md Section 7).\n\n**Error precedence (issue #115).** Validation runs first: config-bounds\n(``config_too_large`` / ``config_invalid_shape`` / ``config_null_value``),\na retired config key (``retired_config_key``), the cadence-override\nfloor/maximum/shape (``invalid_snapshot_interval``; the maximum is one year,\n31536000 seconds, issue #4940), and the game-port range\n(``port_out_of_range``) are 422 and are evaluated before any state gating.\nOnly then does the state gate apply: an edit that requires the server to be at\nrest but finds it running is 409 (``server_not_stopped``). So a below-floor\noverride (or an out-of-range port) on a running server is a 422, not a 409. A\nPATCH still carrying the retired ``backup_interval_hours`` key is\n``retired_config_key`` (422).\n\n**Cadence-knob split (issue #115).** A config update that touches only the\noperationally-safe ``snapshot_interval_seconds`` key bypasses the at-rest gate\nand is accepted while the server runs; the snapshot scheduler picks up the new\nvalue on its next tick. Any other config change \u2014 a name change, or a\ngame-port change \u2014 keeps the at-rest requirement.\n\n**Game port (issue #311).** A new ``game_port`` is at rest only, validated\nlike create (422 ``port_out_of_range`` / 409 ``port_taken``), and rewrites\n``server-port`` in the at-rest ``server.properties`` so the DB and bind port\nstay in sync. The rewrite preserves every other key in the file, so a server\nwith no ``server.properties`` at all is refused with 409\n``server_properties_missing`` before the commit (issue #2623) \u2014 republishing a\nport-only file would drop ``rcon.password`` and leave the control plane unable\nto quiesce, stop, query, or send commands to the server. If the file vanishes\nafter that check, the deferred write answers the same 409 over a committed\nport change, which is audited as a success (issue #3448). A storage failure\nduring the rewrite itself is 503 ``seed_failed``; that write is deferred to\nafter the commit (#1705), so the row carries the new port while the file may\nnot.\n\n**Size (issue #5125).** The Worker reads at most 4 MiB of\n``server.properties`` at start. An edit whose rewrite would leave the file\npast that, as written or once the next start writes its port and RCON\nsettings over it (before and after the file's other lines, with a\n43-character password), is 413\n``file_too_large``, before the commit, so nothing changes. It is measured\nwith the new port for a port change. A store outage on that read, before\nthe commit, is 503 ``storage_unavailable``, with nothing changed.\n\n**Repair (issue #2825).** On a server at rest that no Worker holds, an edit\nrewrites ``server.properties`` to what the row says for what the edit\ncarries, wherever the file says otherwise, changed or not: a ``game_port``\nor a ``config`` the tracked port, and a ``config`` the overrides when it\nchanges them or equals the stored config. A ``config`` that changes only\nother keys, such as the memory limit, leaves the file's overrides alone.\nSo re-sending the request that answered 503 ``seed_failed`` writes what it\ndid not, unless a ``config`` edit in between changed only such other keys:\nthe re-sent ``config`` then neither changes the overrides nor equals the\nstored config, so it writes no overrides into ``server.properties``, though\nit still commits and undoes that edit. Send the stored config then. An\noverride the failed request removed stays in the file, where the files API\ncan remove it.",
         "operationId": "update_server_api_communities__community_id__servers__server_id__patch",
         "parameters": [
           {
@@ -8874,7 +9507,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/backups/upload": {
       "post": {
-        "description": "Upload an off-host backup archive as a new restorable backup (backup:create).\n\nThe use case reads the multipart part where it was spooled, a chunk at a time\nand off the event loop (issue #3365): it validates the archive (opens +\ntraversal-safe entries), then stores it. An archive over 8 GiB plus 8 MiB is\n413 ``too_large``: no backup the platform writes is larger (issue #3932).\nA non-archive / unsafe member is 422 ``invalid_archive``,\nwhose ``detail`` names the refusal (for a member, its name and the reason; a\nname over 256 characters is cut to its first 256 and marked\n``\u2026(truncated, N chars)``); an over-cap archive is 413. An archive of more\nthan 1,000,000 members, files and directories, is ``invalid_archive``\n(issue #3932): no backup the platform writes holds more.\nThe archive is read to its gzip end (issue #3778), so a damaged one is\n``invalid_archive`` too: a header past the first that does not read, no\nend-of-archive marker, anything but zeros past it, a gzip CRC32 or ISIZE\nthat does not match, or bytes after the gzip stream that are neither another\ngzip member nor zero padding. So are more than 10,000 gzip members, and a\ngzip member header whose CRC does not match or that sets a reserved flag bit\n(issue #3835). So are a sparse member whose map reaches past\nits stored data, which would make the reader seek back, or has more than\n10,000 regions (issue #3869), a chain of extended\nheaders too long for the reader, and a walk over the header limits, whose\n``detail`` names the limit: more than 1 MiB of headers before a member,\nextended headers included, or members that hold more than 32 PAX records\neach, global ones included, or more than 8 Mi characters of names, link\nnames and PAX records plus 16 Ki a member (issues #3810, #3932), or more\nthan 1,000,000 GNU sparse regions in all (issue #3869), the limits restore\nholds a backup to.\n\n**No directory may stand at the root ``server.properties`` path (issue\n#2869).** A restore republishes the archive's members verbatim as the working\nset, so a member named ``server.properties/\u2026`` would stand that name as a\ndirectory, which the platform's own writes cannot survive. It is refused here,\nbefore the archive is stored, as 422 ``platform_managed_path`` \u2014 the same\nanswer the files-API doors give. Only the ROOT name is guarded: a nested\n``backups/server.properties/\u2026`` member is ordinary user data.\n\n**The generation marker's name is reserved (issue #3433).** A member at a\nroot name starting ``.mcsd_generation`` \u2014 the Worker's generation marker \u2014 or\nunder one is 422 ``reserved_name``, refused before the archive is stored. A\nsame-named member deeper in the tree is ordinary user data.\n\n**The member-name rule (issue #3973).** A member more than 128 directory\nlevels deep (the root is level 0 and only directories count), with a\ncomponent past 255 bytes in UTF-8 or with a path past 847 bytes is 422\n``invalid_archive``, refused before the archive is stored; its ``detail``\nnames the member and the reason (``path_too_deep``, ``name_too_long`` or\n``path_too_long``). The characters the files-API writes refuse are not\nrefused here: a backup the platform wrote of names a running server created\nuploads again.\n\n**A path is a file or a directory, never both (issue #3989).** An archive\nwith a file member and another member at its path or below it, in either\norder, is 422 ``invalid_archive``, refused before it is stored: no restore\ncan hold both. Its ``detail`` names the path.\n\n**Only a few archive uploads at a time (issue #3843).** This route, the files\nupload's extract and the server import validate on one small pool of two\nthreads, and admit at most four archive uploads at a time between them. One\npast that is 503 ``upload_busy``, refused before its archive is\nread, with nothing stored; sending it again shortly is the remedy. Once its\nbody is read, an upload whose client disconnects still runs to its end and is\nstored.",
+        "description": "Upload an off-host backup archive as a new restorable backup (backup:create).\n\nThe use case reads the multipart part where it was spooled, a chunk at a time\nand off the event loop (issue #3365): it validates the archive (opens +\ntraversal-safe entries), then stores it. An archive over 8 GiB plus 8 MiB is\n413 ``too_large``: no backup the platform writes is larger (issue #3932).\nA non-archive / unsafe member is 422 ``invalid_archive``,\nwhose ``detail`` names the refusal (for a member, its name and the reason; a\nname over 256 characters is cut to its first 256 and marked\n``\u2026(truncated, N chars)``); an over-cap archive is 413. An archive of more\nthan 1,000,000 members, files and directories, is ``invalid_archive``\n(issue #3932): no backup the platform writes holds more.\nThe archive is read to its gzip end (issue #3778), so a damaged one is\n``invalid_archive`` too: a header past the first that does not read, no\nend-of-archive marker, anything but zeros past it, a gzip CRC32 or ISIZE\nthat does not match, or bytes after the gzip stream that are neither another\ngzip member nor zero padding. So are more than 10,000 gzip members, and a\ngzip member header whose CRC does not match or that sets a reserved flag bit\n(issue #3835). So are a sparse member whose map reaches past\nits stored data, which would make the reader seek back, or has more than\n10,000 regions (issue #3869), a chain of extended\nheaders too long for the reader, and a walk over the header limits, whose\n``detail`` names the limit: more than 1 MiB of headers before a member,\nextended headers included, or members that hold more than 32 PAX records\neach, global ones included, or more than 8 Mi characters of names, link\nnames and PAX records plus 16 Ki a member (issues #3810, #3932), or more\nthan 1,000,000 GNU sparse regions in all (issue #3869), the limits restore\nholds a backup to.\n\n**No directory may stand at the root ``server.properties`` path (issue\n#2869).** A restore republishes the archive's members verbatim as the working\nset, so a member named ``server.properties/\u2026`` would stand that name as a\ndirectory, which the platform's own writes cannot survive. It is refused here,\nbefore the archive is stored, as 422 ``platform_managed_path`` \u2014 the same\nanswer the files-API doors give. Only the ROOT name is guarded: a nested\n``backups/server.properties/\u2026`` member is ordinary user data. A root\n``server.properties`` file over 4 MiB, the most the Worker reads at start,\nis 422 ``invalid_archive``, which a restore would refuse too (issue #5065).\n\n**The generation marker's name is reserved (issue #3433).** A member at a\nroot name starting ``.mcsd_generation`` \u2014 the Worker's generation marker \u2014 or\nunder one is 422 ``reserved_name``, refused before the archive is stored. A\nsame-named member deeper in the tree is ordinary user data.\n\n**The member-name rule (issue #3973).** A member more than 128 directory\nlevels deep (the root is level 0 and only directories count), with a\ncomponent past 255 bytes in UTF-8 or with a path past 847 bytes is 422\n``invalid_archive``, refused before the archive is stored; its ``detail``\nnames the member and the reason (``path_too_deep``, ``name_too_long`` or\n``path_too_long``). The characters the files-API writes refuse are not\nrefused here: a backup the platform wrote of names a running server created\nuploads again.\n\n**A path is a file or a directory, never both (issue #3989).** An archive\nwith a file member and another member at its path or below it, in either\norder, is 422 ``invalid_archive``, refused before it is stored: no restore\ncan hold both. Its ``detail`` names the path.\n\n**Only a few archive uploads at a time (issue #3843).** This route, the files\nupload's extract and the server import validate on one small pool of two\nthreads, and admit at most four archive uploads at a time between them. One\npast that is 503 ``upload_busy``, refused before its archive is\nread, with nothing stored; sending it again shortly is the remedy. Once its\nbody is read, an upload whose client disconnects still runs to its end and is\nstored.",
         "operationId": "upload_backup_api_communities__community_id__servers__server_id__backups_upload_post",
         "parameters": [
           {
@@ -9335,7 +9968,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/backups/{backup_id}/restore": {
       "post": {
-        "description": "Restore a backup; requires the server stopped (FR-BAK-4 -> 409 if running).\n\nThe restore validates the extracted backup against the integrity gate (#743): a\ncorrupt backup is refused with 500 ``working_set_corrupt`` (the use case has\nquarantined it). ``?force=true`` is the operator override \u2014 it publishes a\nknown-corrupt backup anyway (#703), records a distinct ``backup:force_restore``\naudit entry naming who forced it and the corrupt count, and quarantines it. The\ncreate-direction gate (#749) has no such override. An ``unreadable`` backup\n(#2374) is refused with 409 ``backup_unreadable`` whatever ``force`` says: its\narchive could not be read back, so there is nothing to restore. So is one\nholding a member whose path is past the member-name rule's 847 bytes (#4278),\nwhich no object key holds, before anything is published. So is one whose\narchive is missing from the store (#4824), which the restore marks\n``unreadable``; 404 ``not_found`` is for a backup that does not exist.\n\nTwo steps follow the publish, and a failure in either is a 503 over a working\nset that IS restored \u2014 retrying the restore heals both: ``seed_failed`` when\nthe platform-managed ``server.properties`` keys could not be re-applied\n(#2621), ``plugin_reconcile_incomplete`` when the restored plugin directory\ncould not be read, leaving the plugin rows unreconciled (#3221). A Geyser the\nrestored plugins hold that finds no free Bedrock port leaves them unreconciled\ntoo, answering the install routes' 503 ``bedrock_port_range_exhausted``, or\n409 ``bedrock_port_taken`` for a concurrent allocation (#4823). The store\nitself can also fail after it published, answering ``publish_incomplete``, or\nfail to confirm whether it published, answering ``publish_unknown`` (#3564);\nboth steps still run over that working set. A lifecycle lock lost after the\npublish skips the steps, answering ``restore_incomplete``; lost before it,\nnothing is restored and the answer is ``lifecycle_lock_lost`` (#3927). Any\nfailure after the publish is audited ``error``, under ``backup:force_restore``\nwhen a forced corrupt backup was the one published (#3269).",
+        "description": "Restore a backup; requires the server stopped (FR-BAK-4 -> 409 if running).\n\nThe restore validates the extracted backup against the integrity gate (#743): a\ncorrupt backup is refused with 500 ``working_set_corrupt`` (the use case has\nquarantined it). ``?force=true`` is the operator override \u2014 it publishes a\nknown-corrupt backup anyway (#703), records a distinct ``backup:force_restore``\naudit entry naming who forced it and the corrupt count, and quarantines it. The\ncreate-direction gate (#749) has no such override. An ``unreadable`` backup\n(#2374) is refused with 409 ``backup_unreadable`` whatever ``force`` says: its\narchive could not be read back, so there is nothing to restore. So is one\nholding a member whose path is past the member-name rule's 847 bytes (#4278),\nwhich no object key holds, before anything is published, and one whose root\n``server.properties`` is over 4 MiB, the most the Worker reads at start\n(#5065), with the working set left as it was. That answer carries a\n``detail`` saying so, since the platform's own backup of a working set\nholding such a file is one; the restore marks the backup ``unreadable``,\nso a later attempt is refused without one. So is one whose root\n``server.properties`` would be over 4 MiB once this server's platform keys\n(its port, RCON keys and resource pack) are written to it, as the restore\nand the server's next start write them (#5115), before\nanything is published; its answer carries a ``detail`` saying so too, and\nthe backup is not marked, as the cause is this server's keys as much as\nthe archive. So is one whose\narchive is missing from the store (#4824), which the restore marks\n``unreadable``; 404 ``not_found`` is for a backup that does not exist.\n\nTwo steps follow the publish, and a failure in either is a 503 over a working\nset that IS restored \u2014 retrying the restore heals both: ``seed_failed`` when\nthe platform-managed ``server.properties`` keys could not be re-applied\n(#2621), ``plugin_reconcile_incomplete`` when the restored plugin directory\ncould not be read, leaving the plugin rows unreconciled (#3221). A Geyser the\nrestored plugins hold that finds no free Bedrock port leaves them unreconciled\ntoo, answering the install routes' 503 ``bedrock_port_range_exhausted``, or\n409 ``bedrock_port_taken`` for a concurrent allocation (#4823). The store\nitself can also fail after it published, answering ``publish_incomplete``, or\nfail to confirm whether it published, answering ``publish_unknown`` (#3564);\nboth steps still run over that working set. A lifecycle lock lost after the\npublish skips the steps, answering ``restore_incomplete``; lost before it,\nnothing is restored and the answer is ``lifecycle_lock_lost`` (#3927). Any\nfailure after the publish is audited ``error``, under ``backup:force_restore``\nwhen a forced corrupt backup was the one published (#3269).",
         "operationId": "restore_backup_api_communities__community_id__servers__server_id__backups__backup_id__restore_post",
         "parameters": [
           {
@@ -9424,7 +10057,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/catalog/install": {
       "post": {
-        "description": "Install a plugin/mod from the Modrinth catalog (plugin:manage).",
+        "description": "Install a plugin/mod from the Modrinth catalog (plugin:manage).\n\nA ``project_id`` over 64 characters is a 422 before Modrinth is asked.",
         "operationId": "install_from_catalog_api_communities__community_id__servers__server_id__catalog_install_post",
         "parameters": [
           {
@@ -9510,7 +10143,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/catalog/projects/{project_id_or_slug}": {
       "get": {
-        "description": "Fetch catalog project detail + compatible versions (plugin:read).",
+        "description": "Fetch catalog project detail + compatible versions (plugin:read).\n\nAn id over 64 characters is a 422 before Modrinth is asked.",
         "operationId": "get_catalog_project_api_communities__community_id__servers__server_id__catalog_projects__project_id_or_slug__get",
         "parameters": [
           {
@@ -9538,6 +10171,8 @@
             "name": "project_id_or_slug",
             "required": true,
             "schema": {
+              "maxLength": 64,
+              "minLength": 1,
               "title": "Project Id Or Slug",
               "type": "string"
             }
@@ -9595,7 +10230,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/catalog/search": {
       "get": {
-        "description": "Search the Modrinth catalog with auto-applied server facets (plugin:read).",
+        "description": "Search the Modrinth catalog with auto-applied server facets (plugin:read).\n\nA ``q`` over 256 characters is a 422 before Modrinth is asked.",
         "operationId": "search_catalog_api_communities__community_id__servers__server_id__catalog_search_get",
         "parameters": [
           {
@@ -9624,6 +10259,7 @@
             "required": false,
             "schema": {
               "default": "",
+              "maxLength": 256,
               "title": "Q",
               "type": "string"
             }
@@ -9930,6 +10566,158 @@
         "summary": "Download Client Modpack"
       }
     },
+    "/api/communities/{community_id}/servers/{server_id}/client-mods/mrpack": {
+      "get": {
+        "description": "Download a server's client mods as a Modrinth modpack (plugin:read, #4990).\n\nThe mods of ``mods.zip``, as ``<server name>.mrpack``: an index naming the\nMinecraft version and the loader build a start resolves, which lists each\njar Modrinth hosts for the launcher to download, and embeds the others. A\nPaper or vanilla server is ``422`` ``unsupported_server_type``.\n\nThe ``GET`` begins the pack before the headers, as the ``mods.zip`` download\ndoes, so these answer a status and no pack: ``502``\n``catalog_upstream_failed`` when the Modrinth lookup fails, ``503``\n``catalog_unavailable`` when the loader version cannot be resolved, and, for\nthe first embedded jar, ``409`` ``plugin_jar_missing`` and ``503``\n``storage_unavailable``. A later embedded jar missing or unreachable closes\nthe connection before the pack's final chunk.\n\n**Probe**: a ``HEAD`` answers with the ``GET``'s headers and no body. It\nresolves no loader, looks nothing up and opens no jar. Neither declares a\n``Content-Length``, and neither is audited, as for ``mods.zip``.",
+        "operationId": "download_client_mrpack_api_communities__community_id__servers__server_id__client_mods_mrpack_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "community_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Community Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Server Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-modrinth-modpack+zip": {
+                "schema": {
+                  "contentMediaType": "application/x-modrinth-modpack+zip",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid credential"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Download Client Mrpack"
+      },
+      "head": {
+        "description": "Download a server's client mods as a Modrinth modpack (plugin:read, #4990).\n\nThe mods of ``mods.zip``, as ``<server name>.mrpack``: an index naming the\nMinecraft version and the loader build a start resolves, which lists each\njar Modrinth hosts for the launcher to download, and embeds the others. A\nPaper or vanilla server is ``422`` ``unsupported_server_type``.\n\nThe ``GET`` begins the pack before the headers, as the ``mods.zip`` download\ndoes, so these answer a status and no pack: ``502``\n``catalog_upstream_failed`` when the Modrinth lookup fails, ``503``\n``catalog_unavailable`` when the loader version cannot be resolved, and, for\nthe first embedded jar, ``409`` ``plugin_jar_missing`` and ``503``\n``storage_unavailable``. A later embedded jar missing or unreachable closes\nthe connection before the pack's final chunk.\n\n**Probe**: a ``HEAD`` answers with the ``GET``'s headers and no body. It\nresolves no loader, looks nothing up and opens no jar. Neither declares a\n``Content-Length``, and neither is audited, as for ``mods.zip``.",
+        "operationId": "download_client_mrpack_api_communities__community_id__servers__server_id__client_mods_mrpack_head",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "community_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Community Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Server Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-modrinth-modpack+zip": {
+                "schema": {
+                  "contentMediaType": "application/x-modrinth-modpack+zip",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid credential"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Download Client Mrpack"
+      }
+    },
     "/api/communities/{community_id}/servers/{server_id}/command": {
       "post": {
         "operationId": "send_server_command_api_communities__community_id__servers__server_id__command_post",
@@ -10017,7 +10805,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/export": {
       "get": {
-        "description": "Export a whole server as a streamed ZIP at rest (issue #274).\n\nGated by ``file:read``: an export is a bulk read of the whole working set, so\nit reuses the file-read permission (and the per-resource grant) rather than a\ndedicated code -- the same permission the directory download uses. At rest only\n(Section 6.9): a running server is 409 ``server_unsettled`` (the authoritative\ncopy is only well-defined at rest). A server whose create seed or import did\nnot finish is 409 ``creation_incomplete`` (issue #4069): its archive would\nimport as a whole server that can start. The zip carries the working set plus\nan ``export_metadata.json`` descriptor. One the import would refuse as past\nits 2 MiB cap is 409 ``export_metadata_too_large``, before any byte is sent\n(issue #5025). Recorded under ``server:export``.\n\nThe zip is built incrementally, so it carries no ``Content-Length`` and a\nbrowser cannot cap it up front; a multi-GB export is therefore fetched as a\nplain navigation to a URL carrying a short-lived ``?grant=`` minted by\n``POST .../export/download-grant`` instead of being buffered into a Blob to\nattach a Bearer header (issue #2352). Redeeming a grant also sets an httpOnly\ndownload cookie, which authenticates the browser's retry of an interrupted\ntransfer once the grant's own window has closed (issue #2373). Every\ncredential runs the same ``file:read`` gate, and the response is identical.\n\nA file of 2 GiB or more is written in zip64 form, and so is one up to about\na twentieth smaller, which deflate could take past 2 GiB; every smaller one\nis written as before. Without it the zip broke off once such a file was\nsent (issue #4988).\n\nThe response names itself ``{server name}.zip`` via ``Content-Disposition``\n(issue #2357), so a client that navigates the URL without supplying a filename\n-- a pasted grant link, a CLI fetch -- does not save the last path segment,\n``export``. A server name is free-form, so the header is built by the shared\nhardened helper (RFC 5987 ``filename*``, no traversal, no injection).\n\n**Probe** (issue #2383): a ``HEAD`` answers with the ``GET``'s status and\nheaders and no body -- notably *no* ``Content-Length``, since the ``GET``\ndeclares none either. It is the same endpoint behind the same gate; only the\nzip stream and the audit record are skipped.\n\n**Status before bytes** (issue #3317): the ``GET`` begins its zip stream\nbefore the response headers are written, so a storage outage is a 503\n``storage_unavailable``, not a 200 whose body never arrives. A failure once\nthe body is flowing closes the connection with the body unfinished (issue\n#3321).",
+        "description": "Export a whole server as a streamed ZIP at rest (issue #274).\n\nGated by ``file:read``: an export is a bulk read of the whole working set, so\nit reuses the file-read permission (and the per-resource grant) rather than a\ndedicated code -- the same permission the directory download uses. At rest only\n(Section 6.9): a running server is 409 ``server_unsettled`` (the authoritative\ncopy is only well-defined at rest). A server whose create seed or import did\nnot finish is 409 ``creation_incomplete`` (issue #4069): its archive would\nimport as a whole server that can start. The zip carries the working set plus\nan ``export_metadata.json`` descriptor, which holds the server's ``config``,\nless the keys only a start writes, and its ``backup_retention`` (issue\n#4988). It holds the server's schedules, which an import creates disabled,\nonly when the caller also holds ``schedule:read`` on the server: they carry\nconsole commands and warning text. Without it the descriptor has none, and\nthe import creates none (issue #4988). One the import\nwould refuse as past its 2 MiB cap is 409 ``export_metadata_too_large``,\nbefore any byte is sent (issue #5025), and one of more than the 1,000\nschedules an import re-creates is 409 ``export_too_many_schedules`` (issue\n#4988). So is a zip past the import's archive caps (issue #4988): more\nthan 10,000 members, the descriptor among them, so more than 9,999 files, is\n409 ``export_too_many_files``, and members that decompress to more than 8 GiB,\nthe descriptor's bytes included, are 409 ``export_too_large``. The working set\nis listed to count them, and no file is read. Recorded under\n``server:export``.\n\nThe zip is built incrementally, so it carries no ``Content-Length`` and a\nbrowser cannot cap it up front; a multi-GB export is therefore fetched as a\nplain navigation to a URL carrying a short-lived ``?grant=`` minted by\n``POST .../export/download-grant`` instead of being buffered into a Blob to\nattach a Bearer header (issue #2352). Redeeming a grant also sets an httpOnly\ndownload cookie, which authenticates the browser's retry of an interrupted\ntransfer once the grant's own window has closed (issue #2373). Every\ncredential runs the same ``file:read`` gate, and the response is identical.\n\nA file of 2 GiB or more is written in zip64 form, and so is one up to about\na twentieth smaller, which deflate could take past 2 GiB; every smaller one\nis written as before. Without it the zip broke off once such a file was\nsent (issue #4988).\n\nThe response names itself ``{server name}.zip`` via ``Content-Disposition``\n(issue #2357), so a client that navigates the URL without supplying a filename\n-- a pasted grant link, a CLI fetch -- does not save the last path segment,\n``export``. A server name is free-form, so the header is built by the shared\nhardened helper (RFC 5987 ``filename*``, no traversal, no injection).\n\n**Probe** (issue #2383): a ``HEAD`` answers with the ``GET``'s status and\nheaders and no body -- notably *no* ``Content-Length``, since the ``GET``\ndeclares none either. It is the same endpoint behind the same gate; only the\nzip stream and the audit record are skipped.\n\n**Status before bytes** (issue #3317): the ``GET`` begins its zip stream\nbefore the response headers are written, so a storage outage is a 503\n``storage_unavailable``, not a 200 whose body never arrives. The count of the\narchive's members runs before that, and answers the same 503 (issue #4988).\nA failure once the body is flowing closes the connection with the body\nunfinished (issue #3321).",
         "operationId": "export_server_api_communities__community_id__servers__server_id__export_get",
         "parameters": [
           {
@@ -10108,7 +10896,7 @@
         "summary": "Export Server"
       },
       "head": {
-        "description": "Export a whole server as a streamed ZIP at rest (issue #274).\n\nGated by ``file:read``: an export is a bulk read of the whole working set, so\nit reuses the file-read permission (and the per-resource grant) rather than a\ndedicated code -- the same permission the directory download uses. At rest only\n(Section 6.9): a running server is 409 ``server_unsettled`` (the authoritative\ncopy is only well-defined at rest). A server whose create seed or import did\nnot finish is 409 ``creation_incomplete`` (issue #4069): its archive would\nimport as a whole server that can start. The zip carries the working set plus\nan ``export_metadata.json`` descriptor. One the import would refuse as past\nits 2 MiB cap is 409 ``export_metadata_too_large``, before any byte is sent\n(issue #5025). Recorded under ``server:export``.\n\nThe zip is built incrementally, so it carries no ``Content-Length`` and a\nbrowser cannot cap it up front; a multi-GB export is therefore fetched as a\nplain navigation to a URL carrying a short-lived ``?grant=`` minted by\n``POST .../export/download-grant`` instead of being buffered into a Blob to\nattach a Bearer header (issue #2352). Redeeming a grant also sets an httpOnly\ndownload cookie, which authenticates the browser's retry of an interrupted\ntransfer once the grant's own window has closed (issue #2373). Every\ncredential runs the same ``file:read`` gate, and the response is identical.\n\nA file of 2 GiB or more is written in zip64 form, and so is one up to about\na twentieth smaller, which deflate could take past 2 GiB; every smaller one\nis written as before. Without it the zip broke off once such a file was\nsent (issue #4988).\n\nThe response names itself ``{server name}.zip`` via ``Content-Disposition``\n(issue #2357), so a client that navigates the URL without supplying a filename\n-- a pasted grant link, a CLI fetch -- does not save the last path segment,\n``export``. A server name is free-form, so the header is built by the shared\nhardened helper (RFC 5987 ``filename*``, no traversal, no injection).\n\n**Probe** (issue #2383): a ``HEAD`` answers with the ``GET``'s status and\nheaders and no body -- notably *no* ``Content-Length``, since the ``GET``\ndeclares none either. It is the same endpoint behind the same gate; only the\nzip stream and the audit record are skipped.\n\n**Status before bytes** (issue #3317): the ``GET`` begins its zip stream\nbefore the response headers are written, so a storage outage is a 503\n``storage_unavailable``, not a 200 whose body never arrives. A failure once\nthe body is flowing closes the connection with the body unfinished (issue\n#3321).",
+        "description": "Export a whole server as a streamed ZIP at rest (issue #274).\n\nGated by ``file:read``: an export is a bulk read of the whole working set, so\nit reuses the file-read permission (and the per-resource grant) rather than a\ndedicated code -- the same permission the directory download uses. At rest only\n(Section 6.9): a running server is 409 ``server_unsettled`` (the authoritative\ncopy is only well-defined at rest). A server whose create seed or import did\nnot finish is 409 ``creation_incomplete`` (issue #4069): its archive would\nimport as a whole server that can start. The zip carries the working set plus\nan ``export_metadata.json`` descriptor, which holds the server's ``config``,\nless the keys only a start writes, and its ``backup_retention`` (issue\n#4988). It holds the server's schedules, which an import creates disabled,\nonly when the caller also holds ``schedule:read`` on the server: they carry\nconsole commands and warning text. Without it the descriptor has none, and\nthe import creates none (issue #4988). One the import\nwould refuse as past its 2 MiB cap is 409 ``export_metadata_too_large``,\nbefore any byte is sent (issue #5025), and one of more than the 1,000\nschedules an import re-creates is 409 ``export_too_many_schedules`` (issue\n#4988). So is a zip past the import's archive caps (issue #4988): more\nthan 10,000 members, the descriptor among them, so more than 9,999 files, is\n409 ``export_too_many_files``, and members that decompress to more than 8 GiB,\nthe descriptor's bytes included, are 409 ``export_too_large``. The working set\nis listed to count them, and no file is read. Recorded under\n``server:export``.\n\nThe zip is built incrementally, so it carries no ``Content-Length`` and a\nbrowser cannot cap it up front; a multi-GB export is therefore fetched as a\nplain navigation to a URL carrying a short-lived ``?grant=`` minted by\n``POST .../export/download-grant`` instead of being buffered into a Blob to\nattach a Bearer header (issue #2352). Redeeming a grant also sets an httpOnly\ndownload cookie, which authenticates the browser's retry of an interrupted\ntransfer once the grant's own window has closed (issue #2373). Every\ncredential runs the same ``file:read`` gate, and the response is identical.\n\nA file of 2 GiB or more is written in zip64 form, and so is one up to about\na twentieth smaller, which deflate could take past 2 GiB; every smaller one\nis written as before. Without it the zip broke off once such a file was\nsent (issue #4988).\n\nThe response names itself ``{server name}.zip`` via ``Content-Disposition``\n(issue #2357), so a client that navigates the URL without supplying a filename\n-- a pasted grant link, a CLI fetch -- does not save the last path segment,\n``export``. A server name is free-form, so the header is built by the shared\nhardened helper (RFC 5987 ``filename*``, no traversal, no injection).\n\n**Probe** (issue #2383): a ``HEAD`` answers with the ``GET``'s status and\nheaders and no body -- notably *no* ``Content-Length``, since the ``GET``\ndeclares none either. It is the same endpoint behind the same gate; only the\nzip stream and the audit record are skipped.\n\n**Status before bytes** (issue #3317): the ``GET`` begins its zip stream\nbefore the response headers are written, so a storage outage is a 503\n``storage_unavailable``, not a 200 whose body never arrives. The count of the\narchive's members runs before that, and answers the same 503 (issue #4988).\nA failure once the body is flowing closes the connection with the body\nunfinished (issue #3321).",
         "operationId": "export_server_api_communities__community_id__servers__server_id__export_head",
         "parameters": [
           {
@@ -10201,7 +10989,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/export/download-grant": {
       "post": {
-        "description": "Mint a self-authenticating download URL for a server export (file:read, #2352).\n\nA multi-GB export cannot be buffered into a Blob just to attach a Bearer\nheader, so the browser needs a URL that authenticates itself. The grant is\nbound to this exact community/server pair and to the caller, expires in\n``auth.token.download_grant_ttl_seconds``, and proves identity only \u2014 the\nexport re-runs the full ``file:read`` gate on redemption.\n\nThe pre-flight is not optional: an export at rest is the *precondition*, and a\nrunning server is the common failure. Minting regardless would have the\nbrowser save the download's ``problem+json`` under the export filename, so the\nsame 404 / 409 the download returns is returned here instead, and the 409\nrecords the DENIED ``server:export`` row the download would have recorded \u2014\nonce the Web UI mints first the download is never reached, and the denial\nwould otherwise vanish from the audit log. The pre-flight also builds the\ndescriptor, so one the import would refuse is the download's 409\n``export_metadata_too_large`` (issue #5025), and lists the working-set root,\nthe zip's first store call, so a store outage is the download's 503\n``storage_unavailable`` (issue #4758).\n\nNothing is audited on success: bytes leave the system at redemption, which\nrecords ``server:export`` with this same subject as actor.",
+        "description": "Mint a self-authenticating download URL for a server export (file:read, #2352).\n\nA multi-GB export cannot be buffered into a Blob just to attach a Bearer\nheader, so the browser needs a URL that authenticates itself. The grant is\nbound to this exact community/server pair and to the caller, expires in\n``auth.token.download_grant_ttl_seconds``, and proves identity only \u2014 the\nexport re-runs the full ``file:read`` gate on redemption.\n\nThe pre-flight is not optional: an export at rest is the *precondition*, and a\nrunning server is the common failure. Minting regardless would have the\nbrowser save the download's ``problem+json`` under the export filename, so the\nsame 404 / 409 the download returns is returned here instead, and the 409\nrecords the DENIED ``server:export`` row the download would have recorded \u2014\nonce the Web UI mints first the download is never reached, and the denial\nwould otherwise vanish from the audit log. The pre-flight also builds the\ndescriptor, so one the import would refuse is the download's 409\n``export_metadata_too_large`` (issue #5025), and one of more schedules\nthan the import re-creates is the download's 409\n``export_too_many_schedules`` (issue #4988). It holds the schedules, as the\ndownload's does, only when the caller holds ``schedule:read`` on the server.\nIt also counts the zip's\nmembers, so one past the import's archive caps is the download's 409\n``export_too_many_files`` or ``export_too_large`` (issue #4988). The count\nlists the working set, which the zip does first, so a store outage is the\ndownload's 503 ``storage_unavailable`` (issue #4758).\n\nNothing is audited on success: bytes leave the system at redemption, which\nrecords ``server:export`` with this same subject as actor.",
         "operationId": "issue_export_download_grant_api_communities__community_id__servers__server_id__export_download_grant_post",
         "parameters": [
           {
@@ -10455,7 +11243,7 @@
         "summary": "Read Or List Files"
       },
       "put": {
-        "description": "Edit a file, branching on server state (Section 6.9).\n\nA successful write is audited (``file:write``); a write refused because the\nserver is unsettled is recorded DENIED, matching the upload posture (issue\n#263).\n\n**Platform-managed keys (issue #2623).** A write to the root-level\n``server.properties`` may not change the keys the platform owns \u2014\n``server-port`` (tracks the DB ``game_port``), the RCON triple the control\nplane reaches the server with, and the resource-pack keys written from the\nassignment row. Such a write is 422 ``platform_managed_key`` with the\noffending key in the ``key`` member. The comparison is against the file's\ncurrent bytes, so leaving those keys untouched \u2014 the ordinary case for editing\n``motd`` or ``max-players`` \u2014 passes; removing one, or appending a second line\nfor one, counts as changing it.\n\n**No directory may stand at that path (issue #2846).** A write to a path\nUNDER the root ``server.properties`` name creates the name as a directory on\nthe way, which the key guard above cannot see (a directory carries no keys)\nand the platform's own writes cannot survive; it is 422\n``platform_managed_path``. Writing the file itself is unaffected.\n\n**The generation marker's name is reserved (issue #3433).** A write, at rest\nor running, to a root name starting ``.mcsd_generation`` \u2014 the Worker's\ngeneration marker \u2014 or under one is 422 ``reserved_name``. A same-named entry\ndeeper in the tree is ordinary user data. A path with a component named\nexactly ``.dir``, at any depth, is 422 ``reserved_name`` too: the object\nstore's directory marker (issue #4538).\n\n**The member-name rule (issues #3969, #3973).** A path more than 128\ndirectory levels deep is 422 ``path_too_deep`` (the root is level 0 and only\ndirectories count, so a file path may have 129 components), one with a\ncomponent past 255 bytes in UTF-8 ``name_too_long`` and one past 847 bytes\n``path_too_long``, on either storage backend. A path carrying a ``\\``, a C1\ncontrol character, a line or paragraph separator, a lone surrogate or a\nUnicode noncharacter in any component is 422 ``invalid_name_character``; C0\nand DEL stay ``invalid_path``. A NUL in a request string never reaches that\ncheck: the request rule refuses it as ``validation_error`` (issue #4520).\nRunning or at rest alike, before the Worker is asked.",
+        "description": "Edit a file, branching on server state (Section 6.9).\n\nA successful write is audited (``file:write``); a write refused because the\nserver is unsettled is recorded DENIED, matching the upload posture (issue\n#263).\n\n**Platform-managed keys (issue #2623).** A write to the root-level\n``server.properties`` may not change the keys the platform owns \u2014\n``server-port`` (tracks the DB ``game_port``), the RCON triple the control\nplane reaches the server with, and the resource-pack keys written from the\nassignment row. Such a write is 422 ``platform_managed_key`` with the\noffending key in the ``key`` member. The comparison is against the file's\ncurrent bytes, so leaving those keys untouched \u2014 the ordinary case for editing\n``motd`` or ``max-players`` \u2014 passes; removing one, or appending a second line\nfor one, counts as changing it.\n\n**Size (issue #5125).** For a server with a port, a write of the root\n``server.properties`` that the server's next start would take past 4 MiB,\nthe most the Worker reads, writing its port and RCON settings over it\n(before and after the file's other lines, with a 43-character password),\nis 413 ``file_too_large``, as a file past 4 MiB is.\n\n**No directory may stand at that path (issue #2846).** A write to a path\nUNDER the root ``server.properties`` name creates the name as a directory on\nthe way, which the key guard above cannot see (a directory carries no keys)\nand the platform's own writes cannot survive; it is 422\n``platform_managed_path``. Writing the file itself is unaffected.\n\n**The generation marker's name is reserved (issue #3433).** A write, at rest\nor running, to a root name starting ``.mcsd_generation`` \u2014 the Worker's\ngeneration marker \u2014 or under one is 422 ``reserved_name``. A same-named entry\ndeeper in the tree is ordinary user data. A path with a component named\nexactly ``.dir``, at any depth, is 422 ``reserved_name`` too: the object\nstore's directory marker (issue #4538).\n\n**The member-name rule (issues #3969, #3973).** A path more than 128\ndirectory levels deep is 422 ``path_too_deep`` (the root is level 0 and only\ndirectories count, so a file path may have 129 components), one with a\ncomponent past 255 bytes in UTF-8 ``name_too_long`` and one past 847 bytes\n``path_too_long``, on either storage backend. A path carrying a ``\\``, a C1\ncontrol character, a line or paragraph separator, a lone surrogate or a\nUnicode noncharacter in any component is 422 ``invalid_name_character``; C0\nand DEL stay ``invalid_path``. A NUL in a request string never reaches that\ncheck: the request rule refuses it as ``validation_error`` (issue #4520).\nRunning or at rest alike, before the Worker is asked.",
         "operationId": "write_file_api_communities__community_id__servers__server_id__files_put",
         "parameters": [
           {
@@ -10924,7 +11712,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/files/history": {
       "get": {
-        "description": "List retained prior versions of a file (file:history).",
+        "description": "List retained prior versions of a file, newest first (file:history).\n\nEach version is the content from before a change, with its size and the\nchange that replaced it: the user who made it, their username, and its\naudit operation code (issue #4989). The three are null when nothing was\nrecorded, and the username is null when the user no longer exists.",
         "operationId": "list_file_history_api_communities__community_id__servers__server_id__files_history_get",
         "parameters": [
           {
@@ -11361,7 +12149,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/files/version": {
       "get": {
-        "description": "Read a specific retained version's content (file:read, preview).\n\nReached from the history drawer (``file:history``-gated to list versions),\nthis previews a prior version's bytes read-only before a rollback. It returns\nfile content, so it is gated by ``file:read`` like the current-file read\nroute \u2014 ``file:history`` enumerates versions but does not grant content\naccess. Authoritative-only like ``/history``; an unknown path/version is 404,\na traversal-unsafe path is 422 ``invalid_path``, and a malformed version id is\n422 ``invalid_version_id``. The bytes are base64-encoded for JSON transport,\nmatching the read route.",
+        "description": "Read a specific retained version's content (file:read, preview).\n\nReached from the history drawer (``file:history``-gated to list versions),\nthis previews a prior version's bytes read-only before a rollback. It returns\nfile content, so it is gated by ``file:read`` like the current-file read\nroute \u2014 ``file:history`` enumerates versions but does not grant content\naccess. Authoritative-only like ``/history``; an unknown path/version is 404,\na traversal-unsafe path is 422 ``invalid_path``, a malformed version id is\n422 ``invalid_version_id``, and a version past the read route's cap is 413\n``file_too_large`` (issue #5044). The bytes are base64-encoded for JSON\ntransport, matching the read route.",
         "operationId": "read_file_version_api_communities__community_id__servers__server_id__files_version_get",
         "parameters": [
           {
@@ -11694,7 +12482,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/plugins/resolve": {
       "post": {
-        "description": "Plan dependency auto-resolution (plugin:read, issue #1309).\n\nComputes the transitive closure of the server's required deps: each is\nclassified already-satisfied (present in range), needs-import (a Modrinth\nproject@version to install), or unresolvable (no Modrinth match). A dep is\nblocked when it is conflicting (it conflicts with another plugin) or only\nblocked imports require it. Read-only: nothing is downloaded or installed.",
+        "description": "Plan dependency auto-resolution (plugin:read, issue #1309).\n\nComputes the transitive closure of the server's required deps. Each entry's\n``status`` is one of:\n\n* ``already_satisfied`` -- present in range.\n* ``needs_enable`` -- only disabled plugins provide it, and an enabled plugin\n  or an import requires it; ``disabled_providers`` names them.\n* ``needs_import`` -- a Modrinth project@version to install\n  (``will_import``).\n* ``unresolvable`` -- no Modrinth match.\n* ``depth_exceeded`` -- missing at ``depth`` 10 or deeper, so it is\n  reported rather than looked up.\n\nA dep is blocked when it is conflicting (it conflicts with another plugin)\nor only blocked imports require it. Read-only: nothing is downloaded or\ninstalled.",
         "operationId": "resolve_plugin_dependencies_api_communities__community_id__servers__server_id__plugins_resolve_post",
         "parameters": [
           {
@@ -12773,7 +13561,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/resource-pack": {
       "delete": {
-        "description": "Unassign the resource pack from a server (server:update, issue #1177).",
+        "description": "Unassign the resource pack from a server (server:update, issue #1177).\n\nA ``server.properties`` past 4 MiB once its pack keys are cleared, as written\nor once the server's next start writes its port and RCON settings over it,\nis 413 ``file_too_large``, before the file or the assignment changes (issue\n#5125). A file the server reads the same once cleared is not written, so\nthe assignment is removed whatever the file's size.",
         "operationId": "unassign_resource_pack_api_communities__community_id__servers__server_id__resource_pack_delete",
         "parameters": [
           {
@@ -12922,7 +13710,7 @@
         "summary": "Get Resource Pack Assignment"
       },
       "post": {
-        "description": "Assign a resource pack to a server (server:update, issue #1177).",
+        "description": "Assign a resource pack to a server (server:update, issue #1177).\n\nA ``server.properties`` the pack keys would take past 4 MiB, the most the\nWorker reads at start, as written or once the server's next start writes\nits port and RCON settings over it, is 413 ``file_too_large``, before the\nassignment changes (issue #5125).",
         "operationId": "assign_resource_pack_api_communities__community_id__servers__server_id__resource_pack_post",
         "parameters": [
           {
