@@ -82,6 +82,7 @@ from mc_server_dashboard_api.storage.adapters.failure_seam import (
 from mc_server_dashboard_api.storage.domain.errors import (
     ArchiveTooLargeError,
     ArchiveUnreadableError,
+    FileTooLargeToReadError,
     IncompleteTransferError,
     IntegrityCheckError,
     MissingRegionsError,
@@ -111,6 +112,7 @@ from mc_server_dashboard_api.storage.domain.port import (
     JarPoolEntry,
     JarPoolStats,
     KeptBackup,
+    PropertiesCheck,
     PublisherFence,
     SnapshotHandle,
     Storage,
@@ -2377,6 +2379,7 @@ class FsStorage(Storage):
         *,
         force: bool = False,
         fence: ExclusionFence | None = None,
+        check_properties: PropertiesCheck | None = None,
     ) -> WorkingSetReport:
         archive = (
             self._server_root(community_id, server_id)
@@ -2419,6 +2422,12 @@ class FsStorage(Storage):
             report = await self._run_on_staging(staging, check_working_set, staging)
             if not report.healthy and not force:
                 raise IntegrityCheckError(report)
+            if check_properties is not None:
+                # The caller judges the root server.properties it rewrites once
+                # this publishes, before anything is (issue #5115).
+                await check_properties(
+                    await self._run_on_staging(staging, _staged_properties, staging)
+                )
             # Bump the generation on this authoritative publish (issue #873): a
             # restore replaces ``current/`` just like a snapshot commit, so it MUST
             # advance the store generation. Otherwise a same-worker scratch with
@@ -2785,14 +2794,23 @@ class FsStorage(Storage):
     # --- file read / edit on the authoritative copy (Section 3.4) ----------
 
     async def read_file(
-        self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        *,
+        max_bytes: int | None = None,
     ) -> bytes:
         return await asyncio.to_thread(
-            self._read_file, community_id, server_id, rel_path
+            self._read_file, community_id, server_id, rel_path, max_bytes
         )
 
     def _read_file(
-        self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        max_bytes: int | None,
     ) -> bytes:
         # Resolve and lease the live snapshot so a concurrent publish's post-flip
         # GC cannot delete the snapshot between resolve and read (issue #1953),
@@ -2807,7 +2825,7 @@ class FsStorage(Storage):
             with _open_readable_sync(
                 target, f"file not found: {rel_path.value!r}"
             ) as handle:
-                return handle.read()
+                return _read_whole(handle, max_bytes, rel_path.value)
         finally:
             release()
 
@@ -3444,7 +3462,7 @@ class FsStorage(Storage):
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
     ) -> Path:
         return self._server_root(community_id, server_id).joinpath(
-            "versions", *rel_path.parts
+            "versions", *map(_ring_dir_name, rel_path.parts)
         )
 
     def _capture_version(
@@ -3582,7 +3600,8 @@ class FsStorage(Storage):
         for name in existing[:excess] if excess > 0 else []:
             # The origin first, so a fault between the two leaves no sidecar
             # without its version (Section 5). Only a regular file is a sidecar:
-            # a directory there is the ring of a file named ``<id>.meta``.
+            # a directory there is the ring of a file named ``<id>.meta`` from
+            # before such a name took a leading DEL (issue #5084).
             sidecar = versions / (name + VERSION_ORIGIN_SUFFIX)
             if sidecar.is_file():
                 sidecar.unlink()
@@ -3627,6 +3646,8 @@ class FsStorage(Storage):
         server_id: ServerId,
         rel_path: RelPath,
         version_id: VersionId,
+        *,
+        max_bytes: int | None = None,
     ) -> bytes:
         versions = self._versions_dir(community_id, server_id, rel_path)
         path = versions / version_id.value
@@ -3634,7 +3655,9 @@ class FsStorage(Storage):
         # an over-long name is (#2394), not ENAMETOOLONG (#4521).
         if not await asyncio.to_thread(_existing_file, path):
             raise NotFoundError(f"version not found: {version_id.value}")
-        return await asyncio.to_thread(path.read_bytes)
+        return await asyncio.to_thread(
+            _read_path_whole, path, max_bytes, version_id.value
+        )
 
     async def rollback_file(
         self,
@@ -3760,11 +3783,28 @@ def _new_version_id() -> str:
     return f"{time.time_ns():020d}-{uuid.uuid4().hex[:8]}"
 
 
+def _ring_dir_name(part: str) -> str:
+    """The name path component ``part`` takes below ``versions/`` (issue #5084).
+
+    A ring keeps its versions and their origin sidecars as files named ``<id>``
+    and ``<id>.meta``, beside the rings of the paths below its file. So a
+    component with one of those names takes a leading DEL, which no
+    ``RelPath`` component holds: otherwise the ring of ``cfg/<id>`` would be
+    the directory where ``cfg``'s version ``<id>`` is a file. Any other
+    component keeps its name.
+    """
+
+    if is_version_ring_member(part.removesuffix(VERSION_ORIGIN_SUFFIX)):
+        return "\x7f" + part
+    return part
+
+
 def _ring_members(versions_dir: Path) -> list[str]:
     """Return sorted names of direct-child files matching the version-id format.
 
-    Excludes child directories (whose names may collide with the prefix scan)
-    and dotfiles (temp files), preventing cross-ring pollution (issue #1952).
+    Excludes child directories (a ring kept under a version-id name from before
+    issue #5084) and dotfiles (temp files), preventing cross-ring pollution
+    (issue #1952).
     """
 
     return sorted(
@@ -4077,6 +4117,15 @@ def _raise_walk_fault(exc: OSError) -> None:
 
     if exc.errno != errno.ENOENT:
         raise exc
+
+
+def _staged_properties(staging: Path) -> bytes | None:
+    """The bytes of the root ``server.properties`` file a restore staged, or
+    ``None`` when the staging holds none (issue #5115). The member rule holds it
+    to 4 MiB, and the extraction writes no link."""
+
+    path = staging / "server.properties"
+    return path.read_bytes() if path.is_file() else None
 
 
 def _fsync_tree(root: Path) -> None:
@@ -4583,6 +4632,25 @@ def _list_entries(target: Path, not_found: str) -> list[DirEntry]:
     if children and not entries and not target.is_dir():
         raise NotFoundError(not_found)
     return entries
+
+
+def _read_whole(handle: io.BufferedReader, max_bytes: int | None, name: str) -> bytes:
+    """An opened file's bytes, or past ``max_bytes`` a refusal with none read.
+
+    The size judged is ``fstat`` on the handle, the file that was opened, as
+    :func:`_size_of_readable` sizes one (issue #5044).
+    """
+
+    if max_bytes is not None and os.fstat(handle.fileno()).st_size > max_bytes:
+        raise FileTooLargeToReadError(f"{name!r} is over {max_bytes} bytes")
+    return handle.read()
+
+
+def _read_path_whole(path: Path, max_bytes: int | None, name: str) -> bytes:
+    """:func:`_read_whole` of the file at ``path``."""
+
+    with open(path, "rb") as handle:
+        return _read_whole(handle, max_bytes, name)
 
 
 def _size_of_readable(path: Path, not_found: str) -> int:

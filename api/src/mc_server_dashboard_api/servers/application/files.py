@@ -32,12 +32,16 @@ plane carries no version or rollback command (CONTROL_PLANE.md Section 5 table).
 
 Edits are bounded to :data:`MAX_EDIT_BYTES`: file access rides the control plane
 for small, interactive edits (ARCHITECTURE.md Section 7.2), so a multi-MiB write
-is refused at the edge before any dispatch or Storage write.
+is refused at the edge before any dispatch or Storage write. Reads are bounded to
+it too, on both branches: the Worker refuses a larger file, and Storage refuses
+one at rest, and a retained version, from its stored size before reading it
+(issue #5044). A larger file is downloaded instead.
 """
 
 from __future__ import annotations
 
 import asyncio
+import functools
 import gzip
 import logging
 import lzma
@@ -49,6 +53,7 @@ import uuid
 import zipfile
 import zlib
 from collections.abc import AsyncGenerator, AsyncIterator, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
@@ -122,6 +127,7 @@ from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
 from mc_server_dashboard_api.servers.domain.plugin import content_dir_for_server_type
 from mc_server_dashboard_api.servers.domain.server_properties import (
     changed_platform_managed_keys,
+    properties_fit,
 )
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.upload_filename import (
@@ -148,6 +154,16 @@ MAX_EDIT_BYTES = 4 * 1024 * 1024
 # The one ``server.properties`` Mojang's server reads (issue #2623). A write to
 # this path is checked against the platform-managed key set before it lands.
 _PROPERTIES_REL_PATH = "server.properties"
+
+# The thread that check runs on. A pool of its own, as a large request body's
+# parse has (http_request_text), so a storm of crafted files, each seconds of
+# parsing for every Java the guard reads it as (issue #5050), queues only behind
+# itself and never fills asyncio's default executor, which the fs Storage and
+# the sweep run on. One thread, so the storm takes no more of the GIL than one
+# check does.
+_PROPERTIES_GUARD_EXECUTOR = ThreadPoolExecutor(
+    max_workers=1, thread_name_prefix="properties-guard"
+)
 
 # The Worker's generation marker (worker scratchformat.GenerationMarkerFile). The
 # Worker stamps it at the working-set root on every hydrate and treats every root
@@ -396,11 +412,13 @@ def _refuse_dir_at_root_properties(rel_path: str) -> None:
 
     The **whole-working-set** doors (a server import, a backup upload — issue
     #2869) publish an operator-supplied archive whose member names are already
-    server-root-relative, so each member is its own joined target and is guarded
-    the same way: a file member by its parent, a tar directory member by its own
-    name. Both refuse before anything is committed or stored — the import before
-    its server row exists (#277), the upload before the archive reaches Storage,
-    whose extraction is below the seam that could inspect it.
+    server-root-relative, or, an import's, are once the import maps each to the
+    path it writes it at (issue #4988), so each member is its own joined target
+    and is guarded the same way: a file member by its parent, a tar directory
+    member by its own name. Both refuse before anything is committed or stored
+    — the import before its server row exists (#277), the upload before the
+    archive reaches Storage, whose extraction is below the seam that could
+    inspect it.
     """
 
     normalized = str(PurePosixPath(rel_path))
@@ -555,13 +573,15 @@ async def _current_properties(
 
 
 async def _refuse_platform_key_change(
-    current: bytes, incoming: bytes, *, at_rest: bool
+    current: bytes, incoming: bytes, *, at_rest: bool, seeded: bool
 ) -> None:
     """Raise when *incoming* changes a platform-managed key relative to *current*.
 
     The first offending key (sorted) names the refusal so the edge can say which
     one is off limits. *at_rest* says *current* is the Storage copy, where
-    ``rcon.password`` is not compared (:func:`changed_platform_managed_keys`).
+    ``rcon.password`` is not compared, and *seeded* that the server has an
+    assigned port, so each of its starts writes its seed over the file first
+    (:func:`changed_platform_managed_keys`).
 
     *incoming* past :data:`MAX_EDIT_BYTES` is :class:`FileTooLargeError` (413)
     instead of a comparison. The comparison is a full parse of the whole body, so
@@ -588,8 +608,15 @@ async def _refuse_platform_key_change(
 
     if len(incoming) > MAX_EDIT_BYTES:
         raise FileTooLargeError(str(len(incoming)))
-    changed = await asyncio.to_thread(
-        changed_platform_managed_keys, current, incoming, at_rest=at_rest
+    changed = await asyncio.get_running_loop().run_in_executor(
+        _PROPERTIES_GUARD_EXECUTOR,
+        functools.partial(
+            changed_platform_managed_keys,
+            current,
+            incoming,
+            at_rest=at_rest,
+            seeded=seeded,
+        ),
     )
     if changed:
         raise PlatformManagedKeyError(changed[0])
@@ -602,6 +629,7 @@ async def _guard_at_rest_properties(
     server_id: ServerId,
     rel_path: str,
     incoming: bytes,
+    seeded: bool,
 ) -> None:
     """Refuse an at-rest write that changes a platform-managed key (#2623, #2809).
 
@@ -614,7 +642,8 @@ async def _guard_at_rest_properties(
 
     A path that is not the root file returns before any Storage read, so an
     ordinary delete/rename/upload costs no extra I/O. Oversized *incoming* bytes
-    are 413 rather than compared (see :func:`_refuse_platform_key_change`).
+    are 413 rather than compared (see :func:`_refuse_platform_key_change`, which
+    *seeded* is passed to).
     """
 
     if not _is_root_server_properties(rel_path):
@@ -623,6 +652,7 @@ async def _guard_at_rest_properties(
         await _current_properties(file_store, community_id, server_id),
         incoming,
         at_rest=True,
+        seeded=seeded,
     )
 
 
@@ -676,7 +706,11 @@ def _map_file_status(server_id: ServerId, kind: str, outcome: CommandOutcome) ->
 
 @dataclass(frozen=True)
 class ReadFile:
-    """Read a file, branching at-rest -> Storage / running -> Worker (file:read)."""
+    """Read a file, branching at-rest -> Storage / running -> Worker (file:read).
+
+    Either way a file past :data:`MAX_EDIT_BYTES` is :class:`FileTooLargeError`
+    (issue #5044).
+    """
 
     uow: UnitOfWork
     control_plane: ControlPlane
@@ -690,7 +724,10 @@ class ReadFile:
 
         if server.is_at_rest():
             return await self.file_store.read_file(
-                community_id=community_id, server_id=server_id, rel_path=rel_path
+                community_id=community_id,
+                server_id=server_id,
+                rel_path=rel_path,
+                max_bytes=MAX_EDIT_BYTES,
             )
         if _is_running(server):
             self.file_store.validate_rel_path(rel_path)
@@ -773,6 +810,13 @@ class WriteFile:
     The target may not be a path UNDER the root ``server.properties`` name (422
     ``platform_managed_path``, issue #2846): the write creates its parents, so
     such a path stands a directory where the platform publishes a file.
+
+    The root ``server.properties`` of a server with a port must still be at
+    most 4 MiB, the most the Worker reads at start, once the next start has
+    written its seed over it, before and after the file's other lines with a
+    43-character password (:func:`properties_fit`, issues #4769, #5050,
+    #5125). A file that would not be is
+    :class:`FileTooLargeError`, as one past 4 MiB is, before either branch.
     """
 
     uow: UnitOfWork
@@ -819,6 +863,11 @@ class WriteFile:
                 server = await _load(self.uow, community_id, server_id)
 
             _guard_content_dir(server.server_type, rel_path)
+            # The measure parses the whole file: seconds at 4 MiB of short lines.
+            if _is_root_server_properties(rel_path) and not await asyncio.to_thread(
+                properties_fit, content, game_port=server.game_port
+            ):
+                raise FileTooLargeError(str(len(content)))
 
             if server.is_quiescent():
                 await self._guard_platform_managed_keys(
@@ -827,6 +876,7 @@ class WriteFile:
                     worker_id=None,
                     rel_path=rel_path,
                     content=content,
+                    seeded=server.game_port is not None,
                 )
                 # The at-rest write relies on the lifecycle lock (issue #3927).
                 await lock.ensure_held()
@@ -845,6 +895,7 @@ class WriteFile:
                     worker_id=server.assigned_worker_id,
                     rel_path=rel_path,
                     content=content,
+                    seeded=server.game_port is not None,
                 )
                 # Version the authoritative copy before the worker overwrites the
                 # live working set, so a running edit is as recoverable as an
@@ -897,6 +948,7 @@ class WriteFile:
         worker_id: WorkerId | None,
         rel_path: str,
         content: bytes,
+        seeded: bool,
     ) -> None:
         """Refuse a ``server.properties`` write that changes a platform key (#2623).
 
@@ -934,6 +986,7 @@ class WriteFile:
                 server_id=server_id,
                 rel_path=rel_path,
                 incoming=content,
+                seeded=seeded,
             )
             return
         if not _is_root_server_properties(rel_path):
@@ -952,7 +1005,9 @@ class WriteFile:
             # nothing is republished from this — it only makes every platform key
             # in the incoming text an addition, which is refused below.
             current = b""
-        await _refuse_platform_key_change(current, content, at_rest=False)
+        await _refuse_platform_key_change(
+            current, content, at_rest=False, seeded=seeded
+        )
 
     async def _snapshot_authoritative(
         self,
@@ -1072,7 +1127,9 @@ class ReadFileVersion:
     The history drawer's preview-before-rollback read. Like
     :class:`ListFileVersions`, versions live only on the authoritative copy, so
     this has no running/at-rest branch: it loads the server (to 404 on a missing
-    one) and reads the version directly from Storage regardless of run state.
+    one) and reads the version directly from Storage regardless of run state. A
+    version past :data:`MAX_EDIT_BYTES` is :class:`FileTooLargeError`, as a file
+    read is (issue #5044).
     """
 
     uow: UnitOfWork
@@ -1093,6 +1150,7 @@ class ReadFileVersion:
             server_id=server_id,
             rel_path=rel_path,
             version_id=version_id,
+            max_bytes=MAX_EDIT_BYTES,
         )
 
 
@@ -1162,6 +1220,7 @@ class RollbackFile:
                     await _current_properties(self.file_store, community_id, server_id),
                     version_content,
                     at_rest=True,
+                    seeded=server.game_port is not None,
                 )
             # The republish relies on the lifecycle lock (issue #3927).
             await lock.ensure_held()
@@ -1313,7 +1372,15 @@ class ArchiveSpill:
 
     def __exit__(self, *exc_info: object) -> None:
         with self._lock:
-            self._file.close()
+            try:
+                self._file.close()
+            except OSError:
+                # The close flushes what is still buffered, and on a full disk
+                # fails as the spill did (issue #5056). The file is closed all the
+                # same, and its bytes are dropped with it, so the error that ended
+                # the block stands.
+                if exc_info[1] is None:
+                    raise
 
     def fill(
         self, filename: str, content: BinaryIO, *, max_bytes: int, max_entries: int
@@ -1754,7 +1821,10 @@ class UploadFile:
                                 spill.read, member, MAX_EDIT_BYTES + 1
                             )
                             await _refuse_platform_key_change(
-                                properties_baseline, incoming, at_rest=True
+                                properties_baseline,
+                                incoming,
+                                at_rest=True,
+                                seeded=server.game_port is not None,
                             )
                     # A member landing on the root or a directory, or below a file,
                     # is refused by the store only at its own write: judge them all
@@ -1812,6 +1882,7 @@ class UploadFile:
                         incoming=await asyncio.to_thread(
                             _read_head, content, MAX_EDIT_BYTES + 1
                         ),
+                        seeded=server.game_port is not None,
                     )
                 # The write relies on the lifecycle lock (issue #3927).
                 await lock.ensure_held()
@@ -2137,6 +2208,7 @@ class DeleteFile:
                     server_id=server_id,
                     rel_path=rel_path,
                     incoming=b"",
+                    seeded=server.game_port is not None,
                 )
                 # The delete relies on the lifecycle lock (issue #3927).
                 await lock.ensure_held()
@@ -2379,6 +2451,7 @@ class RenameFile:
                     server_id=server_id,
                     rel_path=from_path,
                     incoming=b"",
+                    seeded=server.game_port is not None,
                 )
                 if _is_root_server_properties(to_path):
                     # The guard caps what it compares, so an oversized source is
@@ -2394,6 +2467,7 @@ class RenameFile:
                         server_id=server_id,
                         rel_path=to_path,
                         incoming=source,
+                        seeded=server.game_port is not None,
                     )
                 # The move relies on the lifecycle lock (issue #3927).
                 await lock.ensure_held()

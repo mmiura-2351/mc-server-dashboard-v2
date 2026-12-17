@@ -56,6 +56,11 @@ PublisherFence = Callable[[], Awaitable[bool]]
 # propagates unchanged and nothing past the check is written.
 ExclusionFence = Callable[[], Awaitable[None]]
 
+# The caller's check of the root ``server.properties`` a restore staged, given
+# its bytes, or ``None`` when the staging holds no such file (issue #5115). It
+# refuses by raising: the error propagates unchanged and nothing is published.
+PropertiesCheck = Callable[[bytes | None], Awaitable[None]]
+
 
 class HydrateSource:
     """AsyncIterator[bytes] over the working-set tar with an atomic generation.
@@ -703,6 +708,7 @@ class BackupStore(abc.ABC):
         *,
         force: bool = False,
         fence: ExclusionFence | None = None,
+        check_properties: PropertiesCheck | None = None,
     ) -> WorkingSetReport:
         """Atomically republish a backup into ``current/`` (FR-BAK-4, issue #743).
 
@@ -725,8 +731,9 @@ class BackupStore(abc.ABC):
         :class:`~.errors.ArchiveUnreadableError` — ``force`` or not, ``current``
         untouched — when the archive's bytes do not read back as a ``tar.gz``
         (truncated, or damaged gzip / tar framing; issue #3230), and when the
-        archive holds a member the extraction refuses: an unsafe path on both
-        backends (issue #3237), and on the fs backend a link (issue #3371). An
+        archive holds a member the extraction refuses: an unsafe path or a root
+        ``server.properties`` past 4 MiB on both backends (issues #3237, #5065),
+        and on the fs backend a link (issue #3371). An
         archive inflating past the decompressed-size cap raises
         :class:`~.errors.ArchiveTooLargeError`, ``force`` or not.
 
@@ -746,6 +753,14 @@ class BackupStore(abc.ABC):
         copy is left to the cleanup a failed restore gets. It runs while the lock
         is held, so it must not wait on anything that can wait on this server's
         lock. ``None`` skips it.
+
+        ``check_properties`` is awaited once, without the lock, after the
+        extraction and the integrity gate and before the copy and the fence, with
+        the bytes of the staged root ``server.properties`` file, at most 4 MiB by
+        the member rule, or ``None`` when the staging holds none (issue #5115).
+        The caller judges the file it will rewrite once the restore has
+        published. An error it raises propagates as ``fence``'s does, with
+        nothing bumped or published. ``None`` skips it.
         """
 
     @abc.abstractmethod
@@ -914,7 +929,12 @@ class FileStore(abc.ABC):
 
     @abc.abstractmethod
     async def read_file(
-        self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        *,
+        max_bytes: int | None = None,
     ) -> bytes:
         """Read one file from ``current/``. Raises :class:`~.errors.NotFoundError`.
 
@@ -923,6 +943,13 @@ class FileStore(abc.ABC):
         payload). A large single-file *download* must use
         :meth:`open_file_stream` instead so it does not buffer the whole file in
         RAM (issue #265).
+
+        With ``max_bytes``, a file larger than that is
+        :class:`~.errors.FileTooLargeToReadError`, judged from the size the
+        backend reports for it before any byte of it is read (issue #5044). A
+        backend that learns the size apart from the bytes also counts the bytes,
+        so no read returns more than ``max_bytes``. A missing file is still the
+        miss.
 
         The miss is exactly :meth:`open_file_stream`'s, including a delete racing
         the read (issue #2394): the two must answer the same path the same way or
@@ -1318,8 +1345,15 @@ class FileVersionStore(abc.ABC):
         server_id: ServerId,
         rel_path: RelPath,
         version_id: VersionId,
+        *,
+        max_bytes: int | None = None,
     ) -> bytes:
-        """Read a specific retained version (preview/diff before rollback)."""
+        """Read a specific retained version (preview/diff before rollback).
+
+        With ``max_bytes``, a version larger than that is
+        :class:`~.errors.FileTooLargeToReadError`, as :meth:`FileStore.read_file`
+        refuses a file (issue #5044).
+        """
 
     @abc.abstractmethod
     async def rollback_file(

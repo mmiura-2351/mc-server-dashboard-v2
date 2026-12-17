@@ -295,6 +295,10 @@ export function useServerEvents(
       queryClient.invalidateQueries({ queryKey: key });
     };
 
+    // Whether the metrics window holds a sample. A REST read that finds the
+    // server at rest drops them only then: with none, it sets no state.
+    let sampled = false;
+
     const unobserve = observeRestResponses(
       queryClient,
       key,
@@ -357,6 +361,19 @@ export function useServerEvents(
             crash_not_restarted: notRestarted.value,
           }),
         });
+        // With the socket down, a read is the only way the page learns that
+        // the server is at rest (#5079), so it drops the samples as a status
+        // frame does. The state is the one the page now shows: the read's,
+        // or a newer frame's.
+        const current = queryClient.getQueryData<ServerResponse>(key);
+        if (
+          sampled &&
+          current !== undefined &&
+          atRest(normalizeState(current.observed_state))
+        ) {
+          sampled = false;
+          setMetrics([]);
+        }
       },
     );
 
@@ -448,6 +465,7 @@ export function useServerEvents(
       // 7.2); drop the windowed samples so the strip falls back to the idle
       // copy instead of freezing the last numbers forever.
       if (atRest(normalizeState(state))) {
+        sampled = false;
         setMetrics([]);
       }
     };
@@ -547,6 +565,7 @@ export function useServerEvents(
         return;
       }
       if (frame.kind === "metrics") {
+        sampled = true;
         setMetrics((prev) =>
           [
             ...prev,

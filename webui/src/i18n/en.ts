@@ -838,6 +838,10 @@ export const en = {
     "The config overrides must be a JSON object, and may not nest more than 8 levels deep in total. Flatten the value that nests deeper.",
   "serverDetail.error.configLoneSurrogate":
     "A config override key or value contains a broken character — often half of an emoji left behind by a copy-paste. Retype or remove that text.",
+  // A settings save, or a resource pack's assign or removal, whose
+  // server.properties would pass the 4 MiB the server reads at start (#5125).
+  "serverDetail.error.propertiesTooLarge":
+    "This change would make server.properties larger than 4 MiB, the most the server reads at start, as written or once its next start writes its port and RCON settings to it. Nothing was changed. Shorten server.properties in the Files tab, then try again.",
   "serverDetail.error.generic": "Something went wrong. Please try again.",
   // EULA acceptance dialog (issue #1104).
   "serverDetail.eulaDialog.title": "Accept Minecraft EULA?",
@@ -879,11 +883,12 @@ export const en = {
   "backups.health.quarantined": "Damaged",
   "backups.health.quarantinedTitle":
     "This backup's data is known to be damaged. Restoring it may produce a broken world.",
-  // Unreadable (#2374): the archive's bytes are gone, not the world damaged —
-  // nothing can restore it, and the remedy is on the storage side.
+  // Unreadable (#2374): nothing can restore it. Its archive does not read
+  // back, or it holds a file no restore takes, such as a server.properties
+  // past 4 MiB (#5065).
   "backups.health.unreadable": "Unreadable",
   "backups.health.unreadableTitle":
-    "This backup's file could not be read back from storage, so it cannot be restored. The storage is likely damaged, not the world. It is re-checked the next time an administrator runs the backup integrity check.",
+    "This backup cannot be restored: its file could not be read back from storage, or it holds a file a server cannot start with. It is re-checked the next time an administrator runs the backup integrity check.",
   "backups.health.unknown": "Unverified",
   "backups.health.unknownTitle":
     "This backup has not been checked, so its condition is unknown.",
@@ -939,7 +944,7 @@ export const en = {
     "This overwrites the server's current data with this backup. This cannot be undone.",
   // Hover title on the disabled restore action of an unreadable backup (#2374).
   "backups.restoreUnavailableUnreadable":
-    "This backup's file could not be read back from storage, so it cannot be restored.",
+    "This backup cannot be restored: its file could not be read back from storage, or it holds a file a server cannot start with.",
   "backups.restoreDialog.prompt": "Type RESTORE to confirm",
   "backups.restoreDialog.phrase": "RESTORE",
   "backups.restoreDialog.confirm": "Restore backup",
@@ -968,6 +973,12 @@ export const en = {
   "backups.error.notStopped": "Stop the server before restoring a backup.",
   "backups.error.unreadable":
     "This backup's file could not be read back from storage, so it cannot be restored.",
+  // A 409 backup_unreadable with a detail (#5065, #5115): the archive was read
+  // and holds a server.properties past 4 MiB, or one this server's platform
+  // keys would take past it, so the storage is not to blame. The API's detail
+  // under it says why.
+  "backups.error.unrestorable":
+    "This backup cannot be restored: this server could not start with the server.properties it holds.",
   "backups.error.restoreIncomplete":
     "The backup was restored, but a follow-up step did not complete. Please retry the restore.",
   "backups.error.restoreOutcomeUnknown":
@@ -1242,6 +1253,9 @@ export const en = {
   "files.history.preview.loading": "Loading version…",
   "files.history.preview.error": "Could not load this version.",
   "files.history.preview.binary": "This version cannot be previewed.",
+  // A version over the 4 MiB a read is capped at (#5044).
+  "files.history.preview.tooLarge":
+    "This version is larger than the 4 MiB that can be previewed.",
   "files.history.showChanges": "Show changes",
   "files.history.diff.titleToVersion": "Changes from {from} to {to}",
   "files.history.diff.titleToCurrent":
@@ -1287,7 +1301,7 @@ export const en = {
   "files.error.tooLarge": "That file exceeds the 512 MiB upload limit.",
   "files.error.notFound": "File or directory not found.",
   "files.error.fileTooLarge":
-    "The file exceeds the maximum allowed size (512 MiB for uploads, 4 MiB for edits).",
+    "The file exceeds the maximum allowed size (512 MiB for uploads, 4 MiB for edits). An edit of server.properties must also stay within 4 MiB once the server's next start writes its port and RCON settings to it.",
   "files.error.invalidPath": "The file path is invalid.",
   "files.error.isDirectory": "Cannot open a directory as a file.",
   "files.error.notDirectory": "The path is a file, not a directory.",
@@ -1344,13 +1358,17 @@ export const en = {
   // the server runs and from storage while it is stopped; in any other state it
   // is 409 server_unsettled. That includes starting, stopping and restarting,
   // and also a crashed server still desired running, which can last
-  // indefinitely, so the message is not worded as a passing transition. Only
-  // the running read is capped, at the Worker's 4 MiB
-  // (instancemanager.MaxFileBytes); a stopped server's read has no cap.
+  // indefinitely, so the message is not worded as a passing transition. Both
+  // reads are capped at 4 MiB: the running one at the Worker's
+  // (instancemanager.MaxFileBytes), the stopped one at the API's MAX_EDIT_BYTES
+  // (#5044). So a larger file is downloaded instead, which needs the server
+  // stopped.
   "files.error.readUnsettled":
     "The server is not in a state that allows reading its files (for example, it is starting, stopping or has crashed). This file can be read once the server is running or stopped.",
   "files.error.readTooLarge":
-    "This file is larger than the 4 MiB that can be opened while the server is running. Stop the server to open it.",
+    "This file is larger than the 4 MiB the editor can open. Download it instead.",
+  "files.error.readTooLargeRunning":
+    "This file is larger than the 4 MiB the editor can open. Stop the server, then download it instead.",
   "files.error.generic": "Something went wrong. Please try again.",
   "files.dropZone": "Drop files here to upload",
   // Multi-select (issue #1462).
@@ -1614,20 +1632,53 @@ export const en = {
     "snapshot_interval_seconds cannot be set from this form. Remove that override, and set it in the server's Settings once the server exists.",
   "serverCreate.genericError": "Could not create the server. Please try again.",
   // Import tab.
-  "serverCreate.import.heading": "Import from a ZIP export",
+  "serverCreate.import.heading": "Import from a ZIP",
+  // Where the archive comes from (issue #4988): an export names its own type
+  // and version, and an archive from elsewhere is given them.
+  "serverCreate.import.sourceLabel": "The archive is",
+  "serverCreate.import.sourceExport": "An export from this system",
+  "serverCreate.import.sourceElsewhere":
+    "A server folder or world from elsewhere",
   // The import's caps (issue #4988). Its descriptor is a member too, so a server
   // of 10,000 files is one past the 10,000-member cap, and its bytes count
   // toward the 8 GiB. Its config and backup retention carry over, and a config
-  // value this instance refuses is dropped to its default. Its schedules carry
-  // over disabled (issue #4988).
+  // value this instance refuses is dropped to its default. The schedules it
+  // carries come over disabled; an export made without schedule:read carries
+  // none (issue #4988).
   "serverCreate.import.hint":
-    "Upload a ZIP exported from another instance. The name below applies; the source server's EULA acceptance carries over with its files. Its settings and scheduled-backup retention carry over too, except a setting this instance does not allow, such as a memory limit over its maximum, which takes this instance's default. Its schedules carry over turned off: turn on the ones you want in the Schedules tab. The server's files, with the archive's export_metadata.json, may total up to 8 GiB, and must number fewer than 10,000.",
-  "serverCreate.import.fileLabel": "Export archive (.zip)",
+    "Upload a ZIP exported from another instance. The name below applies; the source server's EULA acceptance carries over with its files. Its settings and scheduled-backup retention carry over too, except a setting this instance does not allow, such as a memory limit over its maximum, which takes this instance's default. Any schedules it carries come over turned off: turn on the ones you want in the Schedules tab. The server's files, with the archive's export_metadata.json, may total up to 8 GiB, and must number fewer than 10,000.",
+  // An archive with no export_metadata.json (issue #4988): R is its root or its
+  // single top-level folder; a world is written under world/. Its jars get
+  // plugin rows, each read whole, so each is held to the plugin cap. Folder
+  // entries count toward the 10,000. A field left to detect is detected: the
+  // type from a server folder's names, the version from its world's level.dat.
+  "serverCreate.import.hintElsewhere":
+    "Upload a ZIP of a server folder, which holds server.properties, or of a world, which holds level.dat. The server's type is detected from a server folder's files (Forge, Fabric, Paper or vanilla), and its version from its world's level.dat. When either cannot be detected or should be another, choose the type, and then its version if need be. The folder or world may sit at the top of the ZIP or inside its one top-level folder; a world is placed in the server's world/ folder. The name below applies; the folder's files carry over, its eula.txt included, and the jars in its mods/ or plugins/ folder are listed in the Plugins tab. The ZIP may hold up to 10,000 entries, folders included, and its files may total up to 8 GiB, each jar in mods/ or plugins/ up to 512 MiB.",
+  // The first type card and version option of an archive from elsewhere
+  // (issue #4988): the field is not sent, and the API detects it.
+  "serverCreate.import.detect": "Detect from the archive",
+  "serverCreate.import.detectSub": "From its files and its world",
+  "serverCreate.import.fileLabel": "Archive (.zip)",
   "serverCreate.import.submit": "Import server",
   "serverCreate.import.importing": "Importing…",
   "serverCreate.import.noFile": "Choose a ZIP file to import.",
   "serverCreate.import.error.invalid_export_metadata":
-    "That archive is not a valid server export.",
+    "That archive's export_metadata.json is not one this system can read. Nothing was created.",
+  // The archive's fields and its descriptor disagree (issue #4988). Each names
+  // the control that fixes it.
+  "serverCreate.import.error.descriptor_present":
+    "That archive is an export from this system, which names its own type and version. Choose “An export from this system” and import again. Nothing was created.",
+  "serverCreate.import.error.missing_server_type":
+    "The server type of that archive could not be detected: a world does not say what ran it, and a server folder's files may not tell its type. Choose “A server folder or world from elsewhere”, pick its type, and import again. Nothing was created.",
+  "serverCreate.import.error.missing_mc_version":
+    "The version of that archive could not be detected from its world's level.dat. Pick the server's type, then its version, and import again. Nothing was created.",
+  // A version the catalog does not offer for the type (issue #4988): one an
+  // export names, or one detected from a world, a snapshot's say, with nothing
+  // picked. The create tab's text assumes the user picked it.
+  "serverCreate.import.error.unknown_version":
+    "The version that archive names, or that its world holds, is not one this system offers for its type: a snapshot's, say. For a server folder or world from elsewhere, pick its type and a version, and import again. Nothing was created.",
+  "serverCreate.import.error.unrecognized_archive_layout":
+    "That archive is neither a server folder nor a world: neither its top nor its one top-level folder holds server.properties or level.dat. Nothing was created.",
   // Also an entry whose name carries a control character, which no server file
   // may carry (issue #4008), or an entry below another one that is a file (issue
   // #4255).
@@ -1643,7 +1694,7 @@ export const en = {
   "serverCreate.import.error.platform_managed_path":
     "That archive stores a file under server.properties/, but the platform keeps a plain file at that path. Remove or move that entry and import again.",
   "serverCreate.import.error.reserved_name":
-    "That archive has a top-level entry whose name starts with .mcsd_generation. Such names are reserved for the platform. Remove or rename that entry and import again.",
+    "That archive has an entry at the server's top level whose name starts with .mcsd_generation. Such names are reserved for the platform. Remove or rename that entry and import again.",
   // An entry the member-name rule refuses (issue #3973), before the row is
   // created.
   "serverCreate.import.error.path_too_deep":
@@ -1670,8 +1721,10 @@ export const en = {
   // before the import finished, so there is nothing to open or delete.
   "serverCreate.import.error.seed_failed_deleted":
     "The server was created, but it was deleted before the import finished, so nothing is left. Import it again.",
+  // A server folder or world from elsewhere has its jars read whole, so each
+  // is held to the plugin cap (issue #4988).
   "serverCreate.import.tooLarge":
-    "That archive is too large to import. An import takes a server whose files, with the archive's export_metadata.json, total at most 8 GiB and number fewer than 10,000, and whose server.properties is at most 4 MiB.",
+    "That archive is too large to import. An import takes a server whose files, with the archive's export_metadata.json, total at most 8 GiB and number fewer than 10,000, and whose server.properties stays at most 4 MiB with the new server's port and RCON settings written to it. A server folder or world from elsewhere may also hold no jar over 512 MiB in its mods/ or plugins/ folder.",
   // Modpack tab (issue #4987). The server takes the pack's type and version;
   // the loader build it runs is the one the platform resolves (decision D3).
   "serverCreate.modpack.heading": "Create from a Modrinth modpack",
@@ -1708,7 +1761,7 @@ export const en = {
   "serverCreate.modpack.error.uploadFailed":
     "The upload stopped before it finished. Check the server list before you try again. For a large pack on Modrinth, pick it from the search instead: the dashboard then downloads it itself.",
   "serverCreate.modpack.error.file_too_large":
-    "That modpack is too large. A .mrpack may be at most 512 MiB, hold at most 10,000 entries and unpack to at most 1 GiB; a jar among its overrides may be at most 512 MiB, and its server.properties at most 4 MiB. Nothing was created.",
+    "That modpack is too large. A .mrpack may be at most 512 MiB, hold at most 10,000 entries and unpack to at most 1 GiB; a jar among its overrides may be at most 512 MiB, and its server.properties at most 4 MiB with the new server's port and RCON settings written to it. Nothing was created.",
   "serverCreate.modpack.error.modpack_too_large":
     "That modpack lists too much to install. Its index may be at most 2 MiB, and list at most 2,000 files and 2 GiB to download. Nothing was created.",
   "serverCreate.modpack.error.invalid_archive":
@@ -2555,6 +2608,11 @@ export const en = {
   "plugins.error.bedrockPortTaken":
     "The Bedrock port is already in use. Please try again.",
   "plugins.error.notFound": "{Noun} not found. It may have been removed.",
+  // 404 not_found from a client-mods download (#5102): those routes answer it
+  // alike for a server that is gone and for a caller no longer a member of its
+  // community (REQUIREMENTS.md Section 6.4), never for a mod.
+  "plugins.error.serverNotFound":
+    "This server no longer exists, or you no longer have access to it.",
   // 409 plugin_jar_missing (#3323): a row whose stored jar is gone. An enable,
   // disable or side change is already saved when this is answered.
   "plugins.error.jarMissing":

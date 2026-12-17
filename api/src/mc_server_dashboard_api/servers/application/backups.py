@@ -68,13 +68,20 @@ import hashlib
 import logging
 import tarfile
 import uuid
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Mapping,
+)
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import IO, BinaryIO, cast
 
 from mc_server_dashboard_api.archive_member import (
+    MAX_SERVER_PROPERTIES_BYTES,
     STORAGE_HEADER_LIMITS,
     CapExceededError,
     CappedReader,
@@ -160,6 +167,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     PluginCacheBlobNotFoundError,
     PluginCacheStorageUnavailableError,
     PluginReconcileIncompleteError,
+    RestoredPropertiesTooLargeError,
     RetentionAlreadySetError,
     ServerBusyError,
     ServerFileNotFoundError,
@@ -191,8 +199,10 @@ from mc_server_dashboard_api.servers.domain.plugin import (
 from mc_server_dashboard_api.servers.domain.plugin_cache_store import PluginCacheStore
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.server_properties import (
+    ResourcePackProperties,
     apply_platform_properties,
     new_rcon_password,
+    platform_properties_fit,
 )
 from mc_server_dashboard_api.servers.domain.store_capacity import (
     CapacityLevel,
@@ -215,6 +225,18 @@ _UPLOAD_STREAM_CHUNK = 1024 * 1024
 
 # The working-set path of the file whose platform-managed keys a restore re-applies.
 _PROPERTIES_REL_PATH = "server.properties"
+
+# What a restore's answer says of a backup whose root server.properties the
+# platform keys would take past 4 MiB, as the restore and the server's next
+# start write them (issues #5115, #4769), as
+# RestoredPropertiesTooLargeError.refusal.
+_PROPERTIES_PAST_THE_CAP = (
+    "The backup's server.properties would be larger than "
+    f"{MAX_SERVER_PROPERTIES_BYTES >> 20} MiB ({MAX_SERVER_PROPERTIES_BYTES} "
+    "bytes), the largest a server can start with, once this server's port, "
+    "RCON and resource pack settings are written to it, as the restore and "
+    "the server's next start write them."
+)
 
 # How many characters of an uploaded member name a refusal echoes (issue #3592): a
 # PAX long name compresses to almost nothing, so an unbounded echo would amplify a
@@ -722,17 +744,35 @@ class RestoreBackup:
                     storage_ref = backup.storage_ref
                 if not server.is_quiescent():
                     raise server.not_quiescent_error(ServerNotStoppedError)
+                keys = await self._platform_keys(server_id)
                 try:
                     # The store confirms the lock under its own per-server lock,
                     # after the slow staging and right before it publishes (issue
                     # #3927): a check here would leave the whole staging unguarded.
+                    # Before that it hands over the staged server.properties, which
+                    # the keys must not take past 4 MiB (issue #5115).
                     corrupt_count = await self.backup_store.restore(
                         community_id=community_id,
                         server_id=server_id,
                         storage_ref=storage_ref,
                         force=force,
                         fence=lock.ensure_held,
+                        check_properties=(
+                            None
+                            if keys is None
+                            else _properties_check(storage_ref, server, keys)
+                        ),
                     )
+                except RestoredPropertiesTooLargeError:
+                    # Refused before the publish, for this server's keys as much
+                    # as for the archive, so the backup is not marked (issue
+                    # #5115): the sweep reads the archive alone.
+                    _LOG.warning(
+                        "restore of backup %s: its server.properties would be past "
+                        "4 MiB once the platform keys are written to it; refused",
+                        backup_id.value,
+                    )
+                    raise
                 except BackupCorruptError:
                     # Refused restore (corrupt, no force): quarantine the backup so an
                     # operator sees it is corrupt, then re-raise for the edge to surface
@@ -789,6 +829,7 @@ class RestoreBackup:
                         server=server,
                         backup_id=backup_id,
                         corrupt_count=corrupt_count,
+                        keys=keys,
                     )
                 except Exception as exc:
                     if partial is not None:
@@ -836,6 +877,7 @@ class RestoreBackup:
         server: Server,
         backup_id: BackupId,
         corrupt_count: int,
+        keys: _PlatformKeys | None,
     ) -> None:
         # The restored player files are the backup's, and a launch since may have
         # cleared the mark a later group change left (issue #4822). Owe every file
@@ -860,7 +902,7 @@ class RestoreBackup:
         # that working set, checks again before its commit.
         await lock.ensure_held()
         await self._reapply_platform_properties(
-            community_id=community_id, server_id=server_id, server=server
+            community_id=community_id, server_id=server_id, server=server, keys=keys
         )
         # Reconcile plugin rows against the restored filesystem (#1336).
         if self.file_store is not None:
@@ -886,8 +928,32 @@ class RestoreBackup:
             await self.uow.backups.update_health(backup_id, health)
             await self.uow.commit()
 
+    async def _platform_keys(self, server_id: ServerId) -> _PlatformKeys | None:
+        """The keys :meth:`_reapply_platform_properties` writes besides the row's
+        port, or ``None`` when it writes none (no ``file_store``).
+
+        Read before the publish (issue #5115), so the check of the staged file
+        (:func:`_properties_check`) and the rewrite of the published one apply
+        the same keys: the lifecycle lock held across both keeps the assignment
+        row as it is.
+        """
+
+        if self.file_store is None:
+            return None
+        return _PlatformKeys(
+            rcon_password=self.token_generator(),
+            resource_pack=await assigned_resource_pack(
+                self.uow, server_id=server_id, public_base_url=self.public_base_url
+            ),
+        )
+
     async def _reapply_platform_properties(
-        self, *, community_id: CommunityId, server_id: ServerId, server: Server
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        server: Server,
+        keys: _PlatformKeys | None,
     ) -> None:
         """Rewrite the restored ``server.properties`` platform keys (issue #2621).
 
@@ -895,9 +961,12 @@ class RestoreBackup:
         platform-managed key currently holds the value it had when the backup was
         taken. Re-apply what the DB says now: the tracked ``game_port``, the RCON
         keys, and the resource-pack keys from the assignment row (cleared when the
-        server has none). An absent file is written from empty, which yields the
-        same platform-keys-only file a create seeds — the alternative would leave
-        the worker falling back to 25565, the collision this issue is about.
+        server has none), as ``keys`` holds them. An absent file is written from
+        empty, which yields the same platform-keys-only file a create seeds — the
+        alternative would leave the worker falling back to 25565, the collision
+        this issue is about. The store refused, before the publish, a file the
+        keys would take past 4 MiB, here or at the server's next start (issue
+        #5115).
 
         A storage failure here surfaces as :class:`WorkingSetSeedFailedError` (503),
         the same posture the port ``PATCH`` and the import publish take: the world
@@ -906,7 +975,7 @@ class RestoreBackup:
         that binds the wrong port.
         """
 
-        if self.file_store is None:
+        if self.file_store is None or keys is None:
             return
         try:
             current = await read_properties(
@@ -924,12 +993,8 @@ class RestoreBackup:
                 content=apply_platform_properties(
                     current if current is not None else b"",
                     game_port=server.game_port,
-                    rcon_password=self.token_generator(),
-                    resource_pack=await assigned_resource_pack(
-                        self.uow,
-                        server_id=server_id,
-                        public_base_url=self.public_base_url,
-                    ),
+                    rcon_password=keys.rcon_password,
+                    resource_pack=keys.resource_pack,
                 ),
             )
         except Exception as exc:
@@ -939,6 +1004,48 @@ class RestoreBackup:
                 extra={"server_id": str(server_id.value)},
             )
             raise WorkingSetSeedFailedError(str(server_id.value)) from exc
+
+
+@dataclass(frozen=True)
+class _PlatformKeys:
+    """What a restore's properties re-apply writes besides the row's port: the
+    ``rcon.password`` it fills in, and the assigned pack (issue #5115)."""
+
+    rcon_password: str
+    resource_pack: ResourcePackProperties | None
+
+
+def _properties_check(
+    storage_ref: str, server: Server, keys: _PlatformKeys
+) -> Callable[[bytes | None], Awaitable[None]]:
+    """The check a restore hands the store for its staged root
+    ``server.properties`` (issue #5115).
+
+    It raises :class:`RestoredPropertiesTooLargeError` when the file, ``keys``
+    and ``server``'s port re-applied, would be past 4 MiB, the most the Worker
+    reads and writes at start, as published or once that start has written its
+    seed (:func:`platform_properties_fit`), so the store publishes nothing. It
+    parses the file twice, up to about 2 s at 4 MiB, so it is judged on a
+    thread.
+    """
+
+    async def check(content: bytes | None) -> None:
+        fits = await asyncio.to_thread(
+            platform_properties_fit,
+            b"" if content is None else content,
+            game_port=server.game_port,
+            rcon_password=keys.rcon_password,
+            resource_pack=keys.resource_pack,
+        )
+        if not fits:
+            raise RestoredPropertiesTooLargeError(
+                storage_ref,
+                why="its server.properties would be past 4 MiB once the platform "
+                "keys are written to it",
+                refusal=_PROPERTIES_PAST_THE_CAP,
+            )
+
+    return check
 
 
 async def _reconcile_plugins(
@@ -955,7 +1062,9 @@ async def _reconcile_plugins(
 ) -> None:
     """Reconcile ``server_plugin`` rows against the restored filesystem (#1336).
 
-    After a backup restore replaces the working set, plugin rows may be stale:
+    After a backup restore replaces the working set, plugin rows may be stale.
+    The import of an archive with no descriptor runs it too, on a server with
+    no rows, so its jars are all ghosts (issue #4988):
 
     1. **Orphans** -- DB rows whose ``rel_path`` file no longer exists on disk.
        Deleted.
@@ -2348,8 +2457,10 @@ def _validate_backup_archive(
     (:func:`~mc_server_dashboard_api.archive_member.unrestorable_reason`, issue
     #3579): a regular file or directory at a relative, canonical name, with no
     absolute path, no ``..``, no empty or ``.`` segment and no link or special
-    member. Each member is read the way restore reads it, without the tar root
-    prefix, so a ``./``-prefixed archive and its ``./`` root entry are accepted.
+    member, and a root ``server.properties`` of at most 4 MiB, the most the
+    Worker reads (issue #5065). Each member is read the way restore reads it,
+    without the tar root prefix, so a ``./``-prefixed archive and its ``./``
+    root entry are accepted.
     The rule runs here so an archive restore would refuse is refused BEFORE it
     lands in the store, rather than failing later as unreadable. A ``\\`` is an
     ordinary name character, as restore reads it (issue #4274). So is an archive

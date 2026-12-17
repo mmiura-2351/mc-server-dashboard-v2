@@ -630,6 +630,17 @@ class UploadBusyError(ServerError):
     """
 
 
+class InsufficientStorageError(ServerError):
+    """The API's temporary directory filled while an import spilled the archive's
+    members there (issue #5056).
+
+    The disk or its quota is full (``ENOSPC`` or ``EDQUOT``), before the server
+    row is created, so nothing is left behind. An operator frees space, and the
+    same import then succeeds. The use case logs a WARNING naming the errno and
+    the directory; the edge maps this to 507 ``insufficient_storage``.
+    """
+
+
 class FileAlreadyExistsError(ServerError):
     """A rename targeted a destination path that already exists (issue #259).
 
@@ -821,11 +832,38 @@ class BackupUnreadableError(ServerError):
     the cap, or that the archive is missing. The sweep and the restore log it, so
     an operator can tell the cases apart; no answer carries it (issue #3975). It
     is ``None`` for a backup already recorded ``UNREADABLE``.
+
+    ``refusal`` is the cause the restore's answer names, as its problem
+    ``detail``, fixed text for the user: a root ``server.properties`` past
+    4 MiB, which a backup the platform writes holds when its working set did
+    (issue #5065), and one the platform keys would take past it, at the
+    restore or at the server's next start (:class:`RestoredPropertiesTooLargeError`,
+    issue #5115). ``None`` for any
+    other.
     """
 
-    def __init__(self, storage_ref: str, *, why: str | None = None) -> None:
+    def __init__(
+        self, storage_ref: str, *, why: str | None = None, refusal: str | None = None
+    ) -> None:
         super().__init__(storage_ref)
         self.why = why
+        self.refusal = refusal
+
+
+class RestoredPropertiesTooLargeError(BackupUnreadableError):
+    """A restore would leave a root ``server.properties`` past 4 MiB (issue #5115).
+
+    The backup's own file is at most 4 MiB, but the platform keys the restore
+    re-applies (this server's port, its RCON keys and its resource pack), or
+    the port and RCON lines the server's next start writes before and after
+    its other lines, with a fresh RCON password (issues #4769, #5050), would
+    take it past 4 MiB, the most the Worker
+    reads and writes at start. The restore refuses
+    it before anything is published, with the answer and the ``refusal`` an
+    unreadable backup's past-4-MiB file gets. Unlike that one, it is not marked
+    ``UNREADABLE``: the cause is this server's keys as much as the archive, and
+    the integrity sweep, which reads the archive alone, would revise the mark.
+    """
 
 
 class BackupStorageUnavailableError(ServerError):
@@ -863,18 +901,39 @@ class InvalidBackupArchiveError(ServerError):
 
 
 class InvalidExportMetadataError(ServerError):
-    """A server-import archive carried a missing/malformed ``export_metadata.json``.
+    """A server-import archive carried a malformed ``export_metadata.json``.
 
-    The import (issue #274) reads the descriptor from the uploaded zip's root and
+    The import (issue #274) reads the descriptor from the uploaded zip and
     validates its ``format`` version and required fields before creating anything.
-    A missing or oversized metadata member, malformed JSON, an unsupported format
+    An oversized metadata member, malformed JSON, an unsupported format
     version (legacy incompatibility is loud, not silent), or a missing field is
-    rejected; the edge maps this to 422. A body or member the zip reader cannot
-    read is :class:`UnreadableArchiveError` instead (issue #3769). The
+    rejected; the edge maps this to 422. An archive with no descriptor is a
+    foreign one (:class:`ImportSourceError`, issue #4988). A body or member the
+    zip reader cannot read is :class:`UnreadableArchiveError` instead (issue
+    #3769). The
     ``server_type`` /
     ``mc_version`` themselves are validated downstream by the shared create path
     (the version validator), which yields its own distinct 422 reasons.
     """
+
+
+class ImportSourceError(ServerError):
+    """An import whose archive and request do not say what to import (#4988).
+
+    ``reason`` is the 422 problem reason the edge renders:
+    ``descriptor_present`` for an archive that carries ``export_metadata.json``
+    sent with a ``server_type`` or an ``mc_version``, which the descriptor
+    names itself; ``missing_server_type`` and ``missing_mc_version`` for an
+    archive without one sent without that field, which could not be detected
+    from the archive either; and
+    ``unrecognized_archive_layout`` for an archive without one that holds
+    neither a server folder nor a world. The import refuses each before the
+    server row is created.
+    """
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 class InvalidModpackIndexError(ServerError):

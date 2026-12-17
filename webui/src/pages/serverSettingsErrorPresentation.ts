@@ -56,6 +56,8 @@ const SETTINGS_ERROR_KEY: Record<string, TranslationKey> = {
   config_too_large: "serverDetail.error.configTooLarge",
   config_null_value: "serverDetail.error.configNullValue",
   config_invalid_shape: "serverDetail.error.configInvalidShape",
+  // A save whose server.properties rewrite would pass 4 MiB (#5125).
+  file_too_large: "serverDetail.error.propertiesTooLarge",
 };
 
 /**

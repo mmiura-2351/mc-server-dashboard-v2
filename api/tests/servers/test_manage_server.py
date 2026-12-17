@@ -18,6 +18,7 @@ import asyncpg
 import pytest
 import sqlalchemy.exc
 
+from mc_server_dashboard_api.archive_member import MAX_SERVER_PROPERTIES_BYTES
 from mc_server_dashboard_api.servers.adapters.file_store import StorageFileStoreAdapter
 from mc_server_dashboard_api.servers.application import manage_server
 from mc_server_dashboard_api.servers.application.lifecycle import StartServer
@@ -46,6 +47,7 @@ from mc_server_dashboard_api.servers.domain.deleted_server_reclaim import (
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    FileTooLargeError,
     InvalidCpuAllocationError,
     InvalidMemoryLimitError,
     InvalidServerNameError,
@@ -2593,10 +2595,18 @@ async def test_update_game_port_refuses_when_properties_vanishes_after_the_check
             self.files["server.properties"] = b"server-port=25565\nrcon.password=tok\n"
 
         async def read_file(
-            self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+            self,
+            *,
+            community_id: CommunityId,
+            server_id: ServerId,
+            rel_path: str,
+            max_bytes: int | None = None,
         ) -> bytes:
             content = await super().read_file(
-                community_id=community_id, server_id=server_id, rel_path=rel_path
+                community_id=community_id,
+                server_id=server_id,
+                rel_path=rel_path,
+                max_bytes=max_bytes,
             )
             if rel_path == "server.properties":
                 del self.files[rel_path]
@@ -2758,6 +2768,63 @@ async def test_update_game_port_whose_rewrite_failed_is_rewritten_by_a_retry(
     assert file_store.files["server.properties"] == (
         b"motd=hi\nserver-port=25570\nrcon.password=tok\n"
     )
+
+
+@pytest.mark.parametrize(
+    ("past", "refused"),
+    [(0, False), (1, True)],
+    ids=["a_start_leaves_it_at_4_mib", "a_start_takes_it_a_byte_past_4_mib"],
+)
+async def test_update_refuses_a_rewrite_that_takes_server_properties_past_4_mib(
+    past: int, refused: bool
+) -> None:
+    # A port change one digit wider rewrites the file's port line. Each start
+    # then writes the server's port and RCON lines, 109 bytes on port 10000,
+    # both before and after the file's other lines (issues #4769, #5050),
+    # which leaves this file at 4 MiB, or a byte past the 4 MiB the Worker
+    # reads, so the server could not start (issue #5125). That change is
+    # refused before the commit, leaving the row and the file as they were.
+    uow = FakeUnitOfWork()
+    community = CommunityId(uuid.uuid4())
+    server = _server(community_id=community, game_port=9999)
+    uow.servers.seed(server)
+    keys = (
+        b"server-port=9999\nenable-rcon=true\nrcon.port=25575\nrcon.password="
+        + b"p" * 43
+        + b"\n"
+    )
+    other_lines = MAX_SERVER_PROPERTIES_BYTES - 2 * 109 + past
+    props = keys + b"#" * (other_lines - 1) + b"\n"
+    file_store = FakeFileStore()
+    file_store.files["server.properties"] = props
+    update = UpdateServer(
+        uow=uow,
+        clock=FakeClock(_LATER),
+        file_store=file_store,
+        port_range=PortRange(start=9000, end=10100),
+    )
+
+    async def _change_the_port() -> Server:
+        return await update(
+            community_id=community,
+            server_id=server.id,
+            game_port=10000,
+            authorize=_grant_all,
+        )
+
+    if refused:
+        with pytest.raises(FileTooLargeError):
+            await _change_the_port()
+        assert uow.commits == 0
+        assert uow.servers.by_id[server.id].game_port == 9999
+        assert file_store.files == {"server.properties": props}
+        assert file_store.writes == []
+    else:
+        await _change_the_port()
+        assert uow.servers.by_id[server.id].game_port == 10000
+        assert file_store.files["server.properties"] == props.replace(
+            b"server-port=9999\n", b"server-port=10000\n", 1
+        )
 
 
 async def test_update_game_port_commit_failure_does_not_write_file() -> None:

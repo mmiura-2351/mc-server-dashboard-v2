@@ -57,6 +57,9 @@ function resourcePackErrorMessage(
       error.reason === "storage_unavailable"
     )
       return "serverDetail.resourcePack.storageUnavailable";
+    // The change would take server.properties past 4 MiB (#5125).
+    if (error.reason === "file_too_large")
+      return "serverDetail.error.propertiesTooLarge";
   }
   return fallback;
 }

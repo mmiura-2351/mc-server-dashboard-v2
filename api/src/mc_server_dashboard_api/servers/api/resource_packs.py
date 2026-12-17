@@ -611,6 +611,13 @@ def _too_large() -> ProblemException:
     return problem(status.HTTP_413_CONTENT_TOO_LARGE, "too_large")
 
 
+def _properties_too_large() -> ProblemException:
+    # A server.properties the change would leave past 4 MiB (issue #5125): the
+    # reason the file editor and the server import answer for that file, not
+    # the pack upload's ``too_large``.
+    return problem(status.HTTP_413_CONTENT_TOO_LARGE, "file_too_large")
+
+
 def _unprocessable(reason: str) -> ProblemException:
     return problem(status.HTTP_422_UNPROCESSABLE_CONTENT, reason)
 
@@ -685,7 +692,13 @@ async def assign_resource_pack(
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
     base_url: Annotated[str, Depends(_public_base_url)],
 ) -> ResourcePackAssignmentResponse:
-    """Assign a resource pack to a server (server:update, issue #1177)."""
+    """Assign a resource pack to a server (server:update, issue #1177).
+
+    A ``server.properties`` the pack keys would take past 4 MiB, the most the
+    Worker reads at start, as written or once the server's next start writes
+    its port and RCON settings over it, is 413 ``file_too_large``, before the
+    assignment changes (issue #5125).
+    """
 
     from mc_server_dashboard_api.servers.domain.value_objects import (
         CommunityId,
@@ -725,6 +738,8 @@ async def assign_resource_pack(
         raise _conflict("deletion_incomplete") from exc
     except ServerBusyError as exc:
         raise _conflict("server_busy") from exc
+    except FileTooLargeError as exc:
+        raise _properties_too_large() from exc
     except WorkingSetSeedFailedError as exc:
         # Writing server.properties failed after the assignment committed (issue
         # #4496): a mapped 503, as for the other working-set writes, not an
@@ -787,7 +802,14 @@ async def unassign_resource_pack(
     use_case: Annotated[UnassignResourcePack, Depends(get_unassign_resource_pack)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> None:
-    """Unassign the resource pack from a server (server:update, issue #1177)."""
+    """Unassign the resource pack from a server (server:update, issue #1177).
+
+    A ``server.properties`` past 4 MiB once its pack keys are cleared, as written
+    or once the server's next start writes its port and RCON settings over it,
+    is 413 ``file_too_large``, before the file or the assignment changes (issue
+    #5125). A file the server reads the same once cleared is not written, so
+    the assignment is removed whatever the file's size.
+    """
 
     from mc_server_dashboard_api.servers.domain.value_objects import (
         CommunityId,
@@ -822,6 +844,8 @@ async def unassign_resource_pack(
         raise _conflict("deletion_incomplete") from exc
     except ServerBusyError as exc:
         raise _conflict("server_busy") from exc
+    except FileTooLargeError as exc:
+        raise _properties_too_large() from exc
     except ServerFileStorageUnavailableError as exc:
         # Reading or rewriting server.properties hit a store outage (issue
         # #3233). Both precede the row's delete, so the assignment still stands

@@ -22,17 +22,27 @@ Both reuse the C1 machinery rather than re-implementing it:
   eula.txt). The source's ``config``, less the keys only a start writes, its
   backup retention and its schedules travel in the descriptor and become the
   new row's, the schedules disabled (issue #4988).
+- **An archive this system did not export** (issue #4988) has no descriptor:
+  the request names its server type and version, or the import detects them
+  from the archive, and the archive is a server folder or a world. Its jars
+  get their rows as a backup restore's do, from
+  the restore's plugin reconcile (``_reconcile_plugins``), run on the server
+  just created. Either kind is read from R, the archive's root or its single
+  top-level directory, and :class:`_Placement` maps each member to the one
+  path the dry run judges and the publish writes.
 
 Failure posture (import): the archive is fully validated (metadata shape AND the
 hardened entry checks — zip-slip, size, entry-count, the root
 ``server.properties`` path of issue #2869 and its size, issue #4988, each
 member's name under the path rule
 and the member-name rule, issue #4008, and no path both a file and a directory,
-issue #4255) BEFORE the row commits, so a hostile archive is rejected (413/422)
+issue #4255, each judged at the path it is written at, issue #4988) BEFORE the
+row commits, so a hostile archive is rejected (413/422)
 with NO server row created (issue #277).
 Only a genuine storage failure during the post-commit write pass, or a Bedrock
 port-allocation failure (window exhaustion or the concurrent-racer backstop)
-while re-creating the plugin set (issue #1551), can leave a committed row
+while re-creating the plugin set (issue #1551), or a reconcile that cannot
+finish (issue #4988), can leave a committed row
 behind; all reuse the #243/#252 seed-failure posture
 -- :class:`WorkingSetSeedFailedError` (503 ``seed_failed``) -- rather than an
 unmapped 500. It is now the ONLY post-commit failure class. A failed write pass
@@ -49,9 +59,11 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import errno
 import json
 import logging
 import math
+import tempfile
 import uuid
 import zipfile
 from collections.abc import AsyncIterator, Callable, Iterable, Sequence
@@ -64,16 +76,22 @@ from mc_server_dashboard_api.rfc3339 import serialize_utc
 from mc_server_dashboard_api.servers.application.archive_validation import (
     run_archive_validation,
 )
+from mc_server_dashboard_api.servers.application.backups import _reconcile_plugins
 from mc_server_dashboard_api.servers.application.files import (
     _ZIP_READ_ERRORS,
     MAX_ARCHIVE_ENTRIES,
     MAX_DECOMPRESSED_BYTES,
     MAX_EDIT_BYTES,
     ArchiveSpill,
+    SpilledMember,
     _archive_entries,
     _refuse_dir_at_root_properties,
     _refuse_reserved_root_name,
     _refuse_unstorable,
+)
+from mc_server_dashboard_api.servers.application.import_detection import (
+    detected_mc_version,
+    detected_server_type,
 )
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
 from mc_server_dashboard_api.servers.application.plugin_manifest import (
@@ -81,6 +99,7 @@ from mc_server_dashboard_api.servers.application.plugin_manifest import (
     stored_manifest,
 )
 from mc_server_dashboard_api.servers.application.plugins import (
+    MAX_PLUGIN_BYTES,
     allocate_bedrock_port_if_geyser,
 )
 from mc_server_dashboard_api.servers.application.schedules import new_schedule
@@ -94,6 +113,9 @@ from mc_server_dashboard_api.servers.application.zip_entries import (
 from mc_server_dashboard_api.servers.domain.backup_retention import (
     MAX_RETENTION_COUNT,
     RetentionPolicy,
+)
+from mc_server_dashboard_api.servers.domain.catalog_provider import (
+    MAX_PROJECT_ID_CHARS,
 )
 from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.config_bounds import (
@@ -111,14 +133,18 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ExportTooManyFilesError,
     ExportTooManySchedulesError,
     FileTooLargeError,
+    ImportSourceError,
+    InsufficientStorageError,
     InvalidExportMetadataError,
     InvalidFilePathError,
     InvalidRetentionPolicyError,
     InvalidScheduleError,
     LifecycleLockLostError,
+    PluginReconcileIncompleteError,
     PortAlreadyTakenError,
     PortRangeExhaustedError,
     ServerCreationIncompleteError,
+    ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
     ServerNotFoundError,
     UnknownServerTypeError,
@@ -144,6 +170,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     sanitize_plugin_filename,
     strip_disabled_suffix,
 )
+from mc_server_dashboard_api.servers.domain.plugin_cache_store import PluginCacheStore
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.schedule import (
     DEFAULT_TIMEZONE,
@@ -153,6 +180,7 @@ from mc_server_dashboard_api.servers.domain.schedule import (
 )
 from mc_server_dashboard_api.servers.domain.server_properties import (
     apply_platform_properties,
+    platform_properties_fit,
 )
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
@@ -164,6 +192,9 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 )
 
 _logger = logging.getLogger(__name__)
+
+# The errnos of a full disk and of a full quota (issue #5056).
+_FULL_DISK_ERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT})
 
 # The export-format version (the metadata ``format`` field). Bumped only on a
 # breaking change to the descriptor shape; the import refuses any other value so a
@@ -181,6 +212,16 @@ EXPORT_METADATA_FILENAME = "export_metadata.json"
 # server binds its own tracked port and its console / graceful-stop path works out
 # of the box, just like a created one.
 _PROPERTIES_FILENAME = "server.properties"
+
+# An archive with no descriptor (issue #4988) is a server folder when it holds
+# ``server.properties`` at its root, and else a world when it holds this there.
+# A world's members are written under ``world/``, the default ``level-name``.
+_LEVEL_DAT_FILENAME = "level.dat"
+_WORLD_DIR = "world"
+
+# The folder macOS's archiver adds at the root of an archive, beside what it
+# zipped (issue #4988). It holds none of a server's files.
+_MACOSX_DIR = "__MACOSX"
 
 # What one member adds to the archive the export writes, at most, beyond its
 # own bytes (issue #4988): its name twice, in its local header and in its
@@ -326,11 +367,73 @@ _MAX_PLUGIN_SHA256_CHARS = 64
 _MAX_PLUGIN_SHA512_BYTES = 2692
 
 
+@dataclass(frozen=True)
+class _Placement:
+    """Where an import writes each member of its archive (issue #4988).
+
+    ``top`` is the archive's single top-level directory the import reads the
+    server from, ``None`` for the archive's root: R, below. ``world`` writes
+    each member below R under ``world/``, as a world's. ``drop_macosx`` leaves
+    the root ``__MACOSX/`` out, as an archive with no descriptor has it.
+    """
+
+    top: str | None = None
+    world: bool = False
+    drop_macosx: bool = False
+
+    def destination(self, name: str) -> str | None:
+        """The path below the working-set root ``name`` is written at, or
+        ``None`` for a member the import leaves out.
+
+        The one mapping of a member's name: the dry run judges each member by
+        the path this gives, and the publish writes it there, so the two cannot
+        disagree. ``name`` is split into its components, so ``./`` and a
+        doubled ``/`` read as the store reads them, and stripping ``top``
+        removes a component, never a prefix of the string. A name that leaves
+        no component names the root, ``.``, which the dry run refuses.
+        """
+
+        parts = PurePosixPath(name).parts
+        if self.top is not None:
+            if not parts or parts[0] != self.top:
+                return None
+            parts = parts[1:]
+        elif self.drop_macosx and parts and parts[0] == _MACOSX_DIR:
+            return None
+        if self.world:
+            parts = (_WORLD_DIR, *parts)
+        return str(PurePosixPath(*parts))
+
+
+def _top_level_directory(infos: Iterable[zipfile.ZipInfo]) -> str | None:
+    """R's directory: the archive's single top-level directory, ``None`` for
+    the archive's root (issue #4988).
+
+    The root is R unless it holds no file and exactly one directory other than
+    ``__MACOSX``, as an archive of one folder does. A directory counts whether
+    a member's name is below it or a directory entry names it, so an empty
+    folder beside the folder keeps R at the root. Names are compared byte for
+    byte, as every guard compares them.
+    """
+
+    directories: set[str] = set()
+    for info in infos:
+        parts = PurePosixPath(info.filename).parts
+        if len(parts) > 1 or (parts and info.is_dir()):
+            directories.add(parts[0])
+        elif not info.is_dir():
+            # A file at the root, or one that names the root itself.
+            return None
+    directories.discard(_MACOSX_DIR)
+    return directories.pop() if len(directories) == 1 else None
+
+
 def refuse_unpublishable_path(file_store: FileStore, path: str) -> None:
     """Refuse a path the publish of a new server's working set cannot write.
 
-    ``path`` is relative to the working-set root, as an import's archive member
-    is, and so as a modpack's file is (issue #4987). The checks are the ones
+    ``path`` is relative to the working-set root, as the path an import writes
+    a member at is (:meth:`_Placement.destination`), and so as a modpack's file
+    is (issue #4987). The checks are the ones
     :func:`_validate_import_archive` documents, which every such path passes
     before the server row is created.
     """
@@ -376,7 +479,14 @@ def refuse_file_and_directory(paths: Iterable[str]) -> None:
 
 
 def _validate_import_archive(
-    file_store: FileStore, content: BinaryIO, *, max_bytes: int, max_entries: int
+    file_store: FileStore,
+    content: BinaryIO,
+    *,
+    placement: _Placement,
+    max_bytes: int,
+    max_entries: int,
+    jar_dir: str | None = None,
+    max_jar_bytes: int = MAX_PLUGIN_BYTES,
 ) -> None:
     """Dry-run the import archive, refusing every member before the row commits.
 
@@ -385,20 +495,27 @@ def _validate_import_archive(
     entry count) and discards the bytes, so a hostile archive is rejected while
     there is still no server row to leave behind (issue #277) — what
     ``files._validate_archive`` does for the upload path, plus the one check that
-    is specific to publishing an archive as a WHOLE working set.
+    is specific to publishing an archive as a WHOLE working set. Those checks
+    read each member's name as the archive gives it, and every member is held
+    to them, the ones the import leaves out too.
 
-    That check is the root ``server.properties`` path (issue #2869): the import
-    write loop persists each member at ``rel_path=entry_path``, creating its
-    missing parents, so a member named ``server.properties/x`` stands a DIRECTORY
-    where the platform publishes a file — the shape #2812 describes, which the
-    platform-managed-KEY guard cannot see because a directory carries no keys.
-    Import is the sixth door to it and the only one that runs on a server with no
-    working set yet.
+    Every other check judges the path the member is written at
+    (``placement``, :meth:`_Placement.destination`), which is the archive's
+    name only when the archive's root is the server's: an import reads the
+    server from a single top-level directory, or writes a world under
+    ``world/``, too (issue #4988). A member the import leaves out is not
+    judged by them.
 
-    The archive root IS the new server's root, so a member's path is already the
-    joined target PR #2868 established the guard belongs on; only the ROOT name is
-    refused, and a member under a nested ``backups/server.properties/`` directory
-    stays ordinary user data.
+    The first is the root ``server.properties`` path (issue #2869): the import
+    write loop persists each member at its path, creating its
+    missing parents, so a member written at ``server.properties/x`` stands a
+    DIRECTORY where the platform publishes a file — the shape #2812 describes,
+    which the platform-managed-KEY guard cannot see because a directory carries
+    no keys. Import is the sixth door to it and the only one that runs on a
+    server with no working set yet. The path written is the joined target PR
+    #2868 established the guard belongs on; only the ROOT name is refused, and
+    a member under a nested ``backups/server.properties/`` directory stays
+    ordinary user data.
 
     Each member's name is judged as the write will judge it, too (issue #4008):
     the path rule (``file_store.validate_rel_path``), whose refusal is
@@ -417,7 +534,10 @@ def _validate_import_archive(
     :class:`FileTooLargeError` (issue #4988). The publish reads that member
     whole and parses it to re-apply the platform's keys, which took about 32
     bytes of memory for each byte of it; the Worker reads no larger one, and the
-    files API writes none.
+    files API writes none. So is a ``.jar`` or ``.jar.disabled`` directly in
+    ``jar_dir`` over ``max_jar_bytes``, the plugin upload's 512 MiB: an import
+    of an archive with no descriptor gives each such jar a row from the jar's
+    own bytes, read whole (issue #4988).
     """
 
     written: list[str] = []
@@ -427,9 +547,13 @@ def _validate_import_archive(
         max_bytes=max_bytes,
         max_entries=max_entries,
     ):
-        refuse_unpublishable_path(file_store, entry_path)
-        path = str(PurePosixPath(entry_path))
+        path = placement.destination(entry_path)
+        if path is None:
+            continue
+        refuse_unpublishable_path(file_store, path)
         if path == _PROPERTIES_FILENAME and size > MAX_EDIT_BYTES:
+            raise FileTooLargeError(str(size))
+        if size > max_jar_bytes and _is_content_jar(jar_dir, path):
             raise FileTooLargeError(str(size))
         if path != EXPORT_METADATA_FILENAME:
             written.append(path)
@@ -441,7 +565,22 @@ def _validate_import_archive(
     with file_faults_kept_apart(content) as archive, zipfile.ZipFile(archive) as zf:
         for info in zf.infolist():
             if info.is_dir():
-                _refuse_reserved_root_name(info.filename)
+                path = placement.destination(info.filename)
+                if path is not None:
+                    _refuse_reserved_root_name(path)
+
+
+def _is_content_jar(content_dir: str | None, path: str) -> bool:
+    """Whether ``path`` is a jar the plugin reconcile reads, one directly in
+    ``content_dir`` (``None`` for a server type with none)."""
+
+    directory, _, name = path.partition("/")
+    return (
+        content_dir is not None
+        and directory == content_dir
+        and "/" not in name
+        and name.lower().endswith((".jar", ".jar.disabled"))
+    )
 
 
 def _refuse_a_costly_directory(content: BinaryIO, *, max_entries: int) -> None:
@@ -710,7 +849,7 @@ class ExportServer:
 
 @dataclass(frozen=True)
 class ImportServer:
-    """Create a fresh server from a ZIP export and publish its working set.
+    """Create a fresh server from a ZIP and publish its working set.
 
     Parses the archive's ``export_metadata.json`` (rejecting a wrong/missing
     format version or a malformed descriptor as
@@ -743,6 +882,28 @@ class ImportServer:
     create's request are read: an entry's ``enabled``, and any id, author or
     run time it carries, are not. The rows are added in the transaction that
     adds the server's, so a failure leaves neither.
+
+    The import reads the server from R (issue #4988): the archive's single
+    top-level directory when its root holds no file and exactly one directory
+    other than ``__MACOSX``, and else its root. Members outside R are left out,
+    the descriptor is looked for at R, and every member below R is written at
+    its path relative to R (:class:`_Placement`). An archive with no descriptor
+    at R is one this system did not export: ``server_type`` and ``mc_version``
+    name what it is, and are refused with a descriptor present, each answer an
+    :class:`ImportSourceError` before the row. R is a server folder when it
+    holds ``server.properties`` and a world, written under ``world/``, when it
+    holds ``level.dat``; it is ``unrecognized_archive_layout`` otherwise. The
+    root ``__MACOSX/`` is left out of such an archive. A field the request
+    leaves out is detected (:mod:`.import_detection`): the type from the names
+    below R, before the dry run, and the version from the world's
+    ``level.dat`` among the spilled members, after it, each on the
+    archive-validation pool. What is not detected is ``missing_server_type``
+    or ``missing_mc_version``. Its rows come from the
+    jars directly in the type's content directory, through the backup
+    restore's reconcile (``_reconcile_plugins``), which reads each whole, so
+    one over ``max_jar_bytes`` is :class:`FileTooLargeError` in the dry run. A
+    reconcile that cannot finish is :class:`WorkingSetSeedFailedError`, the
+    working set whole.
 
     The whole archive is then validated in a dry-run pass
     (:func:`_validate_import_archive`: the hardened ``_archive_entries`` checks —
@@ -794,7 +955,9 @@ class ImportServer:
     to re-apply the platform's keys. The dry run refuses one over
     :data:`MAX_EDIT_BYTES`, and the publish reads and parses it on a thread
     (issue #4988): on the event loop, one of 4 MiB held every other request for
-    about 1.3 s.
+    about 1.3 s. A spill that fills the temporary directory (``ENOSPC``, or
+    ``EDQUOT`` for a quota) is :class:`InsufficientStorageError`, before the
+    row, with a ``WARNING`` naming the errno and the directory (issue #5056).
 
     On publish, the imported ``server.properties`` has every platform-managed key
     re-applied (issue #2621) via :func:`apply_platform_properties`: the archive
@@ -808,7 +971,11 @@ class ImportServer:
     enable/port guarantees the console / graceful-stop path works regardless of how
     RCON was configured in the source), and the resource-pack keys, which are
     cleared: the freshly created server carries no assignment, so the source
-    deployment's pack URL is not its to serve. If the archive has no
+    deployment's pack URL is not its to serve. The keys can grow the file, here
+    and at the server's first start, and one they would take past 4 MiB, the
+    most the Worker reads, is
+    :class:`FileTooLargeError` before the row is created
+    (:func:`_refuse_oversized_properties`, issue #5115). If the archive has no
     ``server.properties`` at all, the composed :class:`CreateServer` already seeded
     one with the same platform keys and the overrides of the descriptor's
     ``config`` (issue #4988), and only those: it is asked for no new-server
@@ -851,6 +1018,8 @@ class ImportServer:
     max_decompressed_bytes: int = MAX_DECOMPRESSED_BYTES
     max_entries: int = MAX_ARCHIVE_ENTRIES
     bedrock_port_range: PortRange | None = None
+    cache: PluginCacheStore | None = None
+    max_jar_bytes: int = MAX_PLUGIN_BYTES
 
     @property
     def max_upload_bytes(self) -> int:
@@ -865,6 +1034,8 @@ class ImportServer:
         community_id: CommunityId,
         name: str,
         content: BinaryIO,
+        server_type: str | None = None,
+        mc_version: str | None = None,
     ) -> Server:
         # The name is refused before the archive is read, as an update refuses it
         # first (issue #3988).
@@ -881,7 +1052,21 @@ class ImportServer:
         await run_archive_validation(
             _refuse_a_costly_directory, content, max_entries=self.max_entries
         )
-        metadata = await run_archive_validation(_parse_metadata, content)
+        archive = await run_archive_validation(
+            _parse_metadata,
+            content,
+            fields_given=server_type is not None or mc_version is not None,
+            detect_type=server_type is None,
+        )
+        if archive.metadata is not None:
+            metadata = archive.metadata
+            placement = _Placement(top=archive.top)
+            jar_dir = None
+        else:
+            metadata, placement = _foreign_import(
+                archive, server_type=server_type, mc_version=mc_version
+            )
+            jar_dir = _content_dir_of(metadata.server_type)
         # The plugin entries are checked there too: a descriptor at its caps
         # takes about 200 ms to check (issue #4836).
         plugin_dicts = await run_archive_validation(self._checked_plugins, metadata)
@@ -908,8 +1093,11 @@ class ImportServer:
             _validate_import_archive,
             self.file_store,
             content,
+            placement=placement,
             max_bytes=self.max_decompressed_bytes,
             max_entries=self.max_entries,
+            jar_dir=jar_dir,
+            max_jar_bytes=self.max_jar_bytes,
         )
         with ArchiveSpill() as spill:
             return await self._create_from(
@@ -917,9 +1105,11 @@ class ImportServer:
                 name=name,
                 content=content,
                 spill=spill,
+                placement=placement,
                 metadata=metadata,
                 plugin_dicts=plugin_dicts,
                 schedules=schedules,
+                foreign=archive.metadata is None,
             )
 
     async def _create_from(
@@ -929,20 +1119,55 @@ class ImportServer:
         name: str,
         content: BinaryIO,
         spill: ArchiveSpill,
+        placement: _Placement,
         metadata: _Metadata,
         plugin_dicts: list[dict[str, object]],
         schedules: list[Schedule],
+        foreign: bool,
     ) -> Server:
         # Spill the entries the publish writes, on the same pool and before the
         # row's lifecycle lock is taken, so the lock is not held while this waits
-        # for a thread of that pool (issue #3912).
+        # for a thread of that pool (issue #3912). The same call maps each to the
+        # path it is written at (issue #4988). A spill that fills the temporary
+        # directory is an operator's to clear, before the row (issue #5056).
+        try:
+            writes = await run_archive_validation(
+                _spill_writes,
+                spill,
+                content,
+                placement=placement,
+                max_bytes=self.max_decompressed_bytes,
+                max_entries=self.max_entries,
+            )
+        except OSError as exc:
+            if exc.errno not in _FULL_DISK_ERRNOS:
+                raise
+            _logger.warning(
+                "server import refused: %s spilling the archive's members into %s",
+                errno.errorcode[exc.errno],
+                tempfile.gettempdir(),
+            )
+            raise InsufficientStorageError(str(exc)) from exc
+        # The platform keys must not take the server.properties past 4 MiB
+        # (issue #5115), judged before the row with the password it gets.
+        rcon_password = self.create_server.token_generator()
         await run_archive_validation(
-            spill.fill,
-            EXPORT_METADATA_FILENAME + ".zip",  # route to the zip branch
-            content,
-            max_bytes=self.max_decompressed_bytes,
-            max_entries=self.max_entries,
+            _refuse_oversized_properties,
+            spill,
+            writes,
+            port_range=self.create_server.port_range,
+            rcon_password=rcon_password,
         )
+        # An archive with no descriptor sent with no version: the version its
+        # world was saved by, read from the spill on the same pool (issue
+        # #4988). It then passes the create's validator as a given one does.
+        mc_version = metadata.mc_version
+        if mc_version is None:
+            mc_version = await run_archive_validation(
+                detected_mc_version, spill, writes
+            )
+            if mc_version is None:
+                raise ImportSourceError("missing_mc_version")
 
         async def populate(server: Server, lock: HeldLifecycleLock) -> None:
             await self._publish_working_set(
@@ -950,10 +1175,16 @@ class ImportServer:
                 server_id=server.id,
                 game_port=server.game_port,
                 spill=spill,
+                writes=writes,
+                rcon_password=rcon_password,
                 lock=lock,
             )
 
         async def after_creation(server: Server, lock: HeldLifecycleLock) -> Server:
+            if foreign:
+                return await self._reconcile_plugin_rows(
+                    community_id=community_id, server=server, lock=lock
+                )
             return await self._import_plugins(
                 server=server,
                 plugin_dicts=plugin_dicts,
@@ -973,7 +1204,7 @@ class ImportServer:
             community_id=community_id,
             name=name,
             mc_edition=metadata.mc_edition,
-            mc_version=metadata.mc_version,
+            mc_version=mc_version,
             server_type=metadata.server_type,
             config=metadata.config,
             backup_retention=metadata.backup_retention,
@@ -1157,7 +1388,11 @@ class ImportServer:
         surrogate, which no stored text can hold. Nor may a JSON field carry a
         NaN or an infinity, at any depth; ``size_bytes`` must be ``null`` or an
         integer its column holds; and ``sha256`` and ``checksum_sha512`` must fit
-        the column and the index they are stored in (issue #4262). No field may
+        the column and the index they are stored in (issue #4262). A catalog
+        project id, the ``source_project_id`` or a ``project_id`` in
+        ``catalog_dependencies`` or ``dependencies``, goes into a catalog URL, so
+        it must be at most :data:`MAX_PROJECT_ID_CHARS` characters, as a catalog
+        request's must (issue #5108). No field may
         nest deeper than :data:`_MAX_PLUGIN_FIELD_DEPTH` levels (issue #4332).
         Each JSON field, when present, must be a list of what the plugin
         validation reads in it, as :data:`_PLUGIN_LIST_FIELDS` says (issue #4504),
@@ -1225,6 +1460,19 @@ class ImportServer:
         checksum = raw.get("checksum_sha512") or ""
         if len(checksum.encode("utf-8")) > _MAX_PLUGIN_SHA512_BYTES:
             raise InvalidExportMetadataError("plugin checksum_sha512 is too long")
+        project_ids = [
+            raw.get("source_project_id"),
+            *(
+                dep.get("project_id")
+                for key in ("catalog_dependencies", "dependencies")
+                for dep in raw.get(key, [])
+            ),
+        ]
+        if any(
+            isinstance(project_id, str) and len(project_id) > MAX_PROJECT_ID_CHARS
+            for project_id in project_ids
+        ):
+            raise InvalidExportMetadataError("plugin catalog project id is too long")
         size = raw.get("size_bytes")
         if size is not None and not (
             isinstance(size, int) and -(2**63) <= size < 2**63
@@ -1245,6 +1493,8 @@ class ImportServer:
         server_id: ServerId,
         game_port: int | None,
         spill: ArchiveSpill,
+        writes: list[tuple[str, SpilledMember]],
+        rcon_password: str,
         lock: HeldLifecycleLock,
     ) -> None:
         """Write the archive members into the new server's first published version.
@@ -1252,37 +1502,25 @@ class ImportServer:
         Runs only after :meth:`__call__`'s pre-commit validate pass has cleared the
         whole archive, so the members in ``spill`` (the SAME hardened extraction,
         ``_archive_entries``, spilled before the row) are already known-safe,
-        each name judged there by the path rule and the member-name rule (issue
-        #4008), and no path both a file and a directory (issue #4255); the
-        metadata member is skipped so it never lands in the working
-        set. The archive-property cap/path rejections (413/422) cannot fire here (the
-        validate pass already raised them, before the row existed) but the re-raise
-        is kept defensively. The ONLY genuine post-commit failure is a storage
-        write error mid-publish, or the lifecycle ``lock`` lost before it (issue
-        #3927): it reuses the #243/#252 seed-failure posture -- the committed row
-        stays, unstartable (issue #4065), and the failure surfaces as a mapped
-        503, never an unmapped 500.
+        each written at the path the validate pass judged, the one ``writes``
+        pairs it with (:func:`_spill_writes`, issue #4988), by the path rule and
+        the member-name rule (issue #4008), and no path both a file and a
+        directory (issue #4255); the metadata member, and each member the
+        import leaves out, are not in ``writes``, so they never land in the
+        working set. The archive-property cap/path rejections (413/422) cannot
+        fire here (the validate pass and :func:`_refuse_oversized_properties`
+        already raised them, before the row existed) but the re-raise is kept
+        defensively. ``rcon_password`` is the one the latter judged the root
+        ``server.properties`` with. The ONLY genuine
+        post-commit failure is a storage write error mid-publish, or the
+        lifecycle ``lock`` lost before it (issue #3927): it reuses the #243/#252
+        seed-failure posture -- the committed row stays, unstartable (issue
+        #4065), and the failure surfaces as a mapped 503, never an unmapped 500.
         """
 
-        # Members of one path are admitted, and the last one wins, as on the
-        # files upload's extract. Of the root server.properties only that one is
-        # given to the publish, which reads and parses it: each copy was parsed,
-        # about 1.45 s at 4 MiB, and 8 GiB holds about 2,000 of them (issue
-        # #4988).
-        properties = [
-            member
-            for member in spill.members
-            if str(PurePosixPath(member.path)) == _PROPERTIES_FILENAME
-        ]
-
         async def members() -> AsyncIterator[tuple[str, bytes | BinaryIO]]:
-            for member in spill.members:
-                path = str(PurePosixPath(member.path))
-                if path == EXPORT_METADATA_FILENAME:
-                    continue
-                if path == _PROPERTIES_FILENAME and member is not properties[-1]:
-                    continue
-                yield member.path, spill.open(member)
+            for path, member in writes:
+                yield path, spill.open(member)
 
         await publish_working_set(
             file_store=self.file_store,
@@ -1290,9 +1528,66 @@ class ImportServer:
             server_id=server_id,
             game_port=game_port,
             files=members(),
-            rcon_password=self.create_server.token_generator,
+            rcon_password=lambda: rcon_password,
             lock=lock,
         )
+
+    async def _reconcile_plugin_rows(
+        self, *, community_id: CommunityId, server: Server, lock: HeldLifecycleLock
+    ) -> Server:
+        """Give the jars of an archive with no descriptor their plugin rows (#4988).
+
+        Such an archive has no ``plugins`` list, and the Files API leaves the
+        jars of the content directory to the Plugin API. So the published
+        working set is reconciled as a backup restore reconciles it
+        (:func:`~.backups._reconcile_plugins`): each ``.jar`` or
+        ``.jar.disabled`` directly in the content directory gets a row from its
+        own bytes, its manifest parsed, and a Geyser among them a Bedrock port
+        from ``bedrock_port_range``. Inside the creation's lifecycle lock
+        ``lock``, on the row as re-read under it, which is returned, since the
+        port's allocation writes the whole row back (issue #1587).
+
+        A jar that cannot be read, a Bedrock port that cannot be allocated, a
+        lost lock, a row a delete removed, and a store outage while a
+        client-only jar is removed (issue #4988) are each
+        :class:`WorkingSetSeedFailedError`, as for an export's plugin rows
+        (:func:`add_plugin_rows`): the server's working set is whole, so it can
+        start.
+        """
+
+        uow = self.create_server.uow
+        try:
+            async with uow:
+                fresh = await uow.servers.get_by_id(server.id)
+            if fresh is None:
+                raise ServerNotFoundError(str(server.id.value))
+            await _reconcile_plugins(
+                lock,
+                uow=uow,
+                file_store=self.file_store,
+                cache=self.cache,
+                clock=self.create_server.clock,
+                bedrock_port_range=self.bedrock_port_range,
+                community_id=community_id,
+                server_id=server.id,
+                server=fresh,
+            )
+        except (
+            PluginReconcileIncompleteError,
+            PortAlreadyTakenError,
+            PortRangeExhaustedError,
+            LifecycleLockLostError,
+            ServerNotFoundError,
+            ServerFileStorageUnavailableError,
+        ) as exc:
+            _logger.warning(
+                "reconciling the plugin rows failed (%s); server row committed but "
+                "plugin rows are incomplete (repairable via the plugins API)",
+                type(exc).__name__,
+                extra={"server_id": str(server.id.value)},
+            )
+            raise WorkingSetSeedFailedError(str(server.id.value)) from exc
+        return fresh
 
     async def _import_plugins(
         self,
@@ -1341,6 +1636,127 @@ class ImportServer:
             now=now,
             lock=lock,
         )
+
+
+def _spill_writes(
+    spill: ArchiveSpill,
+    content: BinaryIO,
+    *,
+    placement: _Placement,
+    max_bytes: int,
+    max_entries: int,
+) -> list[tuple[str, SpilledMember]]:
+    """Spill the members of ``content``, and list the ones the publish writes,
+    each with the path ``placement`` gives it (issue #4988).
+
+    Runs on the archive-validation pool, so the event loop maps no name: a
+    member the import leaves out is held to no member-name rule, and 10,000
+    long names took about 0.5 s to map. The descriptor and each member left out
+    are not listed. Members of one path are admitted, and the last one wins, as
+    on the files upload's extract. Of the root server.properties only that one
+    is listed, as the publish reads and parses it: each copy was parsed, about
+    1.45 s at 4 MiB, and 8 GiB holds about 2,000 of them.
+    """
+
+    spill.fill(
+        EXPORT_METADATA_FILENAME + ".zip",  # route to the zip branch
+        content,
+        max_bytes=max_bytes,
+        max_entries=max_entries,
+    )
+    placed = [(placement.destination(member.path), member) for member in spill.members]
+    last_properties = max(
+        (i for i, (path, _) in enumerate(placed) if path == _PROPERTIES_FILENAME),
+        default=None,
+    )
+    return [
+        (path, member)
+        for i, (path, member) in enumerate(placed)
+        if path is not None
+        and path != EXPORT_METADATA_FILENAME
+        and (path != _PROPERTIES_FILENAME or i == last_properties)
+    ]
+
+
+def _refuse_oversized_properties(
+    spill: ArchiveSpill,
+    writes: list[tuple[str, SpilledMember]],
+    *,
+    port_range: PortRange,
+    rcon_password: str,
+) -> None:
+    """Refuse a root ``server.properties`` the platform keys would take past
+    4 MiB, the most the Worker reads and writes at start, as the publish or the
+    server's first start writes them (issue #5115).
+
+    The publish re-applies them (:func:`publish_working_set`) once the row has
+    committed, so the file ``writes`` publishes is judged here, before the row,
+    with the keys it will get: ``rcon_password`` when it has none, no resource
+    pack, and for the port the top of ``port_range``. The create assigns the
+    port with the row, and only its width counts, so a file is refused early by
+    as many bytes as the top port has digits more than the assigned one (at
+    most 4; none in a range whose ports have one width). A file that does not
+    fit is :class:`FileTooLargeError`, the answer one past 4 MiB gets. It reads
+    the file whole, at most 4 MiB, so it runs on the archive pool.
+    """
+
+    for path, member in writes:
+        if str(PurePosixPath(path)) != _PROPERTIES_FILENAME:
+            continue
+        if not platform_properties_fit(
+            spill.read(member),
+            game_port=port_range.end,
+            rcon_password=rcon_password,
+            resource_pack=None,
+        ):
+            raise FileTooLargeError(path)
+
+
+def _foreign_import(
+    archive: _Archive, *, server_type: str | None, mc_version: str | None
+) -> tuple[_Metadata, _Placement]:
+    """What an import of ``archive``, which has no descriptor, creates, and where
+    it writes each member (issue #4988).
+
+    R is a server folder when it holds ``server.properties``, written as it is,
+    and else a world when it holds ``level.dat``, written under ``world/``. It
+    is :class:`ImportSourceError` ``unrecognized_archive_layout`` when it holds
+    neither. Either way the root ``__MACOSX/`` is left out. The server type is
+    the request's, or else the one detected from the archive's names
+    (``archive.server_type``), and the import is :class:`ImportSourceError`
+    ``missing_server_type`` with neither. The version is the request's, or
+    ``None`` to be detected once the members are spilled. The edition is
+    Java's.
+    """
+
+    if not archive.has_properties and not archive.has_level_dat:
+        raise ImportSourceError("unrecognized_archive_layout")
+    if server_type is None:
+        if archive.server_type is None:
+            raise ImportSourceError("missing_server_type")
+        server_type = archive.server_type.value
+    metadata = _Metadata(
+        mc_edition="java", mc_version=mc_version, server_type=server_type
+    )
+    placement = _Placement(
+        top=archive.top, world=not archive.has_properties, drop_macosx=True
+    )
+    return metadata, placement
+
+
+def _content_dir_of(server_type: str) -> str | None:
+    """The content directory of ``server_type``, ``None`` for one with none.
+
+    A type the platform does not know is the :class:`UnknownServerTypeError`
+    the create would raise.
+    """
+
+    try:
+        return content_dir_for_server_type(ServerType(server_type))
+    except ValueError as exc:
+        raise UnknownServerTypeError(server_type) from exc
+    except UnsupportedPluginServerTypeError:
+        return None
 
 
 async def publish_working_set(
@@ -1489,8 +1905,11 @@ def _with_platform_properties(
 
 @dataclass(frozen=True)
 class _Metadata:
+    """What an import creates. ``mc_version`` is ``None`` for an archive with
+    no descriptor sent with no version: it is detected from the spill."""
+
     mc_edition: str
-    mc_version: str
+    mc_version: str | None
     server_type: str
     plugins: list[dict[str, object]] = field(default_factory=list)
     config: dict[str, Any] = field(default_factory=dict)
@@ -1498,10 +1917,40 @@ class _Metadata:
     schedules: list[object] = field(default_factory=list)
 
 
-def _parse_metadata(content: BinaryIO) -> _Metadata:
-    """Read and validate ``export_metadata.json`` from the zip's root.
+@dataclass(frozen=True)
+class _Archive:
+    """What an import's archive holds at R, its root or single top-level
+    directory ``top`` (:func:`_top_level_directory`, issue #4988).
 
-    Raises :class:`InvalidExportMetadataError` (422) for a missing or oversized
+    ``metadata`` is its ``export_metadata.json``, ``None`` for an archive with
+    none. ``has_properties`` and ``has_level_dat`` say whether a file is
+    written at ``server.properties`` or ``level.dat`` below R, and
+    ``server_type`` is the type detected from the names of the files below R,
+    when asked for (:func:`~.import_detection.detected_server_type`).
+    """
+
+    top: str | None
+    metadata: _Metadata | None
+    has_properties: bool = False
+    has_level_dat: bool = False
+    server_type: ServerType | None = None
+
+
+def _parse_metadata(
+    content: BinaryIO, *, fields_given: bool = False, detect_type: bool = False
+) -> _Archive:
+    """Find the zip's R and read and validate its ``export_metadata.json``.
+
+    R is the archive's root, or its single top-level directory
+    (:func:`_top_level_directory`), and the descriptor is the file written at
+    ``export_metadata.json`` below it, the last of several, however its name
+    spells that path (issue #4988). With none the archive is no export, and
+    ``metadata`` is ``None``; with ``detect_type`` its server type is then
+    detected from the names of its files below R. One sent with
+    ``fields_given``, a server type or a version, is :class:`ImportSourceError`
+    ``descriptor_present``, before it is read: the descriptor names them.
+
+    Raises :class:`InvalidExportMetadataError` (422) for an oversized
     metadata member, malformed JSON, a wrong/missing ``format`` version (legacy
     incompatibility is loud, not silent), a missing required field, more plugin
     entries than :data:`_MAX_PLUGIN_ENTRIES` (issue #4836), or more schedule
@@ -1518,16 +1967,36 @@ def _parse_metadata(content: BinaryIO) -> _Metadata:
     with file_faults_kept_apart(content) as archive:
         try:
             with zipfile.ZipFile(archive) as zf:
-                try:
-                    info = zf.getinfo(EXPORT_METADATA_FILENAME)
-                except KeyError as exc:
-                    raise InvalidExportMetadataError("missing metadata") from exc
+                infos = zf.infolist()
+                top = _top_level_directory(infos)
+                at_r = _Placement(top=top)
+                files = [
+                    (info, at_r.destination(info.filename))
+                    for info in infos
+                    if not info.is_dir()
+                ]
+                paths = {path for _, path in files if path is not None}
+                descriptors = [
+                    info for info, path in files if path == EXPORT_METADATA_FILENAME
+                ]
+                if not descriptors:
+                    return _Archive(
+                        top=top,
+                        metadata=None,
+                        has_properties=_PROPERTIES_FILENAME in paths,
+                        has_level_dat=_LEVEL_DAT_FILENAME in paths,
+                        server_type=(
+                            detected_server_type(paths) if detect_type else None
+                        ),
+                    )
+                if fields_given:
+                    raise ImportSourceError("descriptor_present")
                 # Read the descriptor in bounded chunks rather than ``zf.read`` so
                 # a decompression-bomb metadata member cannot be fully materialized
                 # in memory before a size check (the same defence the working-set
                 # extraction applies), in whatever method (issue #4993).
                 raw = bytearray()
-                with open_member(zf, archive, info) as reader:
+                with open_member(zf, archive, descriptors[-1]) as reader:
                     while True:
                         chunk = reader.read(_METADATA_CHUNK_BYTES)
                         if not chunk:
@@ -1537,6 +2006,11 @@ def _parse_metadata(content: BinaryIO) -> _Metadata:
                             raise InvalidExportMetadataError("metadata too large")
         except _ZIP_READ_ERRORS as exc:
             raise UnreadableArchiveError("server import archive") from exc
+    return _Archive(top=top, metadata=_checked_metadata(raw))
+
+
+def _checked_metadata(raw: bytearray) -> _Metadata:
+    """The descriptor ``raw``, parsed and checked (:func:`_parse_metadata`)."""
 
     # ``RecursionError`` is JSON nested deeper than the parser goes (issue #4332).
     try:
