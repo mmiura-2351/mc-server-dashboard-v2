@@ -28,7 +28,9 @@ from mc_server_dashboard_api.storage.adapters.fs import (
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
 from mc_server_dashboard_api.storage.domain.port import Storage
 from mc_server_dashboard_api.storage.domain.value_objects import (
+    VERSION_ORIGIN_SUFFIX,
     CommunityId,
+    RelPath,
     ServerId,
 )
 from tests.storage.fake_s3 import FakeS3Store, close_tracking_factory, fake_s3_factory
@@ -41,10 +43,60 @@ BACKENDS = ["fs", "object"]
 
 @dataclass
 class StorageHarness:
-    """One adapter under test plus the two backend-aware call-site helpers."""
+    """One adapter under test plus the backend-aware call-site helpers.
+
+    ``_objects`` is the object backend's bucket, ``None`` on fs.
+    """
 
     storage: Storage
     _sweep: Callable[[], Awaitable[None]]
+    _objects: dict[str, bytes] | None = None
+
+    def version_sidecars(
+        self, community: CommunityId, server: ServerId, rel_path: RelPath
+    ) -> dict[str, bytes]:
+        """The origin sidecars stored in a file's version ring, by version id."""
+
+        if isinstance(self.storage, FsStorage):
+            ring = self.storage._versions_dir(community, server, rel_path)
+            return {
+                path.name.removesuffix(VERSION_ORIGIN_SUFFIX): path.read_bytes()
+                for path in ring.glob("*" + VERSION_ORIGIN_SUFFIX)
+            }
+        assert isinstance(self.storage, ObjectStorage) and self._objects is not None
+        prefix = self.storage._versions_prefix(community, server, rel_path)
+        return {
+            key[len(prefix) :].removesuffix(VERSION_ORIGIN_SUFFIX): body
+            for key, body in self._objects.items()
+            if key.startswith(prefix)
+            and key.endswith(VERSION_ORIGIN_SUFFIX)
+            and "/" not in key[len(prefix) :]
+        }
+
+    def put_version_sidecar(
+        self,
+        community: CommunityId,
+        server: ServerId,
+        rel_path: RelPath,
+        version_id: str,
+        body: bytes | None,
+    ) -> None:
+        """Store ``body`` as a version's origin sidecar, or remove it (``None``)."""
+
+        name = version_id + VERSION_ORIGIN_SUFFIX
+        if isinstance(self.storage, FsStorage):
+            path = self.storage._versions_dir(community, server, rel_path) / name
+            if body is None:
+                path.unlink()
+            else:
+                path.write_bytes(body)
+            return
+        assert isinstance(self.storage, ObjectStorage) and self._objects is not None
+        key = self.storage._versions_prefix(community, server, rel_path) + name
+        if body is None:
+            del self._objects[key]
+        else:
+            self._objects[key] = body
 
     async def publish(
         self,
@@ -95,12 +147,13 @@ def build_harness(
 
         return StorageHarness(storage=storage, _sweep=_sweep)
 
+    bucket = FakeS3Store()
     obj = ObjectStorage(
-        close_tracking_factory(fake_s3_factory(FakeS3Store())),
+        close_tracking_factory(fake_s3_factory(bucket)),
         version_retention=version_retention,
         max_restore_bytes=cap,
     )
-    return StorageHarness(storage=obj, _sweep=obj.sweep)
+    return StorageHarness(storage=obj, _sweep=obj.sweep, _objects=bucket.objects)
 
 
 @pytest.fixture(params=BACKENDS)

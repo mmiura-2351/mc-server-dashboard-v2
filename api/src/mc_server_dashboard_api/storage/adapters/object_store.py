@@ -99,6 +99,7 @@ from mc_server_dashboard_api.storage.adapters.object_key import (
 from mc_server_dashboard_api.storage.domain.errors import (
     ArchiveTooLargeError,
     ArchiveUnreadableError,
+    FileTooLargeToReadError,
     IncompleteTransferError,
     IntegrityCheckError,
     MissingRegionsError,
@@ -124,6 +125,7 @@ from mc_server_dashboard_api.storage.domain.port import (
     HydrateSource,
     JarPoolEntry,
     JarPoolStats,
+    PropertiesCheck,
     PublisherFence,
     SnapshotHandle,
     Storage,
@@ -132,14 +134,19 @@ from mc_server_dashboard_api.storage.domain.port import (
     WorkingSetView,
 )
 from mc_server_dashboard_api.storage.domain.value_objects import (
+    VERSION_ORIGIN_SUFFIX,
     BackupKey,
     CommunityId,
+    FileVersion,
     GenerationStamp,
     JarKey,
     RelPath,
     ServerId,
     SnapshotId,
     VersionId,
+    VersionOrigin,
+    decode_version_origin,
+    encode_version_origin,
     is_reserved_root_member,
     is_version_ring_member,
 )
@@ -1764,6 +1771,7 @@ class ObjectStorage(Storage):
         *,
         force: bool = False,
         fence: ExclusionFence | None = None,
+        check_properties: PropertiesCheck | None = None,
     ) -> WorkingSetReport:
         backup_key = self._backup_key(community_id, server_id, key)
         transfer_id = f"restore-{key.value}-{uuid.uuid4().hex}"
@@ -1836,6 +1844,13 @@ class ObjectStorage(Storage):
                     report = await self._check_staged_regions(client, incoming, staged)
                     if not report.healthy and not force:
                         raise IntegrityCheckError(report)
+                    if check_properties is not None:
+                        # The caller judges the root server.properties it
+                        # rewrites once this publishes, before anything is
+                        # (issue #5115).
+                        await check_properties(
+                            await _staged_properties(client, incoming, staged)
+                        )
                     # Materialize the staged objects into a fresh snapshot prefix
                     # BEFORE the lock (issue #920): the copy touches nothing live, so
                     # it must not hold the per-server lock and block edits for its
@@ -2167,7 +2182,12 @@ class ObjectStorage(Storage):
     # --- file read / edit on the authoritative copy (Section 3.4) ----------
 
     async def read_file(
-        self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        *,
+        max_bytes: int | None = None,
     ) -> bytes:
         # Lease the live snapshot so a concurrent publish's post-flip GC cannot
         # delete the resolved prefix between resolve and get_object (issue #1953),
@@ -2179,9 +2199,10 @@ class ObjectStorage(Storage):
             )
             try:
                 key = _key(snapshot_prefix, sub)
-                if await client.head_object(key) is None:
+                size = await client.head_object(key)
+                if size is None:
                     raise NotFoundError(f"file not found: {rel_path.value!r}")
-                return await _read_all(client, key)
+                return await _read_capped(client, key, size, max_bytes, rel_path.value)
             finally:
                 self._release_lease(snapshot_prefix)
 
@@ -2329,6 +2350,8 @@ class ObjectStorage(Storage):
         server_id: ServerId,
         rel_path: RelPath,
         data: bytes | BinaryIO,
+        *,
+        origin: VersionOrigin | None = None,
     ) -> None:
         sub = self._safe_subkey(rel_path)
         # The working-set root (an empty rel_path, e.g. the file route's default
@@ -2375,7 +2398,7 @@ class ObjectStorage(Storage):
                 captured = await client.head_object(key) is not None
                 if captured:
                     await self._capture_version(
-                        client, community_id, server_id, rel_path, key
+                        client, community_id, server_id, rel_path, key, origin
                     )
                 self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
                 # Bump the generation on this authoritative edit (issue #889): an
@@ -2449,7 +2472,12 @@ class ObjectStorage(Storage):
             self._release_staging(incoming)
 
     async def delete_file(
-        self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        *,
+        origin: VersionOrigin | None = None,
     ) -> None:
         sub = self._safe_subkey(rel_path)
         async with self._client_factory() as client:
@@ -2468,7 +2496,7 @@ class ObjectStorage(Storage):
                 # Capture the content BEFORE removing it (Section 5), so a delete is
                 # reversible by rollback exactly like an overwrite is.
                 await self._capture_version(
-                    client, community_id, server_id, rel_path, key
+                    client, community_id, server_id, rel_path, key, origin
                 )
                 self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
                 # Authoritative edit -> bump the generation (issue #889), before the
@@ -2654,9 +2682,20 @@ class ObjectStorage(Storage):
         server_id: ServerId,
         rel_path: RelPath,
         source_key: str,
-    ) -> None:
+        origin: VersionOrigin | None,
+    ) -> str:
+        """Copy ``source_key`` into the file's ring, then record ``origin``
+        beside it when one is given (Section 5). Returns the new version's id."""
+
         versions = self._versions_prefix(community_id, server_id, rel_path)
-        await client.copy_object(source_key, versions + _new_version_id())
+        version_id = _new_version_id()
+        version_key = versions + version_id
+        await client.copy_object(source_key, version_key)
+        if origin is not None:
+            await client.put_object(
+                version_key + VERSION_ORIGIN_SUFFIX, encode_version_origin(origin)
+            )
+        return version_id
 
     @staticmethod
     def _ring_members(objs: list[S3Object], versions_prefix: str) -> list[S3Object]:
@@ -2673,9 +2712,15 @@ class ObjectStorage(Storage):
         )
 
     async def _prune_versions(self, client: S3Client, versions: str) -> None:
-        objs = self._ring_members(await client.list_objects(versions), versions)
+        listed = await client.list_objects(versions)
+        keys = {obj.key for obj in listed}
+        objs = self._ring_members(listed, versions)
         excess = len(objs) - self._version_retention
         for obj in objs[:excess] if excess > 0 else []:
+            # The origin first, so a fault between the two leaves no sidecar
+            # without its version (Section 5).
+            if obj.key + VERSION_ORIGIN_SUFFIX in keys:
+                await client.delete_object(obj.key + VERSION_ORIGIN_SUFFIX)
             await client.delete_object(obj.key)
 
     async def _prune_after_edit(
@@ -2707,8 +2752,11 @@ class ObjectStorage(Storage):
             )
 
     async def retain_file_version(
-        self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
-    ) -> None:
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+    ) -> VersionId | None:
         # Retain the current authoritative object as a version unless it already
         # equals the newest retained version (issue #351): a running edit snapshots
         # the frozen authoritative copy before each edit, and without this dedup
@@ -2726,17 +2774,41 @@ class ObjectStorage(Storage):
                     client, self._server_prefix(community_id, server_id)
                 )
                 if snapshot_prefix is None:
-                    return  # never-published server: nothing authoritative to retain
+                    return None  # never-published server: nothing to retain
                 key = _key(snapshot_prefix, sub)
                 if await client.head_object(key) is None:
-                    return  # no authoritative copy yet: nothing to retain
+                    return None  # no authoritative copy yet: nothing to retain
                 versions = self._versions_prefix(community_id, server_id, rel_path)
                 if await self._matches_newest_version(client, versions, key):
-                    return  # unchanged since the newest retained version: skip churn
-                await self._capture_version(
-                    client, community_id, server_id, rel_path, key
+                    return None  # unchanged since the newest retained version
+                version_id = await self._capture_version(
+                    client, community_id, server_id, rel_path, key, None
                 )
                 await self._prune_versions(client, versions)
+                return VersionId(version_id)
+
+    async def record_file_version_origin(
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+        version_id: VersionId,
+        origin: VersionOrigin,
+    ) -> None:
+        version_key = (
+            self._versions_prefix(community_id, server_id, rel_path) + version_id.value
+        )
+        async with self._client_factory() as client:
+            # Only beside a version still in this file's ring, checked under the
+            # lock the prune takes, so no sidecar outlives its version (Section 5):
+            # one the prune removed (at retention 0, the retain's own) or one this
+            # file never held gets none.
+            async with self._server_lock(community_id, server_id):
+                if await client.head_object(version_key) is None:
+                    return
+                await client.put_object(
+                    version_key + VERSION_ORIGIN_SUFFIX, encode_version_origin(origin)
+                )
 
     async def _matches_newest_version(
         self, client: S3Client, versions: str, source_key: str
@@ -2761,12 +2833,37 @@ class ObjectStorage(Storage):
 
     async def list_file_versions(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
-    ) -> list[VersionId]:
+    ) -> list[FileVersion]:
         versions = self._versions_prefix(community_id, server_id, rel_path)
         async with self._client_factory() as client:
-            objs = self._ring_members(await client.list_objects(versions), versions)
-        # Newest-first (Section 3.5); version ids are time-ordered (_new_version_id).
-        return [VersionId(obj.key[len(versions) :]) for obj in reversed(objs)]
+            listed = await client.list_objects(versions)
+            keys = {obj.key for obj in listed}
+            # Newest-first (Section 3.5); ids are time-ordered (_new_version_id).
+            objs = list(reversed(self._ring_members(listed, versions)))
+            # Only the sidecars the listing shows are read, all at once. Every
+            # read ends before a failure propagates, so none outlives the client.
+            sidecars = [
+                obj.key + VERSION_ORIGIN_SUFFIX
+                for obj in objs
+                if obj.key + VERSION_ORIGIN_SUFFIX in keys
+            ]
+            read = await asyncio.gather(
+                *(_read_version_origin(client, key) for key in sidecars),
+                return_exceptions=True,
+            )
+        origins: dict[str, VersionOrigin | None] = {}
+        for key, result in zip(sidecars, read, strict=True):
+            if isinstance(result, BaseException):
+                raise result
+            origins[key] = result
+        return [
+            FileVersion(
+                version_id=VersionId(obj.key[len(versions) :]),
+                size=obj.size,
+                origin=origins.get(obj.key + VERSION_ORIGIN_SUFFIX),
+            )
+            for obj in objs
+        ]
 
     async def read_file_version(
         self,
@@ -2774,13 +2871,16 @@ class ObjectStorage(Storage):
         server_id: ServerId,
         rel_path: RelPath,
         version_id: VersionId,
+        *,
+        max_bytes: int | None = None,
     ) -> bytes:
         versions = self._versions_prefix(community_id, server_id, rel_path)
         key = versions + version_id.value
         async with self._client_factory() as client:
-            if await client.head_object(key) is None:
+            size = await client.head_object(key)
+            if size is None:
                 raise NotFoundError(f"version not found: {version_id.value}")
-            return await _read_all(client, key)
+            return await _read_capped(client, key, size, max_bytes, version_id.value)
 
     async def rollback_file(
         self,
@@ -2788,13 +2888,15 @@ class ObjectStorage(Storage):
         server_id: ServerId,
         rel_path: RelPath,
         version_id: VersionId,
+        *,
+        origin: VersionOrigin | None = None,
     ) -> None:
         # Rollback = write_file of the old content, so the pre-rollback content is
         # itself retained and rollback is reversible (Section 3.5).
         old = await self.read_file_version(
             community_id, server_id, rel_path, version_id
         )
-        await self.write_file(community_id, server_id, rel_path, old)
+        await self.write_file(community_id, server_id, rel_path, old, origin=origin)
 
 
 # --- module-level helpers ---------------------------------------------------
@@ -2847,8 +2949,56 @@ def _region_names_by_dir(prefix: str, objs: list[S3Object]) -> dict[Path, set[st
     return by_dir
 
 
+async def _read_capped(
+    client: S3Client, key: str, size: int, max_bytes: int | None, name: str
+) -> bytes:
+    """Read ``key`` whole, or refuse it past ``max_bytes`` (issue #5044).
+
+    Its ``HEAD`` ``size`` refuses it before the ``GET``. The ``GET`` then counts
+    the bytes that arrive and stops past the cap, since a write can replace the
+    object between the two.
+    """
+
+    if max_bytes is None:
+        return await _read_all(client, key)
+    if size > max_bytes:
+        raise FileTooLargeToReadError(f"{name!r} is over {max_bytes} bytes")
+    chunks: list[bytes] = []
+    received = 0
+    async with aclosing(await client.get_object(key)) as body:
+        async for chunk in body:
+            received += len(chunk)
+            if received > max_bytes:
+                raise FileTooLargeToReadError(f"{name!r} is over {max_bytes} bytes")
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
 async def _read_all(client: S3Client, key: str) -> bytes:
     return b"".join([chunk async for chunk in await client.get_object(key)])
+
+
+async def _staged_properties(
+    client: S3Client, incoming: str, staged: list[S3Object]
+) -> bytes | None:
+    """The bytes of the root ``server.properties`` a restore staged under
+    ``incoming``, or ``None`` when it staged none (issue #5115). The member
+    rule holds it to 4 MiB."""
+
+    key = _key(incoming, "server.properties")
+    if not any(obj.key == key for obj in staged):
+        return None
+    return await _read_all(client, key)
+
+
+async def _read_version_origin(client: S3Client, key: str) -> VersionOrigin | None:
+    """The origin in sidecar ``key``: none when it is gone or does not parse."""
+
+    try:
+        raw = await _read_all(client, key)
+    except NotFoundError:
+        return None
+    return decode_version_origin(raw)
 
 
 async def _stream_sha256(client: S3Client, key: str) -> str:

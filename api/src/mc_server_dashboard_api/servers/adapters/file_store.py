@@ -21,7 +21,9 @@ destination (issue #4351), or any entry at a directory rename's destination
 (issue #3030), is the same 409 the never-clobber rename returns. A write whose
 target is a directory (``PathIsADirectoryError``) is
 :class:`FileIsADirectoryError`, still a 422 ``invalid_path`` on the file routes,
-so that a start can name it (issue #4608).
+so that a start can name it (issue #4608). A read refused past its cap
+(``FileTooLargeToReadError``) is :class:`FileTooLargeError`, the 413
+``file_too_large`` a running read past the Worker's cap answers (issue #5044).
 
 The last is the store outage (issue #3233), translated on every method, reads and
 writes alike. The seam only names it; whether a route answers 503
@@ -41,6 +43,7 @@ from typing import BinaryIO
 from mc_server_dashboard_api.servers.domain.errors import (
     FileAlreadyExistsError,
     FileIsADirectoryError,
+    FileTooLargeError,
     InvalidFilePathError,
     InvalidVersionIdError,
     ServerFileNotFoundError,
@@ -51,7 +54,9 @@ from mc_server_dashboard_api.servers.domain.file_store import (
     FileEntry,
     FileEntryKind,
     FileStore,
+    FileVersion,
     SubtreeExtent,
+    VersionOrigin,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
@@ -59,6 +64,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 )
 from mc_server_dashboard_api.shielded_cleanup import shielded_cleanup
 from mc_server_dashboard_api.storage.domain.errors import (
+    FileTooLargeToReadError,
     NameTooLongError,
     NotFoundError,
     PathIsADirectoryError,
@@ -78,6 +84,9 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
 )
 from mc_server_dashboard_api.storage.domain.value_objects import (
     ServerId as StorageServerId,
+)
+from mc_server_dashboard_api.storage.domain.value_objects import (
+    VersionOrigin as StorageVersionOrigin,
 )
 
 _LOG = logging.getLogger(__name__)
@@ -234,6 +243,12 @@ def _version_id(raw: str) -> VersionId:
         raise InvalidVersionIdError(raw) from exc
 
 
+def _storage_origin(origin: VersionOrigin | None) -> StorageVersionOrigin | None:
+    if origin is None:
+        return None
+    return StorageVersionOrigin(actor_id=origin.actor_id, operation=origin.operation)
+
+
 class StorageFileStoreAdapter(FileStore):
     """Bind the servers file seam to the Storage file/version slices."""
 
@@ -247,17 +262,26 @@ class StorageFileStoreAdapter(FileStore):
         return _rel_path(rel_path).value
 
     async def read_file(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         community, server = _scope(community_id, server_id)
         try:
-            return await self._storage.read_file(community, server, _rel_path(rel_path))
+            return await self._storage.read_file(
+                community, server, _rel_path(rel_path), max_bytes=max_bytes
+            )
         except StorageUnavailableError as exc:
             raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
         except _PATH_REFUSED as exc:
             raise _refused(rel_path, exc) from exc
         except NotFoundError as exc:
             raise ServerFileNotFoundError(str(server_id.value)) from exc
+        except FileTooLargeToReadError as exc:
+            raise FileTooLargeError(str(exc)) from exc
 
     def open_file_stream(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
@@ -335,11 +359,16 @@ class StorageFileStoreAdapter(FileStore):
         server_id: ServerId,
         rel_path: str,
         content: bytes | BinaryIO,
+        origin: VersionOrigin | None = None,
     ) -> None:
         community, server = _scope(community_id, server_id)
         try:
             await self._storage.write_file(
-                community, server, _rel_path(rel_path), content
+                community,
+                server,
+                _rel_path(rel_path),
+                content,
+                origin=_storage_origin(origin),
             )
         except StorageUnavailableError as exc:
             raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
@@ -351,12 +380,42 @@ class StorageFileStoreAdapter(FileStore):
             raise FileAlreadyExistsError(rel_path) from exc
 
     async def retain_if_changed(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+    ) -> str | None:
+        community, server = _scope(community_id, server_id)
+        try:
+            captured = await self._storage.retain_file_version(
+                community, server, _rel_path(rel_path)
+            )
+        except StorageUnavailableError as exc:
+            raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
+        except _PATH_REFUSED as exc:
+            raise _refused(rel_path, exc) from exc
+        return None if captured is None else captured.value
+
+    async def record_origin(
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        version_id: str,
+        origin: VersionOrigin,
     ) -> None:
         community, server = _scope(community_id, server_id)
         try:
-            await self._storage.retain_file_version(
-                community, server, _rel_path(rel_path)
+            await self._storage.record_file_version_origin(
+                community,
+                server,
+                _rel_path(rel_path),
+                VersionId(version_id),
+                StorageVersionOrigin(
+                    actor_id=origin.actor_id, operation=origin.operation
+                ),
             )
         except StorageUnavailableError as exc:
             raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
@@ -364,11 +423,18 @@ class StorageFileStoreAdapter(FileStore):
             raise _refused(rel_path, exc) from exc
 
     async def delete_file(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        origin: VersionOrigin | None = None,
     ) -> None:
         community, server = _scope(community_id, server_id)
         try:
-            await self._storage.delete_file(community, server, _rel_path(rel_path))
+            await self._storage.delete_file(
+                community, server, _rel_path(rel_path), origin=_storage_origin(origin)
+            )
         except StorageUnavailableError as exc:
             raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
         except _PATH_REFUSED as exc:
@@ -771,7 +837,7 @@ class StorageFileStoreAdapter(FileStore):
 
     async def list_versions(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
-    ) -> list[str]:
+    ) -> list[FileVersion]:
         community, server = _scope(community_id, server_id)
         try:
             versions = await self._storage.list_file_versions(
@@ -783,7 +849,19 @@ class StorageFileStoreAdapter(FileStore):
             raise _refused(rel_path, exc) from exc
         except NotFoundError as exc:
             raise ServerFileNotFoundError(str(server_id.value)) from exc
-        return [version.value for version in versions]
+        return [
+            FileVersion(
+                version_id=version.version_id.value,
+                size=version.size,
+                origin=None
+                if version.origin is None
+                else VersionOrigin(
+                    actor_id=version.origin.actor_id,
+                    operation=version.origin.operation,
+                ),
+            )
+            for version in versions
+        ]
 
     async def read_version(
         self,
@@ -792,11 +870,16 @@ class StorageFileStoreAdapter(FileStore):
         server_id: ServerId,
         rel_path: str,
         version_id: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         community, server = _scope(community_id, server_id)
         try:
             return await self._storage.read_file_version(
-                community, server, _rel_path(rel_path), _version_id(version_id)
+                community,
+                server,
+                _rel_path(rel_path),
+                _version_id(version_id),
+                max_bytes=max_bytes,
             )
         except StorageUnavailableError as exc:
             raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
@@ -804,6 +887,8 @@ class StorageFileStoreAdapter(FileStore):
             raise _refused(rel_path, exc) from exc
         except NotFoundError as exc:
             raise ServerFileNotFoundError(str(server_id.value)) from exc
+        except FileTooLargeToReadError as exc:
+            raise FileTooLargeError(str(exc)) from exc
 
     async def rollback(
         self,
@@ -812,11 +897,16 @@ class StorageFileStoreAdapter(FileStore):
         server_id: ServerId,
         rel_path: str,
         version_id: str,
+        origin: VersionOrigin | None = None,
     ) -> None:
         community, server = _scope(community_id, server_id)
         try:
             await self._storage.rollback_file(
-                community, server, _rel_path(rel_path), _version_id(version_id)
+                community,
+                server,
+                _rel_path(rel_path),
+                _version_id(version_id),
+                origin=_storage_origin(origin),
             )
         except StorageUnavailableError as exc:
             raise ServerFileStorageUnavailableError(str(server_id.value)) from exc

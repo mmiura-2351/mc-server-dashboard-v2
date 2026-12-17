@@ -19,7 +19,11 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidFilePathError,
     ServerFileNotFoundError,
 )
-from mc_server_dashboard_api.servers.domain.file_store import FileStore, SubtreeExtent
+from mc_server_dashboard_api.servers.domain.file_store import (
+    FileStore,
+    SubtreeExtent,
+    VersionOrigin,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
 
 
@@ -325,6 +329,7 @@ class FileStoreContract:
             "subtree_extent",
             "write_file",
             "retain_if_changed",
+            "record_origin",
             "delete_file",
             "delete_dir",
             "rename_file_from",
@@ -373,6 +378,13 @@ class FileStoreContract:
                 await store.write_file(**scope, rel_path=path, content=b"new")
             elif method in {"read_version", "rollback"}:
                 await getattr(store, method)(**scope, rel_path=path, version_id="v1")
+            elif method == "record_origin":
+                await store.record_origin(
+                    **scope,
+                    rel_path=path,
+                    version_id="v1",
+                    origin=VersionOrigin(actor_id=None, operation="file:write"),
+                )
             elif method == "subtree_extent":
                 await store.subtree_extent(**scope, rel_path=path, max_depth=129)
             else:

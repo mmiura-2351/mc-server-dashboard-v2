@@ -102,7 +102,10 @@ from mc_server_dashboard_api.servers.domain.backup import (
     BackupSource,
     BackupStatistics,
 )
-from mc_server_dashboard_api.servers.domain.backup_retention import RetentionPolicy
+from mc_server_dashboard_api.servers.domain.backup_retention import (
+    MAX_RETENTION_COUNT,
+    RetentionPolicy,
+)
 from mc_server_dashboard_api.servers.domain.control_plane import (
     WorkerUnavailableError,
 )
@@ -159,11 +162,6 @@ _BACKUP_MEDIA_TYPE = "application/gzip"
 _DOWNLOAD_PATH = (
     "/communities/{community_id}/servers/{server_id}/backups/{backup_id}/download"
 )
-
-# The largest retention count a policy write takes (issue #4519). It is a sanity
-# bound, not a product limit: no real policy comes near it (10,000 days is about
-# 27 years), and at it the day and week windows stay inside the ``date`` range.
-_MAX_RETENTION_COUNT = 10_000
 
 
 def _grant_resource(request: Request) -> str:
@@ -511,10 +509,10 @@ class RetentionPolicyBody(BaseModel):
     The same shape is the response of a successful PUT.
     """
 
-    keep_last: int | None = Field(default=None, le=_MAX_RETENTION_COUNT)
-    daily: int | None = Field(default=None, le=_MAX_RETENTION_COUNT)
-    weekly: int | None = Field(default=None, le=_MAX_RETENTION_COUNT)
-    monthly: int | None = Field(default=None, le=_MAX_RETENTION_COUNT)
+    keep_last: int | None = Field(default=None, le=MAX_RETENTION_COUNT)
+    daily: int | None = Field(default=None, le=MAX_RETENTION_COUNT)
+    weekly: int | None = Field(default=None, le=MAX_RETENTION_COUNT)
+    monthly: int | None = Field(default=None, le=MAX_RETENTION_COUNT)
 
     @classmethod
     def from_policy(cls, policy: RetentionPolicy) -> "RetentionPolicyBody":
@@ -687,7 +685,18 @@ async def restore_backup(
     (#2374) is refused with 409 ``backup_unreadable`` whatever ``force`` says: its
     archive could not be read back, so there is nothing to restore. So is one
     holding a member whose path is past the member-name rule's 847 bytes (#4278),
-    which no object key holds, before anything is published. So is one whose
+    which no object key holds, before anything is published, and one whose root
+    ``server.properties`` is over 4 MiB, the most the Worker reads at start
+    (#5065), with the working set left as it was. That answer carries a
+    ``detail`` saying so, since the platform's own backup of a working set
+    holding such a file is one; the restore marks the backup ``unreadable``,
+    so a later attempt is refused without one. So is one whose root
+    ``server.properties`` would be over 4 MiB once this server's platform keys
+    (its port, RCON keys and resource pack) are written to it, as the restore
+    and the server's next start write them (#5115), before
+    anything is published; its answer carries a ``detail`` saying so too, and
+    the backup is not marked, as the cause is this server's keys as much as
+    the archive. So is one whose
     archive is missing from the store (#4824), which the restore marks
     ``unreadable``; 404 ``not_found`` is for a backup that does not exist.
 
@@ -760,7 +769,8 @@ async def restore_backup(
         # (issues #3230, #4824): its archive could not be read back, so no
         # override can restore it. A conflict with the backup's state, not a fault
         # of this request — and not retryable unchanged: only a sweep that reads
-        # the archive back revises the verdict.
+        # the archive back revises the verdict. Or the platform keys would take
+        # its server.properties past 4 MiB (issue #5115), which nothing marks.
         await _record_failure(
             recorder,
             ops.BACKUP_RESTORE,
@@ -770,6 +780,14 @@ async def restore_backup(
             backup_id,
             target_type=ops.TARGET_BACKUP,
         )
+        if exc.refusal is not None:
+            # The causes the answer names (issues #5065, #5115): fixed text,
+            # never the store's own words.
+            raise problem(
+                status.HTTP_409_CONFLICT,
+                "backup_unreadable",
+                extensions={"detail": exc.refusal},
+            ) from exc
         raise _conflict("backup_unreadable") from exc
     except ServerBusyError as exc:
         # A concurrent lifecycle op held the per-server lock past the acquire
@@ -1258,7 +1276,9 @@ async def upload_backup(
     directory, which the platform's own writes cannot survive. It is refused here,
     before the archive is stored, as 422 ``platform_managed_path`` — the same
     answer the files-API doors give. Only the ROOT name is guarded: a nested
-    ``backups/server.properties/…`` member is ordinary user data.
+    ``backups/server.properties/…`` member is ordinary user data. A root
+    ``server.properties`` file over 4 MiB, the most the Worker reads at start,
+    is 422 ``invalid_archive``, which a restore would refuse too (issue #5065).
 
     **The generation marker's name is reserved (issue #3433).** A member at a
     root name starting ``.mcsd_generation`` — the Worker's generation marker — or

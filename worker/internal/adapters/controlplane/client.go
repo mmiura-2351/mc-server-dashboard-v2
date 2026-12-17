@@ -754,6 +754,8 @@ func launchModeName(mode controlplanev1.LaunchMode) string {
 		return "jar"
 	case controlplanev1.LaunchMode_LAUNCH_MODE_FORGE_ARGSFILE:
 		return "forge-argsfile"
+	case controlplanev1.LaunchMode_LAUNCH_MODE_NEOFORGE_ARGSFILE:
+		return "neoforge-argsfile"
 	default:
 		return ""
 	}

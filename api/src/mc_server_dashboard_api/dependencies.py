@@ -206,8 +206,8 @@ from mc_server_dashboard_api.identity.domain.token_service import TokenService
 from mc_server_dashboard_api.identity.domain.value_objects import (
     UserId as IdentityUserId,
 )
-from mc_server_dashboard_api.servers.adapters.backup_author_directory import (
-    IdentityBackupAuthorDirectory,
+from mc_server_dashboard_api.servers.adapters.author_directory import (
+    IdentityAuthorDirectory,
 )
 from mc_server_dashboard_api.servers.adapters.backup_store import (
     StorageBackupStoreAdapter,
@@ -234,6 +234,9 @@ from mc_server_dashboard_api.servers.adapters.jar_provisioner import (
     CatalogJarProvisioner,
 )
 from mc_server_dashboard_api.servers.adapters.lifecycle_lock import PgLifecycleLock
+from mc_server_dashboard_api.servers.adapters.loader_versions import (
+    CatalogLoaderVersions,
+)
 from mc_server_dashboard_api.servers.adapters.mojang_player_directory import (
     MojangPlayerDirectory,
 )
@@ -274,6 +277,7 @@ from mc_server_dashboard_api.servers.application.catalog import (
 )
 from mc_server_dashboard_api.servers.application.client_modpack import (
     DownloadClientModpack,
+    DownloadClientMrpack,
     ListClientMods,
 )
 from mc_server_dashboard_api.servers.application.export_import import (
@@ -329,6 +333,11 @@ from mc_server_dashboard_api.servers.application.manage_server import (
     LookupServerCommunity,
     ReadServer,
     UpdateServer,
+)
+from mc_server_dashboard_api.servers.application.modpack import (
+    CreateServerFromModpack,
+    GetModpackProject,
+    SearchModpacks,
 )
 from mc_server_dashboard_api.servers.application.plugin_resolution import (
     ApplyPluginResolution,
@@ -542,9 +551,10 @@ def get_condition_write_order(request: Request) -> ConditionWriteOrder:
 def get_archive_upload_admission(request: Request) -> ArchiveUploadAdmission:
     """Return the per-process archive-upload admission (issue #3843).
 
-    One instance for the three archive upload doors -- the backup upload, the
-    files upload with ``extract`` and the server import (issue #3912) -- so the
-    limit counts their archive uploads together, as one pool validates them all.
+    One instance for the four archive upload doors -- the backup upload, the
+    files upload with ``extract``, the server import (issue #3912) and the
+    creation from a modpack (issue #4987) -- so the limit counts their archive
+    uploads together, as one pool validates them all.
     """
 
     state = request.app.state
@@ -2512,6 +2522,7 @@ def get_list_file_versions(
     return ListFileVersions(
         uow=ServersUnitOfWork(session_factory),
         file_store=file_store,
+        users=IdentityAuthorDirectory(SqlAlchemyUnitOfWork(session_factory)),
     )
 
 
@@ -2618,14 +2629,63 @@ def get_import_server(
     the file seam so the archive contents publish as the new working set through
     the hardened extraction. ``bedrock_port_range`` wires the same Bedrock
     deployment gate as the two install paths (issue #1551), so a re-created
-    Geyser plugin allocates the imported server's ``bedrock_port``.
+    Geyser plugin allocates the imported server's ``bedrock_port``. The cronsim
+    calculator checks each imported schedule's cron expression, as a schedule
+    create checks one (issue #4988). The plugin cache, ``None`` on the ``fs``
+    backend, takes the jars of an archive with no descriptor, as a restore's
+    reconcile takes them (issue #4988).
     """
 
+    cache: PluginCacheStore | None = getattr(
+        request.app.state, "plugin_cache_store", None
+    )
     return ImportServer(
         create_server=create_server,
         file_store=file_store,
+        calculator=CronsimNextRunCalculator(),
+        bedrock_port_range=_bedrock_port_range(request),
+        cache=cache,
+    )
+
+
+def get_create_server_from_modpack(
+    request: Request,
+    cache: Annotated[PluginCacheStore, Depends(get_plugin_cache_store)],
+    create_server: Annotated[CreateServer, Depends(get_create_server)],
+    file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
+    catalog: Annotated[CatalogProvider, Depends(get_catalog_provider)],
+) -> CreateServerFromModpack:
+    """Assemble :class:`CreateServerFromModpack` (server:create, issue #4987).
+
+    Composes :class:`CreateServer`, as the import does, with the catalog the
+    pack's files are looked up on and fetched from, and the plugin cache its
+    jars go into: on a backend with no plugin cache the creation is 503
+    ``plugin_cache_store_unavailable``, as every plugin install is.
+    """
+
+    return CreateServerFromModpack(
+        create_server=create_server,
+        file_store=file_store,
+        catalog=catalog,
+        cache=cache,
         bedrock_port_range=_bedrock_port_range(request),
     )
+
+
+def get_search_modpacks(
+    catalog: Annotated[CatalogProvider, Depends(get_catalog_provider)],
+) -> SearchModpacks:
+    """Assemble :class:`SearchModpacks` (server:create, issue #4987)."""
+
+    return SearchModpacks(catalog=catalog)
+
+
+def get_get_modpack_project(
+    catalog: Annotated[CatalogProvider, Depends(get_catalog_provider)],
+) -> GetModpackProject:
+    """Assemble :class:`GetModpackProject` (server:create, issue #4987)."""
+
+    return GetModpackProject(catalog=catalog)
 
 
 def get_delete_file(
@@ -2783,7 +2843,7 @@ def get_list_backups(
     return ListBackups(
         uow=ServersUnitOfWork(session_factory),
         backup_store=backup_store,
-        users=IdentityBackupAuthorDirectory(SqlAlchemyUnitOfWork(session_factory)),
+        users=IdentityAuthorDirectory(SqlAlchemyUnitOfWork(session_factory)),
     )
 
 
@@ -3074,6 +3134,28 @@ def get_catalog_provider() -> CatalogProvider:
     )
 
     return RoutingCatalog(default=ModrinthCatalog(), geyser=GeyserMcCatalog())
+
+
+def get_download_client_mrpack(
+    request: Request,
+    cache: Annotated[PluginCacheStore, Depends(get_plugin_cache_store)],
+    catalog: Annotated[CatalogProvider, Depends(get_catalog_provider)],
+    versions: Annotated[VersionCatalog, Depends(get_version_catalog)],
+) -> DownloadClientMrpack:
+    """Assemble the :class:`DownloadClientMrpack` use case (plugin:read, #4990).
+
+    Binds the loader-version seam to the global version catalog, so the pack
+    names the loader build a start resolves.
+    """
+
+    session_factory = create_session_factory(get_engine(request))
+    return DownloadClientMrpack(
+        uow=ServersUnitOfWork(session_factory),
+        cache=cache,
+        catalog=catalog,
+        loader_versions=CatalogLoaderVersions(catalog=versions),
+        clock=ServersSystemClock(),
+    )
 
 
 def get_search_catalog(

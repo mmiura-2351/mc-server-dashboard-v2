@@ -86,6 +86,7 @@ from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     BackupStorageUnavailableError,
     CommunityNotFoundError,
+    FileTooLargeError,
     InvalidCpuAllocationError,
     InvalidMemoryLimitError,
     InvalidSnapshotIntervalError,
@@ -96,6 +97,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     RetiredConfigKeyError,
     ServerAssignedError,
     ServerBusyError,
+    ServerFileStorageUnavailableError,
     ServerNotFoundError,
     ServerNotStoppedError,
     ServerPartlyDeletedError,
@@ -108,6 +110,7 @@ from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     LifecycleLock,
 )
 from mc_server_dashboard_api.servers.domain.memory_limit import (
+    MEMORY_LIMIT_CEILING_MB,
     MEMORY_LIMIT_CONFIG_KEY,
 )
 from mc_server_dashboard_api.servers.domain.plugin import (
@@ -1300,6 +1303,46 @@ def test_update_game_port_properties_missing_is_409() -> None:
     assert resp.json()["reason"] == "server_properties_missing"
 
 
+def test_update_whose_properties_rewrite_would_pass_4_mib_is_413() -> None:
+    # The rewrite would leave server.properties past 4 MiB, as written or after
+    # the next start (issue #5125). It is refused before the commit, so nothing
+    # changed and nothing is audited.
+    recorder = RecordingAuditRecorder()
+    app = _app(
+        member=True,
+        allow=True,
+        update=_FakeUseCase(error=FileTooLargeError("server-id")),
+        recorder=recorder,
+    )
+    resp = _client(app).patch(
+        f"/api/communities/{uuid.uuid4()}/servers/{uuid.uuid4()}",
+        json={"game_port": 25570},
+    )
+    assert resp.status_code == 413
+    assert resp.json()["reason"] == "file_too_large"
+    assert recorder.events == []
+
+
+def test_update_whose_properties_read_hit_a_store_outage_is_503() -> None:
+    # The store failed the server.properties read the edit makes before its
+    # commit (issue #5125): nothing changed, so it is the retryable 503 the
+    # resource-pack assign answers for the same read (#3233), not audited.
+    recorder = RecordingAuditRecorder()
+    app = _app(
+        member=True,
+        allow=True,
+        update=_FakeUseCase(error=ServerFileStorageUnavailableError("server-id")),
+        recorder=recorder,
+    )
+    resp = _client(app).patch(
+        f"/api/communities/{uuid.uuid4()}/servers/{uuid.uuid4()}",
+        json={"config": {"motd": "hello"}},
+    )
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "storage_unavailable"
+    assert recorder.events == []
+
+
 def test_update_game_port_seed_failure_is_503_and_audits_the_change() -> None:
     # The server.properties rewrite is deferred to after the commit (#1705), so the
     # new port stands despite the 503 and is audited as a success (issue #3483).
@@ -1339,10 +1382,18 @@ class _VanishingPropertiesStore(FakeFileStore):
         self.files["server.properties"] = b"server-port=25565\nrcon.password=tok\n"
 
     async def read_file(
-        self, *, community_id: ServersCommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: ServersCommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         content = await super().read_file(
-            community_id=community_id, server_id=server_id, rel_path=rel_path
+            community_id=community_id,
+            server_id=server_id,
+            rel_path=rel_path,
+            max_bytes=max_bytes,
         )
         if rel_path == "server.properties":
             del self.files[rel_path]
@@ -1568,16 +1619,54 @@ def test_update_non_member_gets_404() -> None:
     assert resp.status_code == 404
 
 
-def test_delete_while_running_is_409() -> None:
+@pytest.mark.parametrize(
+    ("route", "operation"),
+    [
+        ("/api/communities/{c}/servers/{s}", ops.SERVER_DELETE),
+        ("/api/admin/communities/{c}/servers/{s}", ops.SERVER_ADMIN_DELETE),
+    ],
+    ids=["member", "admin"],
+)
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (ServerNotStoppedError, "server_not_stopped"),
+        (ServerAssignedError, "server_assigned"),
+    ],
+)
+def test_delete_of_a_running_or_assigned_server_is_409_and_denied(
+    route: str, operation: str, error: type[Exception], reason: str
+) -> None:
+    # Running, or still held by its stop's Worker (issue #3852): the member and
+    # the admin route both audit the refusal (issue #5043).
+    admin = make_user(is_platform_admin=True)
+    community = uuid.uuid4()
+    server_id = uuid.uuid4()
+    recorder = RecordingAuditRecorder()
     app = _app(
         member=True,
         allow=True,
-        delete=_FakeUseCase(error=ServerNotStoppedError("x")),
+        delete=_FakeUseCase(error=error("x")),
+        recorder=recorder,
     )
+    _shared_app.dependency_overrides[get_current_user] = lambda: admin
     client = _client(app)
-    resp = client.delete(f"/api/communities/{uuid.uuid4()}/servers/{uuid.uuid4()}")
+    resp = client.delete(route.format(c=community, s=server_id))
     assert resp.status_code == 409
-    assert resp.json()["reason"] == "server_not_stopped"
+    assert resp.json()["reason"] == reason
+    assert [
+        (e.operation, e.outcome, e.actor_id, e.community_id, e.target_type, e.target_id)
+        for e in recorder.events
+    ] == [
+        (
+            operation,
+            Outcome.DENIED,
+            admin.id.value,
+            community,
+            ops.TARGET_SERVER,
+            server_id,
+        )
+    ]
 
 
 def test_read_missing_server_is_404() -> None:
@@ -1994,13 +2083,18 @@ def test_create_answers_a_finished_creation() -> None:
 
 # --- config payload bounds (issue #94) -------------------------------------
 
+# The bytes a config without a memory limit is counted as if it carried the
+# widest (issue #5082).
+_WIDEST_MEMORY_LIMIT = len(f', "{MEMORY_LIMIT_CONFIG_KEY}": {MEMORY_LIMIT_CEILING_MB}')
+
 
 def test_create_at_size_bound_is_accepted(body_credential: dict[str, str]) -> None:
     community = uuid.uuid4()
     server = _server_entity(community_id=community)
     app = _app(member=True, allow=True, create=_FakeUseCase(result=server))
     client = _client(app)
-    overhead = len('{"k": ""}')
+    # The widest memory limit counts toward the bound (issue #5082).
+    overhead = len('{"k": ""}') + _WIDEST_MEMORY_LIMIT
     body = _create_body()
     body["config"] = {"k": "a" * (MAX_CONFIG_BYTES - overhead)}
     resp = client.post(
@@ -2182,13 +2276,85 @@ def test_update_at_size_bound_is_accepted(body_credential: dict[str, str]) -> No
     server = _server_entity(community_id=community)
     app = _app(member=True, allow=True, update=_FakeUseCase(result=server))
     client = _client(app)
-    overhead = len('{"k": ""}')
+    # The widest memory limit counts toward the bound (issue #5082).
+    overhead = len('{"k": ""}') + _WIDEST_MEMORY_LIMIT
     resp = client.patch(
         f"/api/communities/{community}/servers/{uuid.uuid4()}",
         json={"config": {"k": "a" * (MAX_CONFIG_BYTES - overhead)}},
         headers=body_credential,
     )
     assert resp.status_code == 200
+
+
+# The bound holds for the config the row stores (issue #5082): one that is past
+# it once the memory limit is added, or once jsonb prints each 1e300 with its
+# 301 digits, is refused.
+_AT_BOUND_AS_SENT = {"k": "a" * (MAX_CONFIG_BYTES - len('{"k": ""}'))}
+_AS_JSONB_READS = {"k": [1e300] * 300}
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({"config": _AT_BOUND_AS_SENT}, id="default"),
+        pytest.param(
+            {"config": _AT_BOUND_AS_SENT, "memory_limit_mb": 2048}, id="alias"
+        ),
+        pytest.param({"config": _AS_JSONB_READS}, id="jsonb"),
+    ],
+)
+def test_create_of_a_config_stored_past_the_bound_is_422_too_large(
+    fields: dict[str, object], body_credential: dict[str, str]
+) -> None:
+    uow = FakeUnitOfWork()
+    app = _app(
+        member=True,
+        allow=True,
+        create=CreateServer(
+            uow=uow,
+            clock=FakeClock(_NOW),
+            version_validator=FakeVersionValidator(),
+            file_store=FakeFileStore(),
+            port_range=PortRange(start=25565, end=25664),
+            default_memory_limit_mb=2048,
+        ),
+    )
+    resp = _client(app).post(
+        f"/api/communities/{uuid.uuid4()}/servers",
+        json={**_create_body(), **fields},
+        headers=body_credential,
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["reason"] == "config_too_large"
+    assert uow.servers.by_id == {}
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param(
+            {"config": _AT_BOUND_AS_SENT, "memory_limit_mb": 2048}, id="alias"
+        ),
+        pytest.param({"config": _AS_JSONB_READS}, id="jsonb"),
+    ],
+)
+def test_update_to_a_config_stored_past_the_bound_is_422_too_large(
+    fields: dict[str, object], body_credential: dict[str, str]
+) -> None:
+    community = uuid.uuid4()
+    server = _server_entity(community_id=community)
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    app = _app(member=True, allow=True, update=_real_update(uow))
+    resp = _client(app).patch(
+        f"/api/communities/{community}/servers/{server.id.value}",
+        json=fields,
+        headers=body_credential,
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["reason"] == "config_too_large"
+    assert uow.servers.by_id[server.id].config == {"motd": "hi"}
+    assert uow.commits == 0
 
 
 # --- per-resource grant + cross-community isolation (real checker) ----------

@@ -139,6 +139,11 @@ runs `npm ci` (webui) and `uv sync` (api).
   | `documentation` | Docs-only change | Documentation |
   | `dependencies` | Dependency updates | *excluded* |
   | `chore` | Release/CI/build maintenance with no user-facing effect | *excluded* |
+- A PR that fixes a vulnerability or applies a security update also carries
+  `security`. Its author applies it, or, on a Dependabot security-update PR,
+  whoever triages it. It is not a category: the PR still carries one label
+  from the table above, which sets its release-notes group
+  ([`DEPENDENCIES.md`](DEPENDENCIES.md) Section 4).
 - In this monorepo, a PR that changes the `proto/` contract updates `api/` and
   `worker/` together; never merge a contract change that leaves one side
   uncompiled or unimplemented.

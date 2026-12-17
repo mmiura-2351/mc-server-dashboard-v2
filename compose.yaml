@@ -869,7 +869,7 @@ services:
         condition: service_healthy
 
   cloudflared:
-    image: cloudflare/cloudflared:2026.11.2
+    image: cloudflare/cloudflared:2026.12.0
     restart: unless-stopped
     logging: *bounded-logging
     # Gated behind the `tunnel` compose profile so default bring-up is unchanged

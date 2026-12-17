@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import abc
 import enum
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import BinaryIO
@@ -63,6 +64,28 @@ class FileEntry:
     name: str
     kind: FileEntryKind
     size: int
+
+
+@dataclass(frozen=True)
+class VersionOrigin:
+    """Who changed a file away from a retained version, and how (issue #4989).
+
+    ``actor_id`` is the acting user, ``None`` when no user acted; ``operation``
+    is the audit operation code of the change.
+    """
+
+    actor_id: uuid.UUID | None
+    operation: str
+
+
+@dataclass(frozen=True)
+class FileVersion:
+    """One retained version of a file: its id, its size in bytes, and the
+    origin recorded at its capture, ``None`` when none was."""
+
+    version_id: str
+    size: int
+    origin: VersionOrigin | None
 
 
 @dataclass(frozen=True)
@@ -108,12 +131,19 @@ class FileStore(abc.ABC):
 
     @abc.abstractmethod
     async def read_file(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         """Read one file from the authoritative ``current/`` (FR-FILE-1).
 
         Raises :class:`ServerFileNotFoundError` for a missing path and
         :class:`InvalidFilePathError` for a traversal-unsafe one (FR-FILE-4).
+        With ``max_bytes``, a file larger than that is :class:`FileTooLargeError`,
+        refused from its stored size before it is read (issue #5044).
         """
 
     @abc.abstractmethod
@@ -164,17 +194,23 @@ class FileStore(abc.ABC):
         server_id: ServerId,
         rel_path: str,
         content: bytes | BinaryIO,
+        origin: VersionOrigin | None = None,
     ) -> None:
         """Edit one file in ``current/``, retaining the prior version (FR-FILE-3).
 
         ``content`` is the file's bytes, or a binary file read once, from where it
-        stands to its end, a chunk at a time (issue #3365).
+        stands to its end, a chunk at a time (issue #3365). The retained version
+        records ``origin`` when one is given.
         """
 
     @abc.abstractmethod
     async def retain_if_changed(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
-    ) -> None:
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+    ) -> str | None:
         """Retain the current authoritative bytes as a version, deduped (#351).
 
         Captures the file's current ``current/`` content into the version ring the
@@ -186,17 +222,41 @@ class FileStore(abc.ABC):
 
         A missing authoritative copy (a file created while running) is a no-op:
         there is nothing to retain. Unlike :meth:`write_file`, this never mutates
-        ``current/``. Raises :class:`InvalidFilePathError` for a traversal-unsafe
-        path.
+        ``current/``. Returns the id of the version it captured, ``None`` when it
+        captured none; the capture records no origin (:meth:`record_origin`).
+        Raises :class:`InvalidFilePathError` for a traversal-unsafe path.
+        """
+
+    @abc.abstractmethod
+    async def record_origin(
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        version_id: str,
+        origin: VersionOrigin,
+    ) -> None:
+        """Record ``origin`` on a version :meth:`retain_if_changed` captured.
+
+        A running edit records its user only once the Worker has accepted the
+        edit, so a refused one names no user on the version (issue #4989). A
+        version the ring no longer holds (pruned at retention 0) gets none.
         """
 
     @abc.abstractmethod
     async def delete_file(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        origin: VersionOrigin | None = None,
     ) -> None:
         """Delete one file from ``current/``, retaining the prior content (#259).
 
-        Raises :class:`ServerFileNotFoundError` for a missing path and
+        The retained version records ``origin`` when one is given. Raises
+        :class:`ServerFileNotFoundError` for a missing path and
         :class:`InvalidFilePathError` for a traversal-unsafe one.
         """
 
@@ -345,8 +405,8 @@ class FileStore(abc.ABC):
     @abc.abstractmethod
     async def list_versions(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
-    ) -> list[str]:
-        """List retained prior version ids of a file, newest-first (file:history)."""
+    ) -> list[FileVersion]:
+        """List retained prior versions of a file, newest-first (file:history)."""
 
     @abc.abstractmethod
     async def read_version(
@@ -356,12 +416,15 @@ class FileStore(abc.ABC):
         server_id: ServerId,
         rel_path: str,
         version_id: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         """Read a specific retained version's bytes (preview before rollback).
 
         Raises :class:`ServerFileNotFoundError` for an unknown path/version,
         :class:`InvalidFilePathError` for a traversal-unsafe path, and
-        :class:`InvalidVersionIdError` for a malformed ``version_id``.
+        :class:`InvalidVersionIdError` for a malformed ``version_id``. With
+        ``max_bytes``, a version larger than that is :class:`FileTooLargeError`,
+        as :meth:`read_file` refuses a file (issue #5044).
         """
 
     @abc.abstractmethod
@@ -372,10 +435,12 @@ class FileStore(abc.ABC):
         server_id: ServerId,
         rel_path: str,
         version_id: str,
+        origin: VersionOrigin | None = None,
     ) -> None:
         """Restore a file to a retained version (file:rollback, FR-FILE-3).
 
-        Raises :class:`ServerFileNotFoundError` for an unknown path/version,
+        The content it replaces is retained with ``origin`` recorded. Raises
+        :class:`ServerFileNotFoundError` for an unknown path/version,
         :class:`InvalidVersionIdError` for a malformed ``version_id``, and
         :class:`FileAlreadyExistsError` when a file now occupies a component the
         path needs as a directory (issue #4318).

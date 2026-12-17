@@ -16,6 +16,7 @@ job (it needs real I/O), so it lives in :mod:`...adapters.fs`.
 
 from __future__ import annotations
 
+import json
 import posixpath
 import re
 import uuid
@@ -174,6 +175,60 @@ class VersionId:
     def __post_init__(self) -> None:
         if not _VERSION_ID_RE.match(self.value):
             raise ValueError(f"invalid version id: {self.value!r}")
+
+
+# The suffix of a version's origin sidecar, ``<version-id>.meta``, beside the
+# version in its ring (STORAGE.md Section 5). Not a ring member by the id format.
+VERSION_ORIGIN_SUFFIX = ".meta"
+
+
+@dataclass(frozen=True)
+class VersionOrigin:
+    """Who changed a file away from a retained version, and how (issue #4989).
+
+    ``actor_id`` is the acting user, ``None`` when no user acted. ``operation``
+    is the audit operation code of the change (``file:write`` and the like).
+    """
+
+    actor_id: uuid.UUID | None
+    operation: str
+
+
+@dataclass(frozen=True)
+class FileVersion:
+    """One retained version as listed: its id, its size in bytes, and the
+    origin recorded at its capture, ``None`` when none was (STORAGE.md
+    Section 5)."""
+
+    version_id: VersionId
+    size: int
+    origin: VersionOrigin | None
+
+
+def encode_version_origin(origin: VersionOrigin) -> bytes:
+    """The body of a version's origin sidecar."""
+
+    actor = None if origin.actor_id is None else str(origin.actor_id)
+    return json.dumps({"actor_id": actor, "operation": origin.operation}).encode()
+
+
+def decode_version_origin(raw: bytes) -> VersionOrigin | None:
+    """Read a sidecar body; one that does not parse is no origin."""
+
+    try:
+        body = json.loads(raw)
+    except (ValueError, RecursionError):  # RecursionError: nested too deep
+        return None
+    if not isinstance(body, dict):
+        return None
+    actor, operation = body.get("actor_id"), body.get("operation")
+    if not isinstance(operation, str) or not (actor is None or isinstance(actor, str)):
+        return None
+    try:
+        actor_id = None if actor is None else uuid.UUID(actor)
+    except ValueError:
+        return None
+    return VersionOrigin(actor_id=actor_id, operation=operation)
 
 
 @dataclass(frozen=True)
