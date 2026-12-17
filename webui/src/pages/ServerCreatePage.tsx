@@ -9,7 +9,6 @@ import {
 } from "../api/client.ts";
 import { MAX_NAME_LENGTH, nameFits, serverNameBlank } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
-import { fieldErrorsFromValidation } from "../api/validationErrors.ts";
 import { FilePicker } from "../components/FilePicker.tsx";
 import { MotdEditor } from "../components/MotdEditor.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -21,62 +20,52 @@ import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
 import { useCanCode } from "../permissions/useCan.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { dashboardPath } from "../routes.ts";
+import { MemoryLimitField, useMemoryLimit } from "./CreateMemoryLimitField.tsx";
+import { ModpackForm } from "./ServerCreateModpack.tsx";
 import {
+  incompleteServerId,
   serverCreateErrorPresentation,
   serverImportErrorPresentation,
+  surfaceFieldValidationError,
 } from "./serverCreateErrorPresentation.ts";
 import { handleTabKeyDown, panelId, tabId, useTabHash } from "./urlState.ts";
 
 // Server create wizard (WEBUI_SPEC.md 6.3). Two steps for a fresh server
-// (type & version → config & EULA) plus an "Import ZIP" tab that uploads a
-// prior export. The whole page is gated on `server:create`; the server stays
-// authoritative (any 403/422/409 is surfaced honestly).
+// (type & version → config & EULA), an "Import ZIP" tab that uploads a prior
+// export, or a server folder or world from elsewhere given its type and version
+// (issue #4988), and a "Modpack" tab that creates one from a Modrinth modpack
+// (ServerCreateModpack.tsx). The whole page is gated on `server:create`; the
+// server stays authoritative (any 403/422/409 is surfaced honestly).
 
-// The catalogued types `GET /versions` can resolve (vanilla/paper/fabric/forge).
-type CatalogType = "vanilla" | "paper" | "fabric" | "forge";
+// The catalogued types `GET /versions` can resolve
+// (vanilla/paper/fabric/forge/neoforge).
+type CatalogType = "vanilla" | "paper" | "fabric" | "forge" | "neoforge";
 
 const TYPE_LABEL: Record<string, TranslationKey> = {
   vanilla: "serverCreate.type.vanilla",
   paper: "serverCreate.type.paper",
   fabric: "serverCreate.type.fabric",
   forge: "serverCreate.type.forge",
+  neoforge: "serverCreate.type.neoforge",
 };
 const TYPE_SUB: Record<string, TranslationKey> = {
   vanilla: "serverCreate.typeSub.vanilla",
   paper: "serverCreate.typeSub.paper",
   fabric: "serverCreate.typeSub.fabric",
   forge: "serverCreate.typeSub.forge",
+  neoforge: "serverCreate.typeSub.neoforge",
 };
 
 // Per-server memory limit / CPU allocation in the create wizard (issue #715),
 // mirroring the Settings tab (ServerDetailPage.tsx). Both ride the `config` blob
 // as reserved keys and are optional: blank = driver default / auto.
 const MEMORY_LIMIT_KEY = "memory_limit_mb";
-const MEMORY_LIMIT_FLOOR_MIB = 512;
-const MEMORY_LIMIT_DEFAULT_CEILING_MIB = 1024 * 1024;
 const CPU_ALLOCATION_KEY = "cpu_millis";
 const CPU_ALLOCATION_FLOOR_MILLIS = 100;
 const CPU_ALLOCATION_CEILING_MILLIS = 128_000;
 
 // A non-blank input is valid only as a whole number within range; blank is
-// always allowed (the key is omitted, so the server gets the operator default,
-// else runs under the operator max, else with no limit; #4772).
-// The ceiling can be overridden by the operator-configurable max (#1069).
-function memoryLimitValid(
-  value: string,
-  ceiling: number = MEMORY_LIMIT_DEFAULT_CEILING_MIB,
-): boolean {
-  if (value.trim() === "") {
-    return true;
-  }
-  const parsed = Number(value);
-  return (
-    Number.isInteger(parsed) &&
-    parsed >= MEMORY_LIMIT_FLOOR_MIB &&
-    parsed <= ceiling
-  );
-}
-
+// always allowed (the key is omitted, so the server gets auto).
 function cpuAllocationValid(value: string): boolean {
   if (value.trim() === "") {
     return true;
@@ -151,12 +140,12 @@ function Chrome({ children }: { children: React.ReactNode }) {
   );
 }
 
-// The two modes live in the URL hash (#540, following the #514/#528 tab
+// The three modes live in the URL hash (#540, following the #514/#528 tab
 // convention): the new-server wizard is the default and keeps a clean URL,
-// while #import deep-links to the ZIP-import tab and Back walks the tab history.
-// The wizard's internal steps stay in component state — they hold form input, so
-// per-step history would make Back discard half-filled fields.
-const TABS = ["new", "import"] as const;
+// while #import and #modpack deep-link to their tabs and Back walks the tab
+// history. The wizard's internal steps stay in component state — they hold
+// form input, so per-step history would make Back discard half-filled fields.
+const TABS = ["new", "import", "modpack"] as const;
 
 function Wizard({ communityId }: { communityId: string }) {
   const [tab, setTab] = useTabHash(TABS);
@@ -189,6 +178,19 @@ function Wizard({ communityId }: { communityId: string }) {
         >
           {t("serverCreate.tab.import")}
         </button>
+        <button
+          id={tabId("sc", "modpack")}
+          type="button"
+          role="tab"
+          aria-selected={tab === "modpack"}
+          aria-controls={panelId("sc", "modpack")}
+          tabIndex={tab === "modpack" ? 0 : -1}
+          className={`tab${tab === "modpack" ? " active" : ""}`}
+          onClick={() => setTab("modpack")}
+          onKeyDown={(e) => handleTabKeyDown(e, TABS, tab, setTab, "sc")}
+        >
+          {t("serverCreate.tab.modpack")}
+        </button>
       </div>
       {tab === "new" ? (
         <div
@@ -198,7 +200,7 @@ function Wizard({ communityId }: { communityId: string }) {
         >
           <NewServerWizard communityId={communityId} />
         </div>
-      ) : (
+      ) : tab === "import" ? (
         <div
           role="tabpanel"
           id={panelId("sc", "import")}
@@ -206,8 +208,169 @@ function Wizard({ communityId }: { communityId: string }) {
         >
           <ImportForm communityId={communityId} />
         </div>
+      ) : (
+        <div
+          role="tabpanel"
+          id={panelId("sc", "modpack")}
+          aria-labelledby={tabId("sc", "modpack")}
+        >
+          <ModpackForm communityId={communityId} />
+        </div>
       )}
     </Chrome>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Server type and version (shared by the wizard and the Import tab)
+// ---------------------------------------------------------------------------
+
+// The type and version a server is created as, or an archive from elsewhere is
+// imported as (issue #4988): the catalog's types and the chosen type's versions,
+// with the latest preselected unless `detectable`. Its state lives in the form
+// that calls it, so the wizard keeps the choice while step 2 unmounts the
+// picker. `enabled` holds the catalog read back until the picker is shown. With
+// `detectable`, no type (`null`) and no version (`""`) stand for "detect it
+// from the archive", and are where the choice starts.
+function useTypeVersionChoice(enabled = true, detectable = false) {
+  const [type, setType] = useState<CatalogType | null>(null);
+  const [version, setVersion] = useState("");
+
+  const typesQuery = useQuery({
+    queryKey: ["versions"],
+    queryFn: ({ signal }) => api.get("/api/versions", { signal }),
+    enabled,
+  });
+
+  const versionsQuery = useQuery({
+    queryKey: ["versions", type],
+    queryFn: ({ signal }) =>
+      api.get(
+        apiPath("/api/versions/{server_type}", { server_type: type as string }),
+        { signal },
+      ),
+    enabled: type !== null,
+  });
+  const versions = versionsQuery.data?.versions ?? [];
+
+  // Preselect the latest version (catalogs list newest first) whenever the list
+  // for the selected type loads or changes.
+  useEffect(() => {
+    if (!detectable && versions.length > 0) {
+      setVersion(versions[0]);
+    }
+  }, [versions, detectable]);
+
+  return {
+    type,
+    version,
+    setVersion,
+    detectable,
+    chooseType: (next: CatalogType | null) => {
+      setType(next);
+      setVersion("");
+    },
+    typesState: classifyQueryResult(typesQuery),
+    catalogTypes: typesQuery.data?.server_types ?? [],
+    versionsState: classifyQueryResult(versionsQuery),
+    versions,
+  };
+}
+
+type TypeVersionChoice = ReturnType<typeof useTypeVersionChoice>;
+
+function TypeVersionPicker({
+  choice,
+  versionSelectId,
+}: {
+  choice: TypeVersionChoice;
+  versionSelectId: string;
+}) {
+  const {
+    type,
+    version,
+    setVersion,
+    detectable,
+    chooseType,
+    typesState,
+    catalogTypes,
+    versionsState,
+    versions,
+  } = choice;
+  return typesState.kind === "pending" ? (
+    <p className="sub">{t("serverCreate.typeLoading")}</p>
+  ) : /* Error only when there is nothing to show (initial load
+       failed). A failed background refetch retains `data`, so
+       the cached types keep rendering through transient API
+       blips (#1805). */
+  typesState.kind === "error" ? (
+    <p className="field-error">{t("serverCreate.typeLoadError")}</p>
+  ) : (
+    <>
+      <div className="type-cards">
+        {detectable && (
+          <button
+            type="button"
+            className={`type-card${type === null ? " selected" : ""}`}
+            onClick={() => chooseType(null)}
+          >
+            <div className="t-name">{t("serverCreate.import.detect")}</div>
+            <div className="t-sub">{t("serverCreate.import.detectSub")}</div>
+          </button>
+        )}
+        {catalogTypes.map((typeOption) => (
+          <button
+            key={typeOption}
+            type="button"
+            className={`type-card${type === typeOption ? " selected" : ""}`}
+            onClick={() => chooseType(typeOption as CatalogType)}
+          >
+            <div className="t-name">
+              {TYPE_LABEL[typeOption] !== undefined
+                ? t(TYPE_LABEL[typeOption])
+                : typeOption}
+            </div>
+            <div className="t-sub">
+              {TYPE_SUB[typeOption] !== undefined
+                ? t(TYPE_SUB[typeOption])
+                : ""}
+            </div>
+          </button>
+        ))}
+      </div>
+      {type !== null && (
+        <div className="field">
+          <label htmlFor={versionSelectId}>
+            {t("serverCreate.versionLabel")}
+          </label>
+          {versionsState.kind === "pending" ? (
+            <p className="sub">{t("serverCreate.versionLoading")}</p>
+          ) : /* Error only when there is nothing to show
+               (initial load failed). A failed background
+               refetch retains `data`, so the cached versions
+               keep rendering through transient blips
+               (#1805). */
+          versionsState.kind === "error" ? (
+            <p className="field-error">{t("serverCreate.versionLoadError")}</p>
+          ) : (
+            <select
+              id={versionSelectId}
+              value={version}
+              onChange={(e) => setVersion(e.target.value)}
+            >
+              {detectable && (
+                <option value="">{t("serverCreate.import.detect")}</option>
+              )}
+              {versions.map((v) => (
+                <option key={v} value={v}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -225,8 +388,8 @@ function NewServerWizard({ communityId }: { communityId: string }) {
   const { showToast } = useToast();
 
   const [step, setStep] = useState(1);
-  const [type, setType] = useState<CatalogType | null>(null);
-  const [version, setVersion] = useState("");
+  const choice = useTypeVersionChoice();
+  const { type, version } = choice;
   const [port, setPort] = useState("");
   // Once the user edits the port, the auto-suggest must never overwrite it.
   const [portTouched, setPortTouched] = useState(false);
@@ -236,20 +399,13 @@ function NewServerWizard({ communityId }: { communityId: string }) {
   const [props, setProps] = useState<PropOverride[]>([]);
   // Empty string ↔ unset (driver default / auto); a number ↔ the value (MiB /
   // millicores). Mirrors the Settings tab's optional resource fields (#715).
-  const [memoryLimit, setMemoryLimit] = useState("");
+  const memoryLimit = useMemoryLimit();
   const [cpuAllocation, setCpuAllocation] = useState("");
   const [acceptEula, setAcceptEula] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [nameError, setNameError] = useState<string | undefined>();
   const [slugError, setSlugError] = useState<string | undefined>();
   const [portError, setPortError] = useState<string | undefined>();
-
-  const typesQuery = useQuery({
-    queryKey: ["versions"],
-    queryFn: ({ signal }) => api.get("/api/versions", { signal }),
-  });
-  const typesState = classifyQueryResult(typesQuery);
-  const catalogTypes = typesQuery.data?.server_types ?? [];
 
   // In relay mode the game port is hidden and API-managed: players join port-less
   // via the slug hostname, so the create form surfaces no port control (#1002).
@@ -265,76 +421,6 @@ function NewServerWizard({ communityId }: { communityId: string }) {
     metaQuery.isLoading || metaQuery.isError
       ? false
       : metaQuery.data?.relay_enabled === true;
-  // Operator-configurable memory-limit knobs from /meta (issue #1069).
-  const defaultMemoryLimitMb: number | null =
-    typeof metaQuery.data?.default_memory_limit_mb === "number"
-      ? metaQuery.data.default_memory_limit_mb
-      : null;
-  const operatorMaxMemoryLimitMb: number | null =
-    typeof metaQuery.data?.max_memory_limit_mb === "number"
-      ? metaQuery.data.max_memory_limit_mb
-      : null;
-  const maxMemoryLimitMb: number =
-    operatorMaxMemoryLimitMb ?? MEMORY_LIMIT_DEFAULT_CEILING_MIB;
-  // What a blank field does at create (#4772): it takes the operator default
-  // when one is set, else it runs under the operator max, else with no limit.
-  // The placeholder, hint and range error say which; the last two cases use the
-  // Settings tab's texts.
-  const memoryLimitBlankText =
-    defaultMemoryLimitMb !== null
-      ? {
-          placeholder: t("serverCreate.memoryLimitDefault"),
-          hint: t("serverCreate.memoryLimitHint"),
-          range: t("serverCreate.memoryLimitRange"),
-        }
-      : operatorMaxMemoryLimitMb !== null
-        ? {
-            placeholder: t("serverDetail.settings.memoryLimitPlaceholderMax", {
-              max: operatorMaxMemoryLimitMb,
-            }),
-            hint: t("serverDetail.settings.memoryLimitHintMax", {
-              max: operatorMaxMemoryLimitMb,
-            }),
-            range: t("serverDetail.settings.memoryLimitRangeMax", {
-              max: operatorMaxMemoryLimitMb,
-            }),
-          }
-        : {
-            placeholder: t(
-              "serverDetail.settings.memoryLimitPlaceholderNoLimit",
-            ),
-            hint: t("serverDetail.settings.memoryLimitHintNoLimit"),
-            range: t("serverDetail.settings.memoryLimitRangeNoLimit"),
-          };
-
-  const versionsQuery = useQuery({
-    queryKey: ["versions", type],
-    queryFn: ({ signal }) =>
-      api.get(
-        apiPath("/api/versions/{server_type}", { server_type: type as string }),
-        { signal },
-      ),
-    enabled: type !== null,
-  });
-  const versionsState = classifyQueryResult(versionsQuery);
-  const versions = versionsQuery.data?.versions ?? [];
-
-  // Preselect the latest version (catalogs list newest first) whenever the list
-  // for the selected type loads or changes.
-  useEffect(() => {
-    if (versions.length > 0) {
-      setVersion(versions[0]);
-    }
-  }, [versions]);
-
-  // Pre-fill the memory-limit field with the operator default when the meta
-  // response arrives and the user has not yet typed a value (#1069).
-  const [memoryLimitTouched, setMemoryLimitTouched] = useState(false);
-  useEffect(() => {
-    if (defaultMemoryLimitMb !== null && !memoryLimitTouched) {
-      setMemoryLimit(String(defaultMemoryLimitMb));
-    }
-  }, [defaultMemoryLimitMb, memoryLimitTouched]);
 
   const portCheck = usePortCheck(port);
 
@@ -363,7 +449,6 @@ function NewServerWizard({ communityId }: { communityId: string }) {
     };
   }, [step, portTouched, relayEnabled]);
 
-  const memoryLimitOk = memoryLimitValid(memoryLimit, maxMemoryLimitMb);
   const cpuAllocationOk = cpuAllocationValid(cpuAllocation);
   const slugOk = slugCreateValid(slug);
   const nameOk = nameFits(name);
@@ -381,8 +466,8 @@ function NewServerWizard({ communityId }: { communityId: string }) {
     }
     // Layer the resource fields: a number when set, omitted when blank so the
     // server falls back to the driver default / auto share (#715).
-    if (memoryLimit.trim() !== "") {
-      config[MEMORY_LIMIT_KEY] = Number(memoryLimit);
+    if (memoryLimit.value.trim() !== "") {
+      config[MEMORY_LIMIT_KEY] = Number(memoryLimit.value);
     }
     if (cpuAllocation.trim() !== "") {
       config[CPU_ALLOCATION_KEY] = Number(cpuAllocation);
@@ -435,73 +520,7 @@ function NewServerWizard({ communityId }: { communityId: string }) {
       {step === 1 && (
         <div className="card">
           <h2>{t("serverCreate.typeHeading")}</h2>
-          {typesState.kind === "pending" ? (
-            <p className="sub">{t("serverCreate.typeLoading")}</p>
-          ) : /* Error only when there is nothing to show (initial load
-               failed). A failed background refetch retains `data`, so
-               the cached types keep rendering through transient API
-               blips (#1805). */
-          typesState.kind === "error" ? (
-            <p className="field-error">{t("serverCreate.typeLoadError")}</p>
-          ) : (
-            <>
-              <div className="type-cards">
-                {catalogTypes.map((typeOption) => (
-                  <button
-                    key={typeOption}
-                    type="button"
-                    className={`type-card${type === typeOption ? " selected" : ""}`}
-                    onClick={() => {
-                      setType(typeOption as CatalogType);
-                      setVersion("");
-                    }}
-                  >
-                    <div className="t-name">
-                      {TYPE_LABEL[typeOption] !== undefined
-                        ? t(TYPE_LABEL[typeOption])
-                        : typeOption}
-                    </div>
-                    <div className="t-sub">
-                      {TYPE_SUB[typeOption] !== undefined
-                        ? t(TYPE_SUB[typeOption])
-                        : ""}
-                    </div>
-                  </button>
-                ))}
-              </div>
-              {type !== null && (
-                <div className="field">
-                  <label htmlFor="version-select">
-                    {t("serverCreate.versionLabel")}
-                  </label>
-                  {versionsState.kind === "pending" ? (
-                    <p className="sub">{t("serverCreate.versionLoading")}</p>
-                  ) : /* Error only when there is nothing to show
-                       (initial load failed). A failed background
-                       refetch retains `data`, so the cached versions
-                       keep rendering through transient blips
-                       (#1805). */
-                  versionsState.kind === "error" ? (
-                    <p className="field-error">
-                      {t("serverCreate.versionLoadError")}
-                    </p>
-                  ) : (
-                    <select
-                      id="version-select"
-                      value={version}
-                      onChange={(e) => setVersion(e.target.value)}
-                    >
-                      {versions.map((v) => (
-                        <option key={v} value={v}>
-                          {v}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
-              )}
-            </>
-          )}
+          <TypeVersionPicker choice={choice} versionSelectId="version-select" />
           <div className="wizard-foot">
             <button
               type="button"
@@ -592,28 +611,7 @@ function NewServerWizard({ communityId }: { communityId: string }) {
             </div>
           )}
 
-          <div className="field">
-            <label htmlFor="memory-limit-input">
-              {t("serverCreate.memoryLimitLabel")}
-            </label>
-            <input
-              id="memory-limit-input"
-              type="number"
-              value={memoryLimit}
-              placeholder={memoryLimitBlankText.placeholder}
-              onChange={(e) => {
-                setMemoryLimitTouched(true);
-                setMemoryLimit(e.target.value);
-              }}
-            />
-            {memoryLimitOk ? (
-              <div className="hint">{memoryLimitBlankText.hint}</div>
-            ) : (
-              <div className="error" role="alert">
-                {memoryLimitBlankText.range}
-              </div>
-            )}
-          </div>
+          <MemoryLimitField id="memory-limit-input" limit={memoryLimit} />
 
           <div className="field">
             <label htmlFor="cpu-allocation-input">
@@ -668,7 +666,7 @@ function NewServerWizard({ communityId }: { communityId: string }) {
                 submitting ||
                 serverNameBlank(name) ||
                 !nameOk ||
-                !memoryLimitOk ||
+                !memoryLimit.ok ||
                 !cpuAllocationOk ||
                 !slugOk
               }
@@ -866,10 +864,17 @@ function PortFeedback({ state }: { state: PortState }) {
 // Import tab (POST .../servers/import, multipart)
 // ---------------------------------------------------------------------------
 
+// Where an imported archive comes from (issue #4988): an export of this system
+// names its own type and version, and an archive from elsewhere is given them,
+// or has them detected from it.
+type ImportSource = "export" | "elsewhere";
+
 function ImportForm({ communityId }: { communityId: string }) {
   const navigate = useNavigate();
   const { showToast } = useToast();
   const [name, setName] = useState("");
+  const [source, setSource] = useState<ImportSource>("export");
+  const choice = useTypeVersionChoice(source === "elsewhere", true);
   const [file, setFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [nameError, setNameError] = useState<string | undefined>();
@@ -887,6 +892,17 @@ function ImportForm({ communityId }: { communityId: string }) {
     const form = new FormData();
     form.append("file", file);
     form.append("name", name);
+    // An export sends neither field: the API refuses them beside its
+    // descriptor (`descriptor_present`). Neither is a field left to detect:
+    // the API detects it from the archive.
+    if (source === "elsewhere") {
+      if (choice.type !== null) {
+        form.append("server_type", choice.type);
+      }
+      if (choice.version !== "") {
+        form.append("mc_version", choice.version);
+      }
+    }
     const signal = progress.start(file.size);
     try {
       const server = await postFormWithProgress(
@@ -918,7 +934,38 @@ function ImportForm({ communityId }: { communityId: string }) {
   return (
     <form className="card" onSubmit={onSubmit}>
       <h2>{t("serverCreate.import.heading")}</h2>
-      <p className="hint">{t("serverCreate.import.hint")}</p>
+      <fieldset className="field">
+        <legend>{t("serverCreate.import.sourceLabel")}</legend>
+        <label>
+          <input
+            type="radio"
+            name="import-source"
+            checked={source === "export"}
+            onChange={() => setSource("export")}
+          />
+          {t("serverCreate.import.sourceExport")}
+        </label>
+        <label>
+          <input
+            type="radio"
+            name="import-source"
+            checked={source === "elsewhere"}
+            onChange={() => setSource("elsewhere")}
+          />
+          {t("serverCreate.import.sourceElsewhere")}
+        </label>
+      </fieldset>
+      <p className="hint">
+        {source === "export"
+          ? t("serverCreate.import.hint")
+          : t("serverCreate.import.hintElsewhere")}
+      </p>
+      {source === "elsewhere" && (
+        <TypeVersionPicker
+          choice={choice}
+          versionSelectId="import-version-select"
+        />
+      )}
       <div className="field">
         <label htmlFor="import-name">{t("serverCreate.nameLabel")}</label>
         <input
@@ -1028,42 +1075,4 @@ function handleImportError(
   } else {
     showToast(t(key), "error");
   }
-}
-
-// A create or import whose row committed but whose creation did not finish
-// (503 `seed_failed`, issue #4068) names the server it created. The wizard
-// opens it after the toast: its page says what is left, and Settings offers
-// Delete. A server deleted meanwhile is not named, so the wizard stays (issue
-// #4416).
-function incompleteServerId(err: unknown): string | undefined {
-  return err instanceof ApiError && err.reason === "seed_failed"
-    ? err.serverId
-    : undefined;
-}
-
-// A structural validation_error on `name`, or on `game_port` where the form has
-// a port field (issue #4544), goes inline against that field, worded by its
-// validator type. Returns whether it was handled.
-function surfaceFieldValidationError(
-  err: unknown,
-  setNameError: (m: string) => void,
-  setPortError?: (m: string) => void,
-): boolean {
-  if (!(err instanceof ApiError) || err.reason !== "validation_error") {
-    return false;
-  }
-  const fields = fieldErrorsFromValidation(
-    err.body,
-    setPortError === undefined ? ["name"] : ["name", "game_port"],
-  );
-  if (fields === null) {
-    return false;
-  }
-  if (fields.name !== undefined) {
-    setNameError(fields.name);
-  }
-  if (fields.game_port !== undefined) {
-    setPortError?.(fields.game_port);
-  }
-  return true;
 }

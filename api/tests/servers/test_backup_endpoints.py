@@ -769,6 +769,8 @@ def test_restore_unreadable_backup_is_409_with_reason() -> None:
     )
     assert resp.status_code == 409
     assert resp.json()["reason"] == "backup_unreadable"
+    # Only a server.properties past 4 MiB is named (issue #5065).
+    assert "detail" not in resp.json()
     assert [e.operation for e in recorder.events] == [ops.BACKUP_RESTORE]
     assert recorder.events[0].outcome is Outcome.DENIED
     assert recorder.events[0].target_type == ops.TARGET_BACKUP
@@ -881,7 +883,9 @@ class _FailingPluginListing(FakePluginRepository):
         raise RuntimeError("database went away")
 
 
-def _stopped_server(community_id: uuid.UUID, server_id: uuid.UUID) -> Server:
+def _stopped_server(
+    community_id: uuid.UUID, server_id: uuid.UUID, game_port: int | None = None
+) -> Server:
     return Server(
         id=ServerId(server_id),
         community_id=ServerCommunityId(community_id),
@@ -896,6 +900,7 @@ def _stopped_server(community_id: uuid.UUID, server_id: uuid.UUID) -> Server:
         assigned_worker_id=None,
         created_at=_NOW,
         updated_at=_NOW,
+        game_port=game_port,
     )
 
 
@@ -923,9 +928,10 @@ def _force_restore_through_the_route(
     plugins: FakePluginRepository | None = None,
     lifecycle_lock: LifecycleLock | None = None,
     force: bool = True,
+    game_port: int | None = None,
 ) -> tuple[httpx2.Response, RecordingAuditRecorder, FakeBackupRepository, Backup]:
     servers = FakeServerRepository()
-    servers.seed(_stopped_server(community_id, server_id))
+    servers.seed(_stopped_server(community_id, server_id, game_port))
     backups = backups if backups is not None else FakeBackupRepository()
     backup = _backup_row(server_id, storage_ref)
     backups.seed(backup)
@@ -953,6 +959,158 @@ def _corrupt_fake_archive() -> FakeBackupArchiveStore:
     archive.corrupt_refs.add("ref")
     archive.corrupt_count = _FORCED_CORRUPT_COUNT
     return archive
+
+
+@pytest.mark.parametrize("backend", ["fs", "object"])
+def test_a_restore_refused_for_a_large_server_properties_says_why(
+    backend: str, tmp_path: Path
+) -> None:
+    # A root server.properties past 4 MiB (issue #5065), which the platform's own
+    # backup holds when the server wrote one: the 409 names the file and the cap,
+    # while the working set and the recorded verdict are any unreadable backup's.
+    community_id, server_id = uuid.uuid4(), uuid.uuid4()
+    storage: Storage = (
+        FsStorage(tmp_path)
+        if backend == "fs"
+        else ObjectStorage(faulty_s3_factory(FakeS3Store(), Faults()))
+    )
+    scope = (StorageCommunityId(community_id), StorageServerId(server_id))
+
+    async def _seed() -> str:
+        handle = await storage.begin_snapshot(*scope)
+        await storage.write_snapshot(handle, tar_stream({"keep.txt": b"prior"}))
+        await storage.commit_snapshot(handle)
+        oversized = {"server.properties": b"#" * (4 * 1024 * 1024 + 1)}
+        key = await storage.put_backup(*scope, stream_of(region_targz(oversized)))
+        return key.value
+
+    resp, _, backups, backup = _force_restore_through_the_route(
+        backup_store=StorageBackupStoreAdapter(storage=storage),
+        file_store=StorageFileStoreAdapter(storage=storage),
+        storage_ref=asyncio.run(_seed()),
+        community_id=community_id,
+        server_id=server_id,
+        force=False,
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "backup_unreadable"
+    assert "server.properties" in resp.json()["detail"]
+    assert "4194304 bytes" in resp.json()["detail"]
+    persisted = asyncio.run(backups.get_by_id(backup.id))
+    assert persisted is not None
+    assert persisted.health is BackupHealth.UNREADABLE
+    live = asyncio.run(drain(storage.open_hydrate_source(*scope)))
+    assert read_tar(live) == {"keep.txt": b"prior"}
+
+
+def _restore_properties_through_the_route(
+    backend: str, tmp_path: Path, properties: bytes, game_port: int | None = None
+) -> tuple[httpx2.Response, BackupHealth | None, dict[str, bytes]]:
+    """Restore a backup holding ``properties`` over a working set holding only
+    ``keep.txt``, to a server with ``game_port``; return the answer, the
+    backup's recorded health, and the working set after it."""
+
+    community_id, server_id = uuid.uuid4(), uuid.uuid4()
+    storage: Storage = (
+        FsStorage(tmp_path)
+        if backend == "fs"
+        else ObjectStorage(faulty_s3_factory(FakeS3Store(), Faults()))
+    )
+    scope = (StorageCommunityId(community_id), StorageServerId(server_id))
+
+    async def _seed() -> str:
+        handle = await storage.begin_snapshot(*scope)
+        await storage.write_snapshot(handle, tar_stream({"keep.txt": b"prior"}))
+        await storage.commit_snapshot(handle)
+        archive = region_targz({"server.properties": properties})
+        key = await storage.put_backup(*scope, stream_of(archive))
+        return key.value
+
+    resp, _, backups, backup = _force_restore_through_the_route(
+        backup_store=StorageBackupStoreAdapter(storage=storage),
+        file_store=StorageFileStoreAdapter(storage=storage),
+        storage_ref=asyncio.run(_seed()),
+        community_id=community_id,
+        server_id=server_id,
+        force=False,
+        game_port=game_port,
+    )
+    persisted = asyncio.run(backups.get_by_id(backup.id))
+    live = asyncio.run(drain(storage.open_hydrate_source(*scope)))
+    return resp, None if persisted is None else persisted.health, read_tar(live)
+
+
+def _at_4_mib_with_keys(password_length: int) -> bytes:
+    """A 4 MiB server.properties holding the platform keys of a server on port
+    25565, and a password of its own of ``password_length`` characters, which
+    the restore keeps."""
+
+    keys = (
+        b"server-port=25565\nenable-rcon=true\nrcon.port=25575\nrcon.password="
+        + b"p" * password_length
+        + b"\n"
+    )
+    return keys + b"#" * (4 * 1024 * 1024 - len(keys) - 1) + b"\n"
+
+
+def _at_4_mib_after_a_start() -> bytes:
+    """A server.properties holding the platform keys of a server on port 25565,
+    which its first start leaves at 4 MiB: it writes the same lines, 109 bytes,
+    before and after the file's other lines (issue #5050)."""
+
+    keys = (
+        b"server-port=25565\nenable-rcon=true\nrcon.port=25575\nrcon.password="
+        + b"p" * 43
+        + b"\n"
+    )
+    return keys + b"#" * (4 * 1024 * 1024 - 2 * len(keys) - 1) + b"\n"
+
+
+@pytest.mark.parametrize("backend", ["fs", "object"])
+@pytest.mark.parametrize(
+    "properties",
+    [b"#" * (4 * 1024 * 1024), _at_4_mib_with_keys(42)],
+    ids=["keys_take_it_past_4_mib", "start_seed_takes_it_past_4_mib"],
+)
+def test_a_restore_the_platform_keys_would_take_past_4_mib_is_refused(
+    backend: str, properties: bytes, tmp_path: Path
+) -> None:
+    # A root server.properties of 4 MiB, which a backup may hold (issue
+    # #5065), grows past it once the restore re-applies the platform keys
+    # (issue #5115), or once the first start writes its port and RCON lines
+    # before and after the file's other lines (issues #4769, #5050), and the
+    # Worker would refuse to start the server. Refused before the publish, so
+    # the working set is the prior one. The cause is this server's keys, not
+    # the archive, so the backup is not marked.
+    resp, health, live = _restore_properties_through_the_route(
+        backend, tmp_path, properties, game_port=25565
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "backup_unreadable"
+    assert "server.properties" in resp.json()["detail"]
+    assert "4194304 bytes" in resp.json()["detail"]
+    assert health is BackupHealth.HEALTHY
+    assert live == {"keep.txt": b"prior"}
+
+
+@pytest.mark.parametrize("backend", ["fs", "object"])
+def test_a_restore_whose_server_properties_a_start_leaves_at_4_mib_publishes_it(
+    backend: str, tmp_path: Path
+) -> None:
+    # A file that already carries this server's keys, with a password as long
+    # as the one the first start writes, is left as it is by the re-apply, and
+    # at 4 MiB by that start, so it restores (issues #5115, #4769, #5050).
+    properties = _at_4_mib_after_a_start()
+
+    resp, health, live = _restore_properties_through_the_route(
+        backend, tmp_path, properties, game_port=25565
+    )
+
+    assert resp.status_code == 204
+    assert health is BackupHealth.HEALTHY
+    assert live == {"server.properties": properties}
 
 
 @pytest.mark.parametrize(

@@ -508,10 +508,11 @@ export const en = {
   "serverDetail.crashBanner.viewConsole": "View Console",
   // Forge install diagnostics (#1093): the explanation of a crash the Worker
   // classified, and the install-log viewer the crash banner offers for it.
+  // `{loader}` is the server's loader, Forge or NeoForge (#4986).
   "serverDetail.crashReason.forgeInstallOutOfMemory":
-    "The Forge installer ran out of memory. Stop the server, raise its memory limit in Settings, then start it again.",
+    "The {loader} installer ran out of memory. Stop the server, raise its memory limit in Settings, then start it again.",
   "serverDetail.crashReason.forgeInstallJavaIncompatible":
-    "The Forge installer cannot run on the Java version this server's Minecraft version selects: it is older than this Forge build needs. Restarting will not help. Ask a platform administrator to check the Java image configured for this Minecraft version, or recreate the server with a different Minecraft or Forge version.",
+    "The {loader} installer cannot run on the Java version this server's Minecraft version selects: it is older than this {loader} build needs. Restarting will not help. Ask a platform administrator to check the Java image configured for this Minecraft version, or recreate the server with a different Minecraft or {loader} version.",
   // A crash of the server process the Worker classified (#3283). The Java the
   // server needs, when it said, is in the crash reason shown above.
   "serverDetail.crashReason.javaIncompatible":
@@ -520,7 +521,7 @@ export const en = {
     "The server ran out of memory and was stopped by the system. To keep this from happening again, stop the server, raise its memory limit in Settings, then start it again.",
   "serverDetail.installLog.view": "View install log",
   "serverDetail.installLog.hide": "Hide install log",
-  "serverDetail.installLog.label": "Forge install log",
+  "serverDetail.installLog.label": "{loader} install log",
   "serverDetail.installLog.loading": "Loading the install log…",
   "serverDetail.installLog.truncated":
     "Showing the last {count} lines. The full log is logs/forge-install.log in the Files tab.",
@@ -554,6 +555,12 @@ export const en = {
   // Before the first metrics frame arrives, vs. no stream while not running.
   "serverDetail.metric.collecting": "Collecting…",
   "serverDetail.metric.idle": "No metrics while stopped",
+  // Overview online players card (issue #4985, WEBUI_SPEC.md 6.4).
+  "serverDetail.online.heading": "Online players",
+  "serverDetail.online.none": "No players online",
+  "serverDetail.online.more": "+{count} more",
+  "serverDetail.online.namesUnknown":
+    "{count} online. The server did not report their names.",
   "serverDetail.logTailHeading": "Recent log",
   "serverDetail.openConsole": "Open Console",
   "serverDetail.logTailEmpty": "No log output yet.",
@@ -740,8 +747,10 @@ export const en = {
   // Danger zone.
   "serverDetail.danger.heading": "Danger zone",
   "serverDetail.danger.exportTitle": "Export server",
+  // The descriptor carries the schedules only for a holder of schedule:read
+  // on the server (#4988).
   "serverDetail.danger.exportDesc":
-    "Download all of the server's files as a ZIP archive.",
+    "Download all of the server's files as a ZIP archive. It includes the server's schedules only if you can view them.",
   "serverDetail.danger.exportButton": "Export ZIP",
   "serverDetail.danger.deleteTitle": "Delete server",
   "serverDetail.danger.deleteDesc":
@@ -769,18 +778,23 @@ export const en = {
   "serverDetail.exportStorageUnavailable":
     "Could not prepare the export: the storage that holds the server's files is unavailable right now. Try again shortly. If it keeps failing, ask a platform administrator to check the storage.",
   // 409 export_metadata_too_large from either Export's grant mint (#5025): the
-  // archive's plugin descriptor would pass the 2 MiB an import reads, so the
-  // export is refused rather than written for its import to refuse. No retry
-  // clears it; fewer plugin rows do.
+  // archive's descriptor would pass the 2 MiB an import reads, so the export is
+  // refused rather than written for its own import to refuse. No retry clears
+  // it; fewer plugin rows or schedules do (#4988).
   "serverDetail.exportMetadataTooLarge":
-    "Could not export the server: the details of its plugins or mods are too large for an import to read, so nothing was exported. Remove some plugins or mods, then export again.",
+    "Could not export the server: the details of its plugins or mods, or of its schedules, are too large for an import to read, so nothing was exported. Remove some plugins, mods or schedules, then export again.",
+  // 409 export_too_many_schedules from either Export's grant mint (#4988): the
+  // import re-creates at most 1,000 schedules. Fewer schedules clear it.
+  "serverDetail.exportTooManySchedules":
+    "Could not export the server: it has more than the 1,000 schedules an import takes, so nothing was exported. Delete some schedules, then export again.",
   // 409 export_too_many_files / export_too_large from either Export's grant
   // mint (#4988): the zip would pass the import's caps, 10,000 members or 8 GiB,
   // its export_metadata.json counted in both. A backup holds up to 1,000,000
-  // files but 8 GiB too, so only the file count points at it; a folder download
-  // from the Files tab has no cap.
+  // files and folders but 8 GiB too, so only the file count points at it, and
+  // only on both of a backup's conditions: this reason says neither. A folder
+  // download from the Files tab has no cap.
   "serverDetail.exportTooManyFiles":
-    "Could not export the server: it has more than the 9,999 files an import takes, so nothing was exported. To keep a copy of its files, download a backup from the Backups tab, or its folders from the Files tab.",
+    "Could not export the server: it has more than the 9,999 files an import takes, so nothing was exported. To keep a copy of its files, download its folders from the Files tab, or a backup from the Backups tab if its files take 8 GiB or less and number, with its folders, 1,000,000 or fewer.",
   "serverDetail.exportTooLarge":
     "Could not export the server: its files and the export's export_metadata.json total more than the 8 GiB an import takes, so nothing was exported. To keep a copy of its files, download its folders from the Files tab.",
   "serverDetail.deleted": "Server deleted.",
@@ -824,6 +838,10 @@ export const en = {
     "The config overrides must be a JSON object, and may not nest more than 8 levels deep in total. Flatten the value that nests deeper.",
   "serverDetail.error.configLoneSurrogate":
     "A config override key or value contains a broken character — often half of an emoji left behind by a copy-paste. Retype or remove that text.",
+  // A settings save, or a resource pack's assign or removal, whose
+  // server.properties would pass the 4 MiB the server reads at start (#5125).
+  "serverDetail.error.propertiesTooLarge":
+    "This change would make server.properties larger than 4 MiB, the most the server reads at start, as written or once its next start writes its port and RCON settings to it. Nothing was changed. Shorten server.properties in the Files tab, then try again.",
   "serverDetail.error.generic": "Something went wrong. Please try again.",
   // EULA acceptance dialog (issue #1104).
   "serverDetail.eulaDialog.title": "Accept Minecraft EULA?",
@@ -865,11 +883,12 @@ export const en = {
   "backups.health.quarantined": "Damaged",
   "backups.health.quarantinedTitle":
     "This backup's data is known to be damaged. Restoring it may produce a broken world.",
-  // Unreadable (#2374): the archive's bytes are gone, not the world damaged —
-  // nothing can restore it, and the remedy is on the storage side.
+  // Unreadable (#2374): nothing can restore it. Its archive does not read
+  // back, or it holds a file no restore takes, such as a server.properties
+  // past 4 MiB (#5065).
   "backups.health.unreadable": "Unreadable",
   "backups.health.unreadableTitle":
-    "This backup's file could not be read back from storage, so it cannot be restored. The storage is likely damaged, not the world. It is re-checked the next time an administrator runs the backup integrity check.",
+    "This backup cannot be restored: its file could not be read back from storage, or it holds a file a server cannot start with. It is re-checked the next time an administrator runs the backup integrity check.",
   "backups.health.unknown": "Unverified",
   "backups.health.unknownTitle":
     "This backup has not been checked, so its condition is unknown.",
@@ -925,7 +944,7 @@ export const en = {
     "This overwrites the server's current data with this backup. This cannot be undone.",
   // Hover title on the disabled restore action of an unreadable backup (#2374).
   "backups.restoreUnavailableUnreadable":
-    "This backup's file could not be read back from storage, so it cannot be restored.",
+    "This backup cannot be restored: its file could not be read back from storage, or it holds a file a server cannot start with.",
   "backups.restoreDialog.prompt": "Type RESTORE to confirm",
   "backups.restoreDialog.phrase": "RESTORE",
   "backups.restoreDialog.confirm": "Restore backup",
@@ -954,6 +973,12 @@ export const en = {
   "backups.error.notStopped": "Stop the server before restoring a backup.",
   "backups.error.unreadable":
     "This backup's file could not be read back from storage, so it cannot be restored.",
+  // A 409 backup_unreadable with a detail (#5065, #5115): the archive was read
+  // and holds a server.properties past 4 MiB, or one this server's platform
+  // keys would take past it, so the storage is not to blame. The API's detail
+  // under it says why.
+  "backups.error.unrestorable":
+    "This backup cannot be restored: this server could not start with the server.properties it holds.",
   "backups.error.restoreIncomplete":
     "The backup was restored, but a follow-up step did not complete. Please retry the restore.",
   "backups.error.restoreOutcomeUnknown":
@@ -1219,7 +1244,8 @@ export const en = {
   "files.history.error": "Could not load version history.",
   "files.history.empty": "No prior versions retained yet.",
   "files.history.hint":
-    "Only the most recent versions are kept (10 by default); older ones are discarded.",
+    "Each row is one change to the file: when it was made, who made it, and the content from just before it. Rolling back to a row undoes that change and every later one. Who created the file, and who wrote the oldest kept content, are not shown. Only the most recent versions are kept (10 by default); older ones are discarded.",
+  "files.history.notRecorded": "Not recorded",
   "files.history.rollback": "Roll back",
   "files.history.close": "Close",
   "files.history.preview.title": "Version preview",
@@ -1227,6 +1253,29 @@ export const en = {
   "files.history.preview.loading": "Loading version…",
   "files.history.preview.error": "Could not load this version.",
   "files.history.preview.binary": "This version cannot be previewed.",
+  // A version over the 4 MiB a read is capped at (#5044).
+  "files.history.preview.tooLarge":
+    "This version is larger than the 4 MiB that can be previewed.",
+  "files.history.showChanges": "Show changes",
+  "files.history.diff.titleToVersion": "Changes from {from} to {to}",
+  "files.history.diff.titleToCurrent":
+    "Changes from {from} to the current file",
+  "files.history.diff.scope":
+    "This shows everything that changed in the file between these two points, including anything the running server or a backup restore wrote.",
+  "files.history.diff.close": "Close changes",
+  "files.history.diff.loading": "Comparing…",
+  "files.history.diff.error": "Could not load the versions to compare.",
+  "files.history.diff.tooLarge":
+    "Too large to compare. Only files up to {limit} are compared.",
+  "files.history.diff.binary": "Binary file. Only text files are compared.",
+  "files.history.diff.sizes": "Before: {before}. After: {after}.",
+  "files.history.diff.tooDifferent":
+    "The two versions are too different to show line by line.",
+  "files.history.diff.bytesOnly":
+    "The text is the same, but the bytes differ: only the byte order mark or the character encoding changed.",
+  "files.history.diff.identical": "No differences",
+  "files.history.diff.noNewline": "No newline at end of file",
+  "files.history.diff.more": "{count} more lines not shown.",
   "files.rollback.dialogTitle": "Roll back file",
   "files.rollback.dialogBody":
     "This replaces the current file with the selected version. The server must be stopped.",
@@ -1252,7 +1301,7 @@ export const en = {
   "files.error.tooLarge": "That file exceeds the 512 MiB upload limit.",
   "files.error.notFound": "File or directory not found.",
   "files.error.fileTooLarge":
-    "The file exceeds the maximum allowed size (512 MiB for uploads, 4 MiB for edits).",
+    "The file exceeds the maximum allowed size (512 MiB for uploads, 4 MiB for edits). An edit of server.properties must also stay within 4 MiB once the server's next start writes its port and RCON settings to it.",
   "files.error.invalidPath": "The file path is invalid.",
   "files.error.isDirectory": "Cannot open a directory as a file.",
   "files.error.notDirectory": "The path is a file, not a directory.",
@@ -1309,13 +1358,17 @@ export const en = {
   // the server runs and from storage while it is stopped; in any other state it
   // is 409 server_unsettled. That includes starting, stopping and restarting,
   // and also a crashed server still desired running, which can last
-  // indefinitely, so the message is not worded as a passing transition. Only
-  // the running read is capped, at the Worker's 4 MiB
-  // (instancemanager.MaxFileBytes); a stopped server's read has no cap.
+  // indefinitely, so the message is not worded as a passing transition. Both
+  // reads are capped at 4 MiB: the running one at the Worker's
+  // (instancemanager.MaxFileBytes), the stopped one at the API's MAX_EDIT_BYTES
+  // (#5044). So a larger file is downloaded instead, which needs the server
+  // stopped.
   "files.error.readUnsettled":
     "The server is not in a state that allows reading its files (for example, it is starting, stopping or has crashed). This file can be read once the server is running or stopped.",
   "files.error.readTooLarge":
-    "This file is larger than the 4 MiB that can be opened while the server is running. Stop the server to open it.",
+    "This file is larger than the 4 MiB the editor can open. Download it instead.",
+  "files.error.readTooLargeRunning":
+    "This file is larger than the 4 MiB the editor can open. Stop the server, then download it instead.",
   "files.error.generic": "Something went wrong. Please try again.",
   "files.dropZone": "Drop files here to upload",
   // Multi-select (issue #1462).
@@ -1459,6 +1512,7 @@ export const en = {
   "serverCreate.denied": "You do not have permission to create servers.",
   "serverCreate.tab.new": "New server",
   "serverCreate.tab.import": "Import ZIP",
+  "serverCreate.tab.modpack": "Modpack",
   // Wizard step rail.
   "serverCreate.step.type": "Type & version",
   "serverCreate.step.config": "Config & EULA",
@@ -1478,10 +1532,12 @@ export const en = {
   "serverCreate.type.paper": "Paper",
   "serverCreate.type.fabric": "Fabric",
   "serverCreate.type.forge": "Forge",
+  "serverCreate.type.neoforge": "NeoForge",
   "serverCreate.typeSub.vanilla": "official",
   "serverCreate.typeSub.paper": "performance fork",
   "serverCreate.typeSub.fabric": "light modding",
   "serverCreate.typeSub.forge": "heavy modding",
+  "serverCreate.typeSub.neoforge": "Forge fork",
   // Step 2 — config & EULA (port field is direct-mode only).
   "serverCreate.portLabel": "Game port",
   "serverCreate.portHint": "Auto-suggested from the next free port.",
@@ -1576,18 +1632,53 @@ export const en = {
     "snapshot_interval_seconds cannot be set from this form. Remove that override, and set it in the server's Settings once the server exists.",
   "serverCreate.genericError": "Could not create the server. Please try again.",
   // Import tab.
-  "serverCreate.import.heading": "Import from a ZIP export",
+  "serverCreate.import.heading": "Import from a ZIP",
+  // Where the archive comes from (issue #4988): an export names its own type
+  // and version, and an archive from elsewhere is given them.
+  "serverCreate.import.sourceLabel": "The archive is",
+  "serverCreate.import.sourceExport": "An export from this system",
+  "serverCreate.import.sourceElsewhere":
+    "A server folder or world from elsewhere",
   // The import's caps (issue #4988). Its descriptor is a member too, so a server
   // of 10,000 files is one past the 10,000-member cap, and its bytes count
-  // toward the 8 GiB.
+  // toward the 8 GiB. Its config and backup retention carry over, and a config
+  // value this instance refuses is dropped to its default. The schedules it
+  // carries come over disabled; an export made without schedule:read carries
+  // none (issue #4988).
   "serverCreate.import.hint":
-    "Upload a ZIP exported from another instance. The name below applies; the source server's EULA acceptance carries over with its files. The server's files, with the archive's export_metadata.json, may total up to 8 GiB, and must number fewer than 10,000.",
-  "serverCreate.import.fileLabel": "Export archive (.zip)",
+    "Upload a ZIP exported from another instance. The name below applies; the source server's EULA acceptance carries over with its files. Its settings and scheduled-backup retention carry over too, except a setting this instance does not allow, such as a memory limit over its maximum, which takes this instance's default. Any schedules it carries come over turned off: turn on the ones you want in the Schedules tab. The server's files, with the archive's export_metadata.json, may total up to 8 GiB, and must number fewer than 10,000.",
+  // An archive with no export_metadata.json (issue #4988): R is its root or its
+  // single top-level folder; a world is written under world/. Its jars get
+  // plugin rows, each read whole, so each is held to the plugin cap. Folder
+  // entries count toward the 10,000. A field left to detect is detected: the
+  // type from a server folder's names, the version from its world's level.dat.
+  "serverCreate.import.hintElsewhere":
+    "Upload a ZIP of a server folder, which holds server.properties, or of a world, which holds level.dat. The server's type is detected from a server folder's files (Forge, Fabric, Paper or vanilla), and its version from its world's level.dat. When either cannot be detected or should be another, choose the type, and then its version if need be. The folder or world may sit at the top of the ZIP or inside its one top-level folder; a world is placed in the server's world/ folder. The name below applies; the folder's files carry over, its eula.txt included, and the jars in its mods/ or plugins/ folder are listed in the Plugins tab. The ZIP may hold up to 10,000 entries, folders included, and its files may total up to 8 GiB, each jar in mods/ or plugins/ up to 512 MiB.",
+  // The first type card and version option of an archive from elsewhere
+  // (issue #4988): the field is not sent, and the API detects it.
+  "serverCreate.import.detect": "Detect from the archive",
+  "serverCreate.import.detectSub": "From its files and its world",
+  "serverCreate.import.fileLabel": "Archive (.zip)",
   "serverCreate.import.submit": "Import server",
   "serverCreate.import.importing": "Importing…",
   "serverCreate.import.noFile": "Choose a ZIP file to import.",
   "serverCreate.import.error.invalid_export_metadata":
-    "That archive is not a valid server export.",
+    "That archive's export_metadata.json is not one this system can read. Nothing was created.",
+  // The archive's fields and its descriptor disagree (issue #4988). Each names
+  // the control that fixes it.
+  "serverCreate.import.error.descriptor_present":
+    "That archive is an export from this system, which names its own type and version. Choose “An export from this system” and import again. Nothing was created.",
+  "serverCreate.import.error.missing_server_type":
+    "The server type of that archive could not be detected: a world does not say what ran it, and a server folder's files may not tell its type. Choose “A server folder or world from elsewhere”, pick its type, and import again. Nothing was created.",
+  "serverCreate.import.error.missing_mc_version":
+    "The version of that archive could not be detected from its world's level.dat. Pick the server's type, then its version, and import again. Nothing was created.",
+  // A version the catalog does not offer for the type (issue #4988): one an
+  // export names, or one detected from a world, a snapshot's say, with nothing
+  // picked. The create tab's text assumes the user picked it.
+  "serverCreate.import.error.unknown_version":
+    "The version that archive names, or that its world holds, is not one this system offers for its type: a snapshot's, say. For a server folder or world from elsewhere, pick its type and a version, and import again. Nothing was created.",
+  "serverCreate.import.error.unrecognized_archive_layout":
+    "That archive is neither a server folder nor a world: neither its top nor its one top-level folder holds server.properties or level.dat. Nothing was created.",
   // Also an entry whose name carries a control character, which no server file
   // may carry (issue #4008), or an entry below another one that is a file (issue
   // #4255).
@@ -1603,7 +1694,7 @@ export const en = {
   "serverCreate.import.error.platform_managed_path":
     "That archive stores a file under server.properties/, but the platform keeps a plain file at that path. Remove or move that entry and import again.",
   "serverCreate.import.error.reserved_name":
-    "That archive has a top-level entry whose name starts with .mcsd_generation. Such names are reserved for the platform. Remove or rename that entry and import again.",
+    "That archive has an entry at the server's top level whose name starts with .mcsd_generation. Such names are reserved for the platform. Remove or rename that entry and import again.",
   // An entry the member-name rule refuses (issue #3973), before the row is
   // created.
   "serverCreate.import.error.path_too_deep":
@@ -1630,8 +1721,95 @@ export const en = {
   // before the import finished, so there is nothing to open or delete.
   "serverCreate.import.error.seed_failed_deleted":
     "The server was created, but it was deleted before the import finished, so nothing is left. Import it again.",
+  // A server folder or world from elsewhere has its jars read whole, so each
+  // is held to the plugin cap (issue #4988).
   "serverCreate.import.tooLarge":
-    "That archive is too large to import. An import takes a server whose files, with the archive's export_metadata.json, total at most 8 GiB and number fewer than 10,000, and whose server.properties is at most 4 MiB.",
+    "That archive is too large to import. An import takes a server whose files, with the archive's export_metadata.json, total at most 8 GiB and number fewer than 10,000, and whose server.properties stays at most 4 MiB with the new server's port and RCON settings written to it. A server folder or world from elsewhere may also hold no jar over 512 MiB in its mods/ or plugins/ folder.",
+  // Modpack tab (issue #4987). The server takes the pack's type and version;
+  // the loader build it runs is the one the platform resolves (decision D3).
+  "serverCreate.modpack.heading": "Create from a Modrinth modpack",
+  "serverCreate.modpack.hint":
+    "The server takes the pack's Minecraft version, its loader (Fabric or Forge), its mods and its other files. Mods the pack or Modrinth marks as client-only are recorded but not deployed. The server runs the loader build this dashboard resolves, which can differ from the one the pack names.",
+  "serverCreate.modpack.source": "Source",
+  "serverCreate.modpack.sourceSearch": "Search Modrinth",
+  "serverCreate.modpack.sourceUpload": "Upload a .mrpack file",
+  "serverCreate.modpack.searchLabel": "Search modpacks",
+  "serverCreate.modpack.searchPlaceholder": "Search modpacks…",
+  "serverCreate.modpack.searchLoading": "Searching…",
+  "serverCreate.modpack.searchError":
+    "Could not search Modrinth. Please try again later.",
+  "serverCreate.modpack.versionsLoading": "Loading versions…",
+  "serverCreate.modpack.versionsError":
+    "Could not load this modpack's versions. Please try again later.",
+  "serverCreate.modpack.versionMeta": "{loaders} for Minecraft {versions}",
+  "serverCreate.modpack.loaderUnsupported": "No server type runs {loaders}.",
+  "serverCreate.modpack.fileLabel": "Modpack file (.mrpack)",
+  "serverCreate.modpack.running":
+    "Creating a server from a modpack downloads every file of the pack, which can take several minutes for a large one. The server appears in the server list once it is done.",
+  "serverCreate.modpack.created":
+    "Server created with {mods} mods, {clientOnly} of them client-only and not deployed. The pack asks for {loader} {loaderVersion}; the server runs the build this dashboard resolves.",
+  // No answer came (decision D2): a lost connection, or a proxy that gave up,
+  // such as the tunnel after 125 seconds. The API runs the creation to its end.
+  "serverCreate.modpack.error.noAnswer":
+    "No answer came back, so the server may still be being created: a large modpack can take several minutes. It appears in the server list once it is done. Check there before you try again.",
+  // A 413 with no problem body: a proxy in front of the API refused the body.
+  "serverCreate.modpack.error.uploadTooLarge":
+    "The upload was refused as too large before it reached the dashboard. If the pack is on Modrinth, pick it from the search instead: the dashboard then downloads it itself.",
+  // An upload no progress event reported as whole. The browser re-sends a
+  // request whose reused connection drops, so the API may still hold the
+  // whole pack and be creating the server.
+  "serverCreate.modpack.error.uploadFailed":
+    "The upload stopped before it finished. Check the server list before you try again. For a large pack on Modrinth, pick it from the search instead: the dashboard then downloads it itself.",
+  "serverCreate.modpack.error.file_too_large":
+    "That modpack is too large. A .mrpack may be at most 512 MiB, hold at most 10,000 entries and unpack to at most 1 GiB; a jar among its overrides may be at most 512 MiB, and its server.properties at most 4 MiB with the new server's port and RCON settings written to it. Nothing was created.",
+  "serverCreate.modpack.error.modpack_too_large":
+    "That modpack lists too much to install. Its index may be at most 2 MiB, and list at most 2,000 files and 2 GiB to download. Nothing was created.",
+  "serverCreate.modpack.error.invalid_archive":
+    "That file could not be read as a modpack archive. It may be damaged, incomplete or password-protected. Nothing was created.",
+  "serverCreate.modpack.error.invalid_modpack_index":
+    "That file is not a valid Modrinth modpack: its modrinth.index.json is missing or malformed. Nothing was created.",
+  "serverCreate.modpack.error.unsupported_modpack_loader":
+    "This modpack is for {loaders}. A server can be created only from a pack for one loader, Fabric or Forge. Nothing was created.",
+  "serverCreate.modpack.error.unsupported_modpack_loader_none":
+    "This modpack names no mod loader. A server can be created only from a pack for Fabric or Forge. Nothing was created.",
+  "serverCreate.modpack.error.modpack_host_not_allowed":
+    "A file of this modpack is to be downloaded from {host}. Files are downloaded only over HTTPS from cdn.modrinth.com. Nothing was created.",
+  "serverCreate.modpack.error.modpack_host_not_allowed_unnamed":
+    "A file of this modpack has no download address over HTTPS on cdn.modrinth.com, the only host files are downloaded from. Nothing was created.",
+  "serverCreate.modpack.error.unknown_version":
+    "This modpack is for a Minecraft version that the version catalog does not offer for its loader. Nothing was created.",
+  "serverCreate.modpack.error.invalid_path":
+    "This modpack has a file at a path a server cannot hold, such as one outside the server's folder, a link, or a path that is both a file and a folder. Nothing was created.",
+  "serverCreate.modpack.error.platform_managed_path":
+    "This modpack puts a file under server.properties/, but the platform keeps a plain file at that path. Nothing was created.",
+  "serverCreate.modpack.error.reserved_name":
+    "This modpack has a top-level file whose name starts with .mcsd_generation, which is reserved for the platform. Nothing was created.",
+  "serverCreate.modpack.error.path_too_deep":
+    "This modpack has a file nested deeper than 128 folders. Nothing was created.",
+  "serverCreate.modpack.error.name_too_long":
+    "This modpack has a file whose name is longer than 255 bytes. Nothing was created.",
+  "serverCreate.modpack.error.path_too_long":
+    "This modpack has a file whose path is longer than 847 bytes. Nothing was created.",
+  "serverCreate.modpack.error.invalid_filename":
+    "This modpack has a mod jar whose file name cannot name a mod here, such as one too long. Nothing was created.",
+  "serverCreate.modpack.error.checksum_mismatch":
+    "A file downloaded for this modpack did not match its checksum, so nothing was created. Please try again; if it happens again, the pack's files on Modrinth may have changed.",
+  "serverCreate.modpack.error.catalog_upstream_failed":
+    "Modrinth did not answer, or a download from it failed or took too long. Nothing was created. Please try again later.",
+  "serverCreate.modpack.error.catalog_project_not_found":
+    "That modpack or version is no longer on Modrinth, or the version has no .mrpack file. Nothing was created.",
+  "serverCreate.modpack.error.storage_unavailable":
+    "The mod cache could not be written, so nothing was created. Please try again later.",
+  "serverCreate.modpack.error.plugin_cache_store_unavailable":
+    "This dashboard's storage has no mod cache, so it cannot create a server from a modpack. Ask a platform administrator.",
+  // The creation assigns the port and the join address itself (issue #3022).
+  "serverCreate.modpack.error.address_taken":
+    "Another server took the game port or join address picked for this server while it was being created. Nothing was created. Try again to get a new one.",
+  "serverCreate.modpack.error.slug_exhausted":
+    "No free join address could be found for this server. Nothing was created. Please try again.",
+  // 503 seed_failed (#4068): the row committed but the creation did not finish.
+  "serverCreate.modpack.error.seed_failed":
+    "The server was created, but its creation from the modpack did not finish, so the server is incomplete. Delete it and create it again.",
 
   // Community settings (WEBUI_SPEC.md 6.10) — one contiguous block to minimise
   // merge conflicts with the sibling Roles/Grants/Groups/Audit tab PRs.
@@ -2008,9 +2186,15 @@ export const en = {
   "communitySettings.groups.uuidPlaceholder": "player UUID",
   "communitySettings.groups.usernameLabel": "Username",
   "communitySettings.groups.usernamePlaceholder": "username",
-  "communitySettings.groups.playerFieldsEmpty": "Enter a UUID and username.",
+  "communitySettings.groups.lookUp": "Look up",
+  "communitySettings.groups.playerFieldsEmpty":
+    "Enter a username and a UUID, or look the UUID up.",
   "communitySettings.groups.errInvalidPlayer":
     "That is not a valid player UUID.",
+  "communitySettings.groups.errPlayerNotFound":
+    "No Java Edition account has this name. Offline-mode and Bedrock players need their UUID typed.",
+  "communitySettings.groups.errLookupFailed":
+    "Mojang could not be reached. Try again, or type the UUID.",
   "communitySettings.groups.playerAdded": "Player added.",
   "communitySettings.groups.serversHeading": "Applied to servers",
   "communitySettings.groups.serversLoading": "Loading servers…",
@@ -2298,10 +2482,11 @@ export const en = {
   // Plugins tab (issue #1153). One contiguous block to keep merge conflicts
   // with sibling i18n PRs minimal.
   "serverDetail.tab.plugins": "Plugins",
-  // Loader-aware tab label + noun (#1320): Fabric/Forge servers manage mods,
-  // Paper manages plugins. Three grammatical forms feed the `{…}` placeholders
-  // in the tab strings: `{nouns}` lowercase plural, `{noun}` lowercase
-  // singular, `{Noun}` capitalized singular (Japanese has one invariant form).
+  // Loader-aware tab label + noun (#1320): Fabric/Forge/NeoForge servers manage
+  // mods, Paper manages plugins. Three grammatical forms feed the `{…}`
+  // placeholders in the tab strings: `{nouns}` lowercase plural, `{noun}`
+  // lowercase singular, `{Noun}` capitalized singular (Japanese has one
+  // invariant form).
   "serverDetail.tab.mods": "Mods",
   "plugins.contentNoun.plural.plugins": "plugins",
   "plugins.contentNoun.plural.mods": "mods",
@@ -2351,6 +2536,7 @@ export const en = {
   "plugins.install": "Upload JAR",
   "plugins.browse": "Browse Modrinth",
   "plugins.downloadClientModpack": "Download client modpack",
+  "plugins.downloadMrpack": "Download .mrpack",
   // Update indicators.
   "plugins.updateAvailable": "Update available: ",
   // Remove dialog. `{name}` is the plugin's display_name; `{noun}` the
@@ -2422,6 +2608,11 @@ export const en = {
   "plugins.error.bedrockPortTaken":
     "The Bedrock port is already in use. Please try again.",
   "plugins.error.notFound": "{Noun} not found. It may have been removed.",
+  // 404 not_found from a client-mods download (#5102): those routes answer it
+  // alike for a server that is gone and for a caller no longer a member of its
+  // community (REQUIREMENTS.md Section 6.4), never for a mod.
+  "plugins.error.serverNotFound":
+    "This server no longer exists, or you no longer have access to it.",
   // 409 plugin_jar_missing (#3323): a row whose stored jar is gone. An enable,
   // disable or side change is already saved when this is answered.
   "plugins.error.jarMissing":
@@ -2432,6 +2623,9 @@ export const en = {
     "Storage is unavailable right now, so the request could not be completed. Please try again shortly.",
   "plugins.error.uploadBusy":
     "Too many uploads are being checked right now. Nothing was installed. Please try again shortly.",
+  // 503 catalog_unavailable from the .mrpack download (#4990).
+  "plugins.error.catalogUnavailable":
+    "The version catalog cannot be reached, so the server's loader version could not be found. Please try again later.",
   "plugins.error.downloadTooLarge":
     "The client modpack is too large to download in the browser ({size}). The limit is 512 MiB.",
   "plugins.error.generic": "Something went wrong. Please try again.",
@@ -2465,7 +2659,7 @@ export const en = {
   "plugins.resolve.needsEnableItem": "{plugin} — enable it in the list.",
   "plugins.resolve.conflictsHeading": "Blocked by conflicts",
   "plugins.resolve.conflictItem":
-    "{dependency} cannot be installed — it conflicts with another plugin.",
+    "{dependency} cannot be installed — it conflicts with another {noun}.",
   "plugins.resolve.unresolvableHeading": "Cannot be resolved",
   "plugins.resolve.unresolvableItem":
     "{dependency} — no compatible Modrinth version found.",

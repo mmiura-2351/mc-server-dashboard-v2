@@ -50,6 +50,13 @@ func TestToCommandMapsPayload(t *testing.T) {
 			want: session.Command{Kind: "StartServer", LaunchMode: "forge-argsfile"},
 		},
 		{
+			name: "start with neoforge argsfile launch mode",
+			cmd: &controlplanev1.ApiCommand{Command: &controlplanev1.ApiCommand_Start{Start: &controlplanev1.StartServer{
+				LaunchMode: controlplanev1.LaunchMode_LAUNCH_MODE_NEOFORGE_ARGSFILE,
+			}}},
+			want: session.Command{Kind: "StartServer", LaunchMode: "neoforge-argsfile"},
+		},
+		{
 			// The per-server memory ceiling (#706) and soft CPU allocation (#723)
 			// are carried unchanged.
 			name: "start with resource limits",

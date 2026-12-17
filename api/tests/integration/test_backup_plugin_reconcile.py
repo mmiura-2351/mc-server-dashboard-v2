@@ -230,12 +230,20 @@ class _FlakyJarRead(FakeFileStore):
         self.failing = True
 
     async def read_file(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         if self.failing and rel_path == self.fail_path:
             raise OSError(errno.EIO, "Input/output error")
         return await super().read_file(
-            community_id=community_id, server_id=server_id, rel_path=rel_path
+            community_id=community_id,
+            server_id=server_id,
+            rel_path=rel_path,
+            max_bytes=max_bytes,
         )
 
 

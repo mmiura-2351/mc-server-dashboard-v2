@@ -67,6 +67,7 @@ import {
   startRefusal,
   statePill,
 } from "./serverState.ts";
+import { isModLoader } from "./serverType.ts";
 import { handleTabKeyDown, panelId, tabId, useTabHash } from "./urlState.ts";
 import { serversKey } from "./useCommunityEvents.ts";
 import { useLifecycleMutation } from "./useLifecycleMutation.ts";
@@ -109,16 +110,9 @@ const TAB_LABEL: Record<Tab, TranslationKey> = {
 /** Server types that do not support plugins/mods (no backend support). */
 const PLUGIN_UNSUPPORTED_TYPES = new Set(["vanilla"]);
 
-/**
- * Server types whose managed content lives in `mods/` rather than `plugins/`,
- * mirroring the backend mapping (servers/domain/plugin.py): Fabric/Forge are
- * mods, Paper is plugins (#1320).
- */
-const MOD_LOADER_TYPES = new Set(["fabric", "forge"]);
-
 /** The loader-aware label key for the content tab (Mods vs Plugins). */
 function pluginTabLabelKey(serverType: string): TranslationKey {
-  return MOD_LOADER_TYPES.has(serverType)
+  return isModLoader(serverType)
     ? "serverDetail.tab.mods"
     : "serverDetail.tab.plugins";
 }
@@ -357,6 +351,15 @@ const FORGE_INSTALL_CRASH_REASONS: ReadonlySet<string> = new Set([
   "forge_install_java_incompatible",
 ]);
 
+/**
+ * The loader an install crash's explanation and install log name. A NeoForge
+ * install crashes under the same `forge_install_*` reasons as a Forge one
+ * (#4986), so the reason alone does not say which installer ran.
+ */
+function installLoader(serverType: string): string {
+  return serverType === "neoforge" ? "NeoForge" : "Forge";
+}
+
 /** The reasons specific enough to say what the operator should do. */
 const CRASH_REASON_MESSAGE = {
   forge_install_out_of_memory:
@@ -405,6 +408,7 @@ function Header({
   // it into the server (issue #3281), so a reload explains it too.
   const crashDetail = server.crash_detail ?? "";
   const crashReason = server.crash_reason ?? "";
+  const loader = installLoader(server.server_type);
   // A crash under a running intent that the reconciler leaves crashed, as the
   // next attempt fails the same way (issue #3281). The API decides it, by the
   // reconciler's own rule: until an operator start, or any other write to the
@@ -490,7 +494,9 @@ function Header({
             )}
             {crashReason in CRASH_REASON_MESSAGE && (
               <div>
-                {t(CRASH_REASON_MESSAGE[crashReason as SpecificCrashReason])}
+                {t(CRASH_REASON_MESSAGE[crashReason as SpecificCrashReason], {
+                  loader,
+                })}
               </div>
             )}
             <div>
@@ -513,6 +519,7 @@ function Header({
                 <ForgeInstallLog
                   communityId={communityId}
                   serverId={server.id}
+                  loader={loader}
                 />
               )}
           </div>
@@ -1238,6 +1245,7 @@ function Overview({
         samples={events.metrics}
         running={!atRest(normalizeState(server.observed_state))}
       />
+      <OnlinePlayers sample={events.metrics.at(-1)} />
       <div className="card log-tail">
         <div className="log-tail-head">
           <span className="log-tail-title">
@@ -1305,6 +1313,58 @@ function MetricsStrip({
         current={latest ? String(latest.playerCount) : null}
         unitKey={null}
       />
+    </div>
+  );
+}
+
+// ── Online players (WEBUI_SPEC.md 6.4) ──────────────────────────────────────
+
+// Who is online in the latest metrics sample, so the card leaves with the
+// samples when the server goes to rest. The names are the game server's own
+// `list` text, so each one is a text node with its formatting codes removed,
+// inside a <bdi> so a bidi control in one name cannot reorder the others. The
+// number is always `playerCount`: the list holds at most 100 names.
+function OnlinePlayers({ sample }: { sample: MetricsSample | undefined }) {
+  const headingId = useId();
+  if (
+    sample === undefined ||
+    (sample.playerNames === null && sample.playerCount === 0)
+  ) {
+    return null;
+  }
+  const names = sample.playerNames;
+  const more = names === null ? 0 : sample.playerCount - names.length;
+  return (
+    <div className="card online-players">
+      <div className="online-players-title" id={headingId}>
+        {t("serverDetail.online.heading")}
+      </div>
+      {names === null ? (
+        <p>
+          {t("serverDetail.online.namesUnknown", {
+            count: sample.playerCount,
+          })}
+        </p>
+      ) : names.length === 0 ? (
+        <p>{t("serverDetail.online.none")}</p>
+      ) : (
+        <ul className="online-players-list" aria-labelledby={headingId}>
+          {names.map((name, i) => {
+            const shown = stripMinecraftCodes(name);
+            return (
+              // biome-ignore lint/suspicious/noArrayIndexKey: names are positional and the server's text can repeat one
+              <li key={i} title={shown}>
+                <bdi>{shown}</bdi>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {more > 0 && (
+        <p className="online-players-more">
+          {t("serverDetail.online.more", { count: more })}
+        </p>
+      )}
     </div>
   );
 }

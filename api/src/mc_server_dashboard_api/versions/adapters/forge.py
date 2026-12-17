@@ -119,6 +119,7 @@ class ForgeCatalog(VersionCatalog):
             url=_installer_url(full_version),
             expected_hash=sha1,
             hash_algorithm=HashAlgorithm.SHA1,
+            loader_version=forge_version,
         )
 
 

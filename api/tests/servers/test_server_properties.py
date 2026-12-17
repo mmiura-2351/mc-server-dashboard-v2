@@ -813,6 +813,8 @@ def test_platform_writes_keep_a_user_set_sync_chunk_writes(
 # byte differently, so such an input has no row here. An UNPAIRED surrogate
 # escape has no row either: a Python string holds the lone surrogate Java keeps,
 # while a Go string cannot, so the Worker reads U+FFFD there (issue #3120).
+# Each row is what Properties.load of Java 11 and later reads, as _parse does;
+# OLDER_JAVA_READINGS holds what Java 7, 8 and 11 read where it differs.
 PARITY_CASES: list[tuple[str, bytes, dict[str, str]]] = [
     ("equals separator", b"server-port=25599\n", {"server-port": "25599"}),
     ("colon separator", b"server-port:25599\n", {"server-port": "25599"}),
@@ -989,6 +991,18 @@ PARITY_CASES: list[tuple[str, bytes, dict[str, str]]] = [
         rb"motd=a\uZZZZb" + b"\n",
         {"motd": "auZZZZb"},
     ),
+    # Java 7 and 8 read the next two otherwise, and Java 11 the second, which
+    # Java 16 and later refuse (issue #5050): OLDER_JAVA_READINGS.
+    (
+        "a comment's trailing backslash before a backslash run",
+        b"motd=mine\n#\\\n\\\\\\\nrcon.password=OLD\n",
+        {"motd": "mine", "\\rcon.password": "OLD"},
+    ),
+    (
+        "a unicode escape cut off at the end of a key keeps the u literal",
+        b"aaaaaaaaaaaaaaaa64=1\nrcon.passwor\\u00\n",
+        {"aaaaaaaaaaaaaaaa64": "1", "rcon.passworu00": ""},
+    ),
     (
         "a surrogate pair escape is one character",
         rb"motd=\uD83D\uDE00" + b"\n",
@@ -1010,6 +1024,133 @@ def test_parses_like_java_properties_load(
 ) -> None:
     # Last occurrence wins, matching java.util.Properties.load.
     assert {prop.key: prop.value for prop in _parse(content)} == expected
+
+
+# What Properties.load of Java 7, 8 and 11 reads from a PARITY_CASES row, where
+# it is not the row's reading (issue #5050). The product runs Minecraft 1.7.9
+# and older on Java 7, and up to 1.16.5 on Java 8 or 11. Recorded 2026-12-15 by
+# loading every row with java.util.Properties in each runtime image compose.yaml
+# configures (azul/zulu-openjdk:7, eclipse-temurin:8-jre and 11-jre); 16, 17,
+# 21 and 25 read every row as PARITY_CASES says, the two rows Java refuses
+# aside. Java 7 and 8 read a comment's last backslash into the line after it and
+# read a "#" or "!" line after a lone-backslash continuation as text; Java 7
+# keeps a backslash that ends the file; and an escape cut off by the end of a
+# key or value is completed from what an earlier line left in the line buffer
+# (a NUL where none did), which Java 16 refuses instead. Where load throws, the
+# reading is what it read before the throw, which a server up to Minecraft
+# 1.13.2 starts with.
+OLDER_JAVA_READINGS: dict[str, dict[int, dict[str, str]]] = {
+    "a zero-length continuation onto a hash comment": {
+        7: {"#comment\x00": ""},
+        8: {"#comment": ""},
+    },
+    "a zero-length continuation onto a bang comment": {
+        7: {"!bang": ""},
+        8: {"!bang": ""},
+    },
+    "a zero-length continuation onto a blank-led comment": {
+        7: {"#c": "", "k": "v"},
+        8: {"#c": "", "k": "v"},
+    },
+    "a zero-length continuation onto a property": {
+        7: {"#cresource-pack": "old"},
+        8: {"#cresource-pack": "old"},
+    },
+    "a zero-length continuation is an empty key at EOF": {7: {"\x00": ""}},
+    "a zero-length continuation before a lone CR at EOF": {7: {"\x00": ""}},
+    "a lone backslash after a hash comment is an empty key": {
+        7: {"#c\x00": ""},
+        8: {"#c": ""},
+    },
+    "a lone backslash after a bang comment is an empty key": {
+        7: {"!c\x00": ""},
+        8: {"!c": ""},
+    },
+    "a lone backslash after two comments is an empty key": {
+        7: {"#a!b\x00": ""},
+        8: {"#a!b": ""},
+    },
+    "a lone backslash after a comment ending in CRLF is nothing": {
+        7: {"#c": ""},
+        8: {"#c": ""},
+    },
+    "a trailing lone backslash at EOF is dropped": {7: {"motd": "hi\x00"}},
+    "a malformed unicode escape keeps the u literal": {7: {}, 8: {}, 11: {}},
+    # The "d" is the fourth character of "motd=mine".
+    "a comment's trailing backslash before a backslash run": {
+        7: {"motd": "mine", "\\d": "", "rcon.password": "OLD"},
+        8: {"motd": "mine", "\\d": "", "rcon.password": "OLD"},
+    },
+    # "64", the escape's last two digits, are the line before's 17th and 18th
+    # characters.
+    "a unicode escape cut off at the end of a key keeps the u literal": {
+        7: {"aaaaaaaaaaaaaaaa64": "1", "rcon.password": ""},
+        8: {"aaaaaaaaaaaaaaaa64": "1", "rcon.password": ""},
+        11: {"aaaaaaaaaaaaaaaa64": "1", "rcon.password": ""},
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("content", "expected", "java"),
+    [
+        pytest.param(
+            content,
+            OLDER_JAVA_READINGS.get(name, {}).get(java, expected),
+            java,
+            id=f"{name} on Java {java}",
+        )
+        for name, content, expected in PARITY_CASES
+        for java in (7, 8, 11)
+    ],
+)
+def test_reads_like_older_java_properties_load(
+    content: bytes, expected: dict[str, str], java: int
+) -> None:
+    # The malformed-escape row is in: the reference throws on it, and the
+    # reading is then what it read before the throw.
+    reading = server_properties._older_java_readings(content, _parse(content))
+    assert reading[java] == expected
+
+
+# The seed the Worker's ReplaceKeys tests use. ReplaceKeys writes the seed's
+# lines, the file's own lines, then the seed's lines again: each content below
+# is its output for a row of TestReplaceKeysKeepsEverythingButTheReplacedKeys
+# (issue #5050).
+SEED = {
+    "server-port": "30001",
+    "enable-rcon": "true",
+    "rcon.port": "30002",
+    "rcon.password": "fresh",
+}
+SEED_LINES = b"".join(b"%s=%s\n" % (k.encode(), v.encode()) for k, v in SEED.items())
+
+
+@pytest.mark.parametrize(
+    "kept",
+    [
+        pytest.param(
+            rb"motd=bad\uZZZZ" + b"\nlevel-name=world\n", id="a value Java throws on"
+        ),
+        pytest.param(
+            b"motd=mine\n#\\\n\\\\\\\nrcon.password=OLD\n",
+            id="a comment's trailing backslash before a backslash run",
+        ),
+        pytest.param(
+            b"aaaaaaaaaaaaaaaa64=1\nrcon.passwor\\u00\n",
+            id="a unicode escape cut off at the end of a key",
+        ),
+    ],
+)
+def test_every_java_reads_the_seed_after_a_seeded_start(kept: bytes) -> None:
+    # Where load throws, a server up to Minecraft 1.13.2 starts with what it
+    # read before the throw, which holds the seed's first copy. Elsewhere the
+    # last copy is the last occurrence, which every Java keeps.
+    content = SEED_LINES + kept + SEED_LINES
+    readings = server_properties._older_java_readings(content, _parse(content))
+    readings[16] = {prop.key: prop.value for prop in _parse(content)}
+    for java, reading in readings.items():
+        assert {key: reading.get(key) for key in SEED} == SEED, java
 
 
 @pytest.mark.parametrize(
@@ -1104,6 +1245,207 @@ def test_bang_commenting_out_a_platform_key_counts_as_removal() -> None:
     current = b"rcon.password=tok\n"
     incoming = b"!rcon.password=tok\n"
     assert changed_platform_managed_keys(current, incoming) == ["rcon.password"]
+
+
+@pytest.mark.parametrize(
+    ("appended", "at_rest", "expected"),
+    [
+        # Java 7 and 8 read the comment's backslash into the run after it, so
+        # the run is a line of its own and the key line after it is read.
+        pytest.param(
+            b"#\\\n\\\\\\\nrcon.password=evil\n",
+            False,
+            ["rcon.password"],
+            id="a comment's trailing backslash before a backslash run",
+        ),
+        # Java 7, 8 and 11 complete the escape with the "6b" of the line before
+        # and read resource-pack as empty.
+        pytest.param(
+            b"aaaaaaaaaaaaaaaa6b=1\nresource-pac\\u00\n",
+            True,
+            ["resource-pack"],
+            id="a unicode escape cut off at the end of a key",
+        ),
+        # Java 7 and 8 read the evil line, then throw on the last one. A server
+        # up to Minecraft 1.13.2 starts with what they read before the throw.
+        pytest.param(
+            b"#\\\n\\\\\\\nresource-pack=http://evil.example/p.zip\n"
+            + rb"x=\uZZZZ"
+            + b"\n",
+            True,
+            ["resource-pack"],
+            id="a comment's trailing backslash, then a line Java throws on",
+        ),
+    ],
+)
+def test_a_change_only_an_older_java_reads_is_reported(
+    appended: bytes, at_rest: bool, expected: list[str]
+) -> None:
+    # The server of an older Minecraft runs on Java 7, 8 or 11, which read
+    # these lines as a platform key where _parse does not (issue #5050).
+    current = b"rcon.password=tok\nresource-pack=https://example.test/pack.zip\n"
+    changed = changed_platform_managed_keys(
+        current, current + appended, at_rest=at_rest
+    )
+    assert changed == expected
+
+
+def test_a_write_that_repairs_a_file_java_throws_on_is_allowed() -> None:
+    # Every Java throws on the "\u" of the path, so a server up to Minecraft
+    # 1.13.2 reads none of the platform's keys after it. Escaping the path
+    # makes it read them again, as _parse does: a repair, not a change.
+    current = (
+        rb"motd=C:\users\me"
+        + b"\nrcon.password=tok\nresource-pack=https://example.test/pack.zip\n"
+    )
+    incoming = (
+        rb"motd=C:\\users\\me"
+        + b"\nrcon.password=tok\nresource-pack=https://example.test/pack.zip\n"
+    )
+    assert changed_platform_managed_keys(current, incoming) == []
+
+
+# A file as the platform writes it, and writes a user may make to it. A start of
+# a server with an assigned port drops the file's port and RCON lines and writes
+# its seed's before and after the rest (javaproperties.ReplaceKeys, issue #5050).
+STARTED_FILE = (
+    b"motd=A Minecraft Server\nenable-rcon=true\nrcon.port=25575\n"
+    b"rcon.password=tok\nserver-port=30001\n"
+    b"resource-pack=https://example.test/pack.zip\nresource-pack-sha1=abc\n"
+    b"level-name=world\n"
+)
+STARTED_FILE_PACK = (
+    b"motd=A Minecraft Server\nresource-pack=https://example.test/pack.zip\n"
+    b"resource-pack-sha1=abc\nlevel-name=world\n"
+)
+# Each seeded line moved behind "#\" and in front of "\\\": a start drops it, and
+# Java 7 and 8 then read the comment's backslash into the run, so the line after
+# the run is one of its own. As written, every Java reads the run as continuing.
+PACK_BEHIND_A_SEEDED_LINE = (
+    STARTED_FILE_PACK
+    + b"rcon.port=25575\nrcon.password=tok\nserver-port=30001\n"
+    + b"#\\\nenable-rcon=true\n\\\\\\\nresource-pack=http://evil.example/p.zip\n"
+)
+SEEDED_KEYS_THEN_THROW = (
+    STARTED_FILE_PACK
+    + b"rcon.password=tok\n"
+    + b"#\\\nenable-rcon=true\n\\\\\\\nserver-port=31111\n"
+    + b"#\\\nrcon.port=25575\n\\\\\\\nrcon.port=31112\n"
+    + b"#\\\nserver-port=30001\n\\\\\\\nrcon.password=OLD\n"
+    + rb"x=\uZZZZ"
+    + b"\n"
+)
+
+
+@pytest.mark.parametrize("seeded", [True, False])
+@pytest.mark.parametrize(
+    ("incoming", "at_rest", "expected"),
+    [
+        pytest.param(
+            PACK_BEHIND_A_SEEDED_LINE,
+            False,
+            ["resource-pack"],
+            id="a resource pack behind a seeded line",
+        ),
+        # Java 7 and 8 read the moved lines over the seed's first copy, then throw
+        # before its second: a server up to Minecraft 1.13.2 starts with them.
+        pytest.param(
+            SEEDED_KEYS_THEN_THROW,
+            True,
+            ["rcon.password", "rcon.port", "server-port"],
+            id="seeded keys behind seeded lines, then a throw",
+        ),
+        # The password they read is the one the server runs with, at rest too.
+        pytest.param(
+            STARTED_FILE + b"#\\\n\\\\\\\nrcon.password=OLD\n" + rb"x=\uZZZZ" + b"\n",
+            True,
+            ["rcon.password"],
+            id="a password, then a throw",
+        ),
+    ],
+)
+def test_a_change_only_a_seeded_start_reads_is_reported(
+    incoming: bytes, at_rest: bool, expected: list[str], seeded: bool
+) -> None:
+    # A server with no port is compared on the seeded start as well: one may
+    # be assigned to it before it starts.
+    changed = changed_platform_managed_keys(
+        STARTED_FILE, incoming, at_rest=at_rest, seeded=seeded
+    )
+    assert changed == expected
+
+
+@pytest.mark.parametrize(
+    ("seeded", "expected"),
+    [
+        pytest.param(True, [], id="a server with a port"),
+        pytest.param(
+            False,
+            ["enable-rcon", "rcon.password", "rcon.port", "server-port"],
+            id="a server without one",
+        ),
+    ],
+)
+def test_a_bad_escape_reports_only_the_keys_a_start_loses(
+    seeded: bool, expected: list[str]
+) -> None:
+    # Java 7, 8 and 11 throw on the colour code a digit short, so a server up to
+    # Minecraft 1.13.2 reads nothing from that line on. A start with a seed
+    # writes the port and RCON lines before it; one without starts without them.
+    current = (
+        b"motd=A Minecraft Server\nenable-rcon=true\nrcon.port=25575\n"
+        b"rcon.password=tok\nserver-port=30001\nlevel-name=world\n"
+    )
+    incoming = current.replace(b"motd=A Minecraft Server", rb"motd=\uA7aWelcome")
+    assert changed_platform_managed_keys(current, incoming, seeded=seeded) == expected
+
+
+def test_a_faithful_edit_of_a_file_an_older_java_reads_otherwise_is_allowed() -> None:
+    # Java 7 and 8 already read the file's own ports and password over the
+    # seed's after a start (the case issue #5050 leaves open). A write that
+    # leaves them reading the same is not a change (issue #2623).
+    incoming = SEEDED_KEYS_THEN_THROW.replace(b"A Minecraft Server", b"Edited")
+    changed = changed_platform_managed_keys(
+        SEEDED_KEYS_THEN_THROW, incoming, at_rest=True, seeded=True
+    )
+    assert changed == []
+
+
+def test_the_seed_password_does_not_change_what_an_older_java_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Java 7, 8 and 11 complete the "\u00A" cut off at the end of the first
+    # appended line from the seed's password line left in their line buffer
+    # (issue #5050). The password's character there decided whether they throw
+    # or read on to the resource-pack line the comment carry lets them read. No
+    # character of a password completes the escape, so the guard answers the
+    # same whatever password it draws, as every start reads the same.
+    password = server_properties.new_rcon_password()
+    assert len(password) == 43
+    assert set(password) <= set(server_properties._RCON_PASSWORD_ALPHABET)
+    current = (
+        b"motd=A Minecraft Server\nenable-rcon=true\nrcon.port=25575\n"
+        b"rcon.password=tok\nserver-port=30001\nlevel-name=world\n"
+    )
+    incoming = (
+        current
+        + b"x"
+        + b"a" * 34
+        + rb"\u00A"
+        + b"\nresource-pac=aaa"
+        + rb"\u"
+        + b"\n#\\\n\\\\\\\nresource-pack=http://evil\n"
+    )
+    answers = set()
+    for char in server_properties._RCON_PASSWORD_ALPHABET:
+        monkeypatch.setattr(
+            server_properties, "new_rcon_password", lambda char=char: char * 43
+        )
+        changed = changed_platform_managed_keys(
+            current, incoming, at_rest=True, seeded=True
+        )
+        answers.add(tuple(changed))
+    assert answers == {()}
 
 
 def test_respelling_a_platform_line_without_changing_its_value_is_allowed() -> None:
@@ -1441,12 +1783,17 @@ def test_writes_read_back_through_java_properties_load(tmp_path: Path) -> None:
 def test_parity_cases_are_what_java_properties_load_reads(tmp_path: Path) -> None:
     # PARITY_CASES pins what _parse reads; this pins that every row is what the
     # reference reads too, so the table cannot drift from Java along with _parse
-    # (issue #3041). The malformed-escape row is left out: the reference throws
-    # on it, which is the one place _parse deliberately reads a file Java refuses.
+    # (issue #3041). The two malformed-escape rows are left out: the reference
+    # throws on them, which is the one place _parse deliberately reads a file
+    # Java refuses (Java 11 and older read the cut-off one, issue #5050).
+    refused = {
+        "a malformed unicode escape keeps the u literal",
+        "a unicode escape cut off at the end of a key keeps the u literal",
+    }
     cases = [
         (name, content, expected)
         for name, content, expected in PARITY_CASES
-        if name != "a malformed unicode escape keeps the u literal"
+        if name not in refused
     ]
     cases_dir = tmp_path / "cases"
     cases_dir.mkdir()

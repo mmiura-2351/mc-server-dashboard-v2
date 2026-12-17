@@ -87,13 +87,27 @@ func parse(data []byte) map[string]string {
 }
 
 // ReplaceKeys returns data with the lines that set keys replaced by seed's
-// (issue #4769): first seed's lines for keys, copied verbatim, then data without
-// any logical line whose key Java reads as one of keys, however it is spelled --
-// respelled, escaped, continued or repeated. Every other byte of data is kept in
-// order: comments, blank lines, line endings, and values in either charset.
-// Seed's lines go first, so nothing follows data's own last line, which may end
-// in a continuation or in no newline at all. A seed line with no newline is given
+// (issue #4769): seed's lines for keys, copied verbatim, then data without any
+// logical line whose key Java reads as one of keys, however it is spelled --
+// respelled, escaped, continued or repeated -- then seed's lines for keys once
+// more. Every other byte of data is kept in order: comments, blank lines, line
+// endings, and values in either charset. A seed line with no newline is given
 // one. Seed's lines for other keys are not copied.
+//
+// Seed's lines go at both ends because the Java versions a server may run on do
+// not all read data's lines alike, and this package reads them as Java 9 and
+// later do (issue #5050). Java 7 and 8 read the line after a comment that ends
+// in a backslash differently, and Java 7, 8 and 11 complete an escape cut off by
+// the end of a key from an earlier line, so a kept line can be one of keys to an
+// old server alone. Properties.load keeps a key's last occurrence, so where data
+// loads, every Java reads the last copy. That copy must start a logical line of
+// its own in every Java: data is ended by a newline, and when its last line ends
+// in a backslash, by a line that ends the continuation it may start in any of
+// them (continuationEnd). Where a kept line makes Properties.load throw, a
+// server up to Minecraft 1.13.2 starts with what it read before the throw, which
+// holds the first copy, and one from 1.14 refuses to start. A kept line that an
+// old Java reads as one of keys before such a throw still overrides the first
+// copy: that case is open.
 //
 // Both charsets read the same lines as the same keys: the walk acts on ASCII
 // bytes only, and a non-ASCII byte can be no part of an ASCII key in either.
@@ -102,23 +116,59 @@ func ReplaceKeys(data, seed []byte, keys []string) []byte {
 		key, _ := splitKeyValue(logical)
 		return slices.Contains(keys, key)
 	}
-	out := make([]byte, 0, len(seed)+len(data))
+	var seedLines []byte
 	walk(seed, func(logical []byte, start, end int) {
 		if isReplaced(logical) {
-			out = append(out, seed[start:end]...)
-			if last := out[len(out)-1]; last != '\n' && last != '\r' {
-				out = append(out, '\n')
+			seedLines = append(seedLines, seed[start:end]...)
+			if last := seedLines[len(seedLines)-1]; last != '\n' && last != '\r' {
+				seedLines = append(seedLines, '\n')
 			}
 		}
 	})
+	out := make([]byte, 0, len(data)+2*len(seedLines)+3)
+	out = append(out, seedLines...)
 	kept := 0
+	// emptyTail is whether the last logical line kept runs to the end of data
+	// and is empty: a lone backslash that the end of data ends.
+	emptyTail := false
 	walk(data, func(logical []byte, start, end int) {
 		if isReplaced(logical) {
 			out = append(out, data[kept:start]...)
 			kept = end
+			emptyTail = false
+			return
 		}
+		emptyTail = end == len(data) && len(logical) == 0
 	})
-	return append(out, data[kept:]...)
+	out = append(out, data[kept:]...)
+	if len(out) > 0 && out[len(out)-1] != '\n' {
+		out = append(out, '\n')
+	}
+	out = append(out, continuationEnd(out, emptyTail)...)
+	return append(out, seedLines...)
+}
+
+// continuationEnd returns the line that ends any continuation the last line of
+// text may start, text ending in a newline, so that a line written after it is
+// a logical line of its own in every Java. Only a last line that ends in a
+// backslash can continue: an odd run does in every Java, and after a comment
+// that ends in a backslash Java 7 and 8 count the comment's backslash into the
+// run, so for them an even run does (issue #5050).
+//
+// An empty line ends it, and this package reads the continued line as the end
+// of the file left it: its value ran to the end, and an empty continuation adds
+// nothing. Not when the line is empty, a lone backslash the end of the file
+// ended (emptyTail): that reads as an empty key with an empty value, while
+// followed by an empty line it reads as nothing. "=" ends it as the same key.
+func continuationEnd(text []byte, emptyTail bool) []byte {
+	last := bytes.TrimSuffix(bytes.TrimSuffix(text, []byte("\n")), []byte("\r"))
+	if !bytes.HasSuffix(last, []byte(`\`)) {
+		return nil
+	}
+	if emptyTail {
+		return []byte("=\n")
+	}
+	return []byte("\n")
 }
 
 // walk calls yield for each logical line of data that holds a key, in order,
@@ -262,8 +312,12 @@ func splitKeyValue(line []byte) (key, value string) {
 // mirroring Properties.loadConvert. A malformed \uXXXX -- which the reference
 // implementation rejects with an exception -- yields the literal 'u' followed by
 // whatever came after it, so a hand-mangled file is read rather than turning
-// every caller into an error path (the Minecraft server refuses such a file
-// outright, so no value we could return would match it anyway).
+// every caller into an error path. Properties.load throws on such a file: a
+// server from Minecraft 1.14 refuses to start, and one up to 1.13.2 starts with
+// the properties it read before the line, none from the line or after it, which
+// this package does not follow either. Java 7, 8 and 11 complete an escape cut
+// off by the end of a key or value from what an earlier line left in their line
+// buffer, which this package does not follow (issue #5050).
 //
 // A \uD800-\uDFFF escape spells one UTF-16 unit of a surrogate pair. Two such
 // escapes side by side -- a high half then a low half -- spell one supplementary
