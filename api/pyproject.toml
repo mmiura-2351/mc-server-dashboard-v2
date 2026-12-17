@@ -101,7 +101,7 @@ dependencies = [
     # the next major; the exporter is a 0.x beta pinned in lockstep with the SDK
     # (it requires ``opentelemetry-sdk~=1.45.2``), so cap the next minor.
     "opentelemetry-sdk>=1.45.2,<2",     # 2026-10-29
-    "opentelemetry-exporter-prometheus>=0.66b2,<0.67",  # 2026-10-29
+    "opentelemetry-exporter-prometheus>=0.67b1,<0.67",  # 2026-10-29
     # Cron-expression engine behind the scheduler's NextRunCalculator Port
     # (epic #649, issue #1835): validates 5-field expressions and computes the
     # next occurrence with Debian-cron DST semantics. Confined to
