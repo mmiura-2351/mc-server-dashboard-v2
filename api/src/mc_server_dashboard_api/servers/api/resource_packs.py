@@ -86,6 +86,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     FileTooLargeError,
     InvalidResourcePackError,
     PermissionDeniedError,
+    PlatformManagedKeyError,
     ResourcePackInUseError,
     ResourcePackNotFoundError,
     ResourcePackStorageUnavailableError,
@@ -622,6 +623,17 @@ def _unprocessable(reason: str) -> ProblemException:
     return problem(status.HTTP_422_UNPROCESSABLE_CONTENT, reason)
 
 
+def _platform_managed_key(exc: PlatformManagedKeyError) -> ProblemException:
+    # A server.properties a Java the server may run on would read with another
+    # pack, or with another platform key than before (issues #5120, #5128): the
+    # reason and ``key`` member the files API answers for that file.
+    return problem(
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        "platform_managed_key",
+        extensions={"key": exc.key},
+    )
+
+
 def _conflict(reason: str) -> ProblemException:
     return problem(status.HTTP_409_CONFLICT, reason)
 
@@ -698,6 +710,14 @@ async def assign_resource_pack(
     Worker reads at start, as written or once the server's next start writes
     its port and RCON settings over it, is 413 ``file_too_large``, before the
     assignment changes (issue #5125).
+
+    A ``server.properties`` that a Java the server may run on would read, once
+    its next start writes its port and RCON settings over it, with a pack key
+    other than the one the assign writes, or with another platform-managed key
+    otherwise than before, is 422 ``platform_managed_key`` naming the key,
+    before the assignment changes (issues #5120, #5128). Java 7 and 8 read some
+    crafted lines otherwise than later Javas do; the files API repairs such a
+    file.
     """
 
     from mc_server_dashboard_api.servers.domain.value_objects import (
@@ -740,6 +760,8 @@ async def assign_resource_pack(
         raise _conflict("server_busy") from exc
     except FileTooLargeError as exc:
         raise _properties_too_large() from exc
+    except PlatformManagedKeyError as exc:
+        raise _platform_managed_key(exc) from exc
     except WorkingSetSeedFailedError as exc:
         # Writing server.properties failed after the assignment committed (issue
         # #4496): a mapped 503, as for the other working-set writes, not an
@@ -809,6 +831,13 @@ async def unassign_resource_pack(
     is 413 ``file_too_large``, before the file or the assignment changes (issue
     #5125). A file the server reads the same once cleared is not written, so
     the assignment is removed whatever the file's size.
+
+    A ``server.properties`` that a Java the server may run on would still read
+    a pack key from, once its next start writes its port and RCON settings over
+    it, or would read another platform-managed key from otherwise than before,
+    is 422 ``platform_managed_key`` naming the key, before the file or the
+    assignment changes, whether or not the clear writes the file (issues
+    #5120, #5128).
     """
 
     from mc_server_dashboard_api.servers.domain.value_objects import (
@@ -846,6 +875,8 @@ async def unassign_resource_pack(
         raise _conflict("server_busy") from exc
     except FileTooLargeError as exc:
         raise _properties_too_large() from exc
+    except PlatformManagedKeyError as exc:
+        raise _platform_managed_key(exc) from exc
     except ServerFileStorageUnavailableError as exc:
         # Reading or rewriting server.properties hit a store outage (issue
         # #3233). Both precede the row's delete, so the assignment still stands

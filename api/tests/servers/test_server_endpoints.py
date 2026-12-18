@@ -91,6 +91,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidMemoryLimitError,
     InvalidSnapshotIntervalError,
     PermissionDeniedError,
+    PlatformManagedKeyError,
     PortAlreadyTakenError,
     PortOutOfRangeError,
     PortRangeExhaustedError,
@@ -1320,6 +1321,27 @@ def test_update_whose_properties_rewrite_would_pass_4_mib_is_413() -> None:
     )
     assert resp.status_code == 413
     assert resp.json()["reason"] == "file_too_large"
+    assert recorder.events == []
+
+
+def test_update_whose_rewrite_an_older_java_misreads_is_422() -> None:
+    # A Java the server may run on would read a platform-managed key otherwise
+    # once the rewrite lands (issue #5128): refused before the commit with the
+    # reason and key the files API answers, so nothing is audited.
+    recorder = RecordingAuditRecorder()
+    app = _app(
+        member=True,
+        allow=True,
+        update=_FakeUseCase(error=PlatformManagedKeyError("resource-pack")),
+        recorder=recorder,
+    )
+    resp = _client(app).patch(
+        f"/api/communities/{uuid.uuid4()}/servers/{uuid.uuid4()}",
+        json={"config": {"zz": "ok"}},
+    )
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == "platform_managed_key"
+    assert resp.json()["key"] == "resource-pack"
     assert recorder.events == []
 
 

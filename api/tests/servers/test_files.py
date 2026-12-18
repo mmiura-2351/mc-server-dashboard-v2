@@ -40,6 +40,7 @@ from collections.abc import (
     Iterable,
     Iterator,
 )
+from collections.abc import Set as AbstractSet
 from dataclasses import replace
 from pathlib import Path
 from typing import IO, BinaryIO
@@ -49,7 +50,7 @@ import pytest
 from mc_server_dashboard_api.servers.adapters.author_directory import (
     IdentityAuthorDirectory,
 )
-from mc_server_dashboard_api.servers.application import files
+from mc_server_dashboard_api.servers.application import files, platform_properties
 from mc_server_dashboard_api.servers.application.files import (
     MAX_EDIT_BYTES,
     MAX_SEARCH_RESULTS,
@@ -6604,13 +6605,20 @@ async def test_platform_key_comparison_does_not_block_the_event_loop(
     release = threading.Event()
 
     def blocking_compare(
-        current: bytes, incoming: bytes, *, at_rest: bool, seeded: bool
+        current: bytes,
+        incoming: bytes,
+        *,
+        at_rest: bool,
+        seeded: bool,
+        written: AbstractSet[str],
     ) -> list[str]:
         comparing.set()
         assert release.wait(timeout=10), "the event loop never ran while comparing"
         return []
 
-    monkeypatch.setattr(files, "changed_platform_managed_keys", blocking_compare)
+    monkeypatch.setattr(
+        platform_properties, "changed_platform_managed_keys", blocking_compare
+    )
     use_case = DeleteFile(uow=_stopped_uow(community, server_id), file_store=store)
 
     task = asyncio.ensure_future(
@@ -6714,12 +6722,19 @@ async def test_delete_root_properties_over_the_edit_cap_is_allowed(
     compared: list[tuple[bytes, bytes]] = []
 
     def record_compare(
-        current: bytes, incoming: bytes, *, at_rest: bool, seeded: bool
+        current: bytes,
+        incoming: bytes,
+        *,
+        at_rest: bool,
+        seeded: bool,
+        written: AbstractSet[str],
     ) -> list[str]:
         compared.append((current, incoming))
         return []
 
-    monkeypatch.setattr(files, "changed_platform_managed_keys", record_compare)
+    monkeypatch.setattr(
+        platform_properties, "changed_platform_managed_keys", record_compare
+    )
     use_case = DeleteFile(uow=_stopped_uow(community, server_id), file_store=store)
 
     await use_case(
