@@ -2771,31 +2771,30 @@ async def test_update_game_port_whose_rewrite_failed_is_rewritten_by_a_retry(
 
 
 @pytest.mark.parametrize(
-    ("password_length", "under", "refused"),
-    [(6, 36, True), (43, 1024, False)],
-    ids=["a_start_takes_it_past_4_mib", "fits"],
+    ("past", "refused"),
+    [(0, False), (1, True)],
+    ids=["a_start_leaves_it_at_4_mib", "a_start_takes_it_a_byte_past_4_mib"],
 )
 async def test_update_refuses_a_rewrite_that_takes_server_properties_past_4_mib(
-    password_length: int, under: int, refused: bool
+    past: int, refused: bool
 ) -> None:
-    # A restore kept the file's 6-character rcon.password, and a port change
-    # one digit wider rewrites the file to 36 bytes under 4 MiB. The next
-    # start writes a 43-character password over that one (issue #4769), which
-    # takes the file past the 4 MiB the Worker reads, so the server could not
-    # start (issue #5125). The change is refused before the commit, leaving
-    # the row and the file as they were.
+    # A port change one digit wider rewrites the file's port line. Each start
+    # then writes the server's port and RCON lines, 109 bytes on port 10000,
+    # both before and after the file's other lines (issues #4769, #5050),
+    # which leaves this file at 4 MiB, or a byte past the 4 MiB the Worker
+    # reads, so the server could not start (issue #5125). That change is
+    # refused before the commit, leaving the row and the file as they were.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community, game_port=9999)
     uow.servers.seed(server)
     keys = (
         b"server-port=9999\nenable-rcon=true\nrcon.port=25575\nrcon.password="
-        + b"p" * password_length
+        + b"p" * 43
         + b"\n"
     )
-    # A byte shorter than the rewrite, which spells the port with five digits.
-    size = MAX_SERVER_PROPERTIES_BYTES - under - 1
-    props = keys + b"#" * (size - len(keys) - 1) + b"\n"
+    other_lines = MAX_SERVER_PROPERTIES_BYTES - 2 * 109 + past
+    props = keys + b"#" * (other_lines - 1) + b"\n"
     file_store = FakeFileStore()
     file_store.files["server.properties"] = props
     update = UpdateServer(

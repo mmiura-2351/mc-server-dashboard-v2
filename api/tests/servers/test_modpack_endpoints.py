@@ -913,14 +913,14 @@ def test_a_taken_name_is_409_before_any_download() -> None:
     assert len(env.uow.servers.by_id) == 1
 
 
-def _properties_with_keys(password_length: int, size: int) -> bytes:
+def _properties_with_keys(size: int) -> bytes:
     """A ``server.properties`` of ``size`` bytes holding the port and RCON
-    lines the creation gives the first server of ``_env``'s range, with a
-    password of its own of ``password_length`` characters, which it keeps."""
+    lines the creation gives the first server of ``_env``'s range, 109 bytes,
+    with a 43-character password of its own, which it keeps."""
 
     keys = (
         b"server-port=25565\nenable-rcon=true\nrcon.port=25575\nrcon.password="
-        + b"p" * password_length
+        + b"p" * 43
         + b"\n"
     )
     return keys + b"#" * (size - len(keys) - 1) + b"\n"
@@ -931,14 +931,14 @@ def _properties_with_keys(password_length: int, size: int) -> bytes:
     [
         (b"#" * (MAX_EDIT_BYTES + 1), False),
         (b"#" * (MAX_EDIT_BYTES - 1) + b"\n", False),
-        (_properties_with_keys(6, MAX_EDIT_BYTES), False),
-        (_properties_with_keys(43, MAX_EDIT_BYTES - 1024), True),
+        (_properties_with_keys(MAX_EDIT_BYTES - 109 + 1), False),
+        (_properties_with_keys(MAX_EDIT_BYTES - 109), True),
     ],
     ids=[
         "past_4_mib",
         "keys_take_it_past_4_mib",
-        "a_start_takes_it_past_4_mib",
-        "fits",
+        "a_start_takes_it_a_byte_past_4_mib",
+        "a_start_leaves_it_at_4_mib",
     ],
 )
 @pytest.mark.parametrize("source", ["override", "download"])
@@ -947,8 +947,9 @@ def test_a_root_server_properties_that_would_pass_4_mib_is_413_and_creates_nothi
 ) -> None:
     # The Worker reads at most 4 MiB of server.properties at start. The pack's
     # file is refused before the row when it is past that, or when the keys
-    # the creation writes, or the 43-character password the first start
-    # writes over a shorter one, would take it past (issues #4769, #5125).
+    # the creation writes would take it past, or the first start, which writes
+    # the port and RCON lines both before and after the file's other lines,
+    # so a file holding them grows by 109 bytes (issues #4769, #5050, #5125).
     env = _env()
     if source == "override":
         pack = _mrpack(_index(), {"overrides/server.properties": properties})

@@ -1414,34 +1414,50 @@ def _properties_of(
     return head + b"#" * (size - len(head) - len(tail)) + tail
 
 
+# What the next start adds to a file that holds the port and RCON lines of a
+# server on port 25565: it writes those 109 bytes both before and after the
+# file's other lines (issue #5050).
+_START_GROWTH = 109
+
+
 @pytest.mark.parametrize(
-    ("door", "password_length", "size", "final_newline", "refused"),
+    ("door", "size", "final_newline", "refused"),
     [
-        ("assign", 6, MAX_SERVER_PROPERTIES_BYTES, True, True),
-        ("assign", 43, MAX_SERVER_PROPERTIES_BYTES, False, True),
-        ("assign", 43, MAX_SERVER_PROPERTIES_BYTES - 1024, True, False),
-        ("unassign", 6, MAX_SERVER_PROPERTIES_BYTES, True, True),
-        ("unassign", 43, MAX_SERVER_PROPERTIES_BYTES - 1024, True, False),
+        ("assign", MAX_SERVER_PROPERTIES_BYTES - _START_GROWTH + 1, True, True),
+        ("assign", MAX_SERVER_PROPERTIES_BYTES, False, True),
+        ("assign", MAX_SERVER_PROPERTIES_BYTES - _START_GROWTH, True, False),
+        (
+            "unassign",
+            MAX_SERVER_PROPERTIES_BYTES - _START_GROWTH + len(_SHORT_PACK_KEY) + 1,
+            True,
+            True,
+        ),
+        (
+            "unassign",
+            MAX_SERVER_PROPERTIES_BYTES - _START_GROWTH + len(_SHORT_PACK_KEY),
+            True,
+            False,
+        ),
     ],
     ids=[
-        "assign-a_start_takes_it_past_4_mib",
+        "assign-a_start_takes_it_a_byte_past_4_mib",
         "assign-the_write_takes_it_past_4_mib",
-        "assign-fits",
-        "unassign-a_start_takes_it_past_4_mib",
-        "unassign-fits",
+        "assign-a_start_leaves_it_at_4_mib",
+        "unassign-a_start_takes_it_a_byte_past_4_mib",
+        "unassign-a_start_leaves_it_at_4_mib",
     ],
 )
 async def test_a_resource_pack_door_refuses_a_server_properties_past_4_mib(
-    door: str, password_length: int, size: int, final_newline: bool, refused: bool
+    door: str, size: int, final_newline: bool, refused: bool
 ) -> None:
     # The Worker reads at most 4 MiB of server.properties at start, so a door
     # must not leave the file past that, as it writes it or once the next
-    # start writes its seed over it, a 43-character password in place of a
-    # shorter one (issues #4769, #5125). For the assign, the file holds the
-    # pack's lines as it writes them, so only the final newline it adds or
-    # that seed can take it past 4 MiB. For the unassign, it holds one short
-    # pack key, which the clear removes, so only that seed can. A refusal
-    # leaves the file and the assignment row as they were.
+    # start writes its seed over it (issues #4769, #5050, #5125). For the
+    # assign, the file holds the pack's lines as it writes them, so only the
+    # final newline it adds or that start can take it past 4 MiB. For the
+    # unassign, it holds one short pack key, which the clear removes, so only
+    # that start can. A refusal leaves the file and the assignment row as they
+    # were.
     server = _at_rest_server(game_port=25565)
     servers = FakeServerRepository()
     servers.seed(server)
@@ -1464,7 +1480,7 @@ async def test_a_resource_pack_door_refuses_a_server_properties_past_4_mib(
         "require-resource-pack=true\nresource-pack-prompt=Hi\n"
     ).encode()
     props = _properties_of(
-        password_length,
+        43,
         pack_lines=pack_lines if door == "assign" else _SHORT_PACK_KEY,
         size=size,
         final_newline=final_newline,
