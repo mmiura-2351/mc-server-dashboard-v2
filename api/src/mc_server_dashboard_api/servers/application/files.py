@@ -663,8 +663,11 @@ async def _refuse_properties_past_start(
     *game_port* when the server could not start on it (issues #5125, #5127).
 
     The Worker reads at most 4 MiB of the file at start, once it has written
-    its seed over it for a server with a port: a 43-character password over a
-    shorter one (:func:`properties_fit`). A file that would not fit is
+    its seed over it for a server with a port (:func:`properties_fit`). That
+    grows a file that already holds the seed's lines by a second copy of them,
+    109 bytes with a five-digit port, by the difference where its password is
+    shorter than the seed's 43 characters, and by up to 3 bytes that close its
+    last line (issue #5050). A file that would not fit is
     :class:`FileTooLargeError`, as one past :data:`MAX_EDIT_BYTES` is. Every
     files-API door that lands bytes on that file asks this before it writes.
     That cap is judged first, so an uncapped read, a rename's source or a

@@ -6485,23 +6485,26 @@ _PROPERTIES_DOORS = {
 
 
 @pytest.mark.parametrize(
-    ("size", "refused"),
-    [(MAX_EDIT_BYTES, True), (MAX_EDIT_BYTES - 1024, False)],
-    ids=["a_start_takes_it_past_4_mib", "fits"],
+    ("past", "refused"),
+    [(0, False), (1, True)],
+    ids=["a_start_leaves_it_at_4_mib", "a_start_takes_it_a_byte_past_4_mib"],
 )
 @pytest.mark.parametrize("door", list(_PROPERTIES_DOORS))
 async def test_a_root_properties_a_start_would_take_past_4_mib_is_too_large(
-    door: str, size: int, refused: bool
+    door: str, past: int, refused: bool
 ) -> None:
-    # Each start of a server with a port writes its seed over the file: its port
-    # and RCON lines, a 43-character password over a shorter one (issue #4769).
-    # A file that seed would take past the 4 MiB the Worker reads is refused on
-    # every door, as the PUT refuses it (#5125), with the working set unchanged.
+    # Each start of a server with a port writes its port and RCON lines, 109
+    # bytes on port 25565, both before and after the file's other lines, in
+    # place of the file's own lines for those keys (issues #4769, #5050). A file
+    # that start would take past the 4 MiB the Worker reads is refused on every
+    # door, as the PUT refuses it (#5125), with the working set unchanged.
     # The root name is free: a rename never clobbers, and against that empty
     # baseline the key guard admits a file with no platform key but the
     # password, which it does not compare at rest.
     community, server_id = uuid.uuid4(), uuid.uuid4()
-    keys = b"motd=hi\nrcon.password=pppppp\n"
+    password = b"rcon.password=pppppp\n"
+    keys = b"motd=hi\n" + password
+    size = MAX_EDIT_BYTES - (2 * 109 - len(password)) + past
     content = keys + b"#" * (size - len(keys) - 1) + b"\n"
     store = FakeFileStore()
     store.files["staged.properties"] = content
