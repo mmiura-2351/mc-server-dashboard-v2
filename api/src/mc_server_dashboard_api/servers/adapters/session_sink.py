@@ -60,10 +60,10 @@ def _is_poison_value(exc: DBAPIError) -> bool:
     """Whether ``exc`` is a per-event data defect to drop, not a transient fault.
 
     A malformed ``player_ip`` fails asyncpg's client-side INET coercion, which
-    SQLAlchemy surfaces as a generic :class:`DBAPIError` wrapping an asyncpg
-    ``DataError`` (it is *not* mapped to ``sqlalchemy.exc.DataError``). We unwrap
-    to confirm that root cause so connection/operational ``DBAPIError``s still
-    propagate (the relay's at-least-once retry is correct for those).
+    SQLAlchemy surfaces as ``sqlalchemy.exc.DataError``, a :class:`DBAPIError`,
+    wrapping an asyncpg ``DataError``. We unwrap to confirm that root cause so
+    connection/operational ``DBAPIError``s still propagate (the relay's
+    at-least-once retry is correct for those).
     """
 
     cause = exc.orig.__cause__ if exc.orig is not None else None
