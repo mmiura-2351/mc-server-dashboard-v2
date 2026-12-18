@@ -168,6 +168,7 @@ class BackupArchiveStore(abc.ABC):
         storage_ref: str,
         force: bool = False,
         fence: Callable[[], Awaitable[None]] | None = None,
+        check_properties: Callable[[bytes | None], Awaitable[None]] | None = None,
     ) -> int:
         """Atomically republish an archive into ``current/`` (FR-BAK-4, issue #743).
 
@@ -196,6 +197,11 @@ class BackupArchiveStore(abc.ABC):
         under the store's per-server lock after the slow staging and before the
         first write to the live working set. What it raises propagates as it is,
         with nothing published.
+
+        ``check_properties`` is the caller's check of the staged root
+        ``server.properties`` (issue #5115), awaited once with its bytes, or
+        ``None`` when the archive holds none, after the staging and before
+        ``fence``. What it raises propagates as ``fence``'s does.
         """
 
     @abc.abstractmethod

@@ -32,7 +32,9 @@ async def _bytes_stream(data: bytes) -> ByteStream:
     yield data
 
 
-async def ingest_into_cache(cache: PluginCacheStore, content: bytes | BinaryIO) -> str:
+async def ingest_into_cache(
+    cache: PluginCacheStore, content: bytes | BinaryIO, *, rewrite: bool = False
+) -> str:
     """Store jar ``content`` in the cache and return its SHA-256 content address.
 
     ``content`` is the jar's bytes, or a binary file holding it, such as an
@@ -40,13 +42,14 @@ async def ingest_into_cache(cache: PluginCacheStore, content: bytes | BinaryIO) 
     (issue #3365). The store dedups on its content key, so a second install of
     identical bytes skips the upload and reuses the cached blob. The hash runs off
     the event loop, since it takes seconds for a jar near the 512 MiB cap (issue
-    #3936).
+    #3936). With ``rewrite``, a blob already cached is written again, which
+    restarts its store time (:meth:`PluginCacheStore.put`, issue #4987).
     """
 
     if isinstance(content, bytes):
         sha256 = (await asyncio.to_thread(hashlib.sha256, content)).hexdigest()
-        await cache.put(sha256, _bytes_stream(content))
+        await cache.put(sha256, _bytes_stream(content), rewrite=rewrite)
         return sha256
     sha256 = await hexdigest_off_loop(content, "sha256")
-    await cache.put(sha256, read_off_loop(content))
+    await cache.put(sha256, read_off_loop(content), rewrite=rewrite)
     return sha256

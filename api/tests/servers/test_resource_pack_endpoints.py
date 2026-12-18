@@ -1582,6 +1582,29 @@ def test_a_server_that_is_not_quiescent_is_409_and_denied(
     ]
 
 
+@pytest.mark.parametrize("route", ["assign", "unassign"])
+def test_a_server_properties_the_change_takes_past_4_mib_is_413(route: str) -> None:
+    # The server.properties the change writes would be past 4 MiB, as written
+    # or after the server's next start (issue #5125): the reason a file edit
+    # and an import answer for that file, not the pack upload's too_large.
+    uc = _FakeUseCase(error=FileTooLargeError("server-id"))
+    recorder = RecordingAuditRecorder()
+    if route == "assign":
+        app = _assignment_app(assign=uc, recorder=recorder)
+    else:
+        app = _assignment_app(unassign=uc, recorder=recorder)
+    with TestClient(app) as client:  # type: ignore[arg-type]
+        if route == "assign":
+            resp = client.post(
+                _ASSIGN_PATH, json={"resource_pack_id": str(uuid.uuid4())}
+            )
+        else:
+            resp = client.delete(_ASSIGN_PATH)
+    assert resp.status_code == 413
+    assert resp.json()["reason"] == "file_too_large"
+    assert recorder.events == []
+
+
 class TestGetAssignmentEndpoint:
     def test_get_200(self) -> None:
         p = _pack()

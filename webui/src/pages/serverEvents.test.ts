@@ -74,13 +74,19 @@ describe("parseServerFrame", () => {
     });
   });
 
-  it("parses a metrics frame", () => {
+  it.each([
+    ["a list", { player_names: ["Alex", "Bob"] }, ["Alex", "Bob"]],
+    ["an empty list", { player_names: [] }, []],
+    ["null", { player_names: null }, null],
+    ["missing", {}, null],
+  ])("parses a metrics frame whose player_names is %s", (_, extra, names) => {
     expect(
       parseServerFrame(
         frame("metrics", {
           cpu_millis: 250,
           memory_bytes: 1024,
           player_count: 3,
+          ...extra,
         }),
       ),
     ).toEqual({
@@ -88,6 +94,7 @@ describe("parseServerFrame", () => {
       cpuMillis: 250,
       memoryBytes: 1024,
       playerCount: 3,
+      playerNames: names,
     });
   });
 

@@ -51,14 +51,14 @@ from mc_server_dashboard_api.servers.application.backups import (
 from mc_server_dashboard_api.servers.application.snapshot_scheduler import (
     SnapshotServer,
 )
+from mc_server_dashboard_api.servers.domain.author_directory import (
+    AuthorDirectory,
+)
 from mc_server_dashboard_api.servers.domain.backup import (
     Backup,
     BackupHealth,
     BackupId,
     BackupSource,
-)
-from mc_server_dashboard_api.servers.domain.backup_author_directory import (
-    BackupAuthorDirectory,
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
@@ -159,7 +159,7 @@ def _running(*, server_id: ServerId | None = None) -> Server:
     )
 
 
-class _FakeAuthorDirectory(BackupAuthorDirectory):
+class _FakeAuthorDirectory(AuthorDirectory):
     def __init__(self, usernames: dict[uuid.UUID, str] | None = None) -> None:
         self._usernames = usernames or {}
         self.calls: list[list[uuid.UUID]] = []
@@ -1408,6 +1408,17 @@ def test_validate_rejects_device_member() -> None:
     content = _targz_with_member(info)
     with pytest.raises(InvalidBackupArchiveError):
         _validate_backup_archive(io.BytesIO(content), max_entries=10)
+
+
+def test_validate_rejects_a_root_server_properties_past_4_mib() -> None:
+    # Restore refuses one, and the Worker reads none at start (issue #5065).
+    cap = 4 * 1024 * 1024
+    _validate_backup_archive(
+        io.BytesIO(_targz({"server.properties": b"#" * cap})), max_entries=10
+    )
+    over = _targz({"server.properties": b"#" * (cap + 1)})
+    with pytest.raises(InvalidBackupArchiveError, match="'server.properties'"):
+        _validate_backup_archive(io.BytesIO(over), max_entries=10)
 
 
 def test_validate_rejects_too_many_entries() -> None:

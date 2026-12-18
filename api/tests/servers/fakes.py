@@ -68,6 +68,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     BackupNotFoundError,
     BackupStorageUnavailableError,
     BackupUnreadableError,
+    FileTooLargeError,
     GroupNameAlreadyExistsError,
     GroupNotFoundError,
     InvalidFilePathError,
@@ -83,7 +84,9 @@ from mc_server_dashboard_api.servers.domain.file_store import (
     FileEntry,
     FileEntryKind,
     FileStore,
+    FileVersion,
     SubtreeExtent,
+    VersionOrigin,
 )
 from mc_server_dashboard_api.servers.domain.game_session import GameSession
 from mc_server_dashboard_api.servers.domain.game_session_repository import (
@@ -366,6 +369,9 @@ class FakeFileStore(FileStore):
         # reassigned, so an aliased list is only ever mutated (the #2515
         # aliasing hazard).
         self.events: list[tuple[ServerId, str]] = []
+        # The origin each capturing call was handed, in call order (issue #4989):
+        # write_file, delete_file, rollback and record_origin.
+        self.origins: list[VersionOrigin | None] = []
         # When set, write_file raises to exercise the create seed-failure path
         # (issue #243): the committed row stays, surfaced as a mapped 503.
         self._fail_write = fail_write
@@ -386,11 +392,18 @@ class FakeFileStore(FileStore):
         return _canonical(rel_path)
 
     async def read_file(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         key = self._files().get(_canonical(rel_path))
         if key is None:
             raise ServerFileNotFoundError(str(server_id.value))
+        if max_bytes is not None and len(self.files[key]) > max_bytes:
+            raise FileTooLargeError(rel_path)
         return self.files[key]
 
     def open_file_stream(
@@ -501,8 +514,10 @@ class FakeFileStore(FileStore):
         server_id: ServerId,
         rel_path: str,
         content: bytes | BinaryIO,
+        origin: VersionOrigin | None = None,
     ) -> None:
         self.events.append((server_id, "write-file"))
+        self.origins.append(origin)
         if not isinstance(content, bytes):
             # Off the loop, as both Storage adapters read a file.
             content = await asyncio.to_thread(content.read)
@@ -521,15 +536,38 @@ class FakeFileStore(FileStore):
         self.writes.append((rel_path, content))
 
     async def retain_if_changed(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+    ) -> str | None:
+        # A held file stands for a capture: its one version, under a fixed id.
+        key = self._files().get(_canonical(rel_path))
+        return None if key is None else "00000000000000000001-deadbeef"
+
+    async def record_origin(
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        version_id: str,
+        origin: VersionOrigin,
     ) -> None:
         _canonical(rel_path)
-        return None
+        self.origins.append(origin)
 
     async def delete_file(
-        self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        origin: VersionOrigin | None = None,
     ) -> None:
         self.events.append((server_id, "delete-file"))
+        self.origins.append(origin)
         # A path the fake does not hold is a MISS, never a silent no-op (issue
         # #3029): fs's ``_existing_file`` gate and the object backend's
         # ``head_object`` probe each raise ``NotFoundError``, which
@@ -825,7 +863,7 @@ class FakeFileStore(FileStore):
 
     async def list_versions(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
-    ) -> list[str]:
+    ) -> list[FileVersion]:
         _canonical(rel_path)
         return []
 
@@ -836,6 +874,7 @@ class FakeFileStore(FileStore):
         server_id: ServerId,
         rel_path: str,
         version_id: str,
+        max_bytes: int | None = None,
     ) -> bytes:
         _canonical(rel_path)
         raise ServerFileNotFoundError(str(server_id.value))
@@ -847,8 +886,10 @@ class FakeFileStore(FileStore):
         server_id: ServerId,
         rel_path: str,
         version_id: str,
+        origin: VersionOrigin | None = None,
     ) -> None:
         self.events.append((server_id, "rollback"))
+        self.origins.append(origin)
         _canonical(rel_path)
         return None
 
@@ -3025,6 +3066,7 @@ class FakeBackupArchiveStore(BackupArchiveStore):
         storage_ref: str,
         force: bool = False,
         fence: Callable[[], Awaitable[None]] | None = None,
+        check_properties: Callable[[bytes | None], Awaitable[None]] | None = None,
     ) -> int:
         self.events.append((server_id, "restore"))
         if storage_ref not in self.archives:
@@ -3227,6 +3269,19 @@ class FakeCatalogProvider(CatalogProvider):
             hits=page, total_hits=len(hits), offset=offset, limit=limit
         )
 
+    async def search_modpacks(
+        self,
+        *,
+        query: str,
+        loaders: list[str],
+        limit: int = 20,
+        offset: int = 0,
+    ) -> CatalogSearchResponse:
+        """Answer as :meth:`search` does: every seeded project."""
+        return await self.search(
+            query=query, loader="", game_versions=[], limit=limit, offset=offset
+        )
+
     async def get_project(self, project_id_or_slug: str) -> CatalogProject:
         from mc_server_dashboard_api.servers.domain.errors import (
             CatalogProjectNotFoundError,
@@ -3327,6 +3382,18 @@ class FakeCatalogProvider(CatalogProvider):
         if content is None:
             raise CatalogProjectNotFoundError(url)
         return content
+
+    async def download_file_to(
+        self, url: str, out: BinaryIO, *, max_bytes: int
+    ) -> None:
+        """Write the seeded bytes, refused past ``max_bytes`` as the adapter
+        refuses them."""
+        from mc_server_dashboard_api.servers.domain.errors import FileTooLargeError
+
+        content = await self.download_file(url)
+        if len(content) > max_bytes:
+            raise FileTooLargeError(url)
+        out.write(content)
 
 
 class FakeResourcePackStore(ResourcePackStore):
@@ -3444,9 +3511,16 @@ class FakePluginCacheStore(PluginCacheStore):
         self.modified_at: dict[str, dt.datetime] = {}
         self._clock = clock or (lambda: dt.datetime.now(dt.UTC))
 
-    async def put(self, sha256: str, stream: AsyncIterator[bytes]) -> None:
+    async def put(
+        self, sha256: str, stream: AsyncIterator[bytes], *, rewrite: bool = False
+    ) -> None:
         self.puts.append(sha256)
         data = b"".join([chunk async for chunk in stream])
+        if rewrite:
+            # Written again, as the adapter uploads it again (issue #4987).
+            self.blobs[sha256] = data
+            self.modified_at[sha256] = self._clock()
+            return
         # Dedup-on-ingest: identical content addresses the same key. The adapter
         # head-checks that key and skips the upload when it is already there, so
         # a re-put leaves the object's ``last_modified`` alone — stamp the first

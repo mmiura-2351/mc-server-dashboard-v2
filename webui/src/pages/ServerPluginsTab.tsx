@@ -47,6 +47,7 @@ import {
   normalizeState,
   serverAssignedKey,
 } from "./serverState.ts";
+import { isModLoader } from "./serverType.ts";
 
 type ServerResponse = components["schemas"]["ServerResponse"];
 type PluginResponse = components["schemas"]["PluginResponse"];
@@ -64,11 +65,6 @@ type ApplyResolutionResponse = components["schemas"]["ApplyResolutionResponse"];
 /** Server types that support plugins/mods. Vanilla does not. */
 function supportsPlugins(serverType: string): boolean {
   return serverType !== "vanilla";
-}
-
-/** Server types whose content is mods, mirroring the backend (#1320). */
-function isModLoader(serverType: string): boolean {
-  return serverType === "fabric" || serverType === "forge";
 }
 
 // Geyser detection mirrors the backend is_geyser_plugin (issue #1541): the
@@ -180,8 +176,8 @@ export function ServerPluginsTab({
     }
     showToast(tn(pluginErrorPresentation(error, operation)), "error");
   };
-  // Every operation but the upload, enable and disable installs a catalog's
-  // jar or none.
+  // Every operation but the upload, enable, disable and the client-mods
+  // downloads installs a catalog's jar or none.
   const onError = (error: unknown) => showError(error, "catalog");
   const onToggleError = (error: unknown) => showError(error, "toggle");
 
@@ -355,6 +351,22 @@ export function ServerPluginsTab({
     onError,
   });
 
+  // The ZIP is built incrementally with no Content-Length, so an oversize mod
+  // set trips the download cap mid-stream. That is not an ApiError, so it
+  // needs its own size-bearing message (#2355).
+  const onModpackError = (error: unknown) => {
+    if (error instanceof DownloadTooLargeError) {
+      showToast(
+        t("plugins.error.downloadTooLarge", {
+          size: humanizeBytes(error.size),
+        }),
+        "error",
+      );
+      return;
+    }
+    showError(error, "download");
+  };
+
   const downloadModpackMutation = useMutation({
     mutationFn: () =>
       downloadFile(
@@ -364,21 +376,20 @@ export function ServerPluginsTab({
         ),
         "mods.zip",
       ),
-    // The ZIP is built incrementally with no Content-Length, so an oversize mod
-    // set trips the download cap mid-stream. That is not an ApiError, so it
-    // needs its own size-bearing message (#2355).
-    onError: (error) => {
-      if (error instanceof DownloadTooLargeError) {
-        showToast(
-          t("plugins.error.downloadTooLarge", {
-            size: humanizeBytes(error.size),
-          }),
-          "error",
-        );
-        return;
-      }
-      onError(error);
-    },
+    onError: onModpackError,
+  });
+
+  // The same mods as a Modrinth modpack (#4990), streamed the same way.
+  const downloadMrpackMutation = useMutation({
+    mutationFn: () =>
+      downloadFile(
+        apiPath(
+          "/api/communities/{community_id}/servers/{server_id}/client-mods/mrpack",
+          { community_id: communityId, server_id: serverId },
+        ),
+        `${server.name}.mrpack`,
+      ),
+    onError: onModpackError,
   });
 
   const uploadMutation = useMutation({
@@ -446,6 +457,12 @@ export function ServerPluginsTab({
   );
   // Side column + client modpack download are mod-loader features (issue #1342).
   const showSide = isModLoader(server.server_type);
+  // The `.mrpack` route names a loader for these types only
+  // (`LOADER_SERVER_TYPES` in servers/application/mrpack.py) and answers 422
+  // for any other, NeoForge included (#4990).
+  const showMrpack =
+    hasClientMods &&
+    (server.server_type === "fabric" || server.server_type === "forge");
 
   return (
     <section className="plugins">
@@ -527,6 +544,16 @@ export function ServerPluginsTab({
               onClick={() => downloadModpackMutation.mutate()}
             >
               {t("plugins.downloadClientModpack")}
+            </button>
+          )}
+          {showMrpack && (
+            <button
+              type="button"
+              className="btn"
+              disabled={downloadMrpackMutation.isPending}
+              onClick={() => downloadMrpackMutation.mutate()}
+            >
+              {t("plugins.downloadMrpack")}
             </button>
           )}
         </div>
@@ -650,6 +677,7 @@ export function ServerPluginsTab({
           communityId={communityId}
           serverId={serverId}
           serverAtRest={serverAtRest}
+          noun={noun}
           nameOf={(modId) => nameOfPlugin(plugins, modId)}
           onApplied={() => {
             setResolveOpen(false);
@@ -1005,6 +1033,7 @@ function PluginResolveModal({
   communityId,
   serverId,
   serverAtRest,
+  noun,
   nameOf,
   onApplied,
   onClose,
@@ -1013,6 +1042,7 @@ function PluginResolveModal({
   communityId: string;
   serverId: string;
   serverAtRest: boolean;
+  noun: ContentNoun;
   nameOf: (modId: string) => string;
   onApplied: () => void;
   onClose: () => void;
@@ -1142,7 +1172,7 @@ function PluginResolveModal({
                     key={`conflict-${e.kind}-${e.dep_identifier}`}
                     className="field-error"
                   >
-                    {t("plugins.resolve.conflictItem").replace(
+                    {applyNoun(t("plugins.resolve.conflictItem"), noun).replace(
                       "{dependency}",
                       () =>
                         dependencyLabel(
