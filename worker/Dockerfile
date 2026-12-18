@@ -10,8 +10,8 @@
 # ---------------------------------------------------------------------------
 # Builder: compile a static binary.
 # ---------------------------------------------------------------------------
-# net/http security fix: https://pkg.go.dev/vuln/GO-2026-6859 (cooldown exempt).
-FROM golang:1.27.4 AS builder
+# Go 1.27.5 security fixes: docs/dev/DEPENDENCIES.md Section 4.
+FROM golang:1.27.5 AS builder
 
 WORKDIR /src
 
