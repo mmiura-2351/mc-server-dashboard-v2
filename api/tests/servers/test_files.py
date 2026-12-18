@@ -3525,17 +3525,18 @@ async def test_rollback_running_is_not_stopped() -> None:
 # --- upload: state branching + validation + extraction ---------------------
 
 
-def _stopped_uow(community: uuid.UUID, server_id: uuid.UUID) -> FakeUnitOfWork:
+def _stopped_uow(
+    community: uuid.UUID, server_id: uuid.UUID, *, game_port: int | None = None
+) -> FakeUnitOfWork:
     uow = FakeUnitOfWork()
-    _seed(
-        uow,
-        _server(
-            community_id=community,
-            server_id=server_id,
-            desired=DesiredState.STOPPED,
-            observed=ObservedState.STOPPED,
-        ),
+    server = _server(
+        community_id=community,
+        server_id=server_id,
+        desired=DesiredState.STOPPED,
+        observed=ObservedState.STOPPED,
     )
+    server.game_port = game_port
+    _seed(uow, server)
     return uow
 
 
@@ -6417,6 +6418,112 @@ async def test_upload_oversized_non_root_properties_is_written() -> None:
         extract=False,
     )
     assert store.files["backups/server.properties"] == payload
+
+
+# The doors besides the PUT that land bytes on the root server.properties (issue
+# #5127). Each lands the store's ``staged.properties`` bytes there: the upload
+# and the archive member carry them, the rollback's version holds them, and the
+# rename moves that file onto the name.
+
+
+async def _properties_by_upload(
+    uow: FakeUnitOfWork, store: FakeFileStore, c: CommunityId, s: ServerId
+) -> None:
+    await UploadFile(uow=uow, file_store=store)(
+        community_id=c,
+        server_id=s,
+        dir_path=".",
+        filename="server.properties",
+        content=io.BytesIO(store.files["staged.properties"]),
+        extract=False,
+    )
+
+
+async def _properties_by_upload_extract(
+    uow: FakeUnitOfWork, store: FakeFileStore, c: CommunityId, s: ServerId
+) -> None:
+    archive = _zip_bytes(
+        {"ops.json": b"[]", "server.properties": store.files["staged.properties"]}
+    )
+    await UploadFile(uow=uow, file_store=store)(
+        community_id=c,
+        server_id=s,
+        dir_path=".",
+        filename="bundle.zip",
+        content=io.BytesIO(archive),
+        extract=True,
+    )
+
+
+async def _properties_by_rollback(
+    uow: FakeUnitOfWork, store: FakeFileStore, c: CommunityId, s: ServerId
+) -> None:
+    store.versions["server.properties"] = ["v1"]
+    store.version_bytes[("server.properties", "v1")] = store.files["staged.properties"]
+    await RollbackFile(uow=uow, file_store=store)(
+        community_id=c, server_id=s, rel_path="server.properties", version_id="v1"
+    )
+
+
+async def _properties_by_rename(
+    uow: FakeUnitOfWork, store: FakeFileStore, c: CommunityId, s: ServerId
+) -> None:
+    await RenameFile(uow=uow, file_store=store)(
+        community_id=c,
+        server_id=s,
+        from_path="staged.properties",
+        to_path="server.properties",
+    )
+
+
+_PROPERTIES_DOORS = {
+    "upload": _properties_by_upload,
+    "upload-extract": _properties_by_upload_extract,
+    "rollback": _properties_by_rollback,
+    "rename": _properties_by_rename,
+}
+
+
+@pytest.mark.parametrize(
+    ("past", "refused"),
+    [(0, False), (1, True)],
+    ids=["a_start_leaves_it_at_4_mib", "a_start_takes_it_a_byte_past_4_mib"],
+)
+@pytest.mark.parametrize("door", list(_PROPERTIES_DOORS))
+async def test_a_root_properties_a_start_would_take_past_4_mib_is_too_large(
+    door: str, past: int, refused: bool
+) -> None:
+    # Each start of a server with a port writes its port and RCON lines, 109
+    # bytes on port 25565, both before and after the file's other lines, in
+    # place of the file's own lines for those keys (issues #4769, #5050). A file
+    # that start would take past the 4 MiB the Worker reads is refused on every
+    # door, as the PUT refuses it (#5125), with the working set unchanged.
+    # The root name is free: a rename never clobbers, and against that empty
+    # baseline the key guard admits a file with no platform key but the
+    # password, which it does not compare at rest.
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    password = b"rcon.password=pppppp\n"
+    keys = b"motd=hi\n" + password
+    size = MAX_EDIT_BYTES - (2 * 109 - len(password)) + past
+    content = keys + b"#" * (size - len(keys) - 1) + b"\n"
+    store = FakeFileStore()
+    store.files["staged.properties"] = content
+    uow = _stopped_uow(community, server_id, game_port=25565)
+
+    async def _land() -> None:
+        await _PROPERTIES_DOORS[door](
+            uow, store, CommunityId(community), ServerId(server_id)
+        )
+
+    if refused:
+        with pytest.raises(FileTooLargeError):
+            await _land()
+        assert store.files == {"staged.properties": content}
+        assert store.writes == []
+        assert store.rollbacks == []
+    else:
+        await _land()
+        assert store.files["server.properties"] == content
 
 
 async def test_delete_a_symlink_named_root_properties_is_refused() -> None:

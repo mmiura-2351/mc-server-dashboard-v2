@@ -1301,7 +1301,7 @@ export const en = {
   "files.error.tooLarge": "That file exceeds the 512 MiB upload limit.",
   "files.error.notFound": "File or directory not found.",
   "files.error.fileTooLarge":
-    "The file exceeds the maximum allowed size (512 MiB for uploads, 4 MiB for edits). An edit of server.properties must also stay within 4 MiB once the server's next start writes its port and RCON settings to it.",
+    "The file exceeds the maximum allowed size (512 MiB for uploads, 4 MiB for edits). Whether edited, uploaded, renamed or rolled back, server.properties must also stay within 4 MiB once the server's next start writes its port and RCON settings to it.",
   "files.error.invalidPath": "The file path is invalid.",
   "files.error.isDirectory": "Cannot open a directory as a file.",
   "files.error.notDirectory": "The path is a file, not a directory.",
