@@ -49,22 +49,37 @@ class RecordingSleep:
         await asyncio.Event().wait()
 
 
+def dialect_error(error: asyncpg.PostgresError) -> Exception:
+    """What the 2.1 dialect makes of ``error`` before SQLAlchemy wraps it.
+
+    Built the way the dialect builds it (#3995): asyncpg's error becomes the
+    dialect's own error class for its SQLSTATE's class (SQLAlchemy 2.1.10), found
+    in the dialect's own table, which carries its SQLSTATE and has asyncpg's error
+    as its cause. A full server, 53300, is ``OperationalError``; an unknown
+    database, 3D000, ``ProgrammingError``.
+    """
+
+    # The dialect's adapter and its error classes are untyped.
+    table = AsyncAdapt_asyncpg_dbapi(asyncpg)._asyncpg_error_translate  # type: ignore[no-untyped-call]
+    cls = next(table[c] for c in type(error).__mro__ if c in table)
+    orig: Exception = cls(error.args[0], error)
+    orig.__cause__ = error
+    return orig
+
+
 def server_error(
     error: asyncpg.PostgresError, *, invalidated: bool = False
 ) -> sqlalchemy.exc.DBAPIError:
     """What SQLAlchemy over asyncpg raises when the server answers with ``error``.
 
-    Built the way the 2.1 dialect builds it (#3995): asyncpg's error becomes the
-    dialect's own ``Error``, which carries its SQLSTATE and has asyncpg's error as
-    its cause, and SQLAlchemy wraps that in the generic ``DBAPIError``. A real
-    server refusing a connect gives this shape, the connection not invalidated
-    (tests/integration/test_transient_database_error.py). A connection lost
-    mid-query is the same shape with ``invalidated``.
+    SQLAlchemy wraps the dialect's error (:func:`dialect_error`) in its own class
+    of the same name: ``OperationalError`` over the dialect's ``OperationalError``
+    for a full server. A real server refusing a connect gives this shape, the
+    connection not invalidated (tests/integration/test_transient_database_error.py).
+    A connection lost mid-query is the same shape with ``invalidated``.
     """
 
-    # The dialect's ``Error.__init__`` is untyped.
-    orig = AsyncAdapt_asyncpg_dbapi.Error(error.args[0], error)  # type: ignore[no-untyped-call]
-    orig.__cause__ = error
+    orig = dialect_error(error)
     wrapped = sqlalchemy.exc.DBAPIError.instance(
         None,
         None,
@@ -72,7 +87,7 @@ def server_error(
         AsyncAdapt_asyncpg_dbapi.Error,
         connection_invalidated=invalidated,
     )
-    assert type(wrapped) is sqlalchemy.exc.DBAPIError
+    assert isinstance(wrapped, sqlalchemy.exc.DBAPIError)
     return wrapped
 
 

@@ -2,10 +2,10 @@
 
 A database outage surfaces through SQLAlchemy over asyncpg in several shapes,
 depending on when it hits: a refused connect raises the raw ``OSError``, a
-connection killed mid-query the generic ``DBAPIError`` with the connection
+connection killed mid-query an ``OperationalError`` with the connection
 invalidated, an exhausted pool SQLAlchemy's own ``TimeoutError``, and a server
 that is full, starting up or shutting down answers a connect with an error that
-reaches the caller as the generic ``DBAPIError``, its SQLSTATE on ``orig``. Each
+reaches the caller as an ``OperationalError``, its SQLSTATE on ``orig``. Each
 is "retry later"; a programming or data error, and a server that refuses the
 configured credentials or database, are not.
 """
@@ -27,7 +27,7 @@ from mc_server_dashboard_api.core.adapters.database import (
     is_transient_database_error,
     translate_connect_outages,
 )
-from tests.core.fakes import interface_error, server_error
+from tests.core.fakes import dialect_error, interface_error, server_error
 
 
 def _dbapi(cls: type[sqlalchemy.exc.DBAPIError], *, invalidated: bool) -> Exception:
@@ -79,8 +79,9 @@ def test_no_asyncpg_class_is_an_outage_by_type() -> None:
             _dbapi(sqlalchemy.exc.DBAPIError, invalidated=False),
             id="dbapi-live-connection",
         ),
-        # Neither type is an outage by itself (#4010): the 2.1 dialect maps
-        # nothing to ``OperationalError``, and an ``InterfaceError`` on a live
+        # Neither type is an outage by itself (#4010): the 2.1 dialect raises a
+        # deadlock, a serialization failure or a cancelled statement as
+        # ``OperationalError`` too, and an ``InterfaceError`` on a live
         # connection is a fault of the caller or its configuration.
         pytest.param(
             _dbapi(sqlalchemy.exc.OperationalError, invalidated=False),
@@ -222,31 +223,22 @@ async def test_an_unreachable_database_raises_a_transient_error() -> None:
     assert is_transient_database_error(caught.value) is True
 
 
-def _dialect_error(error: asyncpg.PostgresError) -> Exception:
-    # What the dialect's connect raises when the server refuses it: its own
-    # ``Error``, carrying the SQLSTATE, which SQLAlchemy wraps only after the
-    # hook has seen it.
-    orig: Exception = AsyncAdapt_asyncpg_dbapi.Error(error.args[0], error)  # type: ignore[no-untyped-call]
-    orig.__cause__ = error
-    return orig
-
-
 @pytest.mark.parametrize(
     ("error", "outage"),
     [
         pytest.param(ConnectionRefusedError(111, "refused"), True, id="refused"),
         pytest.param(
-            _dialect_error(asyncpg.TooManyConnectionsError("too many clients")),
+            dialect_error(asyncpg.TooManyConnectionsError("too many clients")),
             True,
             id="53300-full",
         ),
         pytest.param(
-            _dialect_error(asyncpg.CannotConnectNowError("starting up")),
+            dialect_error(asyncpg.CannotConnectNowError("starting up")),
             True,
             id="57P03-starting-up",
         ),
         pytest.param(
-            _dialect_error(
+            dialect_error(
                 asyncpg.InvalidPasswordError("password authentication failed")
             ),
             False,
@@ -279,7 +271,7 @@ async def test_the_connect_hook_types_an_outage_alone(
         assert type(caught.value) is DatabaseConnectError
         assert caught.value.__cause__ is error
     else:
-        assert type(caught.value) is sqlalchemy.exc.DBAPIError
+        assert type(caught.value) is sqlalchemy.exc.OperationalError
         assert caught.value.orig is error
 
 

@@ -2,7 +2,9 @@
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set; skipped otherwise (TESTING.md
 Section 5). It checks the shape the unit tests' ``server_error`` fake builds
-against what the driver really raises.
+against what the driver really raises: since SQLAlchemy 2.1.10, an
+``OperationalError`` over the dialect's own ``OperationalError``, which carries
+the SQLSTATE and has asyncpg's error as its cause.
 """
 
 from __future__ import annotations

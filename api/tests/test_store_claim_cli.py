@@ -174,7 +174,7 @@ def _unmigrated() -> sqlalchemy.exc.ProgrammingError:
             server_error(
                 asyncpg.InvalidCatalogNameError('database "mcsd" does not exist')
             ),
-            'DBAPIError: database "mcsd" does not exist',
+            'ProgrammingError: database "mcsd" does not exist',
             id="unknown-database",
         ),
         pytest.param(
@@ -183,7 +183,7 @@ def _unmigrated() -> sqlalchemy.exc.ProgrammingError:
                     'password authentication failed for user "mcsd"'
                 )
             ),
-            'DBAPIError: password authentication failed for user "mcsd"',
+            'OperationalError: password authentication failed for user "mcsd"',
             id="wrong-password",
         ),
         pytest.param(
