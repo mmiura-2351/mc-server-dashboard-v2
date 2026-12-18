@@ -69,9 +69,9 @@ async def test_a_database_with_no_connection_slot_left_is_transient() -> None:
             first_error.add_note(f"dropping role {role} failed too: {cleanup_error!r}")
 
     orig = caught.value.orig
-    assert type(caught.value) is sqlalchemy.exc.DBAPIError
+    assert type(caught.value) is sqlalchemy.exc.OperationalError
     assert caught.value.connection_invalidated is False
-    assert type(orig) is AsyncAdapt_asyncpg_dbapi.Error
+    assert type(orig) is AsyncAdapt_asyncpg_dbapi.OperationalError
     assert orig.sqlstate == "53300"
     assert type(orig.__cause__) is asyncpg.TooManyConnectionsError
     assert is_transient_database_error(caught.value) is True
