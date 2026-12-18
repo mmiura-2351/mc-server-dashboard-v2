@@ -24,6 +24,9 @@ describe("serverSettingsErrorPresentation", () => {
     ["config_invalid_shape", "serverDetail.error.configInvalidShape"],
     // A save whose server.properties rewrite would pass 4 MiB (#5125).
     ["file_too_large", "serverDetail.error.propertiesTooLarge"],
+    // A save after which an older Java would read a platform-managed key
+    // otherwise (#5128).
+    ["platform_managed_key", "serverDetail.error.platformManagedKey"],
     // A save, delete or export the stop's Worker still holds the server for
     // (#3998): one neutral message, not the delete's own words (#4003).
     ["server_assigned", "common.serverAssigned"],

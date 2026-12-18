@@ -40,12 +40,12 @@ from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, Se
 
 _PROPERTIES_REL_PATH = "server.properties"
 
-# The thread that check runs on. A pool of its own, as a large request body's
-# parse has (http_request_text), so a storm of crafted files, each seconds of
-# parsing for every Java the guard reads it as (issue #5050), queues only behind
-# itself and never fills asyncio's default executor, which the fs Storage and
-# the sweep run on. One thread, so the storm takes no more of the GIL than one
-# check does.
+# The thread :func:`refuse_platform_key_change` compares on. A pool of its own,
+# as a large request body's parse has (http_request_text), so a storm of
+# crafted files, each seconds of parsing for every Java the guard reads it as
+# (issue #5050), queues only behind itself and never fills asyncio's default
+# executor, which the fs Storage and the sweep run on. One thread, so the storm
+# takes no more of the GIL than one check does.
 _PROPERTIES_GUARD_EXECUTOR = ThreadPoolExecutor(
     max_workers=1, thread_name_prefix="properties-guard"
 )
