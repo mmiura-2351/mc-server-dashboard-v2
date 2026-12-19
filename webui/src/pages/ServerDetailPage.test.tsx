@@ -2102,14 +2102,34 @@ describe("ServerDetailPage a server whose world a host holds damaged (#3204)", (
       );
     });
 
+    // The hold stands while the administrator recovers the world, after it
+    // has left the host, so the notice does not say where the world is now
+    // or that it is damaged now (#5139).
     expect(
-      await screen.findByText(t("serverDetail.workingSetTorn.title")),
+      await screen.findByText("Cannot start: the world was found damaged"),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        t("serverDetail.workingSetTorn.body", { worker: shortId("worker-b") }),
+        `A region check found damaged region files in this server's world on host ${shortId("worker-b")}. The server cannot be started on any host until a platform administrator has recovered the world. This notice clears once they clear the hold.`,
       ),
     ).toBeInTheDocument();
+    try {
+      act(() => {
+        setLanguage("ja");
+      });
+      expect(
+        screen.getByText("起動できません: ワールドの破損が見つかりました"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          `リージョンチェックで、ホスト ${shortId("worker-b")} 上のこのサーバーのワールドに破損したリージョンファイルが見つかりました。プラットフォーム管理者がワールドを復旧するまで、このサーバーはどのホストでも起動できません。この表示は、管理者が保留を解除すると消えます。`,
+        ),
+      ).toBeInTheDocument();
+    } finally {
+      act(() => {
+        setLanguage("en");
+      });
+    }
     expect(
       screen.queryByText(t("serverDetail.workingSet.corrupt.title")),
     ).not.toBeInTheDocument();

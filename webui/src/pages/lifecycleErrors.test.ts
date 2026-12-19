@@ -73,20 +73,22 @@ describe("lifecycleErrorMessage", () => {
     },
   );
 
-  // A start or a restart whose world on the host is damaged (issue #3204): the
-  // host neither boots it nor replaces it, and only a platform administrator
-  // can recover it, so the message says that, in both locales.
+  // A start or a restart refused for a world a region check found damaged
+  // (issue #3204): only a platform administrator can recover it, so the
+  // message says that, in both locales. A start is refused this way during
+  // that recovery too, after the world has left the host, so the message does
+  // not say where the world is now (#5139).
   it.each([undefined, "start", "restart"] as const)(
     "maps a 409 working_set_torn to the recovery-by-an-administrator message (action %s)",
     (action) => {
       const error = new ApiError(409, { reason: "working_set_torn" });
       const key = lifecycleErrorMessage(error, action);
       expect(key).toBe("dashboard.lifecycle.workingSetTorn");
-      expect(en[key]).toMatch(
-        /^Could not start: the server's world on its host is damaged\..*until a platform administrator has recovered the world\.$/,
+      expect(en[key]).toBe(
+        "Could not start: a region check found damaged region files in the server's world. The server cannot start until a platform administrator has recovered the world.",
       );
-      expect(ja[key]).toMatch(
-        /^起動できませんでした: サーバーホスト上のワールドが破損しています。.*プラットフォーム管理者がワールドを復旧するまでサーバーを起動しません。$/,
+      expect(ja[key]).toBe(
+        "起動できませんでした: リージョンチェックで、サーバーのワールドに破損したリージョンファイルが見つかりました。プラットフォーム管理者がワールドを復旧するまで、サーバーは起動できません。",
       );
     },
   );
