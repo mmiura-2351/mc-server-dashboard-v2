@@ -20,10 +20,12 @@ import errno
 import io
 import json
 import logging
+import os
 import re
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Annotated, Any, BinaryIO
 
 import anyio
@@ -313,14 +315,18 @@ def _missing(*names: str) -> list[dict[str, Any]]:
     ]
 
 
-class _EIOFile(io.BytesIO):
-    """A spool whose every write and rewind fails with ``EIO``."""
+class _FailingFile(io.BytesIO):
+    """A spool whose every write and rewind fails with ``code``."""
+
+    def __init__(self, code: int) -> None:
+        super().__init__()
+        self._code = code
 
     def write(self, data: Any) -> int:
-        raise OSError(errno.EIO, "Input/output error")
+        raise OSError(self._code, os.strerror(self._code))
 
     def seek(self, *args: Any) -> int:
-        raise OSError(errno.EIO, "Input/output error")
+        raise OSError(self._code, os.strerror(self._code))
 
 
 @dataclass
@@ -480,12 +486,25 @@ _CASES: dict[str, _Case] = {
             "insufficient_storage",
         ],
     ),
+    # Changed (issue #5056), as 15-enospc: a full quota is a full disk.
+    "15-edquot": _Case(
+        _sent(*_GOOD),
+        507,
+        "insufficient_storage",
+        spool=partial(_FailingFile, errno.EDQUOT),
+        logs=[
+            "WARNING upload POST /items/{item_id}: EDQUOT spooling a file part into "
+            + tempfile.gettempdir(),
+            "INFO upload refused: POST /items/{item_id} answered 507 "
+            "insufficient_storage",
+        ],
+    ),
     # Changed (issue #5056): 400 bad_request, with nothing logged.
     "16-eio": _Case(
         _sent(*_GOOD),
         500,
         "internal_error",
-        spool=_EIOFile,
+        spool=partial(_FailingFile, errno.EIO),
         logs=["ERROR unhandled exception serving POST /items/1 (traceback)"],
     ),
     "17-required-absent": _Case(
@@ -737,7 +756,11 @@ def _exits() -> dict[str, tuple[Callable[[], BinaryIO], list[Message], dict[str,
             _MULTIPART,
         ),
         "507-full-disk": (_spool_on_a_full_disk, _sent(*_GOOD), _MULTIPART),
-        "500-other-errno": (_EIOFile, _sent(*_GOOD), _MULTIPART),
+        "500-other-errno": (
+            partial(_FailingFile, errno.EIO),
+            _sent(*_GOOD),
+            _MULTIPART,
+        ),
         "400-client-disconnects": (
             _REAL_SPOOL,
             _body([_FILE_THEN], disconnect=True),
