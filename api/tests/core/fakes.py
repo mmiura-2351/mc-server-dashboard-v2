@@ -49,20 +49,33 @@ class RecordingSleep:
         await asyncio.Event().wait()
 
 
+# The dialect's error class for each SQLSTATE class the tests raise. Since
+# SQLAlchemy 2.1.10 (#13636) it maps an SQLSTATE class to the PEP 249 class
+# psycopg uses, and a real server gives these
+# (tests/integration/test_transient_database_error.py): a connection exception
+# (08), a refused login (28), a rolled-back transaction (40), a full server (53)
+# and an operator's intervention (57) are ``OperationalError``; an unknown
+# database (3D) and an unknown column (42) are ``ProgrammingError``.
+_DIALECT_ERRORS: dict[str, type[Exception]] = {
+    "08": AsyncAdapt_asyncpg_dbapi.OperationalError,
+    "28": AsyncAdapt_asyncpg_dbapi.OperationalError,
+    "3D": AsyncAdapt_asyncpg_dbapi.ProgrammingError,
+    "40": AsyncAdapt_asyncpg_dbapi.OperationalError,
+    "42": AsyncAdapt_asyncpg_dbapi.ProgrammingError,
+    "53": AsyncAdapt_asyncpg_dbapi.OperationalError,
+    "57": AsyncAdapt_asyncpg_dbapi.OperationalError,
+}
+
+
 def dialect_error(error: asyncpg.PostgresError) -> Exception:
     """What the 2.1 dialect makes of ``error`` before SQLAlchemy wraps it.
 
     Built the way the dialect builds it (#3995): asyncpg's error becomes the
-    dialect's own error class for its SQLSTATE's class (SQLAlchemy 2.1.10), found
-    in the dialect's own table, which carries its SQLSTATE and has asyncpg's error
-    as its cause. A full server, 53300, is ``OperationalError``; an unknown
-    database, 3D000, ``ProgrammingError``.
+    dialect's error class for its SQLSTATE's class (``_DIALECT_ERRORS``), which
+    carries the SQLSTATE and has asyncpg's error as its cause.
     """
 
-    # The dialect's adapter and its error classes are untyped.
-    table = AsyncAdapt_asyncpg_dbapi(asyncpg)._asyncpg_error_translate  # type: ignore[no-untyped-call]
-    cls = next(table[c] for c in type(error).__mro__ if c in table)
-    orig: Exception = cls(error.args[0], error)
+    orig = _DIALECT_ERRORS[error.sqlstate[:2]](error.args[0], error)
     orig.__cause__ = error
     return orig
 
