@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 from unittest.mock import patch
 
+import pytest
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from mc_server_dashboard_api.core.adapters.database import create_engine
@@ -59,12 +60,20 @@ def test_create_engine_uses_defaults_when_not_supplied() -> None:
         assert "pool_timeout" not in kwargs
 
 
-def test_the_pool_logs_under_sqlalchemys_namespace() -> None:
+def test_the_pool_logs_under_sqlalchemys_namespace(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     # The engines' pool subclass (issue #4042) logs as the stock pool does, so
     # its INFO lines stay under SQLAlchemy's quiet logger rather than the app's.
+    # Disposing of a pool logs at INFO.
     engine = create_engine("postgresql+asyncpg://u:p@h/db")
 
-    # A plain ``Logger`` while the engine does not echo.
-    logger = engine.pool.logger
-    assert isinstance(logger, logging.Logger)
-    assert logger.name == "sqlalchemy.pool.impl.AsyncAdaptedQueuePool"
+    with caplog.at_level(logging.INFO):
+        engine.pool.dispose()
+    assert caplog.records == []
+
+    with caplog.at_level(logging.INFO, logger="sqlalchemy.pool"):
+        engine.pool.dispose()
+    assert {(r.name, r.levelno) for r in caplog.records} == {
+        ("sqlalchemy.pool.impl.AsyncAdaptedQueuePool", logging.INFO)
+    }
