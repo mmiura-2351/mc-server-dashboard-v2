@@ -17,7 +17,6 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
-from sqlalchemy.pool import QueuePool
 
 from mc_server_dashboard_api.core.adapters.database import create_session_factory
 from mc_server_dashboard_api.servers.adapters.backup_store import (
@@ -35,6 +34,7 @@ from mc_server_dashboard_api.servers.domain.backup import (
 )
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
+from tests.core.fakes import CheckedOutConnections
 from tests.integration.test_integrity_sweep import (  # noqa: F401
     _put_backup,
     _seed_server,
@@ -73,6 +73,7 @@ async def test_a_listing_whose_size_probe_hangs_holds_no_pool_connection(
     engine: AsyncEngine,  # noqa: F811
     tmp_path: Path,
 ) -> None:
+    checked_out = CheckedOutConnections(engine)
     community, server = await _seed_server(engine)
     factory = create_session_factory(engine)
     storage = FsStorage(tmp_path)
@@ -101,8 +102,7 @@ async def test_a_listing_whose_size_probe_hangs_holds_no_pool_connection(
     )
     try:
         await store.probing.wait()
-        assert isinstance(engine.pool, QueuePool)
-        checked_out_while_probing = engine.pool.checkedout()
+        checked_out_while_probing = checked_out.count
     finally:
         store.release.set()
     listed = await listing

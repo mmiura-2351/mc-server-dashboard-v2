@@ -8,14 +8,13 @@ import socket
 import socketserver
 import threading
 import time
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from typing import Any
 
 import asyncpg
 import sqlalchemy.exc
-from sqlalchemy import make_url
+from sqlalchemy import event, make_url
 from sqlalchemy.ext.asyncio import AsyncEngine
-from sqlalchemy.pool import QueuePool
 
 from mc_server_dashboard_api.core.adapters.database import create_engine
 
@@ -52,7 +51,7 @@ class RecordingSleep:
 # The asyncpg dialect's DB-API module, through the documented
 # ``URL.get_dialect`` and ``Dialect.import_dbapi``: production reaches the same
 # module as ``dialect.loaded_dbapi``.
-_DBAPI = make_url("postgresql+asyncpg://").get_dialect().import_dbapi()
+DBAPI = make_url("postgresql+asyncpg://").get_dialect().import_dbapi()
 
 # The dialect's error class for each SQLSTATE class the tests raise. Since
 # SQLAlchemy 2.1.10 (#13636) it maps an SQLSTATE class to the PEP 249 class
@@ -62,14 +61,42 @@ _DBAPI = make_url("postgresql+asyncpg://").get_dialect().import_dbapi()
 # and an operator's intervention (57) are ``OperationalError``; an unknown
 # database (3D) and an unknown column (42) are ``ProgrammingError``.
 _DIALECT_ERRORS: dict[str, type[Exception]] = {
-    "08": _DBAPI.OperationalError,
-    "28": _DBAPI.OperationalError,
-    "3D": _DBAPI.ProgrammingError,
-    "40": _DBAPI.OperationalError,
-    "42": _DBAPI.ProgrammingError,
-    "53": _DBAPI.OperationalError,
-    "57": _DBAPI.OperationalError,
+    "08": DBAPI.OperationalError,
+    "28": DBAPI.OperationalError,
+    "3D": DBAPI.ProgrammingError,
+    "40": DBAPI.OperationalError,
+    "42": DBAPI.ProgrammingError,
+    "53": DBAPI.OperationalError,
+    "57": DBAPI.OperationalError,
 }
+
+# The SQLAlchemy class that wraps each of the dialect's error classes. SQLAlchemy
+# documents it as the ``DBAPIError`` subclass of the same name, and
+# ``DBAPIError`` itself for ``Error``.
+_WRAPPERS: dict[type[Exception], type[sqlalchemy.exc.DBAPIError]] = {
+    DBAPI.Error: sqlalchemy.exc.DBAPIError,
+    DBAPI.InterfaceError: sqlalchemy.exc.InterfaceError,
+    DBAPI.OperationalError: sqlalchemy.exc.OperationalError,
+    DBAPI.ProgrammingError: sqlalchemy.exc.ProgrammingError,
+}
+
+
+def wrap_dialect_error(
+    orig: Exception,
+    *,
+    statement: str | None = None,
+    params: Sequence[object] | None = None,
+    invalidated: bool = False,
+) -> sqlalchemy.exc.DBAPIError:
+    """What SQLAlchemy raises over the dialect's error ``orig``.
+
+    Its class for ``orig`` (``_WRAPPERS``), built through its documented
+    constructor, with the statement and its parameters when one failed.
+    """
+
+    return _WRAPPERS[type(orig)](
+        statement, params, orig, connection_invalidated=invalidated
+    )
 
 
 def dialect_error(error: asyncpg.PostgresError) -> Exception:
@@ -77,7 +104,7 @@ def dialect_error(error: asyncpg.PostgresError) -> Exception:
 
     Built the way the dialect builds it (#3995): asyncpg's error becomes the
     dialect's error class for its SQLSTATE's class (``_DIALECT_ERRORS``), which
-    carries the SQLSTATE and has asyncpg's error as its cause.
+    has asyncpg's error as its cause and its driver exception.
     """
 
     orig = _DIALECT_ERRORS[error.sqlstate[:2]](error.args[0], error)
@@ -97,16 +124,7 @@ def server_error(
     A connection lost mid-query is the same shape with ``invalidated``.
     """
 
-    orig = dialect_error(error)
-    wrapped = sqlalchemy.exc.DBAPIError.instance(
-        None,
-        None,
-        orig,
-        _DBAPI.Error,
-        connection_invalidated=invalidated,
-    )
-    assert isinstance(wrapped, sqlalchemy.exc.DBAPIError)
-    return wrapped
+    return wrap_dialect_error(dialect_error(error), invalidated=invalidated)
 
 
 def interface_error(
@@ -120,15 +138,9 @@ def interface_error(
     concurrency bug; "connection is closed" comes with ``invalidated``.
     """
 
-    orig = _DBAPI.InterfaceError(error.args[0], error)
+    orig = DBAPI.InterfaceError(error.args[0], error)
     orig.__cause__ = error
-    wrapped = sqlalchemy.exc.DBAPIError.instance(
-        None,
-        None,
-        orig,
-        _DBAPI.Error,
-        connection_invalidated=invalidated,
-    )
+    wrapped = wrap_dialect_error(orig, invalidated=invalidated)
     assert type(wrapped) is sqlalchemy.exc.InterfaceError
     return wrapped
 
@@ -245,15 +257,39 @@ class RecordingEngines:
 
     def __init__(self) -> None:
         self.engines: list[AsyncEngine] = []
+        self._kwargs: list[dict[str, Any]] = []
 
     def __call__(self, url: str, **kwargs: Any) -> AsyncEngine:
         engine = create_engine(url, **kwargs)
         self.engines.append(engine)
+        self._kwargs.append(kwargs)
         return engine
 
-    def pool_timeouts(self) -> list[float]:
-        """Each engine's wait for a free connection (issue #4051), in order."""
+    def pool_timeouts(self) -> list[object]:
+        """Each engine's wait for a free connection (issue #4051), in order.
 
-        pools = [engine.pool for engine in self.engines]
-        assert all(isinstance(pool, QueuePool) for pool in pools)
-        return [pool.timeout() for pool in pools if isinstance(pool, QueuePool)]
+        The ``pool_timeout`` it was built with: ``create_engine`` hands it to
+        SQLAlchemy (tests/core/test_create_engine_pool.py), which documents no
+        way to read it back from the pool.
+        """
+
+        return [kwargs.get("pool_timeout") for kwargs in self._kwargs]
+
+
+class CheckedOutConnections:
+    """How many connections ``engine``'s pool has handed out and not had back.
+
+    Counted from when this is made, by the pool's documented ``checkout`` and
+    ``checkin`` events, so make it while no connection is out.
+    """
+
+    def __init__(self, engine: AsyncEngine) -> None:
+        self.count = 0
+        event.listen(engine.sync_engine, "checkout", self._checked_out)
+        event.listen(engine.sync_engine, "checkin", self._checked_in)
+
+    def _checked_out(self, *_: object) -> None:
+        self.count += 1
+
+    def _checked_in(self, *_: object) -> None:
+        self.count -= 1

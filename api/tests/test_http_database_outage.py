@@ -24,7 +24,6 @@ import sqlalchemy.exc
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
-from sqlalchemy.dialects.postgresql.asyncpg import AsyncAdapt_asyncpg_dbapi
 
 from mc_server_dashboard_api import http_problem
 from mc_server_dashboard_api.app import create_app
@@ -40,12 +39,14 @@ from mc_server_dashboard_api.identity.application.authenticate_request import (
 )
 from tests.client_utils import enter_client
 from tests.core.fakes import (
+    RecordingEngines,
     black_hole_database,
     dialect_error,
     first_failure,
     interface_error,
     server_error,
     silent_database,
+    wrap_dialect_error,
 )
 from tests.identity.fakes import (
     FakeClock,
@@ -295,11 +296,10 @@ def test_the_warning_names_the_cause_and_not_the_statement(
     orig = dialect_error(
         asyncpg.TooManyConnectionsError("sorry, too many clients already")
     )
-    wrapped = sqlalchemy.exc.DBAPIError.instance(
-        "SELECT * FROM app_user WHERE email = $1",
-        ("someone@example.com",),
+    wrapped = wrap_dialect_error(
         orig,
-        AsyncAdapt_asyncpg_dbapi.Error,
+        statement="SELECT * FROM app_user WHERE email = $1",
+        params=("someone@example.com",),
     )
     assert "[SQL:" in str(wrapped)
 
@@ -468,12 +468,13 @@ def test_each_app_engine_bounds_a_query_the_server_never_answers(
     assert is_transient_database_error(error) is True
 
 
-@pytest.mark.parametrize("engine", ["engine", "assignment_fence_engine"])
 def test_each_app_engine_bounds_its_wait_for_a_free_connection(
-    monkeypatch: pytest.MonkeyPatch, engine: str
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # The configured wait, not SQLAlchemy's 30 s (issue #4051). A wait that runs
     # out answers 503 (tests/integration/test_pool_timeout.py).
+    engines = RecordingEngines()
+    monkeypatch.setattr("mc_server_dashboard_api.app.create_engine", engines)
     client = _bounded_client(
         monkeypatch,
         "postgresql+asyncpg://u:p@127.0.0.1:5/none",
@@ -482,4 +483,5 @@ def test_each_app_engine_bounds_its_wait_for_a_free_connection(
     app = client.app
     assert isinstance(app, FastAPI)
 
-    assert getattr(app.state, engine).pool.timeout() == float(_BOUND)
+    assert engines.engines == [app.state.engine, app.state.assignment_fence_engine]
+    assert engines.pool_timeouts() == [float(_BOUND), float(_BOUND)]

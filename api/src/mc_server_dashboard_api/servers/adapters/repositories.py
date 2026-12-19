@@ -1486,7 +1486,7 @@ class SqlAlchemyServerRepository(ServerRepository):
         ids = bindparam(
             "server_ids",
             [sid.value for sid in server_ids],
-            type_=ARRAY(ServerModel.id.type),
+            type_=ARRAY(ServerModel.id.expression.type),
         )
         stmt = select(ServerModel.id).where(ServerModel.id == any_(ids))
         rows = (await self._session.execute(stmt)).scalars().all()
