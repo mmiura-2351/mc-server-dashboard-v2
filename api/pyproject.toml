@@ -721,6 +721,7 @@ forbidden_modules = [
     "mc_server_dashboard_api.http_range",
     "mc_server_dashboard_api.http_request_text",
     "mc_server_dashboard_api.http_streaming",
+    "mc_server_dashboard_api.http_upload",
     "mc_server_dashboard_api.integrity_sweep_cli",
     "mc_server_dashboard_api.logging",
     "mc_server_dashboard_api.middleware",
