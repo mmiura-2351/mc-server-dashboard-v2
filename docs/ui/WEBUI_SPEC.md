@@ -1324,13 +1324,19 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - A server whose last snapshot was refused because a region check found
   corrupt region files in the Worker's world (`working_set_condition` with
   `reason` `working_set_corrupt`: the Worker's check before it packs, or the
-  data plane's) shows the same kind of notice, titled "Snapshots are refused:
-  region files are damaged" (#900). It says the latest snapshot was not saved
-  and why, that the stored copy is unchanged and each snapshot is refused until
-  this is resolved, and the recovery of [`STORAGE.md`](../app/STORAGE.md)
-  Section 8: stop the server; it then cannot start until a platform
-  administrator has recovered the world (runbook `STORAGE.md` Section 4.7,
-  #3204). The refusal names no files, so the notice lists none. It is cleared, and shown beside the "could
+  data plane's) shows the same kind of notice, titled "The latest snapshot was
+  refused: region files were damaged" (#900). It says the latest snapshot was
+  not saved because a region check found damaged region files in the server's
+  world, that a snapshot of a world with damaged region files is refused, and
+  the recovery of [`STORAGE.md`](../app/STORAGE.md) Section 8: if the world has
+  not been recovered yet, stop the server; a platform administrator then
+  recovers the world, after which the server can start again (runbook
+  `STORAGE.md` Section 4.7, #3204). It ends by saying that the notice clears
+  once a snapshot succeeds, so it can still show after the world is recovered.
+  A platform administrator's clear of the hold (below) leaves the condition,
+  so the notice shows both before the recovery and after it, until a snapshot
+  publish commits, and it says nothing that the recovery makes false (#4810).
+  The refusal names no files, so the notice lists none. It is cleared, and shown beside the "could
   not be confirmed" notice, as the one above.
 - A server a Worker holds with its world torn (`working_set_torn_worker_id`,
   #3204) shows a notice titled "Cannot start: the world on its host is
@@ -1339,7 +1345,7 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   host, that the host keeps that world as it is, since it may hold changes the
   saved copy lacks, that the server cannot be started on any host until a
   platform administrator has recovered the world, and that the notice clears
-  once they have. It does not hold Start, whose `409 working_set_torn` says the
+  once they clear the hold. It does not hold Start, whose `409 working_set_torn` says the
   same (7.4). It follows the server read, the snapshot and the
   `{working_set_torn_worker_id}` status frame (Section 2.6). Once the hold is
   cleared, the corrupt notice of a condition the server still carries shows
