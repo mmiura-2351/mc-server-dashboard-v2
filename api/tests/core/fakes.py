@@ -8,7 +8,7 @@ import socket
 import socketserver
 import threading
 import time
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from typing import Any
 
 import asyncpg
@@ -52,7 +52,7 @@ class RecordingSleep:
 # The asyncpg dialect's DB-API module, through the documented
 # ``URL.get_dialect`` and ``Dialect.import_dbapi``: production reaches the same
 # module as ``dialect.loaded_dbapi``.
-_DBAPI = make_url("postgresql+asyncpg://").get_dialect().import_dbapi()
+DBAPI = make_url("postgresql+asyncpg://").get_dialect().import_dbapi()
 
 # The dialect's error class for each SQLSTATE class the tests raise. Since
 # SQLAlchemy 2.1.10 (#13636) it maps an SQLSTATE class to the PEP 249 class
@@ -62,14 +62,42 @@ _DBAPI = make_url("postgresql+asyncpg://").get_dialect().import_dbapi()
 # and an operator's intervention (57) are ``OperationalError``; an unknown
 # database (3D) and an unknown column (42) are ``ProgrammingError``.
 _DIALECT_ERRORS: dict[str, type[Exception]] = {
-    "08": _DBAPI.OperationalError,
-    "28": _DBAPI.OperationalError,
-    "3D": _DBAPI.ProgrammingError,
-    "40": _DBAPI.OperationalError,
-    "42": _DBAPI.ProgrammingError,
-    "53": _DBAPI.OperationalError,
-    "57": _DBAPI.OperationalError,
+    "08": DBAPI.OperationalError,
+    "28": DBAPI.OperationalError,
+    "3D": DBAPI.ProgrammingError,
+    "40": DBAPI.OperationalError,
+    "42": DBAPI.ProgrammingError,
+    "53": DBAPI.OperationalError,
+    "57": DBAPI.OperationalError,
 }
+
+# The SQLAlchemy class that wraps each of the dialect's error classes. SQLAlchemy
+# documents it as the ``DBAPIError`` subclass of the same name, and
+# ``DBAPIError`` itself for ``Error``.
+_WRAPPERS: dict[type[Exception], type[sqlalchemy.exc.DBAPIError]] = {
+    DBAPI.Error: sqlalchemy.exc.DBAPIError,
+    DBAPI.InterfaceError: sqlalchemy.exc.InterfaceError,
+    DBAPI.OperationalError: sqlalchemy.exc.OperationalError,
+    DBAPI.ProgrammingError: sqlalchemy.exc.ProgrammingError,
+}
+
+
+def wrap_dialect_error(
+    orig: Exception,
+    *,
+    statement: str | None = None,
+    params: Sequence[object] | None = None,
+    invalidated: bool = False,
+) -> sqlalchemy.exc.DBAPIError:
+    """What SQLAlchemy raises over the dialect's error ``orig``.
+
+    Its class for ``orig`` (``_WRAPPERS``), built through its documented
+    constructor, with the statement and its parameters when one failed.
+    """
+
+    return _WRAPPERS[type(orig)](
+        statement, params, orig, connection_invalidated=invalidated
+    )
 
 
 def dialect_error(error: asyncpg.PostgresError) -> Exception:
@@ -97,16 +125,7 @@ def server_error(
     A connection lost mid-query is the same shape with ``invalidated``.
     """
 
-    orig = dialect_error(error)
-    wrapped = sqlalchemy.exc.DBAPIError.instance(
-        None,
-        None,
-        orig,
-        _DBAPI.Error,
-        connection_invalidated=invalidated,
-    )
-    assert isinstance(wrapped, sqlalchemy.exc.DBAPIError)
-    return wrapped
+    return wrap_dialect_error(dialect_error(error), invalidated=invalidated)
 
 
 def interface_error(
@@ -120,15 +139,9 @@ def interface_error(
     concurrency bug; "connection is closed" comes with ``invalidated``.
     """
 
-    orig = _DBAPI.InterfaceError(error.args[0], error)
+    orig = DBAPI.InterfaceError(error.args[0], error)
     orig.__cause__ = error
-    wrapped = sqlalchemy.exc.DBAPIError.instance(
-        None,
-        None,
-        orig,
-        _DBAPI.Error,
-        connection_invalidated=invalidated,
-    )
+    wrapped = wrap_dialect_error(orig, invalidated=invalidated)
     assert type(wrapped) is sqlalchemy.exc.InterfaceError
     return wrapped
 

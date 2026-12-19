@@ -28,7 +28,6 @@ from pathlib import Path
 import asyncpg
 import pytest
 import sqlalchemy.exc
-from sqlalchemy.dialects.postgresql.asyncpg import AsyncAdapt_asyncpg_dbapi
 
 from mc_server_dashboard_api import store_claim_cli
 from mc_server_dashboard_api.config import load_settings
@@ -36,11 +35,13 @@ from mc_server_dashboard_api.core.adapters.database import is_transient_database
 from mc_server_dashboard_api.storage.adapters import ownership as ownership_module
 from mc_server_dashboard_api.storage.adapters.ownership import OWNER_MARKER
 from tests.core.fakes import (
+    DBAPI,
     RecordingEngines,
     black_hole_database,
     first_failure,
     server_error,
     silent_database,
+    wrap_dialect_error,
 )
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 
@@ -149,12 +150,9 @@ def _unmigrated() -> sqlalchemy.exc.ProgrammingError:
     # What the dialect raises for the installation read on a database that was
     # never migrated: its message carries the statement and a URL over 4 lines.
     error = asyncpg.UndefinedTableError('relation "installation" does not exist')
-    orig = AsyncAdapt_asyncpg_dbapi.ProgrammingError(error.args[0], error)  # type: ignore[no-untyped-call]
-    wrapped = sqlalchemy.exc.DBAPIError.instance(
-        "SELECT installation.id \nFROM installation",
-        (),
-        orig,
-        AsyncAdapt_asyncpg_dbapi.Error,
+    orig = DBAPI.ProgrammingError(error.args[0], error)
+    wrapped = wrap_dialect_error(
+        orig, statement="SELECT installation.id \nFROM installation", params=()
     )
     assert type(wrapped) is sqlalchemy.exc.ProgrammingError
     return wrapped

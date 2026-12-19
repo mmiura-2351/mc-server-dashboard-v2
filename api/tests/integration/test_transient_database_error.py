@@ -16,12 +16,12 @@ import asyncpg
 import pytest
 import sqlalchemy.exc
 from sqlalchemy import make_url, text
-from sqlalchemy.dialects.postgresql.asyncpg import AsyncAdapt_asyncpg_dbapi
 
 from mc_server_dashboard_api.core.adapters.database import (
     create_engine,
     is_transient_database_error,
 )
+from tests.core.fakes import DBAPI
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -73,7 +73,7 @@ async def test_a_database_with_no_connection_slot_left_is_transient() -> None:
     orig = caught.value.orig
     assert type(caught.value) is sqlalchemy.exc.OperationalError
     assert caught.value.connection_invalidated is False
-    assert type(orig) is AsyncAdapt_asyncpg_dbapi.OperationalError
+    assert type(orig) is DBAPI.OperationalError
     assert orig.sqlstate == "53300"
     assert type(orig.__cause__) is asyncpg.TooManyConnectionsError
     assert is_transient_database_error(caught.value) is True

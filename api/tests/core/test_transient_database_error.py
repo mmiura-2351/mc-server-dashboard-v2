@@ -16,7 +16,6 @@ import asyncpg
 import pytest
 import sqlalchemy.exc
 from sqlalchemy import text
-from sqlalchemy.dialects.postgresql.asyncpg import AsyncAdapt_asyncpg_dbapi
 
 from mc_server_dashboard_api.core.adapters.database import (
     _TRANSIENT_ERRORS,
@@ -27,7 +26,13 @@ from mc_server_dashboard_api.core.adapters.database import (
     is_transient_database_error,
     translate_connect_outages,
 )
-from tests.core.fakes import dialect_error, interface_error, server_error
+from tests.core.fakes import (
+    DBAPI,
+    dialect_error,
+    interface_error,
+    server_error,
+    wrap_dialect_error,
+)
 
 
 def _dbapi(cls: type[sqlalchemy.exc.DBAPIError], *, invalidated: bool) -> Exception:
@@ -195,10 +200,8 @@ def test_a_protocol_violation_is_not_transient_in_any_shape() -> None:
 def test_an_error_with_no_sqlstate_is_not_transient() -> None:
     # The dialect's ``Error`` always has the attribute; with no server error
     # behind it, it is ``None``.
-    orig = AsyncAdapt_asyncpg_dbapi.Error("no server error")  # type: ignore[no-untyped-call]
-    wrapped = sqlalchemy.exc.DBAPIError.instance(
-        None, None, orig, AsyncAdapt_asyncpg_dbapi.Error
-    )
+    orig = DBAPI.Error("no server error")
+    wrapped = wrap_dialect_error(orig)
 
     assert orig.sqlstate is None
     assert is_transient_database_error(wrapped) is False

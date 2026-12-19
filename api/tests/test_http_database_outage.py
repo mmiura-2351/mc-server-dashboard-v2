@@ -24,7 +24,6 @@ import sqlalchemy.exc
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
-from sqlalchemy.dialects.postgresql.asyncpg import AsyncAdapt_asyncpg_dbapi
 
 from mc_server_dashboard_api import http_problem
 from mc_server_dashboard_api.app import create_app
@@ -46,6 +45,7 @@ from tests.core.fakes import (
     interface_error,
     server_error,
     silent_database,
+    wrap_dialect_error,
 )
 from tests.identity.fakes import (
     FakeClock,
@@ -295,11 +295,10 @@ def test_the_warning_names_the_cause_and_not_the_statement(
     orig = dialect_error(
         asyncpg.TooManyConnectionsError("sorry, too many clients already")
     )
-    wrapped = sqlalchemy.exc.DBAPIError.instance(
-        "SELECT * FROM app_user WHERE email = $1",
-        ("someone@example.com",),
+    wrapped = wrap_dialect_error(
         orig,
-        AsyncAdapt_asyncpg_dbapi.Error,
+        statement="SELECT * FROM app_user WHERE email = $1",
+        params=("someone@example.com",),
     )
     assert "[SQL:" in str(wrapped)
 
