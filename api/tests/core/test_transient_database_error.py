@@ -198,12 +198,10 @@ def test_a_protocol_violation_is_not_transient_in_any_shape() -> None:
 
 
 def test_an_error_with_no_sqlstate_is_not_transient() -> None:
-    # The dialect's ``Error`` always has the attribute; with no server error
-    # behind it, it is ``None``.
-    orig = DBAPI.Error("no server error")
-    wrapped = wrap_dialect_error(orig)
+    # The dialect's ``Error`` with no driver error, and so no SQLSTATE, behind
+    # it: SQLAlchemy's ``driver_exception`` raises for it.
+    wrapped = wrap_dialect_error(DBAPI.Error("no server error"))
 
-    assert orig.sqlstate is None
     assert is_transient_database_error(wrapped) is False
 
 

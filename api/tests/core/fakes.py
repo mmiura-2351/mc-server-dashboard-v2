@@ -104,7 +104,7 @@ def dialect_error(error: asyncpg.PostgresError) -> Exception:
 
     Built the way the dialect builds it (#3995): asyncpg's error becomes the
     dialect's error class for its SQLSTATE's class (``_DIALECT_ERRORS``), which
-    carries the SQLSTATE and has asyncpg's error as its cause.
+    has asyncpg's error as its cause and its driver exception.
     """
 
     orig = _DIALECT_ERRORS[error.sqlstate[:2]](error.args[0], error)

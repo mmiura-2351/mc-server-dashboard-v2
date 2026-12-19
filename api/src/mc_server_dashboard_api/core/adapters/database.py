@@ -173,7 +173,7 @@ class DatabaseTimeoutError(Exception):
 # translates it. A pool that cannot hand out a connection is SQLAlchemy's
 # ``TimeoutError``. A server that is full, starting up or shutting down answers a
 # connect with an error that reaches the caller as ``OperationalError``, its
-# SQLSTATE on ``orig`` (``_OUTAGE_SQLSTATES``), or as
+# SQLSTATE on the driver's error (``_OUTAGE_SQLSTATES``), or as
 # :class:`DatabaseConnectError` on an engine that translates it. A connection
 # lost mid-query, to a terminated backend or a server shutdown or crash, is an
 # ``OperationalError`` or an ``InterfaceError`` ("connection is closed") too,
@@ -216,6 +216,23 @@ def _is_outage_sqlstate(sqlstate: str | None) -> bool:
     )
 
 
+def _driver_sqlstate(
+    error: sqlalchemy.exc.DBAPIError | sqlalchemy.exc.EmulatedDBAPIException,
+) -> str | None:
+    """The SQLSTATE of the driver's error behind ``error``, if any.
+
+    SQLAlchemy documents the driver's error as ``driver_exception``, on its own
+    error and on the dialect's; asyncpg's carries the SQLSTATE. With no driver
+    error behind it, ``driver_exception`` raises ``ValueError``.
+    """
+
+    try:
+        driver_error = error.driver_exception
+    except ValueError:
+        return None
+    return getattr(driver_error, "sqlstate", None)
+
+
 def is_transient_database_error(exc: BaseException) -> bool:
     """Whether ``exc`` means the database is unavailable for now, not a bug.
 
@@ -228,7 +245,7 @@ def is_transient_database_error(exc: BaseException) -> bool:
         return True
     if not isinstance(exc, sqlalchemy.exc.DBAPIError):
         return False
-    sqlstate = getattr(exc.orig, "sqlstate", None)
+    sqlstate = _driver_sqlstate(exc)
     if sqlstate == _PROTOCOL_VIOLATION:
         return False
     return exc.connection_invalidated or _is_outage_sqlstate(sqlstate)
@@ -266,8 +283,8 @@ def translate_connect_outages(engine: AsyncEngine) -> None:
             return dialect.connect(*cargs, **cparams)
         except Exception as exc:
             if is_transient_database_error(exc) or (
-                isinstance(exc, dialect.loaded_dbapi.Error)
-                and _is_outage_sqlstate(getattr(exc, "sqlstate", None))
+                isinstance(exc, sqlalchemy.exc.EmulatedDBAPIException)
+                and _is_outage_sqlstate(_driver_sqlstate(exc))
             ):
                 raise DatabaseConnectError(f"{type(exc).__name__}: {exc}") from exc
             raise
