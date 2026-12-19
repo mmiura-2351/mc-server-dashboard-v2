@@ -154,7 +154,7 @@ build-backend = "hatchling.build"
 
 [tool.uv]
 # Match Docker and CI to preserve the lock format when re-locking (#3320).
-required-version = "==0.13.7"
+required-version = "==0.13.15"
 # Security override: force setuptools past PYSEC-2026-3447 (fixed in 83.0.0).
 # setuptools was transitive via grpcio-tools up to 1.85.x; 1.86.0 no longer
 # requires it, and nothing in uv.lock resolves it now. The constraint stays as
