@@ -1586,10 +1586,13 @@ server's first start.
   The DB keeps the tracked port and the file keeps the edit; the next `PATCH`
   that carries `game_port` or `config` while the server is at rest and no
   Worker holds it, or a restore, overwrites it. An edit to `server-port` or to
-  the RCON settings is also overwritten at the server's next start, and never
-  decides the published port. A `PATCH` whose `config`
-  changes the overrides or equals the stored config writes every stored
-  override back over a different value the file holds for its key, so an edit
+  the RCON settings is also overwritten at the server's next start, except in
+  the accepted residual of issue #5050, where the Java 7, 8 or 11 of a server up
+  to Minecraft 1.13.2 can still read the file's own line
+  ([`../app/CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 5,
+  `StartServer`). Such an edit never decides the published port. A `PATCH`
+  whose `config` changes the overrides or equals the stored config writes every
+  stored override back over a different value the file holds for its key, so an edit
   made in the file editor, or by the console (`/whitelist on|off` writes
   `white-list`), to an overridden key is reverted. Any other `PATCH` leaves
   the file's values for them alone.
