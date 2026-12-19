@@ -57,11 +57,12 @@ _PROPERTIES_REL_PATH = "server.properties"
 # - One thread each, so no two walks of large files run together. Each walk
 #   takes a share of the GIL from the event loop, and two or three at once
 #   lagged it by over a second. It also bounds the guard's memory, as only one
-#   large compare runs at a time. The most one compare of two 4 MiB files took,
-#   over every crafted shape tried, is the files plus about 210 MiB, and main's
-#   took about as much. The worst is one long platform value with an astral
-#   character escaped in it: that makes the value four bytes a character, and
-#   the guard holds it once for each reading of each file. Measured, not proven.
+#   large compare runs at a time. A compare's peak grows with the files: the
+#   guard holds a long platform value once for each reading of each file. For
+#   two 4 MiB files the most measured was about 235 MiB beyond them, for a long
+#   platform value of escapes and non-ASCII characters, and main measured within
+#   about 10 MiB of it on the same files. Measured, not proven, and the largest
+#   was not searched for.
 _SMALL_COMPARE_BYTES = 32 * 1024
 _SMALL_GUARD_EXECUTOR = ThreadPoolExecutor(
     max_workers=1, thread_name_prefix="properties-guard-small"
