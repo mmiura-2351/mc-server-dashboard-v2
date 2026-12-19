@@ -1984,14 +1984,14 @@ describe("ServerDetailPage a server whose snapshots are refused (#900)", () => {
     [
       "en",
       "corrupt",
-      "Snapshots are refused: region files are damaged",
-      /stop the server\. It then cannot start until a platform administrator has recovered the world\. This notice clears once a snapshot succeeds\./,
+      "The latest snapshot was refused: region files were damaged",
+      "The latest snapshot of this server was not saved, because a region check found damaged region files in the server's world. Snapshots of a world with damaged region files are refused. If the world has not been recovered yet, stop the server: a platform administrator then recovers the world, after which the server can start again. This notice clears once a snapshot succeeds, so it can still show after the world is recovered.",
     ],
     [
       "ja",
       "corrupt",
-      "スナップショットが拒否されています: リージョンファイルが破損しています",
-      /サーバーを停止してください。停止したサーバーは、プラットフォーム管理者がワールドを復旧するまで起動できません。この表示は、スナップショットが成功すると消えます。/,
+      "最新のスナップショットが拒否されました: リージョンファイルが破損していました",
+      "このサーバーの最新のスナップショットは保存されていません。リージョンチェックで、サーバーのワールドに破損したリージョンファイルが見つかったためです。破損したリージョンファイルがあるワールドのスナップショットは拒否されます。ワールドがまだ復旧されていない場合は、サーバーを停止してください。その後プラットフォーム管理者がワールドを復旧すると、サーバーを再び起動できます。この表示はスナップショットが成功すると消えるため、ワールドの復旧後も残っていることがあります。",
     ],
   ] as const)(
     "shows the notice with its recovery (%s, %s)",
@@ -2125,9 +2125,17 @@ describe("ServerDetailPage a server whose world a host holds damaged (#3204)", (
         screen.queryByText(t("serverDetail.workingSetTorn.title")),
       ).not.toBeInTheDocument(),
     );
-    expect(
-      screen.getByText(t("serverDetail.workingSet.corrupt.title")),
-    ).toBeInTheDocument();
+    // The clear leaves the condition, so the corrupt notice is back until a
+    // snapshot publishes. The world was recovered and the server can start,
+    // so the notice claims no damage now, no untouched saved copy, and no
+    // block on the start (#4810).
+    const notice = screen.getByText(
+      t("serverDetail.workingSet.corrupt.title"),
+    ).parentElement;
+    expect(notice?.textContent).not.toMatch(/are damaged|unchanged|cannot/);
+    expect(notice?.textContent).toMatch(
+      /can still show after the world is recovered\.$/,
+    );
   });
 });
 
