@@ -6,6 +6,7 @@ import json
 import random
 import shutil
 import subprocess
+import tracemalloc
 from collections.abc import Callable
 from pathlib import Path
 
@@ -1446,6 +1447,32 @@ def test_the_seed_password_does_not_change_what_an_older_java_reads(
         )
         answers.add(tuple(changed))
     assert answers == {()}
+
+
+def test_a_comparison_holds_a_few_times_one_file() -> None:
+    # One-character lines and a \u cut off at the end make the guard read both
+    # files as written and as a start leaves them, each as the API and as Java
+    # 7, 8 and 11 read it. Kept whole, those readings held 1.1 GiB for two
+    # 4 MiB files (issue #5143). The guard keeps the platform keys' values
+    # only, so what it holds does not grow with the number of lines.
+    platform = (
+        b"server-port=25565\nenable-rcon=true\nrcon.port=25575\nrcon.password=tok\n"
+    )
+    size = 64 * 1024
+    lines = b"a\n" * ((size - len(platform) - 16) // 2)
+    current, incoming = (
+        platform + mark + lines + rb"x=\u00" for mark in (b"zz0=1\n", b"zz1=1\n")
+    )
+
+    tracemalloc.start()
+    try:
+        changed = changed_platform_managed_keys(current, incoming)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert changed == []
+    assert peak < 8 * size
 
 
 def test_respelling_a_platform_line_without_changing_its_value_is_allowed() -> None:

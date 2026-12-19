@@ -104,6 +104,9 @@ from mc_server_dashboard_api.servers.domain.file_store import (
     SubtreeExtent,
     VersionOrigin,
 )
+from mc_server_dashboard_api.servers.domain.server_properties import (
+    changed_platform_managed_keys,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     DesiredState,
@@ -6638,6 +6641,73 @@ async def test_platform_key_comparison_does_not_block_the_event_loop(
         await task
 
     assert store.deleted_files == ["server.properties"]
+
+
+async def test_an_ordinary_save_does_not_wait_for_another_servers_large_comparison(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A crafted 4 MiB server.properties holds its comparison for 30 to 45 s
+    # (issue #5143). Another server's ordinary save must not queue behind it.
+    # Pinned by server A's comparison blocking until B's save has landed:
+    # queued behind A's, B's comparison never runs and the wait times out.
+    community_a, server_a = uuid.uuid4(), uuid.uuid4()
+    community_b, server_b = uuid.uuid4(), uuid.uuid4()
+    writer_a, store_a, _ = _props_writer(
+        community=community_a, server_id=server_a, current=_CURRENT_PROPS
+    )
+    writer_b, store_b, _ = _props_writer(
+        community=community_b, server_id=server_b, current=_CURRENT_PROPS
+    )
+    large = _CURRENT_PROPS + b"#" + b"x" * 32 * 1024 + b"\n"
+    ordinary = _CURRENT_PROPS.replace(b"motd=hi", b"motd=bye")
+    comparing = threading.Event()
+    release = threading.Event()
+
+    def blocking_compare(
+        current: bytes,
+        incoming: bytes,
+        *,
+        at_rest: bool,
+        seeded: bool,
+        written: AbstractSet[str],
+    ) -> list[str]:
+        if incoming == large:
+            comparing.set()
+            assert release.wait(timeout=10), "server A's comparison was never released"
+        return changed_platform_managed_keys(
+            current, incoming, at_rest=at_rest, seeded=seeded, written=written
+        )
+
+    monkeypatch.setattr(
+        platform_properties, "changed_platform_managed_keys", blocking_compare
+    )
+
+    save_a = asyncio.ensure_future(
+        writer_a(
+            community_id=CommunityId(community_a),
+            server_id=ServerId(server_a),
+            rel_path="server.properties",
+            content=large,
+        )
+    )
+    try:
+        assert await asyncio.to_thread(comparing.wait, 10), "A's comparison never ran"
+        await asyncio.wait_for(
+            writer_b(
+                community_id=CommunityId(community_b),
+                server_id=ServerId(server_b),
+                rel_path="server.properties",
+                content=ordinary,
+            ),
+            5,
+        )
+    finally:
+        # The guard's threads are shared by every test in the process.
+        release.set()
+        await save_a
+
+    assert store_b.writes == [("server.properties", ordinary)]
+    assert store_a.writes == [("server.properties", large)]
 
 
 @pytest.mark.parametrize(
