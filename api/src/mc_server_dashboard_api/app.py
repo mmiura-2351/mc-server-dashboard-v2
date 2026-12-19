@@ -103,6 +103,7 @@ from mc_server_dashboard_api.http_problem import (
     unhandled_exception_middleware,
 )
 from mc_server_dashboard_api.http_streaming import AbortFailedBodyMiddleware
+from mc_server_dashboard_api.http_upload import install_upload_openapi
 from mc_server_dashboard_api.identity.adapters.clock import (
     SystemClock as IdentitySystemClock,
 )
@@ -1854,6 +1855,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     install_problem_handlers(app)
     # The OpenAPI document declares that one shape (issue #2883).
     install_problem_openapi(app)
+    # And the multipart forms the upload routes read themselves (issue #5056).
+    install_upload_openapi(app)
     app.add_exception_handler(LifecycleLockLostError, _lifecycle_lock_lost)
     # Bound how much request body a route reads (issue #3363), and how much a
     # request without a valid credential can make it read (issue #3561).

@@ -388,9 +388,10 @@ backends: the object backend reports a store that fails to answer as an outage,
 and the filesystem backend a transient device or mount fault, such as `EIO` or
 a stale network mount. A standing fault of the store's filesystem, such as a
 permission error or a full disk, is a 500, since a retry would not clear it.
-The API's own temporary directory is not the store: a server import that fills
-it while it decompresses the archive's members answers 507
-`insufficient_storage`, before the server is created (#5056).
+The API's own temporary directory is not the store: an upload whose file part
+fills it while it is spooled answers 507 `insufficient_storage`, on any
+multipart upload route, and so does a server import that fills it while it
+decompresses the archive's members, before the server is created (#5056).
 
 **A lost lifecycle lock.** A route that runs under the server's lifecycle lock
 (DATABASE.md Section 7) answers **503 `lifecycle_lock_lost`** when the lock's

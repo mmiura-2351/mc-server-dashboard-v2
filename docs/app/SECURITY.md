@@ -487,10 +487,12 @@ any scraper. What keeps it private differs by deployment:
 
 ### Request bodies without a credential
 
-FastAPI reads a route's declared body (it buffers the JSON or spools the
-multipart form to disk) before it solves the route's dependencies, and its
-authentication is one of those dependencies. So a route's 401 comes after its
-body has been read. The API bounds how much a caller without a credential can
+FastAPI reads a route's declared body (it buffers the JSON) before it solves the
+route's dependencies, and its authentication is one of those dependencies. An
+upload route's multipart form is read, and its file parts spooled to disk, by
+the API's route class before FastAPI's handler runs
+(`api/src/mc_server_dashboard_api/http_upload.py`, issue #5056), so before
+those dependencies too. So a route's 401 comes after its body has been read. The API bounds how much a caller without a credential can
 make it read (issues #3365, #3561):
 
 - At a request's first body read, the body-limit middleware

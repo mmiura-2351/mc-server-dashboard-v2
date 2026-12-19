@@ -17,9 +17,9 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Form, Request, UploadFile, status
+from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
@@ -59,6 +59,11 @@ from mc_server_dashboard_api.http_problem import ProblemException, problem
 from mc_server_dashboard_api.http_streaming import (
     ClosingStreamingResponse,
     started,
+)
+from mc_server_dashboard_api.http_upload import (
+    FormFile,
+    upload_form_openapi,
+    uploaded_form,
 )
 from mc_server_dashboard_api.servers.api.server_assigned import server_assigned
 from mc_server_dashboard_api.servers.application.archive_validation import (
@@ -493,9 +498,24 @@ async def list_plugins(
     return PluginListResponse(plugins=[PluginResponse.from_plugin(p) for p in plugins])
 
 
+# The upload's multipart form (issue #5056), under the component name FastAPI
+# gave it.
+class _PluginUploadForm(BaseModel):
+    model_config = ConfigDict(
+        title=(
+            "Body_install_plugin_api_communities__community_id__servers__server_id__"
+            "plugins_post"
+        )
+    )
+
+    file: FormFile
+    display_name: str
+
+
 @router.post(
     "/communities/{community_id}/servers/{server_id}/plugins",
     status_code=status.HTTP_201_CREATED,
+    openapi_extra=upload_form_openapi(_PluginUploadForm),
 )
 @request_body_limit(
     MAX_PLUGIN_BYTES + MULTIPART_OVERHEAD_BYTES, reason="file_too_large", upload=True
@@ -503,7 +523,7 @@ async def list_plugins(
 async def install_plugin(
     community_id: uuid.UUID,
     server_id: uuid.UUID,
-    file: UploadFile,
+    request: Request,
     authorized: Annotated[
         AuthUser,
         Depends(
@@ -519,7 +539,6 @@ async def install_plugin(
     admission: Annotated[
         ArchiveUploadAdmission, Depends(get_plugin_and_pack_upload_admission)
     ],
-    display_name: Annotated[str, Form()],
 ) -> PluginResponse:
     """Install a plugin jar via multipart upload (plugin:manage).
 
@@ -534,7 +553,7 @@ async def install_plugin(
     ``Zp``, issue #4002), over 200 characters, or carries a control character, a
     line or paragraph separator or a lone surrogate is 422
     ``invalid_display_name``. Both are refused before the upload is read
-    (Starlette has spooled it by then, issue #3922), the filename first.
+    (the API has spooled it by then, issue #3922), the filename first.
 
     **Only a few at a time (issue #3917).** The jar's manifest is read on the
     small pool the archive uploads validate on. This route and the resource-pack
@@ -544,10 +563,11 @@ async def install_plugin(
     installed; sending it again shortly is the remedy.
     """
 
-    filename = file.filename or ""
+    form = uploaded_form(request, _PluginUploadForm)
+    filename = form.file.filename
     if not is_valid_plugin_filename(filename):
         raise _unprocessable("invalid_filename")
-    stored_name = checked_display_name(display_name)
+    stored_name = checked_display_name(form.display_name)
     if stored_name is None:
         raise _unprocessable("invalid_display_name")
     try:
@@ -557,7 +577,7 @@ async def install_plugin(
                 server_id=ServerId(server_id),
                 filename=filename,
                 display_name=stored_name,
-                content=file.file,
+                content=form.file.file,
                 installed_by=authorized.user_id.value,
             )
     except UploadBusyError as exc:
