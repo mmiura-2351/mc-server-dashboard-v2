@@ -842,10 +842,11 @@ export const en = {
   // server.properties would pass the 4 MiB the server reads at start (#5125).
   "serverDetail.error.propertiesTooLarge":
     "This change would make server.properties larger than 4 MiB, the most the server reads at start, as written or once its next start writes its port and RCON settings to it. Nothing was changed. Shorten server.properties in the Files tab, then try again.",
-  // A settings save, or a resource pack's assign or removal, after which an
-  // older Java would read a platform-managed key otherwise (#5120, #5128).
+  // A settings save, or a resource pack's assign or removal, after which a
+  // Java the server may run on would read a platform-managed key otherwise
+  // (#5120, #5128).
   "serverDetail.error.platformManagedKey":
-    "server.properties has lines that older Java versions, which Minecraft 1.16 and earlier run on, read differently: with this change, they would read a setting the platform manages, such as the port, RCON or the resource pack, otherwise than the platform wrote it. Nothing was changed. Fix those lines in server.properties in the Files tab, then try again.",
+    "server.properties has a line that some Java versions read differently: with this change, they would not read a setting the platform manages, such as the port, RCON or the resource pack, as the platform wrote it. Nothing was changed. Fix server.properties in the Files tab, then try again.",
   "serverDetail.error.generic": "Something went wrong. Please try again.",
   // EULA acceptance dialog (issue #1104).
   "serverDetail.eulaDialog.title": "Accept Minecraft EULA?",

@@ -1646,9 +1646,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   4 MiB, as written or once the next start writes its port and RCON
   settings. Its toast says so and to shorten the file in the Files tab
   (#5125). One answered `422 platform_managed_key` changed nothing either:
-  after it, an older Java would read a key the platform manages otherwise
-  than the platform wrote it. Its toast says so and to fix those lines in
-  the Files tab (#5120, #5128).
+  after it, a Java the server may run on would read a key the platform
+  manages otherwise than the platform wrote it. Its toast says so and to fix
+  the file in the Files tab (#5120, #5128).
 - **MOTD editor** (#1655). The `motd` row's value is edited in a MOTD editor
   instead of a one-line input, here and in the create wizard (6.3). "Add MOTD"
   adds the row when there is none. The value is stored as written, with

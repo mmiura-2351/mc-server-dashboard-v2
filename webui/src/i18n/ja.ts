@@ -670,7 +670,7 @@ export const ja: Record<TranslationKey, string> = {
     "この変更を適用すると、server.properties がサーバーの起動時に読める上限の 4 MiB を超えます（書き込んだ時点、または次回の起動時にポートと RCON の設定が書き込まれた時点で）。変更は行われていません。ファイルタブで server.properties を短くしてから、もう一度お試しください。",
   // See en.ts (#5120, #5128).
   "serverDetail.error.platformManagedKey":
-    "server.properties に、古い Java（Minecraft 1.16 以前が動作するもの）が異なる読み方をする行があります。この変更を適用すると、それらの Java ではプラットフォームが管理する設定（ポート、RCON、リソースパックなど）が、プラットフォームの書き込んだ値と異なって読まれます。変更は行われていません。ファイルタブで server.properties の該当する行を修正してから、もう一度お試しください。",
+    "server.properties に、Java のバージョンによって読み方が異なる行があります。この変更を適用すると、一部の Java では、プラットフォームが管理する設定（ポート、RCON、リソースパックなど）がプラットフォームの書き込んだとおりに読まれなくなります。変更は行われていません。ファイルタブで server.properties を修正してから、もう一度お試しください。",
   "serverDetail.error.configNullValue":
     "値が null になっている上書きがあります。実際の値を入力するか、その行を削除してください。",
   "serverDetail.error.configInvalidShape":
