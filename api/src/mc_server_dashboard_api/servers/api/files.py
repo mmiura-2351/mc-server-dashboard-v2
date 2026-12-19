@@ -103,11 +103,10 @@ from fastapi import (
     Query,
     Request,
     Response,
-    UploadFile,
     status,
 )
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
@@ -147,6 +146,11 @@ from mc_server_dashboard_api.http_streaming import (
     ClosingStreamingResponse,
     aclose_stream,
     started,
+)
+from mc_server_dashboard_api.http_upload import (
+    FormFile,
+    upload_form_openapi,
+    uploaded_form,
 )
 from mc_server_dashboard_api.identity.domain.token_service import TokenService
 from mc_server_dashboard_api.identity.domain.value_objects import (
@@ -842,9 +846,23 @@ async def rollback_file(
     await _record_file(recorder, ops.FILE_ROLLBACK, authorized, community_id, server_id)
 
 
+# The upload's multipart form (issue #5056), under the component name FastAPI
+# gave it. ``path`` and ``extract`` are query parameters.
+class _FileUploadForm(BaseModel):
+    model_config = ConfigDict(
+        title=(
+            "Body_upload_file_api_communities__community_id__servers__server_id__"
+            "files_upload_post"
+        )
+    )
+
+    file: FormFile
+
+
 @router.post(
     "/communities/{community_id}/servers/{server_id}/files/upload",
     status_code=status.HTTP_204_NO_CONTENT,
+    openapi_extra=upload_form_openapi(_FileUploadForm),
 )
 @request_body_limit(
     MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES, reason="file_too_large", upload=True
@@ -852,7 +870,7 @@ async def rollback_file(
 async def upload_file(
     community_id: uuid.UUID,
     server_id: uuid.UUID,
-    file: UploadFile,
+    request: Request,
     authorized: Annotated[
         AuthUser,
         Depends(
@@ -970,11 +988,12 @@ async def upload_file(
     line or paragraph separator (issue #3988), a lone surrogate or a Unicode
     noncharacter, contains ``/`` or ``\\``, or is over 255 bytes in UTF-8 is 422
     ``invalid_filename``, refused before a slot is taken
-    or the upload is read (Starlette has spooled it by then). The path
+    or the upload is read (the API has spooled it by then). The path
     rules above still apply to the name that passes.
     """
 
-    filename = file.filename or ""
+    form = uploaded_form(request, _FileUploadForm)
+    filename = form.file.filename
     if not is_valid_upload_filename(filename):
         raise _unprocessable("invalid_filename")
     try:
@@ -984,7 +1003,7 @@ async def upload_file(
                 server_id=ServerId(server_id),
                 dir_path=path,
                 filename=filename,
-                content=file.file,
+                content=form.file.file,
                 extract=extract,
                 actor_id=authorized.user_id.value,
             )

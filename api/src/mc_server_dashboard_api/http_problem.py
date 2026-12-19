@@ -99,9 +99,10 @@ INTERNAL_ERROR_REASON = "internal_error"
 DATABASE_UNAVAILABLE_REASON = "database_unavailable"
 _DATABASE_RETRY_AFTER_SECONDS = 5
 
-# Reason for the 507 a server import answers when the API's own temporary
-# directory filled (``ENOSPC``, or ``EDQUOT`` for a quota) while it spilled the
-# archive's members there (issue #5056). An operator frees space; the same
+# Reason for the 507 an upload route answers when the API's own temporary
+# directory filled (``ENOSPC``, or ``EDQUOT`` for a quota) while it spooled an
+# uploaded file part there, and a server import when it filled while it spilled
+# the archive's members there (issue #5056). An operator frees space; the same
 # request then succeeds. A full store is not this: it keeps its own answers.
 INSUFFICIENT_STORAGE_REASON = "insufficient_storage"
 

@@ -21,9 +21,11 @@ own with :func:`request_body_limit`. The declaration sits on the endpoint, besid
 the cap it derives from. Every router is built with
 ``route_class=``:class:`RequestBodyLimitRoute` (FastAPI's documented custom
 ``APIRoute`` class), whose handler puts its endpoint's limit on
-``request.state`` (Starlette's documented per-request store) before FastAPI
-reads the body; the middleware reads it from there at the first body read (issue
-#3562). A request no route matched carries none, and has the default.
+``request.state`` (Starlette's documented per-request store) before the body is
+read, by FastAPI or, on an upload route, by the route class itself
+(:mod:`~mc_server_dashboard_api.http_upload`); the middleware reads it from
+there at the first body read (issue #3562). A request no route matched carries
+none, and has the default.
 
 It bounds what a route **reads**, and nothing else. A body the route never asks
 for is never buffered (uvicorn applies flow control and discards it). ``GET``,
@@ -40,7 +42,8 @@ the headers every response carries.
 
 **A body without a credential is held to a small limit** (issues #3365, #3561).
 Routes check their caller in their own dependencies, and FastAPI solves those
-only after it has read the declared body. So, at a request's first body read,
+only after it has read the declared body; an upload route's body is read before
+FastAPI's handler runs. So, at a request's first body read,
 the middleware asks the ``credentialled`` check it is given whether the request
 carries a valid credential, from its headers alone (in the app,
 :func:`mc_server_dashboard_api.dependencies.has_body_credential`: a valid user
@@ -110,6 +113,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mc_server_dashboard_api.http_problem import problem, problem_reason
 from mc_server_dashboard_api.http_request_text import refusing_unstorable_text
+from mc_server_dashboard_api.http_upload import reading_upload_form
 
 _logger = logging.getLogger(__name__)
 
@@ -219,8 +223,11 @@ class RequestBodyLimitRoute(APIRoute):
     the limit reaches the middleware. FastAPI's handler is wrapped first in
     :func:`~mc_server_dashboard_api.http_request_text.refusing_unstorable_text`,
     which refuses a NUL or a lone surrogate in a request string (issue #4520).
-    Past those two, the route receives its request exactly as without the
-    class. FastAPI documents this hook as "Custom Request and
+    On a route declared with ``upload=True`` it is wrapped, inside that, in
+    :func:`~mc_server_dashboard_api.http_upload.reading_upload_form`, which reads
+    the route's multipart form itself (issue #5056). Past those, the route
+    receives its request exactly as without the class. FastAPI documents this
+    hook as "Custom Request and
     APIRoute class" (``get_route_handler`` and ``APIRouter(route_class=...)``,
     https://fastapi.tiangolo.com/how-to/custom-request-and-route/).
 
@@ -247,12 +254,14 @@ class RequestBodyLimitRoute(APIRoute):
         # 64 KiB of tiny items holds it about 7 ms, where 1 MiB holds it about
         # 120 ms. So a login never waits for the thread a larger body is parsed
         # and walked on.
-        handler = refusing_unstorable_text(
-            super().get_route_handler(),
-            on_loop_max_bytes=ANONYMOUS_MAX_REQUEST_BODY_BYTES,
-        )
         limit = self._request_body_limit
         path = self.path
+        handler = super().get_route_handler()
+        if limit.upload:
+            handler = reading_upload_form(handler, path=path)
+        handler = refusing_unstorable_text(
+            handler, on_loop_max_bytes=ANONYMOUS_MAX_REQUEST_BODY_BYTES
+        )
 
         async def handle(request: Request) -> Response:
             setattr(request.state, STATE_ATTRIBUTE, limit)

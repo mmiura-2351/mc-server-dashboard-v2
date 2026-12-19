@@ -21,9 +21,9 @@ import uuid
 from typing import Annotated
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Request, Response, UploadFile, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
@@ -69,6 +69,11 @@ from mc_server_dashboard_api.http_streaming import (
     aclose_stream,
     counted,
     started,
+)
+from mc_server_dashboard_api.http_upload import (
+    FormFile,
+    upload_form_openapi,
+    uploaded_form,
 )
 from mc_server_dashboard_api.identity.domain.token_service import TokenService
 from mc_server_dashboard_api.identity.domain.value_objects import (
@@ -1216,9 +1221,23 @@ async def issue_backup_download_grant(
     )
 
 
+# The upload's multipart form (issue #5056), under the component name FastAPI
+# gave it.
+class _BackupUploadForm(BaseModel):
+    model_config = ConfigDict(
+        title=(
+            "Body_upload_backup_api_communities__community_id__servers__server_id__"
+            "backups_upload_post"
+        )
+    )
+
+    file: FormFile
+
+
 @router.post(
     "/communities/{community_id}/servers/{server_id}/backups/upload",
     status_code=status.HTTP_201_CREATED,
+    openapi_extra=upload_form_openapi(_BackupUploadForm),
 )
 @request_body_limit(
     MAX_BACKUP_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES, reason="too_large", upload=True
@@ -1226,7 +1245,7 @@ async def issue_backup_download_grant(
 async def upload_backup(
     community_id: uuid.UUID,
     server_id: uuid.UUID,
-    file: UploadFile,
+    request: Request,
     authorized: Annotated[
         AuthUser,
         Depends(
@@ -1308,12 +1327,13 @@ async def upload_backup(
     stored.
     """
 
+    form = uploaded_form(request, _BackupUploadForm)
     try:
         with admission.slot():
             backup = await use_case(
                 community_id=CommunityId(community_id),
                 server_id=ServerId(server_id),
-                content=file.file,
+                content=form.file.file,
                 created_by=authorized.user_id.value,
             )
     except UploadBusyError as exc:

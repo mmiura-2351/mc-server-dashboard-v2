@@ -15,8 +15,8 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Form, Path, Query, UploadFile, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, Path, Query, Request, status
+from pydantic import BaseModel, ConfigDict, Field
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.recorder import AuditRecorder
@@ -39,6 +39,11 @@ from mc_server_dashboard_api.http_body_limit import (
     request_body_limit,
 )
 from mc_server_dashboard_api.http_problem import ProblemException, problem
+from mc_server_dashboard_api.http_upload import (
+    FormFile,
+    upload_form_openapi,
+    uploaded_form,
+)
 from mc_server_dashboard_api.servers.api.catalog import (
     MAX_QUERY_CHARS,
     CatalogProjectDetailResponse,
@@ -152,16 +157,33 @@ class ModpackCatalogCreateRequest(BaseModel):
     memory_limit_mb: int | None = None
 
 
+# The upload's multipart form (issue #5056), under the component name FastAPI
+# gave it.
+class _ModpackUploadForm(BaseModel):
+    model_config = ConfigDict(
+        title=(
+            "Body_create_server_from_modpack_api_communities__community_id__"
+            "servers_modpack_post"
+        )
+    )
+
+    file: FormFile
+    name: str = Field(min_length=1)
+    accept_eula: bool = False
+    memory_limit_mb: int | None = None
+
+
 @router.post(
     "/communities/{community_id}/servers/modpack",
     status_code=status.HTTP_201_CREATED,
+    openapi_extra=upload_form_openapi(_ModpackUploadForm),
 )
 @request_body_limit(
     MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES, reason="file_too_large", upload=True
 )
 async def create_server_from_modpack(
     community_id: uuid.UUID,
-    file: UploadFile,
+    request: Request,
     authorized: Annotated[
         AuthUser, Depends(require_permission(Permission("server:create")))
     ],
@@ -169,12 +191,9 @@ async def create_server_from_modpack(
         CreateServerFromModpack, Depends(get_create_server_from_modpack)
     ],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
-    name: Annotated[str, Form(min_length=1)],
     join_config: Annotated[JoinHostnameConfig, Depends(get_join_hostname_config)],
     bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
     admission: Annotated[ArchiveUploadAdmission, Depends(get_archive_upload_admission)],
-    accept_eula: Annotated[bool, Form()] = False,
-    memory_limit_mb: Annotated[int | None, Form()] = None,
 ) -> ModpackServerResponse:
     """Create a server from an uploaded Modrinth modpack (server:create, #4987).
 
@@ -224,16 +243,17 @@ async def create_server_from_modpack(
     failure after the row is created is 503 ``seed_failed``, as for an import.
     """
 
+    form = uploaded_form(request, _ModpackUploadForm)
     return await _create(
         lambda: use_case(
             community_id=CommunityId(community_id),
-            name=name,
-            content=file.file,
-            accept_eula=accept_eula,
-            memory_limit_mb=memory_limit_mb,
+            name=form.name,
+            content=form.file.file,
+            accept_eula=form.accept_eula,
+            memory_limit_mb=form.memory_limit_mb,
             installed_by=authorized.user_id.value,
         ),
-        name=name,
+        name=form.name,
         community_id=community_id,
         authorized=authorized,
         recorder=recorder,
