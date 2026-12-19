@@ -39,6 +39,7 @@ from mc_server_dashboard_api.identity.application.authenticate_request import (
 )
 from tests.client_utils import enter_client
 from tests.core.fakes import (
+    RecordingEngines,
     black_hole_database,
     dialect_error,
     first_failure,
@@ -467,12 +468,13 @@ def test_each_app_engine_bounds_a_query_the_server_never_answers(
     assert is_transient_database_error(error) is True
 
 
-@pytest.mark.parametrize("engine", ["engine", "assignment_fence_engine"])
 def test_each_app_engine_bounds_its_wait_for_a_free_connection(
-    monkeypatch: pytest.MonkeyPatch, engine: str
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # The configured wait, not SQLAlchemy's 30 s (issue #4051). A wait that runs
     # out answers 503 (tests/integration/test_pool_timeout.py).
+    engines = RecordingEngines()
+    monkeypatch.setattr("mc_server_dashboard_api.app.create_engine", engines)
     client = _bounded_client(
         monkeypatch,
         "postgresql+asyncpg://u:p@127.0.0.1:5/none",
@@ -481,4 +483,5 @@ def test_each_app_engine_bounds_its_wait_for_a_free_connection(
     app = client.app
     assert isinstance(app, FastAPI)
 
-    assert getattr(app.state, engine).pool.timeout() == float(_BOUND)
+    assert engines.engines == [app.state.engine, app.state.assignment_fence_engine]
+    assert engines.pool_timeouts() == [float(_BOUND), float(_BOUND)]

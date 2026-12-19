@@ -15,7 +15,6 @@ import asyncpg
 import sqlalchemy.exc
 from sqlalchemy import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine
-from sqlalchemy.pool import QueuePool
 
 from mc_server_dashboard_api.core.adapters.database import create_engine
 
@@ -258,15 +257,20 @@ class RecordingEngines:
 
     def __init__(self) -> None:
         self.engines: list[AsyncEngine] = []
+        self._kwargs: list[dict[str, Any]] = []
 
     def __call__(self, url: str, **kwargs: Any) -> AsyncEngine:
         engine = create_engine(url, **kwargs)
         self.engines.append(engine)
+        self._kwargs.append(kwargs)
         return engine
 
-    def pool_timeouts(self) -> list[float]:
-        """Each engine's wait for a free connection (issue #4051), in order."""
+    def pool_timeouts(self) -> list[object]:
+        """Each engine's wait for a free connection (issue #4051), in order.
 
-        pools = [engine.pool for engine in self.engines]
-        assert all(isinstance(pool, QueuePool) for pool in pools)
-        return [pool.timeout() for pool in pools if isinstance(pool, QueuePool)]
+        The ``pool_timeout`` it was built with: ``create_engine`` hands it to
+        SQLAlchemy (tests/core/test_create_engine_pool.py), which documents no
+        way to read it back from the pool.
+        """
+
+        return [kwargs.get("pool_timeout") for kwargs in self._kwargs]
