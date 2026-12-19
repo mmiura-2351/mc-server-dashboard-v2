@@ -13,7 +13,7 @@ from typing import Any
 
 import asyncpg
 import sqlalchemy.exc
-from sqlalchemy import make_url
+from sqlalchemy import event, make_url
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from mc_server_dashboard_api.core.adapters.database import create_engine
@@ -274,3 +274,22 @@ class RecordingEngines:
         """
 
         return [kwargs.get("pool_timeout") for kwargs in self._kwargs]
+
+
+class CheckedOutConnections:
+    """How many connections ``engine``'s pool has handed out and not had back.
+
+    Counted from when this is made, by the pool's documented ``checkout`` and
+    ``checkin`` events, so make it while no connection is out.
+    """
+
+    def __init__(self, engine: AsyncEngine) -> None:
+        self.count = 0
+        event.listen(engine.sync_engine, "checkout", self._checked_out)
+        event.listen(engine.sync_engine, "checkin", self._checked_in)
+
+    def _checked_out(self, *_: object) -> None:
+        self.count += 1
+
+    def _checked_in(self, *_: object) -> None:
+        self.count -= 1
