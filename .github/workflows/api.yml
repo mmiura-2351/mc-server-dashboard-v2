@@ -28,6 +28,8 @@ on:
       - "compose.yaml"
       # Run by tooling/test_argon2_canary.py.
       - "scripts/argon2_canary.py"
+      # Read by the image job's docker build.
+      - ".dockerignore"
   push:
     branches: [main]
     paths:
@@ -56,6 +58,8 @@ on:
       - "compose.yaml"
       # Run by tooling/test_argon2_canary.py.
       - "scripts/argon2_canary.py"
+      # Read by the image job's docker build.
+      - ".dockerignore"
 
 permissions:
   contents: read
@@ -290,3 +294,21 @@ jobs:
       - name: SeaweedFS log on failure
         if: failure()
         run: docker logs seaweedfs || true
+
+  # Builds the api image the deployment runs (issue #5142), so a change to
+  # api/Dockerfile, api/uv.lock or api/pyproject.toml alone is built in CI. The
+  # api/ files the build reads are under api/** and .dockerignore is listed
+  # above; the webui/ files it reads trigger webui.yml, which runs the same
+  # `npm run build`. Not a required check, so sanity.yml needs no twin of it.
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      # Action versions are pinned to a commit SHA per
+      # docs/dev/DEPENDENCIES.md (pinning + 7-day cooldown).
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The build context is the repo root, as in compose.yaml.
+      - name: Build the api image
+        working-directory: .
+        run: docker build -f api/Dockerfile .
