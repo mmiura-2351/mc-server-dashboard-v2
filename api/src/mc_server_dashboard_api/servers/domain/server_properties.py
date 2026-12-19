@@ -410,11 +410,11 @@ def _properties(content: bytes) -> Iterator[_Property]:
             # Every line that continues in turn is found in one scan and
             # joined into one buffer -- linear in the file, never a copy of
             # the line so far per continuation (issue #3346). Not by re.sub,
-            # which holds an object per joint until it returns: 225 MiB for
-            # 4 MiB of two-byte continued lines (issue #5143). The line the
-            # run stops at ends the logical line: it ends in an even run, or
-            # it is the file's last line, whose odd run has no next line to
-            # continue onto and is dropped.
+            # which holds an object per joint until it returns: 240 MiB for
+            # 4 MiB of lines of a character and a backslash (issue #5143). The
+            # line the run stops at ends the logical line: it ends in an even
+            # run, or it is the file's last line, whose odd run has no next
+            # line to continue onto and is dropped.
             continued_end = _match_end(_CONTINUED_LINES, content, offset)
             last, end = _natural_line(content, continued_end)
             last = last.lstrip(_BLANKS)
@@ -1124,9 +1124,9 @@ def _seeded_start(content: bytes, props: Iterable[_Property], seed: bytes) -> by
 
     A port of the Worker's ``javaproperties.ReplaceKeys``: :data:`_SEEDED_KEYS`'
     properties dropped as :func:`_parse` reads them (*props*, read once), every
-    other line kept, and *seed* before and after them. A last line left ending in a
-    backslash is closed with an empty line, or with "=" where its logical line
-    is empty. *seed* is the seed's lines of those keys only, each ending in a
+    other line kept, and *seed* before and after them. A last line left ending
+    in a backslash is closed with an empty line, or with "=" where its logical
+    line is empty. *seed* is the seed's lines of those keys only, each ending in a
     newline, as the Worker takes them from the seed: not the whole
     :func:`new_server_properties`, whose ``sync-chunk-writes`` line it leaves out.
     """
