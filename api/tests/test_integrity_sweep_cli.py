@@ -21,8 +21,9 @@ from contextlib import AbstractContextManager
 from dataclasses import replace
 from pathlib import Path
 
+import asyncpg
 import pytest
-from sqlalchemy.exc import DBAPIError, InterfaceError
+from sqlalchemy.exc import InterfaceError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from mc_server_dashboard_api import integrity_sweep_cli
@@ -52,6 +53,7 @@ from tests.core.fakes import (
     RecordingEngines,
     black_hole_database,
     first_failure,
+    server_error,
     silent_database,
 )
 
@@ -172,18 +174,17 @@ def test_main_reports_a_store_outage_cleanly(
             InterfaceError("SELECT 1", None, Exception("connection is closed")),
             "InterfaceError: connection is closed",
         ),
-        # A statement the database cut off in flight: the asyncpg dialect has no
-        # narrower class for that error, so it raises the bare DBAPIError.
+        # A statement the database cut off in flight: the asyncpg dialect raises
+        # it as OperationalError, 08003, with the connection invalidated.
         (
-            DBAPIError(
-                "SELECT 1",
-                None,
-                Exception(
+            server_error(
+                asyncpg.ConnectionDoesNotExistError(
                     "connection was closed in the middle of operation: "
                     "terminating connection due to administrator command"
                 ),
+                invalidated=True,
             ),
-            "DBAPIError: connection was closed in the middle of operation: "
+            "OperationalError: connection was closed in the middle of operation: "
             "terminating connection due to administrator command",
         ),
         # A new connection the database refused (the engine types it).
