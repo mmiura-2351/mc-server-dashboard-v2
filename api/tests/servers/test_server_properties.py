@@ -1402,7 +1402,7 @@ def test_a_bad_escape_reports_only_the_keys_a_start_loses(
 
 def test_a_faithful_edit_of_a_file_an_older_java_reads_otherwise_is_allowed() -> None:
     # Java 7 and 8 already read the file's own ports and password over the
-    # seed's after a start (the case issue #5050 leaves open). A write that
+    # seed's after a start (the residual issue #5050 accepts). A write that
     # leaves them reading the same is not a change (issue #2623).
     incoming = SEEDED_KEYS_THEN_THROW.replace(b"A Minecraft Server", b"Edited")
     changed = changed_platform_managed_keys(
