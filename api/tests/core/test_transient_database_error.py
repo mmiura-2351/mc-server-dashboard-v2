@@ -5,9 +5,9 @@ depending on when it hits: a refused connect raises the raw ``OSError``, a
 connection killed mid-query an ``OperationalError`` with the connection
 invalidated, an exhausted pool SQLAlchemy's own ``TimeoutError``, and a server
 that is full, starting up or shutting down answers a connect with an error that
-reaches the caller as an ``OperationalError``, its SQLSTATE on ``orig``. Each
-is "retry later"; a programming or data error, and a server that refuses the
-configured credentials or database, are not.
+reaches the caller as an ``OperationalError``, its SQLSTATE on the driver's
+error. Each is "retry later"; a programming or data error, and a server that
+refuses the configured credentials or database, are not.
 """
 
 from __future__ import annotations
@@ -16,7 +16,6 @@ import asyncpg
 import pytest
 import sqlalchemy.exc
 from sqlalchemy import text
-from sqlalchemy.dialects.postgresql.asyncpg import AsyncAdapt_asyncpg_dbapi
 
 from mc_server_dashboard_api.core.adapters.database import (
     _TRANSIENT_ERRORS,
@@ -27,7 +26,13 @@ from mc_server_dashboard_api.core.adapters.database import (
     is_transient_database_error,
     translate_connect_outages,
 )
-from tests.core.fakes import dialect_error, interface_error, server_error
+from tests.core.fakes import (
+    DBAPI,
+    dialect_error,
+    interface_error,
+    server_error,
+    wrap_dialect_error,
+)
 
 
 def _dbapi(cls: type[sqlalchemy.exc.DBAPIError], *, invalidated: bool) -> Exception:
@@ -193,14 +198,10 @@ def test_a_protocol_violation_is_not_transient_in_any_shape() -> None:
 
 
 def test_an_error_with_no_sqlstate_is_not_transient() -> None:
-    # The dialect's ``Error`` always has the attribute; with no server error
-    # behind it, it is ``None``.
-    orig = AsyncAdapt_asyncpg_dbapi.Error("no server error")  # type: ignore[no-untyped-call]
-    wrapped = sqlalchemy.exc.DBAPIError.instance(
-        None, None, orig, AsyncAdapt_asyncpg_dbapi.Error
-    )
+    # The dialect's ``Error`` with no driver error, and so no SQLSTATE, behind
+    # it: SQLAlchemy's ``driver_exception`` raises for it.
+    wrapped = wrap_dialect_error(DBAPI.Error("no server error"))
 
-    assert orig.sqlstate is None
     assert is_transient_database_error(wrapped) is False
 
 

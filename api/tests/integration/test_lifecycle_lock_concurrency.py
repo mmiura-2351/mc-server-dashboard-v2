@@ -32,7 +32,6 @@ from typing import TypeVar
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from sqlalchemy.pool import QueuePool
 
 from mc_server_dashboard_api.community.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork as CommunityUnitOfWork,
@@ -81,6 +80,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerId,
     WorkerId,
 )
+from tests.core.fakes import CheckedOutConnections
 from tests.integration.races import race_database
 from tests.servers.fakes import (
     FakeBackupArchiveStore,
@@ -342,6 +342,7 @@ async def test_a_plugin_install_holds_no_lock_and_no_connection_while_it_parses(
     # held lock into a prompt ServerBusyError.
     monkeypatch.setattr(lifecycle_lock_mod, "_ACQUIRE_BUDGET_SECONDS", 0.3)
     monkeypatch.setattr(lifecycle_lock_mod, "_ACQUIRE_POLL_SECONDS", 0.05)
+    checked_out = CheckedOutConnections(engine)
     server = await _create_at_rest_server(engine, server_type="paper")
     lock = PgLifecycleLock(engine=engine)
     loop = asyncio.get_running_loop()
@@ -373,8 +374,7 @@ async def test_a_plugin_install_holds_no_lock_and_no_connection_while_it_parses(
     )
     try:
         await asyncio.wait_for(parsing.wait(), 10)
-        assert isinstance(engine.pool, QueuePool)
-        assert engine.pool.checkedout() == 0
+        assert checked_out.count == 0
         async with lock.hold(server.id):
             pass
     finally:
@@ -408,6 +408,7 @@ async def test_a_files_extract_holds_no_lock_and_no_connection_while_it_queues(
     # ServerBusyError.
     monkeypatch.setattr(lifecycle_lock_mod, "_ACQUIRE_BUDGET_SECONDS", 0.3)
     monkeypatch.setattr(lifecycle_lock_mod, "_ACQUIRE_POLL_SECONDS", 0.05)
+    checked_out = CheckedOutConnections(engine)
     server = await _create_at_rest_server(engine)
     lock = PgLifecycleLock(engine=engine)
     loop = asyncio.get_running_loop()
@@ -463,8 +464,7 @@ async def test_a_files_extract_holds_no_lock_and_no_connection_while_it_queues(
         await asyncio.wait_for(queued.wait(), 10)
         async with lock.hold(server.id):
             pass
-        assert isinstance(engine.pool, QueuePool)
-        assert engine.pool.checkedout() == 0
+        assert checked_out.count == 0
     finally:
         release.set()
         await asyncio.gather(*holders)

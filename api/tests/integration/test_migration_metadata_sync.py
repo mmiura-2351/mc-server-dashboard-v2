@@ -48,7 +48,6 @@ from sqlalchemy import Connection, Integer, MetaData, String, create_engine, ins
 from sqlalchemy.engine.interfaces import (
     ReflectedCheckConstraint,
     ReflectedColumn,
-    ReflectedConstraint,
     ReflectedForeignKeyConstraint,
     ReflectedIndex,
     ReflectedPrimaryKeyConstraint,
@@ -132,7 +131,11 @@ def _target_metadata() -> MetaData:
 
 
 def _required_name(
-    reflected: ReflectedConstraint | ReflectedIndex,
+    reflected: ReflectedCheckConstraint
+    | ReflectedForeignKeyConstraint
+    | ReflectedIndex
+    | ReflectedPrimaryKeyConstraint
+    | ReflectedUniqueConstraint,
     *,
     table: str,
     kind: str,
@@ -181,7 +184,7 @@ def _normalize_keyword(value: object) -> object:
 def _normalize_type(sync_conn: Connection, reflected_type: object) -> str:
     compile_type = getattr(reflected_type, "compile", None)
     assert callable(compile_type), f"uncompilable reflected type {reflected_type!r}"
-    return " ".join(str(compile_type(dialect=sync_conn.dialect)).split())
+    return " ".join(str(compile_type(dialect=inspect(sync_conn).dialect)).split())
 
 
 def _record_foreign_key(

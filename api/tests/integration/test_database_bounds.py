@@ -196,7 +196,7 @@ async def test_a_statement_someone_cancelled_is_not_an_outage() -> None:
     finally:
         await engine.dispose()
 
-    assert getattr(caught.value.orig, "sqlstate", None) == "57014"
+    assert getattr(caught.value.driver_exception, "sqlstate", None) == "57014"
     assert is_transient_database_error(caught.value) is False
 
 
