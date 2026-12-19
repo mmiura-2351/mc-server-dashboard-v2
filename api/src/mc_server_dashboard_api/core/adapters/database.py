@@ -223,7 +223,9 @@ def _driver_sqlstate(
 
     SQLAlchemy documents the driver's error as ``driver_exception``, on its own
     error and on the dialect's; asyncpg's carries the SQLSTATE. With no driver
-    error behind it, ``driver_exception`` raises ``ValueError``.
+    error behind it, ``driver_exception`` raises ``ValueError``. That is in
+    SQLAlchemy's source and not in its docs, and no documented attribute tells
+    the case apart (#5141).
     """
 
     try:
