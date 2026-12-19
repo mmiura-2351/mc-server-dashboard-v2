@@ -107,11 +107,21 @@ async def _send(
     path: str = "/items/1",
     headers: dict[str, str] | None = None,
     query: str = "",
+    stall: anyio.Event | None = None,
 ) -> _Sent:
+    """Send ``messages`` as the request's body.
+
+    Once they are all read, ``receive`` says the client went away, or, given
+    ``stall``, sets it and waits for ever.
+    """
+
     sent = _Sent()
     pending = list(messages)
 
     async def receive() -> Message:
+        if not pending and stall is not None:
+            stall.set()
+            await anyio.sleep_forever()
         if not pending:
             return {"type": "http.disconnect"}
         message = pending.pop(0)
@@ -733,6 +743,12 @@ def _exits() -> dict[str, tuple[Callable[[], BinaryIO], list[Message], dict[str,
             _body([_FILE_THEN], disconnect=True),
             _MULTIPART,
         ),
+        # The body stops coming after a file part has begun.
+        "cancelled-while-reading": (
+            _REAL_SPOOL,
+            [{"type": "http.request", "body": _FILE_THEN, "more_body": True}],
+            _MULTIPART,
+        ),
         "403-dependency": (
             _REAL_SPOOL,
             _sent(*_GOOD),
@@ -742,6 +758,11 @@ def _exits() -> dict[str, tuple[Callable[[], BinaryIO], list[Message], dict[str,
         "409-endpoint": (
             _REAL_SPOOL,
             _sent(_GOOD[0], _text("name", b"refuse")),
+            _MULTIPART,
+        ),
+        "cancelled-in-the-endpoint": (
+            _REAL_SPOOL,
+            _sent(_GOOD[0], _text("name", b"hang")),
             _MULTIPART,
         ),
         "200-success": (_REAL_SPOOL, _sent(*_GOOD), _MULTIPART),
@@ -755,42 +776,17 @@ async def test_every_spool_is_closed_whichever_way_the_request_ends(
     make, messages, headers = _exits()[exit_]
     spools = _Spools(make)
     monkeypatch.setattr(http_upload, "open_spool", spools)
-
-    await _send(_small_app(), messages, headers=headers)
-
-    assert spools.made
-    assert [spool.closed for spool in spools.made] == [True] * len(spools.made)
-
-
-@pytest.mark.parametrize("while_", ["reading", "in-the-endpoint"])
-async def test_every_spool_is_closed_when_the_request_is_cancelled(
-    while_: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    spools = _Spools(_REAL_SPOOL)
-    monkeypatch.setattr(http_upload, "open_spool", spools)
     app = _small_app()
+    # Set when the request ends, or when it waits for a body that never comes
+    # or in the endpoint; the request is then cancelled.
     app.state.entered = anyio.Event()
-    if while_ == "reading":
-        # The body stops coming after a file part has begun.
-        pending: list[Message] = [
-            {"type": "http.request", "body": _FILE_THEN, "more_body": True}
-        ]
-    else:
-        pending = _sent(*_GOOD[:1], _text("name", b"hang"))
 
-    async def receive() -> Message:
-        if pending:
-            return pending.pop(0)
-        if while_ == "reading":
-            app.state.entered.set()
-        await anyio.sleep_forever()
-        raise AssertionError("unreachable")
-
-    async def send(_message: Message) -> None:
-        return None
+    async def request() -> None:
+        await _send(app, messages, headers=headers, stall=app.state.entered)
+        app.state.entered.set()
 
     async with anyio.create_task_group() as group:
-        group.start_soon(app, _scope("/items/1", _MULTIPART), receive, send)
+        group.start_soon(request)
         await app.state.entered.wait()
         group.cancel_scope.cancel()
 
