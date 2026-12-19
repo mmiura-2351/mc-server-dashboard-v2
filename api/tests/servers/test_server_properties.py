@@ -1451,12 +1451,14 @@ def test_the_seed_password_does_not_change_what_an_older_java_reads(
     assert answers == {()}
 
 
-def test_a_comparison_holds_a_few_times_one_file() -> None:
+def test_a_comparison_of_many_lines_holds_a_few_times_one_file() -> None:
     # One-character lines and a \u cut off at the end make the guard read both
     # files as written and as a start leaves them, each as the API and as Java
     # 7, 8 and 11 read it. Kept whole, those readings held 1.1 GiB for two
     # 4 MiB files (issue #5143). The guard keeps the platform keys' values and
-    # the files as a start leaves them, a few times a file whatever its lines.
+    # the files as a start leaves them: a few times a file of many lines. It
+    # holds one long platform value once per reading, which took 50 times the
+    # file (48 times on main); this test does not pin that.
     platform = (
         b"server-port=25565\nenable-rcon=true\nrcon.port=25575\nrcon.password=tok\n"
     )
