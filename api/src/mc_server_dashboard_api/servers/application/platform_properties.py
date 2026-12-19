@@ -59,7 +59,7 @@ _PROPERTIES_REL_PATH = "server.properties"
 #   lagged it by over a second. It also bounds the guard's memory: one compare
 #   of two 4 MiB files takes at most the files plus about 150 MiB, and only one
 #   large compare runs at a time. That figure is measured, not proven: the
-#   largest of 23 crafted shapes took 131 MiB.
+#   largest of 23 crafted shapes took 130 MiB.
 _SMALL_COMPARE_BYTES = 32 * 1024
 _SMALL_GUARD_EXECUTOR = ThreadPoolExecutor(
     max_workers=1, thread_name_prefix="properties-guard-small"
