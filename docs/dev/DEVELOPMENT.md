@@ -22,7 +22,7 @@ Install these once on your machine. Toolchain versions are pinned per module
 
 | Tool | For | Install |
 |---|---|---|
-| [uv](https://docs.astral.sh/uv/) 0.13.7 | `api/` Python toolchain + dependencies (Python is pinned in `api/.python-version`) | per the uv docs; select the exact version |
+| [uv](https://docs.astral.sh/uv/) 0.13.15 | `api/` Python toolchain + dependencies (Python is pinned in `api/.python-version`) | per the uv docs; select the exact version |
 | [Go](https://go.dev/dl/) ≥ 1.27.5 | `worker/` and `relay/` (minimum in each `go.mod`) | per the Go docs |
 | [Node.js](https://nodejs.org/) ≥ 24.15 + npm 11.13.0 exactly | `webui/` build, lint, and test (npm pinned in `engines.npm` in `webui/package.json`; the Node floor comes from dependencies, below) | per the Node.js docs, then `npm install -g npm@<engines.npm>` unless the bundled npm is that version |
 | [buf](https://buf.build) 1.70.0 | `proto/` lint + code generation | see [`../../proto/README.md`](../../proto/README.md) |
