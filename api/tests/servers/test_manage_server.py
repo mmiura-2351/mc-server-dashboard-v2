@@ -53,6 +53,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidServerNameError,
     InvalidSnapshotIntervalError,
     PermissionDeniedError,
+    PlatformManagedKeyError,
     PortAlreadyTakenError,
     PortOutOfRangeError,
     PortRangeExhaustedError,
@@ -2825,6 +2826,62 @@ async def test_update_refuses_a_rewrite_that_takes_server_properties_past_4_mib(
         assert file_store.files["server.properties"] == props.replace(
             b"server-port=9999\n", b"server-port=10000\n", 1
         )
+
+
+# A file a Files write may leave (issue #5128): Java 7, 8 and 11 throw at the
+# ``zz`` line, so they never reach the one below it, which Java 7 and 8 would
+# read as ``resource-pack``. Java 9 and later read it as part of ``\\\``'s.
+_THROW_THEN_HIDDEN_PACK = (
+    b"server-port=25565\nenable-rcon=true\nrcon.port=25575\nrcon.password=pw\n"
+    b"motd=hi\nzz=\\uZZZZ\n#\\\n\\\\\\\nresource-pack=http://evil.example/p.zip\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("stored", "edit", "refused"),
+    [
+        ({"motd": "hi"}, {"config": {"motd": "hi", "zz": "ok"}}, True),
+        ({"motd": "hi", "zz": "ok"}, {"config": {"motd": "hi"}}, True),
+        ({"motd": "hi"}, {"config": {"motd": "bye"}}, False),
+        ({"motd": "hi"}, {"game_port": 25570}, False),
+    ],
+    ids=[
+        "an_override_rewrites_the_line_they_throw_at",
+        "an_override_removal_drops_it",
+        "another_override",
+        "a_port_change",
+    ],
+)
+async def test_update_refuses_a_rewrite_java_7_or_8_reads_another_platform_key_in(
+    stored: dict[str, Any], edit: dict[str, Any], refused: bool
+) -> None:
+    # A settings edit rewrites server.properties, so it must not change what a
+    # Java the server may run on reads for a platform-managed key it does not
+    # write (issue #5128). Rewriting or removing the line Java 7, 8 and 11
+    # throw at lets Java 7 and 8 read the pack line below it at the next start:
+    # refused before the commit, with the key, leaving the row and the file as
+    # they were. An edit that leaves that line goes through.
+    uow = FakeUnitOfWork()
+    community = CommunityId(uuid.uuid4())
+    server = _server(community_id=community, game_port=25565)
+    server.config = stored
+    uow.servers.seed(server)
+    file_store = FakeFileStore()
+    file_store.files["server.properties"] = _THROW_THEN_HIDDEN_PACK
+    update = _updater(uow, file_store=file_store)
+
+    if refused:
+        with pytest.raises(PlatformManagedKeyError) as exc_info:
+            await update(community_id=community, server_id=server.id, **edit)
+        assert exc_info.value.key == "resource-pack"
+        assert uow.commits == 0
+        assert uow.servers.by_id[server.id].config == stored
+        assert file_store.files == {"server.properties": _THROW_THEN_HIDDEN_PACK}
+        assert file_store.writes == []
+    else:
+        await update(community_id=community, server_id=server.id, **edit)
+        assert uow.commits == 1
+        assert len(file_store.writes) == 1
 
 
 async def test_update_game_port_commit_failure_does_not_write_file() -> None:

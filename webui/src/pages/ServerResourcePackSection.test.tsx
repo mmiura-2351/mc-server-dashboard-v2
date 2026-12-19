@@ -569,6 +569,55 @@ describe("ServerResourcePackSection — server.properties past 4 MiB", () => {
   );
 });
 
+describe("ServerResourcePackSection — a pack an older Java would misread", () => {
+  // After the change, an older Java would read a pack or another
+  // platform-managed key in server.properties otherwise, and the API refused
+  // it before anything changed (#5120, #5128).
+  it.each([
+    ["assign", null],
+    ["unassign", ASSIGNMENT],
+  ] as const)(
+    "toasts what to fix on a 422 platform_managed_key (%s)",
+    async (action, assignment) => {
+      routeGet({ assignment });
+      const refused = new ApiError(422, {
+        reason: "platform_managed_key",
+        key: "resource-pack",
+      });
+      if (action === "assign") {
+        mockApi.post.mockRejectedValue(refused);
+      } else {
+        mockApi.delete.mockRejectedValue(refused);
+      }
+      await openSettings();
+
+      if (action === "assign") {
+        fireEvent.click(
+          await screen.findByRole("button", {
+            name: t("serverDetail.resourcePack.assign"),
+          }),
+        );
+        const select = await screen.findByRole("combobox");
+        fireEvent.change(select, { target: { value: PACK.id } });
+        fireEvent.click(dialogSubmit());
+      } else {
+        fireEvent.click(
+          await screen.findByRole("button", {
+            name: t("serverDetail.resourcePack.remove"),
+          }),
+        );
+        fireEvent.click(removeConfirm());
+      }
+
+      expect(
+        (
+          await screen.findByText(t("serverDetail.error.platformManagedKey"))
+        ).closest(".toast"),
+      ).not.toBeNull();
+    },
+  );
+});
+
 describe("ServerResourcePackSection — storage failure", () => {
   // Writing or reading server.properties failed, and the same action is safe
   // to retry (#3278): the assign's write answers 503 seed_failed, the reads and

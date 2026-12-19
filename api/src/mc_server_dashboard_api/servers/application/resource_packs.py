@@ -26,6 +26,7 @@ from mc_server_dashboard_api.servers.application.archive_validation import (
 from mc_server_dashboard_api.servers.application.platform_properties import (
     pack_download_url,
     read_properties,
+    refuse_platform_key_change,
 )
 from mc_server_dashboard_api.servers.application.resource_pack_zip import (
     validate_and_normalize,
@@ -61,6 +62,7 @@ from mc_server_dashboard_api.servers.domain.resource_pack_store import (
     ResourcePackStore,
 )
 from mc_server_dashboard_api.servers.domain.server_properties import (
+    RESOURCE_PACK_KEYS,
     ResourcePackProperties,
     apply_platform_properties,
     clear_resource_pack_properties,
@@ -310,6 +312,32 @@ async def _refuse_unstartable_properties(content: bytes, server: Server) -> None
         raise FileTooLargeError(str(server.id.value))
 
 
+async def _refuse_misread_pack_keys(
+    current: bytes, content: bytes, server: Server
+) -> None:
+    """Refuse the ``server.properties`` ``content`` an assign or an unassign
+    leaves in place of ``current``, when a Java the server may run on would
+    read a resource-pack key otherwise than ``content`` writes it, or read
+    another platform-managed key otherwise than in ``current`` (issues #5120,
+    #5128).
+
+    Java 7 and 8 read some crafted lines otherwise than later Javas do, and
+    the pack keys are not rewritten at start, so a pack line placed or cleared
+    as Java 9 and later read the file could leave a server up to Minecraft
+    1.16 with another pack. The file is read as the files guard reads a write
+    (:func:`refuse_platform_key_change`). :class:`PlatformManagedKeyError`,
+    before the assignment row or the file changes.
+    """
+
+    await refuse_platform_key_change(
+        current,
+        content,
+        at_rest=True,
+        seeded=server.game_port is not None,
+        written=RESOURCE_PACK_KEYS,
+    )
+
+
 @dataclass(frozen=True)
 class AssignResourcePack:
     """Assign a resource pack to a server (issue #1177).
@@ -344,6 +372,9 @@ class AssignResourcePack:
 
     A file the pack keys, or the server's next start, would take past 4 MiB is
     :class:`FileTooLargeError`, before the assignment commits (issue #5125).
+    So is a file in which a Java the server may run on would read a pack key
+    otherwise than it is written, or another platform-managed key otherwise
+    than before, :class:`PlatformManagedKeyError` (issues #5120, #5128).
     """
 
     uow: UnitOfWork
@@ -413,6 +444,11 @@ class AssignResourcePack:
                     new_props = remove_keys(new_props, {_RESOURCE_PACK_PROMPT_KEY})
             # The server must still be able to start on the file (issue #5125).
             await _refuse_unstartable_properties(new_props, server)
+            if props is not None:
+                # Every Java must read the pack keys as written, and the other
+                # platform keys as before (issues #5120, #5128). A seeded file
+                # holds no line but the platform's.
+                await _refuse_misread_pack_keys(props, new_props, server)
 
             now = self.clock.now()
             assignment = ResourcePackAssignment(
@@ -468,6 +504,11 @@ class UnassignResourcePack:
     (issue #5125). A file the server reads the same once cleared, as one with no
     pack key does, is not written, so it is not measured either: only the row
     goes, whatever the file's size.
+
+    Written or not, a file in which a Java the server may run on would still
+    read a pack key, or would read another platform-managed key otherwise than
+    before, is :class:`PlatformManagedKeyError`, before the file or the row
+    changes (issues #5120, #5128).
     """
 
     uow: UnitOfWork
@@ -513,6 +554,11 @@ class UnassignResourcePack:
                 else:
                     # The server must still be able to start on the file (#5125).
                     await _refuse_unstartable_properties(cleared, server)
+                # No Java may read a pack once the assignment goes, whether the
+                # clear writes the file or leaves it as it is (issue #5120).
+                await _refuse_misread_pack_keys(
+                    props, props if cleared is None else cleared, server
+                )
             # The rewrite and the row delete behind it rely on the lifecycle lock
             # (issue #3927).
             await lock.ensure_held()
