@@ -650,11 +650,13 @@ export const en = {
   // files in the host's world (#900): the Worker's before it packs, or the
   // data plane's. Once the server is stopped, its host refuses to start it or
   // to replace its world until a platform administrator has recovered the
-  // world (#3204, STORAGE.md Sections 4.7 and 8).
+  // world (#3204, STORAGE.md Sections 4.7 and 8). The notice stays after that
+  // until a snapshot succeeds, also once the server runs again, so the text
+  // says only what holds both before and after the recovery (#4810).
   "serverDetail.workingSet.corrupt.title":
-    "Snapshots are refused: region files are damaged",
+    "The latest snapshot was refused: region files were damaged",
   "serverDetail.workingSet.corrupt.body":
-    "The latest snapshot of this server was not saved. Some region files of the world on the server's host are damaged, and saving them would put damaged files in the saved copy. The saved copy is unchanged, and each snapshot is refused until this is resolved. To recover, stop the server. It then cannot start until a platform administrator has recovered the world. This notice clears once a snapshot succeeds.",
+    "The latest snapshot of this server was not saved, because a region check found damaged region files in the server's world. Snapshots of a world with damaged region files are refused. If the world has not been recovered yet, stop the server: a platform administrator then recovers the world, after which the server can start again. This notice clears once a snapshot succeeds, so it can still show after the world is recovered.",
   // A host holds the server's world damaged (#3204): a region check found
   // damaged region files in it at rest. No start is sent to any host until a
   // platform administrator has recovered the world (STORAGE.md Section 4.7)
@@ -662,7 +664,7 @@ export const en = {
   "serverDetail.workingSetTorn.title":
     "Cannot start: the world on its host is damaged",
   "serverDetail.workingSetTorn.body":
-    "A region check found damaged region files in this server's world on host {worker}. The host keeps that world as it is, since it may hold changes the saved copy lacks, and the server cannot be started on any host until a platform administrator has recovered the world. This notice clears once they have.",
+    "A region check found damaged region files in this server's world on host {worker}. The host keeps that world as it is, since it may hold changes the saved copy lacks, and the server cannot be started on any host until a platform administrator has recovered the world. This notice clears once they clear the hold.",
   // A server whose creation has not finished (#4068). Another client can read
   // the flag while the creation is still running, so the banner covers that
   // too. The body is also Start's reason (a dashboard card's tooltip), and

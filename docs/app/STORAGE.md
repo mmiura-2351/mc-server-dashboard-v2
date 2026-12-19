@@ -3382,8 +3382,10 @@ final snapshot answered in time carries it, and when its own gate answers
 `422 working_set_corrupt`. It is the same server condition as Section 4.5's,
 with no file names, and the next publish that commits clears it. The server's
 page shows it with its recovery ([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section
-6.4): **stop the server; it then cannot start until a platform administrator has
-recovered the world** (Section 4.7). A check of the set at rest, the stop's final
+6.4): **if the world has not been recovered yet, stop the server; a platform
+administrator then recovers the world, after which the server can start again**
+(Section 4.7). The notice stays after that recovery until a publish commits, so
+its text holds both before and after it (issue #4810). A check of the set at rest, the stop's final
 snapshot's or else the next hydrate's or launch's, records it torn, so the Worker that
 holds it refuses the server's next hydrate and launch: a backup restore and a start no longer replace the corrupt scratch, which may
 hold progression the store lacks (issue #3204). The API marks the server held on that
