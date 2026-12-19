@@ -40,14 +40,35 @@ from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, Se
 
 _PROPERTIES_REL_PATH = "server.properties"
 
-# The thread :func:`refuse_platform_key_change` compares on. A pool of its own,
-# as a large request body's parse has (http_request_text), so a storm of
-# crafted files, each seconds of parsing for every Java the guard reads it as
-# (issue #5050), queues only behind itself and never fills asyncio's default
-# executor, which the fs Storage and the sweep run on. One thread, so the storm
-# takes no more of the GIL than one check does.
-_PROPERTIES_GUARD_EXECUTOR = ThreadPoolExecutor(
-    max_workers=1, thread_name_prefix="properties-guard"
+# The two threads :func:`refuse_platform_key_change` compares on, picked by the
+# size of the two files together (issue #5143). Each is a pool of its own, as a
+# large request body's parse has (http_request_text), so a storm of crafted
+# files, each seconds of parsing for every Java the guard reads it as (issue
+# #5050), never fills asyncio's default executor, which the fs Storage and the
+# sweep run on.
+#
+# - Up to 32 KiB together is an ordinary save: a real pair is about 4 KB, and
+#   the worst such compare took 0.17 s. Its thread never waits for a large
+#   compare, so a crafted 4 MiB file on one server does not delay another
+#   server's ordinary save by more than about a second. That bound is for
+#   ordinary saves only: a server whose two files pass 32 KiB together
+#   compares on the large thread, and waits there behind a crafted file's 30
+#   to 45 s.
+# - One thread each, so no two walks of large files run together. Each walk
+#   takes a share of the GIL from the event loop, and two or three at once
+#   lagged it by over a second. It also bounds the guard's memory, as only one
+#   large compare runs at a time. A compare's peak grows with the files: the
+#   guard holds a long platform value once for each reading of each file. For
+#   two 4 MiB files the most measured was about 235 MiB beyond them, for a long
+#   platform value of escapes and non-ASCII characters, and main measured within
+#   about 10 MiB of it on the same files. Measured, not proven, and the largest
+#   was not searched for.
+_SMALL_COMPARE_BYTES = 32 * 1024
+_SMALL_GUARD_EXECUTOR = ThreadPoolExecutor(
+    max_workers=1, thread_name_prefix="properties-guard-small"
+)
+_LARGE_GUARD_EXECUTOR = ThreadPoolExecutor(
+    max_workers=1, thread_name_prefix="properties-guard-large"
 )
 
 
@@ -69,11 +90,13 @@ async def refuse_platform_key_change(
     writes its seed over the file first, and *written* names the keys a
     settings edit or a resource-pack change sets or clears, which every Java
     must read as written (issues #5120, #5128). The comparison parses both
-    files, seconds at 4 MiB of short lines, so it runs on its own thread.
+    files, seconds at 4 MiB of short lines, so it runs on a thread of its own,
+    one for ordinary files and one for large ones (:data:`_SMALL_COMPARE_BYTES`).
     """
 
+    small = len(current) + len(incoming) <= _SMALL_COMPARE_BYTES
     changed = await asyncio.get_running_loop().run_in_executor(
-        _PROPERTIES_GUARD_EXECUTOR,
+        _SMALL_GUARD_EXECUTOR if small else _LARGE_GUARD_EXECUTOR,
         functools.partial(
             changed_platform_managed_keys,
             current,

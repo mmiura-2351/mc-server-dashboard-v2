@@ -44,7 +44,7 @@ from __future__ import annotations
 import re
 import secrets
 import string
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import NamedTuple
@@ -87,11 +87,23 @@ _RCON_PASSWORD_ALPHABET = "".join(
 
 
 def new_rcon_password() -> str:
-    """Generate a fresh per-server RCON secret (the default token generator)."""
+    """Generate a fresh per-server RCON secret (the default token generator).
 
-    return "".join(
-        secrets.choice(_RCON_PASSWORD_ALPHABET) for _ in range(_RCON_PASSWORD_LENGTH)
-    )
+    One number below 40 ** 43, drawn uniformly, written as its 43 digits in base
+    40 over the alphabet: each password is as likely as 43 characters drawn one
+    at a time would make it. One draw reads the random source about once, where
+    a draw per character read it about 69 times. Each read gives up the GIL, and
+    beside a thread walking a crafted file each could wait milliseconds to take
+    it back: 0.3 s for a save of another server (issue #5143).
+    """
+
+    base = len(_RCON_PASSWORD_ALPHABET)
+    number = secrets.randbelow(base**_RCON_PASSWORD_LENGTH)
+    digits = []
+    for _ in range(_RCON_PASSWORD_LENGTH):
+        number, digit = divmod(number, base)
+        digits.append(_RCON_PASSWORD_ALPHABET[digit])
+    return "".join(digits)
 
 
 # The ``server.properties`` keys the platform owns: their values come from the
@@ -360,7 +372,17 @@ def _parse(content: bytes) -> list[_Property]:
     it is).
     """
 
-    props: list[_Property] = []
+    return list(_properties(content))
+
+
+def _properties(content: bytes) -> Iterator[_Property]:
+    """Yield :func:`_parse`'s properties one at a time.
+
+    For a reader that keeps only some of them: the guard reads a file of up to
+    4 MiB, and a list of every property of a file of short lines holds about
+    240 MiB (issue #5143).
+    """
+
     offset = 0
     while offset < len(content):
         start = offset
@@ -368,7 +390,7 @@ def _parse(content: bytes) -> list[_Property]:
         if plain is not None:
             offset = plain.end()
             key, value = plain[1].decode("latin-1"), plain[2].decode("latin-1")
-            props.append(_Property(key, value, start, offset))
+            yield _Property(key, value, start, offset)
             continue
         line, offset = _natural_line(content, offset)
         line = line.lstrip(_BLANKS)
@@ -386,22 +408,28 @@ def _parse(content: bytes) -> list[_Property]:
             continue
         if _ends_with_odd_backslash(line):
             # Every line that continues in turn is found in one scan and
-            # joined in one substitution -- linear in the file, never a copy
-            # of the line so far per continuation (issue #3346). The line the
-            # run stops at ends the logical line: it ends in an even run, or
-            # it is the file's last line, whose odd run has no next line to
-            # continue onto and is dropped.
+            # joined into one buffer -- linear in the file, never a copy of
+            # the line so far per continuation (issue #3346). Not by re.sub,
+            # which holds an object per joint until it returns: 240 MiB for
+            # 4 MiB of lines of a character and a backslash (issue #5143). The
+            # line the run stops at ends the logical line: it ends in an even
+            # run, or it is the file's last line, whose odd run has no next
+            # line to continue onto and is dropped.
             continued_end = _match_end(_CONTINUED_LINES, content, offset)
             last, end = _natural_line(content, continued_end)
             last = last.lstrip(_BLANKS)
             if _ends_with_odd_backslash(last):
                 last = last[:-1]
-            middle = _LINE_CONTINUATION.sub(b"", content[offset:continued_end])
+            middle = bytearray()
+            kept = offset
+            for joint in _LINE_CONTINUATION.finditer(content, offset, continued_end):
+                middle += content[kept : joint.start()]
+                kept = joint.end()
+            middle += content[kept:continued_end]
             line = line[:-1] + middle.lstrip(_BLANKS) + last
             offset = end
         key, value = _split_key_value(line)
-        props.append(_Property(key, value, start, offset))
-    return props
+        yield _Property(key, value, start, offset)
 
 
 def _normalize(content: bytes) -> bytes:
@@ -856,6 +884,24 @@ _CUT_ESCAPE = re.compile(rb"(?<!\\)(?:\\\\)*+\\(u[0-9a-fA-F]{0,3}+)?+\Z")
 # one the backslash before it does not escape.
 _MALFORMED_ESCAPE = re.compile(rb"(?:[^\\]++|\\[^u]|\\u[0-9a-fA-F]{4})*+\\u", re.DOTALL)
 
+# A line's terminator, and about how many bytes of a file the older readers
+# split into lines at a time: all of it at once is a bytes object per line,
+# about 110 MiB for 4 MiB of short lines (issue #5143).
+_TERMINATOR = re.compile(rb"\r\n?+|\n")
+_LINES_AT_A_TIME = 8 * 1024
+
+
+def _natural_lines(content: bytes) -> Iterator[bytes]:
+    """Yield ``content.splitlines(keepends=True)``, a run of whole lines at a
+    time, each run cut after a terminator."""
+
+    start, size = 0, len(content)
+    while start < size:
+        cut = _TERMINATOR.search(content, start + _LINES_AT_A_TIME)
+        end = size if cut is None else cut.end()
+        yield from content[start:end].splitlines(keepends=True)
+        start = end
+
 
 class _Refused(Exception):
     """``Properties.load`` throws on the file."""
@@ -874,17 +920,17 @@ def _older_java_lines(
     """
 
     buf = bytearray(_JAVA_LINE_BUFFER)
-    lines = content.splitlines(keepends=True)
-    # The index of a last line whose terminator ends the file. The reader looks
-    # for the end of the file after a terminator's first character, so it is
-    # not there yet after the "\r" of a last "\r\n".
-    last = len(lines)
-    if content.endswith((b"\n", b"\r")) and not content.endswith(b"\r\n"):
-        last -= 1
-    length = 0
+    # Whether a last line's terminator ends the file. The reader looks for the
+    # end of the file after a terminator's first character, so it is not there
+    # yet after the "\r" of a last "\r\n".
+    ends_at_terminator = content.endswith((b"\n", b"\r")) and not content.endswith(
+        b"\r\n"
+    )
+    length = read = 0
     backslash = appended = comment = False
     new_line = True  # Java 7 and 8: nothing of this logical line read yet
-    for index, raw in enumerate(lines):
+    for raw in _natural_lines(content):
+        read += len(raw)
         terminated = raw[-1] in b"\r\n"
         line = raw.rstrip(b"\r\n") if terminated else raw
         text = line.lstrip(_BLANKS)
@@ -911,7 +957,7 @@ def _older_java_lines(
             continue  # a blank line is skipped whole
         else:
             appended = False
-        if not terminated or index == last:
+        if not terminated or (ends_at_terminator and read == len(content)):
             break  # the end of the file
         if comment or not length:
             comment = False
@@ -965,85 +1011,100 @@ def _java_convert(buf: bytearray, start: int, end: int) -> str:
 
 
 def _older_java_load(
-    content: bytes, *, legacy: bool
+    content: bytes, *, legacy: bool, keys: AbstractSet[str] | None
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Return what ``Properties.load`` reads with the reader *legacy* picks.
 
     With it, Java 8's reading and then Java 7's; without it, Java 11's, which
     is the first (:func:`_older_java_lines`). Each key's last value, up to the
     line load throws on where it throws: the properties a server up to
-    Minecraft 1.13.2 starts with then.
+    Minecraft 1.13.2 starts with then. Of *keys* only, unless that is ``None``
+    (:func:`_older_java_readings`).
     """
 
     props: dict[str, str] = {}
     for buf, length, java7_length in _older_java_lines(content, legacy=legacy):
         if java7_length != length:  # the file's last line
-            return _with_line(props, buf, length), _with_line(props, buf, java7_length)
+            return (
+                _with_line(props, buf, length, keys),
+                _with_line(props, buf, java7_length, keys),
+            )
         try:
             key, value = _java_property(buf, length)
         except _Refused:
             break
-        props[key] = value
+        if keys is None or key in keys:
+            props[key] = value
     return props, props
 
 
-def _with_line(props: dict[str, str], buf: bytearray, length: int) -> dict[str, str]:
-    """Return *props* with the property ``buf[:length]`` holds, unless load throws."""
+def _with_line(
+    props: dict[str, str],
+    buf: bytearray,
+    length: int,
+    keys: AbstractSet[str] | None,
+) -> dict[str, str]:
+    """Return *props* with the property ``buf[:length]`` holds, unless load
+    throws or its key is not one of *keys*."""
 
     try:
         key, value = _java_property(buf, length)
     except _Refused:
         return props
+    if keys is not None and key not in keys:
+        return props
     return {**props, key: value}
 
 
 def _older_java_readings(
-    content: bytes, props: list[_Property]
+    content: bytes, parsed: dict[str, str], keys: AbstractSet[str] | None = None
 ) -> dict[int, dict[str, str]]:
     """Return what ``Properties.load`` of Java 7, 8 and 11 reads, by version.
 
     Each key's last value, as each reads *content* through an ``InputStream``,
     as a server before Minecraft 1.20 does, up to the line it throws on where
-    it throws (:func:`_older_java_load`). *props* is :func:`_parse`'s reading of
-    *content*, which is theirs too where the file gives them no line to read
-    otherwise.
+    it throws (:func:`_older_java_load`). *parsed* is each key's last value as
+    :func:`_parse` reads *content*, which is theirs too where the file gives
+    them no line to read otherwise.
+
+    With *keys*, the readings hold those keys only, as *parsed* then should:
+    the guard compares the platform's, and a reading of every key of a file of
+    a new key per line held up to 180 MiB (issue #5143).
     """
 
-    parsed = {prop.key: prop.value for prop in props}
     readings = dict.fromkeys(_OLDER_JAVA_VERSIONS, parsed)
     if not _OLDER_JAVA_DIFFERS.search(content):
         return readings
-    readings[8], readings[7] = _older_java_load(content, legacy=True)
+    readings[8], readings[7] = _older_java_load(content, legacy=True, keys=keys)
     if _SHORT_UNICODE_ESCAPE.search(content):
-        readings[11], _ = _older_java_load(content, legacy=False)
+        readings[11], _ = _older_java_load(content, legacy=False, keys=keys)
     return readings
 
 
 def _older_java_changes(
     current: bytes,
-    current_props: list[_Property],
+    current_parsed: dict[str, str],
     incoming: bytes,
-    incoming_props: list[_Property],
+    incoming_parsed: dict[str, str],
     written: AbstractSet[str],
 ) -> set[str]:
     """Return the managed keys Java 7, 8 or 11 reads otherwise after the write.
 
-    *current_props* and *incoming_props* are the files' :func:`_parse`. A key
-    each of them reads in *incoming* as :func:`_parse` reads it there is not a
-    change: a write that makes them read a key as the API does repairs a file
-    they throw on. Nor is one they read as they read it in *current*, unless
-    the write sets or clears it (*written*, issue #5120): such a key must be
-    read as the platform wrote it.
+    *current_parsed* and *incoming_parsed* are each managed key's last value
+    as :func:`_parse` reads the files. A key each of them reads in *incoming*
+    as :func:`_parse` reads it there is not a change: a write that makes them
+    read a key as the API does repairs a file they throw on. Nor is one they
+    read as they read it in *current*, unless the write sets or clears it
+    (*written*, issue #5120): such a key must be read as the platform wrote it.
     """
 
-    before = _older_java_readings(current, current_props)
-    after = _older_java_readings(incoming, incoming_props)
-    parsed = {prop.key: prop.value for prop in incoming_props}
+    before = _older_java_readings(current, current_parsed, PLATFORM_MANAGED_KEYS)
+    after = _older_java_readings(incoming, incoming_parsed, PLATFORM_MANAGED_KEYS)
     return {
         key
         for java in _OLDER_JAVA_VERSIONS
         for key in PLATFORM_MANAGED_KEYS
-        if after[java].get(key) != parsed.get(key)
+        if after[java].get(key) != incoming_parsed.get(key)
         and (key in written or after[java].get(key) != before[java].get(key))
     }
 
@@ -1058,14 +1119,14 @@ _SEEDED_KEYS = frozenset(
 _EMPTY_LOGICAL_LINE = re.compile(rb"(?:[ \t\f]*+\\(?:\r\n?+|\n))*+(?:[ \t\f]*+\\)?+\Z")
 
 
-def _seeded_start(content: bytes, props: list[_Property], seed: bytes) -> bytes:
+def _seeded_start(content: bytes, props: Iterable[_Property], seed: bytes) -> bytes:
     """Return *content* as a start with *seed* writes it, before the launch.
 
     A port of the Worker's ``javaproperties.ReplaceKeys``: :data:`_SEEDED_KEYS`'
-    properties dropped as :func:`_parse` (*props*) reads them, every other line
-    kept, and *seed* before and after them. A last line left ending in a
-    backslash is closed with an empty line, or with "=" where its logical line
-    is empty. *seed* is the seed's lines of those keys only, each ending in a
+    properties dropped as :func:`_parse` reads them (*props*, read once), every
+    other line kept, and *seed* before and after them. A last line left ending
+    in a backslash is closed with an empty line, or with "=" where its logical
+    line is empty. *seed* is the seed's lines of those keys only, each ending in a
     newline, as the Worker takes them from the seed: not the whole
     :func:`new_server_properties`, whose ``sync-chunk-writes`` line it leaves out.
     """
@@ -1091,14 +1152,15 @@ def _seeded_start(content: bytes, props: list[_Property], seed: bytes) -> bytes:
     return bytes(out + seed)
 
 
-def _platform_managed_values(props: list[_Property]) -> dict[str, list[str]]:
+def _platform_managed_values(props: Iterable[_Property]) -> dict[str, list[str]]:
     """Return the values *props* gives each :data:`PLATFORM_MANAGED_KEYS` key.
 
-    *props* is a file's :func:`_parse`. Same lists :func:`_raw_values` returns
-    per key, collected in ONE pass instead of one pass per key -- sixteen walks
-    over the two files for a single comparison, each of them byte by byte (issue
-    #2831). A key the file never mentions is absent from the mapping rather than
-    mapped to an empty list, which is why the caller reads it with a default.
+    *props* are a file's properties (:func:`_properties`). Same lists
+    :func:`_raw_values` returns per key, collected in ONE pass instead of one
+    pass per key -- sixteen walks over the two files for a single comparison,
+    each of them byte by byte (issue #2831). A key the file never mentions is
+    absent from the mapping rather than mapped to an empty list, which is why
+    the caller reads it with a default.
     """
 
     values: dict[str, list[str]] = {}
@@ -1106,6 +1168,34 @@ def _platform_managed_values(props: list[_Property]) -> dict[str, list[str]]:
         if prop.key in PLATFORM_MANAGED_KEYS:
             values.setdefault(prop.key, []).append(prop.value)
     return values
+
+
+def _managed_values_and_start(
+    content: bytes, seed: bytes | None
+) -> tuple[dict[str, list[str]], bytes]:
+    """Return :func:`_platform_managed_values` of *content* and, given *seed*,
+    its :func:`_seeded_start`, else ``b""``: from one read of *content* that
+    keeps no other property (issue #5143)."""
+
+    values: dict[str, list[str]] = {}
+
+    def props() -> Iterator[_Property]:
+        for prop in _properties(content):
+            if prop.key in PLATFORM_MANAGED_KEYS:
+                values.setdefault(prop.key, []).append(prop.value)
+            yield prop
+
+    if seed is None:
+        for _ in props():
+            pass
+        return values, b""
+    return values, _seeded_start(content, props(), seed)
+
+
+def _last_values(values: dict[str, list[str]]) -> dict[str, str]:
+    """Each key's last value of *values*: the one ``Properties.load`` keeps."""
+
+    return {key: found[-1] for key, found in values.items()}
 
 
 def changed_platform_managed_keys(
@@ -1171,6 +1261,11 @@ def changed_platform_managed_keys(
     -- two full parses, at the edit size limit, for a save that changed nothing
     (issue #3406).
 
+    Every other read keeps only what is compared: the platform keys' values,
+    and the files as a start leaves them. Each file is read a property at a
+    time, and once for both. Kept whole, the readings of two crafted 4 MiB
+    files held 1.1 GiB (issue #5143).
+
     *written* is for the platform's own writes, a settings edit or a
     resource-pack change (issues #5120, #5128): the keys it sets or clears in
     *incoming*. Those keys change by design, so their values are not compared.
@@ -1182,20 +1277,8 @@ def changed_platform_managed_keys(
 
     if current == incoming and not written:
         return []
-    current_props, incoming_props = _parse(current), _parse(incoming)
-    current_values = _platform_managed_values(current_props)
-    incoming_values = _platform_managed_values(incoming_props)
-    changed = {
-        key
-        for key in PLATFORM_MANAGED_KEYS - written
-        if current_values.get(key, []) != incoming_values.get(key, [])
-    }
-    started: set[str] = set()
+    seed = None
     if _OLDER_JAVA_DIFFERS.search(current) or _OLDER_JAVA_DIFFERS.search(incoming):
-        if not seeded:
-            changed |= _older_java_changes(
-                current, current_props, incoming, incoming_props, written
-            )
         # The seed a start renders, with a fresh password for its port as well:
         # values no line of the file can name, so none can pass for the seed's.
         # Java 7, 8 and 11 complete an escape cut off at the end of a line from
@@ -1205,13 +1288,28 @@ def changed_platform_managed_keys(
         seed = set_rcon_properties(
             _set_property(b"", SERVER_PORT_KEY, password), password=password
         )
-        current_start = _seeded_start(current, current_props, seed)
-        incoming_start = _seeded_start(incoming, incoming_props, seed)
+    current_values, current_start = _managed_values_and_start(current, seed)
+    incoming_values, incoming_start = _managed_values_and_start(incoming, seed)
+    changed = {
+        key
+        for key in PLATFORM_MANAGED_KEYS - written
+        if current_values.get(key, []) != incoming_values.get(key, [])
+    }
+    started: set[str] = set()
+    if seed is not None:
+        if not seeded:
+            changed |= _older_java_changes(
+                current,
+                _last_values(current_values),
+                incoming,
+                _last_values(incoming_values),
+                written,
+            )
         started = _older_java_changes(
             current_start,
-            _parse(current_start),
+            _last_values(_platform_managed_values(_properties(current_start))),
             incoming_start,
-            _parse(incoming_start),
+            _last_values(_platform_managed_values(_properties(incoming_start))),
             written,
         )
     if at_rest:
@@ -1445,7 +1543,7 @@ def _size_after_start_seed(content: bytes, *, game_port: int | None) -> int:
     lines = b"".join(
         seed[prop.start : prop.end] for prop in _parse(seed) if prop.key in _SEEDED_KEYS
     )
-    return len(_seeded_start(content, _parse(content), lines))
+    return len(_seeded_start(content, _properties(content), lines))
 
 
 def clear_resource_pack_properties(content: bytes) -> bytes:
