@@ -1111,6 +1111,16 @@ export interface paths {
          *     with the new port for a port change. A store outage on that read, before
          *     the commit, is 503 ``storage_unavailable``, with nothing changed.
          *
+         *     **Platform keys (issue #5128).** Java 7 and 8 read some crafted lines of
+         *     ``server.properties`` otherwise than later Javas do, so rewriting or
+         *     removing an override's line can change which line they read as a key the
+         *     platform manages. An edit whose rewrite would leave a file that a Java the
+         *     server may run on reads, once the next start writes its port and RCON
+         *     settings over it, with a ``server-port`` other than the row's, or with
+         *     another platform-managed key otherwise than before, is 422
+         *     ``platform_managed_key`` naming the key, before the commit, so nothing
+         *     changes. The files API repairs such a file.
+         *
          *     **Repair (issue #2825).** On a server at rest that no Worker holds, an edit
          *     rewrites ``server.properties`` to what the row says for what the edit
          *     carries, wherever the file says otherwise, changed or not: a ``game_port``
@@ -2214,6 +2224,10 @@ export interface paths {
          *     422 ``platform_managed_key`` with the offending key in the ``key`` member. A
          *     source larger than the edit cap is 413 rather than compared.
          *
+         *     **Size (issue #5127).** For a server with a port, renaming onto the root
+         *     ``server.properties`` a file that the server's next start would take past
+         *     4 MiB is 413 ``file_too_large``, as a ``PUT`` of it is, with nothing moved.
+         *
          *     **A directory may not land on that path (issues #2812, #2846).** Renaming a
          *     DIRECTORY onto the root ``server.properties`` name — or renaming anything, a
          *     FILE included, to a path under it, whose missing parents the rename creates —
@@ -2286,6 +2300,10 @@ export interface paths {
          *     ``server-port`` or ``rcon.password`` — is 422 ``platform_managed_key`` with
          *     the offending key in the ``key`` member. A version differing only in the
          *     user's own keys rolls back normally.
+         *
+         *     **Size (issue #5127).** For a server with a port, a version of the root
+         *     ``server.properties`` that the server's next start would take past 4 MiB is
+         *     413 ``file_too_large``, as a ``PUT`` of it is, with nothing changed.
          *
          *     A path at a root name starting ``.mcsd_generation`` — the Worker's generation
          *     marker — or under one is 422 ``reserved_name`` (issue #3433), even for a
@@ -2386,6 +2404,11 @@ export interface paths {
          *     with the offending key in the ``key`` member. An offending archive member is
          *     caught before any write, so the whole extract is refused with nothing
          *     written.
+         *
+         *     **Size (issue #5127).** For a server with a port, an upload landing on the
+         *     root ``server.properties``, directly or as an archive member, that the
+         *     server's next start would take past 4 MiB is 413 ``file_too_large``, as a
+         *     ``PUT`` of it is, caught before any write, so nothing is written.
          *
          *     **No directory may stand at that path (issue #2846).** An upload landing
          *     UNDER the root ``server.properties`` name — ``path`` naming it, or an archive
@@ -2913,6 +2936,14 @@ export interface paths {
          *     Worker reads at start, as written or once the server's next start writes
          *     its port and RCON settings over it, is 413 ``file_too_large``, before the
          *     assignment changes (issue #5125).
+         *
+         *     A ``server.properties`` that a Java the server may run on would read, once
+         *     its next start writes its port and RCON settings over it, with a pack key
+         *     other than the one the assign writes, or with another platform-managed key
+         *     otherwise than before, is 422 ``platform_managed_key`` naming the key,
+         *     before the assignment changes (issues #5120, #5128). Java 7 and 8 read some
+         *     crafted lines otherwise than later Javas do; the files API repairs such a
+         *     file.
          */
         post: operations["assign_resource_pack_api_communities__community_id__servers__server_id__resource_pack_post"];
         /**
@@ -2924,6 +2955,13 @@ export interface paths {
          *     is 413 ``file_too_large``, before the file or the assignment changes (issue
          *     #5125). A file the server reads the same once cleared is not written, so
          *     the assignment is removed whatever the file's size.
+         *
+         *     A ``server.properties`` that a Java the server may run on would still read
+         *     a pack key from, once its next start writes its port and RCON settings over
+         *     it, or would read another platform-managed key from otherwise than before,
+         *     is 422 ``platform_managed_key`` naming the key, before the file or the
+         *     assignment changes, whether or not the clear writes the file (issues
+         *     #5120, #5128).
          */
         delete: operations["unassign_resource_pack_api_communities__community_id__servers__server_id__resource_pack_delete"];
         options?: never;
@@ -4176,7 +4214,10 @@ export interface components {
              * @default false
              */
             accept_eula: boolean;
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Memory Limit Mb */
             memory_limit_mb?: number | null;
@@ -4185,7 +4226,10 @@ export interface components {
         };
         /** Body_import_server_api_communities__community_id__servers_import_post */
         Body_import_server_api_communities__community_id__servers_import_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Mc Version */
             mc_version?: string | null;
@@ -4198,24 +4242,36 @@ export interface components {
         Body_install_plugin_api_communities__community_id__servers__server_id__plugins_post: {
             /** Display Name */
             display_name: string;
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_upload_backup_api_communities__community_id__servers__server_id__backups_upload_post */
         Body_upload_backup_api_communities__community_id__servers__server_id__backups_upload_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_upload_file_api_communities__community_id__servers__server_id__files_upload_post */
         Body_upload_file_api_communities__community_id__servers__server_id__files_upload_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_upload_resource_pack_api_resource_packs_post */
         Body_upload_resource_pack_api_resource_packs_post: {
             /** Display Name */
             display_name: string;
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** CapabilitiesResponse */

@@ -748,6 +748,10 @@ async def rollback_file(
     the offending key in the ``key`` member. A version differing only in the
     user's own keys rolls back normally.
 
+    **Size (issue #5127).** For a server with a port, a version of the root
+    ``server.properties`` that the server's next start would take past 4 MiB is
+    413 ``file_too_large``, as a ``PUT`` of it is, with nothing changed.
+
     A path at a root name starting ``.mcsd_generation`` — the Worker's generation
     marker — or under one is 422 ``reserved_name`` (issue #3433), even for a
     version retained before the name was reserved. So is a path with a component
@@ -792,7 +796,8 @@ async def rollback_file(
         # The platform-key guard reads the retained version to compare it, and
         # that comparison is capped (issue #2809): an oversized version of the
         # root server.properties is a 413, matching the sibling routes, rather
-        # than an escaped 500.
+        # than an escaped 500. So is one the next start would take past 4 MiB
+        # (issue #5127).
         raise _too_large() from exc
     except ContentDirProtectedError as exc:
         raise _conflict("content_dir_protected") from exc
@@ -900,6 +905,11 @@ async def upload_file(
     with the offending key in the ``key`` member. An offending archive member is
     caught before any write, so the whole extract is refused with nothing
     written.
+
+    **Size (issue #5127).** For a server with a port, an upload landing on the
+    root ``server.properties``, directly or as an archive member, that the
+    server's next start would take past 4 MiB is 413 ``file_too_large``, as a
+    ``PUT`` of it is, caught before any write, so nothing is written.
 
     **No directory may stand at that path (issue #2846).** An upload landing
     UNDER the root ``server.properties`` name — ``path`` naming it, or an archive
@@ -1368,6 +1378,10 @@ async def rename_file(
     422 ``platform_managed_key`` with the offending key in the ``key`` member. A
     source larger than the edit cap is 413 rather than compared.
 
+    **Size (issue #5127).** For a server with a port, renaming onto the root
+    ``server.properties`` a file that the server's next start would take past
+    4 MiB is 413 ``file_too_large``, as a ``PUT`` of it is, with nothing moved.
+
     **A directory may not land on that path (issues #2812, #2846).** Renaming a
     DIRECTORY onto the root ``server.properties`` name — or renaming anything, a
     FILE included, to a path under it, whose missing parents the rename creates —
@@ -1429,8 +1443,9 @@ async def rename_file(
     except PlatformManagedKeyError as exc:
         raise _platform_managed_key(exc) from exc
     except FileTooLargeError as exc:
-        # The only oversized case a rename has: the source the destination guard
-        # would have to compare against the root server.properties (issue #2809).
+        # The only oversized cases a rename has: the source the destination guard
+        # would have to compare against the root server.properties (issue #2809),
+        # or one the next start would take past 4 MiB there (issue #5127).
         raise _too_large() from exc
     except FileAlreadyExistsError as exc:
         raise _conflict("destination_exists") from exc

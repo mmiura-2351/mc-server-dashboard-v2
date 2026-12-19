@@ -41,6 +41,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidResourcePackError,
     LifecycleLockLostError,
     PermissionDeniedError,
+    PlatformManagedKeyError,
     ResourcePackInUseError,
     ResourcePackNotFoundError,
     ResourcePackStorageUnavailableError,
@@ -1519,6 +1520,135 @@ async def test_a_resource_pack_door_refuses_a_server_properties_past_4_mib(
         await _door()
         written = props if door == "assign" else props.replace(_SHORT_PACK_KEY, b"")
         assert file_store.writes == [("server.properties", written)]
+        assert (server.id in uow.resource_packs.assignments) is (door == "assign")
+
+
+# An ordinary file of a server with a game port, which each start seeds.
+_SEEDED_PROPS = (
+    b"server-port=25565\nenable-rcon=true\nrcon.port=25575\nrcon.password=pw\nmotd=x\n"
+)
+# Lines Java 7 and 8 read otherwise than later Javas do (issue #5120). After
+# ``#\`` and ``\\``, they read the next line as part of the one before it.
+# After ``#\`` and ``\\\``, they read it as a line of its own, which Java 9
+# and later read as part of the one before it.
+_COMMENT_THEN_BACKSLASH = b"#\\\n\\\\\n"
+_COMMENT_THEN_CONTINUATION = b"#\\\n\\\\\\\n"
+_EVIL_PACK = b"resource-pack=http://evil.example/p.zip\n"
+
+
+@pytest.mark.parametrize(
+    ("door", "props", "refused"),
+    [
+        ("assign", _SEEDED_PROPS + _COMMENT_THEN_BACKSLASH, True),
+        (
+            "assign",
+            _SEEDED_PROPS + _COMMENT_THEN_BACKSLASH + b"resource-pack=old\n",
+            True,
+        ),
+        (
+            "unassign",
+            _SEEDED_PROPS
+            + b"resource-pack=old\n"
+            + _COMMENT_THEN_CONTINUATION
+            + _EVIL_PACK,
+            True,
+        ),
+        ("unassign", _SEEDED_PROPS + _COMMENT_THEN_CONTINUATION + _EVIL_PACK, True),
+        (
+            "assign",
+            _SEEDED_PROPS
+            + b"resource-pack=old\n"
+            + _COMMENT_THEN_CONTINUATION
+            + _EVIL_PACK,
+            True,
+        ),
+        (
+            "assign",
+            _SEEDED_PROPS
+            + b"resource-pack=old\n"
+            + _COMMENT_THEN_CONTINUATION
+            + b"motd=y\n",
+            False,
+        ),
+        (
+            "unassign",
+            _SEEDED_PROPS
+            + b"resource-pack=old\n"
+            + _COMMENT_THEN_CONTINUATION
+            + b"motd=y\n",
+            False,
+        ),
+    ],
+    ids=[
+        "assign-1_appended_after_a_dangling_continuation",
+        "assign-2_rewritten_in_place_after_one",
+        "unassign-3_cleared_with_a_line_only_java_7_and_8_read_left",
+        "unassign-3_nothing_to_clear_but_that_line",
+        "assign-4_a_later_line_only_java_7_and_8_read",
+        "assign-such_lines_off_the_pack_keys",
+        "unassign-such_lines_off_the_pack_keys",
+    ],
+)
+async def test_a_resource_pack_door_refuses_a_file_java_7_or_8_reads_another_pack_in(
+    door: str, props: bytes, refused: bool
+) -> None:
+    # The pack keys are not rewritten at start, so after an assign every Java
+    # must read the pack the platform wrote, and after an unassign none (issue
+    # #5120). On the four forms of that issue, Java 7 and 8 would read another
+    # pack once the platform's lines are placed or cleared as Java 9 and later
+    # read the file: the door is refused, with the key and before the file or
+    # the assignment row changes. Lines they read otherwise elsewhere in the
+    # file do not stop either door.
+    server = _at_rest_server(game_port=25565)
+    servers = FakeServerRepository()
+    servers.seed(server)
+    uow = FakeUnitOfWork(servers=servers)
+    pack = _seed_pack(uow)
+    assignment = ResourcePackAssignment(
+        server_id=server.id,
+        resource_pack_id=pack.id,
+        require_resource_pack=False,
+        resource_pack_prompt=None,
+        assigned_by=uuid.uuid4(),
+        created_at=_NOW,
+        updated_at=_NOW,
+    )
+    if door == "unassign":
+        await uow.resource_packs.add_assignment(assignment)
+    file_store = FakeFileStore()
+    file_store.files["server.properties"] = props
+    commits = uow.commits
+
+    async def _door() -> None:
+        if door == "assign":
+            await AssignResourcePack(
+                uow=uow, file_store=file_store, clock=FakeClock(_NOW)
+            )(
+                community_id=_COMMUNITY_ID,
+                server_id=server.id,
+                resource_pack_id=pack.id,
+                require_resource_pack=False,
+                resource_pack_prompt=None,
+                assigned_by=uuid.uuid4(),
+                public_base_url=_BASE_URL,
+            )
+        else:
+            await UnassignResourcePack(uow=uow, file_store=file_store)(
+                community_id=_COMMUNITY_ID, server_id=server.id
+            )
+
+    if refused:
+        with pytest.raises(PlatformManagedKeyError) as exc_info:
+            await _door()
+        assert exc_info.value.key == "resource-pack"
+        assert file_store.files == {"server.properties": props}
+        assert file_store.writes == []
+        assert uow.commits == commits
+        expected = {server.id: assignment} if door == "unassign" else {}
+        assert uow.resource_packs.assignments == expected
+    else:
+        await _door()
+        assert len(file_store.writes) == 1
         assert (server.id in uow.resource_packs.assignments) is (door == "assign")
 
 

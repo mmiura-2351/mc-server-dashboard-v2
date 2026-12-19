@@ -59,6 +59,7 @@ from mc_server_dashboard_api.servers.application.resource_packs import (
 from mc_server_dashboard_api.servers.domain.errors import (
     FileTooLargeError,
     PermissionDeniedError,
+    PlatformManagedKeyError,
     ResourcePackInUseError,
     ResourcePackNotFoundError,
     ResourcePackStorageUnavailableError,
@@ -1602,6 +1603,32 @@ def test_a_server_properties_the_change_takes_past_4_mib_is_413(route: str) -> N
             resp = client.delete(_ASSIGN_PATH)
     assert resp.status_code == 413
     assert resp.json()["reason"] == "file_too_large"
+    assert recorder.events == []
+
+
+@pytest.mark.parametrize("route", ["assign", "unassign"])
+def test_a_server_properties_java_7_or_8_reads_another_pack_in_is_422(
+    route: str,
+) -> None:
+    # A Java the server may run on would read the pack keys otherwise than the
+    # change writes them (issue #5120): the reason and key the files API
+    # answers for that file. Nothing changed, so nothing is audited.
+    uc = _FakeUseCase(error=PlatformManagedKeyError("resource-pack"))
+    recorder = RecordingAuditRecorder()
+    if route == "assign":
+        app = _assignment_app(assign=uc, recorder=recorder)
+    else:
+        app = _assignment_app(unassign=uc, recorder=recorder)
+    with TestClient(app) as client:  # type: ignore[arg-type]
+        if route == "assign":
+            resp = client.post(
+                _ASSIGN_PATH, json={"resource_pack_id": str(uuid.uuid4())}
+            )
+        else:
+            resp = client.delete(_ASSIGN_PATH)
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == "platform_managed_key"
+    assert resp.json()["key"] == "resource-pack"
     assert recorder.events == []
 
 

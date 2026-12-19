@@ -51,7 +51,7 @@ from typing import NamedTuple
 
 from mc_server_dashboard_api.archive_member import MAX_SERVER_PROPERTIES_BYTES
 
-_PORT_KEY = "server-port"
+SERVER_PORT_KEY = "server-port"
 _ENABLE_RCON_KEY = "enable-rcon"
 _RCON_PORT_KEY = "rcon.port"
 _RCON_PASSWORD_KEY = "rcon.password"
@@ -109,7 +109,7 @@ def new_rcon_password() -> str:
 #   (#1177, #1253).
 PLATFORM_MANAGED_KEYS: frozenset[str] = frozenset(
     {
-        _PORT_KEY,
+        SERVER_PORT_KEY,
         _ENABLE_RCON_KEY,
         _RCON_PORT_KEY,
         _RCON_PASSWORD_KEY,
@@ -123,7 +123,7 @@ PLATFORM_MANAGED_KEYS: frozenset[str] = frozenset(
 # The four keys one resource-pack assignment owns: the set
 # :func:`clear_resource_pack_properties` removes when a server has no pack, named
 # once so the removal and the re-apply path cannot drift apart (#1177, #1253).
-_RESOURCE_PACK_KEYS: frozenset[str] = frozenset(
+RESOURCE_PACK_KEYS: frozenset[str] = frozenset(
     {
         _RESOURCE_PACK_KEY,
         _RESOURCE_PACK_SHA1_KEY,
@@ -693,7 +693,7 @@ def set_server_port(content: bytes, port: int) -> bytes:
     stripped as whitespace.
     """
 
-    return _set_property(content, _PORT_KEY, str(port))
+    return _set_property(content, SERVER_PORT_KEY, str(port))
 
 
 def set_rcon_properties(content: bytes, *, password: str) -> bytes:
@@ -1024,13 +1024,16 @@ def _older_java_changes(
     current_props: list[_Property],
     incoming: bytes,
     incoming_props: list[_Property],
+    written: AbstractSet[str],
 ) -> set[str]:
     """Return the managed keys Java 7, 8 or 11 reads otherwise after the write.
 
     *current_props* and *incoming_props* are the files' :func:`_parse`. A key
-    each of them reads in *incoming* as it read it in *current*, or as
-    :func:`_parse` reads it there, is not a change: a write that makes them read
-    a key as the API does repairs a file they throw on.
+    each of them reads in *incoming* as :func:`_parse` reads it there is not a
+    change: a write that makes them read a key as the API does repairs a file
+    they throw on. Nor is one they read as they read it in *current*, unless
+    the write sets or clears it (*written*, issue #5120): such a key must be
+    read as the platform wrote it.
     """
 
     before = _older_java_readings(current, current_props)
@@ -1040,13 +1043,14 @@ def _older_java_changes(
         key
         for java in _OLDER_JAVA_VERSIONS
         for key in PLATFORM_MANAGED_KEYS
-        if after[java].get(key) not in (before[java].get(key), parsed.get(key))
+        if after[java].get(key) != parsed.get(key)
+        and (key in written or after[java].get(key) != before[java].get(key))
     }
 
 
 # The keys whose lines a start's seed replaces: the Worker's seededKeys.
 _SEEDED_KEYS = frozenset(
-    {_PORT_KEY, _ENABLE_RCON_KEY, _RCON_PORT_KEY, _RCON_PASSWORD_KEY}
+    {SERVER_PORT_KEY, _ENABLE_RCON_KEY, _RCON_PORT_KEY, _RCON_PASSWORD_KEY}
 )
 
 # A property that is lone backslashes only, the last of them at the end of the
@@ -1105,7 +1109,12 @@ def _platform_managed_values(props: list[_Property]) -> dict[str, list[str]]:
 
 
 def changed_platform_managed_keys(
-    current: bytes, incoming: bytes, *, at_rest: bool = False, seeded: bool = False
+    current: bytes,
+    incoming: bytes,
+    *,
+    at_rest: bool = False,
+    seeded: bool = False,
+    written: AbstractSet[str] = frozenset(),
 ) -> list[str]:
     """Return the platform-managed keys *incoming* changes relative to *current*.
 
@@ -1161,23 +1170,31 @@ def changed_platform_managed_keys(
     a pure function of the bytes, so it could only read the same values twice
     -- two full parses, at the edit size limit, for a save that changed nothing
     (issue #3406).
+
+    *written* is for the platform's own writes, a settings edit or a
+    resource-pack change (issues #5120, #5128): the keys it sets or clears in
+    *incoming*. Those keys change by design, so their values are not compared.
+    Instead each Java 7, 8 and 11 must read them as :func:`_parse` does, the
+    value the platform wrote or none, in the same files as above, whatever it
+    read before the write. Such a write may leave the file as it was, so
+    byte-identical files are read then too.
     """
 
-    if current == incoming:
+    if current == incoming and not written:
         return []
     current_props, incoming_props = _parse(current), _parse(incoming)
     current_values = _platform_managed_values(current_props)
     incoming_values = _platform_managed_values(incoming_props)
     changed = {
         key
-        for key in PLATFORM_MANAGED_KEYS
+        for key in PLATFORM_MANAGED_KEYS - written
         if current_values.get(key, []) != incoming_values.get(key, [])
     }
     started: set[str] = set()
     if _OLDER_JAVA_DIFFERS.search(current) or _OLDER_JAVA_DIFFERS.search(incoming):
         if not seeded:
             changed |= _older_java_changes(
-                current, current_props, incoming, incoming_props
+                current, current_props, incoming, incoming_props, written
             )
         # The seed a start renders, with a fresh password for its port as well:
         # values no line of the file can name, so none can pass for the seed's.
@@ -1186,12 +1203,16 @@ def changed_platform_managed_keys(
         # password completes one, so they read the same keys whatever it is.
         password = new_rcon_password()
         seed = set_rcon_properties(
-            _set_property(b"", _PORT_KEY, password), password=password
+            _set_property(b"", SERVER_PORT_KEY, password), password=password
         )
         current_start = _seeded_start(current, current_props, seed)
         incoming_start = _seeded_start(incoming, incoming_props, seed)
         started = _older_java_changes(
-            current_start, _parse(current_start), incoming_start, _parse(incoming_start)
+            current_start,
+            _parse(current_start),
+            incoming_start,
+            _parse(incoming_start),
+            written,
         )
     if at_rest:
         changed.discard(_RCON_PASSWORD_KEY)
@@ -1336,7 +1357,7 @@ def apply_platform_properties(
     props = _parse(content)
     values: dict[str, str] = {}
     if game_port is not None:
-        values[_PORT_KEY] = str(game_port)
+        values[SERVER_PORT_KEY] = str(game_port)
     values[_ENABLE_RCON_KEY] = "true"
     values[_RCON_PORT_KEY] = str(RCON_PORT)
     passwords = [prop.value for prop in props if prop.key == _RCON_PASSWORD_KEY]
@@ -1344,7 +1365,7 @@ def apply_platform_properties(
         values[_RCON_PASSWORD_KEY] = rcon_password
     cleared: AbstractSet[str] = frozenset()
     if resource_pack is None:
-        cleared = _RESOURCE_PACK_KEYS
+        cleared = RESOURCE_PACK_KEYS
     else:
         values[_RESOURCE_PACK_KEY] = resource_pack.url
         values[_RESOURCE_PACK_SHA1_KEY] = resource_pack.sha1
@@ -1440,7 +1461,7 @@ def clear_resource_pack_properties(content: bytes) -> bytes:
     over the whole file (issue #2863).
     """
 
-    return _normalize(_rewrite(content, _parse(content), {}, _RESOURCE_PACK_KEYS))
+    return _normalize(_rewrite(content, _parse(content), {}, RESOURCE_PACK_KEYS))
 
 
 def eula_accepted(content: bytes) -> bool:

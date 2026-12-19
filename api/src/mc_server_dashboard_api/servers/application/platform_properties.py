@@ -12,23 +12,79 @@ share live here once rather than once per call site:
 - :func:`assigned_resource_pack` — the assignment row as properties values.
 
 :func:`pack_download_url` lives here too, because it is what turns the assignment
-row into the ``resource-pack`` line every one of those paths writes.
+row into the ``resource-pack`` line every one of those paths writes. So does
+:func:`refuse_platform_key_change`, the check the files API runs on a write of
+the file and a settings edit and a resource-pack change run on theirs.
 """
 
 from __future__ import annotations
 
+import asyncio
+import functools
+from collections.abc import Set as AbstractSet
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
 
-from mc_server_dashboard_api.servers.domain.errors import ServerFileNotFoundError
+from mc_server_dashboard_api.servers.domain.errors import (
+    PlatformManagedKeyError,
+    ServerFileNotFoundError,
+)
 from mc_server_dashboard_api.servers.domain.file_store import FileStore
 from mc_server_dashboard_api.servers.domain.resource_pack import ResourcePackId
 from mc_server_dashboard_api.servers.domain.server_properties import (
     ResourcePackProperties,
+    changed_platform_managed_keys,
 )
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
 
 _PROPERTIES_REL_PATH = "server.properties"
+
+# The thread :func:`refuse_platform_key_change` compares on. A pool of its own,
+# as a large request body's parse has (http_request_text), so a storm of
+# crafted files, each seconds of parsing for every Java the guard reads it as
+# (issue #5050), queues only behind itself and never fills asyncio's default
+# executor, which the fs Storage and the sweep run on. One thread, so the storm
+# takes no more of the GIL than one check does.
+_PROPERTIES_GUARD_EXECUTOR = ThreadPoolExecutor(
+    max_workers=1, thread_name_prefix="properties-guard"
+)
+
+
+async def refuse_platform_key_change(
+    current: bytes,
+    incoming: bytes,
+    *,
+    at_rest: bool,
+    seeded: bool,
+    written: AbstractSet[str] = frozenset(),
+) -> None:
+    """Raise :class:`PlatformManagedKeyError` when *incoming*, the
+    ``server.properties`` a write leaves in place of *current*, changes a
+    platform-managed key (:func:`changed_platform_managed_keys`).
+
+    The first offending key (sorted) names the refusal so the edge can say
+    which one is off limits. *at_rest* says *current* is the Storage copy,
+    *seeded* that the server has an assigned port, so each of its starts
+    writes its seed over the file first, and *written* names the keys a
+    settings edit or a resource-pack change sets or clears, which every Java
+    must read as written (issues #5120, #5128). The comparison parses both
+    files, seconds at 4 MiB of short lines, so it runs on its own thread.
+    """
+
+    changed = await asyncio.get_running_loop().run_in_executor(
+        _PROPERTIES_GUARD_EXECUTOR,
+        functools.partial(
+            changed_platform_managed_keys,
+            current,
+            incoming,
+            at_rest=at_rest,
+            seeded=seeded,
+            written=written,
+        ),
+    )
+    if changed:
+        raise PlatformManagedKeyError(changed[0])
 
 
 def pack_download_url(

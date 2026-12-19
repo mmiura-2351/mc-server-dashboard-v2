@@ -28,6 +28,7 @@ from mc_server_dashboard_api.servers.adapters.catalog_ssrf import (
     next_logical_url,
     pin_download_url,
 )
+from mc_server_dashboard_api.servers.adapters.catalog_user_agent import USER_AGENT
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogFile,
     CatalogFileMatch,
@@ -46,7 +47,6 @@ from mc_server_dashboard_api.servers.domain.errors import (
 
 _BASE_URL = "https://download.geysermc.org/v2"
 _HOST = "download.geysermc.org"
-_USER_AGENT = "mc-server-dashboard/2.0 (mmiura2351@gmail.com)"
 _METADATA_TIMEOUT = httpx2.Timeout(15.0)
 _DOWNLOAD_TIMEOUT = httpx2.Timeout(120.0)
 _MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024  # 512 MiB
@@ -255,7 +255,7 @@ class GeyserMcCatalog(CatalogProvider):
     # -- internal helpers --
 
     def _headers(self) -> dict[str, str]:
-        return {"User-Agent": _USER_AGENT}
+        return {"User-Agent": USER_AGENT}
 
     def _parse_latest_build(self, build: dict[str, Any]) -> CatalogVersion:
         """Map a GeyserMC ``.../builds/latest`` response to a :class:`CatalogVersion`.

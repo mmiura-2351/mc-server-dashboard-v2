@@ -1,7 +1,7 @@
 module github.com/mmiura-2351/mc-server-dashboard-v2/relay
 
-// Require the net/http security fix: https://pkg.go.dev/vuln/GO-2026-6859.
-go 1.27.4
+// Require the Go 1.27.5 security fixes listed in docs/dev/DEPENDENCIES.md Section 4.
+go 1.27.5
 
 // The relay's mcsd.relay.v1 Go stubs are generated into internal/genproto by a
 // dedicated buf template (proto/buf.gen.relay.yaml, run by `make proto-gen`):
@@ -24,9 +24,9 @@ require (
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
 	github.com/prometheus/common v0.72.0 // indirect
 	github.com/prometheus/procfs v0.22.0 // indirect
-	golang.org/x/crypto v0.57.0 // indirect
-	golang.org/x/net v0.60.0 // indirect
-	golang.org/x/sys v0.48.0 // indirect
-	golang.org/x/text v0.42.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260817212433-ac3dfec99bb1 // indirect
 )

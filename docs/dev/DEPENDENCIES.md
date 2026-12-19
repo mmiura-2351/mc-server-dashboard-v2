@@ -156,17 +156,29 @@ security work is exempt from the cooldown. Security-update PRs still require
 review and all required checks before merging; enabling automatic PR creation
 does not authorize automatic merges.
 
-The Worker and relay require **Go 1.27.4 or newer** for
-[GO-2026-6859](https://pkg.go.dev/vuln/GO-2026-6859) (HTTP/1 server crash from a
-`MaxBytesReader` header race in `net/http`). Both `go.mod` files set that
+The Worker and relay require **Go 1.27.5 or newer** for the standard-library
+fixes of six advisories published on 2026-12-08:
+[GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052) (excessive CPU in
+`ReverseProxy` forwarding many trailers),
+[GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051) (excessive CPU in IDNA
+processing in `net/http`),
+[GO-2026-7049](https://pkg.go.dev/vuln/GO-2026-7049) (HTTPS proxy HTTP/2
+connection pooled under the target authority),
+[GO-2026-7039](https://pkg.go.dev/vuln/GO-2026-7039) (small field names pin
+large `Content-Disposition` headers in `mime/multipart`),
+[GO-2026-7038](https://pkg.go.dev/vuln/GO-2026-7038) (excessive memory from
+unused JSON errors in `encoding/json`) and
+[GO-2026-7037](https://pkg.go.dev/vuln/GO-2026-7037) (excessive allocations in
+media type parsing). Both `go.mod` files set that
 minimum, which also selects CI's compiler through `setup-go`'s
-`go-version-file`; both Docker builders use `golang:1.27.4`. A `toolchain`
+`go-version-file`; both Docker builders use `golang:1.27.5`. A `toolchain`
 preference alone would allow an older compiler when `GOTOOLCHAIN=local` is set.
-Go 1.27.4 was [released on 2026-11-10](https://go.dev/doc/devel/release#go1.27.4).
-The [Docker Hub tag](https://hub.docker.com/v2/repositories/library/golang/tags/1.27.4)
-was last pushed on 2026-11-16 at 22:23:59 UTC (checked 2026-11-18), inside the
-7-day window when adopted; this security fix is exempt under this section.
-Future Docker updates still use the latest-push policy in Section 3.
+Go 1.27.5 was [released on 2026-12-08](https://go.dev/doc/devel/release#go1.27.5).
+The [Docker Hub tag](https://hub.docker.com/v2/repositories/library/golang/tags/1.27.5)
+was last pushed on 2026-12-11 at 10:23:42 UTC (checked 2026-12-18), more than
+7 days before that check; as a security fix it would be exempt under this
+section in any case. Future Docker updates still use the latest-push policy in
+Section 3.
 
 ## 5. Exact pinning (exception)
 

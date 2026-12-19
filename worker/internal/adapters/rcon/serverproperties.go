@@ -43,7 +43,8 @@ func OpenFromWorkingDir(ctx context.Context, workingDir, addr, mcVersion string)
 // server itself read: a "rcon.password:secret", an escaped or \uXXXX-spelled
 // key, or a backslash continuation is no longer invisible here (issue #2811),
 // and a non-ASCII password reaches the server as the text it holds (issue
-// #3116).
+// #3116). The exception is the accepted residual of issue #5050, in which the
+// Java 7, 8 or 11 of a server up to Minecraft 1.13.2 reads another password.
 //
 // The bytes come from the shared no-follow reader (adapters/serverproperties),
 // because the password read here is then sent to the server's own container: a

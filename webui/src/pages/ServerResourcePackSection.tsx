@@ -60,6 +60,10 @@ function resourcePackErrorMessage(
     // The change would take server.properties past 4 MiB (#5125).
     if (error.reason === "file_too_large")
       return "serverDetail.error.propertiesTooLarge";
+    // An older Java would read a pack or another platform-managed key in
+    // server.properties otherwise after the change (#5120, #5128).
+    if (error.reason === "platform_managed_key")
+      return "serverDetail.error.platformManagedKey";
   }
   return fallback;
 }

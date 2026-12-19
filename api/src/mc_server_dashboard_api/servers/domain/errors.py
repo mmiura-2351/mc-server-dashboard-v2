@@ -535,7 +535,7 @@ class FileIsADirectoryError(InvalidFilePathError):
 
 
 class PlatformManagedKeyError(ServerError):
-    """A files-API write would change a platform-managed ``server.properties`` key.
+    """A write would change a platform-managed ``server.properties`` key.
 
     The platform owns a fixed set of keys in that file
     (:data:`~mc_server_dashboard_api.servers.domain.server_properties.PLATFORM_MANAGED_KEYS`):
@@ -545,6 +545,11 @@ class PlatformManagedKeyError(ServerError):
     files API refuses the same values by a different route (issue #2623), so a
     hand edit through the file browser cannot set ``rcon.password`` or move the
     bind port behind the DB's back.
+
+    A settings edit and a resource-pack assign or unassign raise it too, for the
+    file they would leave (issues #5120, #5128): where a Java the server may run
+    on would read a key they set or clear otherwise than they wrote it, or would
+    read another managed key otherwise than before.
 
     ``key`` names the first offending key so the edge can say which one is off
     limits; the edge maps this to 422 ``platform_managed_key`` carrying it.

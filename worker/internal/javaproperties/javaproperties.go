@@ -107,7 +107,7 @@ func parse(data []byte) map[string]string {
 // server up to Minecraft 1.13.2 starts with what it read before the throw, which
 // holds the first copy, and one from 1.14 refuses to start. A kept line that an
 // old Java reads as one of keys before such a throw still overrides the first
-// copy: that case is open.
+// copy: that case is an accepted residual (issue #5050).
 //
 // Both charsets read the same lines as the same keys: the walk acts on ASCII
 // bytes only, and a non-ASCII byte can be no part of an ASCII key in either.

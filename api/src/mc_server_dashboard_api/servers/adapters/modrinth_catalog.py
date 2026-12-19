@@ -20,6 +20,7 @@ from mc_server_dashboard_api.servers.adapters.catalog_ssrf import (
     next_logical_url,
     pin_download_url,
 )
+from mc_server_dashboard_api.servers.adapters.catalog_user_agent import USER_AGENT
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogDependency,
     CatalogFile,
@@ -38,7 +39,6 @@ from mc_server_dashboard_api.servers.domain.errors import (
 )
 
 _BASE_URL = "https://api.modrinth.com/v2"
-_USER_AGENT = "mc-server-dashboard/2.0 (mmiura2351@gmail.com)"
 _METADATA_TIMEOUT = httpx2.Timeout(15.0)
 _DOWNLOAD_TIMEOUT = httpx2.Timeout(120.0)
 _MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024  # 512 MiB
@@ -74,7 +74,7 @@ class ModrinthCatalog(CatalogProvider):
         self._base_url = base_url
 
     def _headers(self) -> dict[str, str]:
-        return {"User-Agent": _USER_AGENT}
+        return {"User-Agent": USER_AGENT}
 
     async def search(
         self,

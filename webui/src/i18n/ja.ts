@@ -668,6 +668,9 @@ export const ja: Record<TranslationKey, string> = {
   // See en.ts (#5125).
   "serverDetail.error.propertiesTooLarge":
     "この変更を適用すると、server.properties がサーバーの起動時に読める上限の 4 MiB を超えます（書き込んだ時点、または次回の起動時にポートと RCON の設定が書き込まれた時点で）。変更は行われていません。ファイルタブで server.properties を短くしてから、もう一度お試しください。",
+  // See en.ts (#5120, #5128).
+  "serverDetail.error.platformManagedKey":
+    "server.properties に、Java のバージョンによって読み方が異なる行があります。この変更を適用すると、一部の Java では、プラットフォームが管理する設定（ポート、RCON、リソースパックなど）がプラットフォームの書き込んだとおりに読まれなくなります。変更は行われていません。ファイルタブで server.properties を修正してから、もう一度お試しください。",
   "serverDetail.error.configNullValue":
     "値が null になっている上書きがあります。実際の値を入力するか、その行を削除してください。",
   "serverDetail.error.configInvalidShape":
@@ -1103,7 +1106,7 @@ export const ja: Record<TranslationKey, string> = {
     "ファイルサイズが512 MiBのアップロード上限を超えています。",
   "files.error.notFound": "ファイルまたはディレクトリが見つかりません。",
   "files.error.fileTooLarge":
-    "ファイルサイズが上限を超えています（アップロード: 512 MiB、編集: 4 MiB）。server.properties の編集は、次回の起動時にポートと RCON の設定が書き込まれた後も 4 MiB 以内に収まる必要があります。",
+    "ファイルサイズが上限を超えています（アップロード: 512 MiB、編集: 4 MiB）。server.properties は、編集・アップロード・名前の変更・ロールバックのいずれでも、次回の起動時にポートと RCON の設定が書き込まれた後も 4 MiB 以内に収まる必要があります。",
   "files.error.invalidPath": "ファイルパスが無効です。",
   "files.error.isDirectory":
     "ディレクトリをファイルとして開くことはできません。",

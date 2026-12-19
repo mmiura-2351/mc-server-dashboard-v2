@@ -357,10 +357,11 @@ def main(argv: list[str]) -> int:
     except Exception as exc:
         # The database failed: it refused a connection, at the start or mid-pass,
         # or dropped one, or a backend was terminated (issue #3942). The asyncpg
-        # dialect raises an error it has no narrower class for, such as a backend
-        # terminated in flight, as the bare DBAPIError, and never raises
-        # OperationalError, so every DBAPIError counts. Any other error is a bug or
-        # a standing fault and keeps its traceback.
+        # dialect raises each as the class of its SQLSTATE's class, a backend
+        # terminated in flight as OperationalError and an unknown database as
+        # ProgrammingError, so no one class covers them and every DBAPIError
+        # counts. Any other error is a bug or a standing fault and keeps its
+        # traceback.
         if not _is_database_failure(exc):
             raise
         _LOG.debug("integrity sweep: the database failed", exc_info=True)

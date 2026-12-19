@@ -206,6 +206,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     NoEligibleWorkerError,
     PermissionDeniedError,
     PinnedWorkerUnavailableError,
+    PlatformManagedKeyError,
     PortAlreadyTakenError,
     PortOutOfRangeError,
     PortRangeExhaustedError,
@@ -1676,6 +1677,16 @@ async def update_server(
     with the new port for a port change. A store outage on that read, before
     the commit, is 503 ``storage_unavailable``, with nothing changed.
 
+    **Platform keys (issue #5128).** Java 7 and 8 read some crafted lines of
+    ``server.properties`` otherwise than later Javas do, so rewriting or
+    removing an override's line can change which line they read as a key the
+    platform manages. An edit whose rewrite would leave a file that a Java the
+    server may run on reads, once the next start writes its port and RCON
+    settings over it, with a ``server-port`` other than the row's, or with
+    another platform-managed key otherwise than before, is 422
+    ``platform_managed_key`` naming the key, before the commit, so nothing
+    changes. The files API repairs such a file.
+
     **Repair (issue #2825).** On a server at rest that no Worker holds, an edit
     rewrites ``server.properties`` to what the row says for what the edit
     carries, wherever the file says otherwise, changed or not: a ``game_port``
@@ -1781,6 +1792,11 @@ async def update_server(
         # written or after the next start (issue #5125): refused before the
         # commit, so nothing changed and nothing is audited.
         raise _too_large() from exc
+    except PlatformManagedKeyError as exc:
+        # The rewrite would leave a file a Java the server may run on reads with
+        # another platform key (issue #5128): refused before the commit, as the
+        # 413 above, so nothing changed and nothing is audited.
+        raise _platform_managed_key(exc) from exc
     except ServerFileStorageUnavailableError as exc:
         # The store failed the server.properties read before the commit (issue
         # #5125), as the resource-pack assign's read does (#3233): nothing
@@ -2714,6 +2730,16 @@ def _merge_memory_limit_alias(
 
 def _unprocessable(reason: str) -> ProblemException:
     return problem(status.HTTP_422_UNPROCESSABLE_CONTENT, reason)
+
+
+def _platform_managed_key(exc: PlatformManagedKeyError) -> ProblemException:
+    # The reason and ``key`` member the files API answers for a write of
+    # server.properties that changes a platform-managed key (issue #5128).
+    return problem(
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        "platform_managed_key",
+        extensions={"key": exc.key},
+    )
 
 
 def _service_unavailable(reason: str) -> ProblemException:

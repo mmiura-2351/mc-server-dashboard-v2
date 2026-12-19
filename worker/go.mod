@@ -1,7 +1,7 @@
 module github.com/mmiura-2351/mc-server-dashboard-v2/worker
 
-// Require the net/http security fix: https://pkg.go.dev/vuln/GO-2026-6859.
-go 1.27.4
+// Require the Go 1.27.5 security fixes listed in docs/dev/DEPENDENCIES.md Section 4.
+go 1.27.5
 
 require (
 	github.com/BurntSushi/toml v1.6.0
@@ -13,8 +13,8 @@ require (
 )
 
 require (
-	golang.org/x/crypto v0.57.0 // indirect
-	golang.org/x/net v0.60.0 // indirect
-	golang.org/x/text v0.42.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260817212433-ac3dfec99bb1 // indirect
 )
