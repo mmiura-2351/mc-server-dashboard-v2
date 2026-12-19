@@ -48,7 +48,6 @@ from sqlalchemy import Connection, Integer, MetaData, String, create_engine, ins
 from sqlalchemy.engine.interfaces import (
     ReflectedCheckConstraint,
     ReflectedColumn,
-    ReflectedConstraint,
     ReflectedForeignKeyConstraint,
     ReflectedIndex,
     ReflectedPrimaryKeyConstraint,
@@ -132,7 +131,11 @@ def _target_metadata() -> MetaData:
 
 
 def _required_name(
-    reflected: ReflectedConstraint | ReflectedIndex,
+    reflected: ReflectedCheckConstraint
+    | ReflectedForeignKeyConstraint
+    | ReflectedIndex
+    | ReflectedPrimaryKeyConstraint
+    | ReflectedUniqueConstraint,
     *,
     table: str,
     kind: str,
