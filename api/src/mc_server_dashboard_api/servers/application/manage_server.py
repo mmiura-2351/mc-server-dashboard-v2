@@ -28,6 +28,7 @@ from typing import Any
 from mc_server_dashboard_api.servers.application.platform_properties import (
     assigned_resource_pack,
     read_properties,
+    refuse_platform_key_change,
 )
 from mc_server_dashboard_api.servers.domain.backup_store import BackupArchiveStore
 from mc_server_dashboard_api.servers.domain.bedrock_tunnel import (
@@ -85,6 +86,7 @@ from mc_server_dashboard_api.servers.domain.ports import (
 from mc_server_dashboard_api.servers.domain.schedule import Schedule
 from mc_server_dashboard_api.servers.domain.server_properties import (
     PLATFORM_MANAGED_KEYS,
+    SERVER_PORT_KEY,
     apply_overrides,
     apply_platform_properties,
     new_rcon_password,
@@ -846,17 +848,16 @@ def _with_row(
     return updated
 
 
-def _rewrite_fits(
+def _rewrite_of(
     current: bytes,
     *,
     overrides: dict[str, str] | None,
     removed_overrides: AbstractSet[str],
     game_port: int | None,
     utf8: bool,
-) -> bool:
-    """Whether the rewrite :func:`_with_row` makes of ``current`` writes
-    nothing, as the server would read the same file, or a file that fits
-    (:func:`properties_fit`)."""
+) -> bytes | None:
+    """The file the rewrite :func:`_with_row` makes of ``current`` writes, or
+    ``None`` when it writes nothing, as the server would read the same file."""
 
     updated = _with_row(
         current,
@@ -864,9 +865,7 @@ def _rewrite_fits(
         removed_overrides=removed_overrides,
         game_port=game_port,
     )
-    return same_properties(current, updated, utf8=utf8) or properties_fit(
-        updated, game_port=game_port
-    )
+    return None if same_properties(current, updated, utf8=utf8) else updated
 
 
 @dataclass(frozen=True)
@@ -1156,6 +1155,15 @@ class UpdateServer:
         parses the whole file, which takes seconds at 4 MiB of short lines, so
         it runs on a thread. A store failure reading the file propagates:
         nothing has committed.
+
+        Nor may the rewrite leave a file in which a Java the server may run on
+        reads the ``server-port`` it writes otherwise than written, or another
+        platform-managed key otherwise than before (issue #5128). Java 7 and 8
+        read some crafted lines otherwise than later Javas do, so rewriting or
+        removing an override's line can change which line they read as a key.
+        The file is read as the files guard reads a write
+        (:func:`refuse_platform_key_change`), and such a rewrite is
+        :class:`PlatformManagedKeyError`.
         """
 
         current = await read_properties(
@@ -1167,15 +1175,27 @@ class UpdateServer:
                     str(server.id.value), committed=False
                 )
             return
-        if not await asyncio.to_thread(
-            _rewrite_fits,
+        updated = await asyncio.to_thread(
+            _rewrite_of,
             current,
             overrides=overrides,
             removed_overrides=removed_overrides,
             game_port=server.game_port,
             utf8=reads_properties_as_utf8(server.mc_version),
+        )
+        if updated is None:
+            return
+        if not await asyncio.to_thread(
+            properties_fit, updated, game_port=server.game_port
         ):
             raise FileTooLargeError(str(server.id.value))
+        await refuse_platform_key_change(
+            current,
+            updated,
+            at_rest=True,
+            seeded=server.game_port is not None,
+            written=frozenset() if server.game_port is None else {SERVER_PORT_KEY},
+        )
 
     async def _sync_properties(
         self,
