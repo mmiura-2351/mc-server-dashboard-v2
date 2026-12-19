@@ -17,10 +17,14 @@ itself:
 * a body that is not a multipart form, one without a boundary or with one over
   256 bytes, a part without a ``Content-Disposition`` ``name``, more than 8
   headers on a part or a header line over 4224 bytes, a text part over 1 MiB,
-  more than 1000 text parts or 1000 file parts, and a client that goes away
-  mid-body are 400 ``bad_request``, the limits and the answer Starlette gave.
+  more than 1000 text parts or 1000 file parts, a ``charset`` that refuses every
+  decode (``undefined``), and a client that goes away mid-body are 400
+  ``bad_request``, the limits and the answer Starlette and FastAPI gave.
 
-A body of another content type is left unread, and the form is empty.
+A body of another content type is left unread, and the form is empty. Names,
+file names and text parts are decoded with the form's ``charset`` (UTF-8 by
+default), and as latin-1 where it is unknown, is no text encoding or cannot
+decode them, as Starlette decoded them.
 
 **Who reads it.** The route class every router is built with
 (:class:`~mc_server_dashboard_api.http_body_limit.RequestBodyLimitRoute`) wraps
@@ -244,8 +248,15 @@ class _Reader:
     def _decode(self, raw: bytes | bytearray) -> str:
         try:
             return raw.decode(self._charset)
-        except UnicodeDecodeError:
+        except (UnicodeDecodeError, LookupError):
+            # As Starlette decoded a form: bytes the charset cannot decode,
+            # and a charset that is no text encoding (``hex``, ``base64``), are
+            # read as latin-1.
             return raw.decode("latin-1")
+        except UnicodeError as exc:
+            # The ``undefined`` codec refuses every decode. FastAPI answered
+            # that read 400.
+            raise _bad_request() from exc
 
     async def take(self, method: str, path: str) -> None:
         """Walk the events recorded so far, then run the spool writes they made."""
@@ -360,7 +371,10 @@ async def _read(request: Request, path: str) -> _Reader:
                 await reader.take(request.method, path)
             if not message.get("more_body", False):
                 break
-        parser.finalize()
+        try:
+            parser.finalize()
+        except FormParserError as exc:
+            raise _bad_request() from exc
         await reader.take(request.method, path)
     except BaseException:
         await _close(reader.spools, error_in_flight=True)

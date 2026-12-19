@@ -364,6 +364,27 @@ _CASES: dict[str, _Case] = {
         200,
         echo=_echo(flag=True, count=5, note="hi"),
     ),
+    # A charset that is a codec but no text encoding: read as latin-1, as
+    # Starlette read it, where the reader's first version answered 500.
+    "01-charset-not-a-text-encoding": _Case(
+        _sent(*_GOOD),
+        200,
+        echo=_echo(),
+        headers={
+            **_MULTIPART,
+            "content-type": _MULTIPART["content-type"] + "; charset=hex",
+        },
+    ),
+    # A codec that refuses every decode: 400, as FastAPI's failed read was.
+    "01-charset-undefined": _Case(
+        _sent(*_GOOD),
+        400,
+        "bad_request",
+        headers={
+            **_MULTIPART,
+            "content-type": _MULTIPART["content-type"] + "; charset=undefined",
+        },
+    ),
     "02-no-content-type": _Case(
         _sent(*_GOOD),
         422,
