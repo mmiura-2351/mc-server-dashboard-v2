@@ -636,7 +636,7 @@ async def test_cli_exits_3_when_the_database_goes_down_mid_sweep(
     for record in records:  # the sweep's progress, in the default json format
         json.loads(record)
     assert line.startswith(
-        "integrity sweep aborted: the database failed (DatabaseConnectError: "
+        "integrity sweep aborted: the database failed (ConnectionRefusedError: "
     )
     assert line.endswith("it is safe to re-run the sweep.")
     async with ServersUnitOfWork(create_session_factory(engine)) as uow:

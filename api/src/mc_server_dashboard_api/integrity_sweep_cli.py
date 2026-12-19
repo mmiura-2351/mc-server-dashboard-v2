@@ -167,6 +167,21 @@ def _is_database_failure(exc: Exception) -> bool:
     ) or is_transient_database_error(exc)
 
 
+def _database_failure_reason(exc: Exception) -> str:
+    """The one-line ``Class: reason`` a database failure is reported with.
+
+    A :class:`DatabaseConnectError` only types the driver's connect error for
+    :func:`_is_database_failure`, so the line names that error, one class, as the
+    store claim, whose engine leaves it raw, does (issue #3994). ``exc.orig`` is
+    the driver's one-line reason; a DBAPIError's own message adds the statement
+    and a URL over several lines.
+    """
+
+    shown = exc.__cause__ if isinstance(exc, DatabaseConnectError) else exc
+    detail = shown.orig if isinstance(shown, DBAPIError) else shown
+    return f"{type(shown).__name__}: {detail}"
+
+
 async def run(settings: Settings, *, server_id: ServerId | None) -> SweepSummary:
     engine = _engine(
         settings.database,
@@ -365,12 +380,9 @@ def main(argv: list[str]) -> int:
         if not _is_database_failure(exc):
             raise
         _LOG.debug("integrity sweep: the database failed", exc_info=True)
-        # ``exc.orig`` is the driver's one-line reason; a DBAPIError's own message
-        # adds the statement and a URL over several lines.
-        detail = exc.orig if isinstance(exc, DBAPIError) else exc
         sys.stderr.write(
             f"integrity sweep aborted: the database failed "
-            f"({type(exc).__name__}: {detail}), so the sweep stopped. Backups "
+            f"({_database_failure_reason(exc)}), so the sweep stopped. Backups "
             f"already classified this run keep their verdict, and it is safe to "
             f"re-run the sweep.\n"
         )
@@ -423,10 +435,9 @@ def _delete_dangling(
         if not _is_database_failure(exc):
             raise
         _LOG.debug("dangling backups: the database failed", exc_info=True)
-        detail = exc.orig if isinstance(exc, DBAPIError) else exc
         sys.stderr.write(
             f"dangling backups aborted: the database failed "
-            f"({type(exc).__name__}: {detail}), {stopped} it is safe to re-run.\n"
+            f"({_database_failure_reason(exc)}), {stopped} it is safe to re-run.\n"
         )
         return 3
     print(f"servers scanned: {found.servers_scanned}")
