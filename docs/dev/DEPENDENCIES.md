@@ -391,3 +391,46 @@ Owner-accepted reliances:
   maps of a walk's members to 1,000,000 in all, each by `len(member.sparse)`.
   The archives just past each bound in `tests/storage`, `tests/dataplane` and
   `tests/servers` fail if a changed shape counts otherwise.
+- SQLAlchemy's private class attribute `_sqla_logger_namespace` (#5141), which
+  names a class's logger. `_DriverTimeoutPool`
+  (`api/src/mc_server_dashboard_api/core/adapters/database.py`) sets it, so the
+  pool subclass logs as `sqlalchemy.pool.impl.AsyncAdaptedQueuePool`, the pool
+  it extends. No documented setting does this: SQLAlchemy names the logger
+  after the module-qualified class, and `pool_logging_name` only adds a suffix.
+  If SQLAlchemy stops reading the attribute, the pool's INFO lines appear in
+  the API's logs under
+  `mc_server_dashboard_api.core.adapters.database._DriverTimeoutPool`, and
+  `test_the_pool_logs_under_sqlalchemys_namespace` in
+  `tests/core/test_create_engine_pool.py` fails. Accepted on 2026-12-19.
+- The `name` key of a reflected check, foreign key, primary key or unique
+  constraint (#5141). `_required_name`
+  (`api/tests/integration/test_migration_metadata_sync.py`) reads it.
+  SQLAlchemy declares the key on the undocumented `ReflectedConstraint` base,
+  and the docs for its subtypes do not list it. The only documented route
+  rebuilds the test on reflected `Table` objects. The reliance is in a test
+  only: a removed key fails `test_migrated_schema_matches_orm_metadata` with a
+  `KeyError`. Accepted on 2026-12-19.
+- `driver_exception` raising `ValueError` when no driver error is behind
+  SQLAlchemy's error (#5141). `_driver_sqlstate`
+  (`api/src/mc_server_dashboard_api/core/adapters/database.py`) catches it and
+  reads no SQLSTATE. The docs do not say this; the source does (`DBAPIError`
+  and `EmulatedDBAPIException` in `sqlalchemy/exc.py`, 2.1.10), and no
+  documented attribute tells the case apart. Production reaches it: after DDL
+  from another process, the asyncpg dialect raises
+  `InvalidCachedStatementError` with no driver error behind it, and that error
+  stays not transient. If SQLAlchemy raised another exception instead, it
+  would escape `_driver_sqlstate` while the error is classified, and
+  `test_an_error_with_no_sqlstate_is_not_transient` in
+  `tests/core/test_transient_database_error.py` fails. Accepted on 2026-12-19.
+- asyncpg's `sqlstate` attribute on its errors (#5141). `_driver_sqlstate`
+  (`api/src/mc_server_dashboard_api/core/adapters/database.py`) reads it from
+  the error `driver_exception` returns. asyncpg's API reference lists no
+  exception classes, so no documented attribute carries the SQLSTATE. The read
+  is `getattr(..., "sqlstate", None)`, so a rename fails silently: a request
+  that meets an outage the server reports, such as a shutdown or a full
+  connection table, answers 500 rather than `503 database_unavailable` unless
+  SQLAlchemy invalidated the connection, and a protocol violation (`08P01`) on
+  an invalidated connection counts as an outage. The SQLSTATE cases in
+  `tests/core/test_transient_database_error.py`,
+  `tests/integration/test_transient_database_error.py` and
+  `tests/integration/test_database_bounds.py` fail. Accepted on 2026-12-19.
