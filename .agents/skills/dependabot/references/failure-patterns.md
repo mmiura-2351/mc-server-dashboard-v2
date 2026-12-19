@@ -54,16 +54,23 @@ that changes files is a companion commit (`SKILL.md`, Companion commits).
 - **Fix** (as in #3530 and #3630): replace the old version in every file that
   `git grep -l -F '<old>' -- . ':!api/uv.lock'` lists. Check with
   `python3 scripts/check_uv_pins.py`.
-- **The hooks now need the new uv.** `api/pyproject.toml` requires the exact
-  version, and every other worktree on this host still requires the old one.
-  Do not update the host's uv before the merge. Install the new one beside it
-  and put it first on `PATH` for your commit and your push:
+- **The hooks now need the new uv.** The pre-commit hook runs uv, and uv
+  refuses to run unless it is the version `required-version` in
+  `api/pyproject.toml` names, which is now the new one. Every other worktree
+  on this host still requires the old one. Do not update the host's uv before
+  the merge. Install the new one beside it, and run both the commit and the
+  push with it first on `PATH`:
 
   ```sh
   uv venv <scratch>/uv-new
   uv pip install --python <scratch>/uv-new 'uv==<new>'
+  PATH="<scratch>/uv-new/bin:$PATH" git commit -F <msg-file>
   PATH="<scratch>/uv-new/bin:$PATH" git push origin HEAD
   ```
+
+- **The lead session makes this commit and push** (as in #5073), not an
+  isolated subagent: the harness refuses a subagent's git command that sets
+  `PATH`.
 
 ## `docker-compose`: an image bump fails `check_image_pins.py`
 
