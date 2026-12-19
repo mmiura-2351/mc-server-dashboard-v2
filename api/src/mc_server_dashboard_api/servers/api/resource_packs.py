@@ -21,9 +21,9 @@ import uuid
 from typing import Annotated
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Form, Request, UploadFile, status
+from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from starlette.convertors import Convertor, register_url_convertor
 
 from mc_server_dashboard_api.audit.domain import operations as ops
@@ -63,6 +63,11 @@ from mc_server_dashboard_api.http_streaming import (
     aclose_stream,
     counted,
     started,
+)
+from mc_server_dashboard_api.http_upload import (
+    FormFile,
+    upload_form_openapi,
+    uploaded_form,
 )
 from mc_server_dashboard_api.identity.domain.entities import User
 from mc_server_dashboard_api.servers.api.server_assigned import server_assigned
@@ -164,16 +169,25 @@ def _public_base_url(request: Request) -> str:
     return get_settings(request).server.public_base_url or ""
 
 
+# The upload's multipart form (issue #5056), under the component name FastAPI
+# gave it.
+class _ResourcePackUploadForm(BaseModel):
+    model_config = ConfigDict(title="Body_upload_resource_pack_api_resource_packs_post")
+
+    file: FormFile
+    display_name: str
+
+
 @router.post(
     "/resource-packs",
     status_code=status.HTTP_201_CREATED,
+    openapi_extra=upload_form_openapi(_ResourcePackUploadForm),
 )
 @request_body_limit(
     MAX_RESOURCE_PACK_BYTES + MULTIPART_OVERHEAD_BYTES, reason="too_large", upload=True
 )
 async def upload_resource_pack(
-    file: UploadFile,
-    display_name: Annotated[str, Form()],
+    request: Request,
     user: Annotated[User, Depends(require_server_update_in_any_community)],
     use_case: Annotated[UploadResourcePack, Depends(get_upload_resource_pack)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
@@ -201,14 +215,15 @@ async def upload_resource_pack(
     # The name goes into the object key, the public download URL and the GC's
     # log lines, so one none of them can carry is refused before the upload is
     # read (issues #3907, #3922). A part with no ``filename=``
-    # parameter never gets here: FastAPI answers it 422 ``validation_error``, so
-    # the ``or ""`` only narrows the type.
-    filename = file.filename or ""
+    # parameter never gets here: the form's validation answers it 422
+    # ``validation_error``.
+    form = uploaded_form(request, _ResourcePackUploadForm)
+    filename = form.file.filename
     if not is_valid_upload_filename(filename):
         raise _unprocessable("invalid_filename")
     if not filename.lower().endswith(".zip"):
         raise _unprocessable("filename_not_zip")
-    stored_name = checked_display_name(display_name)
+    stored_name = checked_display_name(form.display_name)
     if stored_name is None:
         raise _unprocessable("invalid_display_name")
 
@@ -217,7 +232,7 @@ async def upload_resource_pack(
             pack = await use_case(
                 filename=filename,
                 display_name=stored_name,
-                content=file.file,
+                content=form.file.file,
                 uploaded_by=user.id.value,
             )
     except UploadBusyError as exc:

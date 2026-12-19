@@ -34,15 +34,13 @@ from urllib.parse import quote
 from fastapi import (
     APIRouter,
     Depends,
-    Form,
     Query,
     Request,
     Response,
-    UploadFile,
     status,
 )
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
@@ -117,6 +115,11 @@ from mc_server_dashboard_api.http_streaming import (
     ClosingStreamingResponse,
     aclose_stream,
     started,
+)
+from mc_server_dashboard_api.http_upload import (
+    FormFile,
+    upload_form_openapi,
+    uploaded_form,
 )
 from mc_server_dashboard_api.identity.domain.entities import User
 from mc_server_dashboard_api.identity.domain.token_service import TokenService
@@ -743,9 +746,23 @@ async def create_server(
     )
 
 
+# The import's multipart form (issue #5056), under the component name FastAPI
+# gave it.
+class _ImportServerForm(BaseModel):
+    model_config = ConfigDict(
+        title="Body_import_server_api_communities__community_id__servers_import_post"
+    )
+
+    file: FormFile
+    name: str = Field(min_length=1)
+    server_type: str | None = None
+    mc_version: str | None = None
+
+
 @router.post(
     "/communities/{community_id}/servers/import",
     status_code=status.HTTP_201_CREATED,
+    openapi_extra=upload_form_openapi(_ImportServerForm),
 )
 @request_body_limit(
     MAX_IMPORT_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES,
@@ -754,18 +771,15 @@ async def create_server(
 )
 async def import_server(
     community_id: uuid.UUID,
-    file: UploadFile,
+    request: Request,
     authorized: Annotated[
         AuthUser, Depends(require_permission(Permission("server:create")))
     ],
     use_case: Annotated[ImportServer, Depends(get_import_server)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
-    name: Annotated[str, Form(min_length=1)],
     join_config: Annotated[JoinHostnameConfig, Depends(get_join_hostname_config)],
     bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
     admission: Annotated[ArchiveUploadAdmission, Depends(get_archive_upload_admission)],
-    server_type: Annotated[str | None, Form()] = None,
-    mc_version: Annotated[str | None, Form()] = None,
 ) -> ServerResponse:
     """Import a whole server from a ZIP export, or from a ZIP of a server folder
     or a world (server:create, issues #274, #4988).
@@ -946,15 +960,16 @@ async def import_server(
     over 64 characters, the most a catalog route takes (issue #5108).
     """
 
+    form = uploaded_form(request, _ImportServerForm)
     try:
-        ServerName(name)
+        ServerName(form.name)
         with admission.slot():
             server = await use_case(
                 community_id=CommunityId(community_id),
-                name=name,
-                content=file.file,
-                server_type=server_type,
-                mc_version=mc_version,
+                name=form.name,
+                content=form.file.file,
+                server_type=form.server_type,
+                mc_version=form.mc_version,
             )
     except UploadBusyError as exc:
         raise _service_unavailable("upload_busy") from exc

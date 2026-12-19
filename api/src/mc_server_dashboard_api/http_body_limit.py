@@ -110,6 +110,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mc_server_dashboard_api.http_problem import problem, problem_reason
 from mc_server_dashboard_api.http_request_text import refusing_unstorable_text
+from mc_server_dashboard_api.http_upload import reading_upload_form
 
 _logger = logging.getLogger(__name__)
 
@@ -247,12 +248,14 @@ class RequestBodyLimitRoute(APIRoute):
         # 64 KiB of tiny items holds it about 7 ms, where 1 MiB holds it about
         # 120 ms. So a login never waits for the thread a larger body is parsed
         # and walked on.
-        handler = refusing_unstorable_text(
-            super().get_route_handler(),
-            on_loop_max_bytes=ANONYMOUS_MAX_REQUEST_BODY_BYTES,
-        )
         limit = self._request_body_limit
         path = self.path
+        handler = super().get_route_handler()
+        if limit.upload:
+            handler = reading_upload_form(handler, path=path)
+        handler = refusing_unstorable_text(
+            handler, on_loop_max_bytes=ANONYMOUS_MAX_REQUEST_BODY_BYTES
+        )
 
         async def handle(request: Request) -> Response:
             setattr(request.state, STATE_ATTRIBUTE, limit)

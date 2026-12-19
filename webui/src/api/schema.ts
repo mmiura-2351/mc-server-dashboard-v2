@@ -2469,7 +2469,7 @@ export interface paths {
          *     line or paragraph separator (issue #3988), a lone surrogate or a Unicode
          *     noncharacter, contains ``/`` or ``\``, or is over 255 bytes in UTF-8 is 422
          *     ``invalid_filename``, refused before a slot is taken
-         *     or the upload is read (Starlette has spooled it by then). The path
+         *     or the upload is read (the API has spooled it by then). The path
          *     rules above still apply to the name that passes.
          */
         post: operations["upload_file_api_communities__community_id__servers__server_id__files_upload_post"];
@@ -2554,7 +2554,7 @@ export interface paths {
          *     ``Zp``, issue #4002), over 200 characters, or carries a control character, a
          *     line or paragraph separator or a lone surrogate is 422
          *     ``invalid_display_name``. Both are refused before the upload is read
-         *     (Starlette has spooled it by then, issue #3922), the filename first.
+         *     (the API has spooled it by then, issue #3922), the filename first.
          *
          *     **Only a few at a time (issue #3917).** The jar's manifest is read on the
          *     small pool the archive uploads validate on. This route and the resource-pack
