@@ -4214,7 +4214,10 @@ export interface components {
              * @default false
              */
             accept_eula: boolean;
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Memory Limit Mb */
             memory_limit_mb?: number | null;
@@ -4223,7 +4226,10 @@ export interface components {
         };
         /** Body_import_server_api_communities__community_id__servers_import_post */
         Body_import_server_api_communities__community_id__servers_import_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Mc Version */
             mc_version?: string | null;
@@ -4236,24 +4242,36 @@ export interface components {
         Body_install_plugin_api_communities__community_id__servers__server_id__plugins_post: {
             /** Display Name */
             display_name: string;
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_upload_backup_api_communities__community_id__servers__server_id__backups_upload_post */
         Body_upload_backup_api_communities__community_id__servers__server_id__backups_upload_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_upload_file_api_communities__community_id__servers__server_id__files_upload_post */
         Body_upload_file_api_communities__community_id__servers__server_id__files_upload_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_upload_resource_pack_api_resource_packs_post */
         Body_upload_resource_pack_api_resource_packs_post: {
             /** Display Name */
             display_name: string;
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** CapabilitiesResponse */

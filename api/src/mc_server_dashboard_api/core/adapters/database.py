@@ -172,20 +172,22 @@ class DatabaseTimeoutError(Exception):
 # the raw ``OSError``, or :class:`DatabaseConnectError` on an engine that
 # translates it. A pool that cannot hand out a connection is SQLAlchemy's
 # ``TimeoutError``. A server that is full, starting up or shutting down answers a
-# connect with an error that reaches the caller as the generic ``DBAPIError``,
-# its SQLSTATE on ``orig`` (``_OUTAGE_SQLSTATES``), or as
+# connect with an error that reaches the caller as ``OperationalError``, its
+# SQLSTATE on ``orig`` (``_OUTAGE_SQLSTATES``), or as
 # :class:`DatabaseConnectError` on an engine that translates it. A connection
-# lost mid-query, to a terminated backend or a server shutdown or crash, is the
-# generic ``DBAPIError`` or its ``InterfaceError`` ("connection is closed") too,
+# lost mid-query, to a terminated backend or a server shutdown or crash, is an
+# ``OperationalError`` or an ``InterfaceError`` ("connection is closed") too,
 # with the connection invalidated. No ``DBAPIError`` subclass is an outage by
-# type (#4010): an ``InterfaceError`` on a live connection is a concurrency bug
-# or a bad connect argument. No asyncpg class is listed: the SQLAlchemy 2.1
-# dialect raises an asyncpg error from a connect, a statement, a commit or a
-# rollback as its own ``Error``, with asyncpg's as its ``__cause__`` (a
-# server-side cursor's fetches are left raw, and none is used here). A statement
-# that outlasts the engine's bound is :class:`DatabaseTimeoutError` (#4042). A
-# cancel the server reports, 57014, is never that bound: it is someone's cancel or
-# the operator's own ``statement_timeout``, and not an outage.
+# type (#4010): an ``OperationalError`` is also a deadlock, a serialization
+# failure or a cancelled statement, and an ``InterfaceError`` on a live
+# connection is a concurrency bug or a bad connect argument. No asyncpg class is
+# listed: the SQLAlchemy 2.1 dialect raises an asyncpg error from a connect, a
+# statement, a commit or a rollback as its own error class for the SQLSTATE's
+# class (since 2.1.10), with asyncpg's as its ``__cause__`` (a server-side
+# cursor's fetches are left raw, and none is used here). A statement that
+# outlasts the engine's bound is :class:`DatabaseTimeoutError` (#4042). A cancel
+# the server reports, 57014, is never that bound: it is someone's cancel or the
+# operator's own ``statement_timeout``, and not an outage.
 _TRANSIENT_ERRORS: tuple[type[Exception], ...] = (
     DatabaseConnectError,
     DatabaseTimeoutError,
@@ -217,9 +219,9 @@ def _is_outage_sqlstate(sqlstate: str | None) -> bool:
 def is_transient_database_error(exc: BaseException) -> bool:
     """Whether ``exc`` means the database is unavailable for now, not a bug.
 
-    Retrying later may succeed. A generic ``DBAPIError`` is one when SQLAlchemy
-    invalidated the connection, or when the driver's error it wraps carries an
-    outage's SQLSTATE. A protocol violation is not one in any shape.
+    Retrying later may succeed. A ``DBAPIError`` of any class is one when
+    SQLAlchemy invalidated the connection, or when the driver's error it wraps
+    carries an outage's SQLSTATE. A protocol violation is not one in any shape.
     """
 
     if isinstance(exc, _TRANSIENT_ERRORS):

@@ -41,6 +41,7 @@ from mc_server_dashboard_api.identity.application.authenticate_request import (
 from tests.client_utils import enter_client
 from tests.core.fakes import (
     black_hole_database,
+    dialect_error,
     first_failure,
     interface_error,
     server_error,
@@ -291,8 +292,9 @@ def test_the_warning_names_the_cause_and_not_the_statement(
 ) -> None:
     # SQLAlchemy renders the statement and its parameters on the lines after
     # the cause; they can carry a caller's data.
-    error = asyncpg.TooManyConnectionsError("sorry, too many clients already")
-    orig = AsyncAdapt_asyncpg_dbapi.Error(error.args[0], error)  # type: ignore[no-untyped-call]
+    orig = dialect_error(
+        asyncpg.TooManyConnectionsError("sorry, too many clients already")
+    )
     wrapped = sqlalchemy.exc.DBAPIError.instance(
         "SELECT * FROM app_user WHERE email = $1",
         ("someone@example.com",),
@@ -305,7 +307,7 @@ def test_the_warning_names_the_cause_and_not_the_statement(
 
     [warning] = _records(logs, logging.WARNING)
     message = warning.getMessage()
-    assert "DBAPIError" in message
+    assert "OperationalError" in message
     assert "sorry, too many clients already" in message
     assert "[SQL:" not in message
     assert "app_user" not in message
