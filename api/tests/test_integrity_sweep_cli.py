@@ -73,6 +73,13 @@ _EMPTY = SweepSummary(
 pytestmark = pytest.mark.usefixtures("app_log_handler_restored")
 
 
+def _refused_connect() -> DatabaseConnectError:
+    # What the command's engines raise for a connect the database refused.
+    error = DatabaseConnectError("ConnectionRefusedError: [Errno 111] refused")
+    error.__cause__ = ConnectionRefusedError(111, "refused")
+    return error
+
+
 def test_main_prints_the_not_examined_snapshot_count(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -187,11 +194,9 @@ def test_main_reports_a_store_outage_cleanly(
             "OperationalError: connection was closed in the middle of operation: "
             "terminating connection due to administrator command",
         ),
-        # A new connection the database refused (the engine types it).
-        (
-            DatabaseConnectError("ConnectionRefusedError: [Errno 111] refused"),
-            "DatabaseConnectError: ConnectionRefusedError: [Errno 111] refused",
-        ),
+        # A new connection the database refused: the engine types it, and the
+        # line names the driver's error (issue #3994).
+        (_refused_connect(), "ConnectionRefusedError: [Errno 111] refused"),
         # A pool that could not hand out a connection: an outage, and no
         # DBAPIError.
         (
@@ -418,10 +423,12 @@ def test_main_reports_a_refused_database_connection_cleanly(
 
     err = capsys.readouterr().err
     assert err.count("\n") == 1
+    # One class, the driver's, as the store claim names it (issue #3994).
     assert err.startswith(
-        "integrity sweep aborted: the database failed (DatabaseConnectError: "
-        "ConnectionRefusedError: "
+        "integrity sweep aborted: the database failed (ConnectionRefusedError: "
+        "[Errno 111] "
     )
+    assert "DatabaseConnectError" not in err
     assert err.endswith("it is safe to re-run the sweep.\n")
 
 
@@ -744,8 +751,15 @@ def test_a_busy_row_alone_does_not_fail_the_pass(
             "connection is closed), so the pass stopped. Rows already deleted this "
             "run stay deleted, and it is safe to re-run.\n",
         ),
+        (
+            _refused_connect(),
+            3,
+            "dangling backups aborted: the database failed (ConnectionRefusedError: "
+            "[Errno 111] refused), so the pass stopped. Rows already deleted this "
+            "run stay deleted, and it is safe to re-run.\n",
+        ),
     ],
-    ids=["store-not-owned", "lock-lost", "database-failed"],
+    ids=["store-not-owned", "lock-lost", "database-failed", "connect-refused"],
 )
 def test_a_dangling_pass_that_stops_says_so_in_one_line(
     error: Exception,
