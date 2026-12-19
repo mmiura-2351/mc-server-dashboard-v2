@@ -1156,13 +1156,11 @@ add up.
   import at its caps holds about 16 GiB there, its upload and its members. They
   take an archive-upload slot first, so at most four archive uploads hold one
   at once.
-- When this directory fills (`ENOSPC`, or `EDQUOT` for a quota) while a
-  server import decompresses its members, the import answers 507
-  `insufficient_storage`, with no server created, and the API logs a WARNING
-  naming the errno and the directory. When it fills while an upload's part is
-  spooled, on any upload route, the request still answers 400 `bad_request`
-  and the log names no errno (issue #5056). Either way, free space and send it
-  again.
+- When this directory fills (`ENOSPC`, or `EDQUOT` for a quota) while an
+  upload's part is spooled, on any upload route, or while a server import
+  decompresses its members, the request answers 507 `insufficient_storage`
+  (an import then creates no server), and the API logs a WARNING naming the
+  errno and the directory (issue #5056). Free space and send it again.
 - A creation from a modpack (Section 13) holds its `.mrpack` there, as an
   upload's part or, for a pack picked on Modrinth, as the API downloaded it:
   up to 512 MiB. Beside it, until the request ends, are the pack's members,
