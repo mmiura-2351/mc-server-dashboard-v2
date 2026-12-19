@@ -13,7 +13,7 @@ from typing import Any
 
 import asyncpg
 import sqlalchemy.exc
-from sqlalchemy.dialects.postgresql.asyncpg import AsyncAdapt_asyncpg_dbapi
+from sqlalchemy import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.pool import QueuePool
 
@@ -49,6 +49,11 @@ class RecordingSleep:
         await asyncio.Event().wait()
 
 
+# The asyncpg dialect's DB-API module, through the documented
+# ``URL.get_dialect`` and ``Dialect.import_dbapi``: production reaches the same
+# module as ``dialect.loaded_dbapi``.
+_DBAPI = make_url("postgresql+asyncpg://").get_dialect().import_dbapi()
+
 # The dialect's error class for each SQLSTATE class the tests raise. Since
 # SQLAlchemy 2.1.10 (#13636) it maps an SQLSTATE class to the PEP 249 class
 # psycopg uses, and a real server gives these
@@ -57,13 +62,13 @@ class RecordingSleep:
 # and an operator's intervention (57) are ``OperationalError``; an unknown
 # database (3D) and an unknown column (42) are ``ProgrammingError``.
 _DIALECT_ERRORS: dict[str, type[Exception]] = {
-    "08": AsyncAdapt_asyncpg_dbapi.OperationalError,
-    "28": AsyncAdapt_asyncpg_dbapi.OperationalError,
-    "3D": AsyncAdapt_asyncpg_dbapi.ProgrammingError,
-    "40": AsyncAdapt_asyncpg_dbapi.OperationalError,
-    "42": AsyncAdapt_asyncpg_dbapi.ProgrammingError,
-    "53": AsyncAdapt_asyncpg_dbapi.OperationalError,
-    "57": AsyncAdapt_asyncpg_dbapi.OperationalError,
+    "08": _DBAPI.OperationalError,
+    "28": _DBAPI.OperationalError,
+    "3D": _DBAPI.ProgrammingError,
+    "40": _DBAPI.OperationalError,
+    "42": _DBAPI.ProgrammingError,
+    "53": _DBAPI.OperationalError,
+    "57": _DBAPI.OperationalError,
 }
 
 
@@ -97,7 +102,7 @@ def server_error(
         None,
         None,
         orig,
-        AsyncAdapt_asyncpg_dbapi.Error,
+        _DBAPI.Error,
         connection_invalidated=invalidated,
     )
     assert isinstance(wrapped, sqlalchemy.exc.DBAPIError)
@@ -115,14 +120,13 @@ def interface_error(
     concurrency bug; "connection is closed" comes with ``invalidated``.
     """
 
-    # The dialect's ``InterfaceError.__init__`` is untyped.
-    orig = AsyncAdapt_asyncpg_dbapi.InterfaceError(error.args[0], error)  # type: ignore[no-untyped-call]
+    orig = _DBAPI.InterfaceError(error.args[0], error)
     orig.__cause__ = error
     wrapped = sqlalchemy.exc.DBAPIError.instance(
         None,
         None,
         orig,
-        AsyncAdapt_asyncpg_dbapi.Error,
+        _DBAPI.Error,
         connection_invalidated=invalidated,
     )
     assert type(wrapped) is sqlalchemy.exc.InterfaceError
