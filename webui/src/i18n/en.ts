@@ -371,11 +371,12 @@ export const en = {
   "dashboard.lifecycle.launchFileIsADirectory":
     "Could not start: the server's ops.json or whitelist.json is a folder, so a change to its player groups could not be written into it. If Stop is available, stop the server first. Then delete that folder in the Files tab and start the server again. If the Files tab does not show the folder, just start the server again.",
   // 409 working_set_torn on start or restart (#3204): a region check found the
-  // world on the host damaged. The host neither boots it nor replaces it, and
-  // no retry clears it until a platform administrator has recovered the world
-  // (STORAGE.md Section 4.7).
+  // world on the host damaged, and no retry clears it until a platform
+  // administrator has recovered the world (STORAGE.md Section 4.7). A start is
+  // refused this way during that recovery too, after the world has left the
+  // host, so the text does not say where the world is now (#5139).
   "dashboard.lifecycle.workingSetTorn":
-    "Could not start: the server's world on its host is damaged. The host keeps that world as it is, since it may hold changes the saved copy lacks, and does not start the server until a platform administrator has recovered the world.",
+    "Could not start: a region check found damaged region files in the server's world. The server cannot start until a platform administrator has recovered the world.",
   // 409 pinned_worker_unavailable on start (#4096), one per worker_state: a
   // platform admin pinned the server to one Worker, which cannot take it, and
   // no other Worker is tried. The server stays stopped. Members cannot see the
@@ -657,14 +658,16 @@ export const en = {
     "The latest snapshot was refused: region files were damaged",
   "serverDetail.workingSet.corrupt.body":
     "The latest snapshot of this server was not saved, because a region check found damaged region files in the server's world. Snapshots of a world with damaged region files are refused. If the world has not been recovered yet, stop the server: a platform administrator then recovers the world, after which the server can start again. This notice clears once a snapshot succeeds, so it can still show after the world is recovered.",
-  // A host holds the server's world damaged (#3204): a region check found
-  // damaged region files in it at rest. No start is sent to any host until a
-  // platform administrator has recovered the world (STORAGE.md Section 4.7)
-  // and cleared the hold, which takes the notice down.
+  // A region check on a host found damaged region files in the server's world
+  // at rest (#3204). No start is sent to any host until a platform
+  // administrator has recovered the world (STORAGE.md Section 4.7) and cleared
+  // the hold, which takes the notice down. The notice shows during that
+  // recovery too, after the world has left the host, so the text does not say
+  // where the world is now or that it is damaged now (#5139).
   "serverDetail.workingSetTorn.title":
-    "Cannot start: the world on its host is damaged",
+    "Cannot start: the world was found damaged",
   "serverDetail.workingSetTorn.body":
-    "A region check found damaged region files in this server's world on host {worker}. The host keeps that world as it is, since it may hold changes the saved copy lacks, and the server cannot be started on any host until a platform administrator has recovered the world. This notice clears once they clear the hold.",
+    "A region check found damaged region files in this server's world on host {worker}. The server cannot be started on any host until a platform administrator has recovered the world. This notice clears once they clear the hold.",
   // A server whose creation has not finished (#4068). Another client can read
   // the flag while the creation is still running, so the banner covers that
   // too. The body is also Start's reason (a dashboard card's tooltip), and

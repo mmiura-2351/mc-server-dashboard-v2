@@ -1339,13 +1339,15 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   The refusal names no files, so the notice lists none. It is cleared, and shown beside the "could
   not be confirmed" notice, as the one above.
 - A server a Worker holds with its world torn (`working_set_torn_worker_id`,
-  #3204) shows a notice titled "Cannot start: the world on its host is
-  damaged" in place of the one above. It names the Worker by its short id, and
-  says a region check found damaged region files in the server's world on that
-  host, that the host keeps that world as it is, since it may hold changes the
-  saved copy lacks, that the server cannot be started on any host until a
-  platform administrator has recovered the world, and that the notice clears
-  once they clear the hold. It does not hold Start, whose `409 working_set_torn` says the
+  #3204) shows a notice titled "Cannot start: the world was found damaged" in
+  place of the one above. It names the Worker by its short id, and says a
+  region check found damaged region files in the server's world on that host,
+  that the server cannot be started on any host until a platform administrator
+  has recovered the world, and that the notice clears once they clear the
+  hold. The hold stands while they recover the world, after it has left the
+  host ([`STORAGE.md`](../app/STORAGE.md) Section 4.7, steps 2 to 4), so the
+  notice says neither where the world is now nor that it is damaged now
+  (#5139). It does not hold Start, whose `409 working_set_torn` says the
   same (7.4). It follows the server read, the snapshot and the
   `{working_set_torn_worker_id}` status frame (Section 2.6). Once the hold is
   cleared, the corrupt notice of a condition the server still carries shows
@@ -2354,11 +2356,12 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   the server made that folder while it ran, that while it is there the host's
   automatic saves of those files and the save when the server stops fail too,
   and that the Files tab cannot remove it (6.7, #3342);
-  `working_set_torn` on a start or a restart says the server's world on its
-  host is damaged, that the host keeps that world as it is, since it may hold
-  changes the saved copy lacks, and that the host does not start the server
-  until a platform administrator has recovered the world
-  ([`STORAGE.md`](../app/STORAGE.md) Section 4.7, #3204);
+  `working_set_torn` on a start or a restart says a region check found damaged
+  region files in the server's world, and that the server cannot start until a
+  platform administrator has recovered the world, but not where the world is
+  now: a start during that recovery is refused this way too, after the world
+  has left the host ([`STORAGE.md`](../app/STORAGE.md) Section 4.7, #3204,
+  #5139);
   `launch_file_is_a_directory` on a start or a restart says the server's
   `ops.json` or `whitelist.json` is a folder, so its player-group change
   could not be written, and to stop the server if Stop is offered, then
