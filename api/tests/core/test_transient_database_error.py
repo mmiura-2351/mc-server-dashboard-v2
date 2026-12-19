@@ -5,9 +5,9 @@ depending on when it hits: a refused connect raises the raw ``OSError``, a
 connection killed mid-query an ``OperationalError`` with the connection
 invalidated, an exhausted pool SQLAlchemy's own ``TimeoutError``, and a server
 that is full, starting up or shutting down answers a connect with an error that
-reaches the caller as an ``OperationalError``, its SQLSTATE on ``orig``. Each
-is "retry later"; a programming or data error, and a server that refuses the
-configured credentials or database, are not.
+reaches the caller as an ``OperationalError``, its SQLSTATE on the driver's
+error. Each is "retry later"; a programming or data error, and a server that
+refuses the configured credentials or database, are not.
 """
 
 from __future__ import annotations
