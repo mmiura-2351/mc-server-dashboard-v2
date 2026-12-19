@@ -569,7 +569,7 @@ def test_byte_identical_files_report_no_change_without_parsing(
     def no_parse(content: bytes) -> list[object]:
         raise AssertionError("parsed")
 
-    monkeypatch.setattr(server_properties, "_parse", no_parse)
+    monkeypatch.setattr(server_properties, "_properties", no_parse)
     content = b"server-port=25565\nrcon.password=tok\n"
     assert changed_platform_managed_keys(content, bytes(content)) == []
 
@@ -1110,7 +1110,8 @@ def test_reads_like_older_java_properties_load(
 ) -> None:
     # The malformed-escape row is in: the reference throws on it, and the
     # reading is then what it read before the throw.
-    reading = server_properties._older_java_readings(content, _parse(content))
+    parsed = {prop.key: prop.value for prop in _parse(content)}
+    reading = server_properties._older_java_readings(content, parsed)
     assert reading[java] == expected
 
 
@@ -1148,8 +1149,9 @@ def test_every_java_reads_the_seed_after_a_seeded_start(kept: bytes) -> None:
     # read before the throw, which holds the seed's first copy. Elsewhere the
     # last copy is the last occurrence, which every Java keeps.
     content = SEED_LINES + kept + SEED_LINES
-    readings = server_properties._older_java_readings(content, _parse(content))
-    readings[16] = {prop.key: prop.value for prop in _parse(content)}
+    parsed = {prop.key: prop.value for prop in _parse(content)}
+    readings = server_properties._older_java_readings(content, parsed)
+    readings[16] = parsed
     for java, reading in readings.items():
         assert {key: reading.get(key) for key in SEED} == SEED, java
 
