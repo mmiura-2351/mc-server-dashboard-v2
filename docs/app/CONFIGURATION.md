@@ -1252,7 +1252,7 @@ it; a version with no configured image fails the launch. The brackets:
 | ≤ 1.17.1 | 16 |
 | ≤ 1.20.4 | 17 |
 | ≤ 1.21.11 | 21 |
-| newer | 25 (the newest configured runtime) |
+| newer | 25 |
 
 ```toml
 [driver.container]
