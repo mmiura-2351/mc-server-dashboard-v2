@@ -10,10 +10,13 @@ The rules are those of docs/dev/CONTRIBUTING.md Sections 5 and 9:
 3. ``title``: no trailing period and no conventional-commit prefix.
 4. ``body``: the ``## Why``, ``## What changed``, ``## Done when`` and
    ``## Verification`` sections, and at most 40 lines from the first ``##``
-   heading to the end. A pull request opened by a bot is exempt.
+   heading to the end.
 5. ``comment``: no comment or docstring on an added line cites an issue or
    pull request of this repository, as ``#N`` or as a link to it. An upstream
-   ``owner/repo#N`` and every other number pass.
+   ``owner/repo#N``, every other number, and a number that a comment on a
+   removed line already cites pass.
+
+A pull request opened by a bot is exempt from rules 3 and 4.
 
 The pr-policy workflow runs it on every pull request with the pull request as
 the API returns it and the merge commit's diff against its first parent. The
@@ -164,6 +167,10 @@ def citations(text: str, repo: str) -> list[str]:
         rf"github\.com/{re.escape(repo)}/(?:issues|pull)/\d+", re.IGNORECASE
     )
     return _ISSUE_NUMBER.findall(text) + url.findall(text)
+
+
+def _number(ref: str) -> int:
+    return int(re.findall(r"\d+", ref)[-1])
 
 
 def _family(path: str, text: str) -> str | None:
@@ -330,13 +337,24 @@ def check_comments(
 ) -> list[str]:
     """Each map holds a path's changed line numbers and its content.
 
-    ``added`` is on the head side and ``removed`` on the base side.
+    ``added`` is on the head side and ``removed`` on the base side. A number
+    that a comment on a removed line cites, in any file, is carried over: a
+    re-worded or moved comment keeps it without a cleanup in passing.
     """
+    carried = {
+        _number(ref)
+        for path, (lines, text) in removed.items()
+        for line, comment in comments(path, text).items()
+        if line in lines
+        for ref in citations(comment, repo)
+    }
     errors: list[str] = []
     for path, (lines, text) in sorted(added.items()):
         found = comments(path, text)
         for line in sorted(lines & found.keys()):
             for ref in citations(found[line], repo):
+                if _number(ref) in carried:
+                    continue
                 errors.append(
                     f"comment: {path}:{line}: cites {ref}; a comment or docstring "
                     "cites no issue or pull request of this repository (Section 9)"
@@ -354,8 +372,9 @@ def check_pr(
     body = pr.get("body") or ""
     errors = check_labels(labels)
     errors += check_upgrade_note(labels, body)
-    errors += check_title(pr.get("title") or "")
+    # A bot generates its title and body.
     if (pr.get("user") or {}).get("type") != "Bot":
+        errors += check_title(pr.get("title") or "")
         errors += check_body(body)
     errors += check_comments(added, removed, repo)
     return errors

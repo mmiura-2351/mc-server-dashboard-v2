@@ -187,13 +187,15 @@ runs `npm ci` (webui) and `uv sync` (api).
   |---|---|
   | Exactly one category label. `security`, `upgrade-note` and other labels do not count | checked |
   | The `upgrade-note` label if and only if a `## Upgrade note` section | checked |
-  | A title with no trailing period and no conventional-commit prefix | checked |
+  | A title with no trailing period and no conventional-commit prefix | not checked |
   | The `## Why`, `## What changed`, `## Done when` and `## Verification` sections, and the 40-line limit | not checked |
   | No comment or docstring on an added line cites this repository (Section 9) | checked |
 
   A bot's pull request is one GitHub marks as opened by a bot, such as
-  Dependabot's and the lock refresh's. The other rules of this section are
-  for the author and the reviewer.
+  Dependabot's and the lock refresh's. The bot generates its title and body:
+  Dependabot's titles carry the `chore(deps):` prefix
+  ([`DEPENDENCIES.md`](DEPENDENCIES.md) Section 6). The other rules of this
+  section are for the author and the reviewer.
 
 ## 6. Review
 
@@ -280,5 +282,9 @@ never in passing ([`../../AGENTS.md`](../../AGENTS.md) Section 5.2).
 
 The `pr-policy` workflow (Section 5) fails a pull request when a comment or
 docstring on a line it adds cites a `#N` or links to an issue or pull request
-of this repository. An edited line counts as added. A bare `#N` reads as this
+of this repository. An edited line counts as added, but a number that a
+comment on a line the same diff removes already cites passes, in any file. So
+re-wording or moving a comment that cites an issue does not force its cleanup
+in passing ([`../../AGENTS.md`](../../AGENTS.md) Section 5.2); the comment
+cleanup in #5151 removes those citations. A bare `#N` reads as this
 repository's, so an upstream issue is cited as `owner/repo#N` or by its URL.
