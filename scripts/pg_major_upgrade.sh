@@ -3,14 +3,15 @@
 # pg_major_upgrade.sh: migrate the db-data volume to the PostgreSQL major this
 # checkout deploys -- dump, verify, archive, fresh volume, restore (issue #2304).
 #
-# RUN IT AFTER `git pull`, not before (issue #2309). This file ships in the same
-# revision as the Postgres bump it migrates for, so on the deployment that needs
-# it the pull is the only way to obtain it -- a script that assumed a pre-pull
-# checkout could only ever be invoked from a state its operator could not reach.
-# Pulling first costs nothing and changes nothing about the running stack: the
-# db container keeps running the image it was STARTED from until a
-# `docker compose up` recreates it, which is the event this script exists to
-# stand in front of. Everything below therefore validates against HEAD.
+# RUN IT AFTER `scripts/deploy_ref.sh <REF>` has moved the checkout, not before.
+# This file ships in the same revision as the Postgres bump it migrates for, so
+# on the deployment that needs it moving the checkout is the only way to obtain
+# it -- a script that assumed the checkout had not moved could only ever be
+# invoked from a state its operator could not reach. Moving it first costs
+# nothing and changes nothing about the running stack: the db container keeps
+# running the image it was STARTED from until a `docker compose up` recreates
+# it, which is the event this script exists to stand in front of. Everything
+# below therefore validates against HEAD.
 #
 # DELIBERATELY INVOKED. Nothing in this repo calls it: not scripts/update.sh,
 # not `make update`, not scripts/deploy.sh. The API is unavailable for the whole
@@ -25,7 +26,7 @@
 #     postgres:18 image ships no PostgreSQL 17 binary, so a dump taken after the
 #     image swap is not a dump of this cluster at all. The run refuses unless the
 #     running container's pg_dumpall is the major that wrote the volume -- which
-#     is also what makes the pull above safe to have happened already.
+#     is also what makes the checkout move above safe to have happened already.
 #   * The dump is verified before anything destructive happens: pg_dumpall's own
 #     exit status (not that a file appeared), plus PostgreSQL's end-of-dump
 #     marker. Either check failing aborts with the volume untouched.
@@ -41,7 +42,7 @@
 # Usage:
 #   scripts/deploy_ref.sh <REF>        # how you get this script and the new image
 #   scripts/pg_major_upgrade.sh        # no-op unless an upgrade is pending
-#   docker compose up -d --build       # only once the above exited 0
+#   make update REF=<REF>              # only once the above exited 0
 #
 # Artifacts (dump, volume archive, restore log) land in $MCSD_PG_UPGRADE_DIR,
 # defaulting to a timestamped directory NEXT TO the repo -- never inside it, as
@@ -164,7 +165,7 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 
 # ── 2. Is an upgrade actually pending? ───────────────────────────────────────
-# HEAD, because the pull has already happened (see the header): it is both the
+# HEAD, because the checkout has already moved (see the header): it is both the
 # revision whose `db` image the restore has to land in and the one the next
 # deploy builds, resolved once, locally, with no window for a push to origin to
 # move it mid-run. The preflight that sends operators here reads the commit the
@@ -269,10 +270,11 @@ fi
 # the sentinel check above -- without it this exit cannot tell a COMPLETED
 # upgrade from the wreckage of one that died halfway.
 #
-# It is also where an operator who ran this BEFORE pulling lands, and they must
-# not read "nothing to do" as "nothing is pending": their checkout still pins the
-# old image, so of course it matches the volume. Naming the revision and telling
-# them to pull is the whole difference between the two readings.
+# It is also where an operator who ran this BEFORE moving the checkout lands, and
+# they must not read "nothing to do" as "nothing is pending": their checkout
+# still pins the old image, so of course it matches the volume. Naming the
+# revision and telling them to take the new one is the whole difference between
+# the two readings.
 if [ "$pg_cluster_major" -eq "$pg_target_major" ]; then
 	say "volume '${pg_volume_name}' already holds PostgreSQL ${pg_cluster_major}, which is what this checkout deploys (${pg_db_image}) -- nothing to do."
 	say "  (If you have not taken the new revision yet, do that first -- 'scripts/deploy_ref.sh <REF>', where REF is main or the release you deploy -- and re-run."
@@ -287,8 +289,8 @@ say "PostgreSQL ${pg_cluster_major} -> ${pg_target_major} upgrade of volume '${p
 
 # ── 3. The way back: which revision deploys the OLD major ────────────────────
 # The recovery block has to name a checkout that starts PostgreSQL ${pg_cluster_major} against the
-# restored volume. This script runs after the pull, so that is no longer HEAD --
-# and nothing on this host records it reliably. `.last-deploy-sha` was the
+# restored volume. This script runs after the checkout moves, so that is no
+# longer HEAD -- and nothing on this host records it reliably. `.last-deploy-sha` was the
 # obvious candidate and is not good enough: only scripts/deploy.sh and
 # scripts/update.sh write it, so a deployment ever brought up with
 # `docker compose up -d --build` (DEPLOYMENT.md Section 4) has none or has a
@@ -337,8 +339,8 @@ fi
 
 # ── 4. The running db must still BE the old major ────────────────────────────
 # The one constraint the whole script hangs on. Ask the binary that will take
-# the dump, not the compose file that was supposed to have started it. Post-pull
-# the compose file would say ${pg_target_major} while the container it started is still
+# the dump, not the compose file that was supposed to have started it. Once the
+# checkout has moved, the compose file says ${pg_target_major} while the container is still
 # ${pg_cluster_major}, which is exactly the state this must not be confused by.
 running_version="$(pg_docker docker compose exec -T db pg_dumpall --version 2> /dev/null)" ||
 	die "the 'db' service is not running, so there is nothing to dump. Start it from the revision that deploys PostgreSQL ${pg_cluster_major}${old_revision:+ (${old_revision})} -- 'MCSD_ALLOW_PRIMARY_BRANCH=1 git checkout <that revision> && docker compose up -d --wait db' -- then 'git checkout main' and re-run."
@@ -571,7 +573,7 @@ say "  restore log     ${restore_log}"
 say "  public tables in '${pg_db_name}' after the restore: ${table_count:-unknown}"
 echo
 say "NOT done by this script -- verify these before calling the upgrade finished:"
-say "  1. Bring the rest of the stack up:  docker compose up -d --build"
+say "  1. Bring the rest of the stack up:  make update REF=<REF>, with the REF you checked out"
 say "  2. Exercise the app: log in, list servers, open a backup and a snapshot."
 say "  3. Remove ${out_dir} yourself once satisfied. Nothing else will: until then it holds"
 say "     the only copies of the PostgreSQL ${pg_cluster_major} data, and a bad restore can still be reverted by"

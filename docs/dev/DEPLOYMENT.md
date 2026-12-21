@@ -2221,14 +2221,24 @@ starts the stack, stamps the started revision, and runs a post-deploy
 
 **Deploying a release:** `make update` follows `main`. `make update REF=vX.Y.Z`
 (or `REF=vX.Y.Z-rc.N`, and `make deploy REF=...` alike) deploys that release
-tag instead, and rebuilds every component from it whenever the tag's commit is
-not the stamped one. `scripts/deploy_ref.sh`
+tag instead, and rebuilds every component from it, even when the stack already
+runs the tag's commit, so every build that stamps a version takes the tag. A
+repeat `make update REF=<the same tag>` therefore rebuilds all three again, and
+the worker restart bounces running MC servers. `scripts/deploy_ref.sh`
 fetches `main` and the tags from origin and resolves `REF` to one commit: the
 preflight checks that commit, and `git checkout -B main <commit>` moves the
 checkout to it, which stays on branch `main`. Before anything is built it
 refuses a `REF` that is neither `main` nor a release tag on origin, a tag that
 origin/main's history does not contain, and a local `main` with commits
-origin/main lacks.
+origin/main lacks. A tag only the checkout has, cut there and not pushed or
+deleted on origin since, counts as not on origin.
+
+Every `make update` and `make deploy`, with or without `REF`, starts with that
+fetch. It is cut off after 120 s, and the deploy is refused then, so a stalled
+network or proxy cannot hang it. It takes a tag re-pointed on origin over the
+local one (`git fetch --tags --force`), so the bad tag that
+[`RELEASING.md`](RELEASING.md) Section 4.3 deletes and pushes again does not
+fail every later fetch.
 
 ### An API stop during a scheduled backup
 
@@ -2424,20 +2434,23 @@ container was replaced, so the existing stamp still describes what is running.
 >
 > Once the checkout holds issue #4204, `scripts/deploy_preflight.sh` (run by
 > `make deploy` and `make update`) makes the same check before each update,
-> against the minimum in origin/main's `compose.yaml`.
+> against the minimum in the `compose.yaml` of the commit the update deploys
+> (`main`'s tip, or the release tag's commit with `REF=`).
 >
 > - It passes when the `object` profile is not in use, and when the volume does
 >   not exist yet.
 > - It is skipped, with a `SKIPPED` line and a mark on its last line, when it
->   cannot tell whether the profile is in use: origin/main cannot be fetched,
->   `python3` is not installed or cannot run, or the compose config cannot be
->   rendered or its services cannot be read.
+>   cannot tell whether the profile is in use: `python3` is not installed or
+>   cannot run, or the compose config cannot be rendered or its services cannot
+>   be read. Run on its own, the preflight fetches and resolves the ref itself,
+>   and also skips the check when it cannot. `make deploy` and `make update`
+>   resolve the ref before the preflight runs, and refuse when they cannot.
 > - With the profile in use, it refuses (exit 1) when the filesystem is below
 >   the minimum. It also refuses when it cannot tell: the minimum, the volume
 >   list or `df` cannot be read.
 >
-> The preflight runs from the checkout as it stands before the pull, so the
-> update that brings #4204 still needs the manual check above. To update
+> The preflight runs from the checkout as it stands before the checkout moves,
+> so the update that brings #4204 still needs the manual check above. To update
 > without the check, set `MCSD_ALLOW_LOW_STORE_SPACE=1`:
 >
 > ```sh
@@ -2743,13 +2756,14 @@ container was replaced, so the existing stamp still describes what is running.
 > script exists to enforce:
 >
 > ```sh
-> # 0. Take the new revision. This swaps no containers -- the running `db` keeps
+> # 0. Take the new revision: <REF> as in the primary path, `main` or the
+> #    release tag you deploy. This swaps no containers -- the running `db` keeps
 > #    serving postgres:17 until step 3 recreates it -- and it is what puts the
 > #    new compose.yaml on disk. Note the revision you are leaving; step 5 of the
 > #    recovery in the script's output is the only thing that needs it, but if
 > #    you are doing this by hand, `git rev-parse HEAD` BEFORE this line is the
 > #    cheapest way to have it.
-> git pull --ff-only origin main
+> ./scripts/deploy_ref.sh <REF>
 >
 > # 1. With the 17 stack still up. Stop the writers FIRST:
 > #    `api` is the only DB client (`worker` and `relay` reach it over gRPC), so
