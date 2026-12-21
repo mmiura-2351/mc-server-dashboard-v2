@@ -2998,9 +2998,58 @@ docker run --rm -v mcsd_api-storage:/data \
 
 (The volume name is `<project>_api-storage`, where `<project>` is the project
 name `compose.yaml` pins — `mcsd` — unless you override it; `docker volume ls`
-shows the exact names.) The worker scratch dir
-(`MCSD_SCRATCH_DIR`) is a working set rebuilt from the API on demand and does not
-need backing up beyond the persisted `worker-id`.
+shows the exact names.)
+
+**The worker scratch dir** (`MCSD_SCRATCH_DIR`) is a host bind mount, so the
+archives above leave it out. The Worker rebuilds most of it from the store, but
+these entries in its root hold what the store does not:
+
+- `worker-id`, the Worker's identity. A Worker that loses it registers as a new
+  Worker, and the servers assigned to the old id stay assigned until each is
+  stopped and started ([`../app/CONFIGURATION.md`](../app/CONFIGURATION.md)
+  Section 6.1, `worker.id`).
+- `.generation-key`, which signs the generation marker in each working set. A
+  marker that does not verify reads as generation 0, so a working set restored
+  without its key is hydrated over at the server's next start. The hydrate parks
+  the restored set at `.displaced-<id>` only while that slot is free, and the
+  server's next successful snapshot removes it
+  ([`../app/STORAGE.md`](../app/STORAGE.md) Sections 4.6 and 8).
+- `<id>`, the working set of the server with that id. While the server runs, it
+  holds what the server played since its last snapshot. A stop publishes a final
+  snapshot and then removes the directory. When that snapshot does not publish,
+  the directory stays and holds the only copy of that play: the server's page
+  shows `final_snapshot_failure` (for example `transfer_failed`) or
+  `final_snapshot_refusal`, or the set is torn (STORAGE.md Section 4.7). So the
+  `<id>` directory of a server that is not running can hold play the store does
+  not.
+- `.displaced-<id>`, a working set a hydrate replaced. The Worker keeps it for
+  recovery until the server's next successful snapshot on this Worker, and the
+  store need not hold what it holds (STORAGE.md Section 4.6).
+
+Copy `worker-id` and `.generation-key` with every backup, and with them each
+`.displaced-<id>` tree and the `<id>` directory of each server that is not
+running. Copy them between the same stop and start: with the API stopped,
+nothing starts, hydrates or snapshots a server, so they stay as they are. Leave
+out the directory of a running server, which is still being written. To have its
+latest play in the backup, take an on-demand backup of the server before the
+stop: for a running server it publishes a quiesced snapshot first (STORAGE.md
+Section 3.3). The two files are root's, mode `0600`, and a working set belongs
+to the containers' user (`25565:25565`), so the copy runs in a root container,
+and `--numeric-owner` keeps those owners by number for the restore. `BACKUP_DIR`
+is the backup's directory, an absolute path outside the checkout, and
+`/opt/mcsd/scratch` stands for your `MCSD_SCRATCH_DIR`:
+
+```sh
+docker run --rm -v /opt/mcsd/scratch:/scratch:ro \
+  -v "$BACKUP_DIR":/backup debian:bookworm-slim \
+  tar --numeric-owner -czf /backup/backup-scratch.tar.gz -C /scratch \
+  worker-id .generation-key    # then each directory named above
+```
+
+Restore them into the scratch dir before the Worker starts, `.generation-key`
+with the directories it signed. To recover a world from a copied directory
+without the Worker, repack it as a backup (STORAGE.md Section 4.6, "Operator
+recovery procedure").
 
 **Restoring the database.** Stop the API before you replace its database, and
 restore the storage volume from the same backup run, or copy out what the store
