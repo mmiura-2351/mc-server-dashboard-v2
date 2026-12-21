@@ -68,11 +68,20 @@ It works because of two conventions the project follows:
 - PR titles are short and imperative, and each PR carries a category label.
 
 At release time, the notes for `vX.Y.Z` are produced from the PRs merged since
-the previous tag — grouped by label (Breaking Changes / Features / Bug Fixes /
+the previous final release, and the notes for `vX.Y.Z-rc.N` from the PRs merged
+since the highest lower tag, an rc or a final release. They are grouped by label
+(Upgrade Notes first, then Breaking Changes / Features / Bug Fixes /
 Documentation, with anything else under Other Changes) and with noise (the
 `dependencies` and `chore` labels) excluded. The grouping and exclusion rules
 live in [`.github/release.yml`](../../.github/release.yml); the labels driving
-them are defined in [`CONTRIBUTING.md`](CONTRIBUTING.md) Section 5.
+them are defined in [`CONTRIBUTING.md`](CONTRIBUTING.md) Section 5. Upgrade
+Notes lists the PRs labelled `upgrade-note`: their deploy needs an operator
+step, which each one's `## Upgrade note` section gives.
+
+While no final release exists, the first release and every rc before it, the
+generated notes would run from the first commit: over 300 KB, too long for a
+release body. The body of such a release is the annotated tag's message
+instead, written when the tag is cut (Section 4.3).
 
 A curated `CHANGELOG.md` may be introduced if external consumers appear or at
 `1.0.0`. Until then, the generated notes on each GitHub Release are the
@@ -115,8 +124,8 @@ fallback, which is correct for local development.
    category label, and a release-affecting change signals the intended bump
    (MAJOR / MINOR / PATCH).
 2. Cut a release by tagging `vX.Y.Z` on a green `main` commit and pushing the
-   tag; the release workflow publishes the GitHub Release with notes generated
-   from the PRs merged since the previous tag (Section 3).
+   tag; the release workflow publishes the GitHub Release with the notes
+   Section 3 describes.
 3. A release does not build or publish the components (`api/`, `worker/`,
    `relay/`, `webui/`): the workflow in Section 4.3 only publishes the GitHub
    Release, and no registry-publish target exists. The runtime components have
@@ -134,7 +143,17 @@ runs on push of any `v*` tag. To cut a release:
 
 1. Pick the commit to release — normally the latest `main` — and confirm its CI
    is green.
-2. Tag it (annotated) and push the tag:
+2. Pick the version. In `0.x` the labels of the PRs merged since the previous
+   final release decide it: any `breaking` PR bumps MINOR, and anything else
+   bumps PATCH (Section 1.1). The lead proposes the version and the owner
+   confirms it. This prints the proposal for the latest `main`:
+
+   ```sh
+   git fetch origin
+   scripts/release_tag.sh next-version vX.Y.Z      # the previous final release
+   ```
+
+3. Tag it (annotated) and push the tag:
 
    ```sh
    git fetch origin
@@ -142,14 +161,24 @@ runs on push of any `v*` tag. To cut a release:
    git push origin vX.Y.Z
    ```
 
-3. The workflow then, for that tag:
+   While no final release exists, the tag's message is the release body
+   (Section 3): write the notes in a file and tag with `-F <file>` in place of
+   `-m "vX.Y.Z"`.
+
+4. The workflow then, for that tag, runs `scripts/release_tag.sh check`, which:
    - **validates** the tag is well-formed SemVer (`vX.Y.Z` or `vX.Y.Z-rc.N`,
      no leading zeros) and **fails** the release if it is not;
    - **checks monotonicity** — the tag must sort strictly above the highest
      existing release tag (the first-ever release is allowed);
-   - **creates the GitHub Release** with `gh release create --generate-notes`
-     (so the notes use [`.github/release.yml`](../../.github/release.yml)),
-     marking any `-rc.N` tag as a GitHub pre-release.
+   - **picks where the notes start**: the previous final release for a final
+     tag, the highest lower tag for an rc, and none when no final release lies
+     below the tag.
+
+   It then **creates the GitHub Release**, marking any `-rc.N` tag as a GitHub
+   pre-release. With a start, the notes are generated from it
+   (`gh release create --generate-notes --notes-start-tag`, so they use
+   [`.github/release.yml`](../../.github/release.yml)). With none, the body is
+   the annotated tag's message (`--notes-from-tag`).
 
    No manual step in the GitHub UI is needed. If validation fails, delete the
    bad tag (`git push origin :refs/tags/vX.Y.Z`) and push a corrected one.

@@ -1,5 +1,6 @@
 # Configuration for GitHub's generated release notes.
-# Groups merged PRs by their category label and excludes noise.
+# Groups merged PRs by their category label and excludes noise. PRs that need
+# an operator step to deploy (`upgrade-note`) come first.
 # Labels and groups mirror docs/dev/CONTRIBUTING.md Section 5.
 changelog:
   exclude:
@@ -7,6 +8,9 @@ changelog:
       - dependencies
       - chore
   categories:
+    - title: Upgrade Notes
+      labels:
+        - upgrade-note
     - title: Breaking Changes
       labels:
         - breaking
