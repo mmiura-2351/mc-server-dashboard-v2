@@ -218,26 +218,29 @@ names it for an agent to close, and the closing comment gives the reason.
 ## 9. Code comments and docstrings
 
 This section covers comments and docstrings in code, tests, scripts and
-configuration, not Markdown documents. A comment or docstring states only what
-the code does now, and why where the code cannot show it. It cites no issue or
-pull request of this repository: history lives in git and the issue tracker.
-A change that makes a comment false fixes it in the same change. Other existing
-comments are cleaned up by a change made for that, never in passing
-([`../../AGENTS.md`](../../AGENTS.md) Section 5.2).
+configuration. It does not cover Markdown documents, or generated files and
+lockfiles, which are regenerated, not edited. A comment or docstring states
+only what the code does now, and why where the code cannot show it. It cites
+no issue or pull request of this repository: history lives in git and the
+issue tracker. A change that makes a comment false fixes it in the same
+change. Other existing comments are cleaned up by a change made for that,
+never in passing ([`../../AGENTS.md`](../../AGENTS.md) Section 5.2).
 
 - **Remove** narration that restates the code; decorative headers and banners;
   stale rollout, milestone and "previously / now" descriptions; and the history
-  of issues and pull requests, their numbers included.
+  of this repository's issues and pull requests, their numbers included.
 - **Keep, short:** API contracts, permission boundaries, races and their
   guards, limits, protocol and safety constraints, accessibility behavior, and
-  workarounds with their trigger.
+  workarounds with their trigger, an upstream issue or advisory included.
 - **Fix** a claim the code no longer bears out. Check every rewritten sentence
   against the code. A change made to clean up comments lists each correction
   in its pull request body.
 - **Never change**, under this rule, tool directives (`noqa`, `type: ignore`,
   `pragma`, `//go:`, `nolint`, `biome-ignore`, `@ts-expect-error`,
-  `shellcheck`, `# syntax=`, shebangs), the version comment after a pinned
-  action SHA, or a comment that a check or a documented policy reads, such as
-  the `<image>:<tag>` comment above a CI image digest
+  `@vitest-environment`, `/// <reference`, `shellcheck`, `# syntax=`,
+  shebangs), the version comment after a pinned action SHA, or the text that a
+  check or a documented policy requires in a comment, such as the
+  `<image>:<tag>` and pushed date above a CI image digest
   (`scripts/check_image_pins.py`, [`DEPENDENCIES.md`](DEPENDENCIES.md)
-  Section 6). They change only with the code or the pin they belong to.
+  Section 6). They change only with the code or the pin they belong to. The
+  rest of such a comment follows this rule.
