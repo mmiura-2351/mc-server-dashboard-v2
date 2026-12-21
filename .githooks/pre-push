@@ -17,8 +17,8 @@ tags=0
 others=0
 while read -r _ _ remote_ref _; do
 	case "$remote_ref" in
-	refs/tags/*) tags=$((tags + 1)) ;;
-	*) others=$((others + 1)) ;;
+		refs/tags/*) tags=$((tags + 1)) ;;
+		*) others=$((others + 1)) ;;
 	esac
 done
 if [ "$tags" -gt 0 ] && [ "$others" -eq 0 ]; then
