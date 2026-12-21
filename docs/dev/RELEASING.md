@@ -142,6 +142,10 @@ runs on push of any `v*` tag. To cut a release:
    git push origin vX.Y.Z
    ```
 
+   The pre-push hook does not run `make check` for a push of tags only, such
+   as this one or the deletion in step 3: the gate tests the checkout's tree,
+   not the tagged commit, and step 1's green CI is the check for that commit.
+
 3. The workflow then, for that tag:
    - **validates** the tag is well-formed SemVer (`vX.Y.Z` or `vX.Y.Z-rc.N`,
      no leading zeros) and **fails** the release if it is not;

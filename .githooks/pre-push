@@ -4,7 +4,27 @@
 # ecosystems) -- the same `make check` that CI runs. A failed hook means the
 # push did NOT happen (docs/dev/CONTRIBUTING.md Section 4); fix the cause rather
 # than bypassing with --no-verify.
+#
+# A push that updates only tags (a release tag, or the deletion of one) skips
+# the gate: the gate tests this checkout's tree, not the tagged commit, and a
+# release's check is green CI on that commit (docs/dev/RELEASING.md Section 4.3).
 set -euo pipefail
+
+# git writes one line per ref it updates on the remote:
+# <local ref> <local sha> <remote ref> <remote sha>. A push that updates no ref
+# gets no line, and still runs the gate.
+tags=0
+others=0
+while read -r _ _ remote_ref _; do
+	case "$remote_ref" in
+	refs/tags/*) tags=$((tags + 1)) ;;
+	*) others=$((others + 1)) ;;
+	esac
+done
+if [ "$tags" -gt 0 ] && [ "$others" -eq 0 ]; then
+	echo "pre-push: tags only, skipping make check"
+	exit 0
+fi
 
 repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
