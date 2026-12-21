@@ -183,7 +183,7 @@ Section 3.
 ## 5. Exact pinning (exception)
 
 Pin an exact version only when one of these holds, and add a comment above the
-pin explaining why and linking the advisory/issue:
+pin explaining why and linking the upstream advisory or issue:
 
 - A security requirement mandates an exact version.
 - A known incompatibility prevents any other version.
@@ -434,3 +434,20 @@ Owner-accepted reliances:
   `tests/core/test_transient_database_error.py`,
   `tests/integration/test_transient_database_error.py` and
   `tests/integration/test_database_bounds.py` fail. Accepted on 2026-12-19.
+- asyncpg's `constraint_name` attribute on its errors (#5150). `_constraint_name`
+  in `api/src/mc_server_dashboard_api/identity/adapters/integrity.py`,
+  `community/adapters/integrity.py` and `servers/adapters/integrity.py` reads it
+  from the error `driver_exception` returns, to map a violated unique or
+  foreign-key constraint to its domain error. asyncpg's documentation lists no
+  exception attributes, and SQLAlchemy documents no constraint name on its
+  errors, so no documented attribute carries it. The read is
+  `getattr(..., "constraint_name", None)`, so a rename fails silently: a
+  duplicate, or a write that races a delete past the use case's pre-check,
+  answers 500 rather than its 409 or 404. The DB-backed tests
+  `test_update_profile_to_taken_username_surfaces_translated_error`,
+  `test_duplicate_community_name_raises`,
+  `test_write_after_the_community_was_deleted_reports_not_found[add-member]`,
+  `test_duplicate_name_in_community_conflicts`,
+  `test_attach_after_a_concurrent_group_delete_reports_not_found` and
+  `test_assignment_insert_for_a_deleted_pack_reports_not_found` in
+  `tests/integration/` fail. Accepted on 2026-12-21.
