@@ -17,9 +17,9 @@ import (
 )
 
 // These tests pin what OpenFromWorkingDir does with a server.properties the
-// server planted (issue #3335). The credential it dials with is sent to the
-// server's own container, so a server.properties linked to another server's file
-// used to hand that server's RCON password to whoever planted the link.
+// server planted. The credential it dials with is sent to the server's own
+// container, so following a server.properties linked to another server's file
+// would hand that server's RCON password to whoever planted the link.
 
 // rconListener accepts RCON connections and records whether anything dialed it.
 type rconListener struct {
@@ -83,7 +83,7 @@ func assertRefusedWithoutDialing(t *testing.T, l *rconListener, workingDir, secr
 		t.Errorf("error = %v, want it to name server.properties", r.err)
 	}
 	// The console command, the restart and the stop flush that open RCON tell the
-	// refusal apart by this sentinel (issue #3347).
+	// refusal apart by this sentinel.
 	if !errors.Is(r.err, execution.ErrServerPropertiesUnreadable) {
 		t.Errorf("error = %v, want it to be execution.ErrServerPropertiesUnreadable", r.err)
 	}

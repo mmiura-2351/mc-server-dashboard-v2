@@ -13,7 +13,7 @@ import (
 )
 
 // These tests pin the region check against what a server can plant in its working
-// set, or swap in while the check runs (issue #3335): the check also runs on a
+// set, or swap in while the check runs: the check also runs on a
 // running server's working set, which that server's code shares with the Worker.
 
 // tornRegion is a region the check reports as corrupt. Planted outside the working

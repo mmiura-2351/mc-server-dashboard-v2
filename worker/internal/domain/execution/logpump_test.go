@@ -42,9 +42,7 @@ func TestLogPumpScanEmitsLinesPerStream(t *testing.T) {
 }
 
 // A single line far longer than any read buffer is truncated with a marker, AND
-// the stream keeps flowing: the line after the giant one is still emitted. The
-// old bufio.Scanner path surfaced ErrTooLong on such a line and stopped
-// scanning, losing every subsequent line; the ReadSlice reader recovers instead.
+// the stream keeps flowing: the line after the giant one is still emitted.
 func TestLogPumpScanTruncatesOversizedLineAndContinues(t *testing.T) {
 	p := NewLogPump("s1", 16)
 	huge := strings.Repeat("z", 4*1024*1024) // well past any bufio default buffer
@@ -128,7 +126,7 @@ func countDelivered(t *testing.T, evs []LogEvent) (lines, markers, reported int)
 }
 
 // Under backpressure the pump drops the oldest line and reports every dropped
-// line in a marker (issue #4536): the real lines delivered plus the marker
+// line in a marker: the real lines delivered plus the marker
 // counts add up to the lines produced. With no consumer the buffer ends up
 // holding a single marker, not one "dropped 1" marker per overflow.
 func TestLogPumpDropsOldestWithMarker(t *testing.T) {
@@ -200,7 +198,7 @@ func TestLogPumpEmitAfterCloseIsNoOp(t *testing.T) {
 
 // The pump fires its readiness signal when a Minecraft "Done (X.XXXs)! For
 // help" startup line passes through, so a driver can hold StateStarting until
-// the server is actually accepting connections (issue #345).
+// the server is actually accepting connections.
 func TestLogPumpReadyOnDoneLine(t *testing.T) {
 	p := NewLogPump("s1", 16)
 	p.Emit(`[12:00:00] [Server thread/INFO]: Done (12.345s)! For help, type "help"`, LogStreamStdout)
@@ -227,7 +225,7 @@ func TestLogPumpNotReadyOnOtherLines(t *testing.T) {
 // When the CRLF line ending spans the 4096-byte ReadSlice buffer boundary
 // (content length ≡ 4095 mod 4096 so the CR is the last byte of one read and
 // the LF begins the next), the trailing CR must still be stripped — matching
-// the container demux path (issue #2067).
+// the container demux path.
 func TestLogPumpScanTrimsCRLFAcrossReadSliceBoundary(t *testing.T) {
 	p := NewLogPump("s1", 16)
 	// 4095 content bytes + \r\n: the CR lands on the 4096th byte (last in the

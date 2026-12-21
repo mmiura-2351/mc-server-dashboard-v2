@@ -1,6 +1,6 @@
 // Package regionfsck structurally validates Minecraft .mca region containers
-// on the Worker, before a snapshot is packed and uploaded (issue #741, parent
-// #703). It is the Go mirror of the API-side Python validator
+// on the Worker, before a snapshot is packed and uploaded. It is the Go mirror
+// of the API-side Python validator
 // (api/.../storage/integrity/region.py): the same structural rules, used as a
 // source-side fail-fast so a corrupt working set is caught at the Worker — clear
 // signal, no wasted tar+upload — rather than only being refused by the API gate
@@ -13,33 +13,26 @@
 // chunk is absent. A present chunk's payload begins at its sector with a 5-byte
 // prefix: a 4-byte big-endian length and a 1-byte compression scheme.
 //
-// A crash during a chunk save (the failure reproduced in #703) truncates the
+// A crash during a chunk save truncates the
 // file: a location entry points past EOF, a referenced chunk's declared length
 // overruns the real file size, or its prefix is severed mid-write. This package
 // catches that *structurally* — location-table sector bounds and per-present-chunk
-// length/compression sanity, with BYTE-PRECISE EOF bounds — reading only the two
-// header tables and each present chunk's 5-byte prefix. It does not decompress or
+// length/compression sanity, with BYTE-PRECISE EOF bounds — reading only the
+// location table and each present chunk's 5-byte prefix. It does not decompress or
 // NBT-decode.
 //
-// ONE rule set, applied everywhere (issue #927). An earlier design (issue #923,
-// #925) split the rules by snapshot SOURCE: a STOPPED world was assumed 4096-padded
-// (MC 26.x pads region files to a sector boundary only on shutdown/close) and so its
-// non-4096 size was treated as a torn save, while a RUNNING world's legitimate
-// UNPADDED tail — the last chunk ends mid-sector and the file size is not a 4096
-// multiple — was accepted. That `stopped => padded` invariant does NOT hold: a
-// sweep-stop timeout, SIGKILL, OOM, crash, or host loss can leave a stopped world's
-// regions unpadded, and the stop-leg checkpoint then fails exactly when it is the
-// last chance to capture the world. The strict alignment check added detection power
-// ONLY under that invalid invariant, so the split is collapsed: the single rule set
-// is the former LIVE rule.
+// ONE rule set, applied everywhere, whether the server is running or stopped.
+// MC 26.x pads region files to a sector boundary only on shutdown/close, so a
+// running world has a legitimate UNPADDED tail — the last chunk ends mid-sector and
+// the file size is not a 4096 multiple — and a sweep-stop timeout, SIGKILL, OOM,
+// crash, or host loss can leave a stopped world's regions unpadded too.
 //   - A non-4096-aligned size is NOT corruption: it is the normal on-disk shape of
 //     an unpadded tail (verified on a live 26.1.2 server: the trailing chunk is
 //     complete and decompresses cleanly). Alignment is retained as a signal only for
 //     the sub-header-size case below.
 //   - A non-zero size below 8192 (two header sectors) is a torn save: a valid region
-//     carries both header tables, so anything shorter is structurally broken. This
-//     keeps the reason name not_4096_aligned (it is the only alignment-derived
-//     verdict left).
+//     carries both header tables, so anything shorter is structurally broken. Its
+//     reason is not_4096_aligned, the only alignment-derived verdict.
 //   - Per present chunk: the sector offset must clear both header sectors and start
 //     before EOF; the compression scheme must be known; the declared length must be
 //     >= 1 and fit its own sector allocation (length <= sectorCount*4096 - 4, the
@@ -50,13 +43,13 @@
 //     pass while still catching a trailing chunk whose declared length overruns EOF.
 //   - A short prefix read at a bounds-valid offset (the file is torn 1-4 bytes into
 //     the chunk's first sector) is truncated_chunk, not a read fault.
-//   - A 0-byte file is an empty region container (issue #905), structurally sound.
+//   - A 0-byte file is an empty region container, structurally sound.
 //
 // This rule-for-rule mirror matches the Python validator (region.py).
 //
 // Quiescence is the caller's responsibility. Run this *only against a quiesced
 // working set*: on a live world the read races the server's write and a healthy
-// region false-positives as corrupt. On the snapshot path the #694 RCON
+// region false-positives as corrupt. On the snapshot path the RCON
 // save-off/save-on bracket (instancemanager.quiesceRunning) provides that
 // quiescence — this check must run inside it, between save-off and the transfer.
 // It does not — and cannot — enforce quiescence; it faithfully reports whatever
@@ -103,8 +96,8 @@ const externalFlag = 0x80
 // 3=none, 4=lz4.
 var knownCompressionSchemes = map[byte]bool{1: true, 2: true, 3: true, 4: true}
 
-// CheckRegionFile structurally validates one .mca region file (issue #927: ONE
-// rule set, no source-keyed mode split). It returns ReasonNone if the file is
+// CheckRegionFile structurally validates one .mca region file. It returns
+// ReasonNone if the file is
 // structurally sound, or the first Reason that fails. A non-nil error is returned
 // only on a real I/O failure. It reads at most the 4 KiB location table plus a 5-byte
 // prefix per present chunk; region payloads are never loaded. A non-4096-aligned size is
@@ -112,7 +105,7 @@ var knownCompressionSchemes = map[byte]bool{1: true, 2: true, 3: true, 4: true}
 // is byte-precise (offset*4096 + 4 + length <= size). See the package doc.
 //
 // The path's last component is opened without following a link and without
-// blocking, and anything but a regular file there is an error (issue #3335).
+// blocking, and anything but a regular file there is an error.
 // CheckWorkingSet does not come through here: it never resolves a path below the
 // working-set root.
 func CheckRegionFile(path string) (regioncheck.Reason, error) {
@@ -145,14 +138,14 @@ func checkOpened(fd int, path string) (regioncheck.Reason, error) {
 
 	// A 0-byte file is an empty region container — Minecraft legitimately writes
 	// these (e.g. fresh poi/r.*.mca with no chunks yet) — so it is structurally
-	// sound, not a torn save (issue #905).
+	// sound, not a torn save.
 	if size == 0 {
 		return regioncheck.ReasonNone, nil
 	}
 
 	// A valid region carries both header tables (location + timestamp), so the
 	// smallest sound non-empty file is two sectors. A non-zero size below that is a
-	// torn save. A size that is not a 4096 multiple is NOT corruption (issue #927):
+	// torn save. A size that is not a 4096 multiple is NOT corruption:
 	// it is the normal unpadded tail of a 26.x world, so only the below-header-size
 	// floor is enforced; the per-chunk byte-precise EOF bound below catches a real
 	// overrun.
@@ -242,7 +235,7 @@ type Checker struct{}
 var _ regioncheck.Checker = Checker{}
 
 // CheckWorkingSet runs the package-level CheckWorkingSet on root, stopping early
-// once ctx is done (issue #3511): the walk checks ctx before every entry, so a
+// once ctx is done: the walk checks ctx before every entry, so a
 // check past the snapshot command's deadline returns ctx's error at its next one
 // instead of scanning the rest of the working set. A system call that does not
 // return is not bounded here; the snapshot command answers at its deadline
@@ -258,10 +251,10 @@ func (Checker) CheckWorkingSet(ctx context.Context, root string) (regioncheck.Re
 // sits. An absent root is an empty, healthy scan (a server with no published
 // working set snapshots to an empty tar); corruption is reported in the Report,
 // never returned as an error. A non-nil error is reserved for a real I/O failure
-// while walking or reading. The single rule set (issue #927; see CheckRegionFile)
+// while walking or reading. The single rule set (see CheckRegionFile)
 // applies to every region.
 //
-// The walk never resolves a path below root (issue #3335). It also runs on a
+// The walk never resolves a path below root. It also runs on a
 // RUNNING server's working set, which that server's code — not the operator's —
 // has bind-mounted and can rearrange at any moment, while the Worker walking it
 // is root under the shipped topology. So, like the snapshot walk it precedes
@@ -279,12 +272,12 @@ func (Checker) CheckWorkingSet(ctx context.Context, root string) (regioncheck.Re
 //
 // An entry gone between its directory's listing and that lstat is skipped and
 // counted in Report.Skipped, and so is a directory removed between its open and
-// its listing (issue #4820): a running server deletes files all the time, and one
+// its listing: a running server deletes files all the time, and one
 // deletion must not cost the scan and the findings it already holds. So is an
 // entry the open then contradicts — gone in that narrower window, or replaced by
-// something of another kind (issue #3350). That was an error and no report, and
-// it let a server switch the whole check off for its own snapshots by flipping any
-// one name, the snapshot treating a failed check as no check. Skipping it gives
+// something of another kind. An error there would let a server switch the whole
+// check off for its own snapshots by flipping any one name, since the snapshot
+// treats a failed check as no check. Skipping it gives
 // nothing away: an entry replaced a moment earlier, before the lstat, is already
 // left out or descended into as whatever replaced it, and a server that can swap
 // a name under the check can as well rewrite a region after it — the API's publish
@@ -353,7 +346,7 @@ var (
 var errNotRegular = errors.New("not a regular file")
 
 // changedSinceTheHint reports whether an open's failure says the entry is gone or is
-// no longer of the kind its lstat said (issue #3350): ENOENT, gone; ENOTDIR, a
+// no longer of the kind its lstat said: ENOENT, gone; ENOTDIR, a
 // directory replaced by anything else, a link included; ELOOP, a file replaced by a
 // link; ENXIO, a file replaced by a socket. dirFd is a directory and the name a
 // single component, so none of these can come from anywhere but the entry itself.
