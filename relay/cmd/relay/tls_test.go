@@ -60,7 +60,7 @@ func writeSelfSignedCertKey(t *testing.T, dir string) (certPath, keyPath string)
 // tunnel.tls.advertised_ca_file. The SystemRootsCA → "" case is the one whose
 // silent regression (a swapped case or a broken sentinel compare) would make
 // the relay advertise its self-signed listener cert and break every dial-back
-// from a system-roots Worker in production (issue #1981).
+// from a system-roots Worker in production.
 func TestAdvertisedTunnelCA(t *testing.T) {
 	dir := t.TempDir()
 	certPath, _ := writeSelfSignedCertKey(t, dir)

@@ -17,7 +17,7 @@ import (
 )
 
 // TestControlPlaneKeepaliveMatchesServerContract pins the client-side keepalive
-// parameters the control-plane dial applies (issue #1808). The values are a
+// parameters the control-plane dial applies. The values are a
 // cross-module contract with the API server's enforcement policy
 // (api/src/mc_server_dashboard_api/fleet/adapters/grpc_server.py
 // _keepalive_options): Time must stay at or above twice the server's
@@ -47,7 +47,7 @@ func TestMetricsHandlerHealthz(t *testing.T) {
 }
 
 // TestMetricsHandlerMethods pins both routes to GET (which also serves HEAD):
-// any other method, CONNECT included, gets a 405 instead of a 200 (issue #3331).
+// any other method, CONNECT included, gets a 405 instead of a 200.
 func TestMetricsHandlerMethods(t *testing.T) {
 	h := metricsHandler(prometheus.NewRegistry())
 	for _, path := range []string{"/healthz", "/metrics"} {
