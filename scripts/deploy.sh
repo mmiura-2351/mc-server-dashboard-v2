@@ -9,13 +9,16 @@
 # If .env already exists, skips setup and does a full rebuild + deploy
 # (equivalent to `make update FORCE=1`).
 #
-# It writes the same two records as scripts/update.sh, with the same meaning --
-# .last-deploy-sha is what the stack was built and started from, and
-# .last-deploy-health is whether that revision passed the healthcheck. update.sh
-# reads them, so the two writers must agree on what they mean (#2311).
+# It writes the same three records as scripts/update.sh, with the same meaning
+# -- .last-deploy-sha is what the stack was built and started from,
+# .last-deploy-health is whether that revision passed the healthcheck, and
+# .last-deploy-version is the release tag every image was built from, removed
+# by a deploy of main. update.sh reads them, so the two writers must agree on
+# what they mean.
 #
 # Usage:
-#   make deploy
+#   make deploy              # deploy main
+#   make deploy REF=v0.1.0   # deploy a release tag (scripts/deploy_ref.sh)
 set -euo pipefail
 
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || {
@@ -26,6 +29,19 @@ cd "$repo_root"
 
 STAMP_FILE=".last-deploy-sha"
 HEALTH_FILE=".last-deploy-health"
+VERSION_FILE=".last-deploy-version"
+
+ref="${REF:-main}"
+
+# The command the messages below tell the operator to run next: the same REF,
+# because a bare `make update` deploys main.
+rerun="make update"
+if [ "$ref" != "main" ]; then
+	rerun="make update REF=${ref}"
+fi
+
+# shellcheck source=scripts/deploy_ref.sh
+. scripts/deploy_ref.sh
 
 # ── 1. Interactive .env setup ────────────────────────────────────────────────
 if [ ! -f .env ]; then
@@ -209,15 +225,32 @@ else
 	echo "deploy: .env exists -- skipping interactive setup."
 fi
 
-# ── 2. Preflight ─────────────────────────────────────────────────────────────
-scripts/deploy_preflight.sh
+# ── 2. Resolve the ref, then preflight ───────────────────────────────────────
+# The preflight checks the commit the ref resolves to, and step 2b moves the
+# checkout to that same commit.
+echo "deploy: fetching and resolving ${ref}..."
+if ! deploy_ref_resolve "$ref"; then
+	echo "deploy: ${deploy_ref_reason}" >&2
+	exit 1
+fi
+target_sha="$deploy_ref_sha"
 
-# ── 2b. Pull latest main ────────────────────────────────────────────────────
-echo "deploy: pulling latest main..."
-git pull --ff-only origin main
+scripts/deploy_preflight.sh "$ref" "$target_sha"
+
+# ── 2b. Move the checkout to the ref ─────────────────────────────────────────
+echo "deploy: checking out ${ref} (${target_sha:0:7}) on 'main'..."
+if ! deploy_ref_checkout "$target_sha"; then
+	echo "deploy: ${deploy_ref_reason}" >&2
+	exit 1
+fi
 
 # ── 3. Build all components (api -> relay -> worker) ─────────────────────────
-build_version="$(git describe --tags --always 2>/dev/null || echo 0.0.0-dev)"
+# A release's version is its tag; see scripts/update.sh.
+if [ "$ref" = "main" ]; then
+	build_version="$(git describe --tags --always 2>/dev/null || echo 0.0.0-dev)"
+else
+	build_version="$ref"
+fi
 # The tags are the names compose.yaml gives these images, which carry the
 # project name (issue #3297).
 project="$(scripts/compose_project.sh)"
@@ -237,17 +270,23 @@ head_sha="$(git rev-parse HEAD)"
 if ! sg docker -c "docker compose up -d"; then
 	# Part-way through a recreate, no single revision describes the stack; see
 	# the same guard in scripts/update.sh.
-	rm -f "$STAMP_FILE" "$HEALTH_FILE"
+	rm -f "$STAMP_FILE" "$HEALTH_FILE" "$VERSION_FILE"
 	echo "deploy: ERROR -- 'docker compose up -d' failed; the running stack may now be a mix" >&2
-	echo "  of revisions. Cleared ${STAMP_FILE}, so the next 'make update' rebuilds every" >&2
+	echo "  of revisions. Cleared ${STAMP_FILE}, so the next '${rerun}' rebuilds every" >&2
 	echo "  component rather than trusting a base that no longer describes what is running." >&2
 	exit 1
 fi
 
 # ── 5. Stamp the started revision ────────────────────────────────────────────
 # Before the healthcheck: the containers are running $head_sha either way, and
-# that is the fact update.sh's change detection needs (#2311).
+# that is the fact update.sh's change detection needs (#2311). The version
+# record goes with it, a release's tag or none; see scripts/update.sh.
 echo "$head_sha" > "$STAMP_FILE"
+if [ "$ref" = "main" ]; then
+	rm -f "$VERSION_FILE"
+else
+	echo "$build_version" > "$VERSION_FILE"
+fi
 rm -f "$HEALTH_FILE"
 
 # ── 6. Healthcheck ────────────────────────────────────────────────────────────
@@ -268,7 +307,7 @@ if [ "$ok" -ne 1 ]; then
 	echo "deploy: ERROR -- API healthcheck failed after 60s${api_url:+ at ${api_url}}." >&2
 	echo "  The stack is running ${head_sha:0:7}; that is stamped in ${STAMP_FILE} and the" >&2
 	echo "  failure in ${HEALTH_FILE}. Investigate (docker compose logs api), then re-run" >&2
-	echo "  'make update' -- it will re-start and re-check without rebuilding anything." >&2
+	echo "  '${rerun}' -- it will re-start and re-check without rebuilding anything." >&2
 	exit 1
 fi
 echo "ok" > "$HEALTH_FILE"
