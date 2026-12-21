@@ -36,11 +36,11 @@ const dialBackTimeout = 10 * time.Second
 const resolveJoinTimeout = 5 * time.Second
 
 // disconnectWriteTimeout bounds the Login Disconnect write so a stalled client
-// cannot pin the goroutine (issue #971).
+// cannot pin the goroutine.
 const disconnectWriteTimeout = 10 * time.Second
 
 // statusFlightWaitTimeout bounds how long a coalesced status waiter blocks on
-// another connection's in-flight exchange (issue #1720). It is the leader's
+// another connection's in-flight exchange. It is the leader's
 // bounded worst case — ResolveJoin + dial-back wait + status read — so a
 // waiter never gives up on a leader that can still succeed, yet escapes one
 // wedged past its own deadlines.
@@ -70,7 +70,7 @@ type Listener struct {
 	metrics  *metrics.Metrics
 	logger   *slog.Logger
 
-	// flights coalesces concurrent status-cache misses per slug (issue #1720).
+	// flights coalesces concurrent status-cache misses per slug.
 	flights statusFlights
 
 	// inflight tracks handle goroutines so Drain can wait for them on shutdown.
@@ -111,9 +111,7 @@ func (l *Listener) Addr() net.Addr { return l.ln.Addr() }
 // returns through its normal path, recording the session End, while a handler
 // that has not spliced yet gives up its ctx-bound waits (ResolveJoin, the
 // dial-back, the pre-splice tunnel writes) and is left to finish its bounded
-// I/O — the pre-route read and the Login Disconnect write. The timeout bounds
-// that teardown; it is not a window in which an established session is kept
-// alive (issue #3169).
+// I/O — the pre-route read and the Login Disconnect write.
 func (l *Listener) Drain(timeout time.Duration) bool {
 	done := make(chan struct{})
 	go func() {
@@ -241,8 +239,8 @@ func (l *Listener) handleStatus(ctx context.Context, conn net.Conn, r *bufio.Rea
 	_ = writePacket(conn, mc.PongPacket(payload))
 }
 
-// coalesceStatus runs resolveStatus behind a per-slug flight (issue #1720):
-// concurrent misses for the same slug share one live exchange instead of each
+// coalesceStatus runs resolveStatus behind a per-slug flight: concurrent
+// misses for the same slug share one live exchange instead of each
 // spawning a ResolveJoin + Worker dial-back. The leader's result — including
 // its failure fallback or NOT_FOUND drop — is handed to every waiter; nothing
 // beyond resolveStatus's own success-path Put reaches the cache.
@@ -430,7 +428,7 @@ func (l *Listener) spliceLogin(ctx context.Context, conn net.Conn, r *bufio.Read
 // tunnel.ConfirmAndAttach's own deadline, then each of replay under a
 // preRouteDeadline write deadline, so a Worker that stops reading cannot pin
 // the handler. Cancelling ctx closes tconn, so a shutdown does not wait out
-// either deadline (issue #3287). On success the write deadline is cleared,
+// either deadline. On success the write deadline is cleared,
 // leaving the splice's own deadlines in charge; on failure tconn is closed.
 func writePreSplice(ctx context.Context, tconn net.Conn, replay ...[]byte) bool {
 	stop := context.AfterFunc(ctx, func() { _ = tconn.Close() })
@@ -485,7 +483,7 @@ func (l *Listener) awaitTunnel(ctx context.Context, token string) (net.Conn, boo
 
 // disconnect sends a Login Disconnect with reason and closes the connection
 // (RELAY.md Section 7). A short write deadline bounds the write so a stalled
-// client cannot pin the goroutine (issue #971).
+// client cannot pin the goroutine.
 func (l *Listener) disconnect(conn net.Conn, reason string) {
 	_ = conn.SetWriteDeadline(time.Now().Add(disconnectWriteTimeout))
 	_ = writePacket(conn, mc.LoginDisconnectPacket(reason))

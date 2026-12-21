@@ -2,8 +2,8 @@ package game
 
 import "sync"
 
-// statusFlights coalesces concurrent status-cache misses per slug (issue
-// #1720): the first miss leads the flight and performs the live status
+// statusFlights coalesces concurrent status-cache misses per slug: the first
+// miss leads the flight and performs the live status
 // exchange; concurrent misses for the same slug wait for its result instead
 // of each spawning their own ResolveJoin + Worker dial-back. Safe for
 // concurrent use; the zero value is ready.
