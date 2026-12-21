@@ -1421,9 +1421,11 @@ Minecraft version, and a start installs the newest one the catalog resolves,
 so a NeoForge server installs again at many more of the starts that hydrate
 its installer, each time downloading roughly 80 to 100 MB of libraries and
 Minecraft's server jar. On a Minecraft version NeoForge has only `-beta`
-builds for, a new build can also bring breaking changes. Everything below
-applies to both loaders: the install record, the install log, the retries and
-the crash reasons keep their `forge` names on a NeoForge server.
+builds for, a new build can also bring breaking changes. The install record,
+the install log, the retries and the crash reasons below apply to a NeoForge
+server too, and keep their `forge` names there. The root `forge-*.jar`, and
+the upgrade of a server installed before the record named its installer,
+apply to Forge only.
 
 Once an install has completed — the installer exited 0 and left an args file or
 such a jar — the worker records it in `.mcsd_forge_installed` at the working-set
