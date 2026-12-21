@@ -14,7 +14,7 @@ import (
 const GenerationMarkerFile = ".mcsd_generation"
 
 // TornVerdictFile records inside scratchDir/<server_id> that a region check of
-// the working set at rest found a corrupt region file (issue #3204). While it is
+// the working set at rest found a corrupt region file. While it is
 // there the Worker neither launches the set nor hydrates over it. Only an
 // operator removes it. It carries GenerationMarkerFile's prefix, so every site
 // that keeps the marker Worker-private keeps it so too: a snapshot leaves it out,
@@ -27,22 +27,22 @@ const TornVerdictFile = GenerationMarkerFile + ".torn"
 const HydratePrefix = ".hydrate-"
 
 // ErrBeforeSwap marks a hydrate error from before the swap's first rename, which
-// left the working dir as it was (issue #4041). A hydrate error that does not wrap
+// left the working dir as it was. A hydrate error that does not wrap
 // it may come from the swap, after which the working dir can be changed or absent.
 var ErrBeforeSwap = errors.New("before the swap")
 
 // ErrMemberNameRefused marks a working-set member the member-name rule refuses
-// (proto/contract/member_name_limits.json, issue #3976): a directory deeper than
+// (proto/contract/member_name_limits.json): a directory deeper than
 // 128 levels, a name longer than 255 bytes, or a path longer than 847 bytes as
 // PathBytes counts it. The snapshot walk refuses to pack such a member with it, as
-// does the running snapshot's settle scan a directory past the depth (issue
-// #3342), and a hydrate refuses with it, before its swap, a stored working set the
+// does the running snapshot's settle scan a directory past the depth,
+// and a hydrate refuses with it, before its swap, a stored working set the
 // walk would refuse to pack.
 var ErrMemberNameRefused = errors.New("refused by the member-name rule")
 
 // PathBytes is the length the member-name rule gives path: the bytes of the
-// object key that holds it (issue #3979). The API's object store escapes DEL and
-// each byte outside a valid UTF-8 sequence into 3 bytes of the key (issue #4503),
+// object key that holds it. The API's object store escapes DEL and
+// each byte outside a valid UTF-8 sequence into 3 bytes of the key,
 // so each counts 3 and every other byte 1. A path no longer than the rule's bound
 // fits the store's 1024-byte keys on its longest prefix. The API counts the same
 // way (member_name.key_bytes), both pinned to the contract's path_bytes_vectors.

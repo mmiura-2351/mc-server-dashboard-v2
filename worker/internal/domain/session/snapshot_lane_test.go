@@ -8,9 +8,9 @@ import (
 )
 
 // The tests below pin what a running server's snapshot does to the rest of its
-// lane (issue #3659): a ServerCommand or TunnelDial runs beside it instead of
+// lane: a ServerCommand or TunnelDial runs beside it instead of
 // waiting for the backup to finish, while every ordering against a lifecycle
-// command for the same server stays as it was.
+// command for the same server holds.
 
 // orderHandler holds each command whose id it was built with until that gate is
 // opened, and records when each command starts and ends.

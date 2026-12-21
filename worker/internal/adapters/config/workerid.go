@@ -1,7 +1,7 @@
 package config
 
 // Worker identity defaulting and validation. The API rejects a non-UUID
-// worker id at registration (issue #99), because a server's assigned worker is
+// worker id at registration, because a server's assigned worker is
 // a UUID column. So an explicit worker.id must be a UUID, and the zero-config
 // default must also be a UUID. To keep identity stable across restarts (so the
 // API's assignment rebuild and assigned_worker_id rows stay coherent), the
@@ -103,8 +103,7 @@ func writeWorkerIDFile(path, id string) error {
 }
 
 // newUUIDv4 returns a random RFC 4122 version-4 UUID in the canonical
-// 8-4-4-4-12 lower-case hex form. It hand-rolls the formatting to avoid a new
-// dependency.
+// 8-4-4-4-12 lower-case hex form.
 func newUUIDv4() (string, error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -115,9 +114,8 @@ func newUUIDv4() (string, error) {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
 }
 
-// isUUID reports whether s is a canonical 8-4-4-4-12 hex UUID. It mirrors what
-// the API accepts (Python's uuid.UUID), which is hyphen-grouped hex of any
-// version; case is allowed on either side.
+// isUUID reports whether s is an 8-4-4-4-12 hex UUID of any version, in either
+// case: a subset of the spellings the API accepts (Python's uuid.UUID).
 func isUUID(s string) bool {
 	if len(s) != 36 {
 		return false
