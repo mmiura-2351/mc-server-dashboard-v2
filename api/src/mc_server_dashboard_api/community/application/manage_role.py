@@ -214,10 +214,10 @@ class DeleteRole:
 
     The preset Owner role is undeletable: deleting it would strip the community of
     the role that keeps it administrable (the same invariant the membership context
-    guards — issue #71). A role outside this community is reported as not-found. A
-    non-preset role's ``membership_role`` rows cascade via the DB FK (Section 10).
-    So is a role a concurrent deletion of it or of its community removed while
-    the DELETE waited for it (issue #4033).
+    guards — issue #71). A role outside this community is reported as not-found,
+    and so is a role that a concurrent deletion of it or of its community removed
+    while the DELETE waited for it. A non-preset role's ``membership_role`` rows
+    cascade via the DB FK (Section 10).
     """
 
     uow: UnitOfWork

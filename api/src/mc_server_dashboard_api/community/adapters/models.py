@@ -130,8 +130,9 @@ class ResourceGrantModel(Base):
     deleted concurrently (issue #3216): ``(membership_id, user_id, community_id)``
     references the membership *instance* (a re-added member is a new row, so a
     grant validated against the removed one cannot attach to it), and
-    ``resource_id`` references ``server.id`` -- the only ``resource_type`` the
-    CHECK admits.
+    ``(resource_id, community_id)`` references the server *in that community*,
+    so a grant never names a server of another community. ``server`` is the
+    only ``resource_type`` the CHECK admits.
     """
 
     __tablename__ = "resource_grant"
@@ -154,6 +155,14 @@ class ResourceGrantModel(Base):
             ["membership.id", "membership.user_id", "membership.community_id"],
             ondelete="CASCADE",
         ),
+        # A grant names a server of its own community. ``server`` is the only
+        # resource type (the CHECK above); a second type replaces this FK with
+        # one per type.
+        ForeignKeyConstraint(
+            ["resource_id", "community_id"],
+            ["server.id", "server.community_id"],
+            ondelete="CASCADE",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
@@ -163,19 +172,9 @@ class ResourceGrantModel(Base):
         ForeignKey("user.id", ondelete="CASCADE"),
         nullable=False,
     )
-    community_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("community.id", ondelete="CASCADE"),
-        nullable=False,
-    )
+    community_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     resource_type: Mapped[str] = mapped_column(String, nullable=False)
-    # ``server`` is the only resource type (the CHECK above); a second type
-    # replaces this FK with one per type.
-    resource_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("server.id", ondelete="CASCADE"),
-        nullable=False,
-    )
+    resource_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     permissions: Mapped[list[str]] = mapped_column(ARRAY(String), nullable=False)
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False

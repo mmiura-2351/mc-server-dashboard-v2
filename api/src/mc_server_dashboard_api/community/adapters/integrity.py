@@ -49,8 +49,10 @@ commits before them, and the check fails, or waits and cascades to the grant. An
 INSERT whose parent is gone nonetheless fails its FK at commit, and surfaces as
 the same typed error the use case's own check raises
 (:class:`GrantTargetNotMemberError` / :class:`GrantResourceNotFoundError`), which
-the route already maps to 404. The INSERT is staged via ``session.add``, so it
-violates inside the unit of work's ``commit`` wrap.
+the route already maps to 404. The server key is composite, onto
+``server (id, community_id)``, so it also refuses a server of another
+community, which the check reports with the same error. The INSERT is staged
+via ``session.add``, so it violates inside the unit of work's ``commit`` wrap.
 
 **A third is mapped in its DELETE direction: the servers of a community**
 (migration 0042, issue #3218). ``fk_server_community_id_community`` is
@@ -66,10 +68,9 @@ INSERT whose community is gone; that statement belongs to the servers context,
 which maps it to its own not-found in ``servers/adapters/integrity.py``. No
 statement of this context inserts a server, so the entry here has one meaning.
 
-**Three more are mapped: the community of a membership, a role and a resource
-grant** (migration 0004, issue #2967). ``fk_membership_community_id_community``,
-``fk_role_community_id_community`` and
-``fk_resource_grant_community_id_community`` are violated when the community is
+**Two more are mapped: the community of a membership and of a role**
+(migration 0004). ``fk_membership_community_id_community`` and
+``fk_role_community_id_community`` are violated when the community is
 deleted after the route's gate admitted the caller as a member and before the
 write commits. They surface as :class:`CommunityNotFoundError`, which the routes
 answer with the gate's own non-member 404: the caller was a member a moment
@@ -79,15 +80,15 @@ it is what the gate answers them from then on. The rows are staged via
 surfaces inside the unit of work's ``commit`` wrap -- these FKs are not
 DEFERRABLE, so the wrap has to be around whichever statement flushes the staged
 row (issue #2612). The membership key is reached by ``AddMember``, which does
-not pre-read the community. The role and grant keys are not reachable through
-``CreateRole`` and ``CreateGrant``: they hold the community row from before
-their INSERT, so a deletion waits for them, and they commit first (issue
-#4021). They are mapped all the same, so that the three writes answer alike: a
-role or grant INSERT run after the deletion fails its key -- a grant's its
-membership key too, and reports whichever PostgreSQL checks first, which maps
-to the same 404 either way. A write that holds the community meets the deletion
-there instead, and ``hold_community`` (``permission_ceiling``) raises the same
-error when it finds the community gone.
+not pre-read the community. The role key is not reachable through
+``CreateRole``: it holds the community row from before its INSERT, so a
+deletion waits for it, and it commits first. It is mapped all the same, so that
+a role INSERT run after the deletion answers as a member addition does. A grant
+has no key onto ``community``: a grant INSERT run after the deletion fails its
+membership key or its server key, whichever PostgreSQL checks first, and both
+map to the same 404. A write that holds the community meets the deletion there
+instead, and ``hold_community`` (``permission_ceiling``) raises the same error
+when it finds the community gone.
 
 **The other foreign keys are deliberately absent, and their absence is not a
 claim that they are unreachable.** The rest of migration 0004 --
@@ -140,7 +141,6 @@ _COMMUNITY_MISSING_CONSTRAINTS = frozenset(
     {
         "fk_membership_community_id_community",
         "fk_role_community_id_community",
-        "fk_resource_grant_community_id_community",
     }
 )
 

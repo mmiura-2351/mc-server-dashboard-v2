@@ -197,8 +197,9 @@ Reading aids:
   `worker` table (Section 7).
 - **`resource_grant`** ties a `user` to a specific resource with an extra
   permission set (FR-AUTHZ-2); the resource is always a `server`, the only
-  `resource_type` the schema admits. Section 6 covers its FK to `server` and
-  what adding a second resource type would require.
+  `resource_type` the schema admits, and always a server of the grant's own
+  Community. Section 6 covers its FK to `server` and what adding a second
+  resource type would require.
 
 ---
 
@@ -449,9 +450,9 @@ second term.
 | `id` | uuid PK | |
 | `membership_id` | uuid | the membership instance the grant was made under (composite FK below) |
 | `user_id` | uuid FK → `user.id` | the granted member; `ON DELETE CASCADE` |
-| `community_id` | uuid FK → `community.id` | the resource's Community; `ON DELETE CASCADE` |
+| `community_id` | uuid | the resource's Community, and the membership's (both composite FKs below) |
 | `resource_type` | text | `server` (CHECK-constrained enum; the only M1 type) |
-| `resource_id` | uuid FK → `server.id` | the specific resource; `ON DELETE CASCADE` |
+| `resource_id` | uuid | the specific resource (composite FK below) |
 | `permissions` | text[] | `<resource>:<action>` codes granted on that resource |
 | `created_at` / `updated_at` | timestamptz | |
 
@@ -462,14 +463,19 @@ creates and revokes grants and has no route that changes one, so changing the
 set means revoking the grant and creating it again. FK
 `(membership_id, user_id, community_id)` → `membership(id, user_id, community_id)`
 `ON DELETE CASCADE` — a grant belongs to the membership it was made under, and its
-`user_id` / `community_id` are that membership's.
+`user_id` / `community_id` are that membership's. FK
+`(resource_id, community_id)` → `server(id, community_id)` `ON DELETE CASCADE` —
+a grant names a server of its own Community, never one of another. The grant
+has no FK onto `community` of its own: it reaches its Community through both of
+these.
 
 > The grant is keyed by `user_id`, not `membership_id`, because the grant is
 > conceptually "to a user, on a resource that lives in a Community". Both of its
 > parents are enforced foreign keys with `ON DELETE CASCADE`: the membership,
 > through the composite `(membership_id, user_id, community_id)` reference, and
-> the server, through `resource_id`. The membership is referenced by its `id`, not
-> by the reusable `(user_id, community_id)` pair: a member removed and re-added
+> the server, through the composite `(resource_id, community_id)` reference. The
+> membership is referenced by its `id`, not by the reusable
+> `(user_id, community_id)` pair: a member removed and re-added
 > holds a new membership row, so a grant validated against the old one can never
 > attach to the new one. Removing a member or deleting a server therefore removes
 > its grants in the database (Section 10), and no grant can be inserted for a
@@ -478,10 +484,11 @@ set means revoking the grant and creating it again. FK
 > so a removal or deletion either commits first and fails the check, or waits
 > and then cascades to the grant. The foreign keys are the backstop (issue
 > #3216): an INSERT whose parent is gone fails them, and the violation is
-> reported as the same not-found the check would have given. `resource_id`
-> references `server` because `server` is the only `resource_type` the CHECK
-> admits; adding a second resource type means replacing this FK (e.g. with one
-> nullable FK column per type), not dropping it.
+> reported as the same not-found the check would have given; so is an INSERT
+> naming a server of another Community. `resource_id` references `server`
+> because `server` is the only `resource_type` the CHECK admits; adding a second
+> resource type means replacing this FK (e.g. with one nullable FK column per
+> type), not dropping it.
 
 ---
 
@@ -525,7 +532,9 @@ config, **desired** state, last-known **observed** state, and assigned Worker.
 
 Constraints: `UNIQUE(community_id, name)`, `UNIQUE(game_port)` (deployment-wide,
 `NULL`s allowed and non-colliding), `UNIQUE(bedrock_port)` (deployment-wide,
-`NULL`s allowed and non-colliding), `UNIQUE(slug)` (deployment-wide, NOT NULL).
+`NULL`s allowed and non-colliding), `UNIQUE(slug)` (deployment-wide, NOT NULL),
+`UNIQUE(id, community_id)` (redundant with the primary key as a uniqueness rule;
+the target of `resource_grant`'s server FK, Section 6).
 Index on `(assigned_worker_id)` for "all
 servers on Worker X" (used on Worker disconnect, FR-WRK-4).
 
@@ -1560,11 +1569,12 @@ overlap of writes can delay it, as their foreign-key checks already could.
 **An account deletion and a Community deletion meet only at the account's
 membership** (issue #4033). Each would cascade to the account's membership, its
 role assignments and its grants in that Community, in its own trigger-name
-order. But a grant names a server of its Community, so a Community deletion
-that cascades at all reaches no grant. For the membership and its assignments,
-both take the membership first: an assignment is a grandchild of each, and a
-cascade's own cascades run after all of its first-level ones. Whichever deletes
-the membership first, the other waits there holding nothing the first needs.
+order. But a grant names a server of its Community (Section 6), so a Community
+deletion that cascades at all reaches no grant. For the membership and its
+assignments, both take the membership first: an assignment is a grandchild of
+each, and a cascade's own cascades run after all of its first-level ones.
+Whichever deletes the membership first, the other waits there holding nothing
+the first needs.
 Before the server check moved ahead of the cascade, the two deadlocked over the
 membership and the grant whenever the account's grants cascaded before its
 memberships, an order a recreated foreign key produces.
@@ -1578,7 +1588,7 @@ and answers its not-found (404), not 204 (issue #4033).
 
 Also distinct, **deleting a single server** (without deleting its Community)
 removes the `resource_grant` rows that point at it, `ON DELETE CASCADE` through
-`resource_id` (Section 6).
+the composite FK on `(resource_id, community_id)` (Section 6).
 
 Both grant-cleanup paths are cascades rather than use-case sweeps on purpose. A
 sweep only deletes the grants its transaction can see, so a grant creation that

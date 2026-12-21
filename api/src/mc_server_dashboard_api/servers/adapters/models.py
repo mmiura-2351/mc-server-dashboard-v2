@@ -65,6 +65,10 @@ class ServerModel(Base):
     __table_args__ = (
         # A server name is unique within its community (DATABASE.md Section 7).
         UniqueConstraint("community_id", "name", name="uq_server_community_name"),
+        # Redundant with the primary key as a uniqueness rule; it is the target
+        # of ``resource_grant``'s server FK, which pins a grant's community to
+        # its server's.
+        UniqueConstraint("id", "community_id", name="uq_server_id_community"),
         # The tracked game port is unique deployment-wide (issue #243); NULLs are
         # allowed (legacy/imported rows carry none) and never collide under Postgres.
         UniqueConstraint("game_port", name="uq_server_game_port"),

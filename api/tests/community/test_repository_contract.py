@@ -28,6 +28,7 @@ from tests.community.fakes import (
 )
 from tests.contracts.community_repositories import (
     CommunityRepositoryContract,
+    CommunityRepositoryHarness,
     MembershipRepositoryContract,
     MembershipRepositoryHarness,
     ResourceGrantRepositoryContract,
@@ -52,8 +53,15 @@ def _fake_harness(repository: RepositoryT) -> RepositoryHarness[RepositoryT]:
 
 
 @pytest.fixture
-def community_repository_harness() -> RepositoryHarness[CommunityRepository]:
-    return _fake_harness(FakeCommunityRepository())
+def community_repository_harness() -> CommunityRepositoryHarness:
+    fake = FakeCommunityRepository()
+    repository: CommunityRepository = fake
+    harness = _fake_harness(repository)
+
+    async def _add_server(community_id: CommunityId) -> None:
+        fake.server_counts[community_id] = fake.server_counts.get(community_id, 0) + 1
+
+    return CommunityRepositoryHarness(open=harness.open, add_server=_add_server)
 
 
 @pytest.fixture
