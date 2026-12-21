@@ -125,7 +125,6 @@ func newHarness(t *testing.T) *harness {
 	ctx, cancel := context.WithCancel(context.Background())
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	// In-process gRPC API.
 	api := &fakeAPI{token: "test-token", dialTunnel: make(chan string, 1)}
 	grpcLn, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -210,9 +209,7 @@ func TestLoginSplice(t *testing.T) {
 		}
 		workerReplay <- tlsConn
 
-		// Read the replayed handshake + login start, capture the login start body.
 		br := bufio.NewReader(tlsConn)
-		// First the handshake packet, then the login start packet.
 		if _, err := readOnePacket(br); err != nil {
 			t.Errorf("read replayed handshake: %v", err)
 			return
@@ -237,7 +234,6 @@ func TestLoginSplice(t *testing.T) {
 		_ = tlsConn.Close()
 	}()
 
-	// Player connects and sends handshake (login) + login start.
 	player, err := net.Dial("tcp", h.gameAddr)
 	if err != nil {
 		t.Fatal(err)
@@ -608,23 +604,19 @@ func TestStatusRunningThroughTunnel(t *testing.T) {
 		defer func() { _ = tlsConn.Close() }()
 
 		br := bufio.NewReader(tlsConn)
-		// Read the replayed handshake packet.
 		if _, err := readOnePacket(br); err != nil {
 			t.Errorf("read replayed handshake: %v", err)
 			return
 		}
-		// Read the status request packet.
 		if _, err := readOnePacket(br); err != nil {
 			t.Errorf("read status request: %v", err)
 			return
 		}
-		// Write the Status Response.
 		if _, err := tlsConn.Write(mc.StatusResponsePacket(liveStatusJSON)); err != nil {
 			t.Errorf("write status response: %v", err)
 		}
 	}()
 
-	// Player sends a status handshake + Status Request.
 	player, err := net.Dial("tcp", h.gameAddr)
 	if err != nil {
 		t.Fatal(err)
