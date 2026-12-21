@@ -42,7 +42,7 @@ const handshakeTimeout = 5 * time.Second
 // Dialer dials the relay tunnel and splices it to a local server's game port.
 // One Dialer serves the whole Worker; each Dial handles one player session. The
 // splice goroutines live on baseCtx so they outlive the per-command result and
-// are torn down on Worker shutdown (RELAY.md Section 5).
+// are torn down on Worker shutdown.
 type Dialer struct {
 	// baseCtx bounds every live splice: when it is cancelled (Worker shutdown)
 	// the registry below closes all tunnel conns so no splice goroutine leaks.
@@ -136,7 +136,7 @@ func New(baseCtx context.Context, gameBindIP string, gameHost func(serverID stri
 // port, and starts splicing. It returns once the splice is established (or with
 // an error on any dial/handshake failure); the splice itself runs on the
 // Dialer's base context, off the caller's command context, so it outlives the
-// CommandResult (RELAY.md Section 5). ctx bounds only the synchronous setup.
+// CommandResult. ctx bounds only the synchronous setup.
 func (d *Dialer) Dial(ctx context.Context, spec Spec) error {
 	tlsCfg, err := d.tlsConfig(spec.CAPEM)
 	if err != nil {
@@ -261,8 +261,7 @@ func readLine(conn net.Conn, limit int) (string, error) {
 // splice copies bytes both ways between the relay and game connections with
 // half-close propagation: when one direction reaches EOF the peer's write half is
 // closed (CloseWrite) so the other side sees a clean end of stream, and once both
-// directions finish both conns are fully closed and deregistered. RELAY.md
-// Section 5.
+// directions finish both conns are fully closed and deregistered.
 func (d *Dialer) splice(relayConn, gameConn net.Conn, serverID string) {
 	var wg sync.WaitGroup
 	wg.Add(2)

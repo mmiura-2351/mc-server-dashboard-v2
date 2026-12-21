@@ -95,7 +95,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	// Cancel on SIGINT/SIGTERM for a clean stream shutdown. Created before
 	// buildInstanceManager so the tunnel Dialer's splice-teardown (closeAll) is
 	// bound to a context that actually cancels on shutdown, not the never-cancelled
-	// root ctx (RELAY.md Section 5).
+	// root ctx.
 	sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 

@@ -308,7 +308,7 @@ func TestDialUsesLoopbackWithoutNetwork(t *testing.T) {
 }
 
 // TestHalfClosePropagates: closing one direction's write half delivers EOF to the
-// peer while the reverse direction keeps flowing (RELAY.md Section 5).
+// peer while the reverse direction keeps flowing.
 func TestHalfClosePropagates(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
