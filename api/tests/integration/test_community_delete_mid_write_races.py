@@ -1145,11 +1145,13 @@ async def _cascade_memberships_last_from_the_account(engine: AsyncEngine) -> Non
         )
 
 
-async def test_deletion_waiting_for_an_account_deletion_is_refused(
+async def test_deletion_during_an_account_deletion_is_refused_at_once(
     engine: AsyncEngine,
 ) -> None:
-    # Both deletions cascade to the member's membership and grant, and both take
-    # the membership first: the deletion waits for the account deletion there.
+    # The account deletion, paused after its DELETE, holds the member's
+    # membership and grant. The deletion locks only the community row, which
+    # the account deletion does not touch, finds the community's server and is
+    # refused before it cascades: it waits for nothing.
     world = await _world(engine)
     await _add_server(world)
     await _create_grant(world, SqlAlchemyUnitOfWork(world.factory))
