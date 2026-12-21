@@ -1,9 +1,10 @@
 name: release
 
 # Tag-driven release. Pushing a SemVer tag (vX.Y.Z or vX.Y.Z-rc.N) publishes a
-# GitHub Release with notes generated from the PRs merged since the previous tag
-# (grouping/exclusion config lives in .github/release.yml). See
-# docs/dev/RELEASING.md.
+# GitHub Release. Its notes are generated from the PRs merged since the tag
+# scripts/release_tag.sh picks (grouping/exclusion config lives in
+# .github/release.yml); with no final release below the tag, the body is the
+# annotated tag's message instead. See docs/dev/RELEASING.md.
 on:
   push:
     tags:
@@ -25,16 +26,27 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Check the tag
+      - name: Check the tag and pick where the notes start
         id: tag
         run: bash scripts/release_tag.sh check "${GITHUB_REF_NAME}" >> "${GITHUB_OUTPUT}"
+
+      # --notes-from-tag reads the annotated tag's message. The checkout can hold
+      # the pushed tag as a plain ref to its commit, which would hand it the
+      # commit's message instead, so fetch the tag object itself.
+      - name: Fetch the annotated tag
+        run: git fetch --force origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
 
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${GITHUB_REF_NAME}"
-          args=(--title "${tag}" --generate-notes --verify-tag)
+          args=(--title "${tag}" --verify-tag)
+          if [[ -n "${{ steps.tag.outputs.notes_start }}" ]]; then
+            args+=(--generate-notes --notes-start-tag "${{ steps.tag.outputs.notes_start }}")
+          else
+            args+=(--notes-from-tag)
+          fi
           if [[ "${{ steps.tag.outputs.prerelease }}" == "true" ]]; then
             args+=(--prerelease)
           fi

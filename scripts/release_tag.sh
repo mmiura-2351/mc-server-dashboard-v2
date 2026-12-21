@@ -9,6 +9,12 @@
 #     a checkout with every tag fetched. On success it prints, for
 #     $GITHUB_OUTPUT:
 #       prerelease=true|false
+#       notes_start=<tag>
+#     <tag> there is the tag the generated notes start from: the previous final
+#     release for a final tag, the highest lower tag for an rc. It is empty when
+#     no final release lies below <tag>, an rc's included: the notes since the
+#     first commit are too long for a release body, so the body is then the
+#     annotated tag's message.
 #
 # Exit code: 0 = success, 1 = refused (the reason is on stderr), 2 = usage.
 set -euo pipefail
@@ -37,7 +43,7 @@ semver_gt() {
 }
 
 check() {
-  local tag="$1" tags previous="" t
+  local tag="$1" tags previous="" previous_final="" t
   if [[ ! "$tag" =~ $semver_re ]]; then
     echo "::error::Tag '${tag}' is not a valid release tag. Expected vX.Y.Z or vX.Y.Z-rc.N (see docs/dev/RELEASING.md Section 2)." >&2
     exit 1
@@ -48,11 +54,15 @@ check() {
     tags="$(git tag --list 'v*')"
   fi
 
-  # Highest existing well-formed release tag other than this one.
+  # Highest existing well-formed release tag other than this one, and the
+  # highest final release among them.
   while IFS= read -r t; do
     [[ "$t" =~ $semver_re && "$t" != "$tag" ]] || continue
     if [[ -z "$previous" ]] || semver_gt "$t" "$previous"; then
       previous="$t"
+    fi
+    if [[ "$t" != *-rc.* ]] && { [[ -z "$previous_final" ]] || semver_gt "$t" "$previous_final"; }; then
+      previous_final="$t"
     fi
   done <<< "$tags"
 
@@ -65,10 +75,13 @@ check() {
     echo "Previous release tag: ${previous} -> releasing ${tag}." >&2
   fi
 
+  # The tag is above every other one, so its "highest lower tag" is $previous.
   if [[ "$tag" == *-rc.* ]]; then
     echo "prerelease=true"
+    echo "notes_start=${previous_final:+$previous}"
   else
     echo "prerelease=false"
+    echo "notes_start=${previous_final}"
   fi
 }
 
