@@ -2,11 +2,9 @@
 // registry (never the client_golang global default), the Go and process
 // collectors (go_goroutines, process_start_time_seconds, ...), a
 // relay_build_info gauge, and the metric handles the game, tunnel, session, and
-// bedrock subsystems increment (RELAY.md Section 17; the Bedrock path is issue
-// #1909).
+// bedrock subsystems increment (RELAY.md Section 17).
 //
-// The handles are threaded into those subsystems by dependency injection
-// (the relay uses constructor injection everywhere; no package globals). A nil
+// The handles are passed to those subsystems' constructors. A nil
 // *Metrics is a safe no-op on every increment method, so subsystems constructed
 // without instrumentation — unit tests that build a listener/reporter directly —
 // need no guards of their own.
@@ -98,7 +96,7 @@ type Metrics struct {
 	tunnelDialbacks      *prometheus.CounterVec // label: result
 	sessionFlushFailures prometheus.Counter
 
-	// Bedrock path (issue #1909).
+	// Bedrock path.
 	bedrockActiveTunnels    prometheus.Gauge
 	bedrockTunnelsOpened    prometheus.Counter
 	bedrockTunnelsRejected  *prometheus.CounterVec // label: reason
@@ -210,8 +208,8 @@ func New(reg prometheus.Registerer, version string) *Metrics {
 	return m
 }
 
-// IPCapsReject records a per-IP hygiene-cap rejection. listener is ListenerGame
-// or ListenerTunnel; kind is CapKindConn or CapKindRate.
+// IPCapsReject records a per-IP hygiene-cap rejection. listener is one of the
+// Listener* constants; kind is CapKindConn or CapKindRate.
 func (m *Metrics) IPCapsReject(listener, kind string) {
 	if m == nil {
 		return

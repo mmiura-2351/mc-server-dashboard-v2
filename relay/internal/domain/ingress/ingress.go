@@ -36,7 +36,7 @@ const (
 )
 
 // Source is the relay ingress path a session was accepted on, so the API can
-// label the history row honestly (issue #1912).
+// label the history row.
 type Source int
 
 const (

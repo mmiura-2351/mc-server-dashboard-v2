@@ -137,7 +137,7 @@ func TestGlobalCapDefaultApplied(t *testing.T) {
 }
 
 // TestGlobalCapNegativeDisables asserts that a negative globalMax disables the
-// global cap entirely, matching pre-existing behavior.
+// global cap entirely.
 func TestGlobalCapNegativeDisables(t *testing.T) {
 	caps := NewIPCaps(0, 0, -1, nil, nil)
 	// With global cap disabled, even many acquires succeed (limited only by
@@ -170,10 +170,9 @@ func TestGlobalCapWithPerIPCap(t *testing.T) {
 
 // TestIPCapsJoinWindowCeilingDeniesNewIPs asserts that once joinWindows holds
 // maxJoinWindowEntries distinct source IPs, a brand-new source IP is denied
-// (not tracked) rather than growing the map further -- the ceiling issue
-// #1566 adds so a source that can trivially spoof its address (the Bedrock
-// UDP ingress feeding AllowJoin) cannot grow the map without bound within a
-// single joinWindowSweepInterval.
+// (not tracked) rather than growing the map further, so a source that can
+// trivially spoof its address (the Bedrock UDP ingress feeding AllowJoin)
+// cannot grow the map without bound within a single joinWindowSweepInterval.
 func TestIPCapsJoinWindowCeilingDeniesNewIPs(t *testing.T) {
 	now := time.Unix(0, 0)
 	caps := NewIPCaps(0, 1, -1, func() time.Time { return now }, nil)
@@ -235,8 +234,8 @@ func TestIPCapsJoinWindowCeilingTrackedIPsUnaffected(t *testing.T) {
 
 // TestIPCapsJoinWindowCeilingLogsOnce asserts that hitting the ceiling logs a
 // single warning for the episode rather than once per denied join attempt --
-// otherwise the same spoofed-source flood the ceiling defends against (issue
-// #1566) could flood the log too.
+// otherwise the same spoofed-source flood the ceiling defends against could
+// flood the log too.
 func TestIPCapsJoinWindowCeilingLogsOnce(t *testing.T) {
 	now := time.Unix(0, 0)
 	var buf bytes.Buffer
