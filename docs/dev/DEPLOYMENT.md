@@ -2234,8 +2234,9 @@ origin/main lacks. A tag only the checkout has, cut there and not pushed or
 deleted on origin since, counts as not on origin.
 
 Every `make update` and `make deploy`, with or without `REF`, starts with that
-fetch. It is cut off after 120 s, and the deploy is refused then, so a stalled
-network or proxy cannot hang it. It takes a tag re-pointed on origin over the
+fetch. Where `timeout` (coreutils) is installed, it is cut off after 120 s, and
+the deploy is refused then, so a stalled network or proxy cannot hang it;
+without `timeout` it has no limit. It takes a tag re-pointed on origin over the
 local one (`git fetch --tags --force`), so the bad tag that
 [`RELEASING.md`](RELEASING.md) Section 4.3 deletes and pushes again does not
 fail every later fetch.
