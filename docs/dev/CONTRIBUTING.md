@@ -236,5 +236,8 @@ comments are cleaned up by a change made for that, never in passing
   in its pull request body.
 - **Never change**, under this rule, tool directives (`noqa`, `type: ignore`,
   `pragma`, `//go:`, `nolint`, `biome-ignore`, `@ts-expect-error`,
-  `shellcheck`, `# syntax=`, shebangs) or the version comment after a pinned
-  action SHA. They change only with the code or the pin they belong to.
+  `shellcheck`, `# syntax=`, shebangs), the version comment after a pinned
+  action SHA, or a comment that a check or a documented policy reads, such as
+  the `<image>:<tag>` comment above a CI image digest
+  (`scripts/check_image_pins.py`, [`DEPENDENCIES.md`](DEPENDENCIES.md)
+  Section 6). They change only with the code or the pin they belong to.
