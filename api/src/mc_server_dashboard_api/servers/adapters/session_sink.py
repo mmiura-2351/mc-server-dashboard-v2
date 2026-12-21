@@ -61,13 +61,19 @@ def _is_poison_value(exc: DBAPIError) -> bool:
 
     A malformed ``player_ip`` fails asyncpg's client-side INET coercion, which
     SQLAlchemy surfaces as ``sqlalchemy.exc.DataError``, a :class:`DBAPIError`,
-    wrapping an asyncpg ``DataError``. We unwrap to confirm that root cause so
-    connection/operational ``DBAPIError``s still propagate (the relay's
-    at-least-once retry is correct for those).
+    wrapping an asyncpg ``DataError``. We read that root cause through
+    SQLAlchemy's documented ``driver_exception`` so connection/operational
+    ``DBAPIError``s still propagate (the relay's at-least-once retry is correct
+    for those). With no driver error behind ``exc``, ``driver_exception`` raises
+    ``ValueError``, which SQLAlchemy's source does and its docs do not say
+    (#5141); such an error is not a data defect either.
     """
 
-    cause = exc.orig.__cause__ if exc.orig is not None else None
-    return isinstance(cause, AsyncpgDataError)
+    try:
+        driver_error = exc.driver_exception
+    except ValueError:
+        return False
+    return isinstance(driver_error, AsyncpgDataError)
 
 
 def _parse_uuid(value: str | None) -> uuid.UUID | None:
