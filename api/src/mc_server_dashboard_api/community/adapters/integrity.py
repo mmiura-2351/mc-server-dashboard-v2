@@ -171,15 +171,15 @@ def translate_integrity_error(exc: IntegrityError) -> None:
 
 
 def _constraint_name(exc: IntegrityError) -> str | None:
-    """Extract the violated constraint name from the wrapped driver error.
+    """Extract the violated constraint name from the driver's error.
 
     The constraint name lives on the asyncpg ``UniqueViolationError`` (or
-    ``ForeignKeyViolationError``) underneath the SQLAlchemy wrapper (``exc.orig``
-    is the DBAPI shim; its ``__cause__`` is the asyncpg error).
+    ``ForeignKeyViolationError``) behind the SQLAlchemy wrapper, which SQLAlchemy
+    documents as ``driver_exception``. asyncpg does not document the
+    ``constraint_name`` attribute (#5150).
     """
 
-    for candidate in (exc.orig, getattr(exc.orig, "__cause__", None)):
-        name = getattr(candidate, "constraint_name", None)
-        if name:
-            return str(name)
+    name = getattr(exc.driver_exception, "constraint_name", None)
+    if name:
+        return str(name)
     return None

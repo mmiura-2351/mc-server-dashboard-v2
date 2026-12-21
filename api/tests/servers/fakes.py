@@ -1739,9 +1739,8 @@ class _DuplicateGroup(Exception):
     """Driver error for a duplicate ``player_group`` INSERT (#2923).
 
     The same shim shape as :class:`_DuplicateAssignment` below, which carries the
-    reasoning: the constraint name sits directly on the wrapped error, and
-    ``integrity._constraint_name`` resolves it there as well as through
-    production's extra asyncpg indirection.
+    reasoning: the constraint name sits directly on the wrapped error, which
+    ``integrity._constraint_name`` reaches as the driver's error.
     """
 
     def __init__(self) -> None:
@@ -2096,9 +2095,10 @@ class _DuplicateAssignment(Exception):
     Named for the shim in ``tests/servers/test_unit_of_work_translation.py``,
     which this matches: the constraint name sits directly on the wrapped error.
     Production's is one indirection deeper -- ``exc.orig`` is the asyncpg
-    dialect's own wrapper, whose ``constraint_name`` is ``None``, and the name
-    lives on its ``__cause__``. ``integrity._constraint_name`` reads both, so a
-    caller translating this error resolves the same name either way.
+    dialect's own wrapper, and the name lives on the asyncpg error behind it.
+    ``integrity._constraint_name`` reads SQLAlchemy's ``driver_exception``, which
+    is the wrapped error here and the asyncpg error in production, so a caller
+    translating this error resolves the same name either way.
     """
 
     def __init__(self) -> None:
