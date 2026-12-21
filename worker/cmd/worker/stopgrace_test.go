@@ -52,9 +52,9 @@ func composeWorkerStopGrace(t *testing.T) time.Duration {
 }
 
 // The Worker's shutdown grace has to cover Manager.Close joining a retry stop at
-// the driver's longest (issue #2934): a grace shorter than that lets Docker SIGKILL
-// the Worker mid-stop. The progress-aware stop (issue #3436) lengthened that stop,
-// so this pins the pair: change either and this test says which way it broke.
+// the driver's longest: a grace shorter than that lets Docker SIGKILL
+// the Worker mid-stop. This pins the pair: change either and this test says
+// which way it broke.
 func TestComposeWorkerStopGraceCoversClose(t *testing.T) {
 	grace := composeWorkerStopGrace(t)
 	bound := instancemanager.CloseBound(containerdriver.MaxStopDuration)

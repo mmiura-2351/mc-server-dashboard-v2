@@ -53,7 +53,7 @@ func main() {
 	cfg, err := config.Load(os.Getenv(configPathEnv), os.Getenv)
 	if err != nil {
 		// No log.format is loaded yet, so the error is a text record, escaped
-		// like any other (issue #3960).
+		// like any other.
 		newLogger(config.LogConfig{Format: "text"}).Error("worker failed", "error", err)
 		os.Exit(1)
 	}
@@ -79,15 +79,15 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 
 	sysClock := clock.System{}
 	dialer := controlplane.NewDialer(conn, cfg.API.Credential, sysClock)
-	// Reclaim any snapshot-*.tar spool a crash mid-snapshot left in the scratch root
-	// (issue #787): nothing else GCs them, and each leaks a world-sized file. Run
+	// Reclaim any snapshot-*.tar spool a crash mid-snapshot left in the scratch root:
+	// nothing else GCs them, and each leaks a world-sized file. Run
 	// before the held-server scan, which only walks directories and never sees them.
 	datatransfer.SweepSnapshotSpools(cfg.Worker.ScratchDir)
 	// Likewise the staged file of a files-API edit a crash left in the scratch root
-	// between writing it and publishing it (issue #3359). No edit is in flight yet:
+	// between writing it and publishing it. No edit is in flight yet:
 	// the session that dispatches them starts below.
 	instancemanager.ReclaimEditStaging(cfg.Worker.ScratchDir)
-	// The key every generation marker is signed and verified with (issue #3349),
+	// The key every generation marker is signed and verified with,
 	// created on the first boot. One key serves the boot scan and the manager, so they
 	// agree on it and on which servers' failed verifications were already logged. An
 	// unusable key does not stop the boot: it is logged, and no marker is believed.
@@ -104,40 +104,32 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	// previously started. Orphaned containers keep writing to their bind-mounted
 	// scratch dirs, so the fsck inside ScanHeldServers must not run until the sweep
 	// has quiesced all live writers — and must not run at all when the sweep could not
-	// establish that, which is what quiesced reports (issue #3171). ScanHeldServers is
-	// called below, after the manager is fully initialised. caps is not needed until
-	// NewRunner.
+	// establish that, which is what quiesced reports.
 	manager, quiesced, err := buildInstanceManager(sigCtx, cfg, genKey, logger)
 	if err != nil {
 		return err
 	}
-	// The manager's background goroutines are its own, and nothing joined them:
-	// the failed-stop-orphan convergers (issue #2475) kept probing and re-stopping
-	// until the process died under one mid-round (issue #2493), the status
-	// dispatcher plus every running instance's status/log/metrics pumps waited on
-	// channels a live server never closes (issue #2777), and the deleted-server
-	// scratch reclaim removed working-set trees the process could exit in the
-	// middle of (issue #2878). Ending them with the session that owns the manager
-	// is the honest lifetime — none of them was ever meant to outlive it — and it
-	// makes shutdown ordered: a probe in flight is cancelled at once, and a retry
+	// The manager's background goroutines (the failed-stop-orphan convergers, the
+	// status dispatcher, every running instance's status/log/metrics pumps and the
+	// deleted-server scratch reclaim) end with the session that owns the manager.
+	// Shutdown is ordered: a probe in flight is cancelled at once, and a retry
 	// stop or a reclaim in flight is allowed to finish rather than being abandoned
 	// half-escalated or half-removed.
 	//
 	// This runs AFTER runner.Run returns, so the session that drains the manager's
 	// merged status/log/metrics streams is already gone. A status, log line or
-	// metrics tick still in flight is therefore dropped, deliberately, exactly as
-	// it was when the process simply exited underneath these goroutines; the
+	// metrics tick still in flight is therefore dropped, deliberately; the
 	// individual drops are stated at each pump in instancemanager.go.
 	defer manager.Close()
 	// The two boot reclaims: every .sweeping-<id>-* tree a displaced-tree sweep renamed
-	// out of its slot but did not finish removing (issue #2799), and every .hydrate-<id>-*
+	// out of its slot but did not finish removing, and every .hydrate-<id>-*
 	// tree an interrupted hydrate — or a GC path killed between its leftover sweep and its
-	// scratch removal — left behind (issue #3167). Nothing else ever reclaims either once
+	// scratch removal — left behind. Nothing else ever reclaims either once
 	// the id's scratch dir is gone: the held-set scans skip both prefixes, so the id is
 	// never advertised as held and no per-id sweep is offered it again. No hydrate can be
 	// in flight to own one either — the session that dispatches hydrates starts below.
 	//
-	// BOTH ARE GATED ON THE ORPHAN SWEEP HAVING SUCCEEDED (PR #3170 review round 2). They
+	// BOTH ARE GATED ON THE ORPHAN SWEEP HAVING SUCCEEDED. They
 	// delete world-sized trees outright, and they share one premise: no container this
 	// Worker started is still writing into what is about to be recursively deleted. The
 	// container orphan sweep inside buildInstanceManager is what establishes that premise,
@@ -147,7 +139,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	// running with <scratch>/<id> bind-mounted, and nothing re-adopts containers, so this
 	// Worker's instance map does not know it exists. A HydrateTrigger for that id then
 	// proceeds and renames the live tree aside — to .hydrate-<id>-superseded-* when the
-	// .displaced-<id> slot is occupied (issue #2278), and to .displaced-<id> otherwise,
+	// .displaced-<id> slot is occupied, and to .displaced-<id> otherwise,
 	// from where a later successful snapshot's sweep renames it to .sweeping-<id>-*. The
 	// orphan's mount follows the inode, so it keeps writing into the renamed tree. A boot
 	// whose sweep fails again would delete a LIVE world, and the server's open descriptors
@@ -156,13 +148,6 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	// Skipping costs a delay instead: the trees wait for a boot whose sweep succeeds. The
 	// leak is recoverable, the deletion is not, which is the same direction every
 	// uncertainty in the sweep path already resolves to (sweepDisplaced, putBackSweptTree).
-	//
-	// Making the sweep FATAL was the alternative and is worse: a transient docker socket
-	// flap would then stop the Worker from serving every server on the host, including the
-	// ones with no leftovers at all, to protect trees that a later boot reclaims anyway —
-	// and with docker down those trees stay unreclaimable either way. The non-fatal sweep
-	// is a deliberate posture (buildInstanceManager states it); this gate keeps the
-	// reclaims honest about it rather than overturning it.
 	if quiesced {
 		instancemanager.ReclaimInterruptedDisplacedSweeps(cfg.Worker.ScratchDir)
 		instancemanager.ReclaimHydrateLeftovers(cfg.Worker.ScratchDir)
@@ -175,33 +160,33 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	}
 	// Advertise the working sets already on the persistent scratch, each tagged
 	// with its generation, so the API skips the destructive hydrate on a same-worker
-	// restart only when the held generation is fresh enough (issue #763): a hydrate
+	// restart only when the held generation is fresh enough: a hydrate
 	// would unpack the last authoritative snapshot over the live, newer working set
 	// and roll the world back, while a stale held set must still hydrate.
 	// Invariant: the orphan sweep inside buildInstanceManager must complete before
 	// this call; ScanHeldServers fscks region files and regionfsck requires a
 	// quiesced working set — scanning a live world races the server's writes and
-	// can false-positive a healthy region as corrupt (issue #834).
+	// can false-positive a healthy region as corrupt.
 	//
 	// Completing is not the same as SUCCEEDING, so the sweep's own verdict is threaded
-	// in (issue #3171). With quiescence unproven the scan advertises each set at the
+	// in. With quiescence unproven the scan advertises each set at the
 	// generation its marker records and skips the fsck, because the torn verdict it
 	// would reach on a running orphan's world is an artefact of reading it mid-write —
-	// and a verdict blocks the server until an operator removes it (issue #3204).
+	// and a verdict blocks the server until an operator removes it.
 	// Unlike the reclaims above, this call is NOT skipped: an advertisement withheld
 	// reports nothing held, and the API then hydrates every server on this Worker. The
 	// gate is on the judgement, not on the report.
 	//
 	// The list returned here is NOT what the first Register carries: the session
-	// replaces it with manager.HeldServers() before every registration (issue #1711),
+	// replaces it with manager.HeldServers() before every registration,
 	// and that scan runs no fsck. A quiesced scan therefore writes its torn verdict to
-	// a file beside the marker (issues #3178, #3204), which that scan reads, so the
+	// a file beside the marker, which that scan reads, so the
 	// verdict reaches the API on the first Register and on every reconnect after it.
 	// The returned list still feeds the displaced-tree check below and the boot
 	// Capabilities.
 	heldServers := instancemanager.ScanHeldServers(cfg.Worker.ScratchDir, genKey, regionfsck.Checker{}, quiesced, logger)
 	// Log a WARN for each .displaced-<id> tree whose server id is not in the held
-	// set (issue #911): those trees are orphaned recovery copies — the server was
+	// set: those trees are orphaned recovery copies — the server was
 	// deleted or re-placed elsewhere — and will never be GC'd automatically. The
 	// operator should inspect them (STORAGE.md Section 4.6) and remove or recover
 	// the world manually.
@@ -244,7 +229,7 @@ func containerDriverOptions(cfg config.Config, logger *slog.Logger) containerdri
 }
 
 // buildInstanceManager wires the advertised execution drivers and the instance
-// manager that handles lifecycle/console commands (issue #89). RCON for both
+// manager that handles lifecycle/console commands. RCON for both
 // graceful stop and ServerCommand forwarding is opened from the server's
 // working-dir server.properties. A driver is constructed only when
 // worker.drivers advertises it; the container driver also sweeps leftover
@@ -254,21 +239,21 @@ func containerDriverOptions(cfg config.Config, logger *slog.Logger) containerdri
 // this Worker previously started is still running, and therefore none can still be writing
 // into a scratch tree. It is false when a sweep failed — which stays non-fatal — and every
 // boot step that rests on that premise is gated on it: the two scratch reclaims, which
-// delete trees (PR #3170 review round 2), and the held-set scan's region fsck, which judges
-// them (issue #3171). Both gates are in run(). It is true when no container driver was
+// delete trees, and the held-set scan's region fsck, which judges
+// them. Both gates are in run(). It is true when no container driver was
 // built, because then this Worker has started no containers at all.
 func buildInstanceManager(ctx context.Context, cfg config.Config, genKey *instancemanager.GenerationKey, logger *slog.Logger) (*instancemanager.Manager, bool, error) {
 	wc := cfg.Worker
 	quiesced := true
 	// The servers whose containers the sweep removed, which the manager reports
-	// stopped once registered (issues #3486, #3514).
+	// stopped once registered.
 	var swept []string
 
 	// containerRconAddr resolves the RCON dial address for a server, as its launch
-	// recorded it (issue #4513): at the host loopback, on the host port the daemon
-	// published RCON on (issue #4746), or at the MC container's name when a network
+	// recorded it: at the host loopback, on the host port the daemon
+	// published RCON on, or at the MC container's name when a network
 	// is configured so RCON is reached over the docker network rather than the
-	// unreachable host loopback (issue #218). With no container driver built there
+	// unreachable host loopback. With no container driver built there
 	// is no such port.
 	containerRconAddr := func(serverID string) (string, error) {
 		return "", fmt.Errorf("no container driver runs server %s", serverID)
@@ -277,15 +262,15 @@ func buildInstanceManager(ctx context.Context, cfg config.Config, genKey *instan
 	// the same way containerRconAddr resolves the RCON host: empty (loopback)
 	// unless a container driver with a configured network is built, then the MC
 	// container's name so the tunnel reaches the game port over the docker network
-	// rather than the worker's own unreachable loopback (issue #979).
+	// rather than the worker's own unreachable loopback.
 	containerGameHost := func(string) string { return "" }
 	// containerGamePort resolves the game port the tunnel dials, the one the
-	// server's launch container was created with (issue #4513).
+	// server's launch container was created with.
 	containerGamePort := func(serverID string) (int, error) {
 		return 0, fmt.Errorf("no container driver runs server %s", serverID)
 	}
 	// Every RCON connection, the driver's and the manager's, opens through one
-	// Gates, so commands to one server go out one at a time (issue #4257).
+	// Gates, so commands to one server go out one at a time.
 	gates := rcon.NewGates()
 
 	drivers := map[string]execution.ExecutionDriver{}
@@ -312,12 +297,12 @@ func buildInstanceManager(ctx context.Context, cfg config.Config, genKey *instan
 			containerRconAddr = cd.RconAddr
 			containerGameHost = cd.GameHost
 			containerGamePort = cd.GamePort
-			// The sweep force-removes every container labelled for this Worker,
-			// including ones still running: a graceful restart while servers are up
-			// kills those live servers. That is the deliberate M1 stateless-worker
-			// posture. The API learns the result from the first status resync after
-			// registration, which reports each removed server stopped; a failed sweep
-			// still returns the servers whose containers it swept cleanly.
+			// The sweep removes every container labelled for this Worker, stopping a
+			// running one gracefully first: a Worker restart while servers are up
+			// stops those servers. The API learns the result from the first status
+			// resync after registration, which reports each removed server stopped;
+			// a failed sweep still returns the servers whose containers it swept
+			// cleanly.
 			swept, err = cd.Sweep(ctx)
 			if err != nil {
 				// A failed sweep is logged, not fatal: leftover containers block the
@@ -335,9 +320,8 @@ func buildInstanceManager(ctx context.Context, cfg config.Config, genKey *instan
 	// ServerCommand forwarding and the pre-snapshot save-all open RCON by server
 	// id; the dial address is resolved from the driver that actually runs that
 	// server. Only a container-driven server has one: the RCON port its launch
-	// recorded (issue #4513), over the network at its container name when one is
-	// configured, else on the host loopback at the host port the daemon published
-	// (issues #218, #4746).
+	// recorded, over the network at its container name when one is
+	// configured, else on the host loopback at the host port the daemon published.
 	openControl := func(ctx context.Context, serverID, driver, mcVersion string) (execution.ServerControl, error) {
 		addr, err := resolveRconAddr(driver, containerRconAddr, serverID)
 		if err != nil {
@@ -347,18 +331,18 @@ func buildInstanceManager(ctx context.Context, cfg config.Config, genKey *instan
 	}
 	// The relay dial-back dialer (RELAY.md Section 5) splices a player session to
 	// the server's game port, the one its launch container was created with
-	// (containerGamePort, issue #4513). ctx here is the signal-cancelled context
+	// (containerGamePort). ctx here is the signal-cancelled context
 	// (run() passes sigCtx), so the splice goroutines are torn down when the Worker
 	// receives SIGINT/SIGTERM. The dial host is resolved per server the same way
 	// RCON's is: containerGameHost returns the container name when a user-defined
 	// network is configured (reached over that network — the worker is itself a
-	// container there, issue #979), otherwise the game bind IP picks the loopback
+	// container there), otherwise the game bind IP picks the loopback
 	// (when 0.0.0.0). tunnelDialerAdapter bridges the application-layer TunnelSpec
 	// to the adapter's own Spec, keeping the adapter free of an application-layer
 	// import (ARCHITECTURE.md Section 2).
 	tunnelDialer := tunnel.New(ctx, cfg.Driver.Container.GameBindIP, containerGameHost, containerGamePort, logger)
-	// The Bedrock relay QUIC tunnel manager (docs/app/BEDROCK_TUNNEL.md, issue
-	// #1546) resolves its Geyser dial target the same way (containerGameHost /
+	// The Bedrock relay QUIC tunnel manager (docs/app/BEDROCK_TUNNEL.md)
+	// resolves its Geyser dial target the same way (containerGameHost /
 	// GameBindIP), so it shares ctx with the TCP tunnel dialer: cancelling it on
 	// SIGINT/SIGTERM gracefully closes every open Bedrock tunnel too.
 	bedrockTunnel := bedrocktunnel.New(ctx, cfg.Driver.Container.GameBindIP, containerGameHost, logger)
@@ -406,9 +390,9 @@ func (a bedrockTunnelerAdapter) Close(serverID string) { a.m.Close(serverID) }
 // resolveRconAddr picks the RCON dial address for a server. Only a
 // container-driven server has one: the address the container driver derives
 // from its topology (its container name when a network is configured, the host
-// loopback otherwise, issue #218) and the RCON port its launch recorded (issues
-// #4513, #4746). containerRconAddr is the container driver's
-// resolver, or the no-container-driver stub that always errors. Any other
+// loopback otherwise) and the RCON port its launch recorded. containerRconAddr
+// is the container driver's resolver, or the no-container-driver stub that
+// always errors. Any other
 // driver errors: no port was recorded for it to dial.
 func resolveRconAddr(driver string, containerRconAddr func(string) (string, error), serverID string) (string, error) {
 	if driver == "container" {
@@ -434,8 +418,8 @@ func newLogger(cfg config.LogConfig) *slog.Logger {
 	return slog.New(handler)
 }
 
-// routeLogs sends the lines other packages log through logger's handler (issue
-// #3960): the standard log package's, as Warn records, since each one in these
+// routeLogs sends the lines other packages log through logger's handler: the
+// standard log package's, as Warn records, since each one in these
 // binaries' dependencies reports something abnormal, and grpc-go's. Both are
 // process-wide, and grpclog's is not safe to change once grpc runs, so main
 // calls it once, before anything dials.
@@ -446,7 +430,7 @@ func routeLogs(logger *slog.Logger) {
 }
 
 // escapingWriter writes each log line with the characters slog leaves raw
-// escaped (issue #3939): DEL in either format, and the C1 and bidi controls in
+// escaped: DEL in either format, and the C1 and bidi controls in
 // json. Text a peer controls could otherwise put a terminal escape sequence or a
 // reordering of the line into the log. slog escapes C0, U+2028 and U+2029
 // itself, and in text quotes and escapes any value holding one of these but a
@@ -492,9 +476,9 @@ func escapedInLog(r rune) bool {
 
 // controlPlaneKeepalive is the client-side HTTP/2 keepalive for the control
 // plane connection: without it a silently dead path (NAT/proxy mapping dropped
-// with no FIN/RST — production sits behind cloudflared) blinds the Worker for
+// with no FIN/RST) blinds the Worker for
 // the kernel TCP retransmission timeout (~15 min on Linux defaults), during
-// which sends buffer "successfully" and no commands arrive (issue #1709). A
+// which sends buffer "successfully" and no commands arrive. A
 // PING fires after Time without inbound frames; no ACK within Timeout closes
 // the transport, which errors the Session stream and starts the run loop's
 // reconnect/backoff. Worst-case detection is Time+Timeout (~30s), symmetric
@@ -513,8 +497,8 @@ var controlPlaneKeepalive = keepalive.ClientParameters{
 // dial opens the gRPC client connection to the API control plane. A configured
 // CA file verifies the API's TLS (with optional mTLS when a client cert/key pair
 // is set); api.tls.insecure=true selects a plaintext dial for local/dev with a
-// loud warning. Config validation guarantees exactly one of the two is set
-// (CONFIGURATION.md Section 6.1).
+// loud warning. Config validation guarantees at least one of the two is set,
+// and a set CA file wins (CONFIGURATION.md Section 6.1).
 func dial(api config.APIConfig, logger *slog.Logger) (*grpc.ClientConn, error) {
 	var creds credentials.TransportCredentials
 	if api.TLS.CAFile == "" {
@@ -542,8 +526,8 @@ func dial(api config.APIConfig, logger *slog.Logger) (*grpc.ClientConn, error) {
 // buildTransferClient builds the HTTP client for the data plane, mirroring the
 // control channel's TLS posture (CONFIGURATION.md Section 6.1): the same CA
 // bundle / mTLS pair verifies the API, and api.tls.insecure=true selects a
-// plaintext client for local/dev. The control plane already validated that
-// exactly one of CA-file / insecure is set.
+// plaintext client for local/dev. Config validation guarantees at least one
+// of CA-file / insecure is set.
 func buildTransferClient(api config.APIConfig) (*http.Client, error) {
 	transport := &http.Transport{}
 	if api.TLS.CAFile != "" {
