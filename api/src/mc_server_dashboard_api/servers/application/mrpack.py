@@ -54,9 +54,9 @@ _INDEX_CHUNK_BYTES = 16 * 1024
 # The most files an index may list. The 14 packs measured list at most 546.
 MAX_INDEX_FILES = 2000
 
-# The dependency ids of a loader the platform runs a server for, with its type.
-# Quilt and NeoForge have no server type, and no other id is known to be safe
-# to leave out, so a pack with any other id is refused.
+# The dependency ids of a loader a pack can make a server of, with its type.
+# Quilt has no server type, a NeoForge pack is not taken, and no other id is
+# known to be safe to leave out, so a pack with any other id is refused.
 LOADER_SERVER_TYPES = {
     "fabric-loader": ServerType.FABRIC,
     "forge": ServerType.FORGE,

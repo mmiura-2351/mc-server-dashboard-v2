@@ -1,7 +1,8 @@
 """Entity and value objects for server plugin/mod content management.
 
 A :class:`ServerPlugin` is the metadata of a plugin or mod jar installed in a
-server's content directory (``mods/`` for Fabric/Forge, ``plugins/`` for Paper).
+server's content directory (``mods/`` for Fabric/Forge/NeoForge, ``plugins/`` for
+Paper).
 The jar bytes live behind the :class:`FileStore` seam; this entity only indexes
 them. The shape mirrors the ``server_plugin`` table (migration 0019).
 
@@ -328,12 +329,12 @@ def current_working_set_path(plugin: ServerPlugin) -> str | None:
 def content_dir_for_server_type(server_type: ServerType) -> str:
     """Return the content directory name for ``server_type``.
 
-    Fabric and Forge use ``mods/``; Paper uses ``plugins/``. Vanilla does not
-    support managed content and raises
+    Fabric, Forge and NeoForge use ``mods/``; Paper uses ``plugins/``. Vanilla
+    does not support managed content and raises
     :class:`UnsupportedPluginServerTypeError`.
     """
 
-    if server_type in (ServerType.FABRIC, ServerType.FORGE):
+    if server_type in (ServerType.FABRIC, ServerType.FORGE, ServerType.NEOFORGE):
         return "mods"
     if server_type is ServerType.PAPER:
         return "plugins"
@@ -343,11 +344,11 @@ def content_dir_for_server_type(server_type: ServerType) -> str:
 def loader_type_for_server_type(server_type: ServerType) -> LoaderType:
     """Return the :class:`LoaderType` for ``server_type``.
 
-    Same mapping as :func:`content_dir_for_server_type`: Fabric/Forge are mods,
-    Paper is plugins. Vanilla raises.
+    Same mapping as :func:`content_dir_for_server_type`: Fabric/Forge/NeoForge
+    are mods, Paper is plugins. Vanilla raises.
     """
 
-    if server_type in (ServerType.FABRIC, ServerType.FORGE):
+    if server_type in (ServerType.FABRIC, ServerType.FORGE, ServerType.NEOFORGE):
         return LoaderType.MOD
     if server_type is ServerType.PAPER:
         return LoaderType.PLUGIN
@@ -357,6 +358,7 @@ def loader_type_for_server_type(server_type: ServerType) -> LoaderType:
 _MODRINTH_LOADER_MAP: dict[ServerType, str] = {
     ServerType.FABRIC: "fabric",
     ServerType.FORGE: "forge",
+    ServerType.NEOFORGE: "neoforge",
     ServerType.PAPER: "paper",
 }
 
@@ -364,8 +366,8 @@ _MODRINTH_LOADER_MAP: dict[ServerType, str] = {
 def modrinth_loader_for_server_type(server_type: ServerType) -> str:
     """Return the Modrinth ``loader`` facet string for ``server_type``.
 
-    Fabric -> ``"fabric"``, Forge -> ``"forge"``, Paper -> ``"paper"``.
-    Vanilla raises :class:`UnsupportedPluginServerTypeError`.
+    Fabric -> ``"fabric"``, Forge -> ``"forge"``, NeoForge -> ``"neoforge"``,
+    Paper -> ``"paper"``. Vanilla raises :class:`UnsupportedPluginServerTypeError`.
     """
 
     loader = _MODRINTH_LOADER_MAP.get(server_type)

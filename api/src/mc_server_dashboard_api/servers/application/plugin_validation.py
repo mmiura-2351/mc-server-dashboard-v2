@@ -73,7 +73,7 @@ from mc_server_dashboard_api.servers.domain.plugin import ServerPlugin
 # Forge/NeoForge ranges are Maven intervals; Paper MC compat is a Bukkit
 # ``api-version`` floor; everything else uses semver predicates. A server runs a
 # single loader family, so the dialect is the same for every plugin on it.
-_MAVEN_SERVER_TYPES = frozenset({"forge"})
+_MAVEN_SERVER_TYPES = frozenset({"forge", "neoforge"})
 _PAPER_SERVER_TYPES = frozenset({"paper"})
 
 

@@ -707,8 +707,8 @@ class FileOriginNotRecordedError(ServerError):
 class ContentDirProtectedError(ServerError):
     """A Files API operation targeted the content directory or a managed jar.
 
-    The content directory (``mods/`` for Fabric/Forge, ``plugins/`` for Paper)
-    itself, and each top-level ``*.jar`` / ``*.jar.disabled`` in it (any case),
+    The content directory (``mods/`` for Fabric/Forge/NeoForge, ``plugins/`` for
+    Paper) itself, and each top-level ``*.jar`` / ``*.jar.disabled`` in it (any case),
     are managed exclusively by the Plugin API; writes, deletes, renames, and
     uploads of them through the Files API are rejected to prevent DB/FS
     divergence (issue #1331). A path below such a name, at any depth, is
