@@ -259,11 +259,6 @@ issue tracker. A change that makes a comment false fixes it in the same
 change. Other existing comments are cleaned up by a change made for that,
 never in passing ([`../../AGENTS.md`](../../AGENTS.md) Section 5.2).
 
-The `pr-policy` workflow (Section 5) fails a pull request when a comment or
-docstring on a line it adds cites a `#N` or links to an issue or pull request
-of this repository. An edited line counts as added. A bare `#N` reads as this
-repository's, so an upstream issue is cited as `owner/repo#N` or by its URL.
-
 - **Remove** narration that restates the code; decorative headers and banners;
   stale rollout, milestone and "previously / now" descriptions; and the history
   of this repository's issues and pull requests, their numbers included.
@@ -282,3 +277,8 @@ repository's, so an upstream issue is cited as `owner/repo#N` or by its URL.
   (`scripts/check_image_pins.py`, [`DEPENDENCIES.md`](DEPENDENCIES.md)
   Section 6). They change only with the code or the pin they belong to. The
   rest of such a comment follows this rule.
+
+The `pr-policy` workflow (Section 5) fails a pull request when a comment or
+docstring on a line it adds cites a `#N` or links to an issue or pull request
+of this repository. An edited line counts as added. A bare `#N` reads as this
+repository's, so an upstream issue is cited as `owner/repo#N` or by its URL.
