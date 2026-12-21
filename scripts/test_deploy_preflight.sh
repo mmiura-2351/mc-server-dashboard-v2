@@ -671,5 +671,33 @@ low_figures="100000 90000 4990 95%"
 
 # ---------------------------------------------------------------------------
 echo
+echo "=== deploy_preflight incoming revision of a REF deploy ==="
+
+# --- 23. A release that pins 18 is checked as 18, while origin/main pins 19 ---
+# scripts/update.sh and scripts/deploy.sh pass the REF they deploy and the commit
+# it resolved to. That commit, not origin/main, is what the checkout then moves
+# to and builds, so PostgreSQL 18 data is no reason to refuse it.
+{
+	base="$(make_fixture postgres:18 postgres:19)"
+	release_sha="$(git -C "$base/repo" rev-parse HEAD)"
+	exit_code=0
+	output="$(
+		cd "$base/repo" || exit 99
+		env PATH="$base/bin:$PATH" MOCK_PG_VERSION=18 bash "$SCRIPT" v0.1.0 "$release_sha" 2>&1
+	)" || exit_code=$?
+	if [ "$exit_code" -eq 0 ]; then
+		ok "PG18 data, REF pins postgres:18, origin/main pins postgres:19: deploy allowed"
+	else
+		fail_test "PG18 data, REF pins postgres:18, origin/main pins postgres:19: expected exit 0, got $exit_code -- $output"
+	fi
+	case "$output" in
+		*SKIPPED*) fail_test "PG18 data, REF pins postgres:18: the check was skipped, not run -- $output" ;;
+		*) ok "PG18 data, REF pins postgres:18: the check ran rather than skipping" ;;
+	esac
+	rm -rf "$base"
+}
+
+# ---------------------------------------------------------------------------
+echo
 echo "Results: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

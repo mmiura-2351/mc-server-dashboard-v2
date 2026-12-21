@@ -53,6 +53,7 @@ fail_test() { echo "  FAIL: $1"; fail=$((fail + 1)); }
 #                      API is published (default 127.0.0.1:8000)
 #   MOCK_HEALTHZ_URL   a glob: curl answers only a URL that matches it, and
 #                      fails as on a closed port otherwise (default: any URL)
+#   MOCK_PREFLIGHT_ARGS a file the stub preflight writes its arguments to
 # and every docker invocation is appended to $MOCK_LOG. The real
 # scripts/compose_project.sh, copied in, reads the image tags from the project
 # `docker compose -f - config` resolves for the file on stdin: the stub answers
@@ -70,7 +71,7 @@ make_fixture() {
 	git -C "$dir" init -b main -q
 	git -C "$dir" config user.email "test@example.com"
 	git -C "$dir" config user.name "Test"
-	printf '#!/bin/sh\nexit 0\n' > "$dir/scripts/deploy_preflight.sh"
+	printf '#!/bin/sh\necho "$*" > "${MOCK_PREFLIGHT_ARGS:-/dev/null}"\n' > "$dir/scripts/deploy_preflight.sh"
 	chmod +x "$dir/scripts/deploy_preflight.sh"
 	cp "$SCRIPTS_DIR/compose_project.sh" "$SCRIPTS_DIR/api_url.sh" "$SCRIPTS_DIR/deploy_ref.sh" "$dir/scripts/"
 	printf 'name: mcsd\nservices: {}\n' > "$dir/compose.yaml"
@@ -140,6 +141,15 @@ advance() {
 	git -C "$work" add -A
 	git -C "$work" commit -q -m "change $path"
 	git -C "$work" push -q origin main
+}
+
+# Tag the commit the last `advance` pushed, annotated as RELEASING.md Section
+# 4.3 cuts a release, and push only the tag. The repo under test has to fetch it.
+#   tag_release <base> <tag>
+tag_release() {
+	local base="$1" tag="$2"
+	git -C "$base/work" tag -a "$tag" -m "$tag"
+	git -C "$base/work" push -q origin "$tag"
 }
 
 # Record a previously deployed-and-verified revision, the way a successful run
@@ -579,6 +589,105 @@ done
 	assert_output_contains "make status, API bound to 10.0.0.5: reads OK" "API healthcheck: OK"
 	rm -rf "$base"
 }
+
+# ---------------------------------------------------------------------------
+echo
+echo "=== deploying a named ref (REF=, scripts/deploy_ref.sh) ==="
+
+# --- 16. make update REF=<tag> deploys the tag's commit, on branch main ------
+# The tag is behind origin/main's tip, so following main would deploy the wrong
+# commit. The checkout stays on branch `main`, which the post-checkout hook and
+# the preflight's branch check rely on. The tag reaches this repo only through
+# the update's own fetch, and `git describe` names it only if that fetch brought
+# it, so the builds get the release's version rather than a bare SHA.
+{
+	base="$(make_fixture)"
+	seed_stamp "$base" "$(head_sha "$base")"
+	advance "$base" api/main.py v2
+	tag_release "$base" v0.1.0
+	tag_sha="$(git -C "$base/work" rev-parse HEAD)"
+	advance "$base" relay/main.go v2
+	cp "$UPDATE_SCRIPT" "$base/repo/scripts/"
+	: > "$base/docker.log"
+	exit_code=0
+	output="$(
+		cd "$base/repo" || exit 99
+		env -u MAKEFLAGS -u MAKELEVEL PATH="$base/bin:$PATH" MOCK_LOG="$base/docker.log" \
+			MOCK_PREFLIGHT_ARGS="$base/preflight.args" make -f "$MAKEFILE" update REF=v0.1.0 2>&1
+	)" || exit_code=$?
+	docker_log="$(cat "$base/docker.log")"
+
+	if [ "$exit_code" -eq 0 ]; then
+		ok "make update REF=v0.1.0: exit 0"
+	else
+		fail_test "make update REF=v0.1.0: expected exit 0, got $exit_code -- $output"
+	fi
+	assert_stamp "$base" "$tag_sha" "make update REF=v0.1.0: stamps the tag's commit"
+	if [ "$(git -C "$base/repo" symbolic-ref --quiet --short HEAD)" = "main" ] &&
+		[ "$(head_sha "$base")" = "$tag_sha" ]; then
+		ok "make update REF=v0.1.0: the checkout is on branch main, at the tag's commit"
+	else
+		fail_test "make update REF=v0.1.0: checkout is '$(git -C "$base/repo" symbolic-ref --quiet --short HEAD || echo detached)' at $(head_sha "$base"), expected main at $tag_sha"
+	fi
+	for component in relay worker; do
+		case "$docker_log" in
+			*"--build-arg VERSION=v0.1.0 -t mcsd-${component}:dev"*)
+				ok "make update REF=v0.1.0: ${component} is built with VERSION=v0.1.0" ;;
+			*)
+				fail_test "make update REF=v0.1.0: ${component} is not built with VERSION=v0.1.0 -- $docker_log" ;;
+		esac
+	done
+	if [ "$(cat "$base/preflight.args" 2> /dev/null)" = "v0.1.0 $tag_sha" ]; then
+		ok "make update REF=v0.1.0: the preflight checks the tag's commit"
+	else
+		fail_test "make update REF=v0.1.0: the preflight got '$(cat "$base/preflight.args" 2> /dev/null)', expected 'v0.1.0 $tag_sha'"
+	fi
+	rm -rf "$base"
+}
+
+# --- 17. A release tag rebuilds every component, whatever changed ------------
+# Only api/ changed since the stamp, which alone rebuilds the api. A release
+# deploys whole, so every component then carries the release's version.
+{
+	base="$(make_fixture)"
+	seed_stamp "$base" "$(head_sha "$base")"
+	advance "$base" api/main.py v2
+	tag_release "$base" v0.1.0
+	run_update "$base" REF=v0.1.0
+
+	assert_built "tag target, only api/ changed: api is rebuilt" "api"
+	assert_built "tag target, only api/ changed: relay is rebuilt" "relay"
+	assert_built "tag target, only api/ changed: worker is rebuilt" "worker"
+	rm -rf "$base"
+}
+
+# --- 18. A REF that is not main or a release tag on origin is refused --------
+# Refused before any build, with the checkout and the stamp left as they were:
+# a tag of the release form that origin does not have, and a name that is not
+# of that form.
+for script in "$UPDATE_SCRIPT" "$DEPLOY_SCRIPT"; do
+	name="$(basename "$script")"
+	for ref in v9.9.9 v1.2; do
+		base="$(make_fixture)"
+		seed="$(head_sha "$base")"
+		seed_stamp "$base" "$seed"
+		advance "$base" api/main.py v2
+		run_script "$base" "$script" REF="$ref"
+
+		if [ "$exit_code" -ne 0 ] && [ -z "$docker_log" ]; then
+			ok "$name REF=$ref: refused before any docker command"
+		else
+			fail_test "$name REF=$ref: expected a refusal and no docker command, got exit $exit_code -- $docker_log -- $output"
+		fi
+		assert_output_contains "$name REF=$ref: the refusal names the ref" "'$ref'"
+		if [ "$(head_sha "$base")" = "$seed" ] && [ "$(stamp_of "$base")" = "$seed" ]; then
+			ok "$name REF=$ref: the checkout and the stamp are unchanged"
+		else
+			fail_test "$name REF=$ref: HEAD is $(head_sha "$base") and the stamp '$(stamp_of "$base")', expected both $seed"
+		fi
+		rm -rf "$base"
+	done
+done
 
 # ---------------------------------------------------------------------------
 echo
