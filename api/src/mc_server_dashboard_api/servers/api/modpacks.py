@@ -363,8 +363,9 @@ async def get_modpack_project(
 ) -> CatalogProjectDetailResponse:
     """A modpack project on Modrinth and every version of it (server:create, #4987).
 
-    Each version carries its ``loaders`` and ``game_versions``. A version for a
-    loader no server type runs is listed too; a creation from it is 422
+    Each version carries its ``loaders`` and ``game_versions``. A version none
+    of whose loaders is Fabric or Forge, the loaders a pack can make a server
+    of, is listed too; a creation from it is 422
     ``unsupported_modpack_loader``. An id over 64 characters is a 422 before
     Modrinth is asked. 404 ``catalog_project_not_found`` when
     Modrinth has no such project, 502 ``catalog_upstream_failed`` when it fails.

@@ -1482,6 +1482,25 @@ describe("modpack tab (#4987)", () => {
     expect(screen.getByRole("radio", { name: /V1-number/ })).toBeEnabled();
   });
 
+  // NeoForge is a server type, but no modpack makes a server of it.
+  it("says why a NeoForge pack's version cannot be picked", async () => {
+    mockApi.get.mockImplementation((path: string) =>
+      path === `/api/communities/${CID}/modpacks/projects/AANobbMI`
+        ? Promise.resolve({
+            project: { ...PROJECT, body: "", game_versions: [], loaders: [] },
+            versions: [version("V3", ["neoforge"])],
+          })
+        : modpackGet(path),
+    );
+    await openProject();
+
+    const radio = await screen.findByRole("radio", { name: /V3-number/ });
+    expect(radio).toBeDisabled();
+    const reason = t("serverCreate.modpack.loaderUnsupported");
+    expect(reason).toMatch(/only from a pack for Fabric or Forge/);
+    expect(radio.closest("label")).toHaveTextContent(reason);
+  });
+
   it("posts a chosen .mrpack as multipart", async () => {
     mockPostFormWithProgress.mockResolvedValue(CREATED);
     await submitUpload();

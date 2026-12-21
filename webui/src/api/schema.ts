@@ -605,8 +605,9 @@ export interface paths {
          * Get Modpack Project
          * @description A modpack project on Modrinth and every version of it (server:create, #4987).
          *
-         *     Each version carries its ``loaders`` and ``game_versions``. A version for a
-         *     loader no server type runs is listed too; a creation from it is 422
+         *     Each version carries its ``loaders`` and ``game_versions``. A version none
+         *     of whose loaders is Fabric or Forge, the loaders a pack can make a server
+         *     of, is listed too; a creation from it is 422
          *     ``unsupported_modpack_loader``. An id over 64 characters is a 422 before
          *     Modrinth is asked. 404 ``catalog_project_not_found`` when
          *     Modrinth has no such project, 502 ``catalog_upstream_failed`` when it fails.
@@ -1671,7 +1672,7 @@ export interface paths {
          *     The mods of ``mods.zip``, as ``<server name>.mrpack``: an index naming the
          *     Minecraft version and the loader build a start resolves, which lists each
          *     jar Modrinth hosts for the launcher to download, and embeds the others. A
-         *     Paper or vanilla server is ``422`` ``unsupported_server_type``.
+         *     Paper, NeoForge or vanilla server is ``422`` ``unsupported_server_type``.
          *
          *     The ``GET`` begins the pack before the headers, as the ``mods.zip`` download
          *     does, so these answer a status and no pack: ``502``
@@ -1697,7 +1698,7 @@ export interface paths {
          *     The mods of ``mods.zip``, as ``<server name>.mrpack``: an index naming the
          *     Minecraft version and the loader build a start resolves, which lists each
          *     jar Modrinth hosts for the launcher to download, and embeds the others. A
-         *     Paper or vanilla server is ``422`` ``unsupported_server_type``.
+         *     Paper, NeoForge or vanilla server is ``422`` ``unsupported_server_type``.
          *
          *     The ``GET`` begins the pack before the headers, as the ``mods.zip`` download
          *     does, so these answer a status and no pack: ``502``

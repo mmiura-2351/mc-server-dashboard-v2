@@ -954,7 +954,7 @@ class InvalidModpackIndexError(ServerError):
 
 
 class UnsupportedModpackLoaderError(ServerError):
-    """A ``.mrpack`` asks for a loader the platform runs no server for (#4987).
+    """A ``.mrpack`` is not for exactly one of Fabric and Forge.
 
     ``loaders`` are the dependency ids of the pack's index other than
     ``minecraft``, sorted, so the message can name them: none, two, or one other

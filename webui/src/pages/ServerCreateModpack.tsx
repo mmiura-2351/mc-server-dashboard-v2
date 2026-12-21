@@ -50,10 +50,10 @@ type ModpackServerResponse = components["schemas"]["ModpackServerResponse"];
 // with 422 `unsupported_modpack_loader`.
 const SUPPORTED_LOADERS: ReadonlySet<string> = new Set(["fabric", "forge"]);
 
-// A version can be picked when one of its loaders is one a server runs. A
-// version may list another loader beside it, as a Fabric pack lists Quilt,
-// which loads Fabric mods; the pack's own index decides, and the API refuses a
-// pack it cannot run.
+// A version can be picked when one of its loaders is one a pack can make a
+// server of. A version may list another loader beside it, as a Fabric pack
+// lists Quilt, which loads Fabric mods; the pack's own index decides, and the
+// API refuses a pack it cannot make a server of.
 function versionPickable(version: CatalogVersionResponse): boolean {
   return version.loaders.some((loader) => SUPPORTED_LOADERS.has(loader));
 }
@@ -431,7 +431,8 @@ function ModpackSearch({
 }
 
 // A picked pack's versions, each with its loaders and Minecraft versions. A
-// version for a loader no server runs is listed and cannot be picked.
+// version none of whose loaders a pack can make a server of is listed and
+// cannot be picked.
 function ModpackVersions({
   communityId,
   projectId,
@@ -505,9 +506,7 @@ function ModpackVersions({
                     </span>
                     {!pickable && (
                       <span className="sub">
-                        {t("serverCreate.modpack.loaderUnsupported", {
-                          loaders,
-                        })}
+                        {t("serverCreate.modpack.loaderUnsupported")}
                       </span>
                     )}
                   </label>
