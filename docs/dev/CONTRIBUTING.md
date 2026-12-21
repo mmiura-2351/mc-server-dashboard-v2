@@ -128,6 +128,8 @@ runs `npm ci` (webui) and `uv sync` (api).
     fail. Take them from the issue. If the issue has none, write them before
     you write code.
   - `## Verification` — for each check, the command you ran and its result.
+  - `## Upgrade note` — only on a PR labelled `upgrade-note` (below): the step
+    an operator takes to deploy it.
 
   Longer evidence goes in a PR comment.
 - Each PR carries **exactly one** category label — these drive the generated
@@ -147,6 +149,16 @@ runs `npm ci` (webui) and `uv sync` (api).
   whoever triages it. It is not a category: the PR still carries one label
   from the table above, which sets its release-notes group
   ([`DEPENDENCIES.md`](DEPENDENCIES.md) Section 4).
+- A PR whose deploy needs an operator step, such as a command to run, a
+  setting to change or a check before the update, also carries `upgrade-note`,
+  beside its one category label, and its body has a `## Upgrade note` section
+  that gives the step. Each requires the other: no label without the section,
+  and no section without the label. The release notes list these PRs first,
+  in an Upgrade Notes group, in place of the group their category label sets:
+  GitHub lists a PR only under the first group it matches, so a `breaking` PR
+  with an upgrade note is not listed under Breaking Changes. A PR labelled
+  `dependencies` or `chore` is left out of the notes whatever else it carries,
+  so a PR that needs an operator step takes another category label.
 - In this monorepo, a PR that changes the `proto/` contract updates `api/` and
   `worker/` together; never merge a contract change that leaves one side
   uncompiled or unimplemented.
