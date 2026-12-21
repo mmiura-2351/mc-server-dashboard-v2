@@ -12,18 +12,19 @@
 #   scripts/pg_major_upgrade.sh  performs the dump/restore that clears it.
 #
 # Which revision those facts come from is the CALLER's, because the two callers
-# stand at opposite sides of the pull and neither can use the other's answer
-# (#2309):
+# stand at opposite sides of the checkout move and neither can use the other's
+# answer (#2309):
 #
-#   the preflight runs PRE-pull -- it guards `git pull && docker compose up`
-#     (scripts/update.sh, scripts/deploy.sh), so the tree still holds the OLD
-#     revision and reading it would compare the volume against the major already
-#     deployed (#2303). It resolves origin/main.
-#   the upgrade script runs POST-pull -- `git pull` is how the operator obtains
-#     it at all, so by the time it runs, the tree IS the incoming revision. It
-#     resolves HEAD, which is both what the next `docker compose up` will deploy
-#     and what the restore lands in, with no second network round trip and no
-#     window for a mid-run push to move the target.
+#   the preflight runs BEFORE the move -- it guards `scripts/deploy_ref.sh &&
+#     docker compose up` (scripts/update.sh, scripts/deploy.sh), so the tree
+#     still holds the OLD revision and reading it would compare the volume
+#     against the major already deployed (#2303). It reads the commit
+#     scripts/deploy_ref.sh resolved the deploy's REF to.
+#   the upgrade script runs AFTER the move -- scripts/deploy_ref.sh is how the
+#     operator obtains it at all, so by the time it runs, the tree IS the
+#     incoming revision. It resolves HEAD, which is both what the next `docker
+#     compose up` will deploy and what the restore lands in, with no second
+#     network round trip and no window for a mid-run push to move the target.
 #
 # That asymmetry is deliberate; `pg_resolve_compose_facts` therefore takes the
 # revision rather than choosing one.
@@ -66,62 +67,6 @@ pg_docker() {
 		quoted+="'${arg//$sq/$esc}' "
 	done
 	sg docker -c "$quoted"
-}
-
-# Resolve the revision a deploy from THIS checkout would build: origin/main,
-# fetched first. Sets `pg_target_revision` (a SHA) on success; returns 1 with
-# `pg_reason` set otherwise.
-#
-# Only the pre-pull caller (scripts/deploy_preflight.sh) needs this. Pinning to a
-# SHA here, once, is what makes "the incoming revision" a single thing for the
-# whole run rather than a name re-resolved at each use: main advances here often,
-# including from automated merges, so a caller that resolves it twice can
-# validate one revision and deploy another.
-pg_resolve_incoming_revision() {
-	pg_reason=""
-	pg_target_revision=""
-
-	# The fetch is the only network dependency here, so it is a reportable
-	# failure like any other undeterminable input. It updates
-	# refs/remotes/origin/main only: HEAD, the index and the working tree are
-	# left exactly as they were.
-	#
-	# It also has no deadline of its own. A hard-down network fails fast and
-	# reaches the failure below; a black-holed route or a stalled proxy does not,
-	# and the caller blocks with it indefinitely (#2306). 120s is far longer than
-	# an incremental fetch of this repo takes on the deploy host, so a slow but
-	# working link is never cut short -- a skip on every deploy would make the
-	# guard useless.
-	#
-	# `timeout` is coreutils and present on the deploy host, but its ABSENCE must
-	# degrade to the unbounded fetch this has always done. Failing here instead
-	# would refuse an upgrade and blind the preflight on every run, which is the
-	# one thing neither caller may do over a missing convenience.
-	local fetch_status=0 fetch_deadline=120 timed_out=""
-	if command -v timeout > /dev/null 2>&1; then
-		timeout "$fetch_deadline" git fetch --quiet origin main > /dev/null 2>&1 || fetch_status=$?
-		# Only meaningful when `timeout` actually ran it: 124 is its "the command
-		# was still going" status, not one git assigns.
-		if [ "$fetch_status" -eq 124 ]; then
-			timed_out=1
-		fi
-	else
-		git fetch --quiet origin main > /dev/null 2>&1 || fetch_status=$?
-	fi
-	if [ -n "$timed_out" ]; then
-		pg_reason="fetching origin/main (the revision the deploy will build) did not finish within ${fetch_deadline}s."
-		return 1
-	fi
-	if [ "$fetch_status" -ne 0 ]; then
-		pg_reason="could not fetch origin/main (the revision the deploy will build)."
-		return 1
-	fi
-
-	if ! pg_target_revision="$(git rev-parse --verify --quiet "origin/main^{commit}" 2>/dev/null)"; then
-		pg_reason="could not resolve origin/main to a commit after fetching it."
-		return 1
-	fi
-	return 0
 }
 
 # Print the db facts of <revision>'s compose.yaml, one per line: major, image,

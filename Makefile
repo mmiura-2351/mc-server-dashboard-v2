@@ -644,14 +644,16 @@ $(PROTOC_GEN_GO_GRPC_STAMP):
 
 # Selective rebuild with change detection. Rebuilds only the components that
 # changed since the last deploy (tracked via .last-deploy-sha). Use FORCE=1 to
-# rebuild all unconditionally. See scripts/update.sh for details.
+# rebuild all unconditionally, and REF=<release tag> to deploy a release instead
+# of main. See scripts/update.sh for details.
 update:
-	FORCE=$(FORCE) scripts/update.sh
+	FORCE=$(FORCE) REF=$(REF) scripts/update.sh
 
 # First-time deployment with interactive .env setup. If .env already exists,
-# skips setup and does a full rebuild + deploy. See scripts/deploy.sh.
+# skips setup and does a full rebuild + deploy. REF=<release tag> deploys a
+# release instead of main. See scripts/deploy.sh.
 deploy:
-	scripts/deploy.sh
+	REF=$(REF) scripts/deploy.sh
 
 # ---------------------------------------------------------------------------
 # Operations — start/stop/restart/observe the compose stack.
@@ -746,8 +748,8 @@ help:
 	@echo "  clean          Stop + remove containers and networks (keeps volumes)"
 	@echo ""
 	@echo "Deployment:"
-	@echo "  deploy         First-time deploy with interactive .env setup"
-	@echo "  update         Selective rebuild with change detection (FORCE=1 for all)"
+	@echo "  deploy         First-time deploy with interactive .env setup (REF=<tag> for a release)"
+	@echo "  update         Selective rebuild with change detection (FORCE=1 for all, REF=<tag> for a release)"
 	@echo ""
 	@echo "Code generation:"
 	@echo "  proto-gen      Regenerate protobuf stubs"

@@ -391,8 +391,8 @@ echo "=== pg_major_upgrade tests ==="
 		fail_test "not pulled yet: expected exit 0, got $exit_code -- $output"
 	fi
 	case "$output" in
-		*"git pull --ff-only origin main"*)
-			ok "not pulled yet: points at the pull that would make an upgrade pending" ;;
+		*"scripts/deploy_ref.sh"*)
+			ok "not pulled yet: points at the checkout move that would make an upgrade pending" ;;
 		*)
 			fail_test "not pulled yet: 'nothing to do' with no mention of pulling -- $output" ;;
 	esac

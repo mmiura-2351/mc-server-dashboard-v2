@@ -15,7 +15,8 @@
 # reads them, so the two writers must agree on what they mean (#2311).
 #
 # Usage:
-#   make deploy
+#   make deploy              # deploy main
+#   make deploy REF=v0.1.0   # deploy a release tag (scripts/deploy_ref.sh)
 set -euo pipefail
 
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || {
@@ -26,6 +27,11 @@ cd "$repo_root"
 
 STAMP_FILE=".last-deploy-sha"
 HEALTH_FILE=".last-deploy-health"
+
+ref="${REF:-main}"
+
+# shellcheck source=scripts/deploy_ref.sh
+. scripts/deploy_ref.sh
 
 # ── 1. Interactive .env setup ────────────────────────────────────────────────
 if [ ! -f .env ]; then
@@ -209,12 +215,24 @@ else
 	echo "deploy: .env exists -- skipping interactive setup."
 fi
 
-# ── 2. Preflight ─────────────────────────────────────────────────────────────
-scripts/deploy_preflight.sh
+# ── 2. Resolve the ref, then preflight ───────────────────────────────────────
+# The preflight checks the commit the ref resolves to, and step 2b moves the
+# checkout to that same commit.
+echo "deploy: fetching and resolving ${ref}..."
+if ! deploy_ref_resolve "$ref"; then
+	echo "deploy: ${deploy_ref_reason}" >&2
+	exit 1
+fi
+target_sha="$deploy_ref_sha"
 
-# ── 2b. Pull latest main ────────────────────────────────────────────────────
-echo "deploy: pulling latest main..."
-git pull --ff-only origin main
+scripts/deploy_preflight.sh "$ref" "$target_sha"
+
+# ── 2b. Move the checkout to the ref ─────────────────────────────────────────
+echo "deploy: checking out ${ref} (${target_sha:0:7}) on 'main'..."
+if ! deploy_ref_checkout "$target_sha"; then
+	echo "deploy: ${deploy_ref_reason}" >&2
+	exit 1
+fi
 
 # ── 3. Build all components (api -> relay -> worker) ─────────────────────────
 build_version="$(git describe --tags --always 2>/dev/null || echo 0.0.0-dev)"

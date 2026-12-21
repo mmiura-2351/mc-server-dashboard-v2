@@ -39,7 +39,7 @@
 #     collisions that are removed rather than tolerated.
 #
 # Usage:
-#   git pull --ff-only origin main     # how you get this script and the new image
+#   scripts/deploy_ref.sh <REF>        # how you get this script and the new image
 #   scripts/pg_major_upgrade.sh        # no-op unless an upgrade is pending
 #   docker compose up -d --build       # only once the above exited 0
 #
@@ -167,8 +167,9 @@ fi
 # HEAD, because the pull has already happened (see the header): it is both the
 # revision whose `db` image the restore has to land in and the one the next
 # deploy builds, resolved once, locally, with no window for a push to origin to
-# move it mid-run. The preflight that sends operators here resolves origin/main
-# instead -- it runs on the other side of the pull, and that asymmetry is
+# move it mid-run. The preflight that sends operators here reads the commit the
+# deploy's REF resolves to instead -- it runs on the other side of the checkout
+# move, and that asymmetry is
 # explained in scripts/pg_cluster_lib.sh.
 pg_target_revision="$(git rev-parse HEAD)"
 pg_resolve_compose_facts "$pg_target_revision" || die "$pg_reason"
@@ -275,7 +276,7 @@ fi
 # them to pull is the whole difference between the two readings.
 if [ "$pg_cluster_major" -eq "$pg_target_major" ]; then
 	say "volume '${pg_volume_name}' already holds PostgreSQL ${pg_cluster_major}, which is what this checkout deploys (${pg_db_image}) -- nothing to do."
-	say "  (If you have not taken the new revision yet, do that first -- 'git pull --ff-only origin main' -- and re-run."
+	say "  (If you have not taken the new revision yet, do that first -- 'scripts/deploy_ref.sh <REF>', where REF is main or the release you deploy -- and re-run."
 	say "   This checkout is at ${pg_target_revision}.)"
 	exit 0
 fi
