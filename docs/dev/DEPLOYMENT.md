@@ -2927,13 +2927,23 @@ the archive are taken at one point in time, and restoring the pair gives back
 the system as it stood then. A dump and an archive taken while the API runs
 do not pair up: a backup written between the two steps is restored with its
 archive but no row, and the reclaim deletes that archive once it is older than
-its grace (below). For the default object backend:
+its grace (below).
+
+Write the backup to a directory outside the checkout, on another disk or host.
+The preflight that `make deploy` and `make update` run refuses a checkout with
+an untracked file (Sections 4 and 9), so a backup left in the checkout blocks
+the next update. A backup on the disk it protects is lost with that disk.
+`BACKUP_DIR` below names that directory. Give it as an absolute path:
+`docker run -v` reads a bare name as the name of a volume. For the default
+object backend:
 
 ```sh
+BACKUP_DIR=/mnt/backup/mcsd    # absolute, outside the checkout
+mkdir -p "$BACKUP_DIR"
 docker compose stop api
-docker compose exec -T db pg_dump -U mcsd -d mcsd > backup-db.sql
+docker compose exec -T db pg_dump -U mcsd -d mcsd > "$BACKUP_DIR/backup-db.sql"
 docker run --rm -v mcsd_seaweedfs-data:/data \
-  -v "$PWD":/backup debian:bookworm-slim \
+  -v "$BACKUP_DIR":/backup debian:bookworm-slim \
   tar czf /backup/backup-storage.tar.gz -C /data .
 docker compose start api
 ```
@@ -2943,7 +2953,7 @@ same stop and start:
 
 ```sh
 docker run --rm -v mcsd_api-storage:/data \
-  -v "$PWD":/backup debian:bookworm-slim \
+  -v "$BACKUP_DIR":/backup debian:bookworm-slim \
   tar czf /backup/backup-storage.tar.gz -C /data .
 ```
 
