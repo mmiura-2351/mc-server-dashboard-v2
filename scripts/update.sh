@@ -6,10 +6,10 @@
 # release tag), detects which components changed since the last deploy (via
 # .last-deploy-sha), and rebuilds only what changed in the correct order:
 # api -> relay -> worker (worker last because its restart bounces MC servers).
-# A release tag rebuilds every component.
+# A release tag rebuilds every component, unless the stack already runs it.
 #
-# Two separate records, because change detection and the operator need
-# different facts (#2311):
+# Three separate records, because change detection and the operator need
+# different facts:
 #
 #   .last-deploy-sha     the revision the running stack was BUILT AND STARTED
 #                        from. Written as soon as `docker compose up -d`
@@ -21,6 +21,12 @@
 #                        healthcheck -- `ok` or `failed`. Absent also reads as
 #                        "not verified", so an interrupted run is never
 #                        mistaken for a confirmed one.
+#   .last-deploy-version the release tag every image of that stack was built
+#                        from (VERSION=<tag>). A release deploy writes it with
+#                        the stamp; a deploy of main removes it, because its
+#                        builds take `git describe` and may cover only some
+#                        components. Absent, or naming another tag, means a
+#                        release deploy rebuilds every component.
 #
 # Usage:
 #   make update              # selective rebuild of main
@@ -36,6 +42,7 @@ cd "$repo_root"
 
 STAMP_FILE=".last-deploy-sha"
 HEALTH_FILE=".last-deploy-health"
+VERSION_FILE=".last-deploy-version"
 
 ref="${REF:-main}"
 
@@ -68,6 +75,14 @@ build_worker=0
 
 head_sha="$(git rev-parse HEAD)"
 
+# The version the relay and worker builds stamp. A release's is its tag: `git
+# describe` names the newest tag on the commit, which can be another one.
+if [ "$ref" = "main" ]; then
+	build_version="$(git describe --tags --always 2>/dev/null || echo 0.0.0-dev)"
+else
+	build_version="$ref"
+fi
+
 # What is running, and was it ever confirmed healthy? An unreadable stamp is the
 # same fact as a missing one -- "unknown" -- and has to be named as such here
 # rather than reaching `git diff` as an empty or bogus revision (#2311).
@@ -83,6 +98,11 @@ fi
 last_health=""
 if [ -f "$HEALTH_FILE" ]; then
 	last_health="$(tr -d '[:space:]' < "$HEALTH_FILE")"
+fi
+
+last_version=""
+if [ -f "$VERSION_FILE" ]; then
+	last_version="$(tr -d '[:space:]' < "$VERSION_FILE")"
 fi
 
 if [ "${FORCE:-}" = "1" ]; then
@@ -102,11 +122,13 @@ elif [ -z "$last_sha" ]; then
 	build_api=1
 	build_relay=1
 	build_worker=1
-elif [ "$ref" != "main" ]; then
+elif [ "$ref" != "main" ] &&
+	{ [ "$last_sha" != "$head_sha" ] || [ "$last_version" != "$build_version" ]; }; then
 	# A release deploys whole: every component is rebuilt from it, whatever
-	# changed since the stamp, so no image is left from another revision. That
-	# holds on the stamped commit too, so every build that stamps a version
-	# takes the tag; a repeat deploy of the same tag therefore rebuilds again.
+	# changed since the stamp, so no image is left from another revision or
+	# with another version. That holds on the stamped commit too, when the
+	# stack there was built from main. Only a stack this release built, its
+	# commit stamped and its tag recorded, goes on to the branch below.
 	echo "update: ${ref} is a release -- rebuilding ALL components."
 	build_api=1
 	build_relay=1
@@ -164,6 +186,7 @@ else
 		if [ "$last_health" = "ok" ]; then
 			echo "update: no component changes detected -- stamping and exiting."
 			echo "$head_sha" > "$STAMP_FILE"
+			rm -f "$VERSION_FILE"
 			exit 0
 		fi
 		echo "update: no component changes detected, but ${last_sha:0:7}'s healthcheck never passed --"
@@ -194,8 +217,6 @@ if [ "$build_api" -eq 1 ]; then
 	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host -t ${project}-api:dev -f api/Dockerfile ."
 fi
 
-build_version="$(git describe --tags --always 2>/dev/null || echo 0.0.0-dev)"
-
 if [ "$build_relay" -eq 1 ]; then
 	echo "update: building relay..."
 	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-relay:dev ./relay"
@@ -214,7 +235,7 @@ if ! sg docker -c "docker compose up -d"; then
 	# revision describes that stack, so the honest record is none: clearing the
 	# stamp sends the next run down the rebuild-everything path instead of
 	# letting it diff from a revision that is only half-running.
-	rm -f "$STAMP_FILE" "$HEALTH_FILE"
+	rm -f "$STAMP_FILE" "$HEALTH_FILE" "$VERSION_FILE"
 	echo "update: ERROR -- 'docker compose up -d' failed; the running stack may now be a mix" >&2
 	echo "  of revisions. Cleared ${STAMP_FILE}, so the next 'make update' rebuilds every" >&2
 	echo "  component rather than trusting a base that no longer describes what is running." >&2
@@ -227,7 +248,15 @@ fi
 # what change detection needs. The healthcheck verdict is recorded separately
 # in step 7; clearing it here means "started, not yet verified", so a run
 # interrupted mid-healthcheck cannot leave the previous `ok` standing (#2311).
+# The version record goes with the stamp, and holds a release's tag only. On
+# main, `git describe` can name a tag at HEAD while some images were built from
+# an earlier commit, so a main deploy removes the record.
 echo "$head_sha" > "$STAMP_FILE"
+if [ "$ref" = "main" ]; then
+	rm -f "$VERSION_FILE"
+else
+	echo "$build_version" > "$VERSION_FILE"
+fi
 rm -f "$HEALTH_FILE"
 
 # ── 7. Healthcheck ────────────────────────────────────────────────────────────
@@ -246,10 +275,15 @@ done
 
 if [ "$ok" -ne 1 ]; then
 	echo "failed" > "$HEALTH_FILE"
+	# The same REF: a bare `make update` would deploy main instead.
+	rerun="make update"
+	if [ "$ref" != "main" ]; then
+		rerun="make update REF=${ref}"
+	fi
 	echo "update: ERROR -- API healthcheck failed after 60s${api_url:+ at ${api_url}}." >&2
 	echo "  The stack is running ${head_sha:0:7}; that is stamped in ${STAMP_FILE} and the" >&2
 	echo "  failure in ${HEALTH_FILE}. Investigate (docker compose logs api), then re-run" >&2
-	echo "  'make update' -- it will re-start and re-check without rebuilding anything." >&2
+	echo "  '${rerun}' -- it will re-start and re-check without rebuilding anything." >&2
 	exit 1
 fi
 echo "ok" > "$HEALTH_FILE"

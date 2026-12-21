@@ -227,7 +227,7 @@ interactive `.env` generation (first run), a move of the checkout to the latest
 `main` (`make deploy REF=vX.Y.Z` deploys a release tag instead, Section 9),
 image builds, a `.last-deploy-sha` stamp for selective rebuilds, and a
 post-deploy `/api/healthz` check whose verdict lands in `.last-deploy-health`
-(Section 9, "The two deploy records"). Prefer it over the manual commands; use
+(Section 9, "The three deploy records"). Prefer it over the manual commands; use
 `make update` for subsequent upgrades (Section 9).
 
 This builds the `api` and `worker` images, starts `db`, runs `migrate` to apply
@@ -2221,10 +2221,14 @@ starts the stack, stamps the started revision, and runs a post-deploy
 
 **Deploying a release:** `make update` follows `main`. `make update REF=vX.Y.Z`
 (or `REF=vX.Y.Z-rc.N`, and `make deploy REF=...` alike) deploys that release
-tag instead, and rebuilds every component from it, even when the stack already
-runs the tag's commit, so every build that stamps a version takes the tag. A
-repeat `make update REF=<the same tag>` therefore rebuilds all three again, and
-the worker restart bounces running MC servers. `scripts/deploy_ref.sh`
+tag instead. It rebuilds every component from the tag, with the tag itself as
+the version the builds stamp, unless the stack already runs that release: its
+commit stamped and its tag in `.last-deploy-version` ("The three deploy
+records" below). A stack built from `main` on the tag's commit is still rebuilt
+once, so the worker restart bounces running MC servers then. A repeat
+`make update REF=<the same tag>` builds nothing, as a repeat on `main` does; after
+a failed healthcheck it re-starts and re-checks the stack, and the failure
+message names that command. `scripts/deploy_ref.sh`
 fetches `main` and the tags from origin and resolves `REF` to one commit: the
 preflight checks that commit, and `git checkout -B main <commit>` moves the
 checkout to it, which stays on branch `main`. Before anything is built it
@@ -2314,9 +2318,9 @@ listener, so a snapshot upload that has not begun by then cannot reach the API,
 and that backup fails or is cancelled at the end of the drain. A backup of a
 server at rest needs no upload, and only the database and the store.
 
-### The two deploy records
+### The three deploy records
 
-`make deploy` and `make update` write two gitignored files in the repo root.
+`make deploy` and `make update` write three gitignored files in the repo root.
 They record **different facts**, and conflating them makes change detection
 diff from a revision that has stopped running:
 
@@ -2324,6 +2328,12 @@ diff from a revision that has stopped running:
 |---|---|---|
 | `.last-deploy-sha` | the revision the running stack was **built and started from** | as soon as `docker compose up -d` succeeds — *before* the healthcheck |
 | `.last-deploy-health` | whether that revision then passed `/api/healthz` — `ok` or `failed` | after the healthcheck resolves |
+| `.last-deploy-version` | the release tag every image of that stack was built from, the relay and worker with `VERSION=<tag>` | with the stamp, by a deploy with `REF=<tag>`; a deploy of `main` removes it |
+
+The version record names a release only. A deploy of `main` builds with
+`git describe`, which can name a tag at `HEAD` while a selective rebuild left
+other images from an earlier commit, so it removes the record rather than let
+a release deploy take that stack for the release.
 
 The stamp is written before the healthcheck deliberately: once compose has
 recreated the containers they are running the new revision whether or not the
@@ -2339,18 +2349,24 @@ What the records drive on the next `make update`:
 - **Stamp at `HEAD`, health `failed` or absent** — the stack was started from
   `HEAD` but never confirmed healthy. Nothing is rebuilt (the tree has not
   moved, so no MC servers bounce); the stack is re-started and re-checked. Fix
-  whatever the API was failing on, then just re-run `make update`.
-- **Stamp behind `HEAD`** — normal selective rebuild of everything that changed
-  between the two.
+  whatever the API was failing on, then re-run the command the failure message
+  names: `make update`, or `make update REF=<tag>` after a release.
+- **Stamp behind `HEAD`, on `main`** — normal selective rebuild of everything
+  that changed between the two.
+- **`REF=<tag>`, with the stamp not at the tag's commit or the version record
+  not naming the tag** — the release is rebuilt whole: every component, the
+  builds stamping the tag as their version. With the stamp at the tag's commit
+  and the tag recorded, the two rows for a stamp at `HEAD` apply.
 - **Stamp absent, empty, or naming a commit this checkout does not have** —
   the running revision is **unknown**. There is no base to diff from, so the
   run prints a warning to stderr and rebuilds **all** components. A deployment
   ever brought up with the plain `docker compose up -d --build` of Section 4
   has no stamp and lands here; so does one whose `docker compose up -d` failed
   part-way, because a stack that is half-recreated is not honestly described by
-  either revision and both records are cleared rather than left claiming one.
+  either revision and all three records are cleared rather than left claiming
+  one.
 
-A failed build (before `docker compose up`) changes neither record: no
+A failed build (before `docker compose up`) changes none of the records: no
 container was replaced, so the existing stamp still describes what is running.
 
 > **Caveat — the default storage backend is `object` (SeaweedFS); an fs

@@ -743,6 +743,87 @@ done
 	rm -rf "$base"
 }
 
+# --- 21. A repeat deploy of the same release builds nothing ------------------
+# The first run is case 20's, which records the tag beside the stamp. The second
+# finds the tag's commit stamped and the tag recorded, so the stack runs that
+# release already, as a repeat `make update` on main finds it.
+{
+	base="$(make_fixture)"
+	seed_stamp "$base" "$(head_sha "$base")"
+	git -C "$base/repo" tag -a v0.1.0 -m v0.1.0
+	git -C "$base/repo" push -q origin v0.1.0
+	run_update "$base" REF=v0.1.0
+	first_exit="$exit_code"
+	run_update "$base" REF=v0.1.0
+
+	if [ "$first_exit" -eq 0 ] && [ "$exit_code" -eq 0 ]; then
+		ok "repeat release deploy: both runs exit 0"
+	else
+		fail_test "repeat release deploy: exits $first_exit and $exit_code, expected 0 and 0 -- $output"
+	fi
+	case "$docker_log" in
+		*"docker build"*) fail_test "repeat release deploy: the second run built -- $docker_log" ;;
+		*) ok "repeat release deploy: the second run builds nothing" ;;
+	esac
+	assert_output_contains "repeat release deploy: the second run has nothing to do" "nothing to do"
+	rm -rf "$base"
+}
+
+# --- 22. A release builds with its own tag as VERSION, not git describe's -----
+# Two tags on one commit: `git describe` names the newer, v0.1.0, but the deploy
+# is of v0.1.0-rc.1. The tagger dates are pinned so the order is not a race.
+{
+	base="$(make_fixture)"
+	seed_stamp "$base" "$(head_sha "$base")"
+	GIT_COMMITTER_DATE="2026-12-01T00:00:00Z" git -C "$base/repo" tag -a v0.1.0-rc.1 -m v0.1.0-rc.1
+	GIT_COMMITTER_DATE="2026-12-02T00:00:00Z" git -C "$base/repo" tag -a v0.1.0 -m v0.1.0
+	git -C "$base/repo" push -q origin v0.1.0-rc.1 v0.1.0
+	run_update "$base" REF=v0.1.0-rc.1
+
+	for component in relay worker; do
+		case "$docker_log" in
+			*"--build-arg VERSION=v0.1.0-rc.1 -t mcsd-${component}:dev"*)
+				ok "two tags on one commit: ${component} is built with VERSION=v0.1.0-rc.1" ;;
+			*)
+				fail_test "two tags on one commit: ${component} is not built with VERSION=v0.1.0-rc.1 -- $docker_log" ;;
+		esac
+	done
+	rm -rf "$base"
+}
+
+# --- 23. A failed release healthcheck names the re-run that rebuilds nothing --
+# A bare `make update` would deploy main instead. The re-run the message names
+# finds the release stamped and recorded, so it re-starts and re-checks the
+# stack without building. deploy.sh writes the same records as update.sh.
+for script in "$UPDATE_SCRIPT" "$DEPLOY_SCRIPT"; do
+	name="$(basename "$script")"
+	base="$(make_fixture)"
+	seed_stamp "$base" "$(head_sha "$base")"
+	git -C "$base/repo" tag -a v0.1.0 -m v0.1.0
+	git -C "$base/repo" push -q origin v0.1.0
+	run_script "$base" "$script" REF=v0.1.0 MOCK_HEALTH_STATUS=7
+
+	if [ "$exit_code" -ne 0 ]; then
+		ok "$name REF=v0.1.0, healthcheck failing: exits non-zero"
+	else
+		fail_test "$name REF=v0.1.0, healthcheck failing: expected a non-zero exit -- $output"
+	fi
+	assert_output_contains "$name REF=v0.1.0, healthcheck failing: names the re-run" "'make update REF=v0.1.0'"
+
+	run_update "$base" REF=v0.1.0
+	if [ "$exit_code" -eq 0 ]; then
+		ok "$name, then make update REF=v0.1.0: exit 0"
+	else
+		fail_test "$name, then make update REF=v0.1.0: expected exit 0, got $exit_code -- $output"
+	fi
+	case "$docker_log" in
+		*"docker build"*) fail_test "$name, then make update REF=v0.1.0: it built -- $docker_log" ;;
+		*) ok "$name, then make update REF=v0.1.0: builds nothing" ;;
+	esac
+	assert_output_contains "$name, then make update REF=v0.1.0: re-starts and re-checks" "restarting and re-verifying"
+	rm -rf "$base"
+done
+
 # ---------------------------------------------------------------------------
 echo
 echo "Results: $pass passed, $fail failed"
