@@ -40,10 +40,10 @@ const resolveJoinTimeout = 5 * time.Second
 const disconnectWriteTimeout = 10 * time.Second
 
 // statusFlightWaitTimeout bounds how long a coalesced status waiter blocks on
-// another connection's in-flight exchange. It is the leader's
-// bounded worst case — ResolveJoin + dial-back wait + status read — so a
-// waiter never gives up on a leader that can still succeed, yet escapes one
-// wedged past its own deadlines.
+// another connection's in-flight exchange. It is the leader's bounded worst
+// case — ResolveJoin + dial-back wait + status read — so a waiter never gives
+// up on a leader that can still succeed, yet escapes one wedged past its own
+// deadlines.
 const statusFlightWaitTimeout = resolveJoinTimeout + dialBackTimeout + preRouteDeadline
 
 // Resolver is the API surface the listener needs. Narrowed to an interface so
@@ -239,11 +239,11 @@ func (l *Listener) handleStatus(ctx context.Context, conn net.Conn, r *bufio.Rea
 	_ = writePacket(conn, mc.PongPacket(payload))
 }
 
-// coalesceStatus runs resolveStatus behind a per-slug flight: concurrent
-// misses for the same slug share one live exchange instead of each
-// spawning a ResolveJoin + Worker dial-back. The leader's result — including
-// its failure fallback or NOT_FOUND drop — is handed to every waiter; nothing
-// beyond resolveStatus's own success-path Put reaches the cache.
+// coalesceStatus runs resolveStatus behind a per-slug flight: concurrent misses
+// for the same slug share one live exchange instead of each spawning a
+// ResolveJoin + Worker dial-back. The leader's result — including its failure
+// fallback or NOT_FOUND drop — is handed to every waiter; nothing beyond
+// resolveStatus's own success-path Put reaches the cache.
 func (l *Listener) coalesceStatus(ctx context.Context, hs mc.Handshake, slug, ip string) string {
 	f, leader := l.flights.join(slug)
 	if !leader {
@@ -428,8 +428,8 @@ func (l *Listener) spliceLogin(ctx context.Context, conn net.Conn, r *bufio.Read
 // tunnel.ConfirmAndAttach's own deadline, then each of replay under a
 // preRouteDeadline write deadline, so a Worker that stops reading cannot pin
 // the handler. Cancelling ctx closes tconn, so a shutdown does not wait out
-// either deadline. On success the write deadline is cleared,
-// leaving the splice's own deadlines in charge; on failure tconn is closed.
+// either deadline. On success the write deadline is cleared, leaving the
+// splice's own deadlines in charge; on failure tconn is closed.
 func writePreSplice(ctx context.Context, tconn net.Conn, replay ...[]byte) bool {
 	stop := context.AfterFunc(ctx, func() { _ = tconn.Close() })
 	err := tunnel.ConfirmAndAttach(tconn)

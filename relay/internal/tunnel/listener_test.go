@@ -199,9 +199,9 @@ func TestServeTransientRetryStopsOnCancel(t *testing.T) {
 }
 
 // TestConfirmAndAttachNonReadingPeerTimesOut pins the "OK\n" ack's write
-// deadline: a Worker that stops reading must not pin the player
-// goroutine. net.Pipe is unbuffered, so a peer that never reads blocks every
-// write just as a full socket buffer does.
+// deadline: a Worker that stops reading must not pin the player goroutine.
+// net.Pipe is unbuffered, so a peer that never reads blocks every write just as
+// a full socket buffer does.
 func TestConfirmAndAttachNonReadingPeerTimesOut(t *testing.T) {
 	t.Parallel()
 	worker, relay := net.Pipe()

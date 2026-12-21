@@ -92,18 +92,16 @@ type TunnelConfig struct {
 }
 
 // BedrockConfig is the Bedrock tunnel QUIC listener surface
-// (docs/app/BEDROCK_TUNNEL.md). The listener reuses the tunnel
-// listener's TLS certificate (TunnelConfig.TLS) -- a distinct ALPN
-// distinguishes the two on the wire -- so there is no separate cert/key pair
-// here.
+// (docs/app/BEDROCK_TUNNEL.md). The listener reuses the tunnel listener's TLS
+// certificate (TunnelConfig.TLS) -- a distinct ALPN distinguishes the two on
+// the wire -- so there is no separate cert/key pair here.
 type BedrockConfig struct {
-	// Enabled toggles the Bedrock QUIC/UDP tunnel listener (default false).
-	// Off by default so a Java-only relay neither binds nor requires the
-	// Bedrock UDP ports (bedrock.tunnel_listen and the per-tunnel bedrock_port
-	// window) -- a host-port conflict on either must not take Java joins down.
-	// Mirrors the API's relay.bedrock_enabled /
-	// MCD_API_RELAY__BEDROCK_ENABLED; compose wires both services from the
-	// same operator setting.
+	// Enabled toggles the Bedrock QUIC/UDP tunnel listener (default false). Off by
+	// default so a Java-only relay neither binds nor requires the Bedrock UDP
+	// ports (bedrock.tunnel_listen and the per-tunnel bedrock_port window) -- a
+	// host-port conflict on either must not take Java joins down. Mirrors the
+	// API's relay.bedrock_enabled / MCD_API_RELAY__BEDROCK_ENABLED; compose wires
+	// both services from the same operator setting.
 	Enabled bool
 	// TunnelListen is the public QUIC/UDP address Workers dial to open a
 	// Bedrock tunnel (default :25675, the default of the API's
@@ -258,9 +256,9 @@ func Load(path string, getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 
-	// A blank required or secret key reads as unset (CONFIGURATION.md Section
-	// 3). Collapse it on the resolved value, before validate, so the
-	// value the rest of the relay reads is the one validate judged.
+	// A blank required or secret key reads as unset (CONFIGURATION.md Section 3).
+	// Collapse it on the resolved value, before validate, so the value the rest of
+	// the relay reads is the one validate judged.
 	collapseBlank(
 		&cfg.API.GRPCEndpoint,
 		&cfg.API.Credential,
@@ -288,11 +286,11 @@ func applyFile(cfg *Config, path string) error {
 
 	var fc fileConfig
 	if err := toml.Unmarshal(data, &fc); err != nil {
-		// A ParseError's message, and its LastKey, can quote text from the file:
-		// part of a secret written unquoted, or written alone on a line.
-		// Report the line it failed on, not what it read. Not the
-		// column: the parser counts it from the previous line when the error
-		// starts a line. The other decode errors name only types and keys.
+		// A ParseError's message, and its LastKey, can quote text from the file: part
+		// of a secret written unquoted, or written alone on a line. Report the line
+		// it failed on, not what it read. Not the column: the parser counts it from
+		// the previous line when the error starts a line. The other decode errors
+		// name only types and keys.
 		var pe toml.ParseError
 		if errors.As(err, &pe) {
 			return fmt.Errorf("config: parse file %q: line %d: invalid TOML syntax or value",

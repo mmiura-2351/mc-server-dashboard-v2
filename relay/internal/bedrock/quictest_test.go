@@ -57,8 +57,8 @@ func clientTLS() *tls.Config {
 // into a flake.
 //
 // 30 s leaves room for 20 budget-expiring failures inside `go test`'s 10 m
-// default package timeout, so a genuinely broken package still reports
-// readable per-test failures rather than a timeout panic.
+// default package timeout, so a genuinely broken package still reports readable
+// per-test failures rather than a timeout panic.
 //
 // Negative assertions ("nothing arrived within X") deliberately keep their own
 // short windows: they always run to their deadline and fail safe under load,

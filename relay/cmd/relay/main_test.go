@@ -17,8 +17,8 @@ import (
 )
 
 // TestControlPlaneKeepaliveMatchesServerContract pins the client-side keepalive
-// parameters the control-plane dial applies. The values are a
-// cross-module contract with the API server's enforcement policy
+// parameters the control-plane dial applies. The values are a cross-module
+// contract with the API server's enforcement policy
 // (api/src/mc_server_dashboard_api/fleet/adapters/grpc_server.py
 // _keepalive_options): Time must stay at or above twice the server's
 // grpc.http2.min_ping_interval_without_data_ms (10s) or the server answers the

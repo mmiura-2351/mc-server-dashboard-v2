@@ -704,10 +704,10 @@ func TestServeTransientRetryStopsOnCancel(t *testing.T) {
 }
 
 // TestServeReturnEndsEstablishedSession pins the shutdown contract Drain relies
-// on: once Serve has returned — here on a fatal accept error, with
-// the caller's ctx never cancelled — an established spliced session whose peers
-// are both still connected is ended, so Drain completes promptly and the
-// session's End is recorded through the handler's normal return path.
+// on: once Serve has returned — here on a fatal accept error, with the caller's
+// ctx never cancelled — an established spliced session whose peers are both
+// still connected is ended, so Drain completes promptly and the session's End
+// is recorded through the handler's normal return path.
 func TestServeReturnEndsEstablishedSession(t *testing.T) {
 	reg := prometheus.NewRegistry()
 	tokens := tunnel.NewTokenTable(10*time.Second, time.Now)
@@ -862,9 +862,9 @@ func (p preSpliceLogin) stallPoints() map[string]int {
 }
 
 // TestSpliceLoginNonReadingTunnelTimesOut proves each pre-splice write of the
-// login path is bounded by a write deadline: a Worker that stops reading
-// cannot pin the handler. The ack's own deadline is
-// tunnel.ConfirmAndAttach's and is pinned in that package.
+// login path is bounded by a write deadline: a Worker that stops reading cannot
+// pin the handler. The ack's own deadline is tunnel.ConfirmAndAttach's and is
+// pinned in that package.
 func TestSpliceLoginNonReadingTunnelTimesOut(t *testing.T) {
 	t.Parallel()
 	p := newPreSpliceLogin()

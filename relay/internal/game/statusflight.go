@@ -3,10 +3,10 @@ package game
 import "sync"
 
 // statusFlights coalesces concurrent status-cache misses per slug: the first
-// miss leads the flight and performs the live status
-// exchange; concurrent misses for the same slug wait for its result instead
-// of each spawning their own ResolveJoin + Worker dial-back. Safe for
-// concurrent use; the zero value is ready.
+// miss leads the flight and performs the live status exchange; concurrent
+// misses for the same slug wait for its result instead of each spawning their
+// own ResolveJoin + Worker dial-back. Safe for concurrent use; the zero value
+// is ready.
 type statusFlights struct {
 	mu      sync.Mutex
 	flights map[string]*statusFlight

@@ -299,10 +299,10 @@ func TestBedrockOversizedDatagramDropMetric(t *testing.T) {
 	}
 }
 
-// TestBedrockQueueFullDropMetric asserts the bounded-channel drop
-// increments datagrams_dropped_total{in,queue_full}. Driven with a tiny,
-// undrained send channel so the reader's non-blocking enqueue takes the drop
-// path (cf. TestReaderDoesNotStallWhenSendQueueFull).
+// TestBedrockQueueFullDropMetric asserts the bounded-channel drop increments
+// datagrams_dropped_total{in,queue_full}. Driven with a tiny, undrained send
+// channel so the reader's non-blocking enqueue takes the drop path (cf.
+// TestReaderDoesNotStallWhenSendQueueFull).
 func TestBedrockQueueFullDropMetric(t *testing.T) {
 	m, reg := newBedrockMetrics(t)
 	server, _ := quicConnPair(t)
@@ -575,10 +575,9 @@ func TestBedrockHandshakeRejectionMetric(t *testing.T) {
 	}
 }
 
-// TestBedrockPreAuthCapRejectionUsesBedrockListener asserts an over-cap pre-auth
-// handshake window increments
-// ipcaps_rejections_total{bedrock,conn} -- the Bedrock analogue of the Java
-// tunnel listener's pre-auth cap accounting.
+// TestBedrockPreAuthCapRejectionUsesBedrockListener asserts an over-cap
+// pre-auth handshake window increments ipcaps_rejections_total{bedrock,conn} --
+// the Bedrock analogue of the Java tunnel listener's pre-auth cap accounting.
 func TestBedrockPreAuthCapRejectionUsesBedrockListener(t *testing.T) {
 	m, reg := newBedrockMetrics(t)
 	// One concurrent pre-auth handshake window per source IP.

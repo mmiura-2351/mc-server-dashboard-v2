@@ -172,11 +172,11 @@ func TestValidateMissingRequired(t *testing.T) {
 }
 
 // TestValidateBlankRequired pins the whitespace-only half of the secret-blank
-// rule (CONFIGURATION.md Section 3): a blank required key reads as
-// missing, not as a value, whichever layer supplied it. The env case also pins
-// that a whitespace-only env value overrides the file and then reads as
-// missing, as a blank MCD_API_* value does on the API. (An empty env value is
-// still ignored by setEnvString and falls through to the file.)
+// rule (CONFIGURATION.md Section 3): a blank required key reads as missing, not
+// as a value, whichever layer supplied it. The env case also pins that a
+// whitespace-only env value overrides the file and then reads as missing, as a
+// blank MCD_API_* value does on the API. (An empty env value is still ignored
+// by setEnvString and falls through to the file.)
 func TestValidateBlankRequired(t *testing.T) {
 	requiredKeys := []string{
 		"api.grpc_endpoint", "api.credential", "tunnel.public_endpoint",
@@ -228,9 +228,9 @@ key_file = "   "
 }
 
 // TestLoadKeepsNonBlankCredentialVerbatim pins the other side of the blank
-// rule: only a whitespace-only value is collapsed. A non-blank
-// credential is not trimmed, because the API's end of this shared secret
-// (relay.credential, _blank_to_none) keeps it verbatim too.
+// rule: only a whitespace-only value is collapsed. A non-blank credential is
+// not trimmed, because the API's end of this shared secret (relay.credential,
+// _blank_to_none) keeps it verbatim too.
 func TestLoadKeepsNonBlankCredentialVerbatim(t *testing.T) {
 	env := envMap(map[string]string{"MCD_RELAY_API_CREDENTIAL": " secret "})
 	cfg, err := Load(writeTOML(t, minimalTOML), env)
@@ -243,8 +243,8 @@ func TestLoadKeepsNonBlankCredentialVerbatim(t *testing.T) {
 }
 
 // An unquoted credential is a TOML syntax error, and the parser's message
-// quotes the token it stopped at. The error names the file and
-// the line, and carries no text from the file.
+// quotes the token it stopped at. The error names the file and the line, and
+// carries no text from the file.
 func TestLoadParseErrorQuotesNothingFromTheFile(t *testing.T) {
 	path := writeTOML(t, "[api]\ncredential = SuperSecretCred\n")
 
@@ -299,9 +299,9 @@ key_file = "/k"
 }
 
 // TestLoadCollapsesBlankCAFileWithInsecure pins that the value the rest of the
-// relay reads agrees with what validation judged: a
-// whitespace-only api.tls.ca_file with api.tls.insecure=true is unset, so the
-// dial wiring takes the plaintext branch rather than reading a file named "   ".
+// relay reads agrees with what validation judged: a whitespace-only
+// api.tls.ca_file with api.tls.insecure=true is unset, so the dial wiring takes
+// the plaintext branch rather than reading a file named "   ".
 func TestLoadCollapsesBlankCAFileWithInsecure(t *testing.T) {
 	env := envMap(map[string]string{"MCD_RELAY_API_TLS_CA_FILE": "   "})
 	cfg, err := Load(writeTOML(t, minimalTOML), env)

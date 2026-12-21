@@ -177,8 +177,8 @@ func TestTokenTableSweepDeliveredAlreadyGone(t *testing.T) {
 // TestTokenTableSweepThenCancel verifies that the Cancel invariant is preserved
 // when sweepExpired removes an expired entry before the waiter calls Cancel:
 // Cancel returns false (entry gone), and since nothing was sent, sweepExpired
-// must close the channel before deleting so <-ch yields nil instead of
-// blocking forever.
+// must close the channel before deleting so <-ch yields nil instead of blocking
+// forever.
 func TestTokenTableSweepThenCancel(t *testing.T) {
 	now := time.Unix(0, 0)
 	table := NewTokenTable(10*time.Second, func() time.Time { return now })

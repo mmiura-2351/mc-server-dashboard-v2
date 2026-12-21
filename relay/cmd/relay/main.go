@@ -154,21 +154,20 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		return fmt.Errorf("bind game listener %q: %w", cfg.Game.Listen, err)
 	}
 
-	// The Bedrock tunnel listener is strictly opt-in (cfg.Bedrock.Enabled,
-	// default false): a Java-only relay must neither bind nor require the
-	// Bedrock UDP ports, so a host-port conflict on them cannot stop the relay
-	// and take Java joins down. When enabled, it reuses
-	// the TCP tunnel's TLS certificate (same CA the Worker already gets via
-	// Register -> OpenBedrockTunnel.tls_ca_pem, docs/app/BEDROCK_TUNNEL.md);
-	// only the negotiated ALPN differs, so the two listeners are
-	// distinguishable on the wire despite sharing a cert.
+	// The Bedrock tunnel listener is strictly opt-in (cfg.Bedrock.Enabled, default
+	// false): a Java-only relay must neither bind nor require the Bedrock UDP
+	// ports, so a host-port conflict on them cannot stop the relay and take Java
+	// joins down. When enabled, it reuses the TCP tunnel's TLS certificate (same
+	// CA the Worker already gets via Register -> OpenBedrockTunnel.tls_ca_pem,
+	// docs/app/BEDROCK_TUNNEL.md); only the negotiated ALPN differs, so the two
+	// listeners are distinguishable on the wire despite sharing a cert.
 	var bedrockLn *bedrock.Listener
 	if cfg.Bedrock.Enabled {
 		bedrockTLS := tunnelTLS.Clone()
 		bedrockTLS.NextProtos = []string{bedrock.ALPN}
 		// Pre-auth handshake-window caps on the QUIC listener itself (mirroring
-		// tunnelCaps above) -- distinct from the per-tunnel
-		// caps below, which govern the public UDP ingress of each bound tunnel.
+		// tunnelCaps above) -- distinct from the per-tunnel caps below, which govern
+		// the public UDP ingress of each bound tunnel.
 		bedrockTunnelCaps := ipcaps.NewIPCaps(cfg.Bedrock.TunnelMaxConnsPerIP, 0, 0, time.Now, logger)
 		newBedrockIPCaps := func() *ipcaps.IPCaps {
 			return ipcaps.NewIPCaps(cfg.Bedrock.MaxFlowsPerIP, cfg.Bedrock.NewFlowsPerIPPerSecond, 0, time.Now, logger)
@@ -202,10 +201,10 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	}
 	logger.Info("relay starting", startArgs...)
 
-	// bedrockDrained is closed once the Bedrock listener has drained its
-	// in-flight tunnel handlers, so their teardown session End events are
-	// buffered before the reporter is stopped. It is pre-closed
-	// when Bedrock is disabled, making the game goroutine's wait below a no-op.
+	// bedrockDrained is closed once the Bedrock listener has drained its in-flight
+	// tunnel handlers, so their teardown session End events are buffered before
+	// the reporter is stopped. It is pre-closed when Bedrock is disabled, making
+	// the game goroutine's wait below a no-op.
 	bedrockDrained := make(chan struct{})
 
 	var fail firstFailure
@@ -232,11 +231,11 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 				stop()
 			}
 
-			// The listener is closed; wait for in-flight tunnel handlers to tear
-			// down their flows and flush their promoted sessions' End events
-			// before the reporter shuts down, mirroring the Java gameLn.Drain
-			// barrier below. Serve returned first, so every
-			// handler was counted on the listener's WaitGroup before Drain waits.
+			// The listener is closed; wait for in-flight tunnel handlers to tear down
+			// their flows and flush their promoted sessions' End events before the
+			// reporter shuts down, mirroring the Java gameLn.Drain barrier below. Serve
+			// returned first, so every handler was counted on the listener's WaitGroup
+			// before Drain waits.
 			if !bedrockLn.Drain(drainTimeout) {
 				logger.Warn("bedrock drain timeout; some sessions may not report End events", "timeout", drainTimeout)
 			}
@@ -345,8 +344,8 @@ func newLogger(cfg config.LogConfig) *slog.Logger {
 }
 
 // routeLogs sends the lines other packages log through logger's handler: the
-// standard log package's, as Warn records, since each one in these
-// binaries' dependencies reports something abnormal, and grpc-go's. Both are
+// standard log package's, as Warn records, since each one in these binaries'
+// dependencies reports something abnormal, and grpc-go's. Both are
 // process-wide, and grpclog's is not safe to change once grpc runs, so main
 // calls it once, before anything dials.
 func routeLogs(logger *slog.Logger) {
@@ -356,13 +355,12 @@ func routeLogs(logger *slog.Logger) {
 }
 
 // escapingWriter writes each log line with the characters slog leaves raw
-// escaped: DEL in either format, and the C1 and bidi controls in
-// json. Text a peer controls could otherwise put a terminal escape sequence or a
-// reordering of the line into the log. slog escapes C0, U+2028 and U+2029
-// itself, and in text quotes and escapes any value holding one of these but a
-// lone DEL. Each is written as \uXXXX, which a json string decodes back to the
-// same text. slog hands over a whole record per Write, so no character is split
-// across two.
+// escaped: DEL in either format, and the C1 and bidi controls in json. Text a
+// peer controls could otherwise put a terminal escape sequence or a reordering
+// of the line into the log. slog escapes C0, U+2028 and U+2029 itself, and in
+// text quotes and escapes any value holding one of these but a lone DEL. Each
+// is written as \uXXXX, which a json string decodes back to the same text. slog
+// hands over a whole record per Write, so no character is split across two.
 type escapingWriter struct{ w io.Writer }
 
 func (e escapingWriter) Write(p []byte) (int, error) {
@@ -407,11 +405,10 @@ func escapedInLog(r rune) bool {
 // events arrive. A PING fires after Time without inbound frames; no ACK within
 // Timeout closes the transport, which surfaces errors on the Relay's gRPC calls
 // and lets it reconnect. PermitWithoutStream keeps probing even when no RPC is
-// in flight.
-// Contract: the API server permits this cadence (grpc_server.py
-// _keepalive_options sets min_ping_interval_without_data_ms to half of Time
-// and permits pings without calls); a faster cadence than the server's floor
-// is answered with GOAWAY ENHANCE_YOUR_CALM.
+// in flight. Contract: the API server permits this cadence (grpc_server.py
+// _keepalive_options sets min_ping_interval_without_data_ms to half of Time and
+// permits pings without calls); a faster cadence than the server's floor is
+// answered with GOAWAY ENHANCE_YOUR_CALM.
 var controlPlaneKeepalive = keepalive.ClientParameters{
 	Time:                20 * time.Second,
 	Timeout:             10 * time.Second,

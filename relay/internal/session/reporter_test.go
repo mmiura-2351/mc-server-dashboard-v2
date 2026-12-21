@@ -306,10 +306,10 @@ func (blockingClient) ReportSessions(ctx context.Context, _ []ingress.SessionSta
 }
 
 // TestReporterFlushBoundedByTimeout pins the per-flush RPC deadline: a
-// black-holed API connection (an RPC that never returns) must not
-// wedge flush — and with it the single Run goroutine — beyond flushTimeout.
-// The timed-out batch must take the error-restore path so it is retried and
-// capOldest can bound the buffer during the outage.
+// black-holed API connection (an RPC that never returns) must not wedge flush —
+// and with it the single Run goroutine — beyond flushTimeout. The timed-out
+// batch must take the error-restore path so it is retried and capOldest can
+// bound the buffer during the outage.
 func TestReporterFlushBoundedByTimeout(t *testing.T) {
 	r := NewReporter(blockingClient{}, discardLogger(), nil, nil)
 	r.flushTimeout = 50 * time.Millisecond

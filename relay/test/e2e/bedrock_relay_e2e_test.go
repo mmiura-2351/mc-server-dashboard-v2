@@ -4,9 +4,9 @@
 // the REAL relay/internal/bedrock.Listener -- the exact production code the
 // compose deployment runs -- bound to a fixed address, with a stub Validator
 // standing in for the API's RelayService.ValidateBedrockTunnel. That RPC and
-// the credential it backs are minted by the API-side OpenBedrockTunnel
-// dispatch and are out of scope here; this suite's job is the wire path AFTER
-// a credential is accepted: relay UDP ingress -> QUIC tunnel -> Worker ->
+// the credential it backs are minted by the API-side OpenBedrockTunnel dispatch
+// and are out of scope here; this suite's job is the wire path AFTER a
+// credential is accepted: relay UDP ingress -> QUIC tunnel -> Worker ->
 // container port, mirroring how relay_e2e_test.go covers the Java path's
 // protocol-level behavior without a real API driving it end to end.
 //
@@ -94,9 +94,8 @@ func (v stubValidator) ValidateBedrockTunnel(_ context.Context, serverID string,
 	return valid, nil
 }
 
-// noopSessionRecorder stands in for the API session reporter: this
-// suite drives the wire path, not session reporting, so promoted flows are
-// recorded nowhere.
+// noopSessionRecorder stands in for the API session reporter: this suite drives
+// the wire path, not session reporting, so promoted flows are recorded nowhere.
 type noopSessionRecorder struct{}
 
 func (noopSessionRecorder) Start(_, _, _, _, _ string, _ ingress.Source) string { return "" }

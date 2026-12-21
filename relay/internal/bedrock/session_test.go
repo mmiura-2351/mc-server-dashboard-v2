@@ -88,11 +88,11 @@ func sendGameplay(t *testing.T, src net.PacketConn, dst *net.UDPAddr, conn quicR
 	sendAndForward(t, src, dst, conn, []byte{0x84, 0x00})
 }
 
-// TestBedrockFlowPromotesToSessionAndEndsOnEviction covers the core contract:
-// a flow that sends flowPromoteThreshold client->worker datagrams is
-// reported to the session recorder exactly once, with the client's true UDP
-// source IP and empty (relay-invisible) identity, and its idle eviction Ends
-// that same session.
+// TestBedrockFlowPromotesToSessionAndEndsOnEviction covers the core contract: a
+// flow that sends flowPromoteThreshold client->worker datagrams is reported to
+// the session recorder exactly once, with the client's true UDP source IP and
+// empty (relay-invisible) identity, and its idle eviction Ends that same
+// session.
 func TestBedrockFlowPromotesToSessionAndEndsOnEviction(t *testing.T) {
 	server, client := quicConnPair(t)
 	// No ingress caps so the flow is admitted freely; only promotion is under
@@ -176,9 +176,9 @@ func TestBedrockFlowPromotesToSessionAndEndsOnEviction(t *testing.T) {
 	}
 }
 
-// TestBedrockShortFlowDoesNotPromote covers the noise gate: a flow
-// that stays below flowPromoteThreshold (a server-list ping / scan) reports
-// nothing -- no Start on ingress, no End on teardown.
+// TestBedrockShortFlowDoesNotPromote covers the noise gate: a flow that stays
+// below flowPromoteThreshold (a server-list ping / scan) reports nothing -- no
+// Start on ingress, no End on teardown.
 func TestBedrockShortFlowDoesNotPromote(t *testing.T) {
 	server, client := quicConnPair(t)
 	caps := ipcaps.NewIPCaps(0, 0, 0, nil, nil)
@@ -257,9 +257,9 @@ func TestBedrockPingFloodDoesNotPromote(t *testing.T) {
 	}
 }
 
-// TestBedrockTeardownEndsOpenSessions covers the strand guard: a
-// promoted flow still open when the tunnel tears down (Worker disconnect,
-// takeover, or relay shutdown) is Ended so its session does not strand.
+// TestBedrockTeardownEndsOpenSessions covers the strand guard: a promoted flow
+// still open when the tunnel tears down (Worker disconnect, takeover, or relay
+// shutdown) is Ended so its session does not strand.
 func TestBedrockTeardownEndsOpenSessions(t *testing.T) {
 	server, client := quicConnPair(t)
 	caps := ipcaps.NewIPCaps(0, 0, 0, nil, nil)

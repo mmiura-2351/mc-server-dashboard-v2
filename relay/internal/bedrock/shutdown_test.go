@@ -61,13 +61,13 @@ func (g *gatedRecorder) End(id string) {
 }
 
 // TestListenerDrainBlocksUntilBedrockSessionEndReachesReporter: on a clean
-// relay shutdown the Bedrock listener's Drain must block until
-// every in-flight tunnel handler has torn down and delivered its promoted
-// session's End to the reporter -- so main.go can flush ended_at through the
-// normal path instead of relying on the reporter's orphan-healing fallback. The
-// teardown End is held open with a gate so the barrier's blocking is observable:
-// without it, Drain would return while the End is still in flight and the
-// reporter (stopped right after Drain) could lose the event.
+// relay shutdown the Bedrock listener's Drain must block until every in-flight
+// tunnel handler has torn down and delivered its promoted session's End to the
+// reporter -- so main.go can flush ended_at through the normal path instead of
+// relying on the reporter's orphan-healing fallback. The teardown End is held
+// open with a gate so the barrier's blocking is observable: without it, Drain
+// would return while the End is still in flight and the reporter (stopped right
+// after Drain) could lose the event.
 func TestListenerDrainBlocksUntilBedrockSessionEndReachesReporter(t *testing.T) {
 	// Real reporter over a fake API client, with periodic flushing disabled so
 	// the only flush is the one Run performs on shutdown -- the teardown End must
@@ -173,13 +173,13 @@ func TestListenerDrainBlocksUntilBedrockSessionEndReachesReporter(t *testing.T) 
 	}
 }
 
-// TestTunnelRunJoinsIdleSweepBeforeReturning: the per-tunnel
-// idle-sweep goroutine Ends the session of every promoted flow it evicts, so
-// run() must join it before returning. run() returning is what lets the handle
-// goroutine finish, and that goroutine is what the listener counts on inflight,
-// so an unjoined sweep could land a SessionEnd after Drain's barrier lifted and
-// the reporter had already stopped. The sweep's End is held open on a gate:
-// while it is in flight, run() must not return.
+// TestTunnelRunJoinsIdleSweepBeforeReturning: the per-tunnel idle-sweep
+// goroutine Ends the session of every promoted flow it evicts, so run() must
+// join it before returning. run() returning is what lets the handle goroutine
+// finish, and that goroutine is what the listener counts on inflight, so an
+// unjoined sweep could land a SessionEnd after Drain's barrier lifted and the
+// reporter had already stopped. The sweep's End is held open on a gate: while
+// it is in flight, run() must not return.
 func TestTunnelRunJoinsIdleSweepBeforeReturning(t *testing.T) {
 	server, _ := quicConnPair(t)
 	gate := &gatedRecorder{inner: noopRecorder{}, endEntered: make(chan string, 1), release: make(chan struct{})}

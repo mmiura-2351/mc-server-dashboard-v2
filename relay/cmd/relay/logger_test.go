@@ -22,11 +22,11 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/relay/internal/adapters/config"
 )
 
-// escapedRunes are the characters a log line never carries raw, the set the
-// API escapes too (CONFIGURATION.md Section 5.10): DEL, C1, the line
-// and paragraph separators and the bidi controls, by their boundaries. slog
-// escapes C0 itself, but writes DEL in either format, and C1 and the bidi
-// controls in json, as they are.
+// escapedRunes are the characters a log line never carries raw, the set the API
+// escapes too (CONFIGURATION.md Section 5.10): DEL, C1, the line and paragraph
+// separators and the bidi controls, by their boundaries. slog escapes C0
+// itself, but writes DEL in either format, and C1 and the bidi controls in
+// json, as they are.
 var escapedRunes = []rune{
 	0x7f, 0x80, 0x85, 0x9b, 0x9f, 0x061c, 0x200e, 0x200f,
 	0x2028, 0x2029, 0x202a, 0x202e, 0x2066, 0x2069,
@@ -132,9 +132,8 @@ func TestEscapingWriterAddsNoAllocationToAPlainRecord(t *testing.T) {
 	}
 }
 
-// hostile is text a log line must not carry raw: ESC, a C0
-// control, which slog escapes itself, and U+202E and DEL, which escapingWriter
-// escapes.
+// hostile is text a log line must not carry raw: ESC, a C0 control, which slog
+// escapes itself, and U+202E and DEL, which escapingWriter escapes.
 const hostile = "\x1b[31m\u202e\x7f"
 
 // assertNoRawControls checks that out carries none of hostile's controls raw.
@@ -198,11 +197,10 @@ func textErrorRecord(out, msg string) (string, bool) {
 }
 
 // TestRouteLogsSendsStdlibAndGRPCLogsThroughTheHandler pins what main sets up
-// before it dials: the standard log package's lines, at WARN, and
-// grpc-go's are records of the configured format, escaped like any other, and
-// grpc keeps its own default of writing only errors unless
-// GRPC_GO_LOG_SEVERITY_LEVEL asks for more. It runs in a child, since it changes
-// the process's loggers.
+// before it dials: the standard log package's lines, at WARN, and grpc-go's are
+// records of the configured format, escaped like any other, and grpc keeps its
+// own default of writing only errors unless GRPC_GO_LOG_SEVERITY_LEVEL asks for
+// more. It runs in a child, since it changes the process's loggers.
 func TestRouteLogsSendsStdlibAndGRPCLogsThroughTheHandler(t *testing.T) {
 	if isChild(t) {
 		routeLogs(newLogger(config.LogConfig{Level: "debug", Format: os.Getenv("MCSD_TEST_LOG_FORMAT")}))
@@ -261,8 +259,8 @@ func relayEnv(certFile string) map[string]string {
 	}
 }
 
-// TestMainSendsGRPCLogsThroughTheHandler pins that main sets up the grpc logger,
-// over the configured handler, before it dials. Asked for its info
+// TestMainSendsGRPCLogsThroughTheHandler pins that main sets up the grpc
+// logger, over the configured handler, before it dials. Asked for its info
 // lines, grpc logs the channel the dial creates; run then fails on a missing
 // tunnel certificate, and each line written on the way is a record of the
 // configured format, grpc's among them.
@@ -301,8 +299,7 @@ func TestMainSendsGRPCLogsThroughTheHandler(t *testing.T) {
 
 // TestMainLogsAFatalErrorThroughTheConfiguredLogger: once main has built the
 // logger, it logs the error it exits on through it, in the configured format:
-// here a tunnel certificate whose path holds controls and which
-// does not exist.
+// here a tunnel certificate whose path holds controls and which does not exist.
 func TestMainLogsAFatalErrorThroughTheConfiguredLogger(t *testing.T) {
 	if isChild(t) {
 		main()
@@ -329,8 +326,8 @@ func TestMainLogsAFatalErrorThroughTheConfiguredLogger(t *testing.T) {
 
 // TestMainLogsAConfigErrorAsAnEscapedTextRecord: before a configuration is
 // loaded there is no log.format to follow, so main writes the error it exits on
-// as a text record, escaped like any other: here a config path
-// that holds controls.
+// as a text record, escaped like any other: here a config path that holds
+// controls.
 func TestMainLogsAConfigErrorAsAnEscapedTextRecord(t *testing.T) {
 	if isChild(t) {
 		main()

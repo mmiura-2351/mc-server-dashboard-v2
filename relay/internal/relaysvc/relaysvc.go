@@ -71,10 +71,10 @@ type Service struct {
 	baseDomain atomic.Pointer[string]
 }
 
-// New builds the service. tunnelEndpoint and tunnelCAPEM are advertised on every
-// Register. conn is the API gRPC connection Run watches to re-register promptly
-// when the API connection recovers; it may be nil, in which case
-// Run relies on the periodic backstop alone.
+// New builds the service. tunnelEndpoint and tunnelCAPEM are advertised on
+// every Register. conn is the API gRPC connection Run watches to re-register
+// promptly when the API connection recovers; it may be nil, in which case Run
+// relies on the periodic backstop alone.
 func New(client registrar, conn apiConn, sessions activeSessionSource, tunnelEndpoint, tunnelCAPEM string, logger *slog.Logger) *Service {
 	return &Service{
 		client:         client,
@@ -123,9 +123,9 @@ func (s *Service) RegisterOnce(ctx context.Context) error {
 // Run registers at startup and re-registers on failure with backoff until ctx
 // is cancelled. A successful registration learns base_domain; a later failure
 // keeps serving against the last known base_domain while retrying (RELAY.md
-// Sections 6 and 10). After a success it re-registers every
-// reRegisterInterval. On a Register failure the backoff wait is cut short the
-// moment the gRPC connection transitions back to Ready (waitRetry).
+// Sections 6 and 10). After a success it re-registers every reRegisterInterval.
+// On a Register failure the backoff wait is cut short the moment the gRPC
+// connection transitions back to Ready (waitRetry).
 func (s *Service) Run(ctx context.Context) {
 	attempt := 0
 	for {
@@ -150,9 +150,9 @@ func (s *Service) Run(ctx context.Context) {
 // restarted) or Ready (a non-connection failure, e.g. the API rejected the
 // call). In the non-Ready case it returns the instant the connection recovers
 // to Ready so the relay re-registers within seconds of the API coming back;
-// otherwise it waits out the full backoff to avoid hammering.
-// Returns false if ctx is cancelled (shutdown). With no connection to watch it
-// degrades to a plain backoff sleep.
+// otherwise it waits out the full backoff to avoid hammering. Returns false if
+// ctx is cancelled (shutdown). With no connection to watch it degrades to a
+// plain backoff sleep.
 func (s *Service) waitRetry(ctx context.Context, backoff time.Duration) bool {
 	if s.conn == nil {
 		return sleepCtx(ctx, backoff)

@@ -4,10 +4,10 @@
 // relay_build_info gauge, and the metric handles the game, tunnel, session, and
 // bedrock subsystems increment (RELAY.md Section 17).
 //
-// The handles are passed to those subsystems' constructors. A nil
-// *Metrics is a safe no-op on every increment method, so subsystems constructed
-// without instrumentation — unit tests that build a listener/reporter directly —
-// need no guards of their own.
+// The handles are passed to those subsystems' constructors. A nil *Metrics is a
+// safe no-op on every increment method, so subsystems constructed without
+// instrumentation — unit tests that build a listener/reporter directly — need
+// no guards of their own.
 //
 // Cardinality is deliberately bounded: every label is a fixed enum (listener,
 // cap kind, drop reason, dial-back result, datagram direction). No per-client-IP

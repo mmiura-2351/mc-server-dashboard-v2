@@ -32,19 +32,20 @@ const flowSweepInterval = 15 * time.Second
 // unconnected-pings for the server-list MOTD, far below this, while a
 // reflection source must sustain them -- so the cap bounds the relay's
 // amplification exposure for a single continuously-refreshed spoofed-victim
-// flow without breaking the ping/MOTD or touching gameplay
-// (connected RakNet packets, first byte 0x80+).
+// flow without breaking the ping/MOTD or touching gameplay (connected RakNet
+// packets, first byte 0x80+).
 const flowPingsPerSecond = 5
 
-// flowPromoteThreshold is the number of CONNECTED (RakNet FLAG_VALID, first byte
-// >= 0x80) client->worker datagrams a Bedrock flow must send before the relay
-// reports it to the API as a live player session. The relay never
-// parses RakNet, so a UDP flow -- not an authenticated player -- is the only
-// unit it can observe; counting only connected datagrams (never offline
+// flowPromoteThreshold is the number of CONNECTED (RakNet FLAG_VALID, first
+// byte >= 0x80) client->worker datagrams a Bedrock flow must send before the
+// relay reports it to the API as a live player session. The relay never parses
+// RakNet, so a UDP flow -- not an authenticated player -- is the only unit it
+// can observe; counting only connected datagrams (never offline
 // unconnected-ping / server-scan / handshake packets, all first byte < 0x80)
 // separates a real connection -- which sends many connected datagrams within
-// ~1s -- from a client re-pinging a pinned server, which must not mint a session
-// row. It is a fixed const, not a config knob, mirroring flowPingsPerSecond.
+// ~1s -- from a client re-pinging a pinned server, which must not mint a
+// session row. It is a fixed const, not a config knob, mirroring
+// flowPingsPerSecond.
 const flowPromoteThreshold = 5
 
 // udpReadBufferSize is sized generously above maxDatagramPayload so an
@@ -52,12 +53,12 @@ const flowPromoteThreshold = 5
 // gate in pumpUDPToQueue) rather than silently truncated by a too-small buffer.
 const udpReadBufferSize = 2048
 
-// udpRecvBufferBytes is the socket receive buffer (SO_RCVBUF) the relay requests
-// for each bound Bedrock port. The default socket buffer (~208 KiB) holds only a
-// couple hundred max-size datagrams, so a brief stall in the relay->Worker QUIC
-// send path lets the kernel drop inbound datagrams for every flow on the port.
-// A few MiB gives the reader headroom to keep draining the socket
-// across a transient stall. The OS may clamp this to its own maximum
+// udpRecvBufferBytes is the socket receive buffer (SO_RCVBUF) the relay
+// requests for each bound Bedrock port. The default socket buffer (~208 KiB)
+// holds only a couple hundred max-size datagrams, so a brief stall in the
+// relay->Worker QUIC send path lets the kernel drop inbound datagrams for every
+// flow on the port. A few MiB gives the reader headroom to keep draining the
+// socket across a transient stall. The OS may clamp this to its own maximum
 // (net.core.rmem_max on Linux); setUDPRecvBuffer logs but does not fail then.
 const udpRecvBufferBytes = 4 << 20 // 4 MiB
 
@@ -136,8 +137,8 @@ func bind(bedrockPort uint32, serverID string, quicConn *quic.Conn, caps *ipcaps
 
 // setUDPRecvBuffer enlarges the socket receive buffer to udpRecvBufferBytes so
 // the reader has kernel headroom to keep draining inbound datagrams across a
-// transient stall in the QUIC send path. Failure is not fatal: if
-// SetReadBuffer errors, or the OS clamped the request below what we asked for
+// transient stall in the QUIC send path. Failure is not fatal: if SetReadBuffer
+// errors, or the OS clamped the request below what we asked for
 // (net.core.rmem_max on Linux), we log and carry on with whatever the kernel
 // granted. The read-back value is the kernel's doubled bookkeeping size on
 // Linux, so a smaller-than-requested read-back reliably flags a genuine clamp.
@@ -202,10 +203,10 @@ func (t *Tunnel) run(ctx context.Context) {
 	}()
 
 	// Ingress is split across two goroutines joined by a bounded channel so the
-	// UDP reader never blocks on the QUIC send path: the reader
-	// drains the socket and enqueues, the sender drains the channel into the
-	// QUIC connection. The reader closes sendCh on return so the sender then
-	// drains what is left and exits.
+	// UDP reader never blocks on the QUIC send path: the reader drains the socket
+	// and enqueues, the sender drains the channel into the QUIC connection. The
+	// reader closes sendCh on return so the sender then drains what is left and
+	// exits.
 	sendCh := make(chan *[]byte, sendQueueDepth)
 	var udpDone sync.WaitGroup
 	udpDone.Add(2)
@@ -224,11 +225,11 @@ func (t *Tunnel) run(ctx context.Context) {
 	// the QUIC connection.
 	t.pumpQUICToUDP(runCtx)
 
-	// close is idempotent: if a takeover already force-closed this
-	// tunnel concurrently, this is a no-op; otherwise it is this tunnel's own
-	// natural teardown, closing the QUIC connection (visible to the Worker
-	// immediately rather than waiting out its idle timeout) and the UDP
-	// socket (which unblocks pumpUDPToQueue's blocking ReadFrom).
+	// close is idempotent: if a takeover already force-closed this tunnel
+	// concurrently, this is a no-op; otherwise it is this tunnel's own natural
+	// teardown, closing the QUIC connection (visible to the Worker immediately
+	// rather than waiting out its idle timeout) and the UDP socket (which unblocks
+	// pumpUDPToQueue's blocking ReadFrom).
 	t.close("tunnel closing")
 	udpDone.Wait()
 
@@ -244,9 +245,9 @@ func (t *Tunnel) run(ctx context.Context) {
 	// End any sessions still open when the tunnel tears down (Worker disconnect,
 	// takeover, or relay shutdown) so promoted Bedrock flows do not strand, and
 	// decrement the active-flows gauge by the whole abandoned flow table so it
-	// does not leak. Both the reader (udpDone) and
-	// the sweep (sweepDone) have stopped, so nothing can race this: every flow
-	// left in the table is surfaced here exactly once.
+	// does not leak. Both the reader (udpDone) and the sweep (sweepDone) have
+	// stopped, so nothing can race this: every flow left in the table is surfaced
+	// here exactly once.
 	endedSessions, drained := t.flows.Drain()
 	t.metrics.BedrockFlowsDrained(drained)
 	for _, sid := range endedSessions {
@@ -255,11 +256,10 @@ func (t *Tunnel) run(ctx context.Context) {
 }
 
 // close force-closes the QUIC connection and unbinds the UDP port. It is
-// idempotent (sync.Once) and safe to call concurrently, so both this
-// Tunnel's own natural teardown (run, above) and an external takeover of its
-// port by a new connection (Listener.bindOrTakeover) can call it
-// without risking a double-close or a use-after-close: only the first caller
-// does any work.
+// idempotent (sync.Once) and safe to call concurrently, so both this Tunnel's
+// own natural teardown (run, above) and an external takeover of its port by a
+// new connection (Listener.bindOrTakeover) can call it without risking a
+// double-close or a use-after-close: only the first caller does any work.
 func (t *Tunnel) close(reason string) {
 	t.closeOnce.Do(func() {
 		_ = t.quicConn.CloseWithError(0, reason)
@@ -304,14 +304,14 @@ func (t *Tunnel) pumpQUICToUDP(ctx context.Context) {
 	}
 }
 
-// pumpUDPToQueue reads RakNet datagrams from Bedrock clients on the bound public
-// UDP port, assigns/reuses a flow id per source address, applies the ingress
-// admission checks, and hands each flow-id-prefixed frame to the sender via
-// sendCh. It never blocks on the QUIC send path: when sendCh is full (a
+// pumpUDPToQueue reads RakNet datagrams from Bedrock clients on the bound
+// public UDP port, assigns/reuses a flow id per source address, applies the
+// ingress admission checks, and hands each flow-id-prefixed frame to the sender
+// via sendCh. It never blocks on the QUIC send path: when sendCh is full (a
 // congested tunnel), it drops the datagram explicitly rather than stalling, so
-// one congested flow cannot starve the shared reader for every other flow on the
-// port. It returns once the UDP socket is closed (unbind, called
-// after pumpQUICToUDP ends).
+// one congested flow cannot starve the shared reader for every other flow on
+// the port. It returns once the UDP socket is closed (unbind, called after
+// pumpQUICToUDP ends).
 func (t *Tunnel) pumpUDPToQueue(sendCh chan<- *[]byte) {
 	buf := make([]byte, udpReadBufferSize)
 	for {
@@ -335,22 +335,20 @@ func (t *Tunnel) pumpUDPToQueue(sendCh chan<- *[]byte) {
 
 		// Only connected RakNet datagrams (FLAG_VALID, first byte >= 0x80) advance
 		// session promotion; offline packets (unconnected ping 0x01, pong, the
-		// connection handshake) refresh the flow but must not promote it, so a
-		// client re-pinging a pinned server from a stable source port never mints
-		// a phantom session. buf[0] is read here, before the frame
-		// is copied out below; the n > 0 guard keeps a zero-length datagram from
-		// indexing buf[0].
+		// connection handshake) refresh the flow but must not promote it, so a client
+		// re-pinging a pinned server from a stable source port never mints a phantom
+		// session. buf[0] is read here, before the frame is copied out below; the n >
+		// 0 guard keeps a zero-length datagram from indexing buf[0].
 		connected := n > 0 && buf[0] >= 0x80
 		id, ok, promote := t.flows.Lookup(udpAddr, connected)
 		if !ok {
 			ip := netutil.HostOf(udpAddr)
-			// New-flow rate cap, then the concurrent-flow cap -- both per
-			// source IP (RakNet unconnected-ping amplification hygiene,
-			// docs/app/BEDROCK_TUNNEL.md), recorded on the shared per-IP
-			// rejection counter with listener="bedrock". When
-			// AllowJoin passes but Acquire fails, the rate-window count was
-			// already consumed -- strictly conservative (the flow was not
-			// admitted), so acceptable.
+			// New-flow rate cap, then the concurrent-flow cap -- both per source IP
+			// (RakNet unconnected-ping amplification hygiene,
+			// docs/app/BEDROCK_TUNNEL.md), recorded on the shared per-IP rejection
+			// counter with listener="bedrock". When AllowJoin passes but Acquire fails,
+			// the rate-window count was already consumed -- strictly conservative (the
+			// flow was not admitted), so acceptable.
 			if !t.caps.AllowJoin(ip) {
 				t.metrics.IPCapsReject(metrics.ListenerBedrock, metrics.CapKindRate)
 				continue
@@ -363,14 +361,14 @@ func (t *Tunnel) pumpUDPToQueue(sendCh chan<- *[]byte) {
 			t.metrics.BedrockFlowCreated()
 		}
 
-		// Promote the flow to a reported session once it crosses
-		// flowPromoteThreshold client->worker datagrams: it is a real RakNet
-		// connection, not ping/scan churn. The promotion decision
-		// was made under the FlowTable lock inside Lookup; Start is called here,
-		// outside that lock (it only buffers the event -- session/reporter.go),
-		// and the minted id is stored back on the flow for the matching End on
-		// eviction / teardown. The relay cannot see Floodgate identity, so the
-		// username/uuid are empty; playerIP is the client's true UDP source.
+		// Promote the flow to a reported session once it crosses flowPromoteThreshold
+		// client->worker datagrams: it is a real RakNet connection, not ping/scan
+		// churn. The promotion decision was made under the FlowTable lock inside
+		// Lookup; Start is called here, outside that lock (it only buffers the event
+		// -- session/reporter.go), and the minted id is stored back on the flow for
+		// the matching End on eviction / teardown. The relay cannot see Floodgate
+		// identity, so the username/uuid are empty; playerIP is the client's true UDP
+		// source.
 		if promote {
 			sid := t.sessions.Start(t.serverID, "", netutil.HostOf(udpAddr), "", "", ingress.SourceBedrock)
 			t.flows.Promote(id, sid)
@@ -444,8 +442,8 @@ func (t *Tunnel) sweepLoop(ctx context.Context) {
 }
 
 // sweepOnce evicts every idle flow, releasing its ipcaps slot and Ending its
-// reported session, if any. reporter.End is called outside the
-// FlowTable lock, matching the promotion path.
+// reported session, if any. reporter.End is called outside the FlowTable lock,
+// matching the promotion path.
 func (t *Tunnel) sweepOnce() {
 	addrs, endedSessions := t.flows.Evict()
 	for _, addr := range addrs {

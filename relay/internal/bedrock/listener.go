@@ -58,10 +58,10 @@ type Validator interface {
 }
 
 // SessionRecorder records Bedrock flow sessions to the API, mirroring the Java
-// game listener's SessionRecorder (relay/internal/game). A flow is reported once
-// it crosses flowPromoteThreshold client->worker datagrams; the
-// relay cannot see Floodgate identity, so username/uuid are empty and only
-// player_ip (the true UDP source) is populated. *session.Reporter satisfies it.
+// game listener's SessionRecorder (relay/internal/game). A flow is reported
+// once it crosses flowPromoteThreshold client->worker datagrams; the relay
+// cannot see Floodgate identity, so username/uuid are empty and only player_ip
+// (the true UDP source) is populated. *session.Reporter satisfies it.
 type SessionRecorder interface {
 	Start(serverID, slug, playerIP, username, playerUUID string, source ingress.Source) string
 	End(id string)
@@ -93,12 +93,12 @@ type Listener struct {
 	// tests can inject a short value instead of waiting the production 5 s.
 	handshakeDeadline time.Duration
 
-	// mu guards tunnels, the live port->Tunnel index used for takeover.
-	// This is NOT a server table: it holds only ports with a
-	// currently bound Tunnel -- populated by bindOrTakeover on a successful
-	// bind and cleared by unregister once that Tunnel's run() returns -- so a
-	// Worker that never dials leaves no trace, matching the invariant that
-	// the authenticated dial-out IS the registration.
+	// mu guards tunnels, the live port->Tunnel index used for takeover. This is
+	// NOT a server table: it holds only ports with a currently bound Tunnel --
+	// populated by bindOrTakeover on a successful bind and cleared by unregister
+	// once that Tunnel's run() returns -- so a Worker that never dials leaves no
+	// trace, matching the invariant that the authenticated dial-out IS the
+	// registration.
 	mu      sync.Mutex
 	tunnels map[uint32]*Tunnel
 
@@ -112,12 +112,12 @@ type Listener struct {
 // bedrock.ALPN (docs/app/BEDROCK_TUNNEL.md); RFC 9221 datagram support is
 // enabled unconditionally here via quic.Config (a TLS-level setting would not
 // apply). caps bounds concurrent unauthenticated handshake windows per source
-// IP, as on the TCP tunnel listener; only its connection cap is used.
-// newIPCaps builds a fresh per-server IPCaps for each accepted Tunnel (the
-// public UDP ingress hygiene caps); its lifetime matches the Tunnel's. sessions
-// records promoted Bedrock flows as game_session rows; it is the same reporter
-// the Java game listener uses. m is the shared relay metrics handle; a nil
-// handle is a safe no-op.
+// IP, as on the TCP tunnel listener; only its connection cap is used. newIPCaps
+// builds a fresh per-server IPCaps for each accepted Tunnel (the public UDP
+// ingress hygiene caps); its lifetime matches the Tunnel's. sessions records
+// promoted Bedrock flows as game_session rows; it is the same reporter the Java
+// game listener uses. m is the shared relay metrics handle; a nil handle is a
+// safe no-op.
 func NewListener(addr string, tlsConf *tls.Config, validator Validator, caps *ipcaps.IPCaps, newIPCaps func() *ipcaps.IPCaps, sessions SessionRecorder, m *metrics.Metrics, logger *slog.Logger) (*Listener, error) {
 	quicConf := &quic.Config{EnableDatagrams: true, MaxIdleTimeout: maxIdleTimeout}
 	ln, err := quic.ListenAddr(addr, tlsConf, quicConf)
@@ -188,16 +188,15 @@ func (l *Listener) Serve(ctx context.Context) error {
 func (l *Listener) handle(ctx context.Context, conn *quic.Conn) {
 	ip := netutil.HostOf(conn.RemoteAddr())
 
-	// Per-IP concurrent cap on unauthenticated handshake windows, as on the
-	// TCP tunnel listener: each pre-auth connection holds relay resources
-	// through several handshakeDeadline-bounded phases, and a parseable
-	// TunnelHello drives a ValidateBedrockTunnel RPC to the API, so bound how
-	// many windows one source IP can hold. Over the cap is a silent close. The
-	// slot covers only the pre-auth window -- released once the handshake
-	// resolves either way; an accepted tunnel's lifetime is governed by its
-	// authenticated QUIC connection, not this cap. Over-cap rejections share
-	// the {listener="bedrock",kind="conn"} ip-cap series with the per-flow
-	// concurrent cap (tunnel.go).
+	// Per-IP concurrent cap on unauthenticated handshake windows, as on the TCP
+	// tunnel listener: each pre-auth connection holds relay resources through
+	// several handshakeDeadline-bounded phases, and a parseable TunnelHello drives
+	// a ValidateBedrockTunnel RPC to the API, so bound how many windows one source
+	// IP can hold. Over the cap is a silent close. The slot covers only the
+	// pre-auth window -- released once the handshake resolves either way; an
+	// accepted tunnel's lifetime is governed by its authenticated QUIC connection,
+	// not this cap. Over-cap rejections share the {listener="bedrock",kind="conn"}
+	// ip-cap series with the per-flow concurrent cap (tunnel.go).
 	if !l.caps.Acquire(ip) {
 		l.metrics.IPCapsReject(metrics.ListenerBedrock, metrics.CapKindConn)
 		_ = conn.CloseWithError(0, "")
@@ -279,27 +278,26 @@ func (l *Listener) handshake(ctx context.Context, conn *quic.Conn) (*Tunnel, *be
 	return tun, hello
 }
 
-// bindOrTakeover binds bedrockPort to conn, displacing any tunnel already
-// bound to that port instead of rejecting the dial (takeover semantics): a
-// hello reaches here only after passing
-// ValidateBedrockTunnel, so displacing a stale connection is not a new auth
-// surface, and only the live tunnels index is consulted -- no server table.
-// The whole displace-then-bind-then-register sequence (including bind's
-// OS-level ListenPacket) runs under l.mu, so l.mu serializes any two
-// concurrent hellos for the same port: they never reach the OS-level bind at
-// once. The second blocks on l.mu, then when it proceeds it sees the first's
-// tunnel as the current occupant and displaces it in turn -- one takeover
-// after another, never both binding the port simultaneously.
+// bindOrTakeover binds bedrockPort to conn, displacing any tunnel already bound
+// to that port instead of rejecting the dial (takeover semantics): a hello
+// reaches here only after passing ValidateBedrockTunnel, so displacing a stale
+// connection is not a new auth surface, and only the live tunnels index is
+// consulted -- no server table. The whole displace-then-bind-then-register
+// sequence (including bind's OS-level ListenPacket) runs under l.mu, so l.mu
+// serializes any two concurrent hellos for the same port: they never reach the
+// OS-level bind at once. The second blocks on l.mu, then when it proceeds it
+// sees the first's tunnel as the current occupant and displaces it in turn --
+// one takeover after another, never both binding the port simultaneously.
 func (l *Listener) bindOrTakeover(bedrockPort uint32, serverID string, conn *quic.Conn, caps *ipcaps.IPCaps) (*Tunnel, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
 	displaced := false
 	if old, ok := l.tunnels[bedrockPort]; ok {
-		// close is idempotent (sync.Once), so this races harmlessly with
-		// old's own natural teardown. It also unblocks old's pumps (closed UDP
-		// socket, closed QUIC connection), so its run() returns. It must run
-		// before bind below so the UDP port is free to rebind.
+		// close is idempotent (sync.Once), so this races harmlessly with old's own
+		// natural teardown. It also unblocks old's pumps (closed UDP socket, closed
+		// QUIC connection), so its run() returns. It must run before bind below so
+		// the UDP port is free to rebind.
 		old.close("displaced by new connection")
 		displaced = true
 	}

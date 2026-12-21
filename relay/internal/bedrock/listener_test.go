@@ -333,10 +333,10 @@ func TestListenerTakeoverDisplacesStaleConnection(t *testing.T) {
 	sendAndExpectDatagram(t, udpAddr, newConn, []byte("post-takeover"), starvationBudget)
 }
 
-// TestListenerInvalidHelloDoesNotDisplace covers the non-hijack requirement:
-// an invalid hello for a bound port must be rejected like any invalid hello,
-// without touching the existing tunnel -- takeover is gated by the
-// same ValidateBedrockTunnel call as any other bind, not a new auth surface.
+// TestListenerInvalidHelloDoesNotDisplace covers the non-hijack requirement: an
+// invalid hello for a bound port must be rejected like any invalid hello,
+// without touching the existing tunnel -- takeover is gated by the same
+// ValidateBedrockTunnel call as any other bind, not a new auth surface.
 func TestListenerInvalidHelloDoesNotDisplace(t *testing.T) {
 	validator := &fakeValidator{valid: true}
 	ln, stop := newTestListener(t, validator)

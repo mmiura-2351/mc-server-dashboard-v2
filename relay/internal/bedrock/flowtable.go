@@ -32,22 +32,22 @@ type flowEntry struct {
 	addr     *net.UDPAddr
 	lastSeen time.Time
 
-	// pingWindowStart / pingCount rate-limit forwarded RakNet unconnected-pings
-	// on this flow within a fixed one-second window (AllowPing), mirroring the
-	// per-IP rate window in relay/internal/ipcaps. This bounds the relay's
-	// reflection/amplification exposure on a single continuously-refreshed
-	// flow, which the per-IP caps -- gating only new-flow creation -- do not.
+	// pingWindowStart / pingCount rate-limit forwarded RakNet unconnected-pings on
+	// this flow within a fixed one-second window (AllowPing), mirroring the per-IP
+	// rate window in relay/internal/ipcaps. This bounds the relay's
+	// reflection/amplification exposure on a single continuously-refreshed flow,
+	// which the per-IP caps -- gating only new-flow creation -- do not.
 	pingWindowStart time.Time
 	pingCount       uint32
 
 	// ingress counts CONNECTED client->worker datagrams (RakNet FLAG_VALID, first
-	// byte >= 0x80) observed on this flow via Lookup. Offline packets
-	// (unconnected ping/pong, the connection handshake) refresh the flow but do
-	// not count, so a client re-pinging a pinned server never promotes. Once
-	// ingress reaches flowPromoteThreshold the flow is a real connection and the
-	// relay reports it to the API as a live session. promoted
-	// records that Start has already fired; sessionID is the reporter-minted id,
-	// set by Promote, so Evict / Drain can End the matching session.
+	// byte >= 0x80) observed on this flow via Lookup. Offline packets (unconnected
+	// ping/pong, the connection handshake) refresh the flow but do not count, so a
+	// client re-pinging a pinned server never promotes. Once ingress reaches
+	// flowPromoteThreshold the flow is a real connection and the relay reports it
+	// to the API as a live session. promoted records that Start has already fired;
+	// sessionID is the reporter-minted id, set by Promote, so Evict / Drain can
+	// End the matching session.
 	ingress   uint32
 	promoted  bool
 	sessionID string
@@ -68,13 +68,13 @@ func NewFlowTable(idleTTL time.Duration, now func() time.Time) *FlowTable {
 }
 
 // Lookup returns the existing flow id for addr and refreshes its idle deadline.
-// counts marks whether this datagram advances session promotion -- true only for
-// connected RakNet datagrams (FLAG_VALID, first byte >= 0x80); offline packets
-// (unconnected ping/pong, the connection handshake) refresh the flow but must
-// not promote it, so a client re-pinging a pinned server never mints a phantom
-// session. ok is false when addr has no flow yet -- the caller
-// (after applying any admission checks, e.g. ipcaps) creates one via Create.
-// promote is true on the single connected datagram that carries the flow across
+// counts marks whether this datagram advances session promotion -- true only
+// for connected RakNet datagrams (FLAG_VALID, first byte >= 0x80); offline
+// packets (unconnected ping/pong, the connection handshake) refresh the flow
+// but must not promote it, so a client re-pinging a pinned server never mints a
+// phantom session. ok is false when addr has no flow yet -- the caller (after
+// applying any admission checks, e.g. ipcaps) creates one via Create. promote
+// is true on the single connected datagram that carries the flow across
 // flowPromoteThreshold; the caller then mints a session id (outside this lock)
 // and stores it back via Promote.
 func (t *FlowTable) Lookup(addr *net.UDPAddr, counts bool) (id uint32, ok, promote bool) {
@@ -128,9 +128,9 @@ func (t *FlowTable) Create(addr *net.UDPAddr, counts bool) uint32 {
 
 // Promote records that the flow with id has been reported to the session
 // reporter as a live session, storing the reporter-minted sessionID so a later
-// Evict or Drain can End it. The caller decides to promote
-// under Lookup's lock but calls the reporter (to mint the id) outside it, then
-// stores the id here. It is a no-op if the flow no longer exists.
+// Evict or Drain can End it. The caller decides to promote under Lookup's lock
+// but calls the reporter (to mint the id) outside it, then stores the id here.
+// It is a no-op if the flow no longer exists.
 func (t *FlowTable) Promote(id uint32, sessionID string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -207,10 +207,10 @@ func (t *FlowTable) Evict() (addrs []*net.UDPAddr, endedSessions []string) {
 // that had been promoted (so tunnel teardown can End sessions still open when
 // the tunnel goes away) plus the total number of flows removed (so teardown can
 // decrement the active-flows metric and not leak the gauge). Removing the
-// entries outright -- rather than only clearing the
-// promoted flag -- keeps a concurrent or later Evict from also surfacing the
-// same flow: both paths run under this lock, so each flow (and each promoted
-// session) is surfaced by exactly one of them.
+// entries outright -- rather than only clearing the promoted flag -- keeps a
+// concurrent or later Evict from also surfacing the same flow: both paths run
+// under this lock, so each flow (and each promoted session) is surfaced by
+// exactly one of them.
 func (t *FlowTable) Drain() (endedSessions []string, removed int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
