@@ -226,8 +226,8 @@ else
 fi
 
 # ── 2. Resolve the ref, then preflight ───────────────────────────────────────
-# The preflight checks the commit the ref resolves to, and step 2b moves the
-# checkout to that same commit.
+# The rollback guard and the preflight check the commit the ref resolves to, and
+# step 2b moves the checkout to that same commit.
 echo "deploy: fetching and resolving ${ref}..."
 if ! deploy_ref_resolve "$ref"; then
 	echo "deploy: ${deploy_ref_reason}" >&2
@@ -235,10 +235,19 @@ if ! deploy_ref_resolve "$ref"; then
 fi
 target_sha="$deploy_ref_sha"
 
+if ! deploy_ref_check_rollback "$ref" "$target_sha" "$STAMP_FILE"; then
+	echo "deploy: ${deploy_ref_reason}" >&2
+	if [ "${MCSD_ALLOW_ROLLBACK:-}" != "1" ]; then
+		echo "  To deploy it anyway, set MCSD_ALLOW_ROLLBACK=1." >&2
+		exit 1
+	fi
+	echo "deploy: MCSD_ALLOW_ROLLBACK=1 is set -- deploying it anyway." >&2
+fi
+
 scripts/deploy_preflight.sh "$ref" "$target_sha"
 
 # ── 2b. Move the checkout to the ref ─────────────────────────────────────────
-echo "deploy: checking out ${ref} (${target_sha:0:7}) on 'main'..."
+echo "deploy: checking out ${ref} (${target_sha:0:7})..."
 if ! deploy_ref_checkout "$target_sha"; then
 	echo "deploy: ${deploy_ref_reason}" >&2
 	exit 1

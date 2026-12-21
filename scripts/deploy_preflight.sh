@@ -7,7 +7,8 @@
 # and 9). Agent sessions have repeatedly left it off `main` (#432), so a rebuild
 # would silently ship a stray branch or detached HEAD. Run this before any
 # `docker compose up -d --build`; it refuses (exit 1) when the checkout is not on
-# `main`, when the working tree is dirty, when the db-data volume holds a
+# `main` or on the detached HEAD a hotfix deploy leaves (below), when the working
+# tree is dirty, when the db-data volume holds a
 # PostgreSQL cluster older than the major the incoming revision deploys (#2133),
 # or when the filesystem holding the seaweedfs-data volume has less free space
 # than the minimum the incoming revision gives SeaweedFS (#4204).
@@ -39,8 +40,38 @@ cd "$repo_root"
 
 fail=0
 
+# The incoming revision, not HEAD: this runs BEFORE the checkout moves, so the
+# tree still holds the revision already deployed and comparing against it would
+# never refuse anything. scripts/pg_major_upgrade.sh resolves HEAD
+# instead, because it runs AFTER the checkout moved -- see the header of
+# scripts/pg_cluster_lib.sh. Resolved once, so the checks below read the same
+# revision.
+incoming_ref="${1:-main}"
+incoming_revision="${2:-}"
+incoming_reason=""
+if [ -z "$incoming_revision" ]; then
+	if deploy_ref_resolve "$incoming_ref"; then
+		incoming_revision="$deploy_ref_sha"
+	else
+		incoming_reason="$deploy_ref_reason"
+	fi
+fi
+
+# A hotfix tag, which origin/main does not contain, is deployed on a detached
+# HEAD (scripts/deploy_ref.sh). The checkout that deploy leaves is accepted: a
+# detached HEAD at the commit the stamp names, or, when the deploy failed before
+# it stamped, at the incoming revision, which a re-run of it checks out again.
 branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || echo "")"
-if [ "$branch" != "main" ]; then
+head="$(git rev-parse --verify --quiet HEAD 2>/dev/null || echo "")"
+stamp=""
+if [ -f .last-deploy-sha ]; then
+	read -r stamp < .last-deploy-sha || true
+fi
+where="'main'"
+if [ -z "$branch" ] && [ -n "$head" ] &&
+	{ [ "$head" = "$stamp" ] || [ "$head" = "$incoming_revision" ]; }; then
+	where="detached HEAD at ${head:0:7}"
+elif [ "$branch" != "main" ]; then
 	ref="${branch:-detached HEAD ($(git rev-parse --short HEAD 2>/dev/null || echo unknown))}"
 	echo "deploy preflight: checkout is on '${ref}', not 'main'." >&2
 	echo "  The deploy source must be 'main'. Restore it: git checkout main" >&2
@@ -265,23 +296,6 @@ print(value)
 	esac
 }
 
-# The incoming revision, not HEAD: this runs BEFORE the checkout moves, so the
-# tree still holds the revision already deployed and comparing against it would
-# never refuse anything. scripts/pg_major_upgrade.sh resolves HEAD
-# instead, because it runs AFTER the checkout moved -- see the header of
-# scripts/pg_cluster_lib.sh. Resolved once, so both checks below read the same
-# revision.
-incoming_ref="${1:-main}"
-incoming_revision="${2:-}"
-incoming_reason=""
-if [ -z "$incoming_revision" ]; then
-	if deploy_ref_resolve "$incoming_ref"; then
-		incoming_revision="$deploy_ref_sha"
-	else
-		incoming_reason="$deploy_ref_reason"
-	fi
-fi
-
 check_postgres_major || fail=1
 check_store_free_space || fail=1
 
@@ -290,4 +304,4 @@ if [ "$fail" -ne 0 ]; then
 	exit 1
 fi
 
-echo "deploy preflight: on clean 'main' -- ok to build.${pg_skipped:+ (Postgres version check skipped -- see above.)}${store_skipped:+ (Object store free-space check skipped -- see above.)}"
+echo "deploy preflight: on clean ${where} -- ok to build.${pg_skipped:+ (Postgres version check skipped -- see above.)}${store_skipped:+ (Object store free-space check skipped -- see above.)}"

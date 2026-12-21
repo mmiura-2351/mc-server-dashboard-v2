@@ -699,5 +699,67 @@ echo "=== deploy_preflight incoming revision of a REF deploy ==="
 
 # ---------------------------------------------------------------------------
 echo
+echo "=== deploy_preflight after a hotfix deploy ==="
+
+# Run the preflight as scripts/update.sh does, with the REF and its commit.
+#   run_preflight_ref <base> <ref> <sha>
+run_preflight_ref() {
+	local base="$1" ref="$2" sha="$3"
+	exit_code=0
+	output="$(
+		cd "$base/repo" || exit 99
+		env PATH="$base/bin:$PATH" bash "$SCRIPT" "$ref" "$sha" 2>&1
+	)" || exit_code=$?
+}
+
+# --- 24. The detached HEAD a hotfix deploy leaves is accepted, and no other ---
+# The hotfix's commit is not on main. Its deploy leaves the checkout detached
+# there, and stamps it once `docker compose up` succeeds. The next preflight
+# accepts that checkout: at the stamp, when it deploys main, and with no stamp,
+# when it re-runs the hotfix deploy that failed before stamping. A detached HEAD
+# at any other commit is refused. The stamp is gitignored in the repository, so
+# it is excluded here.
+{
+	base="$(make_fixture)"
+	repo="$base/repo"
+	main_sha="$(git -C "$repo" rev-parse HEAD)"
+	echo ".last-deploy-sha" >> "$repo/.git/info/exclude"
+	git -C "$repo" checkout -q --detach
+	git -C "$repo" commit -q --allow-empty -m "hotfix"
+	hotfix_sha="$(git -C "$repo" rev-parse HEAD)"
+
+	echo "$hotfix_sha" > "$repo/.last-deploy-sha"
+	run_preflight_ref "$base" main "$main_sha"
+	if [ "$exit_code" -eq 0 ]; then
+		ok "detached at the stamped hotfix, deploying main: allowed"
+	else
+		fail_test "detached at the stamped hotfix, deploying main: expected exit 0, got $exit_code -- $output"
+	fi
+
+	rm "$repo/.last-deploy-sha"
+	run_preflight_ref "$base" v0.1.1 "$hotfix_sha"
+	if [ "$exit_code" -eq 0 ]; then
+		ok "detached at the hotfix, no stamp, re-deploying it: allowed"
+	else
+		fail_test "detached at the hotfix, no stamp, re-deploying it: expected exit 0, got $exit_code -- $output"
+	fi
+
+	echo "$hotfix_sha" > "$repo/.last-deploy-sha"
+	git -C "$repo" commit -q --allow-empty -m "stray"
+	run_preflight_ref "$base" main "$main_sha"
+	if [ "$exit_code" -ne 0 ]; then
+		ok "detached at another commit: refused"
+	else
+		fail_test "detached at another commit: expected a refusal, got exit 0 -- $output"
+	fi
+	case "$output" in
+		*"checkout is on 'detached HEAD"*"not 'main'"*) ok "detached at another commit: the refusal names the detached HEAD" ;;
+		*) fail_test "detached at another commit: the refusal does not name the detached HEAD -- $output" ;;
+	esac
+	rm -rf "$base"
+}
+
+# ---------------------------------------------------------------------------
+echo
 echo "Results: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
