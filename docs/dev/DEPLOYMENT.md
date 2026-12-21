@@ -2247,10 +2247,13 @@ A release tag that origin/main's history does not contain, a hotfix
 the tag instead, and `main` stays where it was. The post-checkout hook's
 override (`MCSD_ALLOW_PRIMARY_BRANCH=1`) is set for that one checkout, so the
 hook prints its notice and leaves the checkout there. The next preflight accepts
-a detached HEAD at the commit `.last-deploy-sha` names, or at the commit that
-deploy resolves `REF` to, which a hotfix deploy that failed before it stamped
-leaves behind; it still refuses a detached HEAD anywhere else. A deploy of
-`main`, or of a tag on its history, puts the checkout back on `main`.
+a detached HEAD at the commit `.last-deploy-sha` names. After a hotfix deploy
+that failed before it stamped, it also accepts one at the hotfix commit the next
+deploy resolves `REF` to, so the re-run the failure message names goes ahead. It
+refuses a detached HEAD anywhere else. From the stamped hotfix, a deploy of
+`main`, or of a tag on its history, puts the checkout back on `main`. To give up
+a hotfix deploy that failed before it stamped and deploy something else, run
+`git checkout main` first.
 
 Every `make update` and `make deploy`, with or without `REF`, starts with that
 fetch. Where `timeout` (coreutils) is installed, it is cut off after 120 s, and

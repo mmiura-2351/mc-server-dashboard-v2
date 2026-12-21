@@ -717,12 +717,14 @@ run_preflight_ref() {
 # there, and stamps it once `docker compose up` succeeds. The next preflight
 # accepts that checkout: at the stamp, when it deploys main, and with no stamp,
 # when it re-runs the hotfix deploy that failed before stamping. A detached HEAD
-# at any other commit is refused. The stamp is gitignored in the repository, so
-# it is excluded here.
+# at any other commit is refused, origin/main's tip included when main is
+# deployed. The callers fetch origin/main before the preflight, and the stamp is
+# gitignored in the repository, so it is excluded here.
 {
 	base="$(make_fixture)"
 	repo="$base/repo"
 	main_sha="$(git -C "$repo" rev-parse HEAD)"
+	git -C "$repo" fetch -q origin main
 	echo ".last-deploy-sha" >> "$repo/.git/info/exclude"
 	git -C "$repo" checkout -q --detach
 	git -C "$repo" commit -q --allow-empty -m "hotfix"
@@ -746,16 +748,21 @@ run_preflight_ref() {
 
 	echo "$hotfix_sha" > "$repo/.last-deploy-sha"
 	git -C "$repo" commit -q --allow-empty -m "stray"
-	run_preflight_ref "$base" main "$main_sha"
-	if [ "$exit_code" -ne 0 ]; then
-		ok "detached at another commit: refused"
-	else
-		fail_test "detached at another commit: expected a refusal, got exit 0 -- $output"
-	fi
-	case "$output" in
-		*"checkout is on 'detached HEAD"*"not 'main'"*) ok "detached at another commit: the refusal names the detached HEAD" ;;
-		*) fail_test "detached at another commit: the refusal does not name the detached HEAD -- $output" ;;
-	esac
+	stray_sha="$(git -C "$repo" rev-parse HEAD)"
+	for stray in "$stray_sha" "$main_sha"; do
+		[ "$stray" = "$main_sha" ] && label="origin/main's tip" || label="another commit"
+		git -C "$repo" checkout -q --detach "$stray"
+		run_preflight_ref "$base" main "$main_sha"
+		if [ "$exit_code" -ne 0 ]; then
+			ok "detached at $label, deploying main: refused"
+		else
+			fail_test "detached at $label, deploying main: expected a refusal, got exit 0 -- $output"
+		fi
+		case "$output" in
+			*"checkout is on 'detached HEAD"*"not 'main'"*) ok "detached at $label: the refusal names the detached HEAD" ;;
+			*) fail_test "detached at $label: the refusal does not name the detached HEAD -- $output" ;;
+		esac
+	done
 	rm -rf "$base"
 }
 

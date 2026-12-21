@@ -60,7 +60,8 @@ fi
 # A hotfix tag, which origin/main does not contain, is deployed on a detached
 # HEAD (scripts/deploy_ref.sh). The checkout that deploy leaves is accepted: a
 # detached HEAD at the commit the stamp names, or, when the deploy failed before
-# it stamped, at the incoming revision, which a re-run of it checks out again.
+# it stamped, at the incoming revision off origin/main, which a re-run of it
+# checks out again.
 branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || echo "")"
 head="$(git rev-parse --verify --quiet HEAD 2>/dev/null || echo "")"
 stamp=""
@@ -69,7 +70,9 @@ if [ -f .last-deploy-sha ]; then
 fi
 where="'main'"
 if [ -z "$branch" ] && [ -n "$head" ] &&
-	{ [ "$head" = "$stamp" ] || [ "$head" = "$incoming_revision" ]; }; then
+	{ [ "$head" = "$stamp" ] ||
+		{ [ "$head" = "$incoming_revision" ] &&
+			! git merge-base --is-ancestor "$head" refs/remotes/origin/main 2>/dev/null; }; }; then
 	where="detached HEAD at ${head:0:7}"
 elif [ "$branch" != "main" ]; then
 	ref="${branch:-detached HEAD ($(git rev-parse --short HEAD 2>/dev/null || echo unknown))}"
