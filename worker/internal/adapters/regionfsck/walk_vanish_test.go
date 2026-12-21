@@ -82,7 +82,7 @@ func TestWalkerSkipsADirectoryThatVanishedAfterTheListing(t *testing.T) {
 
 // A directory removed after the walk opened it and before the walk lists it makes
 // the listing fail with ENOENT, which is skipped and counted like the same removal
-// before the open (issue #4820).
+// before the open.
 func TestWalkerSkipsADirectoryRemovedBetweenItsOpenAndItsListing(t *testing.T) {
 	root := tornThenHealthy(t)
 	orig := openAt

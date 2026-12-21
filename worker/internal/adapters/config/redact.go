@@ -2,17 +2,17 @@ package config
 
 import "log/slog"
 
-// maskedSecret is the placeholder logged in place of any secret value, so a
-// secret is never echoed (CONFIGURATION.md Section 3, NFR-OBS-1). The "set" /
-// "unset" distinction stays useful for diagnosing missing configuration without
-// revealing the value.
+// secretSet and secretUnset are the placeholders logged in place of any secret
+// value, so a secret is never echoed (CONFIGURATION.md Section 3, NFR-OBS-1).
+// The "set" / "unset" distinction stays useful for diagnosing missing
+// configuration without revealing the value.
 const (
 	secretSet   = "***set***"
 	secretUnset = "***unset***"
 )
 
 // LogValue implements slog.LogValuer so a Config can be logged structurally with
-// every secret masked. Use it instead of logging the Config directly.
+// every secret masked.
 func (c Config) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.Group("api",
