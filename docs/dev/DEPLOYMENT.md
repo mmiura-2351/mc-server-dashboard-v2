@@ -2222,11 +2222,13 @@ starts the stack, stamps the started revision, and runs a post-deploy
 
 **Deploying a release:** `make update` follows `main`. `make update REF=vX.Y.Z`
 (or `REF=vX.Y.Z-rc.N`, and `make deploy REF=...` alike) deploys that release
-tag instead. It rebuilds every component from the tag, with the tag itself as
-the version the builds stamp, unless the stack already runs that release: its
-commit stamped and its tag in `.last-deploy-version` ("The three deploy
-records" below). A stack built from `main` on the tag's commit is still rebuilt
-once, so the worker restart bounces running MC servers then. A repeat
+tag instead, with the tag itself as the version the builds stamp. `make update`
+rebuilds every component from the tag unless the stack already runs that
+release: its commit stamped and its tag in `.last-deploy-version` ("The three
+deploy records" below). `make deploy` has no change detection: it always
+rebuilds all three, so the worker restart bounces running MC servers on every
+run. A stack built from `main` on the tag's commit is still rebuilt once by
+`make update`, so the worker restart bounces running MC servers then. A repeat
 `make update REF=<the same tag>` builds nothing, as a repeat on `main` does; after
 a failed healthcheck it re-starts and re-checks the stack, and the failure
 message names that command. `scripts/deploy_ref.sh`
