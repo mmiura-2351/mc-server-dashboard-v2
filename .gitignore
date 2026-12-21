@@ -7,12 +7,14 @@ scripts/__pycache__/
 scripts/*.py[cod]
 
 # Written by scripts/deploy.sh and scripts/update.sh: the revision the running
-# stack was built and started from, and whether that revision passed the
-# post-deploy healthcheck. Separate files because they are separate facts -- a
-# stack that started but never answered /api/healthz is still running the new
-# revision, which is what change detection diffs against (#2311).
+# stack was built and started from, whether that revision passed the
+# post-deploy healthcheck, and the release tag its images were built with.
+# Separate files because they are separate facts -- a stack that started but
+# never answered /api/healthz is still running the new revision, which is what
+# change detection diffs against.
 .last-deploy-sha
 .last-deploy-health
+.last-deploy-version
 
 # Written by scripts/pg_major_upgrade.sh while the db-data volume has been
 # released and the new cluster is not yet restored; removed once it is. Its
