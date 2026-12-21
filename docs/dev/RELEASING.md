@@ -101,6 +101,12 @@ Both `worker/cmd/worker/main.go` and `relay/cmd/relay/main.go` declare
 `-ldflags` (or a compose build without the arg) keeps the `0.0.0-dev`
 fallback, which is correct for local development.
 
+`make update` and `make deploy` fetch the tags from origin before they build
+(`scripts/deploy_ref.sh`), so a build at a tagged commit takes the tag as its
+version rather than a bare SHA. `make update REF=vX.Y.Z` deploys that release
+instead of `main` and rebuilds every component from it
+([`DEPLOYMENT.md`](DEPLOYMENT.md) Section 9).
+
 **Alternatives considered and rejected:**
 
 - *A top-level `VERSION` file as the authority.* Adds a bump-and-commit step

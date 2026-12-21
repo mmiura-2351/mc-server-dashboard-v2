@@ -223,11 +223,12 @@ is dirty, then build:
 ```
 
 **Automated path:** `make deploy` (`scripts/deploy.sh`) wraps the above with
-interactive `.env` generation (first run), a `git pull --ff-only origin main` to
-fetch the latest revision, image builds, a `.last-deploy-sha` stamp for
-selective rebuilds, and a post-deploy `/api/healthz` check whose verdict lands
-in `.last-deploy-health` (Section 9, "The two deploy records"). Prefer it over
-the manual commands; use `make update` for subsequent upgrades (Section 9).
+interactive `.env` generation (first run), a move of the checkout to the latest
+`main` (`make deploy REF=vX.Y.Z` deploys a release tag instead, Section 9),
+image builds, a `.last-deploy-sha` stamp for selective rebuilds, and a
+post-deploy `/api/healthz` check whose verdict lands in `.last-deploy-health`
+(Section 9, "The two deploy records"). Prefer it over the manual commands; use
+`make update` for subsequent upgrades (Section 9).
 
 This builds the `api` and `worker` images, starts `db`, runs `migrate` to apply
 the schema, then starts `api` and `worker`. Check status and logs:
@@ -2211,11 +2212,23 @@ for any new code is in place before the worker starts emitting it.
 >   # expect: your own public address, not 10.61.47.2
 >   ```
 
-**Automated path:** `make update` (`scripts/update.sh`) runs the preflight, pulls,
-detects which components changed since the last deploy (via `.last-deploy-sha`),
-rebuilds only what changed (api before worker — worker restart bounces running MC
-servers), starts the stack, stamps the started revision, and runs a post-deploy
+**Automated path:** `make update` (`scripts/update.sh`) resolves the ref to
+deploy, runs the preflight against it, moves the checkout there, detects which
+components changed since the last deploy (via `.last-deploy-sha`), rebuilds only
+what changed (api before worker — worker restart bounces running MC servers),
+starts the stack, stamps the started revision, and runs a post-deploy
 `/api/healthz` check. Use `FORCE=1` to rebuild all components unconditionally.
+
+**Deploying a release:** `make update` follows `main`. `make update REF=vX.Y.Z`
+(or `REF=vX.Y.Z-rc.N`, and `make deploy REF=...` alike) deploys that release
+tag instead, and rebuilds every component whenever the tag's commit is not the
+stamped one, so each one carries the release's version. `scripts/deploy_ref.sh`
+fetches `main` and the tags from origin and resolves `REF` to one commit: the
+preflight checks that commit, and `git checkout -B main <commit>` moves the
+checkout to it, which stays on branch `main`. Before anything is built it
+refuses a `REF` that is neither `main` nor a release tag on origin, a tag that
+origin/main's history does not contain, and a local `main` with commits
+origin/main lacks.
 
 ### An API stop during a scheduled backup
 
@@ -2619,36 +2632,37 @@ container was replaced, so the existing stamp still describes what is running.
 > `scripts/deploy_preflight.sh` detects a pending major bump and refuses the
 > deploy, so `make update` stops before it takes the stack down, and names the
 > script below. The preflight runs from the already-checked-out revision (it
-> validates before the pull), so it enforces only the checks that revision
-> carries. The procedure below is written for the `postgres:17` → `postgres:18`
-> case; substitute the majors for any other bump.
+> validates before the checkout moves), so it enforces only the checks that
+> revision carries. The procedure below is written for the `postgres:17` →
+> `postgres:18` case; substitute the majors for any other bump.
 >
 > **Take the dump while the stack is still running `postgres:17` — before
 > `docker compose up` swaps the image.** The `postgres:18` image ships no
 > PostgreSQL 17 binary, so once the new container is in place there is no
-> supported way to read the old volume. **`git pull` is not that moment**: it
-> rewrites files on disk and nothing else, and the running `db` container keeps
-> serving the image it was started from until a `docker compose up` recreates it.
-> That is what makes the order below safe.
+> supported way to read the old volume. **Moving the checkout is not that
+> moment**: it rewrites files on disk and nothing else, and the running `db`
+> container keeps serving the image it was started from until a `docker compose
+> up` recreates it. That is what makes the order below safe.
 >
 > **Primary path — `scripts/pg_major_upgrade.sh`.** Three commands, from the repo
 > root, on a clean `main`, with the old stack still up:
 >
 > ```sh
-> git pull --ff-only origin main   # 1. how you obtain the script and the new image
+> ./scripts/deploy_ref.sh <REF>    # 1. how you obtain the script and the new image
 > ./scripts/pg_major_upgrade.sh    # 2. exits 0 doing nothing unless an upgrade is pending
-> docker compose up -d --build     # 3. only once step 2 exited 0
+> make update REF=<REF>            # 3. only once step 2 exited 0
 > ```
 >
-> The pull comes first because it has to: the script validates the revision it
-> runs from, so running it before the pull leaves it validating the revision
-> you are replacing — it reports `nothing to do` and tells you to pull. It is
+> `<REF>` is `main`, or the release tag you deploy. Step 1 comes first because
+> it has to: the script validates the revision it runs from, so running it
+> before step 1 leaves it validating the revision you are replacing — it
+> reports `nothing to do` and tells you to take the new revision. It is
 > safe in either order for the *data* — see the paragraph above. That sequence
 > is the same on every upgrade, major or not: step 2 is a no-op when nothing is
 > pending.
 >
-> **Already pulled, or already brought the stack up?** Nothing is lost either
-> way. A pull on its own leaves the running stack exactly as it was — pick the
+> **Already ran step 1, or brought the stack up?** Nothing is lost either
+> way. Step 1 on its own leaves the running stack exactly as it was — pick the
 > sequence up at step 2. If the stack was brought up on the new image without
 > the preflight (a plain `docker compose up`, or an update that skipped it), the
 > `db` container is now `postgres:18` aborting on a PostgreSQL 17 volume and
@@ -2675,7 +2689,7 @@ container was replaced, so the existing stamp still describes what is running.
 > already restarted onto `postgres:18` — stops the writers, and takes the dump,
 > then **verifies it**, on `pg_dumpall`'s own exit status *and* PostgreSQL's
 > end-of-dump marker, before anything destructive happens. Everything it
-> validates comes from `HEAD`, the revision you just pulled and the one step 3
+> validates comes from `HEAD`, the revision of step 1 and the one step 3
 > deploys, so no push landing on `main` mid-run can make it restore into an image
 > it never checked. It archives the old volume to a host-side tarball and lists
 > that tarball back, and only then removes the volume; the PostgreSQL 18 `db`
@@ -2697,7 +2711,7 @@ container was replaced, so the existing stamp still describes what is running.
 > the cluster it started on, on a checkout that runs it.
 >
 > One line of that recovery block is worth knowing about in advance: it checks
-> out **a different revision than the one you just pulled**, because bringing the
+> out **a different revision than step 1 checked out**, because bringing the
 > old data back means bringing back a `compose.yaml` that pins the old major.
 > Your checkout is on the new revision by then, and nothing on the host reliably
 > records which revision the running stack was built from (`.last-deploy-sha` is
@@ -2721,7 +2735,7 @@ container was replaced, so the existing stamp still describes what is running.
 > the file — you do not need the original run's output still on screen. The
 > recovery instructions tell you when to delete it.
 >
-> Finish with `docker compose up -d --build`, then log in and check that servers,
+> Finish with step 3, then log in and check that servers,
 > backups, and snapshots resolve.
 >
 > **Manual fallback.** The same sequence by hand, including the two checks the

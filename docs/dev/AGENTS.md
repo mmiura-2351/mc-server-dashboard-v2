@@ -33,6 +33,11 @@ rebuild ships.
   - **In-progress `git rebase` / `bisect` / `cherry-pick` / `merge`** — the
     hook exits silently (these invoke `post-checkout` internally; restoring
     mid-operation would corrupt them).
+- A deploy of a release (`make update REF=vX.Y.Z`) moves the root's local
+  `main` to the release's commit with `git checkout -B main <commit>`, so it
+  can sit behind origin/main, and so does a branch started from it. The root
+  stays on `main` and the hook does nothing. Start new work from
+  `origin/main`.
 - Do not run `docker compose`, stop containers, or rebuild images as a side
   effect of development work — that operates the live stack. Deployment is
   its own task ([`DEPLOYMENT.md`](DEPLOYMENT.md)).
