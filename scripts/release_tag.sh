@@ -12,9 +12,17 @@
 #       notes_start=<tag>
 #     <tag> there is the tag the generated notes start from: the previous final
 #     release for a final tag, the highest lower tag for an rc. It is empty when
-#     no final release lies below <tag>, an rc's included: the notes since the
+#     no final release lies below <tag>, for an rc too: the notes since the
 #     first commit are too long for a release body, so the body is then the
 #     annotated tag's message.
+#
+#   release_tag.sh next-version <previous-release> [<labels-file>]
+#     Prints the version the next release takes after <previous-release>, a
+#     0.x final release: MINOR goes up when a PR merged since then carries
+#     `breaking`, PATCH otherwise. <labels-file> holds one line per merged PR,
+#     its labels separated by spaces. Without it, the PRs are those whose
+#     squash commits lie in <previous-release>..origin/main (run `git fetch
+#     origin` first), and their labels are read through `gh api`.
 #
 # Exit code: 0 = success, 1 = refused (the reason is on stderr), 2 = usage.
 set -euo pipefail
@@ -85,14 +93,49 @@ check() {
   fi
 }
 
+next_version() {
+  local previous="$1" labels="" prs n minor patch
+  if [[ ! "$previous" =~ ^v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+    echo "next-version: '${previous}' is not a 0.x final release tag (v0.Y.Z); the version rule covers 0.x only (docs/dev/RELEASING.md Section 4.3)." >&2
+    exit 1
+  fi
+  minor="${BASH_REMATCH[1]}"
+  patch="${BASH_REMATCH[2]}"
+  if (( $# > 1 )); then
+    labels="$(cat "$2")"
+  else
+    # A squash commit's subject ends with its PR number: "Title (#N)".
+    prs="$(git log --first-parent --format=%s "${previous}..origin/main" | sed -n 's/.*(#\([0-9][0-9]*\))$/\1/p')"
+    for n in $prs; do
+      labels+="$(gh api "repos/{owner}/{repo}/pulls/${n}" --jq '[.labels[].name] | join(" ")')"$'\n'
+    done
+  fi
+
+  if grep -qE '(^|[[:space:]])breaking([[:space:]]|$)' <<< "$labels"; then
+    echo "v0.$((minor + 1)).0"
+  else
+    echo "v0.${minor}.$((patch + 1))"
+  fi
+}
+
+usage() {
+  echo "usage: $0 check <tag> [<tags-file>]" >&2
+  echo "       $0 next-version <previous-release> [<labels-file>]" >&2
+  exit 2
+}
+
 case "${1:-}" in
   check)
-    (( $# >= 2 && $# <= 3 )) || { echo "usage: $0 check <tag> [<tags-file>]" >&2; exit 2; }
+    (( $# >= 2 && $# <= 3 )) || usage
     shift
     check "$@"
     ;;
+  next-version)
+    (( $# >= 2 && $# <= 3 )) || usage
+    shift
+    next_version "$@"
+    ;;
   *)
-    echo "usage: $0 check <tag> [<tags-file>]" >&2
-    exit 2
+    usage
     ;;
 esac
