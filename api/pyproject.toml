@@ -62,7 +62,7 @@ dependencies = [
     # CONFIGURATION.md Section 5.3). argon2 is the default selector; bcrypt is
     # the alternative. Both released well outside the 7-day cooldown (Section 3).
     "argon2-cffi>=25.1.0,<26",          # 2025-06-03
-    "bcrypt>=5.0.0,<6",                 # 2025-09-25
+    "bcrypt>=5.1.0,<6",                 # 2025-09-25
     # JWT access-token signing/verification behind the TokenService Port
     # (FR-AUTH-2, CONFIGURATION.md Section 5.3). 2.15.1 (2026-09-28) is outside
     # the 7-day cooldown (Section 3); cap the next major. The floor is a security
