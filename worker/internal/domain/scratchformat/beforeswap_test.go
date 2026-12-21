@@ -15,7 +15,7 @@ import (
 )
 
 // The transfer adapter and the instance manager agree on how a hydrate says it failed
-// before its swap (issue #4041): a pull or an unpack the real client refuses reaches the
+// before its swap: a pull or an unpack the real client refuses reaches the
 // API as a TRANSFER_FAILED whose swap began is false.
 func TestAHydrateThatFailedBeforeItsSwapSaysSo(t *testing.T) {
 	var refused bytes.Buffer

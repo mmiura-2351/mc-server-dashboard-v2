@@ -1,7 +1,7 @@
 //go:build e2e
 
 // Package e2e exercises the REAL Go data-plane client against a REAL running
-// Python API (issue #111). Unlike the unit tests in the datatransfer package
+// Python API. Unlike the unit tests in the datatransfer package
 // (which drive the client against an httptest fake), this harness proves the
 // archive conventions — tar member forms, sanitization, status codes, the auth
 // header — line up end to end across the two languages.
@@ -42,7 +42,7 @@ func env(t *testing.T, name string) string {
 
 // scopeURL builds a data-plane endpoint URL for a (community, server) scope. The
 // path shape mirrors the API router prefix (the whole HTTP API is namespaced
-// under /api, issue #498 — dataplane/api/transfers.py:
+// under /api — dataplane/api/transfers.py:
 // /api/data-plane/communities/{c}/servers/{s}/...).
 func scopeURL(base, community, server, suffix string) string {
 	return base + "/api/data-plane/communities/" + community + "/servers/" + server + "/" + suffix
@@ -55,7 +55,7 @@ func scopeURL(base, community, server, suffix string) string {
 // needing the full server-creation API.
 //
 // The server is the row seed.sql inserts, assigned to the test's Worker: the API
-// serves a hydrate only to the Worker the server is assigned to (issue #4005). A
+// serves a hydrate only to the Worker the server is assigned to. A
 // rerun publishes over the prior run's set and hydrates its own.
 func TestSnapshotThenHydrateRoundTrip(t *testing.T) {
 	base := env(t, "MCD_E2E_API_URL")
@@ -78,9 +78,9 @@ func TestSnapshotThenHydrateRoundTrip(t *testing.T) {
 	writeTree(t, src, want)
 
 	// Act 1: snapshot (pack + upload + publish). A clean publish is 204. Base
-	// generation 0 (never hydrated) skips the publish-time guard (#847); the worker
-	// id is recorded as the publisher (#847 bug 3). The API requires it to be a
-	// UUID, as registration does (#3542).
+	// generation 0 (never hydrated) skips the publish-time guard; the worker
+	// id is recorded as the publisher. The API requires it to be a
+	// UUID, as registration does.
 	snapshotURL := scopeURL(base, community, server, "snapshot")
 	if _, err := client.Snapshot(ctx, snapshotURL, credential, src, 0, worker); err != nil {
 		t.Fatalf("Snapshot against real API: %v", err)
@@ -89,7 +89,7 @@ func TestSnapshotThenHydrateRoundTrip(t *testing.T) {
 	// Act 2: hydrate the just-published set back into a fresh dir.
 	dest := t.TempDir()
 	hydrateURL := scopeURL(base, community, server, "working-set")
-	// The marker's content is the caller's (the Worker signs it, issue #3349); this
+	// The marker's content is the caller's (the Worker signs it); this
 	// test asserts the working set's files only.
 	marker := func(gen uint64) []byte { return []byte(strconv.FormatUint(gen, 10)) }
 	if _, err := client.Hydrate(ctx, hydrateURL, credential, dest, worker, marker); err != nil {
@@ -154,8 +154,7 @@ func writeTree(t *testing.T, root string, files map[string]string) {
 	}
 }
 
-// newServerID returns a fresh RFC 4122 v4 server UUID so each run snapshots into
-// its own scope, keeping reruns independent.
+// newServerID returns a fresh RFC 4122 v4 UUID, so reruns never share an id.
 func newServerID(t *testing.T) string {
 	t.Helper()
 	var b [16]byte
