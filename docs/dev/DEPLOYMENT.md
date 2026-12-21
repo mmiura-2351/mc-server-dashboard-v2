@@ -1409,6 +1409,20 @@ libraries tree and the generated args file; the worker then launches via that ar
 file. A Forge for Minecraft 1.16.5 or older produces a `forge-<version>.jar` in the
 working-set root instead, and the worker launches that jar.
 
+A NeoForge server installs the same way, under the `neoforge-argsfile` launch
+mode, with the NeoForge installer from `maven.neoforged.net`. Its args file is
+under `libraries/net/neoforged/neoforge/<version>/`, and it has no root-jar
+launch: a NeoForge install that leaves no args file has failed. Before an
+install the worker removes the args files earlier NeoForge builds left.
+NeoForge publishes new builds far more often than Forge, hundreds on one
+Minecraft version, and a start installs the newest one the catalog resolves,
+so a NeoForge server installs again at many more of the starts that hydrate
+its installer, each time downloading roughly 80 to 100 MB of libraries and
+Minecraft's server jar. On a Minecraft version NeoForge has only `-beta`
+builds for, a new build can also bring breaking changes. Everything below
+applies to both loaders: the install record, the install log, the retries and
+the crash reasons keep their `forge` names on a NeoForge server.
+
 Once an install has completed — the installer exited 0 and left an args file or
 such a jar — the worker records it in `.mcsd_forge_installed` at the working-set
 root, with the SHA-256 of the installer that made it, and subsequent starts with
@@ -3131,7 +3145,7 @@ an export: the import reads the server from that folder
 | `name`        | the source server's name (informational; import uses the request name) |
 | `mc_edition`  | the Minecraft edition (`java`)                       |
 | `mc_version`  | the Minecraft version                                |
-| `server_type` | the server type (`vanilla` / `paper` / `fabric` / `forge`) |
+| `server_type` | the server type (`vanilla` / `paper` / `fabric` / `forge` / `neoforge`) |
 | `exported_at` | the export timestamp (ISO 8601, UTC)                 |
 | `config`      | the server's `config`, less the keys only a start writes; optional, `{}` when absent |
 | `backup_retention` | the server's backup retention policy (`{"keep_last": N}` or `{"daily": D, "weekly": W, "monthly": M}`), or `null`; optional |
@@ -3207,7 +3221,7 @@ refused as before, wherever they are in the ZIP.
 
 **What it keeps.** Every file below R is kept, `eula.txt`, `server.jar` and
 `libraries/` included: the Worker replaces `server.jar` at every start and
-installs Forge again when its installer differs. The `server.properties` gets
+installs Forge or NeoForge again when its installer differs. The `server.properties` gets
 this server's port and RCON keys and loses the resource-pack keys, as an
 export's does, and a world gets one holding the platform's keys only, as an
 export with none does. The new server's `config` is that of an export from
@@ -3238,7 +3252,7 @@ decides:
 
 | A file below R | The type |
 |---|---|
-| under `libraries/net/neoforged/neoforge/`, `libraries/net/neoforged/forge/` (NeoForge 1.20.1), `libraries/net/neoforged/fancymodloader/` or `libraries/org/quiltmc/quilt-loader/`, or `quilt-server-launch.jar` | not detected: NeoForge or Quilt, which the platform does not run |
+| under `libraries/net/neoforged/neoforge/`, `libraries/net/neoforged/forge/` (NeoForge 1.20.1), `libraries/net/neoforged/fancymodloader/` or `libraries/org/quiltmc/quilt-loader/`, or `quilt-server-launch.jar` | not detected: NeoForge, whose type the request names, or Quilt, which the platform does not run |
 | under `libraries/net/minecraftforge/forge/`, or a root `forge-*.jar` | `forge` |
 | `fabric-server-launcher.properties`, or under `libraries/net/fabricmc/fabric-loader/` | `fabric` |
 | `bukkit.yml` | `paper`; Spigot and Purpur write it too |
