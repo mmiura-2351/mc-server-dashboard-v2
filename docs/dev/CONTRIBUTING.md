@@ -226,13 +226,15 @@ comments are cleaned up by a change made for that, never in passing
 ([`../../AGENTS.md`](../../AGENTS.md) Section 5.2).
 
 - **Remove** narration that restates the code; decorative headers and banners;
-  rollout, milestone and "previously / now" descriptions; and the history of
-  issues and pull requests, their numbers included.
+  stale rollout, milestone and "previously / now" descriptions; and the history
+  of issues and pull requests, their numbers included.
 - **Keep, short:** API contracts, permission boundaries, races and their
   guards, limits, protocol and safety constraints, accessibility behavior, and
   workarounds with their trigger.
 - **Fix** a claim the code no longer bears out. Check every rewritten sentence
-  against the code, and list each correction in the pull request body.
-- **Never change** tool directives (`noqa`, `type: ignore`, `pragma`, `//go:`,
-  `nolint`, `biome-ignore`, `@ts-expect-error`, `shellcheck`, `# syntax=`,
-  shebangs), or the version comment after a pinned action SHA.
+  against the code. A change made to clean up comments lists each correction
+  in its pull request body.
+- **Never change**, under this rule, tool directives (`noqa`, `type: ignore`,
+  `pragma`, `//go:`, `nolint`, `biome-ignore`, `@ts-expect-error`,
+  `shellcheck`, `# syntax=`, shebangs) or the version comment after a pinned
+  action SHA. They change only with the code or the pin they belong to.
