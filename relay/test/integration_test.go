@@ -1,8 +1,7 @@
 // Package integration exercises the relay end to end: a real game listener and
 // a real TLS tunnel listener, a fake API serving RelayService in-process, and a
 // fake Worker dialing the tunnel — driving a real TCP login through both
-// listeners and a status ping through the cache path. It is the integration-
-// style acceptance test from docs/app/RELAY.md / issue #959.
+// listeners and a status ping through the cache path.
 package integration
 
 import (
@@ -191,11 +190,8 @@ func newHarness(t *testing.T) *harness {
 func TestLoginSplice(t *testing.T) {
 	h := newHarness(t)
 
-	// Fake Worker: when the relay dispatches a tunnel dial-back, the relay only
-	// has the token in its table; the Worker is the dialing party. We launch the
-	// Worker as soon as the player connects (the API would normally trigger it via
-	// TunnelDial). Since the API is faked, drive the Worker dial directly with the
-	// known token after the player starts.
+	// Fake Worker: the Worker is the dialing party; it dials back with the token
+	// the fake API's TunnelDial side effect hands it.
 	serverGot := make(chan []byte, 1)
 	workerReplay := make(chan net.Conn, 1)
 	go func() {
@@ -291,7 +287,7 @@ func TestLoginSplice(t *testing.T) {
 		if start.GetServerId() == start.GetSlug() {
 			t.Errorf("server_id must not duplicate the slug (%q)", start.GetSlug())
 		}
-		// The game listener labels its sessions as Java-sourced (issue #1912).
+		// The game listener labels its sessions as Java-sourced.
 		if start.GetSource() != relayv1.SessionSource_SESSION_SOURCE_JAVA {
 			t.Errorf("reported source = %v, want SESSION_SOURCE_JAVA", start.GetSource())
 		}
@@ -358,7 +354,7 @@ func TestLoginSplicePipelinedBytes(t *testing.T) {
 }
 
 // nonUTF8Name is a Login Start name whose bytes are not valid UTF-8. A proto
-// string cannot carry it (issue #4770).
+// string cannot carry it.
 const nonUTF8Name = "\xff\xfe"
 
 // TestLoginWithNonUTF8NameRecordedWithNullUsername verifies that a login whose
@@ -383,7 +379,7 @@ func TestLoginWithNonUTF8NameRecordedWithNullUsername(t *testing.T) {
 
 // TestNonUTF8LoginDoesNotStopLaterSessionReports verifies that a login whose
 // name is not valid UTF-8 does not hold back the session records of later
-// logins (issue #4770).
+// logins.
 func TestNonUTF8LoginDoesNotStopLaterSessionReports(t *testing.T) {
 	h := newHarness(t)
 
@@ -561,7 +557,7 @@ func TestUnknownHostDropped(t *testing.T) {
 
 // TestUnknownNextStateDropped verifies a handshake whose next_state is not
 // status, login or transfer is malformed: even with a Status Request behind it,
-// the relay closes the connection without a response (issue #4771).
+// the relay closes the connection without a response.
 func TestUnknownNextStateDropped(t *testing.T) {
 	h := newHarness(t)
 
@@ -687,8 +683,6 @@ func dialTunnelWithRetry(t *testing.T, addr, token string) net.Conn {
 	t.Error("worker could not establish a tunnel within the retry budget")
 	return nil
 }
-
-// --- protocol fixture helpers ---
 
 func handshakePacket(protocol int32, addr string, port uint16, next int32) []byte {
 	var body []byte
