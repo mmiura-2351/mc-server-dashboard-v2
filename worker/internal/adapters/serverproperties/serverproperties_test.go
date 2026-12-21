@@ -17,7 +17,7 @@ import (
 )
 
 // These tests pin the reader against what a server can plant at
-// server.properties (issue #3335): the file sits in a working set the server's
+// server.properties: the file sits in a working set the server's
 // own code writes, and the Worker reading it is root in the shipped topology.
 
 // outsidePassword is the credential of a file outside the working set; no read
@@ -256,7 +256,7 @@ func TestReadRefusesASymlinkedWorkingSet(t *testing.T) {
 	}
 }
 
-// The messages are what an operator reads in a failed start, tunnel dial or RCON
+// The messages are what an operator reads in a failed start or RCON
 // open; they name the operation that failed and the full path. Pinned so that the
 // reader behind Read (internal/nofollow) cannot change them unnoticed.
 func TestReadErrorMessages(t *testing.T) {
@@ -309,7 +309,7 @@ func TestReadLeavesNoDescriptorOpen(t *testing.T) {
 }
 
 // Every refusal of the file itself is one condition for the callers that report
-// it (issue #3347): a start, a restart's relaunch or a console command answers it
+// it: a start, a restart's relaunch or a console command answers it
 // with its own error code, so the user is told why instead of seeing a generic
 // failure. An absent file is not that condition: callers with defaults take them.
 func TestReadRefusalsAreServerPropertiesUnreadable(t *testing.T) {

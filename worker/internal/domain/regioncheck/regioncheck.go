@@ -1,7 +1,7 @@
 // Package regioncheck holds the Worker's region-check Port and its verdict types:
 // the structural check of a working set's .mca region files that runs before a
-// snapshot is packed and on the held sets the boot scan advertises (issues #741,
-// #834). The check itself is an adapter (adapters/regionfsck); the application
+// snapshot is packed and on the held sets the boot scan advertises.
+// The check itself is an adapter (adapters/regionfsck); the application
 // receives it as a Checker and reads only the Report it returns.
 //
 // It depends on the standard library only (docs/app/ARCHITECTURE.md Section 2).
@@ -16,7 +16,7 @@ import "context"
 // normal return value, reported in the Report; an error is reserved for a real I/O
 // failure while walking or reading. An absent root is an empty, healthy Report.
 //
-// The check stops cooperatively once ctx is done (issue #3511): it returns ctx's
+// The check stops cooperatively once ctx is done: it returns ctx's
 // error and no Report at its next entry. It does not interrupt a system call that
 // is stuck; the snapshot command that runs it answers at its deadline regardless
 // and abandons the check (instancemanager.handleSnapshot).
@@ -31,8 +31,8 @@ const (
 	// ReasonNone marks a structurally sound region file.
 	ReasonNone Reason = iota
 	// ReasonNotAligned marks a non-zero file shorter than the two header sectors
-	// (a torn save). The reason name is retained from when it also covered a
-	// non-4096-aligned size; that case is no longer corruption (issue #927).
+	// (a torn save). A size that is only not 4096-aligned is not corruption; the
+	// name is the Python validator's not_4096_aligned.
 	ReasonNotAligned
 	// ReasonSectorOutOfBounds marks a present chunk whose sector offset/count sits
 	// inside a header sector or reaches past EOF.

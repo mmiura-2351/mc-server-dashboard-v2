@@ -11,7 +11,7 @@
 // upper-cased with dots replaced by underscores (e.g. api.grpc_endpoint becomes
 // MCD_WORKER_API_GRPC_ENDPOINT). A required key missing from every source, or a
 // malformed value, is a fatal startup error (CONFIGURATION.md Section 2). Secret
-// values are never logged; see Config.Redacted.
+// values are never logged; see Config.LogValue.
 package config
 
 import (
@@ -33,9 +33,7 @@ import (
 // (CONFIGURATION.md Section 2).
 const EnvPrefix = "MCD_WORKER_"
 
-// Config is the Worker's resolved configuration. Only the keys this milestone
-// needs are modelled (CONFIGURATION.md Section 6); the rest land with their
-// features.
+// Config is the Worker's resolved configuration (CONFIGURATION.md Section 6).
 type Config struct {
 	API    APIConfig
 	Worker WorkerConfig
@@ -60,7 +58,8 @@ type TLSConfig struct {
 	// with TLS verified against it.
 	CAFile string
 	// Insecure opts in to a plaintext (no-TLS) dial. It is only honoured when
-	// CAFile is empty, and is for local/dev use only; production must set CAFile.
+	// CAFile is empty, and is for local development or a private network of
+	// first-party services, such as the shipped compose stack's.
 	// With neither CAFile nor Insecure, config validation fails fast.
 	Insecure bool
 	// ClientCertFile is the Worker's mTLS client certificate.
@@ -88,8 +87,7 @@ type WorkerConfig struct {
 	MetricsIntervalSeconds uint32
 }
 
-// DriverConfig holds per-driver settings (CONFIGURATION.md Section 6.3). Only the
-// container driver has configurable inputs at this milestone.
+// DriverConfig holds per-driver settings (CONFIGURATION.md Section 6.3).
 type DriverConfig struct {
 	// Container configures the container (Docker) ExecutionDriver. It is consulted
 	// only when worker.drivers advertises "container".
@@ -106,12 +104,12 @@ type ContainerConfig struct {
 	// requires.
 	Images map[int]string
 	// GameBindIP is the host interface the driver publishes each server's game
-	// port on. The in-code default is 127.0.0.1 (loopback-only, preserving the
-	// historical behavior); set 0.0.0.0 to accept players from outside the host.
+	// port on. The in-code default is 127.0.0.1 (loopback-only); set 0.0.0.0 to
+	// accept players from outside the host.
 	// RCON always stays on loopback regardless of this value.
 	GameBindIP string
 	// Network is the user-defined Docker network the driver attaches each MC
-	// container to. Empty (the default) keeps the historical behavior: containers
+	// container to. Empty (the default): containers
 	// run on the default bridge and RCON is published to the host loopback. When
 	// set — the shipped compose topology, where the Worker itself is a container —
 	// the driver attaches MC containers to this network, drops the host RCON
@@ -120,13 +118,13 @@ type ContainerConfig struct {
 	// unchanged either way.
 	Network string
 	// User is the uid:gid the driver runs each MC container as and hands the
-	// server's working set to (issue #2600). After Load it is always set and never
+	// server's working set to. After Load it is always set and never
 	// root: an unset key resolves to defaultContainerUser for a Worker running as
 	// root, and to the Worker's own uid:gid otherwise (see resolveContainerUser).
 	User ContainerUser
 	// LogMaxSize and LogMaxFile bound each MC container's json-file log: it
 	// rotates at LogMaxSize, a positive integer plus k, m or g, and keeps at most
-	// LogMaxFile files (issue #4150).
+	// LogMaxFile files.
 	LogMaxSize string
 	LogMaxFile int
 }
@@ -201,7 +199,7 @@ func defaults() Config {
 			// No default driver: the only shipped driver is "container", which
 			// requires driver.container.images, so there is no zero-config driver to
 			// fall back to. worker.drivers is therefore effectively required and
-			// validate() rejects an empty set (issue #781).
+			// validate() rejects an empty set.
 			MaxServers: 0,
 		},
 		Driver: DriverConfig{
@@ -235,8 +233,8 @@ func Load(path string, getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 
-	// A blank required or secret key reads as unset (CONFIGURATION.md Section 3,
-	// issue #3085). Collapse it on the resolved value, before validate, so the
+	// A blank required or secret key reads as unset (CONFIGURATION.md Section 3).
+	// Collapse it on the resolved value, before validate, so the
 	// value the rest of the Worker reads is the one validate judged.
 	collapseBlank(
 		&cfg.API.GRPCEndpoint,
@@ -277,8 +275,8 @@ func applyFile(cfg *Config, path string) error {
 	var fc fileConfig
 	if err := toml.Unmarshal(data, &fc); err != nil {
 		// A ParseError's message, and its LastKey, can quote text from the file:
-		// part of a secret written unquoted, or written alone on a line (issue
-		// #4895). Report the line it failed on, not what it read. Not the
+		// part of a secret written unquoted, or written alone on a line.
+		// Report the line it failed on, not what it read. Not the
 		// column: the parser counts it from the previous line when the error
 		// starts a line. The other decode errors name only types and keys.
 		var pe toml.ParseError
@@ -420,7 +418,7 @@ func parseMajorMap(key string, in map[string]string) (map[int]string, error) {
 	return out, nil
 }
 
-// parseRuntimePairs parses a comma-separated major=path list into a runtimes map.
+// parseRuntimePairs parses a comma-separated major=image list.
 func parseRuntimePairs(v string) (map[int]string, error) {
 	out := map[int]string{}
 	for _, pair := range strings.Split(v, ",") {
@@ -515,7 +513,7 @@ func (c Config) validate() error {
 
 	// The mTLS client pair is all-or-nothing: a half-configured pair is a silent
 	// security downgrade (no client cert loaded, no error), so reject it and name
-	// the missing half (issue #2661).
+	// the missing half.
 	if c.API.TLS.ClientCertFile == "" && c.API.TLS.ClientKeyFile != "" {
 		return fmt.Errorf("config: api.tls.client_cert_file is required when api.tls.client_key_file is set")
 	}
@@ -553,10 +551,7 @@ func (c Config) validate() error {
 
 	// The Engine accepts a bound it cannot use at container create and refuses
 	// it at every start, so every server start would fail; refuse it at boot
-	// instead (issue #4150). Measured on Docker 29.5.3 (issue #4201): a
-	// malformed size is created (201) and fails at start with "failed to
-	// initialize logging driver: invalid size", and an overflowing one with
-	// "max-size must be a positive number".
+	// instead.
 	if !logSize.MatchString(c.Driver.Container.LogMaxSize) {
 		return fmt.Errorf("config: driver.container.log_max_size: %q is not a size like 50m (a positive integer plus k, m or g)", c.Driver.Container.LogMaxSize)
 	}
@@ -565,8 +560,8 @@ func (c Config) validate() error {
 		return fmt.Errorf("config: driver.container.log_max_size: %q is too large: Docker refuses a size of 2^63 bytes or more", c.Driver.Container.LogMaxSize)
 	}
 	// The Worker reads each server's console, and the startup-complete line
-	// that marks it ready, through this log. Measured on Docker 29.5.3 (issue
-	// #4201), that read lost lines as the log rotated at a size of 10k or 1k,
+	// that marks it ready, through this log. On Docker 29.5.3
+	// that read lost lines as the log rotated at a size of 10k or 1k,
 	// and with a single file, so the bound has a floor of 1m and 2 files.
 	if size < 1e6 {
 		return fmt.Errorf("config: driver.container.log_max_size: %q is below 1m: the Worker reads each server's console through this log, and a smaller size can lose lines", c.Driver.Container.LogMaxSize)

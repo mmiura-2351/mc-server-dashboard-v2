@@ -1,10 +1,10 @@
 //go:build e2e
 
 // This file adds the container-driver FORGE supervised-install scenario
-// (issue #326) to the cross-language e2e harness. Like restart_e2e_test.go it
+// to the cross-language e2e harness. Like restart_e2e_test.go it
 // exercises the REAL Docker daemon through the real container ExecutionDriver and
 // the real instancemanager.Manager, but it drives the install-then-launch
-// sequence Forge introduced (PR #305/#306): when the Forge args file is absent
+// sequence of a Forge start: when the Forge args file is absent
 // the driver runs a supervised install container (mcsd-<id>-install) to
 // completion, then creates+starts the launch container as the same instance.
 //
@@ -49,7 +49,7 @@ const forgeArgsfileRel = "libraries/net/minecraftforge/forge/0.0.0-stub/unix_arg
 // TestContainerForgeInstallThenLaunch drives a Forge args-file StartServer whose
 // working set is NOT yet installed against a real Docker daemon and asserts the
 // supervised install runs, produces the args file, and the instance proceeds to a
-// running launch container — the install-then-launch sequence PR #305/#306 added.
+// running launch container.
 //
 // The install container (mcsd-<id>-install) runs the stub installer, which writes
 // the args file into the bind-mounted working dir and exits 0; the driver's
@@ -65,7 +65,7 @@ func TestContainerForgeInstallThenLaunch(t *testing.T) {
 	image := env(t, "MCD_E2E_STUB_IMAGE")
 
 	// Reclaim stub containers leaked by previous harness runs killed before
-	// t.Cleanup could run (issue #256). Best-effort: a leaked orphan must not block
+	// t.Cleanup could run. Best-effort: a leaked orphan must not block
 	// a green run, so a reaper error is logged, not fatal.
 	reapCtx, reapCancel := context.WithTimeout(context.Background(), 30*time.Second)
 	if err := reapStaleE2EContainers(reapCtx); err != nil {
@@ -108,11 +108,10 @@ func TestContainerForgeInstallThenLaunch(t *testing.T) {
 			return nil, errNoRCON
 		},
 	)
-	// Close joins the status, log and metrics pumps and the status dispatcher
-	// (issue #2777); without it they outlive the test and the metrics pump keeps
+	// Close joins the status, log and metrics pumps and the status dispatcher;
+	// without it they outlive the test and the metrics pump keeps
 	// sampling this harness's Docker stats on a real clock. Deferred rather than
-	// t.Cleanup so it runs BEFORE the container removals registered below (issue
-	// #2875).
+	// t.Cleanup so it runs BEFORE the container removals registered below.
 	defer mgr.Close()
 
 	serverID := newServerID(t)
@@ -123,7 +122,7 @@ func TestContainerForgeInstallThenLaunch(t *testing.T) {
 	// Seed the working dir WITHOUT the Forge args file so the launch plan needs the
 	// install step. Free ephemeral ports avoid colliding with the default game
 	// port 25565 (and anything else on the host); RCON's host port is the
-	// daemon's pick (issue #4746).
+	// daemon's pick.
 	game, rcon := freePort(t), freePort(t)
 	seedWorkingSet(t, scratchDir, serverID, map[string]string{
 		"server.properties": "server-port=" + game + "\nrcon.port=" + rcon + "\n",
@@ -242,7 +241,7 @@ func TestContainerForgeInstalledSkipsInstall(t *testing.T) {
 			return nil, errNoRCON
 		},
 	)
-	// As above: join the manager's pumps before the containers go away (issue #2875).
+	// As above: join the manager's pumps before the containers go away.
 	defer mgr.Close()
 
 	serverID := newServerID(t)
@@ -250,7 +249,7 @@ func TestContainerForgeInstalledSkipsInstall(t *testing.T) {
 	installName := launchName + "-install"
 
 	// Seed the working dir WITH a completed install — the args file and the record
-	// of the install (issue #3355) — so the launch plan skips the install step.
+	// of the install — so the launch plan skips the install step.
 	game, rcon := freePort(t), freePort(t)
 	seedWorkingSet(t, scratchDir, serverID, map[string]string{
 		"server.properties":            "server-port=" + game + "\nrcon.port=" + rcon + "\n",
@@ -313,8 +312,7 @@ func TestContainerForgeInstalledSkipsInstall(t *testing.T) {
 
 // waitRunning polls the named container until it is running or ctx expires. The
 // Forge install runs asynchronously after StartServer returns, so the launch
-// container appears only once the install completes; a fatal on timeout names the
-// last observed state for diagnosis.
+// container appears only once the install completes.
 func waitRunning(ctx context.Context, t *testing.T, docker *containerdriver.EngineClient, name string) {
 	t.Helper()
 	deadline := time.Now().Add(60 * time.Second)
