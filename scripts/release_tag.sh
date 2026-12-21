@@ -22,7 +22,8 @@
 #     `breaking`, PATCH otherwise. <labels-file> holds one line per merged PR,
 #     its labels separated by spaces. Without it, the PRs are those whose
 #     squash commits lie in <previous-release>..origin/main (run `git fetch
-#     origin` first), and their labels are read through `gh api`.
+#     origin` first), and their labels are read through `gh api`. A commit
+#     there whose subject ends without "(#N)" stops it with no version.
 #
 # Exit code: 0 = success, 1 = refused (the reason is on stderr), 2 = usage.
 set -euo pipefail
@@ -94,7 +95,7 @@ check() {
 }
 
 next_version() {
-  local previous="$1" labels="" prs n minor patch
+  local previous="$1" labels="" commits commit prs="" n minor patch
   if [[ ! "$previous" =~ ^v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
     echo "next-version: '${previous}' is not a 0.x final release tag (v0.Y.Z); the version rule covers 0.x only (docs/dev/RELEASING.md Section 4.3)." >&2
     exit 1
@@ -104,8 +105,18 @@ next_version() {
   if (( $# > 1 )); then
     labels="$(cat "$2")"
   else
-    # A squash commit's subject ends with its PR number: "Title (#N)".
-    prs="$(git log --first-parent --format=%s "${previous}..origin/main" | sed -n 's/.*(#\([0-9][0-9]*\))$/\1/p')"
+    # A squash commit's subject ends with its PR number: "Title (#N)". A commit
+    # without one could hide a `breaking` PR, so it stops the proposal.
+    commits="$(git log --first-parent --format='%h %s' "${previous}..origin/main")"
+    while IFS= read -r commit; do
+      [[ -n "$commit" ]] || continue
+      if [[ "$commit" =~ \(#([0-9]+)\)$ ]]; then
+        prs+=" ${BASH_REMATCH[1]}"
+      else
+        echo "next-version: commit ${commit} names no PR \"(#N)\" in its subject, so its labels cannot be read. Find its PR and decide the version by hand." >&2
+        exit 1
+      fi
+    done <<< "$commits"
     for n in $prs; do
       labels+="$(gh api "repos/{owner}/{repo}/pulls/${n}" --jq '[.labels[].name] | join(" ")')"$'\n'
     done
