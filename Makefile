@@ -555,6 +555,7 @@ scripts-test-cheap:
 	bash scripts/test_check_parallel_logs.sh
 	bash scripts/test_golangci_pin.sh
 	bash scripts/test_protoc_plugin_pins.sh
+	bash scripts/test_release_tag.sh
 
 # ---------------------------------------------------------------------------
 # proto/ (buf) -- the shared control-plane contract.
