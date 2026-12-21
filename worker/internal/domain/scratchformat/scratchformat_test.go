@@ -21,7 +21,7 @@ import (
 const (
 	persistedGenerationMarkerFile = ".mcsd_generation"
 	persistedHydratePrefix        = ".hydrate-"
-	// The held-set scans advertise only directories named by a server id (issue #3395).
+	// The held-set scans advertise only directories named by a server id.
 	serverID = "7c6b5a49-3827-4165-9f4e-3d2c1b0a9f8e"
 )
 
@@ -36,9 +36,8 @@ func TestPersistedScratchNames(t *testing.T) {
 	}
 }
 
-// A scratch tree from before the marker was authenticated (issue #3349) is still held,
-// but its bare-number marker reads as generation 0: the upgrade costs each server one
-// hydrate.
+// A scratch tree whose marker is an unsigned bare number is still held, at
+// generation 0, which costs its server one hydrate.
 func TestExistingScratchTreeRemainsReadable(t *testing.T) {
 	scratch := t.TempDir()
 	workingDir := filepath.Join(scratch, serverID)
@@ -81,7 +80,7 @@ func TestHydrateScratchIsDiscoveredAndCrashLeftTreesAreReclaimed(t *testing.T) {
 
 	scratch := t.TempDir()
 	// The hydrate goes through the manager, as the Worker's does: the marker the transfer
-	// adapter writes into the tree is the manager's signed rendering (issue #3349).
+	// adapter writes into the tree is the manager's signed rendering.
 	key := instancemanager.LoadGenerationKey(scratch, nil)
 	m := instancemanager.New(nil, scratch, regionfsck.Checker{}, nil).
 		WithGenerationKey(key).

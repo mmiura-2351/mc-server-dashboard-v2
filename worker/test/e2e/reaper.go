@@ -1,6 +1,6 @@
 //go:build e2e
 
-// Cross-run reaper for the container-driver e2e scenarios (issues #256, #326).
+// Cross-run reaper for the container-driver e2e scenarios.
 //
 // restart_e2e_test.go and forge_e2e_test.go clean up their stub containers via
 // t.Cleanup, which does NOT run when the process dies on a hard panic or a
@@ -65,8 +65,8 @@ const reapDockerHost = "/var/run/docker.sock"
 // EngineClient (dockerclient.go).
 const reapAPIVersion = "v1.43"
 
-// reapStaleE2EContainers removes stub containers leaked by PREVIOUS restart-
-// harness runs. It is best-effort: any daemon error is reported to the caller,
+// reapStaleE2EContainers removes stub containers leaked by PREVIOUS harness
+// runs. It is best-effort: any daemon error is reported to the caller,
 // which logs but does not fail the run (a leaked orphan must not block a green
 // scenario). It only ever runs once the test's env gates have already passed,
 // so it stays inert in the ordinary `go test ./...` pass.

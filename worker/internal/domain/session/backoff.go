@@ -1,6 +1,7 @@
 // Package session holds the Worker's control-plane session logic as a pure
 // state machine: the registration handshake, the heartbeat cadence, reconnect
-// with backoff, and the protocol-shape acknowledgement of inbound commands.
+// with backoff, and the per-server dispatch of inbound commands to the
+// CommandHandler.
 //
 // It depends on the standard library only (docs/app/ARCHITECTURE.md Section 2):
 // the gRPC transport, the wall clock, and randomness are injected as Ports
@@ -14,8 +15,8 @@ import "time"
 // Backoff computes the reconnect delay sequence: exponential growth from an
 // initial delay, capped at a maximum, with full jitter to avoid a reconnect
 // thundering herd (CONTROL_PLANE.md Section 4.4 makes the Worker responsible for
-// reconnecting). It is a value, safe to copy; Attempt is the only mutable state
-// the caller advances.
+// reconnecting). It is a value, safe to copy; the caller tracks the attempt
+// number.
 type Backoff struct {
 	// Initial is the base delay for the first reconnect attempt.
 	Initial time.Duration

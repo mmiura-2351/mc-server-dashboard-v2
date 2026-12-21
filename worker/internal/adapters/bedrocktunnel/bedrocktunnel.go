@@ -1,9 +1,9 @@
 // Package bedrocktunnel implements the Worker side of the Bedrock relay QUIC
-// tunnel (docs/app/BEDROCK_TUNNEL.md, epic #1540, issue #1546): for one
+// tunnel (docs/app/BEDROCK_TUNNEL.md): for one
 // Bedrock-enabled server it dials the relay's Bedrock tunnel QUIC listener
 // outbound, authenticates with the OpenBedrockTunnel command's token, and
 // pumps RakNet datagrams both directions between the relay and the
-// container's Geyser port (docker network, :19132/udp — the same target the
+// container's Geyser port (docker network, :19132/udp — the same host the
 // TCP tunnel resolves via dialHost, worker/internal/adapters/tunnel/tunnel.go).
 //
 // One Manager serves the whole Worker; it owns at most one live-or-reconnecting
@@ -11,8 +11,7 @@
 // same credential (docs/app/BEDROCK_TUNNEL.md Section 3: the token is valid for
 // the tunnel's whole lifetime, so the Worker may see it again on a resync). A
 // connection that drops while the tunnel is still open is redialed with
-// backoff — including a handshake rejected during the relay's stale-bind
-// window after an ungraceful prior disconnect (Section 3.1), which is
+// backoff, and so is a rejected handshake: a rejection is
 // retryable, not terminal. Close (or the Manager's base context ending, i.e.
 // Worker shutdown) gracefully closes the QUIC connection and every per-flow
 // local UDP socket.
@@ -58,7 +57,7 @@ const handshakeTimeout = 5 * time.Second
 // tunnel connection — a binding obligation (docs/app/BEDROCK_TUNNEL.md
 // Section 3): well under the relay's 15s idle timeout so a tunnel with no
 // connected Bedrock players does not collapse, and it is what holds the
-// Worker's NAT mapping open for the tunnel's lifetime (epic #1540).
+// Worker's NAT mapping open for the tunnel's lifetime.
 const keepAlivePeriod = 5 * time.Second
 
 // flowIDSize is the size, in bytes, of the big-endian flow id prefix on every
@@ -74,7 +73,7 @@ const maxHandshakeMessageBytes = 256
 // pumping before it is considered stable enough to reset the backoff counter.
 // Without this, two Workers with the same token displace each other on every
 // handshake, each connection succeeds briefly then drops, and the backoff
-// stays at Delay(0) forever (issue #2153).
+// stays at Delay(0) forever.
 const defaultMinStableDuration = 10 * time.Second
 
 // Spec is everything one OpenBedrockTunnel command needs to open (or redial) a
@@ -98,7 +97,7 @@ type Spec struct {
 
 // equal reports whether two specs describe the same tunnel, so a repeated Open
 // with an unchanged spec can be treated as idempotent
-// (docs/app/BEDROCK_TUNNEL.md Section 3).
+// (docs/app/CONTROL_PLANE.md Section 5).
 func (s Spec) equal(o Spec) bool {
 	return s.ServerID == o.ServerID && s.RelayEndpoint == o.RelayEndpoint &&
 		s.BedrockPort == o.BedrockPort && s.Token == o.Token && s.CAPEM == o.CAPEM
@@ -132,7 +131,7 @@ type Manager struct {
 	// time.After.
 	afterFunc func(time.Duration) <-chan time.Time
 	// minStableDuration is the minimum pump lifetime before a connection is
-	// considered stable enough to reset the backoff counter (issue #2153).
+	// considered stable enough to reset the backoff counter.
 	minStableDuration time.Duration
 
 	mu      sync.Mutex
@@ -181,8 +180,8 @@ func New(baseCtx context.Context, gameBindIP string, gameHost func(serverID stri
 }
 
 // Open starts spec's tunnel, or confirms an already-open one is current
-// (idempotent for a repeated Open with the same spec — docs/app/BEDROCK_TUNNEL.md
-// Section 3: neither tears down nor redials a healthy tunnel). A spec that
+// (idempotent for a repeated Open with the same spec — docs/app/CONTROL_PLANE.md
+// Section 5: neither tears down nor redials a healthy tunnel). A spec that
 // differs from an already-open tunnel for the same server (e.g. a fresh token
 // after a restart) supersedes it: the old connection is closed and a new one
 // dialed. Open returns once the tunnel is registered — the dial, handshake,
@@ -237,15 +236,12 @@ func (m *Manager) forget(serverID string, handle *tunnelHandle) {
 
 // run dials, handshakes, and pumps spec's tunnel until ctx is cancelled
 // (Close, a superseding Open, or Worker shutdown), redialing with backoff
-// whenever a connection drops or a handshake is rejected
-// (docs/app/BEDROCK_TUNNEL.md Section 3.1: a redial can be rejected for up to
-// ~15s while the relay's stale prior connection times out — backoff treats
-// that as retryable, never terminal).
+// whenever a connection drops or a handshake is rejected.
 //
 // Backoff is applied before every redial, including after a successful
 // handshake whose connection then drops (mirroring session.Runner.Run) —
 // without this, two Workers holding the same token duel at network speed,
-// each displacing the other's connection on every handshake (issue #1988).
+// each displacing the other's connection on every handshake.
 func (m *Manager) run(ctx context.Context, handle *tunnelHandle, spec Spec, tlsCfg *tls.Config) {
 	defer m.forget(spec.ServerID, handle)
 
@@ -269,7 +265,7 @@ func (m *Manager) run(ctx context.Context, handle *tunnelHandle, spec Spec, tlsC
 			// the connection dropped — both fall through to the backoff.
 			// Only reset the backoff when the connection survived long
 			// enough to be considered stable; an instant displacement
-			// (the duel scenario, issue #2153) keeps escalating.
+			// (the duel scenario) keeps escalating.
 			if time.Since(connStart) > m.minStableDuration {
 				attempt = 0
 			}
@@ -322,10 +318,8 @@ func (m *Manager) pump(ctx context.Context, conn *quic.Conn, spec Spec) {
 
 	// pumpCtx bounds the receive loop below: whichever ends first, the outer
 	// ctx (Close, a superseding Open, or Worker shutdown) or the connection's
-	// own Context() (the connection dropping on its own), cancels it. Both
-	// derive from ctx, so a cancel here does not race a bare "case <-ctx.Done()"
-	// against "case <-pumpCtx.Done()" the way a second, independent context
-	// would — the watcher goroutine's only job is the cancel() call itself; the
+	// own Context() (the connection dropping on its own), cancels it. The
+	// watcher goroutine's only job is the cancel() call itself; the
 	// unconditional CloseWithError below (not inside the goroutine) is what
 	// makes graceful close deterministic, mirroring
 	// relay/internal/bedrock/tunnel.go's run().

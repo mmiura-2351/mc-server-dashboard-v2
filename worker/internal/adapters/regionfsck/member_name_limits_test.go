@@ -7,8 +7,8 @@ import (
 	"testing"
 )
 
-// The region check's depth bound is the one the API's member-name rule holds
-// (issue #3973), pinned to the shared contract file.
+// The region check's depth bound is the one the API's member-name rule holds,
+// pinned to the shared contract file.
 func TestWalkDepthIsTheMemberNameRule(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "proto", "contract", "member_name_limits.json"))
 	if err != nil {

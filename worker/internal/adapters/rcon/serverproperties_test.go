@@ -36,7 +36,7 @@ func listenPort(t *testing.T, addr string) string {
 // TestOpenFromWorkingDirReadsJavaSpellings verifies the credential is read from
 // the spellings java.util.Properties.load accepts — a colon separator, a
 // whitespace separator, and an escaped key — so the Worker dials with what the
-// Minecraft server itself read rather than missing the line entirely (#2811).
+// Minecraft server itself read rather than missing the line entirely.
 func TestOpenFromWorkingDirReadsJavaSpellings(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -75,7 +75,7 @@ func TestOpenFromWorkingDirReadsJavaSpellings(t *testing.T) {
 
 // TestOpenFromWorkingDirUsesTheLastOccurrence verifies a key respelled and
 // appended after an untouched first line wins, as it does for the Minecraft
-// server — reading the stale first value would lose RCON control (#2811).
+// server — reading the stale first value would lose RCON control.
 func TestOpenFromWorkingDirUsesTheLastOccurrence(t *testing.T) {
 	fs := newFakeServer(t, "pw")
 	dir := t.TempDir()
@@ -95,7 +95,7 @@ func TestOpenFromWorkingDirUsesTheLastOccurrence(t *testing.T) {
 }
 
 // TestOpenFromWorkingDirReadsThePasswordAsTheServerVersionDoes pins that a
-// non-ASCII rcon.password authenticates (issue #3116). The fake server compares
+// non-ASCII rcon.password authenticates. The fake server compares
 // the password's wire bytes with its own UTF-8 bytes -- vanilla's RconClient
 // decodes the AUTH payload as UTF-8 and String.equals it with the password it
 // loaded -- so the Worker has to decode server.properties in the charset the
@@ -117,7 +117,7 @@ func TestOpenFromWorkingDirReadsThePasswordAsTheServerVersionDoes(t *testing.T) 
 		{"1.20 falls back to latin-1 for a file that is not UTF-8", "1.20.1", "caf\xe9", "café"},
 		{"before 1.20 reads latin-1", "1.19.4", "caf\xc3\xa9", "cafÃ©"},
 		// A pre-release or release candidate reads as the release it precedes,
-		// as the API's reads_properties_as_utf8 does (issue #4340).
+		// as the API's reads_properties_as_utf8 does.
 		{"a 1.20 pre-release reads UTF-8", "1.20-pre1", "caf\xc3\xa9", "café"},
 		{"a 1.21 pre-release reads UTF-8", "1.21-pre1", "caf\xc3\xa9", "café"},
 		{"a pre-release before 1.20 reads latin-1", "1.13-pre7", "caf\xc3\xa9", "cafÃ©"},
@@ -127,8 +127,7 @@ func TestOpenFromWorkingDirReadsThePasswordAsTheServerVersionDoes(t *testing.T) 
 		// one escape per UTF-16 unit, so a supplementary character is spelled as
 		// the surrogate PAIR its two units make. That spelling is therefore what
 		// such a server always runs with once the password holds one, and
-		// Properties.load pairs the two escapes back into the character (issue
-		// #3120).
+		// Properties.load pairs the two escapes back into the character.
 		{"before 1.20 pairs a surrogate-pair escape", "1.19.4", `pw\uD83D\uDE00`, "pw\U0001F600"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
