@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+#
+# release_tag.sh: the release tag logic (docs/dev/RELEASING.md Section 4.3).
+#
+#   release_tag.sh check <tag> [<tags-file>]
+#     Fails unless <tag> is a release tag (vX.Y.Z or vX.Y.Z-rc.N, no leading
+#     zeros) above every other release tag. The other tags are read from
+#     <tags-file>, one per line, or else from `git tag --list 'v*'`, which needs
+#     a checkout with every tag fetched. On success it prints, for
+#     $GITHUB_OUTPUT:
+#       prerelease=true|false
+#
+# Exit code: 0 = success, 1 = refused (the reason is on stderr), 2 = usage.
+set -euo pipefail
+
+semver_re='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.(0|[1-9][0-9]*))?$'
+
+# Strict SemVer "greater than": returns 0 if $1 > $2. Needed because `sort -V`
+# orders a pre-release ABOVE its release (v0.2.0-rc.1 after v0.2.0), the
+# opposite of SemVer. Inputs are validated release tags.
+semver_gt() {
+  local a="${1#v}" b="${2#v}"
+  local a_base="${a%%-*}" b_base="${b%%-*}" a_pre="" b_pre=""
+  [[ "$a" == *-* ]] && a_pre="${a#*-}"
+  [[ "$b" == *-* ]] && b_pre="${b#*-}"
+  local a1 a2 a3 b1 b2 b3
+  IFS=. read -r a1 a2 a3 <<< "$a_base"
+  IFS=. read -r b1 b2 b3 <<< "$b_base"
+  if (( a1 != b1 )); then (( a1 > b1 )); return; fi
+  if (( a2 != b2 )); then (( a2 > b2 )); return; fi
+  if (( a3 != b3 )); then (( a3 > b3 )); return; fi
+  # Equal base: a release outranks any pre-release of it.
+  if [[ -z "$a_pre" && -n "$b_pre" ]]; then return 0; fi
+  if [[ -n "$a_pre" && -z "$b_pre" ]]; then return 1; fi
+  if [[ -z "$a_pre" && -z "$b_pre" ]]; then return 1; fi
+  (( ${a_pre#rc.} > ${b_pre#rc.} ))
+}
+
+check() {
+  local tag="$1" tags previous="" t
+  if [[ ! "$tag" =~ $semver_re ]]; then
+    echo "::error::Tag '${tag}' is not a valid release tag. Expected vX.Y.Z or vX.Y.Z-rc.N (see docs/dev/RELEASING.md Section 2)." >&2
+    exit 1
+  fi
+  if (( $# > 1 )); then
+    tags="$(cat "$2")"
+  else
+    tags="$(git tag --list 'v*')"
+  fi
+
+  # Highest existing well-formed release tag other than this one.
+  while IFS= read -r t; do
+    [[ "$t" =~ $semver_re && "$t" != "$tag" ]] || continue
+    if [[ -z "$previous" ]] || semver_gt "$t" "$previous"; then
+      previous="$t"
+    fi
+  done <<< "$tags"
+
+  if [[ -z "$previous" ]]; then
+    echo "No previous release tag; '${tag}' is the first release." >&2
+  elif ! semver_gt "$tag" "$previous"; then
+    echo "::error::Tag '${tag}' is not greater than the latest release tag '${previous}'." >&2
+    exit 1
+  else
+    echo "Previous release tag: ${previous} -> releasing ${tag}." >&2
+  fi
+
+  if [[ "$tag" == *-rc.* ]]; then
+    echo "prerelease=true"
+  else
+    echo "prerelease=false"
+  fi
+}
+
+case "${1:-}" in
+  check)
+    (( $# >= 2 && $# <= 3 )) || { echo "usage: $0 check <tag> [<tags-file>]" >&2; exit 2; }
+    shift
+    check "$@"
+    ;;
+  *)
+    echo "usage: $0 check <tag> [<tags-file>]" >&2
+    exit 2
+    ;;
+esac
