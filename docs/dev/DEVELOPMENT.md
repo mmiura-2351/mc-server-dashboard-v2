@@ -73,7 +73,9 @@ automatically:
 - **pre-commit** — formats and lints the modules with staged changes. If
   auto-formatting modified a staged file, the commit aborts so you can review
   and re-stage.
-- **pre-push** — runs the full `make check` gate (the same one CI runs).
+- **pre-push** — runs the full `make check` gate (the same one CI runs). A
+  push that updates only tags skips it ([`RELEASING.md`](RELEASING.md)
+  Section 4.3).
 
 Do not bypass a failing hook with `--no-verify`; fix the cause and commit again
 ([`CONTRIBUTING.md`](CONTRIBUTING.md) Section 4).
