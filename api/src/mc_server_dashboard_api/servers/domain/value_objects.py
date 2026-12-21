@@ -135,14 +135,15 @@ class ServerType(enum.Enum):
     """Supported Minecraft server distributions (DATABASE.md Section 7 CHECK enum).
 
     The persisted set; new types extend both this enum and the schema CHECK
-    together. ``forge`` needs a worker-side installer step but is catalogued and
-    validates normally (issue #307).
+    together. ``forge`` and ``neoforge`` need a worker-side installer step but
+    are catalogued and validate normally (issue #307).
     """
 
     VANILLA = "vanilla"
     PAPER = "paper"
     FABRIC = "fabric"
     FORGE = "forge"
+    NEOFORGE = "neoforge"
 
 
 class DesiredState(enum.Enum):
@@ -182,10 +183,10 @@ class CrashReason(enum.Enum):
     """Why the Worker says a server crashed (DATABASE.md Section 7 CHECK enum).
 
     Mirrors the control-plane ``CrashReason`` (CONTROL_PLANE.md Section 6): the
-    ``FORGE_INSTALL_*`` values are crashes of the supervised Forge install, the
-    others crashes of the server process itself (issue #3283). An unclassified
-    crash has no reason (``None``), not a value of its own. Stored with the
-    observed state as the last crash's reason while the server reads
+    ``FORGE_INSTALL_*`` values are crashes of the supervised Forge or NeoForge
+    install, the others crashes of the server process itself (issue #3283). An
+    unclassified crash has no reason (``None``), not a value of its own. Stored
+    with the observed state as the last crash's reason while the server reads
     ``crashed`` (issue #3281).
     """
 
