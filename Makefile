@@ -503,6 +503,7 @@ hooks-check:
 hooks-test:
 	bash .githooks/test-post-checkout.sh
 	bash .githooks/test-hooks-check.sh
+	bash .githooks/test-pre-push.sh
 
 # Unit-test everything under scripts/: the cheap suites below, then the deploy
 # shell helpers. Same shape as hooks-test throughout -- stdlib python3 and pure
