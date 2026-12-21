@@ -13,12 +13,12 @@
 #
 # Which revision those facts come from is the CALLER's, because the two callers
 # stand at opposite sides of the checkout move and neither can use the other's
-# answer (#2309):
+# answer:
 #
 #   the preflight runs BEFORE the move -- it guards `scripts/deploy_ref.sh &&
 #     docker compose up` (scripts/update.sh, scripts/deploy.sh), so the tree
 #     still holds the OLD revision and reading it would compare the volume
-#     against the major already deployed (#2303). It reads the commit
+#     against the major already deployed. It reads the commit
 #     scripts/deploy_ref.sh resolved the deploy's REF to.
 #   the upgrade script runs AFTER the move -- scripts/deploy_ref.sh is how the
 #     operator obtains it at all, so by the time it runs, the tree IS the

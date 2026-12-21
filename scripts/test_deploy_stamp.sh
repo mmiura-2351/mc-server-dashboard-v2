@@ -41,7 +41,7 @@ ok()        { echo "  PASS: $1"; pass=$((pass + 1)); }
 fail_test() { echo "  FAIL: $1"; fail=$((fail + 1)); }
 
 # ---------------------------------------------------------------------------
-# Fixture: a temp repo on 'main' with an 'origin' to pull from, a stub
+# Fixture: a temp repo on 'main' with an 'origin' to fetch from, a stub
 # deploy_preflight.sh (the real one guards the live host and is tested
 # separately), and stub `sg` / `docker` / `curl` / `sleep` in a sibling bin/.
 #
@@ -129,7 +129,7 @@ CURLEOF
 	echo "$base"
 }
 
-# Push a new commit to origin so the scripts' `git pull` has something to fetch.
+# Push a new commit to origin's main, which the scripts deploy without a REF.
 #   advance <base> <path> <content>
 advance() {
 	local base="$1" path="$2" content="$3" work="$base/work"

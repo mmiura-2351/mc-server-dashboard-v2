@@ -267,7 +267,7 @@ print(value)
 
 # The incoming revision, not HEAD: this runs BEFORE the checkout moves, so the
 # tree still holds the revision already deployed and comparing against it would
-# never refuse anything (#2303). scripts/pg_major_upgrade.sh resolves HEAD
+# never refuse anything. scripts/pg_major_upgrade.sh resolves HEAD
 # instead, because it runs AFTER the checkout moved -- see the header of
 # scripts/pg_cluster_lib.sh. Resolved once, so both checks below read the same
 # revision.

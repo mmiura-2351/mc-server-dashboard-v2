@@ -380,7 +380,8 @@ echo "=== pg_major_upgrade tests ==="
 # The one wrong turn the new order makes possible (#2309). A checkout that has
 # not pulled still pins the old image, so it matches the volume and this exits
 # "nothing to do" -- which is true of THIS checkout and the exact opposite of
-# what the operator wanted to hear. It has to name the pull, or they read it as
+# what the operator wanted to hear. It has to name the step that takes the new
+# revision, or they read it as
 # "no upgrade is pending" and deploy into the entrypoint abort.
 {
 	base="$(make_fixture postgres:17 postgres:17)"
