@@ -23,8 +23,8 @@ import (
 // returns a canned (valid, err) pair. mu also guards valid/err (not just
 // calls) so a test can flip the outcome mid-run via setValid while the
 // listener's accept loop is concurrently calling ValidateBedrockTunnel in the
-// background (#1565: a redial's hello must be rejected once the credential
-// is no longer valid).
+// background (a redial's hello must be rejected once the credential is no
+// longer valid).
 type fakeValidator struct {
 	mu    sync.Mutex
 	valid bool
@@ -282,14 +282,13 @@ func sendAndExpectDatagram(t *testing.T, udpAddr *net.UDPAddr, conn *quic.Conn, 
 	}
 }
 
-// TestListenerTakeoverDisplacesStaleConnection covers #1565's core
-// acceptance criteria: a validated hello for a port already bound to
-// another (here, still fully live -- the worse case, since an undetected-dead
-// connection is strictly easier to displace) connection displaces it rather
-// than being rejected, the displaced connection's QUIC connection is closed
-// (no leaked goroutine, per TestTunnelCloseUnblocksRunAndFreesPort's proof of
-// the underlying mechanism), and the port ends up serving traffic through the
-// new connection.
+// TestListenerTakeoverDisplacesStaleConnection covers takeover: a validated
+// hello for a port already bound to another (here, still fully live -- the
+// worse case, since an undetected-dead connection is strictly easier to
+// displace) connection displaces it rather than being rejected, the displaced
+// connection's QUIC connection is closed (no leaked goroutine, per
+// TestTunnelCloseUnblocksRunAndFreesPort's proof of the underlying mechanism),
+// and the port ends up serving traffic through the new connection.
 func TestListenerTakeoverDisplacesStaleConnection(t *testing.T) {
 	validator := &fakeValidator{valid: true}
 	ln, stop := newTestListener(t, validator)
@@ -334,10 +333,10 @@ func TestListenerTakeoverDisplacesStaleConnection(t *testing.T) {
 	sendAndExpectDatagram(t, udpAddr, newConn, []byte("post-takeover"), starvationBudget)
 }
 
-// TestListenerInvalidHelloDoesNotDisplace covers #1565's non-hijack
-// requirement: an invalid hello for a bound port must be rejected exactly as
-// today, without touching the existing tunnel -- takeover is gated by the
-// same ValidateBedrockTunnel call as any other bind, not a new auth surface.
+// TestListenerInvalidHelloDoesNotDisplace covers the non-hijack requirement: an
+// invalid hello for a bound port must be rejected like any invalid hello,
+// without touching the existing tunnel -- takeover is gated by the same
+// ValidateBedrockTunnel call as any other bind, not a new auth surface.
 func TestListenerInvalidHelloDoesNotDisplace(t *testing.T) {
 	validator := &fakeValidator{valid: true}
 	ln, stop := newTestListener(t, validator)
@@ -455,8 +454,6 @@ func TestListenerPreAuthCapEnforcedAndReleased(t *testing.T) {
 		t.Fatalf("third handshake rejected (%q); pre-auth slot not released after resolution", ack3.GetRejectReason())
 	}
 }
-
-// --- Serve transient-accept-error retry tests ---
 
 // scriptedQUICAcceptor is a fake quicAcceptor for testing Serve's retry logic.
 type scriptedQUICAcceptor struct {

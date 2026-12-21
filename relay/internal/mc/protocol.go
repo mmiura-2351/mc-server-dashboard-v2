@@ -250,7 +250,7 @@ func ReadLoginStart(r *bufio.Reader, protocolVersion int32) (LoginStart, error) 
 	name, err := readString(br, br, maxPlayerNameLen)
 	if err != nil || !utf8.ValidString(name) {
 		// A name that is not valid UTF-8 is unparseable too: the session record
-		// carries it in a proto string, which cannot hold it (issue #4770).
+		// carries it in a proto string, which cannot hold it.
 		return ls, nil
 	}
 	ls.Name = name
@@ -271,9 +271,7 @@ func ReadLoginStart(r *bufio.Reader, protocolVersion int32) (LoginStart, error) 
 			ls.UUID = uuid
 		}
 	default:
-		// 759–760 (1.19–1.19.2) the byte after the name is "has signature data",
-		// not "has UUID"; parsing a UUID here would record signature bytes as a
-		// garbage identity, so record name only. <759 is name-only too.
+		// Name only: see the version table above protoUUIDRequired.
 	}
 	return ls, nil
 }

@@ -41,7 +41,7 @@ func selfSignedTLS(t *testing.T) *tls.Config {
 }
 
 // clientTLS builds a client-side TLS config that skips verification (test
-// only -- production dials verify against tls_ca_pem, worker-side, #1546).
+// only -- production Worker dials verify against tls_ca_pem).
 func clientTLS() *tls.Config {
 	return &tls.Config{NextProtos: []string{ALPN}, InsecureSkipVerify: true, MinVersion: tls.VersionTLS13} //nolint:gosec
 }
@@ -54,13 +54,11 @@ func clientTLS() *tls.Config {
 // trips, goroutine joins, and the convergence polls. Nothing here measures
 // elapsed time, so the ceiling costs nothing on the happy path and only bounds
 // a pathologically CPU-starved run -- which a short fixed budget merely turns
-// into a flake (issue #2050).
+// into a flake.
 //
-// 30 s is ~2.5x the worst stall #2050's starvation rig actually measured
-// (starved handshakes finished in 1-12 s), and leaves room for 20 budget-
-// expiring failures inside `go test`'s 10 m default package timeout, so a
-// genuinely broken package still reports readable per-test failures rather
-// than a timeout panic (issue #2389).
+// 30 s leaves room for 20 budget-expiring failures inside `go test`'s 10 m
+// default package timeout, so a genuinely broken package still reports readable
+// per-test failures rather than a timeout panic.
 //
 // Negative assertions ("nothing arrived within X") deliberately keep their own
 // short windows: they always run to their deadline and fail safe under load,

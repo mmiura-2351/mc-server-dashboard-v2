@@ -63,23 +63,19 @@ func (f *firstFailure) get() error {
 const tokenTTL = 10 * time.Second
 
 // drainTimeout bounds how long the shutdown sequence waits for in-flight
-// handlers to finish their TEARDOWN before the reporter is stopped (issues
-// #1051, #3169). It is not a window for sessions to end by themselves: the
-// shutdown signal ends every established session at once (game.Listener.Serve
-// cancels its handlers' context, which closes each splice; a Bedrock tunnel
-// tears down on the same signal), and each records its End on the way out. The
-// timeout is sized to the slowest handlers that are still bounded, both 15 s
-// and neither holding a session: a Java login that has not spliced (the 5 s
-// pre-route read plus the 10 s Login Disconnect write, game.preRouteDeadline +
-// game.disconnectWriteTimeout) and a Bedrock dial-out still in its handshake
-// (hello read, rejecting ack write and peer-close wait, each one
-// bedrock.handshakeDeadline of 5 s). The handlers that do hold a session are
-// faster: closing an established splice takes at most the 5 s crypto/tls allows
-// a close_notify, and a Bedrock tunnel's teardown does no network waiting.
-// 20 s is that 15 s plus margin, so a timeout means a handler is genuinely
-// stuck rather than one that lost a race with its own deadline. A session
-// whose handler does outlive it loses its End and is healed by the next
-// Register's active_session_ids instead (RELAY.md Sections 6 and 10).
+// handlers to finish their TEARDOWN before the reporter is stopped. It is not
+// a window for sessions to end by themselves: the shutdown signal ends every
+// established session at once, and each records its End on the way out. The
+// slowest bounded handlers take 15 s and hold no session: a Java login that
+// has not spliced (game.preRouteDeadline + game.disconnectWriteTimeout) and a
+// Bedrock dial-out still in its handshake (hello read, rejecting ack write and
+// peer-close wait, each one bedrock.handshakeDeadline). The handlers that hold
+// a session finish sooner: closing a spliced TLS connection waits at most the
+// 5 s write deadline crypto/tls's Conn.Close sets on its close_notify alert,
+// and a Bedrock tunnel's teardown does no network waiting. 20 s is that 15 s
+// plus margin. A session whose handler does outlive it loses its End and is
+// healed by the next Register's active_session_ids instead (RELAY.md Sections
+// 6 and 10).
 //
 // compose.yaml's stop_grace_period on the relay service is sized from this
 // constant plus session.DefaultShutdownTimeout; change them together.
@@ -96,7 +92,7 @@ func main() {
 	cfg, err := config.Load(os.Getenv(configPathEnv), os.Getenv)
 	if err != nil {
 		// No log.format is loaded yet, so the error is a text record, escaped
-		// like any other (issue #3960).
+		// like any other.
 		newLogger(config.LogConfig{Format: "text"}).Error("relay failed", "error", err)
 		os.Exit(1)
 	}
@@ -158,21 +154,20 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		return fmt.Errorf("bind game listener %q: %w", cfg.Game.Listen, err)
 	}
 
-	// The Bedrock tunnel listener is strictly opt-in (cfg.Bedrock.Enabled,
-	// default false, issue #1584): a Java-only relay must neither bind nor
-	// require the Bedrock UDP ports, so an upgrade cannot fail to start on a
-	// host-port conflict and take Java joins down. When enabled, it reuses
-	// the TCP tunnel's TLS certificate (same CA the Worker already gets via
-	// Register -> OpenBedrockTunnel.tls_ca_pem, docs/app/BEDROCK_TUNNEL.md);
-	// only the negotiated ALPN differs, so the two listeners are
-	// distinguishable on the wire despite sharing a cert.
+	// The Bedrock tunnel listener is strictly opt-in (cfg.Bedrock.Enabled, default
+	// false): a Java-only relay must neither bind nor require the Bedrock UDP
+	// ports, so a host-port conflict on them cannot stop the relay and take Java
+	// joins down. When enabled, it reuses the TCP tunnel's TLS certificate (same
+	// CA the Worker already gets via Register -> OpenBedrockTunnel.tls_ca_pem,
+	// docs/app/BEDROCK_TUNNEL.md); only the negotiated ALPN differs, so the two
+	// listeners are distinguishable on the wire despite sharing a cert.
 	var bedrockLn *bedrock.Listener
 	if cfg.Bedrock.Enabled {
 		bedrockTLS := tunnelTLS.Clone()
 		bedrockTLS.NextProtos = []string{bedrock.ALPN}
-		// Pre-auth handshake-window caps on the QUIC listener itself (the #968
-		// posture, mirroring tunnelCaps above) -- distinct from the per-tunnel
-		// caps below, which govern the public UDP ingress of each bound tunnel.
+		// Pre-auth handshake-window caps on the QUIC listener itself (mirroring
+		// tunnelCaps above) -- distinct from the per-tunnel caps below, which govern
+		// the public UDP ingress of each bound tunnel.
 		bedrockTunnelCaps := ipcaps.NewIPCaps(cfg.Bedrock.TunnelMaxConnsPerIP, 0, 0, time.Now, logger)
 		newBedrockIPCaps := func() *ipcaps.IPCaps {
 			return ipcaps.NewIPCaps(cfg.Bedrock.MaxFlowsPerIP, cfg.Bedrock.NewFlowsPerIPPerSecond, 0, time.Now, logger)
@@ -189,28 +184,27 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	defer stop()
 
 	// Start background eviction for in-memory caches (defense-in-depth
-	// against leaked entries — see #1016).
+	// against leaked entries).
 	tokens.StartSweep(sigCtx)
 	cache.StartSweep(sigCtx)
 
 	// The reporter and relaysvc get their own context so their shutdown is
-	// sequenced after in-flight handle goroutines drain (issue #1051).
+	// sequenced after in-flight handle goroutines drain.
 	svcCtx, svcStop := context.WithCancel(ctx)
 	defer svcStop()
 
-	// bedrock_tunnel_listen is only logged when the Bedrock listener is bound
-	// (issue #1590): advertising the port while Bedrock is disabled is
-	// misleading because nothing is listening on it.
+	// bedrock_tunnel_listen is only logged when the Bedrock listener is bound:
+	// nothing listens on it while Bedrock is disabled.
 	startArgs := []any{"version", version, "game_listen", cfg.Game.Listen, "tunnel_listen", cfg.Tunnel.Listen}
 	if cfg.Bedrock.Enabled {
 		startArgs = append(startArgs, "bedrock_tunnel_listen", cfg.Bedrock.TunnelListen)
 	}
 	logger.Info("relay starting", startArgs...)
 
-	// bedrockDrained is closed once the Bedrock listener has drained its
-	// in-flight tunnel handlers, so their teardown session End events are
-	// buffered before the reporter is stopped (issue #1926). It is pre-closed
-	// when Bedrock is disabled, making the game goroutine's wait below a no-op.
+	// bedrockDrained is closed once the Bedrock listener has drained its in-flight
+	// tunnel handlers, so their teardown session End events are buffered before
+	// the reporter is stopped. It is pre-closed when Bedrock is disabled, making
+	// the game goroutine's wait below a no-op.
 	bedrockDrained := make(chan struct{})
 
 	var fail firstFailure
@@ -237,11 +231,11 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 				stop()
 			}
 
-			// The listener is closed; wait for in-flight tunnel handlers to tear
-			// down their flows and flush their promoted sessions' End events
-			// before the reporter shuts down, mirroring the Java gameLn.Drain
-			// barrier below (issue #1926). Serve returned first, so every
-			// handler was counted on the listener's WaitGroup before Drain waits.
+			// The listener is closed; wait for in-flight tunnel handlers to tear down
+			// their flows and flush their promoted sessions' End events before the
+			// reporter shuts down, mirroring the Java gameLn.Drain barrier below. Serve
+			// returned first, so every handler was counted on the listener's WaitGroup
+			// before Drain waits.
 			if !bedrockLn.Drain(drainTimeout) {
 				logger.Warn("bedrock drain timeout; some sessions may not report End events", "timeout", drainTimeout)
 			}
@@ -259,18 +253,16 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 
 		// The listener is closed and Serve's return has ended every established
 		// session; wait for the handlers to finish tearing down so their session
-		// End events reach the reporter before it shuts down (issues #1051,
-		// #3169).
+		// End events reach the reporter before it shuts down.
 		if !gameLn.Drain(drainTimeout) {
 			logger.Warn("drain timeout; some sessions may not report End events", "timeout", drainTimeout)
 		}
 
 		// Both listeners must drain before the reporter stops, so the Bedrock
-		// listener's teardown End events are buffered too (issue #1926).
+		// listener's teardown End events are buffered too.
 		<-bedrockDrained
 
-		// All handles drained (or timed out); now stop the reporter so it
-		// flushes any remaining End events.
+		// Stop the reporter so it flushes any remaining End events.
 		svcStop()
 	}()
 
@@ -311,8 +303,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 const metricsShutdownTimeout = 5 * time.Second
 
 // newMetricsServer builds the metrics / health HTTP server over reg. Its own
-// lines (accept errors, handler panics) are ERROR records of logger (issue
-// #3960).
+// lines (accept errors, handler panics) are ERROR records of logger.
 func newMetricsServer(reg *prometheus.Registry, logger *slog.Logger) *http.Server {
 	return &http.Server{
 		Handler: metricsHandler(reg),
@@ -325,7 +316,7 @@ func newMetricsServer(reg *prometheus.Registry, logger *slog.Logger) *http.Serve
 
 // metricsHandler builds the metrics/health mux: /metrics exposes reg's series
 // via promhttp; /healthz is a static liveness 200. Both answer GET (and so
-// HEAD) only; any other method, CONNECT included, gets a 405 (issue #3331).
+// HEAD) only; any other method, CONNECT included, gets a 405.
 func metricsHandler(reg *prometheus.Registry) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
@@ -352,9 +343,9 @@ func newLogger(cfg config.LogConfig) *slog.Logger {
 	return slog.New(handler)
 }
 
-// routeLogs sends the lines other packages log through logger's handler (issue
-// #3960): the standard log package's, as Warn records, since each one in these
-// binaries' dependencies reports something abnormal, and grpc-go's. Both are
+// routeLogs sends the lines other packages log through logger's handler: the
+// standard log package's, as Warn records, since each one in these binaries'
+// dependencies reports something abnormal, and grpc-go's. Both are
 // process-wide, and grpclog's is not safe to change once grpc runs, so main
 // calls it once, before anything dials.
 func routeLogs(logger *slog.Logger) {
@@ -364,13 +355,12 @@ func routeLogs(logger *slog.Logger) {
 }
 
 // escapingWriter writes each log line with the characters slog leaves raw
-// escaped (issue #3939): DEL in either format, and the C1 and bidi controls in
-// json. Text a peer controls could otherwise put a terminal escape sequence or a
-// reordering of the line into the log. slog escapes C0, U+2028 and U+2029
-// itself, and in text quotes and escapes any value holding one of these but a
-// lone DEL. Each is written as \uXXXX, which a json string decodes back to the
-// same text. slog hands over a whole record per Write, so no character is split
-// across two.
+// escaped: DEL in either format, and the C1 and bidi controls in json. Text a
+// peer controls could otherwise put a terminal escape sequence or a reordering
+// of the line into the log. slog escapes C0, U+2028 and U+2029 itself, and in
+// text quotes and escapes any value holding one of these but a lone DEL. Each
+// is written as \uXXXX, which a json string decodes back to the same text. slog
+// hands over a whole record per Write, so no character is split across two.
 type escapingWriter struct{ w io.Writer }
 
 func (e escapingWriter) Write(p []byte) (int, error) {
@@ -410,16 +400,15 @@ func escapedInLog(r rune) bool {
 
 // controlPlaneKeepalive is the client-side HTTP/2 keepalive for the control
 // plane connection: without it a silently dead path (NAT/proxy mapping dropped
-// with no FIN/RST — production sits behind cloudflared) blinds the Relay for
-// the kernel TCP retransmission timeout (~15 min on Linux defaults), during
-// which sends buffer "successfully" and no events arrive (issue #1808). A
-// PING fires after Time without inbound frames; no ACK within Timeout closes
-// the transport, which surfaces errors on the Relay's gRPC calls and lets it
-// reconnect. PermitWithoutStream keeps probing even when no RPC is in flight.
-// Contract: the API server permits this cadence (grpc_server.py
-// _keepalive_options sets min_ping_interval_without_data_ms to half of Time
-// and permits pings without calls); a faster cadence than the server's floor
-// is answered with GOAWAY ENHANCE_YOUR_CALM.
+// with no FIN/RST) blinds the Relay for the kernel TCP retransmission timeout
+// (~15 min on Linux defaults), during which sends buffer "successfully" and no
+// events arrive. A PING fires after Time without inbound frames; no ACK within
+// Timeout closes the transport, which surfaces errors on the Relay's gRPC calls
+// and lets it reconnect. PermitWithoutStream keeps probing even when no RPC is
+// in flight. Contract: the API server permits this cadence (grpc_server.py
+// _keepalive_options sets min_ping_interval_without_data_ms to half of Time and
+// permits pings without calls); a faster cadence than the server's floor is
+// answered with GOAWAY ENHANCE_YOUR_CALM.
 var controlPlaneKeepalive = keepalive.ClientParameters{
 	Time:                20 * time.Second,
 	Timeout:             10 * time.Second,

@@ -28,14 +28,13 @@ const (
 	DefaultShutdownTimeout = 10 * time.Second
 )
 
-// DefaultFlushTimeout bounds each ReportSessions RPC so a black-holed API
-// connection (NAT/firewall state loss) cannot wedge the single Run goroutine
-// until the OS abandons TCP retransmission (issue #1719; matches the
-// registerTimeout / resolveJoinTimeout posture). A timed-out flush takes the
-// error-restore path, so capOldest bounds the buffer during the outage. Sized
-// to match registerTimeout rather than the tighter resolveJoinTimeout because
-// a post-outage flush can carry up to 2×MaxBufferedEvents events (~2.5 MB
-// proto-encoded) on a slow uplink.
+// DefaultFlushTimeout bounds each flush, all of its ReportSessions RPCs
+// together, so a black-holed API connection (NAT/firewall state loss) cannot
+// wedge the single Run goroutine until the OS abandons TCP retransmission. A
+// timed-out flush takes the error-restore path, so capOldest bounds the buffer
+// during the outage. Sized to match registerTimeout rather than the tighter
+// resolveJoinTimeout because a post-outage flush can carry up to
+// 2×MaxBufferedEvents events on a slow uplink.
 const DefaultFlushTimeout = 10 * time.Second
 
 // MaxBufferedEvents caps each pending event slice (starts and ends separately)
@@ -45,15 +44,13 @@ const DefaultFlushTimeout = 10 * time.Second
 const MaxBufferedEvents = 10_000
 
 // maxEventsPerReportRPC bounds the number of session events (starts + ends)
-// carried by a single ReportSessions RPC. A post-outage flush can hold up to
-// 2×MaxBufferedEvents events; sent as one RPC that is ~2.5 MB proto-encoded
-// today — uncomfortably close to gRPC's default 4 MB server max-recv-message
-// size, and a permanently undeliverable poison batch if MaxBufferedEvents is
-// ever raised or the event fields grow (issue #1785). Chunking keeps each RPC
-// small: a SessionStart (the larger event) is ~200 bytes encoded, so 3000
-// events is ≈0.6 MB — roughly a 6× margin under the 4 MB limit even if fields
-// grow. Starts are drained before ends across chunk boundaries (see flush), so
-// a session's Start never lands in a later RPC than its End.
+// carried by a single ReportSessions RPC, so a post-outage flush of up to
+// 2×MaxBufferedEvents events never builds one message near the API server's
+// receive limit (MAX_MESSAGE_BYTES in the API's control_plane.py), which would
+// make it undeliverable on every retry. A SessionStart (the larger event) is ~200 bytes encoded, so 3000
+// events is ≈0.6 MB. Starts are drained before ends across chunk boundaries
+// (see reportChunked), so a session's Start never lands in a later RPC than
+// its End.
 const maxEventsPerReportRPC = 3000
 
 // reportClient is the subset of the API client the reporter needs. Narrowed to
@@ -171,7 +168,7 @@ func (r *Reporter) ActiveSessionIDs() []string {
 // can run, so the snapshot is consistent with the buffer: any session started
 // after the snapshot has its start event still buffered and will not be flushed
 // (and therefore cannot be orphan-healed) until the caller releases. This is the
-// barrier that prevents the Register/flush race (issue #1718).
+// barrier that prevents the Register/flush race.
 func (r *Reporter) SnapshotActive() (ids []string, release func()) {
 	r.flightMu.Lock()
 	return r.ActiveSessionIDs(), r.flightMu.Unlock
@@ -239,10 +236,8 @@ func (r *Reporter) flush(ctx context.Context) {
 	r.pendEnds = nil
 	r.mu.Unlock()
 
-	// Bound the flush so a black-holed API connection cannot wedge the Run
-	// goroutine (issue #1719); a timeout falls through to the error-restore
-	// path below like any other failure. The deadline covers the whole flush,
-	// including every chunk RPC.
+	// A timeout falls through to the error-restore path below like any other
+	// failure. The deadline covers the whole flush, including every chunk RPC.
 	rctx, cancel := context.WithTimeout(ctx, r.flushTimeout)
 	defer cancel()
 	if err := r.reportChunked(rctx, starts, ends); err != nil {
@@ -280,14 +275,14 @@ func (r *Reporter) flush(ctx context.Context) {
 
 // reportChunked delivers starts+ends in one or more ReportSessions RPCs, each
 // bounded to maxEventsPerReportRPC events, so a large post-outage flush cannot
-// build a single RPC that exceeds gRPC's 4 MB max-recv limit and become a
-// poison batch (issue #1785). All starts are drained before any ends, and each
-// RPC keeps its starts ahead of its ends (the apiclient preserves intra-RPC
-// order), so a session's Start is never in a later RPC than its End. It stops
-// at the first failing RPC and returns that error; any chunks already delivered
-// are re-sent when the caller restores and retries the batch, which is safe
-// because ReportSessions is idempotent server-side (RELAY.md Section 6). A
-// flush at/under the chunk size sends exactly one RPC.
+// build a single RPC over the API server's receive limit and become a poison
+// batch. All starts are drained before any ends, and each RPC keeps its starts
+// ahead of its ends (the apiclient preserves intra-RPC order), so a session's
+// Start is never in a later RPC than its End. It stops at the first failing RPC
+// and returns that error; any chunks already delivered are re-sent when the
+// caller restores and retries the batch, which is safe because ReportSessions
+// is idempotent server-side (RELAY.md Section 6). A flush at/under the chunk
+// size sends exactly one RPC.
 func (r *Reporter) reportChunked(ctx context.Context, starts []ingress.SessionStart, ends []ingress.SessionEnd) error {
 	for len(starts) > 0 || len(ends) > 0 {
 		nStarts := min(len(starts), maxEventsPerReportRPC)

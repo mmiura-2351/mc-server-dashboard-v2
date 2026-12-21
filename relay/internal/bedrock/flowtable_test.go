@@ -193,17 +193,14 @@ func TestFlowTableIngressSaturatesAtThreshold(t *testing.T) {
 	}
 
 	// Many more connected lookups past the threshold: promote must never fire
-	// again, even if the counter were to wrap a uint32. We simulate by
-	// hammering well beyond the threshold.
+	// again, even if the counter were to wrap a uint32.
 	for i := 0; i < flowPromoteThreshold*3; i++ {
 		if _, _, promote := ft.Lookup(a, true); promote {
 			t.Fatalf("promote fired again at lookup %d past threshold", i)
 		}
 	}
 
-	// The counter itself must have been clamped at the threshold — on unfixed
-	// code it would be flowPromoteThreshold + flowPromoteThreshold*3 (i.e. 20),
-	// not 5.
+	// The counter itself must have been clamped at the threshold.
 	ft.mu.Lock()
 	got := ft.byAddr[a.String()].ingress
 	ft.mu.Unlock()

@@ -77,8 +77,7 @@ func TestCoalesceStatusConcurrentMissesSingleExchange(t *testing.T) {
 	for i := 0; i < waiters; i++ {
 		go func() { results <- l.coalesceStatus(context.Background(), hs, "amber", "10.0.0.2") }()
 	}
-	// Give the waiter goroutines time to reach the flight join (the codebase's
-	// standard pattern for "let the goroutine reach its blocking point").
+	// Give the waiter goroutines time to reach the flight join.
 	time.Sleep(50 * time.Millisecond)
 	close(resolver.release)
 

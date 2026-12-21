@@ -23,13 +23,12 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/relay/internal/tunnel"
 )
 
-// TestAwaitTunnelExpiredDialBackDoesNotHang is the regression for the
-// expired-token leak: the token's TTL elapses while the waiter is still inside
-// its dial-back window, then a dial-back arrives. Deliver must reject it
-// (expired) without consuming the waiter entry, so awaitTunnel reclaims the
-// entry via Cancel and returns ok=false instead of blocking on its channel
-// forever. We assert awaitTunnel does not hang (which would leak the goroutine,
-// the player conn, and the IP-cap slot).
+// TestAwaitTunnelExpiredDialBackDoesNotHang: the token's TTL elapses while the
+// waiter is still inside its dial-back window, then a dial-back arrives.
+// Deliver must reject it (expired) without consuming the waiter entry, so
+// awaitTunnel reclaims the entry via Cancel and returns ok=false instead of
+// blocking on its channel forever. A hang would leak the goroutine, the player
+// conn, and the IP-cap slot.
 func TestAwaitTunnelExpiredDialBackDoesNotHang(t *testing.T) {
 	// now is read by the table's clock from the awaitTunnel goroutine while the
 	// test advances it; guard it with an atomic to stay race-free.
@@ -60,8 +59,8 @@ func TestAwaitTunnelExpiredDialBackDoesNotHang(t *testing.T) {
 		t.Fatal("expired Deliver should not match the waiter")
 	}
 
-	// Trigger awaitTunnel's timeout path; with the fix the waiter entry survived
-	// the expired Deliver, so Cancel reclaims it and the goroutine exits.
+	// Trigger awaitTunnel's timeout path; the waiter entry survived the expired
+	// Deliver, so Cancel reclaims it and the goroutine exits.
 	cancel()
 
 	select {
@@ -71,11 +70,10 @@ func TestAwaitTunnelExpiredDialBackDoesNotHang(t *testing.T) {
 	}
 }
 
-// TestAwaitTunnelNilConnFromSweptChannel is the regression for issue #1045:
-// when the token sweep (sweepExpired) closes the waiter channel before the
-// dial-back timer fires, <-ch yields nil. awaitTunnel must detect this and
-// return (nil, false) instead of (nil, true) — the latter causes a nil
-// dereference panic in both callers.
+// TestAwaitTunnelNilConnFromSweptChannel: when the token sweep (sweepExpired)
+// closes the waiter channel before the dial-back timer fires, <-ch yields nil.
+// awaitTunnel must detect this and return (nil, false) instead of (nil, true),
+// which would make both callers dereference a nil connection.
 func TestAwaitTunnelNilConnFromSweptChannel(t *testing.T) {
 	// A short TTL so the sweep finds the entry expired immediately.
 	var now atomic.Int64
@@ -165,7 +163,7 @@ func TestDrainTimesOut(t *testing.T) {
 }
 
 // deadlineConn records the write deadline set on it and discards writes, so the
-// disconnect-path deadline (issue #971) is observable.
+// disconnect-path deadline is observable.
 type deadlineConn struct {
 	net.Conn
 	writeDeadline atomic.Pointer[time.Time]
@@ -180,7 +178,7 @@ func (c *deadlineConn) SetWriteDeadline(t time.Time) error {
 }
 
 // TestDisconnectSetsWriteDeadline proves disconnect bounds the Login Disconnect
-// write so a stalled client cannot pin the goroutine (issue #971).
+// write so a stalled client cannot pin the goroutine.
 func TestDisconnectSetsWriteDeadline(t *testing.T) {
 	l := &Listener{logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	conn := &deadlineConn{}
@@ -201,8 +199,6 @@ func TestDisconnectSetsWriteDeadline(t *testing.T) {
 	}
 }
 
-// --- fakeResolver ---
-
 type fakeResolver struct {
 	result ingress.ResolveResult
 	err    error
@@ -217,8 +213,6 @@ func (f *fakeResolver) ResolveJoin(_ context.Context, _, _ string, _ ingress.Int
 
 func (f *fakeResolver) BaseDomain() string { return f.domain }
 
-// --- fakeSessionRecorder ---
-
 type fakeSessionRecorder struct {
 	started int
 	ended   int
@@ -229,8 +223,6 @@ func (f *fakeSessionRecorder) Start(_, _, _, _, _ string, _ ingress.Source) stri
 	return "sess-1"
 }
 func (f *fakeSessionRecorder) End(_ string) { f.ended++ }
-
-// --- test helpers ---
 
 // handshakePacket builds a valid Minecraft handshake packet.
 func handshakePacket(protocol int32, addr string, port uint16, next int32) []byte {
@@ -275,8 +267,6 @@ func appendTestString(dst []byte, s string) []byte {
 	dst = appendTestVarInt(dst, int32(len(s)))
 	return append(dst, s...)
 }
-
-// --- fetchStatusThroughTunnel tests ---
 
 // TestFetchStatusThroughTunnelHappyPath delivers a tunnel connection that speaks
 // the status exchange protocol and verifies the JSON is returned.
@@ -366,8 +356,6 @@ func readTestVarInt(r *bufio.Reader) (int32, error) {
 	return 0, io.ErrUnexpectedEOF
 }
 
-// --- resolveStatus tests ---
-
 // TestResolveStatusAPIError verifies that when the API returns an error (and no
 // cache), resolveStatus returns the "unavailable" synthesized response.
 func TestResolveStatusAPIError(t *testing.T) {
@@ -391,8 +379,6 @@ func TestResolveStatusAPIError(t *testing.T) {
 		t.Errorf("resolveStatus on API error:\n  got  %q\n  want %q", got, want)
 	}
 }
-
-// --- handleLogin tests ---
 
 // TestHandleLoginStoppedDecision verifies that a login to a stopped server sends
 // a Login Disconnect with the stopped MOTD and closes the connection.
@@ -451,8 +437,6 @@ func TestHandleLoginStoppedDecision(t *testing.T) {
 		t.Errorf("no session should be started for a stopped server, got %d", sessions.started)
 	}
 }
-
-// --- handleStatus rate-cap tests ---
 
 // statusHandshake returns a valid status handshake (next_state=1) and its
 // parsed form for the given slug under baseDomain.
@@ -616,8 +600,6 @@ func TestHandleStatusCacheMissAllowedResolves(t *testing.T) {
 	}
 }
 
-// --- Serve transient-accept-error retry tests ---
-
 // scriptedListener is a fake net.Listener that returns a scripted sequence of
 // (conn, error) results from Accept. Once the sequence is exhausted, Accept
 // blocks until the test closes the done channel.
@@ -722,10 +704,10 @@ func TestServeTransientRetryStopsOnCancel(t *testing.T) {
 }
 
 // TestServeReturnEndsEstablishedSession pins the shutdown contract Drain relies
-// on (issue #3169): once Serve has returned — here on a fatal accept error, with
-// the caller's ctx never cancelled — an established spliced session whose peers
-// are both still connected is ended, so Drain completes promptly and the
-// session's End is recorded through the handler's normal return path.
+// on: once Serve has returned — here on a fatal accept error, with the caller's
+// ctx never cancelled — an established spliced session whose peers are both
+// still connected is ended, so Drain completes promptly and the session's End
+// is recorded through the handler's normal return path.
 func TestServeReturnEndsEstablishedSession(t *testing.T) {
 	reg := prometheus.NewRegistry()
 	tokens := tunnel.NewTokenTable(10*time.Second, time.Now)
@@ -806,8 +788,6 @@ func TestServeReturnEndsEstablishedSession(t *testing.T) {
 	}
 }
 
-// --- pre-splice tunnel writes (issue #3287) ---
-
 // stalledTunnel delivers one side of a net.Pipe as the dial-back for token once a
 // waiter registers, and has the Worker side read exactly n bytes and then stop
 // reading without closing: a Worker whose receive buffer is full. net.Pipe is
@@ -882,9 +862,9 @@ func (p preSpliceLogin) stallPoints() map[string]int {
 }
 
 // TestSpliceLoginNonReadingTunnelTimesOut proves each pre-splice write of the
-// login path is bounded by a write deadline: a Worker that stops reading
-// cannot pin the handler (issue #3287). The ack's own deadline is
-// tunnel.ConfirmAndAttach's and is pinned in that package.
+// login path is bounded by a write deadline: a Worker that stops reading cannot
+// pin the handler. The ack's own deadline is tunnel.ConfirmAndAttach's and is
+// pinned in that package.
 func TestSpliceLoginNonReadingTunnelTimesOut(t *testing.T) {
 	t.Parallel()
 	p := newPreSpliceLogin()
@@ -913,7 +893,7 @@ func TestSpliceLoginNonReadingTunnelTimesOut(t *testing.T) {
 
 // TestSpliceLoginNonReadingTunnelReturnsOnCancel proves a shutdown does not
 // wait out the pre-splice write deadlines: cancelling the handler's context
-// unblocks a write to a Worker that stopped reading (issue #3287).
+// unblocks a write to a Worker that stopped reading.
 func TestSpliceLoginNonReadingTunnelReturnsOnCancel(t *testing.T) {
 	t.Parallel()
 	p := newPreSpliceLogin()
@@ -954,7 +934,7 @@ func (c *recordingConn) SetWriteDeadline(t time.Time) error {
 }
 
 // TestSpliceLoginClearsTunnelWriteDeadline proves the pre-splice write deadline
-// is cleared before the splice, which installs its own (issue #3287).
+// is cleared before the splice, which installs its own.
 func TestSpliceLoginClearsTunnelWriteDeadline(t *testing.T) {
 	p := newPreSpliceLogin()
 	tokens := tunnel.NewTokenTable(10*time.Second, time.Now)
@@ -1006,7 +986,7 @@ func statusFetchHandshake() mc.Handshake {
 }
 
 // TestFetchStatusNonReadingTunnelTimesOut is the status path's counterpart of
-// TestSpliceLoginNonReadingTunnelTimesOut (issue #3287).
+// TestSpliceLoginNonReadingTunnelTimesOut.
 func TestFetchStatusNonReadingTunnelTimesOut(t *testing.T) {
 	t.Parallel()
 	hs := statusFetchHandshake()
@@ -1030,7 +1010,7 @@ func TestFetchStatusNonReadingTunnelTimesOut(t *testing.T) {
 }
 
 // TestFetchStatusNonReadingTunnelReturnsOnCancel is the status path's
-// counterpart of TestSpliceLoginNonReadingTunnelReturnsOnCancel (issue #3287).
+// counterpart of TestSpliceLoginNonReadingTunnelReturnsOnCancel.
 func TestFetchStatusNonReadingTunnelReturnsOnCancel(t *testing.T) {
 	t.Parallel()
 	hs := statusFetchHandshake()
