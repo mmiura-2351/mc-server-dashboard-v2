@@ -1,10 +1,12 @@
 """The session sink propagates a database error that is not a malformed event.
 
-``record_start`` drops a start whose ``player_ip`` the driver refuses (pinned on
-a real database in ``tests/integration/test_game_session_repositories.py``), so
-the relay keeps advancing past it. Any other ``DBAPIError`` propagates, so the
-relay's at-least-once retry runs (issue #957). Here the session raises the error
-SQLAlchemy over asyncpg raises (``tests/core/fakes.py``), no database needed.
+``record_start`` drops a start for a deleted server (a foreign-key violation)
+and one whose ``player_ip`` the driver refuses, both pinned on a real database in
+``tests/integration/test_game_session_repositories.py``, so the relay keeps
+advancing past them. A database error that is neither, such as a lost
+connection, propagates, so the relay's at-least-once retry runs (issue #957).
+Here the session raises the error SQLAlchemy over asyncpg raises
+(``tests/core/fakes.py``), no database needed.
 """
 
 from __future__ import annotations

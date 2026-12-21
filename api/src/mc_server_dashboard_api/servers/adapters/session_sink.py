@@ -33,7 +33,7 @@ from typing import Any, cast
 from asyncpg import DataError as AsyncpgDataError
 from sqlalchemy import CursorResult, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.exc import DataError, DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mc_server_dashboard_api.fleet.domain.session_sink import SessionSink, SessionStart
@@ -61,19 +61,17 @@ def _is_poison_value(exc: DBAPIError) -> bool:
 
     A malformed ``player_ip`` fails asyncpg's client-side INET coercion, which
     SQLAlchemy surfaces as ``sqlalchemy.exc.DataError``, a :class:`DBAPIError`,
-    wrapping an asyncpg ``DataError``. We read that root cause through
-    SQLAlchemy's documented ``driver_exception`` so connection/operational
+    wrapping an asyncpg ``DataError``. We check both, reading the asyncpg error
+    through SQLAlchemy's documented ``driver_exception``, so connection/operational
     ``DBAPIError``s still propagate (the relay's at-least-once retry is correct
-    for those). With no driver error behind ``exc``, ``driver_exception`` raises
-    ``ValueError``, which SQLAlchemy's source does and its docs do not say
-    (#5141); such an error is not a data defect either.
+    for those). Only a ``DataError`` is read: ``driver_exception`` raises when no
+    driver error is behind an error, and the dialect drops it only from a
+    ``NotSupportedError`` (#5150).
     """
 
-    try:
-        driver_error = exc.driver_exception
-    except ValueError:
-        return False
-    return isinstance(driver_error, AsyncpgDataError)
+    return isinstance(exc, DataError) and isinstance(
+        exc.driver_exception, AsyncpgDataError
+    )
 
 
 def _parse_uuid(value: str | None) -> uuid.UUID | None:
