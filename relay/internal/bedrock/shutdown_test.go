@@ -60,8 +60,8 @@ func (g *gatedRecorder) End(id string) {
 	g.inner.End(id)
 }
 
-// TestListenerDrainBlocksUntilBedrockSessionEndReachesReporter covers issue
-// #1926: on a clean relay shutdown the Bedrock listener's Drain must block until
+// TestListenerDrainBlocksUntilBedrockSessionEndReachesReporter: on a clean
+// relay shutdown the Bedrock listener's Drain must block until
 // every in-flight tunnel handler has torn down and delivered its promoted
 // session's End to the reporter -- so main.go can flush ended_at through the
 // normal path instead of relying on the reporter's orphan-healing fallback. The
@@ -173,7 +173,7 @@ func TestListenerDrainBlocksUntilBedrockSessionEndReachesReporter(t *testing.T) 
 	}
 }
 
-// TestTunnelRunJoinsIdleSweepBeforeReturning covers issue #1936: the per-tunnel
+// TestTunnelRunJoinsIdleSweepBeforeReturning: the per-tunnel
 // idle-sweep goroutine Ends the session of every promoted flow it evicts, so
 // run() must join it before returning. run() returning is what lets the handle
 // goroutine finish, and that goroutine is what the listener counts on inflight,

@@ -33,7 +33,7 @@ func runTunnel(t *testing.T, server *quic.Conn, caps *ipcaps.IPCaps) (*net.UDPAd
 }
 
 // runTunnelRec is runTunnel with an explicit server id and session recorder, for
-// the session-reporting tests (issue #1904).
+// the session-reporting tests.
 func runTunnelRec(t *testing.T, server *quic.Conn, caps *ipcaps.IPCaps, serverID string, sessions SessionRecorder) (*net.UDPAddr, func()) {
 	t.Helper()
 	tun, err := bind(0, serverID, server, caps, sessions, nil, testLogger())
@@ -88,7 +88,7 @@ func TestBindUnbindLifecycle(t *testing.T) {
 }
 
 // TestTunnelCloseUnblocksRunAndFreesPort exercises the mechanism takeover
-// (#1565) relies on: an external close() call -- exactly what
+// relies on: an external close() call -- exactly what
 // Listener.bindOrTakeover does to a stale tunnel it is displacing -- must
 // force-close the QUIC connection, unblock run()'s pumps so the goroutine it
 // runs in actually returns (no leak), and release the UDP port so a new bind
@@ -329,7 +329,7 @@ func TestPumpNewFlowRateCapEnforced(t *testing.T) {
 // of unconnected-pings from the same source within one second is forwarded at
 // most flowPingsPerSecond times. This bounds the relay's exposure as a
 // reflection/amplification source even for a single continuously-refreshed flow,
-// which the per-IP caps -- gating only new-flow creation -- do not (issue #1604).
+// which the per-IP caps -- gating only new-flow creation -- do not.
 func TestPumpRateLimitsUnconnectedPingPerFlow(t *testing.T) {
 	server, client := quicConnPair(t)
 	// Generous ipcaps (concurrent-flow + new-flow rate) so only the per-flow
@@ -387,7 +387,7 @@ func TestPumpRateLimitsUnconnectedPingPerFlow(t *testing.T) {
 // unconnected-ping cap: connected RakNet gameplay traffic (first byte 0x80+,
 // here 0x84) is not rate-limited, so a burst well above flowPingsPerSecond from
 // one flow is forwarded in full -- the cap must neuter reflection without
-// throttling gameplay (issue #1604).
+// throttling gameplay.
 func TestPumpForwardsAllGameplayDatagramsPerFlow(t *testing.T) {
 	server, client := quicConnPair(t)
 	caps := ipcaps.NewIPCaps(100, 100, -1, nil, nil)
@@ -418,11 +418,10 @@ func TestPumpForwardsAllGameplayDatagramsPerFlow(t *testing.T) {
 	}
 }
 
-// TestReaderDoesNotStallWhenSendQueueFull proves the ingress fix (issue #1721):
-// the UDP reader must never block on the relay->Worker QUIC send path. It drives
-// the reader with a tiny, undrained send channel -- modelling a fully congested
-// or blocked sender (the guardrail's "channel full" case) -- and datagrams from
-// many distinct source flows. Because the reader creates each flow before the
+// TestReaderDoesNotStallWhenSendQueueFull proves the UDP reader never blocks on
+// the relay->Worker QUIC send path. It drives the reader with a tiny, undrained
+// send channel -- modelling a fully congested or blocked sender -- and datagrams
+// from many distinct source flows. Because the reader creates each flow before the
 // non-blocking enqueue and drops (never blocks) when the channel is full, every
 // flow is still read and registered even though only a handful of frames fit the
 // queue. A synchronous send in the read loop, by contrast, would wedge on the
