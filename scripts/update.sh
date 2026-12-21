@@ -102,6 +102,15 @@ elif [ -z "$last_sha" ]; then
 	build_api=1
 	build_relay=1
 	build_worker=1
+elif [ "$ref" != "main" ]; then
+	# A release deploys whole: every component is rebuilt from it, whatever
+	# changed since the stamp, so no image is left from another revision. That
+	# holds on the stamped commit too, so every build that stamps a version
+	# takes the tag; a repeat deploy of the same tag therefore rebuilds again.
+	echo "update: ${ref} is a release -- rebuilding ALL components."
+	build_api=1
+	build_relay=1
+	build_worker=1
 elif [ "$last_sha" = "$head_sha" ]; then
 	if [ "$last_health" = "ok" ]; then
 		echo "update: already at $head_sha -- nothing to do."
@@ -111,13 +120,6 @@ elif [ "$last_sha" = "$head_sha" ]; then
 	# in the tree changed, so nothing may be rebuilt; re-start and re-check it.
 	echo "update: already at ${head_sha:0:7}, but its post-deploy healthcheck never passed."
 	echo "update: nothing to rebuild -- restarting and re-verifying the running stack."
-elif [ "$ref" != "main" ]; then
-	# A release deploys whole: every component is rebuilt from it, whatever
-	# changed since the stamp, so no image is left from another revision.
-	echo "update: ${ref} is a release -- rebuilding ALL components."
-	build_api=1
-	build_relay=1
-	build_worker=1
 else
 	echo "update: detecting changes ${last_sha:0:7}..${head_sha:0:7}..."
 	changed_files="$(git diff --name-only "$last_sha" "$head_sha")"

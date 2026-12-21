@@ -82,8 +82,22 @@ deploy_ref_resolve() {
 		return 0
 	fi
 
+	# A tag in refs/tags need not be on origin: one cut here and not pushed, or
+	# one deleted on origin after an earlier fetch brought it. FETCH_HEAD lists
+	# every tag this fetch got from origin, one line each: "<object> TAB
+	# not-for-merge TAB tag '<name>' of <url>". The ref resolves from there.
+	local line tag_object=""
+	while IFS= read -r line; do
+		case "$line" in
+			*$'\t'"tag '${ref}' of "*)
+				tag_object="${line%%$'\t'*}"
+				;;
+		esac
+	done < "$(git rev-parse --git-path FETCH_HEAD)"
+
 	# The commit, not the tag object: an annotated tag names a tag object.
-	if ! deploy_ref_sha="$(git rev-parse --verify --quiet "refs/tags/${ref}^{commit}" 2>/dev/null)"; then
+	if [ -z "$tag_object" ] ||
+		! deploy_ref_sha="$(git rev-parse --verify --quiet "${tag_object}^{commit}" 2>/dev/null)"; then
 		deploy_ref_sha=""
 		deploy_ref_reason="origin has no release tag '${ref}'."
 		return 1

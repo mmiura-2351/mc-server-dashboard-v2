@@ -689,6 +689,60 @@ for script in "$UPDATE_SCRIPT" "$DEPLOY_SCRIPT"; do
 	done
 done
 
+# --- 19. A release tag that exists only in this checkout is refused ----------
+# The tag names a commit on origin/main, but origin has no such tag: one cut
+# here and not pushed, or deleted on origin after a fetch brought it.
+{
+	base="$(make_fixture)"
+	seed="$(head_sha "$base")"
+	seed_stamp "$base" "$seed"
+	advance "$base" api/main.py v2
+	git -C "$base/repo" fetch -q origin main
+	git -C "$base/repo" tag -a v0.9.0 -m v0.9.0 origin/main
+	run_update "$base" REF=v0.9.0
+
+	if [ "$exit_code" -ne 0 ] && [ -z "$docker_log" ]; then
+		ok "local-only tag v0.9.0: refused before any docker command"
+	else
+		fail_test "local-only tag v0.9.0: expected a refusal and no docker command, got exit $exit_code -- $docker_log -- $output"
+	fi
+	assert_output_contains "local-only tag v0.9.0: the refusal says origin lacks it" "origin has no release tag 'v0.9.0'"
+	if [ "$(head_sha "$base")" = "$seed" ] && [ "$(stamp_of "$base")" = "$seed" ]; then
+		ok "local-only tag v0.9.0: the checkout and the stamp are unchanged"
+	else
+		fail_test "local-only tag v0.9.0: HEAD is $(head_sha "$base") and the stamp '$(stamp_of "$base")', expected both $seed"
+	fi
+	rm -rf "$base"
+}
+
+# --- 20. A release tag on the stamped commit still rebuilds every component --
+# The stack runs the tag's commit already, deployed from main and verified, so
+# its images carry a bare SHA as their version. Deploying the tag rebuilds all
+# three, the relay and the worker with the tag as their version.
+{
+	base="$(make_fixture)"
+	seed_stamp "$base" "$(head_sha "$base")"
+	git -C "$base/repo" tag -a v0.1.0 -m v0.1.0
+	git -C "$base/repo" push -q origin v0.1.0
+	run_update "$base" REF=v0.1.0
+
+	if [ "$exit_code" -eq 0 ]; then
+		ok "tag on the stamped commit: exit 0"
+	else
+		fail_test "tag on the stamped commit: expected exit 0, got $exit_code -- $output"
+	fi
+	assert_built "tag on the stamped commit: api is rebuilt" "api"
+	for component in relay worker; do
+		case "$docker_log" in
+			*"--build-arg VERSION=v0.1.0 -t mcsd-${component}:dev"*)
+				ok "tag on the stamped commit: ${component} is rebuilt with VERSION=v0.1.0" ;;
+			*)
+				fail_test "tag on the stamped commit: ${component} is not rebuilt with VERSION=v0.1.0 -- $docker_log" ;;
+		esac
+	done
+	rm -rf "$base"
+}
+
 # ---------------------------------------------------------------------------
 echo
 echo "Results: $pass passed, $fail failed"
