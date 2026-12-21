@@ -8,9 +8,9 @@ JARs are shared across all Communities).
 ``ServerType`` is duplicated here rather than imported from the servers domain:
 the versions domain owns the *catalog* notion of a distribution and must not
 depend on another context (import-linter contract). The two enums share values
-on purpose (``vanilla`` / ``paper`` / ``fabric`` / ``forge``). ``forge`` resolves
-to the *installer* JAR (the worker runs ``--installServer`` on first start,
-issue #307).
+on purpose (``vanilla`` / ``paper`` / ``fabric`` / ``forge`` / ``neoforge``).
+``forge`` and ``neoforge`` resolve to the *installer* JAR (the worker runs
+``--installServer`` on first start, issue #307).
 """
 
 from __future__ import annotations
@@ -23,15 +23,17 @@ class ServerType(enum.Enum):
     """Server distributions the catalog can list/resolve.
 
     ``vanilla`` (Mojang version manifest), ``paper`` (PaperMC API), ``fabric``
-    (meta.fabricmc.net), and ``forge`` (the Forge Maven, issue #307) are
-    resolvable. ``forge`` resolves to the *installer* JAR — the worker runs the
-    supervised ``--installServer`` step on first start.
+    (meta.fabricmc.net), ``forge`` (the Forge Maven, issue #307) and
+    ``neoforge`` (the NeoForge Maven) are resolvable. ``forge`` and ``neoforge``
+    resolve to the *installer* JAR — the worker runs the supervised
+    ``--installServer`` step on first start.
     """
 
     VANILLA = "vanilla"
     PAPER = "paper"
     FABRIC = "fabric"
     FORGE = "forge"
+    NEOFORGE = "neoforge"
 
 
 class HashAlgorithm(enum.Enum):
@@ -67,9 +69,10 @@ class JarSource:
     (still content-addressed by its own SHA-256 in the pool).
 
     ``loader_version`` is the mod loader build the JAR runs: Fabric's loader
-    version, or Forge's build number without the MC version (``47.3.0``, not
-    ``1.20.1-47.3.0``), the form a ``.mrpack`` index names (issue #4990). It is
-    ``None`` for vanilla and Paper, which run no mod loader.
+    version, Forge's build number without the MC version (``47.3.0``, not
+    ``1.20.1-47.3.0``), the form a ``.mrpack`` index names (issue #4990), or
+    NeoForge's version (``21.1.268``). It is ``None`` for vanilla and Paper,
+    which run no mod loader.
     """
 
     server_type: ServerType

@@ -316,6 +316,7 @@ from mc_server_dashboard_api.versions.adapters.forge import ForgeCatalog
 from mc_server_dashboard_api.versions.adapters.http_fetcher import HttpxJsonFetcher
 from mc_server_dashboard_api.versions.adapters.http_jar_fetcher import HttpxJarFetcher
 from mc_server_dashboard_api.versions.adapters.jar_gc_loop import run_jar_gc_loop
+from mc_server_dashboard_api.versions.adapters.neoforge import NeoForgeCatalog
 from mc_server_dashboard_api.versions.adapters.paper import PaperCatalog
 from mc_server_dashboard_api.versions.adapters.retry_cache import RetryCachingFetcher
 from mc_server_dashboard_api.versions.adapters.server_jar_references import (
@@ -505,12 +506,14 @@ def _build_plugin_cache_store(
 # manifest (the listing), and an all-types refresh clears the whole cache. Forge is
 # the same shape: the prefix targets the maven-metadata listing host; the
 # promotions feed (files.minecraftforge.net) and the per-build .sha1 are cleared by
-# an all-types refresh (issue #307).
+# an all-types refresh (issue #307). NeoForge's listing and its .sha256 sidecars
+# share one host, so its prefix covers both.
 _CATALOG_SOURCE_PREFIXES: dict[CatalogServerType, str] = {
     CatalogServerType.VANILLA: "https://launchermeta.mojang.com",
     CatalogServerType.PAPER: "https://fill.papermc.io",
     CatalogServerType.FABRIC: "https://meta.fabricmc.net",
     CatalogServerType.FORGE: "https://maven.minecraftforge.net",
+    CatalogServerType.NEOFORGE: "https://maven.neoforged.net",
 }
 
 
@@ -519,8 +522,8 @@ def _build_version_catalog() -> tuple[VersionCatalog, RetryCachingFetcher]:
 
     One httpx2 fetcher wrapped in the retry + in-process TTL cache
     (FR-VER-2), shared by the vanilla (Mojang), Paper (PaperMC), Fabric
-    (meta.fabricmc.net), and Forge (Forge Maven) catalogs so the last-good
-    manifest cache is process-wide. A
+    (meta.fabricmc.net), Forge (Forge Maven) and NeoForge (NeoForge Maven)
+    catalogs so the last-good manifest cache is process-wide. A
     jittered, asyncio-backed backoff spaces retries; the cache TTL keeps the catalog
     serving through a transient source outage. The cache lives for the process
     lifetime, so this is built once and stored on app state. The fetcher is returned
@@ -539,6 +542,7 @@ def _build_version_catalog() -> tuple[VersionCatalog, RetryCachingFetcher]:
             CatalogServerType.PAPER: PaperCatalog(fetcher=fetcher),
             CatalogServerType.FABRIC: FabricCatalog(fetcher=fetcher),
             CatalogServerType.FORGE: ForgeCatalog(fetcher=fetcher),
+            CatalogServerType.NEOFORGE: NeoForgeCatalog(fetcher=fetcher),
         }
     )
     return catalog, fetcher
