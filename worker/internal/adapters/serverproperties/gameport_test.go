@@ -7,7 +7,7 @@ import (
 
 // GamePort resolves server-port as the Minecraft server does, exactly as RCONPort
 // resolves rcon.port: Integer.parseInt, the default when that throws, and an
-// out-of-range integer refused without the value in the error (issue #3417).
+// out-of-range integer refused without the value in the error.
 func TestGamePort(t *testing.T) {
 	for _, tc := range []struct {
 		value string

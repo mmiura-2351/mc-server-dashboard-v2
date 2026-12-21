@@ -24,21 +24,20 @@ const flowSweepInterval = 15 * time.Second
 const udpReadBufferSize = 2048
 
 // maxFlowsPerTunnel bounds how many concurrent local UDP sockets one tunnel's
-// flowRegistry will open. Today the relay's own per-tunnel admission (ipcaps
+// flowRegistry will open. The relay's own per-tunnel admission (ipcaps
 // + flow table, relay/internal/bedrock/tunnel.go) is what actually limits how
 // many flow ids a Worker ever sees -- this is a second, independent ceiling
 // against a misbehaving or compromised relay minting flow ids without bound,
 // which would otherwise exhaust the Worker's sockets/goroutines one per flow
 // id. The value is set well above any realistic concurrent-player count for a
-// single Bedrock server (production servers rarely approach even a few
-// hundred concurrent connections) while staying well below the relay's own
+// single Bedrock server while staying well below the relay's own
 // default global admission ceiling (ipcaps.DefaultGlobalMax = 10_000,
 // relay/internal/ipcaps/ipcaps.go), since a compromised relay cannot be
 // trusted to honor that ceiling either. A new flow id past this bound is
 // dropped -- no socket or goroutine opened -- and logged at most once per
 // tunnel connection (see capLogged) rather than per datagram, so it cannot
 // become its own log-spam vector; idle eviction (evictIdle) frees capacity
-// for later flows the same way it always has.
+// for later flows.
 const maxFlowsPerTunnel = 4096
 
 // datagramSender is the subset of *quic.Conn a flow's reply pump needs.
@@ -47,8 +46,8 @@ type datagramSender interface {
 }
 
 // flowRegistry maps relay-assigned flow ids to a dedicated local UDP socket
-// dialed to the server's Geyser port — "one local UDP socket per relay flow
-// id" (docs/app/BEDROCK_TUNNEL.md Section 5). It is entirely connection-scoped:
+// dialed to the server's Geyser port, one socket per flow id. It is entirely
+// connection-scoped (docs/app/BEDROCK_TUNNEL.md Section 5):
 // pump creates one fresh registry per dial/handshake attempt and closeAll runs
 // when that connection ends, since flow ids restart from zero on every new
 // QUIC connection and carrying one across a reconnect would misroute the

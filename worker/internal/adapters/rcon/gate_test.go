@@ -12,7 +12,7 @@ import (
 )
 
 // Commands sent to one server over separate connections go out one at a time,
-// and each reply carries only its own command's output (issue #4257). Minecraft
+// and each reply carries only its own command's output. Minecraft
 // collects the output of every RCON connection in one shared command source, so
 // two commands in flight at once read each other's output: a console save-all
 // answered with the driver's periodic list, a snapshot's save-on with the error

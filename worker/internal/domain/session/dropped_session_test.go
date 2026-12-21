@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// The tests below pin that a dropped session's lanes run nothing more (issue
-// #3658): a command still queued when its stream drops is discarded unexecuted,
+// The tests below pin that a dropped session's lanes run nothing more:
+// a command still queued when its stream drops is discarded unexecuted,
 // a quick one as much as a capped one, so it can never act after the reconnect
 // against an intent the new session has moved past.
 
@@ -71,7 +71,7 @@ func releaseAndDrain(t *testing.T, handler *gateHandler, old *dispatcher) {
 
 // A quick command queued in a lane when its stream drops is not executed after
 // the drop, for every quick kind: the dropped session's lane discards it as it
-// already discards a capped one.
+// discards a capped one.
 func TestQuickCommandQueuedBeforeDropDoesNotRunAfterIt(t *testing.T) {
 	for _, kind := range []string{"ServerCommand", "TunnelDial", "OpenBedrockTunnel", "CloseBedrockTunnel", "ReclaimDeletedServer"} {
 		t.Run(kind, func(t *testing.T) {
