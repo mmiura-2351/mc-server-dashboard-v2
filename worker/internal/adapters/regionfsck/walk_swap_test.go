@@ -14,7 +14,7 @@ import (
 )
 
 // These tests replace an entry between the moment the walk decides what it is and
-// the moment it opens it — the window a running server has (issue #3335).
+// the moment it opens it — the window a running server has.
 
 // beforeOpening runs swap once, immediately before the walk opens the entry called
 // name — after the walk has already decided what kind of entry it is. The hook
@@ -68,10 +68,10 @@ func plantSocket(path string) error {
 }
 
 // An entry replaced after the walk has decided what it is is skipped and counted,
-// as one gone before the walk looked at it is (issue #3350): the scan goes on and
+// as one gone before the walk looked at it is: the scan goes on and
 // keeps what it found elsewhere, so a server swapping one name cannot switch the
 // check off. Whatever replaced the entry is not followed, read or blocked on, and no
-// verdict is made about it (issue #3335).
+// verdict is made about it.
 func TestWalkerSkipsARegionFileSwappedMidWalk(t *testing.T) {
 	outside := write(t, filepath.Join(t.TempDir(), "r.0.0.mca"), tornRegion())
 	for name, plant := range map[string]func(path string) error{
@@ -114,7 +114,7 @@ func TestWalkerSkipsADirectorySwappedMidWalk(t *testing.T) {
 }
 
 // Only a failure that says the entry changed is skipped. Any other failure to open
-// is a failed check, as before: the scan did not see what is there.
+// is a failed check: the scan did not see what is there.
 func TestWalkerStillFailsOnAnOpenErrorThatIsNotASwap(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root opens a directory whatever its mode")
@@ -156,7 +156,7 @@ func TestWalkerStillFailsOnAnInjectedOpenErrorThatIsNotASwap(t *testing.T) {
 	}
 }
 
-// The shape issue #3350 was found with: a server flips a name in the working-set
+// A server flips a name in the working-set
 // root between a directory and a file while the snapshot's check runs. The flip
 // lands before the region directory is reached, and the torn region there is still
 // found.

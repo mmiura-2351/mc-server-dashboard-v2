@@ -11,7 +11,7 @@ import (
 )
 
 // A path counts toward the member-name rule's path bound in the bytes of the
-// object key that holds it (issue #3979): DEL and each byte outside a valid UTF-8
+// object key that holds it: DEL and each byte outside a valid UTF-8
 // sequence are 3. The API counts the same way, both pinned to the contract file's
 // vectors.
 func TestPathBytesAreTheContractVectors(t *testing.T) {

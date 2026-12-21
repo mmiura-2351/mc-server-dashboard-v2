@@ -1,11 +1,10 @@
 // Command stub-geyser stands in for Geyser's RakNet listener inside a
-// Minecraft server container, for the Bedrock relay e2e (epic #1540, issue
-// #1547). It answers only RakNet's Unconnected Ping (0x01) with an Unconnected
+// Minecraft server container, for the Bedrock relay e2e.
+// It answers only RakNet's Unconnected Ping (0x01) with an Unconnected
 // Pong (0x1c), echoing back the ping's time field -- enough to prove datagrams
 // reach the container and a reply routes back through the same flow, without
-// booting a real Geyser (a Modrinth/GeyserMC download would make CI flaky;
-// real Geyser+Floodgate behavior was already validated live, epic #1540 issue
-// #1542). See docs/app/BEDROCK.md and worker/test/e2e/bedrock_e2e_test.go,
+// booting a real Geyser (a Modrinth/GeyserMC download would make CI flaky).
+// See docs/app/BEDROCK.md and worker/test/e2e/bedrock_e2e_test.go,
 // which drives the real bedrocktunnel.Manager and a real container running
 // this image against the real relay listener.
 //

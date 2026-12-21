@@ -2,7 +2,7 @@ package execution
 
 import "context"
 
-// WorkingSetLock is one server's working-set lock (issue #3371). It is held by
+// WorkingSetLock is one server's working-set lock. It is held by
 // whoever, on the Worker's side, publishes a name in that server's working set
 // by renaming a temporary one into place, for as long as the temporary name
 // exists, and by a driver that re-owns the working set while it walks the tree —
