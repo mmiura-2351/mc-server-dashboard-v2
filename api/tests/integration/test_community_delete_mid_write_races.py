@@ -1164,6 +1164,7 @@ async def test_deletion_during_an_account_deletion_is_refused_at_once(
     )
     await asyncio.wait_for(pause.reached.wait(), SETTLE_TIMEOUT)
     deletion = await _settled(world, _delete_the_community)
+    assert deletion.done()
     pause.resume.set()
     account_deleted, deleted = await asyncio.gather(
         account_deletion, deletion, return_exceptions=True
