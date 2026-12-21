@@ -121,7 +121,7 @@ func overrideTimeouts(t *testing.T, idle, writeStall time.Duration) {
 }
 
 // TestSpliceIdleSilentPeerUnblocks verifies that a TCP-alive but silent peer
-// triggers the idle deadline and unblocks the splice (the core fix for #1717).
+// triggers the idle deadline and unblocks the splice.
 func TestSpliceIdleSilentPeerUnblocks(t *testing.T) {
 	overrideTimeouts(t, 100*time.Millisecond, time.Minute)
 
@@ -191,7 +191,6 @@ func TestSpliceActivityRefreshesIdleDeadline(t *testing.T) {
 		close(done)
 	}()
 
-	// Drain both sides in background readers.
 	var playerReceived, serverReceived int
 	var mu sync.Mutex
 
@@ -267,9 +266,8 @@ func TestSpliceActivityRefreshesIdleDeadline(t *testing.T) {
 }
 
 // TestSpliceContextCancelEndsEstablishedSession verifies that cancelling ctx
-// ends a splice whose peers are both alive and would otherwise keep it open
-// (issue #3169): Splice returns promptly and both peers see their connection
-// closed.
+// ends a splice whose peers are both alive and would otherwise keep it open:
+// Splice returns promptly and both peers see their connection closed.
 func TestSpliceContextCancelEndsEstablishedSession(t *testing.T) {
 	playerOut, playerIn := tcpPair(t)
 	serverIn, serverOut := tcpPair(t)

@@ -364,10 +364,11 @@ class ResourceExistenceChecker(abc.ABC):
 
     Grant creation validates that ``resource_id`` names a real resource in the
     community before persisting, so a fabricated id cannot become a ghost grant.
-    The ``resource_grant`` FK to ``server`` (issue #3216) does not know the
-    community, so this Port is what rejects a server of another community. The
-    concrete adapter queries the owning context's table (M1: ``server``) and is
-    bound on the unit of work's session, so the check runs inside the create
+    The ``resource_grant`` FK onto ``server (id, community_id)`` refuses such an
+    INSERT too, but only at commit, after the permission ceiling has run; this
+    check answers the not-found first and holds the resource in the lock order.
+    The concrete adapter queries the owning context's table (M1: ``server``) and
+    is bound on the unit of work's session, so the check runs inside the create
     transaction.
     """
 

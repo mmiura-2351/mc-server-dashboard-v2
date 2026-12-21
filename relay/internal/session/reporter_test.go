@@ -107,8 +107,7 @@ func TestReporterFlushDeliversBatch(t *testing.T) {
 }
 
 // TestReporterFlushSingleRPCUnderChunkSize pins that a flush whose total event
-// count is at/under maxEventsPerReportRPC still goes out as exactly one RPC — no
-// regression to the pre-chunking single-RPC behavior for the common case.
+// count is at/under maxEventsPerReportRPC still goes out as exactly one RPC.
 func TestReporterFlushSingleRPCUnderChunkSize(t *testing.T) {
 	fake := &fakeReportClient{}
 	r := NewReporter(fake, discardLogger(), nil, nil)
@@ -306,11 +305,11 @@ func (blockingClient) ReportSessions(ctx context.Context, _ []ingress.SessionSta
 	return ctx.Err()
 }
 
-// TestReporterFlushBoundedByTimeout pins the per-flush RPC deadline (issue
-// #1719): a black-holed API connection (an RPC that never returns) must not
-// wedge flush — and with it the single Run goroutine — beyond flushTimeout.
-// The timed-out batch must take the error-restore path so it is retried and
-// capOldest can bound the buffer during the outage.
+// TestReporterFlushBoundedByTimeout pins the per-flush RPC deadline: a
+// black-holed API connection (an RPC that never returns) must not wedge flush —
+// and with it the single Run goroutine — beyond flushTimeout. The timed-out
+// batch must take the error-restore path so it is retried and capOldest can
+// bound the buffer during the outage.
 func TestReporterFlushBoundedByTimeout(t *testing.T) {
 	r := NewReporter(blockingClient{}, discardLogger(), nil, nil)
 	r.flushTimeout = 50 * time.Millisecond
@@ -598,7 +597,6 @@ func TestDroppedStartTombstoneSurvivesFlushForOpenSession(t *testing.T) {
 	}
 
 	// Now the API recovers — next flush succeeds (failN exhausted).
-	// Clear the buffer so the flush has something to send.
 	r.mu.Lock()
 	r.pendStarts = r.pendStarts[:1] // keep one event to flush
 	r.mu.Unlock()

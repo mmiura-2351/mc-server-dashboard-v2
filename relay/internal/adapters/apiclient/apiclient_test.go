@@ -12,8 +12,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-// --- fromProtoDecision ---
-
 func TestFromProtoDecision(t *testing.T) {
 	tests := []struct {
 		name string
@@ -36,8 +34,6 @@ func TestFromProtoDecision(t *testing.T) {
 	}
 }
 
-// --- toProtoIntent ---
-
 func TestToProtoIntent(t *testing.T) {
 	tests := []struct {
 		name string
@@ -55,8 +51,6 @@ func TestToProtoIntent(t *testing.T) {
 		})
 	}
 }
-
-// --- ReportSessions proto construction ---
 
 // fakeRelayServiceClient captures the last ReportSessions request for assertion.
 type fakeRelayServiceClient struct {
@@ -158,8 +152,6 @@ func TestReportSessionsEmptyNoOp(t *testing.T) {
 		t.Error("ReportSessions should not call the RPC when both lists are empty")
 	}
 }
-
-// --- ValidateBedrockTunnel ---
 
 // fakeValidateClient captures the last ValidateBedrockTunnel request and
 // returns a canned response.

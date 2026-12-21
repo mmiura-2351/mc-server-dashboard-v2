@@ -31,8 +31,8 @@ var (
 var reRegisterInterval = 60 * time.Second
 
 // registerTimeout bounds each Register RPC so a black-holed API connection
-// cannot stall the re-register loop indefinitely (issue #971; matches the
-// resolveJoinTimeout posture on the game path). Shutdown still unblocks via ctx.
+// cannot stall the re-register loop indefinitely. Shutdown still unblocks via
+// ctx.
 var registerTimeout = 10 * time.Second
 
 // registrar is the subset of the API client relaysvc needs. Narrowed for tests.
@@ -44,14 +44,14 @@ type registrar interface {
 // activeSessionSource yields the still-open session ids for re-registration
 // (the session reporter implements it). SnapshotActive returns the ids and a
 // release function; while held, the reporter's flush is blocked so the
-// snapshot is consistent with the buffer (issue #1718).
+// snapshot is consistent with the buffer.
 type activeSessionSource interface {
 	SnapshotActive() (ids []string, release func())
 }
 
 // apiConn is the subset of the gRPC client connection Run watches to re-register
-// promptly when the API connection recovers (issue #987). *grpc.ClientConn
-// satisfies it. Narrowed for tests.
+// promptly when the API connection recovers. *grpc.ClientConn satisfies it.
+// Narrowed for tests.
 type apiConn interface {
 	GetState() connectivity.State
 	WaitForStateChange(ctx context.Context, sourceState connectivity.State) bool
@@ -71,10 +71,10 @@ type Service struct {
 	baseDomain atomic.Pointer[string]
 }
 
-// New builds the service. tunnelEndpoint and tunnelCAPEM are advertised on every
-// Register. conn is the API gRPC connection Run watches to re-register promptly
-// when the API connection recovers (issue #987); it may be nil, in which case
-// Run relies on the periodic backstop alone.
+// New builds the service. tunnelEndpoint and tunnelCAPEM are advertised on
+// every Register. conn is the API gRPC connection Run watches to re-register
+// promptly when the API connection recovers; it may be nil, in which case Run
+// relies on the periodic backstop alone.
 func New(client registrar, conn apiConn, sessions activeSessionSource, tunnelEndpoint, tunnelCAPEM string, logger *slog.Logger) *Service {
 	return &Service{
 		client:         client,
@@ -102,11 +102,10 @@ func (s *Service) ResolveJoin(ctx context.Context, slug, playerIP string, intent
 }
 
 // RegisterOnce attempts a single Register, storing the learned base_domain on
-// success. The call is bounded by registerTimeout so a black-holed API
-// connection cannot stall the loop (issue #971). The active-session snapshot
+// success. The call is bounded by registerTimeout. The active-session snapshot
 // holds the reporter's flush barrier for the duration of the RPC so a
 // concurrent flush cannot deliver a SessionStart that the stale active set
-// omits — preventing the orphan-healing race (issue #1718). Exposed for tests;
+// omits, which the API's orphan healing would then close. Exposed for tests;
 // Run drives it with backoff.
 func (s *Service) RegisterOnce(ctx context.Context) error {
 	ids, release := s.sessions.SnapshotActive()
@@ -124,15 +123,9 @@ func (s *Service) RegisterOnce(ctx context.Context) error {
 // Run registers at startup and re-registers on failure with backoff until ctx
 // is cancelled. A successful registration learns base_domain; a later failure
 // keeps serving against the last known base_domain while retrying (RELAY.md
-// Sections 6 and 10). After a success it re-registers every reReg interval so
-// an API restart heals (the API re-learns the endpoint/CA and re-runs orphan
-// healing against the relay's active session set) without a relay restart.
-//
-// On a Register failure (e.g. the API restarted), the backoff wait is cut short
-// the moment the gRPC connection transitions back to Ready, so the relay
-// re-registers within seconds of the API coming back rather than waiting up to
-// a full periodic interval (issue #987). The periodic re-register remains the
-// backstop when no connection is available to watch.
+// Sections 6 and 10). After a success it re-registers every reRegisterInterval.
+// On a Register failure the backoff wait is cut short the moment the gRPC
+// connection transitions back to Ready (waitRetry).
 func (s *Service) Run(ctx context.Context) {
 	attempt := 0
 	for {
@@ -146,8 +139,6 @@ func (s *Service) Run(ctx context.Context) {
 		}
 		s.logger.Info("relay registered with API", "base_domain", s.BaseDomain())
 		attempt = 0
-		// Re-register periodically so an API restart re-learns the relay's tunnel
-		// endpoint/CA and re-delivers the active session ids for orphan healing.
 		if !sleepCtx(ctx, reRegisterInterval) {
 			return
 		}
@@ -158,10 +149,10 @@ func (s *Service) Run(ctx context.Context) {
 // failed left the connection either non-Ready (the API is unreachable — e.g. it
 // restarted) or Ready (a non-connection failure, e.g. the API rejected the
 // call). In the non-Ready case it returns the instant the connection recovers
-// to Ready so the relay re-registers within seconds of the API coming back
-// (issue #987); otherwise it waits out the full backoff to avoid hammering.
-// Returns false if ctx is cancelled (shutdown). With no connection to watch it
-// degrades to a plain backoff sleep.
+// to Ready so the relay re-registers within seconds of the API coming back;
+// otherwise it waits out the full backoff to avoid hammering. Returns false if
+// ctx is cancelled (shutdown). With no connection to watch it degrades to a
+// plain backoff sleep.
 func (s *Service) waitRetry(ctx context.Context, backoff time.Duration) bool {
 	if s.conn == nil {
 		return sleepCtx(ctx, backoff)

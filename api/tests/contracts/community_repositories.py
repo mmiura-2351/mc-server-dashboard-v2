@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 
 import pytest
@@ -47,6 +47,16 @@ from mc_server_dashboard_api.community.domain.value_objects import (
 from tests.contracts.repository import RepositoryHarness
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.UTC)
+
+
+@dataclass(frozen=True)
+class CommunityRepositoryHarness(RepositoryHarness[CommunityRepository]):
+    """Community-repository harness; ``add_server`` gives a community a server.
+
+    Servers belong to the servers context, so each lane records one its own way.
+    """
+
+    add_server: Callable[[CommunityId], Awaitable[None]]
 
 
 @dataclass(frozen=True)
@@ -309,6 +319,20 @@ class CommunityRepositoryContract:
 
         async with community_repository_harness.open() as transaction:
             assert await transaction.repository.lock(community.id) is False
+
+    async def test_has_servers_reports_only_the_communitys_servers(
+        self, community_repository_harness: CommunityRepositoryHarness
+    ) -> None:
+        busy, empty = _community("busy"), _community("empty")
+        async with community_repository_harness.open() as transaction:
+            await transaction.repository.add(busy)
+            await transaction.repository.add(empty)
+            await transaction.commit()
+        await community_repository_harness.add_server(busy.id)
+
+        async with community_repository_harness.open() as transaction:
+            assert await transaction.repository.has_servers(busy.id) is True
+            assert await transaction.repository.has_servers(empty.id) is False
 
 
 class MembershipRepositoryContract:

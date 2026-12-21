@@ -2,7 +2,7 @@ package config
 
 import "log/slog"
 
-// maskedSecret placeholders are logged in place of any secret value, so a secret
+// secretSet and secretUnset are logged in place of any secret value, so a secret
 // is never echoed (RELAY.md Section 11, CONFIGURATION.md Section 3). The "set" /
 // "unset" distinction stays useful for diagnosing missing configuration without
 // revealing the value.

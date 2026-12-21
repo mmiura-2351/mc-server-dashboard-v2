@@ -88,11 +88,11 @@ func sendGameplay(t *testing.T, src net.PacketConn, dst *net.UDPAddr, conn quicR
 	sendAndForward(t, src, dst, conn, []byte{0x84, 0x00})
 }
 
-// TestBedrockFlowPromotesToSessionAndEndsOnEviction covers issue #1904's core
-// contract: a flow that sends flowPromoteThreshold client->worker datagrams is
-// reported to the session recorder exactly once, with the client's true UDP
-// source IP and empty (relay-invisible) identity, and its idle eviction Ends
-// that same session.
+// TestBedrockFlowPromotesToSessionAndEndsOnEviction covers the core contract: a
+// flow that sends flowPromoteThreshold client->worker datagrams is reported to
+// the session recorder exactly once, with the client's true UDP source IP and
+// empty (relay-invisible) identity, and its idle eviction Ends that same
+// session.
 func TestBedrockFlowPromotesToSessionAndEndsOnEviction(t *testing.T) {
 	server, client := quicConnPair(t)
 	// No ingress caps so the flow is admitted freely; only promotion is under
@@ -151,7 +151,7 @@ func TestBedrockFlowPromotesToSessionAndEndsOnEviction(t *testing.T) {
 	if s.playerIP != "127.0.0.1" {
 		t.Errorf("Start playerIP = %q, want the true client source 127.0.0.1", s.playerIP)
 	}
-	// The Bedrock tunnel path labels its sessions as Bedrock-sourced (issue #1912).
+	// The Bedrock tunnel path labels its sessions as Bedrock-sourced.
 	if s.source != ingress.SourceBedrock {
 		t.Errorf("Start source = %v, want SourceBedrock", s.source)
 	}
@@ -176,9 +176,9 @@ func TestBedrockFlowPromotesToSessionAndEndsOnEviction(t *testing.T) {
 	}
 }
 
-// TestBedrockShortFlowDoesNotPromote covers issue #1904's noise gate: a flow
-// that stays below flowPromoteThreshold (a server-list ping / scan) reports
-// nothing -- no Start on ingress, no End on teardown.
+// TestBedrockShortFlowDoesNotPromote covers the noise gate: a flow that stays
+// below flowPromoteThreshold (a server-list ping / scan) reports nothing -- no
+// Start on ingress, no End on teardown.
 func TestBedrockShortFlowDoesNotPromote(t *testing.T) {
 	server, client := quicConnPair(t)
 	caps := ipcaps.NewIPCaps(0, 0, 0, nil, nil)
@@ -207,13 +207,13 @@ func TestBedrockShortFlowDoesNotPromote(t *testing.T) {
 	}
 }
 
-// TestBedrockPingFloodDoesNotPromote pins issue #1904's noise gate against the
+// TestBedrockPingFloodDoesNotPromote pins the noise gate against the
 // phantom-session case a naive counter allows: a client that keeps a server on
 // its list re-pings it (~1/s) from a stable RakNet source port, refreshing the
 // flow's idle deadline indefinitely. Those datagrams are offline
 // unconnected-pings (first byte 0x01, no FLAG_VALID), so they must NOT advance
 // promotion -- no number of them mints a session -- even though ingress counting
-// sits before the #1604 per-flow ping cap.
+// sits before the per-flow ping cap.
 func TestBedrockPingFloodDoesNotPromote(t *testing.T) {
 	server, client := quicConnPair(t)
 	caps := ipcaps.NewIPCaps(0, 0, 0, nil, nil)
@@ -246,7 +246,7 @@ func TestBedrockPingFloodDoesNotPromote(t *testing.T) {
 	// Give the reader ample time to (not) promote, then assert nothing was
 	// reported -- no Start on ingress. This is a negative assertion, so its
 	// window always elapses in full and stays short: under load it fails safe
-	// (passing spuriously, never red), which is why #2389 left it at 2 s.
+	// (passing spuriously, never red).
 	if starts := waitForStarts(t, rec, 1, 2*time.Second); len(starts) != 0 {
 		t.Errorf("ping flood promoted %d sessions, want 0 (offline datagrams must not count)", len(starts))
 	}
@@ -257,9 +257,9 @@ func TestBedrockPingFloodDoesNotPromote(t *testing.T) {
 	}
 }
 
-// TestBedrockTeardownEndsOpenSessions covers issue #1904's strand guard: a
-// promoted flow still open when the tunnel tears down (Worker disconnect,
-// takeover, or relay shutdown) is Ended so its session does not strand.
+// TestBedrockTeardownEndsOpenSessions covers the strand guard: a promoted flow
+// still open when the tunnel tears down (Worker disconnect, takeover, or relay
+// shutdown) is Ended so its session does not strand.
 func TestBedrockTeardownEndsOpenSessions(t *testing.T) {
 	server, client := quicConnPair(t)
 	caps := ipcaps.NewIPCaps(0, 0, 0, nil, nil)
@@ -302,7 +302,7 @@ type quicReceiver interface {
 // the two uses are opposites: a caller expecting the Start passes
 // starvationBudget and returns the moment it lands, while the ping-flood test
 // asserts no Start appears and therefore always burns its whole window -- so
-// that one keeps a short, deliberately unswept settle window (issue #2389).
+// that one keeps a short, deliberately unswept settle window.
 func waitForStarts(t *testing.T, rec *fakeRecorder, want int, budget time.Duration) []startCall {
 	t.Helper()
 	deadline := time.Now().Add(budget)

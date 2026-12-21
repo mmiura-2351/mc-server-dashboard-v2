@@ -2,17 +2,24 @@
 
 ``fk_server_community_id_community`` is ``ON DELETE RESTRICT``: a community that
 holds a server cannot be deleted, so no server row disappears without going
-through ``DeleteServer``. The foreign key is also what serializes the deletion
-with a concurrent server creation. Each test pauses one of the two transactions
-mid-flight, lets the other run on a second connection until it has finished or
-blocked on a lock, then resumes the paused one:
+through ``DeleteServer``. The deletion locks the community row ``FOR UPDATE``
+and only then checks for servers, so it refuses a community that holds one
+before its DELETE runs; the foreign key is the backstop. That lock serializes
+the deletion with a concurrent server creation, whose INSERT holds the community
+row ``FOR KEY SHARE`` for its foreign key until it commits. Each test pauses one
+of the two transactions mid-flight, lets the other run on a second connection
+until it has finished or blocked on a lock, then resumes the paused one:
 
 - the creation has inserted its server but not committed: the deletion waits for
-  the community row (the INSERT's foreign-key check holds it ``FOR KEY SHARE``)
-  and, once the creation commits, is refused with the typed error;
+  the community row and, once the creation commits, is refused with the typed
+  error -- before its DELETE runs, so it waits for no row its DELETE would
+  cascade to, even one a third transaction holds;
 - the deletion has removed the community but not committed: the creation's
   INSERT waits for it and, once the deletion commits, fails its foreign key --
-  the typed not-found the create routes already map to 404 (#2940).
+  the typed not-found the create routes already map to 404 (#2940);
+- the deletion holds the community row but has not checked for servers yet: the
+  creation's INSERT waits for the lock, and fails the same way once the
+  deletion commits.
 
 Whichever order they land in, the result is a community with its server or
 neither, never a server without a community or a deleted community's server.

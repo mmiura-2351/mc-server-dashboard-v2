@@ -4,8 +4,8 @@ version: "2"
 
 run:
   # Lint the //go:build e2e harness (relay/test/e2e/) too: without the tag,
-  # golangci-lint never loads those files, so no linter sees them (#3814). No
-  # file is gated on !e2e, so the untagged packages load exactly as before.
+  # golangci-lint never loads those files, so no linter sees them. No file is
+  # gated on !e2e, so the tag only adds files.
   build-tags:
     - e2e
 
@@ -63,10 +63,10 @@ linters:
               desc: an adapter never imports the relay core it is plugged into (ARCHITECTURE.md Section 2.2)
   exclusions:
     # Agent worktrees are created inside the repo at .claude/worktrees/<agent>/,
-    # so a sibling checkout's worker/ is a full, mid-edit Go tree. golangci-lint
-    # does not respect .gitignore, so exclude .claude explicitly to keep a walk
-    # that ever resolves from the repo root (rather than this module's dir) from
-    # reporting another in-flight worktree's transient findings (#347).
+    # so a sibling checkout is a full, mid-edit Go tree. golangci-lint does not
+    # respect .gitignore, so exclude .claude explicitly to keep a walk that ever
+    # resolves from the repo root (rather than this module's dir) from reporting
+    # another in-flight worktree's transient findings.
     paths:
       - .claude
 

@@ -31,19 +31,20 @@ Deletions of other contexts race it too (#4033): a server deletion, which
 locks its server and then cascades to the server's grants, and an account
 deletion, which cascades to the account's membership and grants. A community
 that holds a server -- as any community with a grant does -- is refused before
-its DELETE cascades, so it takes none of those rows. A role deletion and a grant
-revocation whose row a concurrent deletion removed answer their own not-found.
+its DELETE cascades, so it takes none of those rows. A role deletion whose role
+a concurrent deletion removed, and a grant revocation whose grant a concurrent
+member removal removed, answer their own not-found.
 
 One race takes no deletion: two permission edits, each of the other
 community's Owner role. Each edit's role locks match its own community, so the
 two hold nothing the other waits for (issue #4027).
 
-Some of those deadlocks need the deletion to cascade to roles or grants before
+Some of those deadlocks need the deletion to cascade to roles before
 memberships. A deletion runs a row's cascades in the order of their trigger
 names, which embed OIDs, so the schema does not fix that order; those races
 recreate foreign keys to change it (:func:`_cascade_last`).
 
-A grant's own foreign key onto ``community`` is not reachable through
+A grant INSERT run after the deletion is not reachable through
 ``CreateGrant``: it holds the community row before its INSERT. It is pinned at
 the adapter.
 
@@ -96,6 +97,7 @@ from mc_server_dashboard_api.community.domain.errors import (
     CommunityHasServersError,
     CommunityNotFoundError,
     GatePermissionMissingError,
+    GrantResourceNotFoundError,
     GrantTargetNotMemberError,
     ResourceGrantNotFoundError,
     RoleNotFoundError,
@@ -646,9 +648,10 @@ async def test_deletion_waiting_for_a_grant_is_refused(
 async def test_deletion_waiting_for_the_removal_of_a_granted_member_is_refused(
     engine: AsyncEngine, stalled: bool
 ) -> None:
-    # The removal cascades to the member's grant. A deletion that cascades to
-    # grants before memberships, and checks for servers only after them, took
-    # that grant before it waited for the removal's membership lock.
+    # The removal cascades to the member's grant. A deletion reaches grants
+    # only through memberships, and while the community holds the grant's
+    # server it is refused before it cascades, whatever order its cascades run
+    # in.
     world = await _world(engine)
     await _add_server(world)
     await _create_grant(world, SqlAlchemyUnitOfWork(world.factory))
@@ -889,62 +892,42 @@ async def test_conferral_by_a_removed_member_of_a_live_community_stays_forbidden
         )
 
 
-async def _grant_on_another_communitys_server(world: _World) -> ResourceGrant:
-    """The member's grant in this community on a server of another one, unsaved.
-
-    The server lives in another community, which a community holding one could
-    not be deleted without. :class:`CreateGrant` refuses such a grant, so a test
-    that needs one stages it directly.
-    """
-
+async def test_grant_committed_after_its_community_was_deleted_reports_not_found(
+    engine: AsyncEngine,
+) -> None:
+    # Not reachable through CreateGrant (see the module docstring), so staged
+    # directly: the member's grant on the community's server, unsaved while the
+    # server and then the community are deleted. The INSERT fails both its
+    # membership key (the membership went with the community) and its server
+    # key; PostgreSQL checks them in its constraint triggers' name order, which
+    # embeds their OIDs, so either may be the one reported, and both answer the
+    # same 404.
+    world = await _world(engine)
+    await _add_server(world)
     async with SqlAlchemyUnitOfWork(world.factory) as uow:
         membership = await uow.memberships.get_by_user_and_community(
             world.member, world.community_id
         )
     assert membership is not None
-    other = await ProvisionCommunity(
-        uow=SqlAlchemyUnitOfWork(world.factory), clock=SystemClock()
-    )(name="other", owner_user_id=world.owner)
-    server_id = uuid.uuid4()
-    async with world.engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO server "
-                "(id, community_id, name, mc_edition, mc_version, server_type, "
-                "config, slug, desired_state, observed_state, "
-                "created_at, updated_at) VALUES "
-                "(:id, :cid, 'survival', 'java', '1.21', 'vanilla', "
-                "'{}'::jsonb, 'srv-other-00', 'stopped', 'stopped', now(), now())"
-            ),
-            {"id": server_id, "cid": other.id.value},
-        )
     now = SystemClock().now()
-    return ResourceGrant(
+    grant = ResourceGrant(
         id=ResourceGrantId.new(),
         membership_id=membership.id,
         user_id=world.member,
         community_id=world.community_id,
         resource_type="server",
-        resource_id=server_id,
+        resource_id=world.server_id,
         permissions={_START},
         created_at=now,
         updated_at=now,
     )
-
-
-async def test_grant_committed_after_its_community_was_deleted_reports_not_found(
-    engine: AsyncEngine,
-) -> None:
-    # Not reachable through CreateGrant (see the module docstring), so staged
-    # directly. The INSERT fails both its community key and its membership key
-    # (the membership went with the community); PostgreSQL checks them in its
-    # constraint triggers' name order, which embeds their OIDs, so either may
-    # be the one reported, and both answer the same 404.
-    world = await _world(engine)
-    grant = await _grant_on_another_communitys_server(world)
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("DELETE FROM server WHERE id = :id"), {"id": world.server_id}
+        )
     await _delete_community(world)
 
-    with pytest.raises((CommunityNotFoundError, GrantTargetNotMemberError)):
+    with pytest.raises((GrantTargetNotMemberError, GrantResourceNotFoundError)):
         async with SqlAlchemyUnitOfWork(world.factory) as uow:
             await uow.resource_grants.add(grant)
             await uow.commit()
@@ -966,30 +949,6 @@ async def test_role_deletion_racing_an_uncommitted_deletion_reports_not_found(
     outcome = await _run_racing_an_uncommitted_deletion(world, _delete_builders)
 
     assert isinstance(outcome, RoleNotFoundError), outcome
-
-
-async def test_grant_revocation_racing_an_uncommitted_deletion_reports_not_found(
-    engine: AsyncEngine,
-) -> None:
-    # The revocation's pre-read still sees the grant; its DELETE waits for the
-    # deletion and then matches nothing. No community deletion through the use
-    # cases removes a grant -- a grant names a server of its community, and a
-    # community holding one is refused before it cascades -- so the grant is
-    # staged on another community's server.
-    world = await _world(engine)
-    grant = await _grant_on_another_communitys_server(world)
-    async with SqlAlchemyUnitOfWork(world.factory) as uow:
-        await uow.resource_grants.add(grant)
-        await uow.commit()
-
-    async def revoke(world: _World, uow: SqlAlchemyUnitOfWork) -> object:
-        await RevokeGrant(uow=uow)(community_id=world.community_id, grant_id=grant.id)
-        return None
-
-    outcome = await _run_racing_an_uncommitted_deletion(world, revoke)
-
-    assert isinstance(outcome, ResourceGrantNotFoundError), outcome
-    assert await _count(engine, "resource_grant") == 0
 
 
 async def test_grant_revocation_racing_an_uncommitted_member_removal_reports_not_found(
@@ -1186,11 +1145,13 @@ async def _cascade_memberships_last_from_the_account(engine: AsyncEngine) -> Non
         )
 
 
-async def test_deletion_waiting_for_an_account_deletion_is_refused(
+async def test_deletion_during_an_account_deletion_is_refused_at_once(
     engine: AsyncEngine,
 ) -> None:
-    # Both deletions cascade to the member's membership and grant, and both take
-    # the membership first: the deletion waits for the account deletion there.
+    # The account deletion, paused after its DELETE, holds the member's
+    # membership and grant. The deletion locks only the community row, which
+    # the account deletion does not touch, finds the community's server and is
+    # refused before it cascades: it waits for nothing.
     world = await _world(engine)
     await _add_server(world)
     await _create_grant(world, SqlAlchemyUnitOfWork(world.factory))
@@ -1203,6 +1164,7 @@ async def test_deletion_waiting_for_an_account_deletion_is_refused(
     )
     await asyncio.wait_for(pause.reached.wait(), SETTLE_TIMEOUT)
     deletion = await _settled(world, _delete_the_community)
+    assert deletion.done()
     pause.resume.set()
     account_deleted, deleted = await asyncio.gather(
         account_deletion, deletion, return_exceptions=True
