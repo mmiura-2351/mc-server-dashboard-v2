@@ -3030,20 +3030,23 @@ Copy `worker-id` and `.generation-key` with every backup, and with them each
 `.displaced-<id>` tree and the `<id>` directory of each server that is not
 running. Copy them between the same stop and start: with the API stopped,
 nothing starts, hydrates or snapshots a server, so they stay as they are. Leave
-out the directory of a running server, which is still being written. To have its
-latest play in the backup, take an on-demand backup of the server before the
-stop: for a running server it publishes a quiesced snapshot first (STORAGE.md
-Section 3.3). The two files are root's, mode `0600`, and a working set belongs
-to the containers' user (`25565:25565`), so the copy runs in a root container,
-and `--numeric-owner` keeps those owners by number for the restore. `BACKUP_DIR`
-is the backup's directory, an absolute path outside the checkout, and
-`/opt/mcsd/scratch` stands for your `MCSD_SCRATCH_DIR`:
+out the directory of a running server, which is still being written: one whose
+container, `mcsd-<id>`, `docker ps` lists. To have its latest play in the
+backup, take an on-demand backup of the server before the stop: for a running
+server it publishes a quiesced snapshot first (STORAGE.md Section 3.3). In the
+compose deployment the two files are root's, mode `0600`, and a working set
+belongs to the containers' user (`25565:25565`), so the copy runs in a root
+container, and `--numeric-owner` keeps those owners by number for the restore.
+`BACKUP_DIR` is the backup's directory, an absolute path outside the checkout,
+and `/opt/mcsd/scratch` stands for your `MCSD_SCRATCH_DIR`. Replace
+`<directories>` with the directories named above, or drop it when there are
+none:
 
 ```sh
 docker run --rm -v /opt/mcsd/scratch:/scratch:ro \
   -v "$BACKUP_DIR":/backup debian:bookworm-slim \
   tar --numeric-owner -czf /backup/backup-scratch.tar.gz -C /scratch \
-  worker-id .generation-key    # then each directory named above
+  worker-id .generation-key <directories>
 ```
 
 Restore them into the scratch dir before the Worker starts, `.generation-key`
