@@ -7,14 +7,14 @@ import (
 
 // ForgeInstallLogRelpath is the working-dir-relative path the supervised Forge
 // installer's combined output is written to, so an operator can read it through
-// the files API (issue #305). It lives under logs/ alongside the server's own
+// the files API. It lives under logs/ alongside the server's own
 // logs.
 const ForgeInstallLogRelpath = "logs/forge-install.log"
 
-// ForgeInstallLogMaxBytes bounds the install log at ForgeInstallLogRelpath
-// (issue #3282). The files API refuses a file past its read cap
-// (instancemanager.MaxFileBytes, which pins the relation), so a log any larger
-// could not be read at all.
+// ForgeInstallLogMaxBytes bounds the install log at ForgeInstallLogRelpath.
+// The files API refuses a file past its read cap
+// (instancemanager.MaxFileBytes; a test there pins the relation), so a log any
+// larger could not be read at all.
 const ForgeInstallLogMaxBytes = 3 * 1024 * 1024
 
 // forgeArgsfileGlob matches the Forge launcher's generated unix args file under
@@ -23,7 +23,7 @@ const ForgeInstallLogMaxBytes = 3 * 1024 * 1024
 const forgeArgsfileGlob = "libraries/net/minecraftforge/forge/*/unix_args.txt"
 
 // neoforgeArgsfileGlob matches the args file NeoForge's installer generates, in a
-// directory stamped with the NeoForge version as Forge's is (issue #4986).
+// directory stamped with the NeoForge version as Forge's is.
 const neoforgeArgsfileGlob = "libraries/net/neoforged/neoforge/*/unix_args.txt"
 
 // forgeUserJVMArgs is the optional user JVM args file the Forge launch reads
@@ -31,7 +31,7 @@ const neoforgeArgsfileGlob = "libraries/net/neoforged/neoforge/*/unix_args.txt"
 const forgeUserJVMArgs = "user_jvm_args.txt"
 
 // ForgeInstalledMarker is the working-dir-relative file that records a completed
-// Forge install (issue #3355). The driver writes it once an installer exited 0
+// Forge install. The driver writes it once an installer exited 0
 // and left something to launch, and removes it before any installer runs, so a
 // failed or interrupted install never has it. Only with it present does the
 // planning read an args file or a legacy jar as installed: without it, either can
@@ -39,8 +39,8 @@ const forgeUserJVMArgs = "user_jvm_args.txt"
 // stopped mid-install, a final snapshot of one). It lives in the working set so it
 // rides the snapshot and the hydrate with the install it describes.
 //
-// Its content is the fingerprint of the installer that made the install (issue
-// #4058), so an install made by another installer than the one at hand, such as
+// Its content is the fingerprint of the installer that made the install,
+// so an install made by another installer than the one at hand, such as
 // the one a Forge update replaces, does not count as installed either.
 const ForgeInstalledMarker = ".mcsd_forge_installed"
 
@@ -66,7 +66,7 @@ var ErrLegacyForgeJarAmbiguous = errors.New("execution: multiple legacy Forge ja
 const legacyForgeJarGlob = "forge-*.jar"
 
 // LaunchPlan describes how to launch (or first install) a server, resolved from
-// the spec and the working set's current contents (issue #305). When NeedsInstall
+// the spec and the working set's current contents. When NeedsInstall
 // is true the driver runs InstallArgs to completion, then resolves the launch of
 // what the install left (ForgeInstalledLaunch); otherwise LaunchArgs launches the
 // server directly.
@@ -98,7 +98,7 @@ type LaunchPlan struct {
 // a regular file reached from the working-set root without following a symbolic
 // link at any component, the last one included. The working set is written by
 // code the operator does not control, so a link — or a directory, FIFO or device
-// where a file is expected — is the same as nothing there (issue #3352).
+// where a file is expected — is the same as nothing there.
 type PathResolver struct {
 	// Resolve maps a slash-separated working-dir-relative path to the driver's
 	// command-line path: the in-container path for the container driver.
@@ -118,7 +118,7 @@ type PathResolver struct {
 
 // BuildLaunchPlan resolves how to launch the server described by spec, given a
 // PathResolver that answers for the working set and maps its paths onto the
-// driver's command line (issue #305). For LaunchModeJar it returns the historical
+// driver's command line. For LaunchModeJar it returns the
 // JAR launch. For a mode that RunsInstaller it launches a recorded install of the
 // installer at hand (ForgeInstalledMarker) through what that install left
 // (ForgeInstalledLaunch), and otherwise returns NeedsInstall with the installer
@@ -131,10 +131,10 @@ func BuildLaunchPlan(spec InstanceSpec, paths PathResolver) (LaunchPlan, error) 
 }
 
 // forgePlan builds the Forge launch plan: the launch of a recorded install that
-// left something to launch, the installer step otherwise (issue #3355).
+// left something to launch, the installer step otherwise.
 //
-// The record counts only when it names the installer at spec.JarRelpath (issue
-// #4058): an install another installer made, a record written before records
+// The record counts only when it names the installer at spec.JarRelpath:
+// an install another installer made, a record written before records
 // named one included, reinstalls. With no installer there to compare, the
 // recorded install launches, since there is nothing to install from.
 func forgePlan(spec InstanceSpec, paths PathResolver) (LaunchPlan, error) {
@@ -165,7 +165,7 @@ func recordNames(paths PathResolver, fingerprint string) bool {
 // ForgeInstalledLaunch resolves the launch of what a Forge or NeoForge install
 // (spec.LaunchMode) left in the working set: the args-file launch when exactly one
 // args file of that loader is present, otherwise, for Forge only, the legacy jar
-// launch when exactly one legacy jar is (Forge for MC <=1.16.x, issue #1093).
+// launch when exactly one legacy jar is (Forge for MC <=1.16.x).
 // found is false when neither is present; more than one of either is an error. It
 // does not ask whether the install completed: the driver calls it once an
 // installer exited 0, and BuildLaunchPlan only with the install recorded.
@@ -195,11 +195,11 @@ func ForgeInstalledLaunch(spec InstanceSpec, paths PathResolver) (launchArgs []s
 // heapHeadroomMB returns the memory (MiB) to reserve below the memory LIMIT for
 // JVM off-heap + native overhead (metaspace, thread stacks, code cache, GC
 // structures, direct/mapped buffers), so the derived heap plus that overhead
-// stays under the ceiling and the kernel/Docker (set later by #707/#708) does not
+// stays under the ceiling and the kernel/Docker does not
 // OOM-kill the process. The reserve is max(20% of the limit, 256 MiB): the 20%
 // scales with the heap (off-heap/native cost grows with workload and heap size),
 // while the 256 MiB floor covers the fixed JVM base for a small server where 20%
-// would be too thin. (The API floors the limit at 512 MiB, #705, so the derived
+// would be too thin. (The API floors the limit at 512 MiB, so the derived
 // heap is comfortably positive for any accepted limit.)
 func heapHeadroomMB(limitMB uint32) uint32 {
 	headroom := limitMB / 5
@@ -210,7 +210,7 @@ func heapHeadroomMB(limitMB uint32) uint32 {
 }
 
 // heapArgs derives the JVM heap (-Xms/-Xmx) from the spec's memory LIMIT, or nil
-// when unset (limit 0 -> the driver/JVM picks a default, the pre-#706 launch).
+// when unset (limit 0 -> the driver/JVM picks a default).
 // -Xmx is the limit minus headroom (see heapHeadroomMB); -Xms is pinned equal to
 // -Xmx so the JVM commits its full heap up front rather than growing under load,
 // which keeps a long-running server's footprint predictable against the ceiling.
@@ -228,7 +228,7 @@ func heapArgs(spec InstanceSpec) []string {
 	return []string{"-Xms" + heap, "-Xmx" + heap}
 }
 
-// jarLaunchArgs builds the historical JAR launch: `[heap] -jar <jarPath> nogui`.
+// jarLaunchArgs builds the JAR launch: `[heap] -jar <jarPath> nogui`.
 func jarLaunchArgs(spec InstanceSpec, jarPath string) []string {
 	args := heapArgs(spec)
 	return append(args, "-jar", jarPath, "nogui")
@@ -274,10 +274,10 @@ func ResolveLegacyForgeJar(paths PathResolver) (relpath string, found bool, err 
 
 // ForgeInstallArtifactGlobs returns the working-dir-relative slash patterns of
 // the outputs an install of the mode's loader leaves behind, which the driver
-// removes before a (re-)install so it starts from a clean slate (issue #1127):
+// removes before a (re-)install so it starts from a clean slate:
 // the generated args files, and for Forge the legacy launch jars in the working
 // set root. A NeoForge reinstall so removes the args file of the build it
-// replaces (issue #4986). None matches the installer jar (always server.jar) or
+// replaces. None matches the installer jar (always server.jar) or
 // user_jvm_args.txt.
 func ForgeInstallArtifactGlobs(mode LaunchMode) []string {
 	argsfileGlob, hasLegacyJar := installOutputs(mode)

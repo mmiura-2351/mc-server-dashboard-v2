@@ -7,7 +7,7 @@ import (
 
 // RCONPort resolves rcon.port as the Minecraft server does: Integer.parseInt,
 // the default when that throws, and an out-of-range integer refused without the
-// value in the error (issue #3345).
+// value in the error.
 func TestRCONPort(t *testing.T) {
 	for _, tc := range []struct {
 		value string

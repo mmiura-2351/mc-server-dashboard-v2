@@ -9,8 +9,8 @@ import (
 	"strings"
 )
 
-// grpcLogger is the grpclog.LoggerV2 that writes grpc-go's lines through slog
-// (issue #3960): Info, Warning and Error at their slog levels, and Fatal at
+// grpcLogger is the grpclog.LoggerV2 that writes grpc-go's lines through slog:
+// Info, Warning and Error at their slog levels, and Fatal at
 // Error before it exits. It keeps the severity and verbosity grpc's own logger
 // would read from the environment, so by default only errors are written;
 // log.level then filters what is left.

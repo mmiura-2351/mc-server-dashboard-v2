@@ -11,12 +11,10 @@ import (
 )
 
 // A peer that accepts the connection and then never answers fails one RCON leg
-// at the per-leg ceiling, whatever deadline the caller's context carries (issue
-// #4031). The snapshot quiesce runs on the snapshot command's context, about
-// 630 s long, and the stop flush on a 90 s one. The ceiling used to apply only
-// to a context with no deadline, so a hung peer held a leg for the whole of
-// either. These tests run on synctest's fake clock, so the ceiling and the
-// deadline are the real values and nothing waits.
+// at the per-leg ceiling, whatever deadline the caller's context carries. The
+// snapshot quiesce runs on the snapshot command's context, about 630 s long, and
+// the stop flush on a 90 s one. These tests run on synctest's fake clock, so the
+// ceiling and the deadline are the real values and nothing waits.
 const longDeadline = 630 * time.Second
 
 func TestAuthLegFailsAtTheCeilingUnderALongerDeadline(t *testing.T) {

@@ -8,10 +8,10 @@ import (
 	"time"
 )
 
-// The tests below pin the command expiry contract (issue #3305, CONTROL_PLANE.md
+// The tests below pin the command expiry contract (CONTROL_PLANE.md
 // Section 5): a command still waiting when its expires_after budget runs out is
 // answered EXPIRED and never reaches the handler; one that starts within its
-// budget, or carries none, runs as before.
+// budget, or carries none, runs.
 
 // startExpiryRunner runs a Runner over one fake stream with handler wired, and
 // returns its transport and fake clock. The returned stop cancels the run and
@@ -88,8 +88,8 @@ func assertNotHandled(t *testing.T, handler *gateHandler, commandID string) {
 
 // A Start queued behind a long same-server Restart outwaits its budget in the
 // lane: it is answered EXPIRED when it reaches the head, and the handler never
-// sees it. This is the observed #3305 case: a reconciler start the API had
-// already given up on ran once the restart finished.
+// sees it. Otherwise a reconciler start the API had already given up on
+// would run once the restart finished.
 func TestCommandExpiredInTheLaneIsNotExecuted(t *testing.T) {
 	logger, logs := captureLogger()
 	handler := newGateHandler("RestartServer")
@@ -183,7 +183,7 @@ func TestCommandExpiredOnTheSaturatedCapIsNotExecuted(t *testing.T) {
 	}
 }
 
-// A command that reaches the head within its budget runs as before.
+// A command that reaches the head within its budget runs.
 func TestCommandDequeuedWithinItsBudgetRuns(t *testing.T) {
 	handler := newGateHandler("RestartServer")
 	transport, clock, stop := startExpiryRunner(t, handler, discardLogger())
@@ -222,7 +222,7 @@ func TestCommandWithoutExpiryNeverExpires(t *testing.T) {
 }
 
 // A command without an expiry parked on a saturated cap runs once a slot frees,
-// however long it waited. This is a stop's final snapshot (issue #3305): the API
+// however long it waited. This is a stop's final snapshot: the API
 // sends it unstamped because nothing retries it once it settles.
 func TestCommandWithoutExpiryRunsAfterALongCapWait(t *testing.T) {
 	handler := newGateHandler("HydrateTrigger")
