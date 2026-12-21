@@ -83,8 +83,7 @@ func TestReadHandshakeDoubleNewlinePrefix(t *testing.T) {
 
 // TestReadHandshakeDoubleNewlineToken rejects a token line with an extra
 // trailing newline. The token "abc123\n\n" has extra data after the handshake,
-// which the Buffered() > 0 guard catches, but with TrimSuffix the token itself
-// is correctly preserved.
+// which the Buffered() > 0 guard catches.
 func TestReadHandshakeDoubleNewlineToken(t *testing.T) {
 	_, ok := readHandshakeResult(t, func(c net.Conn) {
 		_, _ = c.Write([]byte(handshakePrefix + "\n" + "abc123" + "\n\n"))
@@ -106,8 +105,6 @@ func TestReadHandshakeOverLongToken(t *testing.T) {
 		t.Error("an over-long token line must be rejected")
 	}
 }
-
-// --- Serve transient-accept-error retry tests ---
 
 // scriptedListener is a fake net.Listener that returns a scripted sequence of
 // (conn, error) results from Accept.
@@ -202,7 +199,7 @@ func TestServeTransientRetryStopsOnCancel(t *testing.T) {
 }
 
 // TestConfirmAndAttachNonReadingPeerTimesOut pins the "OK\n" ack's write
-// deadline (issue #3287): a Worker that stops reading must not pin the player
+// deadline: a Worker that stops reading must not pin the player
 // goroutine. net.Pipe is unbuffered, so a peer that never reads blocks every
 // write just as a full socket buffer does.
 func TestConfirmAndAttachNonReadingPeerTimesOut(t *testing.T) {
@@ -237,7 +234,7 @@ func (c *writeDeadlineRecorder) SetWriteDeadline(t time.Time) error {
 }
 
 // TestConfirmAndAttachClearsWriteDeadline proves a successful ack leaves no
-// write deadline behind for the splice, which installs its own (issue #3287).
+// write deadline behind for the splice, which installs its own.
 func TestConfirmAndAttachClearsWriteDeadline(t *testing.T) {
 	worker, relay := net.Pipe()
 	defer func() { _ = worker.Close() }()

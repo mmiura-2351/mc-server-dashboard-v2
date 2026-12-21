@@ -138,15 +138,10 @@ func TestLoadEnvOverride(t *testing.T) {
 	}
 }
 
-// TestAdvertisedCASystemSentinelWireValue pins the operator-facing wire value
-// of the SystemRootsCA sentinel: the documented literal an operator writes into
-// tunnel.tls.advertised_ca_file is "system" (RELAY.md Section, config.go
-// SystemRootsCA), and the relay's resolver (cmd/relay advertisedTunnelCA)
-// switches on that exact string to advertise an empty CA bundle. The literal
-// "system" is written here on purpose, not via the SystemRootsCA constant:
-// a rename of the constant's *value* (e.g. "system" -> "system-roots") would
-// keep every constant-based test green while silently breaking every operator
-// config that still says "system". This test reddens on such a rename.
+// TestAdvertisedCASystemSentinelWireValue pins the documented literal "system"
+// for tunnel.tls.advertised_ca_file (RELAY.md Section 13). It is written out
+// rather than taken from SystemRootsCA, so a change of the constant's value
+// fails here instead of silently breaking operator configs.
 func TestAdvertisedCASystemSentinelWireValue(t *testing.T) {
 	body := `
 [api]
@@ -177,7 +172,7 @@ func TestValidateMissingRequired(t *testing.T) {
 }
 
 // TestValidateBlankRequired pins the whitespace-only half of the secret-blank
-// rule (CONFIGURATION.md Section 3, issue #3085): a blank required key reads as
+// rule (CONFIGURATION.md Section 3): a blank required key reads as
 // missing, not as a value, whichever layer supplied it. The env case also pins
 // that a whitespace-only env value overrides the file and then reads as
 // missing, as a blank MCD_API_* value does on the API. (An empty env value is
@@ -232,8 +227,8 @@ key_file = "   "
 	})
 }
 
-// TestLoadKeepsNonBlankCredentialVerbatim pins the other side of the blank rule
-// (issue #3085): only a whitespace-only value is collapsed. A non-blank
+// TestLoadKeepsNonBlankCredentialVerbatim pins the other side of the blank
+// rule: only a whitespace-only value is collapsed. A non-blank
 // credential is not trimmed, because the API's end of this shared secret
 // (relay.credential, _blank_to_none) keeps it verbatim too.
 func TestLoadKeepsNonBlankCredentialVerbatim(t *testing.T) {
@@ -248,7 +243,7 @@ func TestLoadKeepsNonBlankCredentialVerbatim(t *testing.T) {
 }
 
 // An unquoted credential is a TOML syntax error, and the parser's message
-// quotes the token it stopped at (issue #4895). The error names the file and
+// quotes the token it stopped at. The error names the file and
 // the line, and carries no text from the file.
 func TestLoadParseErrorQuotesNothingFromTheFile(t *testing.T) {
 	path := writeTOML(t, "[api]\ncredential = SuperSecretCred\n")
@@ -280,7 +275,7 @@ key_file = "/k"
 }
 
 // TestValidateTLSCAFileBlank pins that a whitespace-only api.tls.ca_file counts
-// as unset (issue #3085), so it cannot stand in for the required CA bundle.
+// as unset, so it cannot stand in for the required CA bundle.
 func TestValidateTLSCAFileBlank(t *testing.T) {
 	body := `
 [api]
@@ -304,7 +299,7 @@ key_file = "/k"
 }
 
 // TestLoadCollapsesBlankCAFileWithInsecure pins that the value the rest of the
-// relay reads agrees with what validation judged (issue #3085): a
+// relay reads agrees with what validation judged: a
 // whitespace-only api.tls.ca_file with api.tls.insecure=true is unset, so the
 // dial wiring takes the plaintext branch rather than reading a file named "   ".
 func TestLoadCollapsesBlankCAFileWithInsecure(t *testing.T) {
@@ -363,7 +358,7 @@ func TestValidateRejectsInvalidValue(t *testing.T) {
 }
 
 func TestValidateMetricsListenRequiredWhenEnabled(t *testing.T) {
-	// The whitespace-only case pins the secret-blank rule (issue #3085).
+	// The whitespace-only case pins the secret-blank rule.
 	for _, listen := range []string{"", "   "} {
 		body := minimalTOML + `
 [metrics]

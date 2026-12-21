@@ -70,12 +70,12 @@ func TestTokenTableCancel(t *testing.T) {
 	}
 }
 
-// TestTokenTableDeliverOnExpiredKeepsWaiter is the regression for the
-// expired-Deliver leak: a dial-back that lands after the token's TTL but while
-// the waiter is still registered must (a) return false from Deliver and (b)
-// NOT delete the entry, so the waiter's later Cancel still returns true. If
-// Deliver deleted the entry, Cancel would return false — falsely signalling "a
-// conn is en route on the channel" — and the waiter would block forever.
+// TestTokenTableDeliverOnExpiredKeepsWaiter: a dial-back that lands after the
+// token's TTL but while the waiter is still registered must (a) return false
+// from Deliver and (b) NOT delete the entry, so the waiter's later Cancel still
+// returns true. If Deliver deleted the entry, Cancel would return false —
+// falsely signalling "a conn is en route on the channel" — and the waiter would
+// block forever.
 func TestTokenTableDeliverOnExpiredKeepsWaiter(t *testing.T) {
 	now := time.Unix(0, 0)
 	table := NewTokenTable(10*time.Second, func() time.Time { return now })
@@ -149,7 +149,7 @@ func TestTokenTableSweepExpired(t *testing.T) {
 	}
 }
 
-// TestTokenTableSweepLeavesDelivered verifies that sweep does not interfere
+// TestTokenTableSweepDeliveredAlreadyGone verifies that sweep does not interfere
 // with entries already consumed by Deliver (they are already deleted).
 func TestTokenTableSweepDeliveredAlreadyGone(t *testing.T) {
 	now := time.Unix(0, 0)
@@ -175,11 +175,10 @@ func TestTokenTableSweepDeliveredAlreadyGone(t *testing.T) {
 }
 
 // TestTokenTableSweepThenCancel verifies that the Cancel invariant is preserved
-// when sweepExpired removes an expired entry before the waiter calls Cancel.
-// Before the fix, Cancel would return false (entry gone) and the waiter would
-// block forever on <-ch because nothing was sent and the channel was not closed.
-// With the fix, sweepExpired closes the channel before deleting, so <-ch
-// immediately yields nil.
+// when sweepExpired removes an expired entry before the waiter calls Cancel:
+// Cancel returns false (entry gone), and since nothing was sent, sweepExpired
+// must close the channel before deleting so <-ch yields nil instead of
+// blocking forever.
 func TestTokenTableSweepThenCancel(t *testing.T) {
 	now := time.Unix(0, 0)
 	table := NewTokenTable(10*time.Second, func() time.Time { return now })
@@ -195,8 +194,7 @@ func TestTokenTableSweepThenCancel(t *testing.T) {
 		t.Error("Cancel after sweep should report removed=false")
 	}
 
-	// The channel must be closed (yield nil), not block. A blocking <-ch would
-	// hang the waiter forever — the exact bug this test guards against.
+	// The channel must be closed (yield nil), not block.
 	select {
 	case conn := <-ch:
 		if conn != nil {

@@ -76,7 +76,7 @@ type GameConfig struct {
 }
 
 // TunnelConfig is the Worker dial-back listener surface (RELAY.md Sections 5,
-// 12). The listener is always TLS.
+// 13). The listener is always TLS.
 type TunnelConfig struct {
 	// Listen is the Worker dial-back listener address (default :25665).
 	Listen string
@@ -91,8 +91,8 @@ type TunnelConfig struct {
 	TLS TunnelTLSConfig
 }
 
-// BedrockConfig is the Bedrock tunnel QUIC listener surface (epic #1540,
-// issue #1545; docs/app/BEDROCK_TUNNEL.md). The listener reuses the tunnel
+// BedrockConfig is the Bedrock tunnel QUIC listener surface
+// (docs/app/BEDROCK_TUNNEL.md). The listener reuses the tunnel
 // listener's TLS certificate (TunnelConfig.TLS) -- a distinct ALPN
 // distinguishes the two on the wire -- so there is no separate cert/key pair
 // here.
@@ -100,21 +100,19 @@ type BedrockConfig struct {
 	// Enabled toggles the Bedrock QUIC/UDP tunnel listener (default false).
 	// Off by default so a Java-only relay neither binds nor requires the
 	// Bedrock UDP ports (bedrock.tunnel_listen and the per-tunnel bedrock_port
-	// window) -- a host-port conflict on either must not take Java joins down
-	// on upgrade (issue #1584). Mirrors the API's relay.bedrock_enabled /
+	// window) -- a host-port conflict on either must not take Java joins down.
+	// Mirrors the API's relay.bedrock_enabled /
 	// MCD_API_RELAY__BEDROCK_ENABLED; compose wires both services from the
 	// same operator setting.
 	Enabled bool
 	// TunnelListen is the public QUIC/UDP address Workers dial to open a
-	// Bedrock tunnel (default :25675). This mirrors the API-side
-	// relay.bedrock_tunnel_port default (docs/app/CONFIGURATION.md Section
-	// 5.13): both are operator-configured, kept in sync like
-	// game.listen/tunnel.listen already are with relay.game_port/tunnel_port.
+	// Bedrock tunnel (default :25675, the default of the API's
+	// relay.bedrock_tunnel_port, docs/app/CONFIGURATION.md Section 5.13).
 	TunnelListen string
 	// TunnelMaxConnsPerIP caps concurrent unauthenticated handshake windows
 	// per source IP on the Bedrock tunnel QUIC listener (default 64) -- the
 	// same posture as tunnel.max_conns_per_ip on the TCP tunnel listener
-	// (issue #968; docs/app/BEDROCK_TUNNEL.md Section 8).
+	// (docs/app/BEDROCK_TUNNEL.md Section 8).
 	TunnelMaxConnsPerIP uint32
 	// MaxFlowsPerIP caps concurrent Bedrock client flows (by source address)
 	// per source IP on one bound bedrock_port (default 32). Hygiene against
@@ -212,7 +210,7 @@ type fileConfig struct {
 }
 
 // defaults returns a Config holding the in-code default values (RELAY.md
-// Section 12). Keys with no default stay zero and are checked in validate.
+// Section 13). Keys with no default stay zero and are checked in validate.
 func defaults() Config {
 	return Config{
 		Game: GameConfig{
@@ -260,8 +258,8 @@ func Load(path string, getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 
-	// A blank required or secret key reads as unset (CONFIGURATION.md Section 3,
-	// issue #3085). Collapse it on the resolved value, before validate, so the
+	// A blank required or secret key reads as unset (CONFIGURATION.md Section
+	// 3). Collapse it on the resolved value, before validate, so the
 	// value the rest of the relay reads is the one validate judged.
 	collapseBlank(
 		&cfg.API.GRPCEndpoint,
@@ -291,8 +289,8 @@ func applyFile(cfg *Config, path string) error {
 	var fc fileConfig
 	if err := toml.Unmarshal(data, &fc); err != nil {
 		// A ParseError's message, and its LastKey, can quote text from the file:
-		// part of a secret written unquoted, or written alone on a line (issue
-		// #4895). Report the line it failed on, not what it read. Not the
+		// part of a secret written unquoted, or written alone on a line.
+		// Report the line it failed on, not what it read. Not the
 		// column: the parser counts it from the previous line when the error
 		// starts a line. The other decode errors name only types and keys.
 		var pe toml.ParseError
