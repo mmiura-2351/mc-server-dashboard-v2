@@ -33,6 +33,13 @@ VERSION_FILE=".last-deploy-version"
 
 ref="${REF:-main}"
 
+# The command the messages below tell the operator to run next: the same REF,
+# because a bare `make update` deploys main.
+rerun="make update"
+if [ "$ref" != "main" ]; then
+	rerun="make update REF=${ref}"
+fi
+
 # shellcheck source=scripts/deploy_ref.sh
 . scripts/deploy_ref.sh
 
@@ -265,7 +272,7 @@ if ! sg docker -c "docker compose up -d"; then
 	# the same guard in scripts/update.sh.
 	rm -f "$STAMP_FILE" "$HEALTH_FILE" "$VERSION_FILE"
 	echo "deploy: ERROR -- 'docker compose up -d' failed; the running stack may now be a mix" >&2
-	echo "  of revisions. Cleared ${STAMP_FILE}, so the next 'make update' rebuilds every" >&2
+	echo "  of revisions. Cleared ${STAMP_FILE}, so the next '${rerun}' rebuilds every" >&2
 	echo "  component rather than trusting a base that no longer describes what is running." >&2
 	exit 1
 fi
@@ -297,11 +304,6 @@ done
 
 if [ "$ok" -ne 1 ]; then
 	echo "failed" > "$HEALTH_FILE"
-	# The same REF: a bare `make update` would deploy main instead.
-	rerun="make update"
-	if [ "$ref" != "main" ]; then
-		rerun="make update REF=${ref}"
-	fi
 	echo "deploy: ERROR -- API healthcheck failed after 60s${api_url:+ at ${api_url}}." >&2
 	echo "  The stack is running ${head_sha:0:7}; that is stamped in ${STAMP_FILE} and the" >&2
 	echo "  failure in ${HEALTH_FILE}. Investigate (docker compose logs api), then re-run" >&2

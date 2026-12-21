@@ -225,9 +225,10 @@ is dirty, then build:
 **Automated path:** `make deploy` (`scripts/deploy.sh`) wraps the above with
 interactive `.env` generation (first run), a move of the checkout to the latest
 `main` (`make deploy REF=vX.Y.Z` deploys a release tag instead, Section 9),
-image builds, a `.last-deploy-sha` stamp for selective rebuilds, and a
-post-deploy `/api/healthz` check whose verdict lands in `.last-deploy-health`
-(Section 9, "The three deploy records"). Prefer it over the manual commands; use
+image builds, a `.last-deploy-sha` stamp for selective rebuilds (with the
+release tag in `.last-deploy-version` for a release), and a post-deploy
+`/api/healthz` check whose verdict lands in `.last-deploy-health` (Section 9,
+"The three deploy records"). Prefer it over the manual commands; use
 `make update` for subsequent upgrades (Section 9).
 
 This builds the `api` and `worker` images, starts `db`, runs `migrate` to apply
