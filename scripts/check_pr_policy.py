@@ -295,7 +295,8 @@ def added_lines(diff: str) -> dict[str, set[int]]:
     path: str | None = None
     for line in diff.split("\n"):
         if line.startswith("+++ "):
-            target = line[4:]
+            # git ends the header with a tab when the path holds a space.
+            target = line[4:].rstrip("\t")
             path = target[2:] if target.startswith("b/") else None
         elif path is not None:
             hunk = _HUNK.match(line)
@@ -524,10 +525,14 @@ def _self_test() -> int:
             "--- a/b.py",
             "+++ /dev/null",
             "@@ -1,2 +0,0 @@",
+            "diff --git a/c d.py b/c d.py",
+            "--- /dev/null",
+            "+++ b/c d.py\t",
+            "@@ -0,0 +1 @@",
         ]
     )
     got_lines = added_lines(diff)
-    if got_lines != {"a.py": {2, 3, 4, 12}}:
+    if got_lines != {"a.py": {2, 3, 4, 12}, "c d.py": {1}}:
         failures.append(f"added_lines: got {got_lines!r}")
 
     if failures:
