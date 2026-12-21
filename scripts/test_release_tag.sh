@@ -2,10 +2,15 @@
 #
 # test_release_tag.sh: self-test of scripts/release_tag.sh.
 #
-# Offline: the existing tags come from fixture files, never from git or GitHub.
+# Offline: the existing tags and the labels come from fixture files, and the
+# commits from a temp repository, never from GitHub.
 #
 # Exit code: 0 = all pass, non-zero = at least one failure.
 set -uo pipefail
+
+# Under pre-push, git exports GIT_DIR pointing at the real repository, which
+# would send the temp repository's commits and tag there.
+unset "${!GIT_@}"
 
 script="$(cd "$(dirname "$0")" && pwd)/release_tag.sh"
 
@@ -67,6 +72,25 @@ expect_next v0.2.0 v0.1.0 "bug" "breaking upgrade-note" "chore"
 expect_next v0.3.0 v0.2.5 "breaking"
 # Anything else bumps PATCH, an upgrade note included.
 expect_next v0.1.4 v0.1.3 "bug" "enhancement upgrade-note" "feature-request" "documentation dependencies security"
+
+echo "--- next-version: a merged commit with no PR number ---"
+# Its labels cannot be read, so it could hide a `breaking` PR: no version is
+# proposed, and the commit is named. The refusal comes before any `gh api` call.
+repo="$tmp/repo"
+gitc() { git -C "$repo" -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false -c tag.gpgsign=false "$@"; }
+git init -q -b main "$repo"
+gitc commit -q --allow-empty -m "Release base (#1)"
+gitc tag v0.1.0
+gitc commit -q --allow-empty -m "Change merged with a custom subject"
+nonum="$(gitc rev-parse --short HEAD)"
+gitc update-ref refs/remotes/origin/main HEAD
+got="$(cd "$repo" && bash "$script" next-version v0.1.0 2> "$tmp/err")"
+status=$?
+if (( status != 0 )) && [[ -z "$got" ]] && grep -qF "$nonum" "$tmp/err"; then
+  ok "next-version refuses $nonum, which names no PR"
+else
+  fail_test "next-version over $nonum, which names no PR: want a refusal naming it, got exit $status, '$got' ($(cat "$tmp/err"))"
+fi
 
 echo
 echo "=== $pass passed, $fail failed ==="
