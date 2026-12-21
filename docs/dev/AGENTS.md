@@ -38,6 +38,12 @@ rebuild ships.
   can sit behind origin/main, and so does a branch started from it. The root
   stays on `main` and the hook does nothing. Start new work from
   `origin/main`.
+- A deploy of a hotfix tag, which origin/main does not contain, leaves the
+  root on a detached HEAD at the tag instead, with the hook's override set for
+  that one checkout ([`DEPLOYMENT.md`](DEPLOYMENT.md) Section 9). `main` is
+  then checked out nowhere. Do not check it out in a worktree: the next deploy
+  puts the root back on it with `git checkout -B main`, which git 2.43 runs
+  even then, moving `main` under that worktree's files.
 - Do not run `docker compose`, stop containers, or rebuild images as a side
   effect of development work — that operates the live stack. Deployment is
   its own task ([`DEPLOYMENT.md`](DEPLOYMENT.md)).

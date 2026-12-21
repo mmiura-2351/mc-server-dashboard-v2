@@ -206,6 +206,13 @@ is acceptable instead of the normal flow from the main branch: branch from
 `vX.Y.Z`, commit the fix, release as `vX.Y.(Z+1)`, and merge the fix back into
 the main line.
 
+`make update REF=vX.Y.(Z+1)` deploys the hotfix tag, which `main`'s history
+does not contain, on a detached HEAD ([`DEPLOYMENT.md`](DEPLOYMENT.md)
+Section 9, "Deploying a release"). A host whose deployed revision has a
+migration the hotfix lacks, such as one that follows `main`, refuses it as a
+rollback ([`DEPLOYMENT.md`](DEPLOYMENT.md) Section 9, "Rolling back a
+release").
+
 ## 6. Open decisions
 
 - **Artifact build/publish** (Section 4.2 item 3): not provided; whether a

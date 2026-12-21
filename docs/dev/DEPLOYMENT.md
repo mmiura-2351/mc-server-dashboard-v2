@@ -215,8 +215,9 @@ decides whether the server's next start may skip the hydrate
 `docker compose` builds the images from this checkout (the repo root is the
 deploy source), so the checkout must be on a clean `main` — a stray branch or
 dirty tree silently ships the wrong ref ([`AGENTS.md`](AGENTS.md) Section 1).
-Run the preflight, which refuses (exit 1) when the checkout is not on `main` or
-is dirty, then build:
+The one exception is the detached HEAD a hotfix deploy leaves (Section 9,
+"Deploying a release"). Run the preflight, which refuses (exit 1) any other
+checkout and a dirty tree, then build:
 
 ```sh
 ./scripts/deploy_preflight.sh && docker compose up -d --build
@@ -2214,7 +2215,8 @@ for any new code is in place before the worker starts emitting it.
 >   ```
 
 **Automated path:** `make update` (`scripts/update.sh`) resolves the ref to
-deploy, runs the preflight against it, moves the checkout there, detects which
+deploy, refuses it when it would roll the stack back ("Rolling back a release"
+below), runs the preflight against it, moves the checkout there, detects which
 components changed since the last deploy (via `.last-deploy-sha`), rebuilds only
 what changed (api before worker — worker restart bounces running MC servers),
 starts the stack, stamps the started revision, and runs a post-deploy
@@ -2233,12 +2235,22 @@ run. A stack built from `main` on the tag's commit is still rebuilt once by
 a failed healthcheck it re-starts and re-checks the stack, and the failure
 message names that command. `scripts/deploy_ref.sh`
 fetches `main` and the tags from origin and resolves `REF` to one commit: the
-preflight checks that commit, and `git checkout -B main <commit>` moves the
-checkout to it, which stays on branch `main`. Before anything is built it
-refuses a `REF` that is neither `main` nor a release tag on origin, a tag that
-origin/main's history does not contain, and a local `main` with commits
-origin/main lacks. A tag only the checkout has, cut there and not pushed or
-deleted on origin since, counts as not on origin.
+rollback guard and the preflight check that commit, and `git checkout -B main
+<commit>` moves the checkout to it, which stays on branch `main`. Before
+anything is built it refuses a `REF` that is neither `main` nor a release tag on
+origin, and a local `main` with commits origin/main lacks. A tag only the
+checkout has, cut there and not pushed or deleted on origin since, counts as not
+on origin.
+
+A release tag that origin/main's history does not contain, a hotfix
+([`RELEASING.md`](RELEASING.md) Section 5), is deployed on a detached HEAD at
+the tag instead, and `main` stays where it was. The post-checkout hook's
+override (`MCSD_ALLOW_PRIMARY_BRANCH=1`) is set for that one checkout, so the
+hook prints its notice and leaves the checkout there. The next preflight accepts
+a detached HEAD at the commit `.last-deploy-sha` names, or at the commit that
+deploy resolves `REF` to, which a hotfix deploy that failed before it stamped
+leaves behind; it still refuses a detached HEAD anywhere else. A deploy of
+`main`, or of a tag on its history, puts the checkout back on `main`.
 
 Every `make update` and `make deploy`, with or without `REF`, starts with that
 fetch. Where `timeout` (coreutils) is installed, it is cut off after 120 s, and
@@ -2247,6 +2259,33 @@ without `timeout` it has no limit. It takes a tag re-pointed on origin over the
 local one (`git fetch --tags --force`), so the bad tag that
 [`RELEASING.md`](RELEASING.md) Section 4.3 deletes and pushes again does not
 fail every later fetch.
+
+### Rolling back a release
+
+`make update` and `make deploy` refuse a target that would roll the stack back
+from the deployed revision, the commit `.last-deploy-sha` names. They refuse it
+after the fetch, before the preflight and any build:
+
+- a target that revision descends from, such as `REF=v0.1.0` over a stack built
+  from `v0.2.0`;
+- a target that lacks a migration file of `api/migrations/versions/` that
+  revision has, whatever lies between them, such as a hotfix of an earlier
+  release over a stack built from `main`. The refusal lists the files.
+
+Migrations are forward-only. `migrate` runs `alembic upgrade head`, which fails
+in an image that lacks a revision the database has applied (`Can't locate
+revision identified by ...`), so the API stays down. A rollback across a
+migration therefore restores the database and the store first, from the backup
+pair taken before the upgrade (Section 10), and then deploys the older release
+past the guard:
+
+```sh
+MCSD_ALLOW_ROLLBACK=1 make update REF=<older tag>
+```
+
+With no migration between the two, the override alone deploys the older
+release. With no usable stamp the guard has nothing to compare with, and lets
+the deploy through.
 
 ### An API stop during a scheduled backup
 
@@ -2371,6 +2410,11 @@ What the records drive on the next `make update`:
 
 A failed build (before `docker compose up`) changes none of the records: no
 container was replaced, so the existing stamp still describes what is running.
+
+The stamp also decides two checks of `make update` and `make deploy` before
+anything is built: the rollback guard compares the target with it ("Rolling
+back a release" above), and the preflight accepts a detached HEAD at it, the
+checkout a hotfix deploy leaves ("Deploying a release" above).
 
 > **Caveat — the default storage backend is `object` (SeaweedFS); an fs
 > deployment must pin it.** The `api` service resolves

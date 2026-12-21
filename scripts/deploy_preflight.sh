@@ -7,8 +7,8 @@
 # and 9). Agent sessions have repeatedly left it off `main` (#432), so a rebuild
 # would silently ship a stray branch or detached HEAD. Run this before any
 # `docker compose up -d --build`; it refuses (exit 1) when the checkout is not on
-# `main` or on the detached HEAD a hotfix deploy leaves (below), when the working
-# tree is dirty, when the db-data volume holds a
+# `main` or on the detached HEAD a hotfix deploy leaves (below), when the
+# working tree is dirty, when the db-data volume holds a
 # PostgreSQL cluster older than the major the incoming revision deploys (#2133),
 # or when the filesystem holding the seaweedfs-data volume has less free space
 # than the minimum the incoming revision gives SeaweedFS (#4204).
