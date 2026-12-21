@@ -24,10 +24,9 @@ _EMAIL_CONSTRAINTS = frozenset({"uq_user_email"})
 def translate_integrity_error(exc: IntegrityError) -> None:
     """Raise the matching domain error for a known unique violation, else return.
 
-    The constraint name lives on the asyncpg ``UniqueViolationError`` underneath
-    the SQLAlchemy wrapper (``exc.orig`` is the DBAPI shim; its ``__cause__`` is
-    the asyncpg error). An unrecognised violation is left to the caller to
-    re-raise as-is.
+    The constraint name lives on the asyncpg ``UniqueViolationError`` behind the
+    SQLAlchemy wrapper (:func:`_constraint_name`). An unrecognised violation is
+    left to the caller to re-raise as-is.
     """
 
     constraint = _constraint_name(exc)
@@ -38,10 +37,14 @@ def translate_integrity_error(exc: IntegrityError) -> None:
 
 
 def _constraint_name(exc: IntegrityError) -> str | None:
-    """Extract the violated constraint name from the wrapped driver error."""
+    """Extract the violated constraint name from the driver's error.
 
-    for candidate in (exc.orig, getattr(exc.orig, "__cause__", None)):
-        name = getattr(candidate, "constraint_name", None)
-        if name:
-            return str(name)
+    SQLAlchemy documents the driver's error as ``driver_exception``. asyncpg's
+    carries the name as ``constraint_name``, which asyncpg does not document
+    (#5150).
+    """
+
+    name = getattr(exc.driver_exception, "constraint_name", None)
+    if name:
+        return str(name)
     return None
