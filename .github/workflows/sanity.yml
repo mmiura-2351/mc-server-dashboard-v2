@@ -48,7 +48,7 @@ jobs:
       # the workflow path guard (self-test + real run) via
       # `make workflow-paths-check`,
       # the api-env preflight's self-test via `make api-env-check` (its real run
-      # needs the api venv, so only the self-test is here), the two hook suites
+      # needs the api venv, so only the self-test is here), the three hook suites
       # via `make hooks-test`, and the scripts/ suites via the Make target the
       # last step names. The YAML parse is CI-only -- it guards this directory,
       # which has no local gate. The topology run is CI-only because the local
@@ -106,13 +106,17 @@ jobs:
         run: python3 scripts/check_api_env.py --self-test
 
       # Unit-test the checked-in git hooks (post-checkout auto-restore,
-      # hooks-check assertions). Pure bash + temp git repos; mirrors the
-      # `make hooks-test` target so CI covers the same gate as local.
+      # hooks-check assertions, pre-push skip for tags). Pure bash + temp git
+      # repos; mirrors the `make hooks-test` target so CI covers the same gate
+      # as local.
       - name: Hook tests (post-checkout)
         run: bash .githooks/test-post-checkout.sh
 
       - name: Hook tests (hooks-check)
         run: bash .githooks/test-hooks-check.sh
+
+      - name: Hook tests (pre-push)
+        run: bash .githooks/test-pre-push.sh
 
       # Every scripts/ suite this gate can afford, as the Make target that
       # defines that set: the cooldown and compose topology self-tests, the
