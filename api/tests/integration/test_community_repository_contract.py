@@ -39,6 +39,7 @@ from mc_server_dashboard_api.community.domain.value_objects import (
 from mc_server_dashboard_api.core.adapters.database import create_session_factory
 from tests.contracts.community_repositories import (
     CommunityRepositoryContract,
+    CommunityRepositoryHarness,
     MembershipRepositoryContract,
     MembershipRepositoryHarness,
     ResourceGrantRepositoryContract,
@@ -126,6 +127,31 @@ async def _insert_communities(
         await uow.commit()
 
 
+async def _insert_servers(
+    engine: AsyncEngine, servers: list[tuple[uuid.UUID, CommunityId]]
+) -> None:
+    async with engine.begin() as connection:
+        await connection.execute(
+            text(
+                "INSERT INTO server "
+                "(id, community_id, name, mc_edition, mc_version, server_type, "
+                "config, slug, desired_state, observed_state, "
+                "created_at, updated_at) VALUES "
+                "(:id, :community_id, :name, 'java', '1.21', 'vanilla', "
+                "'{}'::jsonb, :slug, 'stopped', 'stopped', now(), now())"
+            ),
+            [
+                {
+                    "id": server_id,
+                    "community_id": community_id.value,
+                    "name": f"contract-{server_id}",
+                    "slug": f"contract-{str(server_id)[:8]}-00",
+                }
+                for server_id, community_id in servers
+            ],
+        )
+
+
 async def _insert_grant_parents(
     engine: AsyncEngine,
     *,
@@ -149,32 +175,19 @@ async def _insert_grant_parents(
                 for (user_id, community_id), membership_id in memberships.items()
             ],
         )
-        await connection.execute(
-            text(
-                "INSERT INTO server "
-                "(id, community_id, name, mc_edition, mc_version, server_type, "
-                "config, slug, desired_state, observed_state, "
-                "created_at, updated_at) VALUES "
-                "(:id, :community_id, :name, 'java', '1.21', 'vanilla', "
-                "'{}'::jsonb, :slug, 'stopped', 'stopped', now(), now())"
-            ),
-            [
-                {
-                    "id": server_id,
-                    "community_id": community_id.value,
-                    "name": f"contract-{server_id}",
-                    "slug": f"contract-{str(server_id)[:8]}-00",
-                }
-                for server_id, community_id in servers
-            ],
-        )
+    await _insert_servers(engine, servers)
 
 
 @pytest.fixture
-def community_repository_harness(
-    engine: AsyncEngine,
-) -> RepositoryHarness[CommunityRepository]:
-    return _sql_harness(create_session_factory(engine), lambda uow: uow.communities)
+def community_repository_harness(engine: AsyncEngine) -> CommunityRepositoryHarness:
+    harness: RepositoryHarness[CommunityRepository] = _sql_harness(
+        create_session_factory(engine), lambda uow: uow.communities
+    )
+
+    async def _add_server(community_id: CommunityId) -> None:
+        await _insert_servers(engine, [(uuid.uuid4(), community_id)])
+
+    return CommunityRepositoryHarness(open=harness.open, add_server=_add_server)
 
 
 @pytest.fixture

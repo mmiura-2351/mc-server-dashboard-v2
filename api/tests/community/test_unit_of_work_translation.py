@@ -124,7 +124,6 @@ async def test_flush_reraises_unknown_violation_untranslated() -> None:
     [
         "fk_membership_community_id_community",
         "fk_role_community_id_community",
-        "fk_resource_grant_community_id_community",
     ],
 )
 async def test_commit_translates_a_deleted_community_to_not_found(

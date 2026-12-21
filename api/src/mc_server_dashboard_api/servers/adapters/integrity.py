@@ -73,7 +73,7 @@ verified-unreachable one, and each gap went unrecorded until #2924 and #2940
 asked which it was.
 
 The FK-to-``community`` family is now swept whole, so it does not come back a
-third time. The schema has exactly five foreign keys onto ``community.id``, all
+third time. The schema has exactly four foreign keys onto ``community.id``, all
 named ``*_community_id_community`` and all ``ON DELETE CASCADE`` but the
 server's, which is ``ON DELETE RESTRICT`` (migration 0042, issue #3218):
 ``fk_player_group_community_id_community`` (0012) and
@@ -81,10 +81,11 @@ server's, which is ``ON DELETE RESTRICT`` (migration 0042, issue #3218):
 mapped above in their INSERT direction (the DELETE direction of the server's --
 a community deletion refused because it still holds a server -- is a statement
 of the community context and is mapped there);
-``fk_membership_community_id_community``,
-``fk_role_community_id_community`` and ``fk_resource_grant_community_id_community``
-(all 0004) belong to the *community* context, which maps them to its own
-not-found in ``community/adapters/integrity.py`` (issue #2967).
+``fk_membership_community_id_community`` and
+``fk_role_community_id_community`` (both 0004) belong to the *community*
+context, which maps them to its own not-found in
+``community/adapters/integrity.py`` (issue #2967). A resource grant reaches its
+community through its membership and its server instead (migration 0061).
 
 Shared by two kinds of call site, because *when* a violation surfaces depends on
 the statement shape: an INSERT staged via ``session.add`` (create) flushes at
@@ -216,10 +217,14 @@ def translate_assignment_insert_error(exc: IntegrityError) -> None:
 
 
 def _constraint_name(exc: IntegrityError) -> str | None:
-    """Extract the violated constraint name from the wrapped driver error."""
+    """Extract the violated constraint name from the driver's error.
 
-    for candidate in (exc.orig, getattr(exc.orig, "__cause__", None)):
-        name = getattr(candidate, "constraint_name", None)
-        if name:
-            return str(name)
+    SQLAlchemy documents the driver's error as ``driver_exception``. asyncpg's
+    carries the name as ``constraint_name``, which asyncpg does not document
+    (#5150).
+    """
+
+    name = getattr(exc.driver_exception, "constraint_name", None)
+    if name:
+        return str(name)
     return None
