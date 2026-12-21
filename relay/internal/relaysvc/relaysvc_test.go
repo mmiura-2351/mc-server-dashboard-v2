@@ -130,7 +130,7 @@ func TestResolveJoinProxies(t *testing.T) {
 }
 
 // fakeConn models a gRPC client connection's connectivity state with explicit
-// transitions, so Run's recover-then-re-register path (issue #987) is testable
+// transitions, so Run's recover-then-re-register path is testable
 // without a live API. setState wakes any waiter in WaitForStateChange.
 type fakeConn struct {
 	mu         sync.Mutex
@@ -190,7 +190,7 @@ func (c *fakeConn) WaitForStateChange(ctx context.Context, source connectivity.S
 	return true
 }
 
-// TestRunReRegistersPromptlyOnReconnect proves the issue #987 fix: when the API
+// TestRunReRegistersPromptlyOnReconnect proves that when the API
 // connection drops (Register fails, conn non-Ready) and later recovers to Ready,
 // Run re-registers within seconds — well under the periodic backstop interval —
 // instead of waiting up to a full interval.
@@ -248,7 +248,7 @@ func TestRunReRegistersPromptlyOnReconnect(t *testing.T) {
 	<-done
 }
 
-// TestRegisterOnceRespectsDeadline proves the issue #971 fix: a black-holed
+// TestRegisterOnceRespectsDeadline proves that a black-holed
 // Register call returns within registerTimeout rather than hanging.
 func TestRegisterOnceRespectsDeadline(t *testing.T) {
 	prev := registerTimeout
