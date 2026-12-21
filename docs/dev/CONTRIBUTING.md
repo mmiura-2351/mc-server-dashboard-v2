@@ -119,9 +119,12 @@ runs `npm ci` (webui) and `uv sync` (api).
 
 ## 5. Pull requests
 
-- **Title**: short imperative ("Fix Y", not "Fixed Y" or "Y fix").
+- **Title**: short imperative ("Fix Y", not "Fixed Y" or "Y fix"), with no
+  trailing period and no conventional-commit prefix such as `fix:` or
+  `feat(api):`.
 - **Body**: include `Resolves #N` (or `Fixes` / `Refs`) on its own line when a
-  related issue exists; omit it when there is none. Then, in at most 40 lines:
+  related issue exists; omit it when there is none. Then, in at most 40 lines,
+  counted from the first `##` heading to the end of the body:
   - `## Why` — the goal, in a sentence or two.
   - `## What changed`.
   - `## Done when` — the checks that define done, each one able to pass or
@@ -175,6 +178,22 @@ runs `npm ci` (webui) and `uv sync` (api).
   re-runs on the next push. The rebase-time renumber is the discipline that
   prevents the collision.
 - PR descriptions and issues are written in English.
+- The `pr-policy` workflow (`.github/workflows/pr-policy.yml`, with the rules
+  in `scripts/check_pr_policy.py`) checks the rules a machine can decide. It
+  runs whenever a pull request is opened, edited, pushed to, reopened or
+  relabelled:
+
+  | Rule | On a bot's pull request |
+  |---|---|
+  | Exactly one category label. `security`, `upgrade-note` and other labels do not count | checked |
+  | The `upgrade-note` label if and only if a `## Upgrade note` section | checked |
+  | A title with no trailing period and no conventional-commit prefix | checked |
+  | The `## Why`, `## What changed`, `## Done when` and `## Verification` sections, and the 40-line limit | not checked |
+  | No comment or docstring on an added line cites this repository (Section 9) | checked |
+
+  A bot's pull request is one GitHub marks as opened by a bot, such as
+  Dependabot's and the lock refresh's. The other rules of this section are
+  for the author and the reviewer.
 
 ## 6. Review
 
@@ -239,6 +258,11 @@ no issue or pull request of this repository: history lives in git and the
 issue tracker. A change that makes a comment false fixes it in the same
 change. Other existing comments are cleaned up by a change made for that,
 never in passing ([`../../AGENTS.md`](../../AGENTS.md) Section 5.2).
+
+The `pr-policy` workflow (Section 5) fails a pull request when a comment or
+docstring on a line it adds cites a `#N` or links to an issue or pull request
+of this repository. An edited line counts as added. A bare `#N` reads as this
+repository's, so an upstream issue is cited as `owner/repo#N` or by its URL.
 
 - **Remove** narration that restates the code; decorative headers and banners;
   stale rollout, milestone and "previously / now" descriptions; and the history
