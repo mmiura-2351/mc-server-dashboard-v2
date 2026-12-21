@@ -2689,9 +2689,10 @@ container was replaced, so the existing stamp still describes what is running.
 > already restarted onto `postgres:18` — stops the writers, and takes the dump,
 > then **verifies it**, on `pg_dumpall`'s own exit status *and* PostgreSQL's
 > end-of-dump marker, before anything destructive happens. Everything it
-> validates comes from `HEAD`, the revision of step 1 and the one step 3
-> deploys, so no push landing on `main` mid-run can make it restore into an image
-> it never checked. It archives the old volume to a host-side tarball and lists
+> validates comes from `HEAD`, the revision of step 1, so no push landing on
+> `main` mid-run can make it restore into an image it never checked. Step 3
+> fetches again: with `REF=main` it deploys `main` as it is by then, and its
+> preflight checks that revision's major again. It archives the old volume to a host-side tarball and lists
 > that tarball back, and only then removes the volume; the PostgreSQL 18 `db`
 > comes up with `--wait` and the dump is restored into it under
 > `ON_ERROR_STOP=1`, so a statement that errors halfway aborts the run rather

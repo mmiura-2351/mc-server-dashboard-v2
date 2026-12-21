@@ -50,15 +50,19 @@ deploy_ref_resolve() {
 	#
 	# `timeout` is coreutils and present on the deploy host, but its ABSENCE must
 	# degrade to an unbounded fetch, not to a failure on every run.
+	#
+	# --force lets a tag re-pointed on origin replace the local one. Without it
+	# git refuses to clobber the tag and the fetch fails, which would refuse
+	# every deploy, `main` included, until someone deleted the tag by hand.
 	if command -v timeout > /dev/null 2>&1; then
-		timeout "$fetch_deadline" git fetch --quiet --tags origin main > /dev/null 2>&1 || fetch_status=$?
+		timeout "$fetch_deadline" git fetch --quiet --tags --force origin main > /dev/null 2>&1 || fetch_status=$?
 		# Only meaningful when `timeout` actually ran it: 124 is its "the command
 		# was still going" status, not one git assigns.
 		if [ "$fetch_status" -eq 124 ]; then
 			timed_out=1
 		fi
 	else
-		git fetch --quiet --tags origin main > /dev/null 2>&1 || fetch_status=$?
+		git fetch --quiet --tags --force origin main > /dev/null 2>&1 || fetch_status=$?
 	fi
 	if [ -n "$timed_out" ]; then
 		deploy_ref_reason="fetching origin/main and the release tags did not finish within ${fetch_deadline}s."
