@@ -76,7 +76,7 @@ _FENCE = re.compile(r"^\s*(```|~~~)")
 _CONVENTIONAL_PREFIX = re.compile(r"^[A-Za-z]+(\([^()]*\))?!?: ")
 # `#N` not glued to a word, a path or an entity: `owner/repo#N` is upstream.
 _ISSUE_NUMBER = re.compile(r"(?<![\w/&#])#\d+(?!\w)")
-_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+_HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
 def check_labels(labels: list[str]) -> list[str]:
@@ -289,27 +289,51 @@ def comments(path: str, text: str) -> dict[int, str]:
     return _lex(text, family)
 
 
-def added_lines(diff: str) -> dict[str, set[int]]:
-    """The head-side line numbers each file gains in a ``-U0`` unified diff."""
+def changed_lines(diff: str) -> tuple[dict[str, set[int]], dict[str, set[int]]]:
+    """The lines each file loses and gains in a ``-U0`` unified diff.
+
+    The first map holds base-side line numbers by base path, the second
+    head-side line numbers by head path.
+    """
+    removed: dict[str, set[int]] = {}
     added: dict[str, set[int]] = {}
-    path: str | None = None
+    old: str | None = None
+    new: str | None = None
+    # A hunk's own lines are skipped by count: a removed `-- x` or an added
+    # `++ x` would otherwise read as a file header.
+    pending = 0
     for line in diff.split("\n"):
-        if line.startswith("+++ "):
-            # git ends the header with a tab when the path holds a space.
-            target = line[4:].rstrip("\t")
-            path = target[2:] if target.startswith("b/") else None
-        elif path is not None:
-            hunk = _HUNK.match(line)
-            if hunk:
-                start, count = int(hunk.group(1)), int(hunk.group(2) or "1")
-                added.setdefault(path, set()).update(range(start, start + count))
-    return added
+        if pending:
+            pending -= not line.startswith("\\")
+            continue
+        # git ends a header with a tab when the path holds a space.
+        target = line[4:].rstrip("\t")
+        hunk = _HUNK.match(line)
+        if line.startswith("--- "):
+            old = target[2:] if target.startswith("a/") else None
+        elif line.startswith("+++ "):
+            new = target[2:] if target.startswith("b/") else None
+        elif hunk:
+            sides = ((old, hunk[1], hunk[2], removed), (new, hunk[3], hunk[4], added))
+            for path, start, count, into in sides:
+                first, size = int(start), int(count or "1")
+                pending += size
+                if path is not None and size:
+                    into.setdefault(path, set()).update(range(first, first + size))
+    return removed, added
 
 
-def check_comments(files: dict[str, tuple[set[int], str]], repo: str) -> list[str]:
-    """``files`` maps a path to its added line numbers and its head content."""
+def check_comments(
+    added: dict[str, tuple[set[int], str]],
+    removed: dict[str, tuple[set[int], str]],
+    repo: str,
+) -> list[str]:
+    """Each map holds a path's changed line numbers and its content.
+
+    ``added`` is on the head side and ``removed`` on the base side.
+    """
     errors: list[str] = []
-    for path, (lines, text) in sorted(files.items()):
+    for path, (lines, text) in sorted(added.items()):
         found = comments(path, text)
         for line in sorted(lines & found.keys()):
             for ref in citations(found[line], repo):
@@ -320,7 +344,12 @@ def check_comments(files: dict[str, tuple[set[int], str]], repo: str) -> list[st
     return errors
 
 
-def check_pr(pr: dict, files: dict[str, tuple[set[int], str]], repo: str) -> list[str]:
+def check_pr(
+    pr: dict,
+    added: dict[str, tuple[set[int], str]],
+    removed: dict[str, tuple[set[int], str]],
+    repo: str,
+) -> list[str]:
     labels = [label["name"] for label in pr.get("labels") or []]
     body = pr.get("body") or ""
     errors = check_labels(labels)
@@ -328,7 +357,7 @@ def check_pr(pr: dict, files: dict[str, tuple[set[int], str]], repo: str) -> lis
     errors += check_title(pr.get("title") or "")
     if (pr.get("user") or {}).get("type") != "Bot":
         errors += check_body(body)
-    errors += check_comments(files, repo)
+    errors += check_comments(added, removed, repo)
     return errors
 
 
@@ -343,12 +372,16 @@ def _git(*args: str) -> str:
     ).stdout
 
 
-def diff_files(base: str, head: str) -> dict[str, tuple[set[int], str]]:
+def diff_files(
+    base: str, head: str
+) -> tuple[dict[str, tuple[set[int], str]], dict[str, tuple[set[int], str]]]:
+    """The added and the removed lines, each with its side's file content."""
     diff = _git("diff", "--no-color", "--no-ext-diff", "-M", "-U0", base, head)
-    return {
-        path: (lines, _git("show", f"{head}:{path}"))
-        for path, lines in added_lines(diff).items()
-    }
+    removed, added = changed_lines(diff)
+    return (
+        {path: (lines, _git("show", f"{head}:{path}")) for path, lines in added.items()},
+        {path: (lines, _git("show", f"{base}:{path}")) for path, lines in removed.items()},
+    )
 
 
 def main() -> int:
@@ -365,7 +398,7 @@ def main() -> int:
         parser.error("--pr, --repo, --base and --head are required")
     with open(args.pr, encoding="utf-8") as handle:
         pr = json.load(handle)
-    errors = check_pr(pr, diff_files(args.base, args.head), args.repo)
+    errors = check_pr(pr, *diff_files(args.base, args.head), args.repo)
     if errors:
         print(
             f"pr-policy: #{pr.get('number')} breaks docs/dev/CONTRIBUTING.md:",
@@ -448,18 +481,20 @@ def _self_test() -> int:
         False,
     )
 
-    # check_pr: a bot is exempt from the body rules only.
+    # check_pr: a bot is exempt from the title and body rules.
     bot = {"title": "chore(deps): Bump x", "body": "", "labels": [{"name": "dependencies"}],
            "user": {"type": "Bot"}}
-    got = check_pr(bot, {}, repo)
+    got = check_pr(bot, {}, {}, repo)
     expect("bot body exempt", [e for e in got if e.startswith("body:")], False)
-    expect("bot title checked", [e for e in got if e.startswith("title:")], True)
-    human = dict(bot, user={"type": "User"}, title="Bump x")
-    expect("human body checked", check_pr(human, {}, repo), True)
+    expect("bot title exempt", [e for e in got if e.startswith("title:")], False)
+    human = dict(bot, user={"type": "User"})
+    got = check_pr(human, {}, {}, repo)
+    expect("human body checked", [e for e in got if e.startswith("body:")], True)
+    expect("human title checked", [e for e in got if e.startswith("title:")], True)
 
     # comment: what cites this repository, and what does not.
     def comment(path: str, text: str, line: int = 1) -> list[str]:
-        return check_comments({path: ({line}, text)}, repo)
+        return check_comments({path: ({line}, text)}, {}, repo)
 
     cases = [
         ("py hash", "a.py", "x = 1  # see #123\n", True),
@@ -508,32 +543,94 @@ def _self_test() -> int:
         expect(f"comment {name}", comment(path, text, *line), flagged)
     expect(
         "comment line not added",
-        check_comments({"a.py": ({2}, "x = 1  # see #123\ny = 2\n")}, repo),
+        check_comments({"a.py": ({2}, "x = 1  # see #123\ny = 2\n")}, {}, repo),
         False,
     )
 
-    # added_lines: a -U0 diff's hunks, and nothing for a deleted file.
+    # A number a comment on a removed line already cites is carried over; a
+    # number no removed comment cites is new.
+    def cited(added: tuple[str, int, str], removed: tuple[str, int, str]) -> list[str]:
+        (head_path, head_line, head), (base_path, base_line, base) = added, removed
+        errors = check_comments(
+            {head_path: ({head_line}, head)}, {base_path: ({base_line}, base)}, repo
+        )
+        return [error.split("cites ")[1].split(";")[0] for error in errors]
+
+    carried_cases = [
+        (
+            "carried over on a re-worded line",
+            ("a.py", 1, "x = 2  # retried, see #12\n"),
+            ("a.py", 1, "x = 1  # see #12\n"),
+            [],
+        ),
+        (
+            "new number on an edited line",
+            ("a.py", 1, "x = 2  # see #12 and #13\n"),
+            ("a.py", 1, "x = 1  # see #12\n"),
+            ["#13"],
+        ),
+        (
+            "carried over in a moved comment",
+            ("a.go", 3, "package a\n\n// Since #12, retried.\n"),
+            ("b.py", 2, "x = 1\n# Since #12, retried.\n"),
+            [],
+        ),
+    ]
+    for name, added, removed, want in carried_cases:
+        got_refs = cited(added, removed)
+        if got_refs != want:
+            failures.append(f"comment {name}: expected {want!r}, got {got_refs!r}")
+
+    # changed_lines: both sides of a -U0 diff, a deleted and an added file, a
+    # path with a space, and hunk lines that look like file headers.
     diff = "\n".join(
         [
             "diff --git a/a.py b/a.py",
             "--- a/a.py",
             "+++ b/a.py",
             "@@ -1,0 +2,3 @@",
+            "+a",
+            "+b",
+            "+c",
             "@@ -9 +12 @@",
+            "-old",
+            "+new",
             "@@ -20,2 +23,0 @@",
+            "-d",
+            "-e",
             "diff --git a/b.py b/b.py",
+            "deleted file mode 100644",
             "--- a/b.py",
             "+++ /dev/null",
             "@@ -1,2 +0,0 @@",
+            "-f",
+            "-g",
             "diff --git a/c d.py b/c d.py",
+            "new file mode 100644",
             "--- /dev/null",
             "+++ b/c d.py\t",
             "@@ -0,0 +1 @@",
+            "+x = 1",
+            "diff --git a/m.sql b/m.sql",
+            "--- a/m.sql",
+            "+++ b/m.sql",
+            "@@ -3 +3 @@",
+            "--- an old comment",
+            "+++ x",
+            "@@ -7 +7,2 @@",
+            "-y",
+            "+y",
+            "+z",
+            "\\ No newline at end of file",
         ]
     )
-    got_lines = added_lines(diff)
-    if got_lines != {"a.py": {2, 3, 4, 12}, "c d.py": {1}}:
-        failures.append(f"added_lines: got {got_lines!r}")
+    got_changed = changed_lines(diff)
+    want_changed = (
+        {"a.py": {9, 20, 21}, "b.py": {1, 2}, "m.sql": {3, 7}},
+        {"a.py": {2, 3, 4, 12}, "c d.py": {1}, "m.sql": {3, 7, 8}},
+    )
+    if got_changed != want_changed:
+        failures.append(f"changed_lines: got {got_changed!r}")
 
     if failures:
         print("check_pr_policy --self-test FAILED:", file=sys.stderr)
