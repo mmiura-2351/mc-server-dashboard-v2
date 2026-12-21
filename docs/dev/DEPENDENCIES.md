@@ -183,7 +183,7 @@ Section 3.
 ## 5. Exact pinning (exception)
 
 Pin an exact version only when one of these holds, and add a comment above the
-pin explaining why and linking the advisory/issue:
+pin explaining why and linking the upstream advisory or issue:
 
 - A security requirement mandates an exact version.
 - A known incompatibility prevents any other version.
