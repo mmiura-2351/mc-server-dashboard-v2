@@ -32,5 +32,4 @@ type addrStr string
 func (a addrStr) Network() string { return "tcp" }
 func (a addrStr) String() string  { return string(a) }
 
-// Compile-time check.
 var _ net.Addr = addrStr("")

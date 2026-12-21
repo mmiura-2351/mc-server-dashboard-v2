@@ -102,8 +102,8 @@ func (t *TokenTable) Deliver(token string, conn net.Conn) bool {
 
 // StartSweep runs a background goroutine that periodically removes waiters
 // whose TTL has elapsed. This is defense-in-depth: normally the waiter calls
-// Cancel, but if Cancel is never called (e.g. API reconnect race) the entry
-// would leak without the sweep. The goroutine exits when ctx is cancelled.
+// Cancel, but if Cancel is never called the entry would leak without the
+// sweep. The goroutine exits when ctx is cancelled.
 func (t *TokenTable) StartSweep(ctx context.Context) {
 	go t.sweepLoop(ctx)
 }

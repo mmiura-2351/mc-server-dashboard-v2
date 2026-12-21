@@ -1,10 +1,6 @@
 // Package ipcaps provides the per-IP hygiene caps shared by the relay's
-// internet-exposed listeners (RELAY.md Section 11). The game listener uses both
-// the concurrent-connection cap and the join-rate cap (login attempts and
-// status-cache-miss resolves share the same budget); the tunnel listener uses
-// only the concurrent-connection cap (its rate is naturally bounded by token
-// issuance). Sharing the type keeps the connection-cap logic in one place so the
-// two listeners cannot diverge.
+// internet-exposed listeners (RELAY.md Section 11). On the game listener, login
+// attempts and status-cache-miss resolves share the join-rate budget.
 package ipcaps
 
 import (
@@ -42,17 +38,10 @@ type IPCaps struct {
 const joinWindowSweepInterval = time.Minute
 
 // maxJoinWindowEntries bounds how many distinct source IPs joinWindows tracks
-// at once, independent of sweepExpired's periodic reclaim. Without this, a
-// source that can trivially spoof its address (e.g. the UDP source IPs the
-// Bedrock tunnel's per-flow ipcaps instance checks via AllowJoin -- a TCP
-// source cannot spoof past the handshake, but UDP can) could grow the map by
-// one entry per distinct source IP for up to joinWindowSweepInterval before
-// the next sweep reclaims space (issue #1566). The value mirrors
-// DefaultGlobalMax's order of magnitude: this product runs one relay per
-// self-hosted deployment (RELAY.md Section 1), so no legitimate install comes
-// close to 10,000 distinct source IPs attempting a join within one sweep
-// interval, while 10,000 *rateWindow entries is a trivial, bounded memory
-// cost even if an attacker fills it.
+// at once, independent of sweepExpired's periodic reclaim. Without it, spoofed
+// UDP source IPs (the Bedrock tunnel's per-flow caps) could grow the map by
+// one entry per address until the next sweep. No legitimate install comes
+// close to 10,000 distinct joining IPs per sweep interval.
 const maxJoinWindowEntries = 10_000
 
 type rateWindow struct {
@@ -62,7 +51,7 @@ type rateWindow struct {
 
 // DefaultGlobalMax is the default global connection ceiling used when callers
 // pass zero for globalMax. It is defense-in-depth against distributed source
-// exhaustion (RELAY.md Section 16 defers volumetric DDoS to the provider).
+// exhaustion (RELAY.md Section 17 leaves volumetric DDoS to the provider).
 const DefaultGlobalMax int64 = 10_000
 
 // NewIPCaps builds the caps. now is injectable for tests; pass time.Now in
@@ -70,8 +59,8 @@ const DefaultGlobalMax int64 = 10_000
 // globalMax sets the hard ceiling on total concurrent connections across all IPs;
 // zero applies DefaultGlobalMax, negative disables the global cap. logger
 // receives one warning each time AllowJoin starts denying brand-new source
-// IPs because joinWindows is at maxJoinWindowEntries (issue #1566); nil
-// disables this logging.
+// IPs because joinWindows is at maxJoinWindowEntries; nil disables this
+// logging.
 func NewIPCaps(maxConns, joinsPerSec uint32, globalMax int64, now func() time.Time, logger *slog.Logger) *IPCaps {
 	if now == nil {
 		now = time.Now
@@ -144,8 +133,8 @@ func (c *IPCaps) Release(ip string) {
 // AllowJoin reports whether a join (login or status-resolve) from ip is within
 // the per-second rate cap, counting this attempt. It uses a fixed one-second window per IP.
 // A brand-new source IP is denied without being tracked once joinWindows
-// holds maxJoinWindowEntries entries (issue #1566); an IP already tracked is
-// unaffected by the ceiling and keeps renewing its own window as before.
+// holds maxJoinWindowEntries entries; an IP already tracked is unaffected by
+// the ceiling.
 func (c *IPCaps) AllowJoin(ip string) bool {
 	if c.joinsPerSec == 0 {
 		return true

@@ -136,7 +136,6 @@ func TestReadStatusResponseLargePayload(t *testing.T) {
 }
 
 func TestReadStatusResponseRejectsOversize(t *testing.T) {
-	// A status response exceeding MaxStatusResponseBytes must be rejected.
 	huge := strings.Repeat("X", MaxStatusResponseBytes+1)
 	pkt := StatusResponsePacket(huge)
 

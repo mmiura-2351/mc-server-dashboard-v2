@@ -112,11 +112,9 @@ func newShutdownHarness(t *testing.T) *shutdownHarness {
 }
 
 // TestShutdownEndsEstablishedSessionAndReportsItsEnd walks main.go's shutdown
-// sequence over a live session whose player and server both stay connected —
-// the session a drain could never end while the splice took no context (issue
-// #3169). The relay must close both ends, Drain must return well inside its
-// bound, and the session's real End must reach the API through the reporter's
-// shutdown flush.
+// sequence over a live session whose player and server both stay connected. The
+// relay must close both ends, Drain must return well inside its bound, and the
+// session's real End must reach the API through the reporter's shutdown flush.
 func TestShutdownEndsEstablishedSessionAndReportsItsEnd(t *testing.T) {
 	h := newShutdownHarness(t)
 

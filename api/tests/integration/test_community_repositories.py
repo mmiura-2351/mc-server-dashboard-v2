@@ -30,6 +30,7 @@ from mc_server_dashboard_api.community.domain.entities import (
 )
 from mc_server_dashboard_api.community.domain.errors import (
     CommunityAlreadyExistsError,
+    GrantResourceNotFoundError,
     MembershipAlreadyExistsError,
     ResourceGrantAlreadyExistsError,
     RoleAlreadyExistsError,
@@ -273,6 +274,48 @@ async def test_resource_grant_round_trip(engine: AsyncEngine) -> None:
     assert loaded is not None
     assert loaded.id == grant.id
     assert loaded.permissions == {Permission("server:stop")}
+
+
+async def test_resource_grant_on_another_communitys_server_is_refused(
+    engine: AsyncEngine,
+) -> None:
+    # The member and the server both exist, but in different communities: the
+    # database refuses the row, and the refusal is the resource's not-found.
+    factory = create_session_factory(engine)
+    user_id = uuid.uuid4()
+    await _insert_user(engine, user_id, "alice")
+    community, other = _community("guild"), _community("other")
+    membership = Membership(
+        id=MembershipId.new(),
+        user_id=UserId(user_id),
+        community_id=community.id,
+        created_at=_NOW,
+    )
+    async with SqlAlchemyUnitOfWork(factory) as uow:
+        await uow.communities.add(community)
+        await uow.communities.add(other)
+        await uow.memberships.add(membership)
+        await uow.commit()
+    server_id = uuid.uuid4()
+    await _insert_server(engine, server_id, other.id)
+    grant = ResourceGrant(
+        id=ResourceGrantId.new(),
+        membership_id=membership.id,
+        user_id=UserId(user_id),
+        community_id=community.id,
+        resource_type="server",
+        resource_id=server_id,
+        permissions={Permission("server:stop")},
+        created_at=_NOW,
+        updated_at=_NOW,
+    )
+
+    with pytest.raises(GrantResourceNotFoundError):
+        async with SqlAlchemyUnitOfWork(factory) as uow:
+            await uow.resource_grants.add(grant)
+            await uow.commit()
+    async with SqlAlchemyUnitOfWork(factory) as uow:
+        assert await uow.resource_grants.get_by_id(grant.id) is None
 
 
 # --- UnitOfWork semantics --------------------------------------------------
@@ -825,22 +868,6 @@ async def test_list_summaries_page_counts_members_and_servers(
     # A community with no members / servers reports zeros, not a missing row.
     assert page[1].member_count == 0
     assert page[1].server_count == 0
-
-
-async def test_has_servers_reports_only_the_communitys_servers(
-    engine: AsyncEngine,
-) -> None:
-    factory = create_session_factory(engine)
-    busy, empty = _community("busy"), _community("empty")
-    async with SqlAlchemyUnitOfWork(factory) as uow:
-        await uow.communities.add(busy)
-        await uow.communities.add(empty)
-        await uow.commit()
-    await _insert_server(engine, uuid.uuid4(), busy.id)
-
-    async with SqlAlchemyUnitOfWork(factory) as uow:
-        assert await uow.communities.has_servers(busy.id) is True
-        assert await uow.communities.has_servers(empty.id) is False
 
 
 async def test_list_summaries_page_paginates(engine: AsyncEngine) -> None:

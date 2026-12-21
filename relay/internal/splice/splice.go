@@ -43,9 +43,7 @@ type halfCloser interface {
 //
 // Cancelling ctx ends the session: both connections are closed, which fails
 // each direction's blocked read or write, so the copies return the same way
-// they do on a peer reset. Without it an established session ends only when a
-// peer closes or idleTimeout fires, so a relay shutdown could not end one
-// (issue #3169).
+// they do on a peer reset.
 func Splice(ctx context.Context, a, b net.Conn) {
 	stop := context.AfterFunc(ctx, func() {
 		_ = a.Close()
@@ -72,7 +70,6 @@ func copyHalf(dst, src net.Conn, wg *sync.WaitGroup) {
 	err := copyWithProgressDeadlines(dst, src)
 
 	if err == nil {
-		// Clean EOF: half-close dst so the remote peer sees EOF on this direction.
 		if hc, ok := dst.(halfCloser); ok {
 			_ = hc.CloseWrite()
 		} else {
@@ -81,8 +78,6 @@ func copyHalf(dst, src net.Conn, wg *sync.WaitGroup) {
 		return
 	}
 
-	// Non-EOF error (deadline, reset, etc.): tear down both sides so the
-	// sibling copyHalf unblocks immediately.
 	_ = dst.Close()
 	_ = src.Close()
 }

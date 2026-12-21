@@ -9,7 +9,7 @@ import (
 
 // IsTransientAcceptError reports whether err is a transient OS-level error
 // that Accept can recover from once resources are freed (fd pressure, memory
-// pressure). It does NOT use the deprecated net.Error.Temporary() (SA1019).
+// pressure).
 func IsTransientAcceptError(err error) bool {
 	return errors.Is(err, syscall.EMFILE) ||
 		errors.Is(err, syscall.ENFILE) ||

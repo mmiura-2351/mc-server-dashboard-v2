@@ -2,9 +2,8 @@
 
 // Package e2e drives a minimal protocol-level Java-edition Minecraft client
 // against the REAL relay, running in the compose stack with the `relay` profile,
-// end to end through the real API's RelayService and a real Postgres (epic #659,
-// issue #962). It is the protocol-level acceptance suite from docs/app/RELAY.md
-// Sections 4-7.
+// end to end through the real API's RelayService and a real Postgres. It is the
+// protocol-level acceptance suite for docs/app/RELAY.md Sections 4-7.
 //
 // Orchestration is owned by scripts/run_relay_e2e.sh (one source of truth, shared
 // with CI): it brings the stack up, generates the tunnel TLS material, seeds an
@@ -175,8 +174,6 @@ func TestUnknownSlugDropped(t *testing.T) {
 		t.Errorf("unknown slug should be dropped with no response, got %d bytes", n)
 	}
 }
-
-// --- minimal Minecraft protocol client (RELAY.md Section 7) ---
 
 // handshakePacket builds a handshake (0x00): protocol version, server address
 // (the virtual hostname), port, and next state (1 = status, 2 = login).

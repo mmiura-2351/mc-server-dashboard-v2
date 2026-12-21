@@ -82,18 +82,17 @@ func TestAcceptBackoffSleepCompletes(t *testing.T) {
 
 func TestAcceptBackoffSleepCancelled(t *testing.T) {
 	var b AcceptBackoff
-	// Advance backoff to 1s so we can tell if cancel works quickly.
 	for i := 0; i < 10; i++ {
 		b.Next()
 	}
 	b.Reset()
-	// Set a long backoff by manually advancing.
+	// A 1s backoff, so a Sleep that ignored the cancel would be slow.
 	for i := 0; i < 9; i++ {
 		b.Next()
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // cancel immediately
+	cancel()
 
 	if b.Sleep(ctx) {
 		t.Error("Sleep returned true on already-cancelled ctx")
