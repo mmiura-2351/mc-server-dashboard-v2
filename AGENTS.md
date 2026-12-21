@@ -137,7 +137,7 @@ git, docker, or the gate here.
 | `approved` goes only on issues the owner named | `scripts/agent_guard.py`, run by Claude Code (`.claude/settings.json`) and by Codex (`.codex/hooks.json`). It records the numbers the owner types, and before a shell command it refuses to add the label to any other issue. In Claude Code it also refuses a subagent. Codex runs it only where the project is trusted and the hook has been reviewed with `/hooks`, so not in an untrusted worktree. |
 | A subagent does not file issues | The same hook, in Claude Code only: Codex does not tell a hook which agent is calling |
 | Branch work stays out of the root checkout | `.githooks/post-checkout` |
-| The gate passes before a push | `.githooks/pre-push` |
+| The gate passes before a push, except one that updates only tags | `.githooks/pre-push` |
 | Everything else in this section | Review |
 
 A rule with "Review" beside it holds only as long as reviewers apply it. When

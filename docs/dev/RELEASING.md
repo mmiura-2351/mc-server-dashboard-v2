@@ -165,6 +165,11 @@ runs on push of any `v*` tag. To cut a release:
    (Section 3): write the notes in a file and tag with `-F <file>` in place of
    `-m "vX.Y.Z"`.
 
+   The pre-push hook does not run `make check` for a push that updates only
+   tags, such as this one or the deletion in step 4: the gate tests the
+   checkout's tree, not the tagged commit, and step 1's green CI is the check
+   for that commit.
+
 4. The workflow then, for that tag, runs `scripts/release_tag.sh check`, which:
    - **validates** the tag is well-formed SemVer (`vX.Y.Z` or `vX.Y.Z-rc.N`,
      no leading zeros) and **fails** the release if it is not;

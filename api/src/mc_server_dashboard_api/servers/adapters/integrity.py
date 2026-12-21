@@ -216,10 +216,14 @@ def translate_assignment_insert_error(exc: IntegrityError) -> None:
 
 
 def _constraint_name(exc: IntegrityError) -> str | None:
-    """Extract the violated constraint name from the wrapped driver error."""
+    """Extract the violated constraint name from the driver's error.
 
-    for candidate in (exc.orig, getattr(exc.orig, "__cause__", None)):
-        name = getattr(candidate, "constraint_name", None)
-        if name:
-            return str(name)
+    SQLAlchemy documents the driver's error as ``driver_exception``. asyncpg's
+    carries the name as ``constraint_name``, which asyncpg does not document
+    (#5150).
+    """
+
+    name = getattr(exc.driver_exception, "constraint_name", None)
+    if name:
+        return str(name)
     return None
