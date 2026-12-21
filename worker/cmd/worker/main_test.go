@@ -32,13 +32,13 @@ import (
 )
 
 // TestControlPlaneKeepaliveMatchesServerContract pins the client-side keepalive
-// parameters the control-plane dial applies (issue #1709). The values are a
+// parameters the control-plane dial applies. The values are a
 // cross-module contract with the API server's enforcement policy
 // (api/src/mc_server_dashboard_api/fleet/adapters/grpc_server.py
 // _keepalive_options): Time must stay at or above twice the server's
 // grpc.http2.min_ping_interval_without_data_ms (10s) or the server answers the
 // ping cadence with GOAWAY ENHANCE_YOUR_CALM, and at or above gRPC-Go's 10s
-// client floor (below it the library silently raises it).
+// client floor (below it the library raises it).
 func TestControlPlaneKeepaliveMatchesServerContract(t *testing.T) {
 	if got, want := controlPlaneKeepalive.Time, 20*time.Second; got != want {
 		t.Errorf("controlPlaneKeepalive.Time = %v, want %v", got, want)
@@ -126,7 +126,7 @@ func runFromEnv(ctx context.Context) error {
 }
 
 // The container driver bounds its containers' logs at the Worker's configured
-// size and file count, not at the driver's own defaults (issue #4150).
+// size and file count, not at the driver's own defaults.
 func TestContainerDriverOptionsCarryTheLogBound(t *testing.T) {
 	var cfg config.Config
 	cfg.Driver.Container.LogMaxSize = "10m"
@@ -139,8 +139,8 @@ func TestContainerDriverOptionsCarryTheLogBound(t *testing.T) {
 	}
 }
 
-// TestResolveRconAddr pins the RCON address-resolution gate (issues #218,
-// #4513): only a container-driven server consults the container driver's
+// TestResolveRconAddr pins the RCON address-resolution gate: only a
+// container-driven server consults the container driver's
 // resolver; every other server (and a worker with no container driver built) has
 // no recorded RCON port, so there is nothing to dial.
 func TestResolveRconAddr(t *testing.T) {
@@ -189,11 +189,9 @@ func TestResolveRconAddr(t *testing.T) {
 }
 
 // The boot-time scratch reclaims are pinned HERE, at the call site, and not only as
-// functions (PR #3170 review round 1, issues #3167 / #2799). Both are package-level
-// helpers nothing else invokes, so a unit test of the function leaves the wiring free:
-// deleting either line from run() kept the whole Worker suite green while boot stopped
-// reclaiming world-sized trees, which is exactly the acceptance criterion ("removed at
-// the next Worker boot") that the function test does not reach.
+// functions. Both are package-level helpers nothing else invokes, so a unit test of
+// the function alone stays green when either call is deleted from run() and boot
+// stops reclaiming world-sized trees.
 //
 // run() is reachable without Docker or a live API. The control-plane dial is lazy
 // (grpc.NewClient connects on first use), the container driver's client construction only
@@ -201,7 +199,7 @@ func TestResolveRconAddr(t *testing.T) {
 // context. TestMainFailsFastOnMissingConfig already runs main() for the config leg; this
 // covers the scratch legs.
 //
-// What this test must NOT fake is the orphan sweep's success: since review round 2 the
+// What this test must NOT fake is the orphan sweep's success: the
 // reclaims are gated on it (see run()), so boot is given a docker socket that ANSWERS the
 // sweep's container list — with no containers, which is the quiescence the reclaims
 // require. The failed-sweep half is TestBootLeavesScratchLeftoversWhenTheOrphanSweepFails.
@@ -214,7 +212,7 @@ func TestBootReclaimsScratchLeftovers(t *testing.T) {
 	}
 	// A live working set and a displaced recovery tree are NOT boot garbage: the first
 	// is what the held-set scan advertises, the second is retained for operator
-	// recovery until a successful snapshot sweeps it (issue #911).
+	// recovery until a successful snapshot sweeps it.
 	kept := []string{
 		seedScratchTree(t, filepath.Join(scratch, "s1")),
 		seedScratchTree(t, filepath.Join(scratch, ".displaced-s2")),
@@ -252,7 +250,7 @@ func TestBootReclaimsScratchLeftovers(t *testing.T) {
 
 // The reclaims run AFTER the container orphan sweep, and that order is the load-bearing
 // one: the sweep is what stops a container from still writing into a tree it holds under
-// its pre-park-aside name, and #2799 / #3167 both rest on "no writer is left". The sweep
+// its pre-park-aside name, and both reclaims rest on "no writer is left". The sweep
 // lives inside buildInstanceManager, so this test fails the manager build outright — an
 // unsupported docker host, which NewEngineClient refuses without contacting Docker — and
 // asserts the trees are untouched. Hoisting either reclaim above buildInstanceManager
@@ -294,7 +292,7 @@ func TestBootReclaimsWaitForTheContainerOrphanSweep(t *testing.T) {
 }
 
 // A FAILED container orphan sweep leaves the boot reclaims with nothing to stand on, so
-// they must delete nothing (PR #3170 review round 2). Both of them rest on one premise —
+// they must delete nothing. Both of them rest on one premise —
 // no container this Worker started is still writing into a tree they are about to
 // recursively delete — and the sweep is what establishes it. A failed sweep is
 // deliberately non-fatal (buildInstanceManager logs it: a docker socket flap must not stop
@@ -304,7 +302,7 @@ func TestBootReclaimsWaitForTheContainerOrphanSweep(t *testing.T) {
 // boot leaves an orphan running with <scratch>/<id> bind-mounted, and the Worker does not
 // know about it (nothing re-adopts containers, so its instance map is empty). A
 // HydrateTrigger for that id therefore proceeds and renames the live tree aside — to
-// .hydrate-<id>-superseded-* when the .displaced-<id> slot is occupied (issue #2278), and
+// .hydrate-<id>-superseded-* when the .displaced-<id> slot is occupied, and
 // to .displaced-<id> otherwise, from where a later successful snapshot's sweep renames it
 // to .sweeping-<id>-*. The orphan's mount follows the inode, so it keeps writing into the
 // renamed tree. A boot whose sweep fails again would then delete a LIVE world, and the
@@ -342,24 +340,24 @@ func TestBootLeavesScratchLeftoversWhenTheOrphanSweepFails(t *testing.T) {
 }
 
 // s1 is the held server the boot tests below seed. The held-set scans advertise only
-// directories named by a server id, which is a UUID (issue #3395).
+// directories named by a server id, which is a UUID.
 const s1 = "5d3c2b1a-0f9e-4d8c-8b7a-6f5e4d3c2b1a"
 
 // The held-set scan's region fsck rests on the SAME premise as the two boot reclaims —
 // nobody is writing into what it reads — and the container orphan sweep is what
-// establishes it, so it is gated on the sweep too (issue #3171). The two tests below are
+// establishes it, so it is gated on the sweep too. The two tests below are
 // that gate's legs at the real call site: the fsck exists to catch a durable gen-N marker
-// left next to a torn world by a power loss (issue #834), and its verdict is only
+// left next to a torn world by a power loss, and its verdict is only
 // meaningful on a quiesced set, which regionfsck states as its own contract. After a
 // FAILED sweep an orphan can still be running with <scratch>/<id> bind-mounted and the
-// Worker does not know it (nothing re-adopts containers, PR #3170), so the scan can read a
+// Worker does not know it (nothing re-adopts containers), so the scan can read a
 // mid-write world and call it torn — a false verdict that blocks a live server until an
-// operator removes it (issue #3204).
+// operator removes it.
 //
 // Both legs are asserted at the Register payload, which is how the verdict reaches the
-// API (issue #3178). run() hands its scan result to session.NewRunner, but Runner.runOnce
+// API. run() hands its scan result to session.NewRunner, but Runner.runOnce
 // REPLACES caps.HeldServers with the command handler's in-session HeldServers() before
-// every registration, including the first (session.go, issue #1711), and that scan runs
+// every registration, including the first (session.go), and that scan runs
 // no fsck. The boot verdict reaches the wire only because a quiesced boot writes it to a
 // file that scan reads; a verdict kept only in the boot list is overwritten before the
 // first Register leaves. The WARN assertions stay alongside: the line is what an operator
@@ -412,8 +410,8 @@ func TestBootDoesNotJudgeHeldWorldsWhenTheOrphanSweepFails(t *testing.T) {
 }
 
 // The quiesced leg: on a boot whose sweep DID establish that nothing is writing, a
-// genuinely torn set must be advertised torn, at the generation its marker records (issue
-// #3204) — on the FIRST Register and on every re-registration after it (issue #3178). The
+// genuinely torn set must be advertised torn, at the generation its marker records —
+// on the FIRST Register and on every re-registration after it. The
 // API replaces its held map wholesale on each Register, so a reconnect that dropped the
 // verdict would lose it.
 //
@@ -460,7 +458,7 @@ func TestBootJudgesATornHeldWorldWhenTheOrphanSweepSucceeds(t *testing.T) {
 }
 
 // A hydrate over a set the boot judged torn is refused WORKING_SET_TORN on the wire, and
-// the set stays advertised torn (issue #3204): the set may hold the only copy of the
+// the set stays advertised torn: the set may hold the only copy of the
 // world, so no hydrate replaces it, and only an operator removes the verdict.
 //
 // run() cannot host this leg (it builds the real data-plane client), so the composition is
@@ -541,8 +539,7 @@ func TestHydrateOverABootJudgedTornSetIsRefusedAndTheSetStaysTorn(t *testing.T) 
 }
 
 // A server whose container the boot's orphan sweep removed is reported stopped once the
-// Worker has registered (issues #3486, #3514): nothing else ever tells the API, so its row
-// kept the state from before the restart until the reconciler's slow path. The sweep's
+// Worker has registered: nothing else ever tells the API. The sweep's
 // result has to reach the manager at the call site, which is what this pins: the fake
 // daemon lists one exited container for s1 and accepts its remove.
 func TestBootReportsTheServerItsOrphanSweepRemovedStopped(t *testing.T) {
@@ -614,7 +611,7 @@ func newRegistrationRecorder() *registrationRecorder {
 }
 
 // advertised is one held_servers entry of a Register: the generation and whether the
-// Worker reports the set torn (issue #3204).
+// Worker reports the set torn.
 type advertised struct {
 	gen  uint64
 	torn bool
@@ -673,7 +670,7 @@ func (s *registrationRecorder) start(t *testing.T) string {
 // The budget only bounds a boot that never registers; it is generous because the
 // boot before the first Register fsyncs (the torn verdict's write):
 // under a parallel `make check` that has outlasted thirty seconds, and under
-// artificial disk load a minute (issue #3354).
+// artificial disk load a minute.
 func (s *registrationRecorder) nextRegister(t *testing.T) map[string]advertised {
 	t.Helper()
 	select {
@@ -710,10 +707,9 @@ func runInBackground(t *testing.T) func() {
 
 // setBootEnv gives run() the configuration Load accepts, pointed at the test's own scratch
 // dir, docker host and control-plane endpoint — the three knobs that decide what the boot
-// sequence does. EVERY key applyEnv reads is set here, including the ones set to empty:
-// leaving one inherited lets a malformed ambient value fail these tests during
-// configuration loading instead of at the boot step they exercise (PR #3170 review round
-// 2). The variables are bootEnv's.
+// sequence does. No MCD_WORKER_* value is inherited: a malformed ambient one would fail
+// these tests during configuration loading instead of at the boot step they exercise.
+// The variables are bootEnv's, some of them set to empty.
 func setBootEnv(t *testing.T, scratch, dockerHost, grpcEndpoint string) {
 	t.Helper()
 	keys := bootEnv(scratch, dockerHost, grpcEndpoint)
@@ -769,7 +765,7 @@ func bootEnv(scratch, dockerHost, grpcEndpoint string) map[string]string {
 
 // dockerSocket is the fake Engine's socket, bound and dialled by this name relative to
 // the test's own temp dir: a unix socket path holds at most 107 bytes, so the absolute
-// path under a long tmp root would not bind (issue #3805).
+// path under a long tmp root would not bind.
 const dockerSocket = "docker.sock"
 
 // listenDockerSocket makes the test's working directory a fresh temp dir and binds
@@ -876,10 +872,9 @@ func cancelOnFirstDial(t *testing.T, cancel context.CancelFunc) string {
 func seedTornWorkingSet(t *testing.T, dir string, gen int) {
 	t.Helper()
 	// The marker is the Worker's own, signed under the key at the scratch root that boot
-	// loads too (issue #3349), so it is written the way the Worker writes it: by a hydrate
+	// loads too, so it is written the way the Worker writes it: by a hydrate
 	// through a manager given that key, whose data plane leaves the tree as it is. The
-	// hydrate runs before the region is torn, since a hydrate over a torn set is refused
-	// (issue #3204).
+	// hydrate runs before the region is torn, since a hydrate over a torn set is refused.
 	scratch, id := filepath.Dir(dir), filepath.Base(dir)
 	m := instancemanager.New(nil, scratch, regionfsck.Checker{}, nil).
 		WithGenerationKey(instancemanager.LoadGenerationKey(scratch, nil)).

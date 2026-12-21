@@ -10,8 +10,8 @@ import (
 	"testing"
 )
 
-// hostPaths is a PathResolver that maps relpaths onto the host working dir,
-// mirroring the now-removed host-process driver, and answers Exists, Files, Read
+// hostPaths is a PathResolver that maps relpaths onto the host working dir
+// and answers Exists, Files, Read
 // and Fingerprint from it. These fixtures hold regular files only, so a plain
 // glob and read honour the no-links contract.
 func hostPaths(workingDir string) PathResolver {
@@ -62,8 +62,8 @@ func writeFile(t *testing.T, path string) {
 	}
 }
 
-// JAR mode (and the zero value) produces the historical `-jar <jar> nogui`
-// launch, byte-for-byte, and never needs an install.
+// JAR mode (and the zero value) produces the `-jar <jar> nogui`
+// launch and never needs an install.
 func TestBuildLaunchPlanJar(t *testing.T) {
 	dir := t.TempDir()
 	spec := InstanceSpec{ServerID: "s1", WorkingDir: dir, JarRelpath: "server.jar"}
@@ -82,7 +82,7 @@ func TestBuildLaunchPlanJar(t *testing.T) {
 }
 
 // JAR mode with a memory limit derives the JVM heap (-Xms/-Xmx = limit minus
-// headroom) and keeps the flags before the jar (issue #706). At a 2048 MiB limit
+// headroom) and keeps the flags before the jar. At a 2048 MiB limit
 // the headroom is max(20%, 256) = 409 MiB, so the heap is 1639 MiB.
 func TestBuildLaunchPlanJarHeap(t *testing.T) {
 	dir := t.TempDir()
@@ -108,7 +108,7 @@ func TestHeapArgsFromMemoryLimit(t *testing.T) {
 		want    []string
 	}{
 		{name: "unset emits nothing", limitMB: 0, want: nil},
-		// 512 floor (#705): headroom = max(102, 256) = 256 -> heap 256.
+		// 512, the API's floor: headroom = max(102, 256) = 256 -> heap 256.
 		{name: "floor uses 256 headroom floor", limitMB: 512, want: []string{"-Xms256M", "-Xmx256M"}},
 		// boundary where 20% overtakes the 256 floor: 1280/5 = 256.
 		{name: "boundary 20pct equals floor", limitMB: 1280, want: []string{"-Xms1024M", "-Xmx1024M"}},
@@ -251,8 +251,7 @@ func TestResolveLegacyForgeJarAmbiguous(t *testing.T) {
 }
 
 // An installed legacy Forge working set (MC <=1.16.x: a forge-*.jar at the root
-// and no args file) launches that jar, so its second start runs no installer
-// (issue #3355).
+// and no args file) launches that jar, so its second start runs no installer.
 func TestBuildLaunchPlanForgeInstalledLegacyJarLaunches(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, ForgeInstalledMarker))
