@@ -45,9 +45,9 @@ const MaxBufferedEvents = 10_000
 
 // maxEventsPerReportRPC bounds the number of session events (starts + ends)
 // carried by a single ReportSessions RPC, so a post-outage flush of up to
-// 2×MaxBufferedEvents events never builds one message near gRPC's default 4 MB
-// server max-recv-message size, which would make it undeliverable on every
-// retry. A SessionStart (the larger event) is ~200 bytes encoded, so 3000
+// 2×MaxBufferedEvents events never builds one message near the API server's
+// receive limit (MAX_MESSAGE_BYTES in the API's control_plane.py), which would
+// make it undeliverable on every retry. A SessionStart (the larger event) is ~200 bytes encoded, so 3000
 // events is ≈0.6 MB. Starts are drained before ends across chunk boundaries
 // (see reportChunked), so a session's Start never lands in a later RPC than
 // its End.
@@ -275,14 +275,14 @@ func (r *Reporter) flush(ctx context.Context) {
 
 // reportChunked delivers starts+ends in one or more ReportSessions RPCs, each
 // bounded to maxEventsPerReportRPC events, so a large post-outage flush cannot
-// build a single RPC that exceeds gRPC's 4 MB max-recv limit and become a
-// poison batch. All starts are drained before any ends, and each
-// RPC keeps its starts ahead of its ends (the apiclient preserves intra-RPC
-// order), so a session's Start is never in a later RPC than its End. It stops
-// at the first failing RPC and returns that error; any chunks already delivered
-// are re-sent when the caller restores and retries the batch, which is safe
-// because ReportSessions is idempotent server-side (RELAY.md Section 6). A
-// flush at/under the chunk size sends exactly one RPC.
+// build a single RPC over the API server's receive limit and become a poison
+// batch. All starts are drained before any ends, and each RPC keeps its starts
+// ahead of its ends (the apiclient preserves intra-RPC order), so a session's
+// Start is never in a later RPC than its End. It stops at the first failing RPC
+// and returns that error; any chunks already delivered are re-sent when the
+// caller restores and retries the batch, which is safe because ReportSessions
+// is idempotent server-side (RELAY.md Section 6). A flush at/under the chunk
+// size sends exactly one RPC.
 func (r *Reporter) reportChunked(ctx context.Context, starts []ingress.SessionStart, ends []ingress.SessionEnd) error {
 	for len(starts) > 0 || len(ends) > 0 {
 		nStarts := min(len(starts), maxEventsPerReportRPC)

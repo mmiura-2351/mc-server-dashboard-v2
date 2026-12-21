@@ -69,10 +69,13 @@ const tokenTTL = 10 * time.Second
 // slowest bounded handlers take 15 s and hold no session: a Java login that
 // has not spliced (game.preRouteDeadline + game.disconnectWriteTimeout) and a
 // Bedrock dial-out still in its handshake (hello read, rejecting ack write and
-// peer-close wait, each one bedrock.handshakeDeadline). 20 s is that plus
-// margin. A session whose handler does outlive it loses its End and is healed
-// by the next Register's active_session_ids instead (RELAY.md Sections 6 and
-// 10).
+// peer-close wait, each one bedrock.handshakeDeadline). The handlers that hold
+// a session finish sooner: closing a spliced TLS connection waits at most the
+// 5 s write deadline crypto/tls's Conn.Close sets on its close_notify alert,
+// and a Bedrock tunnel's teardown does no network waiting. 20 s is that 15 s
+// plus margin. A session whose handler does outlive it loses its End and is
+// healed by the next Register's active_session_ids instead (RELAY.md Sections
+// 6 and 10).
 //
 // compose.yaml's stop_grace_period on the relay service is sized from this
 // constant plus session.DefaultShutdownTimeout; change them together.
@@ -401,10 +404,10 @@ func escapedInLog(r rune) bool {
 // plane connection: without it a silently dead path (NAT/proxy mapping dropped
 // with no FIN/RST) blinds the Relay for the kernel TCP retransmission timeout
 // (~15 min on Linux defaults), during which sends buffer "successfully" and no
-// events arrive. A
-// PING fires after Time without inbound frames; no ACK within Timeout closes
-// the transport, which surfaces errors on the Relay's gRPC calls and lets it
-// reconnect. PermitWithoutStream keeps probing even when no RPC is in flight.
+// events arrive. A PING fires after Time without inbound frames; no ACK within
+// Timeout closes the transport, which surfaces errors on the Relay's gRPC calls
+// and lets it reconnect. PermitWithoutStream keeps probing even when no RPC is
+// in flight.
 // Contract: the API server permits this cadence (grpc_server.py
 // _keepalive_options sets min_ping_interval_without_data_ms to half of Time
 // and permits pings without calls); a faster cadence than the server's floor
