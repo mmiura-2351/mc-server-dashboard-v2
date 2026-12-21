@@ -647,7 +647,7 @@ echo "=== deploying a named ref (REF=, scripts/deploy_ref.sh) ==="
 
 # --- 17. A release tag rebuilds every component, whatever changed ------------
 # Only api/ changed since the stamp, which alone rebuilds the api. A release
-# deploys whole, so every component then carries the release's version.
+# deploys whole, so every component is rebuilt from it.
 {
 	base="$(make_fixture)"
 	seed_stamp "$base" "$(head_sha "$base")"

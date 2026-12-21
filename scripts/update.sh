@@ -6,7 +6,7 @@
 # release tag), detects which components changed since the last deploy (via
 # .last-deploy-sha), and rebuilds only what changed in the correct order:
 # api -> relay -> worker (worker last because its restart bounces MC servers).
-# A release tag rebuilds every component, so each one carries its version.
+# A release tag rebuilds every component.
 #
 # Two separate records, because change detection and the operator need
 # different facts (#2311):
@@ -112,8 +112,8 @@ elif [ "$last_sha" = "$head_sha" ]; then
 	echo "update: already at ${head_sha:0:7}, but its post-deploy healthcheck never passed."
 	echo "update: nothing to rebuild -- restarting and re-verifying the running stack."
 elif [ "$ref" != "main" ]; then
-	# A release deploys whole: every component is rebuilt from it, so each one
-	# reports the release's version, whatever changed since the stamp.
+	# A release deploys whole: every component is rebuilt from it, whatever
+	# changed since the stamp, so no image is left from another revision.
 	echo "update: ${ref} is a release -- rebuilding ALL components."
 	build_api=1
 	build_relay=1

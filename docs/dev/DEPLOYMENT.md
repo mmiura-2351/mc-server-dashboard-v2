@@ -2221,8 +2221,8 @@ starts the stack, stamps the started revision, and runs a post-deploy
 
 **Deploying a release:** `make update` follows `main`. `make update REF=vX.Y.Z`
 (or `REF=vX.Y.Z-rc.N`, and `make deploy REF=...` alike) deploys that release
-tag instead, and rebuilds every component whenever the tag's commit is not the
-stamped one, so each one carries the release's version. `scripts/deploy_ref.sh`
+tag instead, and rebuilds every component from it whenever the tag's commit is
+not the stamped one. `scripts/deploy_ref.sh`
 fetches `main` and the tags from origin and resolves `REF` to one commit: the
 preflight checks that commit, and `git checkout -B main <commit>` moves the
 checkout to it, which stays on branch `main`. Before anything is built it

@@ -143,10 +143,10 @@ store_unchecked() {
 # volume, because the volume's mountpoint under /var/lib/docker is closed to the
 # deploy user.
 #
-# What it reads before it knows whether the `object` profile is in use --
-# the incoming revision, python3, the compose render -- is a loud skip, as in the Postgres
-# check: an fs host is never refused here, and python3 is not a requirement of
-# an update. Once the store is known to be in use, anything this cannot
+# What it reads before it knows whether the `object` profile is in use -- the
+# incoming revision, python3, the compose render -- is a loud skip, as in the
+# Postgres check: an fs host is never refused here, and python3 is not a
+# requirement of an update. Once the store is known to be in use, anything this cannot
 # determine REFUSES (the owner's decision on #4204).
 # MCSD_ALLOW_LOW_STORE_SPACE=1 is the explicit way past it.
 #

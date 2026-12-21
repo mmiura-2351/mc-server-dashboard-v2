@@ -169,8 +169,7 @@ fi
 # deploy builds, resolved once, locally, with no window for a push to origin to
 # move it mid-run. The preflight that sends operators here reads the commit the
 # deploy's REF resolves to instead -- it runs on the other side of the checkout
-# move, and that asymmetry is
-# explained in scripts/pg_cluster_lib.sh.
+# move, and that asymmetry is explained in scripts/pg_cluster_lib.sh.
 pg_target_revision="$(git rev-parse HEAD)"
 pg_resolve_compose_facts "$pg_target_revision" || die "$pg_reason"
 [ -n "$pg_db_user" ] || die "POSTGRES_USER is not set for the db service -- the dump and restore need it (see .env)."
