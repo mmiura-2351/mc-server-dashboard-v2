@@ -154,9 +154,11 @@ runs `npm ci` (webui) and `uv sync` (api).
   beside its one category label, and its body has a `## Upgrade note` section
   that gives the step. Each requires the other: no label without the section,
   and no section without the label. The release notes list these PRs first,
-  in an Upgrade Notes group. A PR labelled `dependencies` or `chore` is
-  left out of the notes whatever else it carries, so a PR that needs an
-  operator step takes another category label.
+  in an Upgrade Notes group, in place of the group their category label sets:
+  GitHub lists a PR only under the first group it matches, so a `breaking` PR
+  with an upgrade note is not listed under Breaking Changes. A PR labelled
+  `dependencies` or `chore` is left out of the notes whatever else it carries,
+  so a PR that needs an operator step takes another category label.
 - In this monorepo, a PR that changes the `proto/` contract updates `api/` and
   `worker/` together; never merge a contract change that leaves one side
   uncompiled or unimplemented.

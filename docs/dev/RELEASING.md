@@ -76,7 +76,10 @@ Documentation, with anything else under Other Changes) and with noise (the
 live in [`.github/release.yml`](../../.github/release.yml); the labels driving
 them are defined in [`CONTRIBUTING.md`](CONTRIBUTING.md) Section 5. Upgrade
 Notes lists the PRs labelled `upgrade-note`: their deploy needs an operator
-step, which each one's `## Upgrade note` section gives.
+step, which each one's `## Upgrade note` section gives. GitHub lists a PR only
+under the first group it matches, so such a PR appears there and not under the
+group its category label sets: a `breaking` PR with an upgrade note is not
+listed under Breaking Changes.
 
 While no final release exists, the first release and every rc before it, the
 generated notes would run from the first commit: over 300 KB, too long for a
