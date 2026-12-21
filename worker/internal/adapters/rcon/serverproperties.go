@@ -14,14 +14,14 @@ import (
 // OpenFromWorkingDir dials RCON for a server at addr, with the enable-rcon and
 // rcon.password of its working-dir server.properties (the canonical source of a
 // server's RCON credential). addr is the caller's: the container driver passes
-// the RCON port the server's launch container was created with, never the
-// rcon.port the file names now, which the server's own code can rewrite while it
-// runs (issue #4513), at the host loopback or, when its containers run on a
-// user-defined network, at the MC container's name (issue #218). mcVersion is
-// the server's Minecraft version, which decides the charset the file is read in
-// (issue #3116). It errors when RCON is not enabled/configured; the
-// graceful-stop path then falls back to signals. No error carries a value read
-// from the file, because the container driver logs them (issue #3345).
+// the RCON port it recorded at the server's launch, never the rcon.port the
+// file names now, which the server's own code can rewrite while it runs. It is
+// at the MC container's name on a user-defined network, else at the host
+// loopback on the host port the daemon published. mcVersion is the server's
+// Minecraft version, which decides the charset the file is read in. It errors
+// when RCON is not enabled/configured; the graceful-stop path then falls back
+// to signals. No error carries a value read from the file, because the
+// container driver logs them.
 func OpenFromWorkingDir(ctx context.Context, workingDir, addr, mcVersion string) (*Client, error) {
 	props, err := readProperties(workingDir, mcVersion)
 	if err != nil {
@@ -40,16 +40,16 @@ func OpenFromWorkingDir(ctx context.Context, workingDir, addr, mcVersion string)
 // readProperties reads and parses the server.properties of workingDir with the
 // shared Java-compatible reader (internal/javaproperties), in the charset a server
 // of mcVersion loads it in, so the credential dialed with is the one the Minecraft
-// server itself read: a "rcon.password:secret", an escaped or \uXXXX-spelled
-// key, or a backslash continuation is no longer invisible here (issue #2811),
-// and a non-ASCII password reaches the server as the text it holds (issue
-// #3116). The exception is the accepted residual of issue #5050, in which the
-// Java 7, 8 or 11 of a server up to Minecraft 1.13.2 reads another password.
+// server itself read, however the line spells it ("rcon.password:secret", an
+// escaped or \uXXXX-spelled key, a backslash continuation), and a non-ASCII
+// password reaches the server as the text it holds. The exception is the
+// accepted residual javaproperties.ReplaceKeys documents, in which the Java 7, 8
+// or 11 of a server up to Minecraft 1.13.2 reads another password.
 //
 // The bytes come from the shared no-follow reader (adapters/serverproperties),
 // because the password read here is then sent to the server's own container: a
 // server.properties the server replaced with a link to another server's file
-// would otherwise disclose that server's password (issue #3335). Any read
+// would otherwise disclose that server's password. Any read
 // failure is an error -- an absent file, and a file the reader refuses (a
 // symlink, a FIFO or other non-regular file, an oversized one). There is no
 // default and no remembered password to fall back on: without one read from this
@@ -74,9 +74,8 @@ var preRelease = regexp.MustCompile(`[-_](?:pre|rc)-?[0-9]+$`)
 // server.properties as UTF-8 first, which it does from 1.20 on, the
 // year-numbered releases (26.1 and later) included. A pre-release or release
 // candidate reads as the release it precedes, as the API's
-// reads_properties_as_utf8 does (issue #4340): "1.20-pre1" as 1.20. An empty or
-// unparseable version keeps latin-1, the reader the Worker used before it knew
-// the version.
+// reads_properties_as_utf8 does: "1.20-pre1" as 1.20. An empty or
+// unparseable version reads latin-1.
 func readsUTF8(mcVersion string) bool {
 	parts := strings.Split(preRelease.ReplaceAllString(mcVersion, ""), ".")
 	major, err := strconv.Atoi(parts[0])

@@ -24,7 +24,7 @@ func TestMajorsForMapping(t *testing.T) {
 		{"26.0", 25},
 		{"27.3", 25},
 		// A pre-release or release candidate runs on the Java of the release it
-		// precedes (issue #4338), in each spelling a catalog lists: Paper's
+		// precedes, in each spelling a catalog lists: Paper's
 		// (Mojang's ids) and Forge's.
 		{"1.13-pre7", 8},
 		{"1.21.9-rc1", 21},

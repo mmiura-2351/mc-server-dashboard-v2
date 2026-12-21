@@ -20,8 +20,7 @@ const truncationMarker = "…[truncated]"
 // readyMarker matches the Minecraft server's startup-complete line, e.g.
 // `[Server thread/INFO]: Done (12.345s)! For help, type "help"`. Vanilla, Paper
 // and Forge all print this once the server is listening (RCON included), so it
-// is the readiness signal a driver waits for before reporting StateRunning
-// (issue #345).
+// is the readiness signal a driver waits for before reporting StateRunning.
 var readyMarker = regexp.MustCompile(`Done \([0-9.]+s\)! For help`)
 
 // LogPump captures a server's stdout/stderr line by line into a bounded, lossy
@@ -29,16 +28,14 @@ var readyMarker = regexp.MustCompile(`Done \([0-9.]+s\)! For help`)
 // pump drops the oldest buffered line and counts it. When a later line finds
 // room for both, or at Close, it first queues one marker line reporting every
 // line dropped since the previous marker; until Close it keeps at most one such
-// marker in the buffer (issue #4536). This mirrors the status event posture
-// (issue #96) — log volume is the forcing function, so the capture path never
-// blocks the server process. Logs are transient relay-only at M1
-// (REQUIREMENTS.md Section 6.13): the pump streams, it does not persist.
+// marker in the buffer. The capture path never
+// blocks the server process. The pump streams, it does not persist.
 type LogPump struct {
 	serverID string
 	out      chan LogEvent
 
 	// ready is closed once a captured line matches readyMarker, signalling the
-	// server is up and listening (issue #345). readyOnce guards the one-shot close.
+	// server is up and listening. readyOnce guards the one-shot close.
 	ready     chan struct{}
 	readyOnce sync.Once
 
@@ -78,7 +75,7 @@ func (p *LogPump) Logs() <-chan LogEvent { return p.out }
 
 // Ready is closed the first time a captured line reports the server finished
 // starting (the Minecraft "Done (X.XXXs)! For help" line). A driver selects on
-// it to hold StateStarting until the server is actually listening (issue #345).
+// it to hold StateStarting until the server is actually listening.
 // It never fires if the marker is never seen; the driver pairs it with a
 // bounded fallback timeout.
 func (p *LogPump) Ready() <-chan struct{} { return p.ready }
@@ -96,8 +93,7 @@ func (p *LogPump) markReadyIfDone(line string) {
 // reports whether the caller should transition starting→running: true when the
 // server became ready or the fallback fired, false when the instance exited
 // first (the exit path owns the terminal state). The fallback bounds the wait so
-// a server whose log format omits the marker never sticks in starting forever
-// (issue #345).
+// a server whose log format omits the marker never sticks in starting forever.
 func WaitReady(ready, exited <-chan struct{}, fallback time.Duration) bool {
 	timer := time.NewTimer(fallback)
 	defer timer.Stop()
@@ -116,8 +112,8 @@ func WaitReady(ready, exited <-chan struct{}, fallback time.Duration) bool {
 // in a goroutine per stream (stdout, stderr). A line longer than MaxLogLineBytes
 // is truncated with a marker and the scan continues — an oversized line never
 // stops the stream. It uses a bufio.Reader ReadSlice loop rather than a
-// bufio.Scanner so an over-long line is recovered (the Scanner surfaced it as
-// ErrTooLong and stopped, losing the rest of the stream).
+// bufio.Scanner so an over-long line is recovered (a Scanner stops at it with
+// ErrTooLong, losing the rest of the stream).
 func (p *LogPump) Scan(r io.Reader, stream LogStream) {
 	br := bufio.NewReader(r)
 	for {
@@ -157,7 +153,7 @@ func (p *LogPump) Scan(r io.Reader, stream LogStream) {
 		}
 		// Strip a trailing \r that a buffer-boundary split left in kept:
 		// when CRLF spans the ReadSlice boundary, trimLineEnd only sees the
-		// final chunk (\n) and the \r from the previous chunk stays (#2067).
+		// final chunk (\n) and the \r from the previous chunk stays.
 		if n := len(kept); n > 0 && kept[n-1] == '\r' {
 			kept = kept[:n-1]
 		}
@@ -206,7 +202,7 @@ func (p *LogPump) emit(line string, stream LogStream) {
 	}
 
 	// Detect the readiness marker before queuing, so a Done line still fires Ready
-	// even if backpressure later drops it from the buffer (issue #345).
+	// even if backpressure later drops it from the buffer.
 	p.markReadyIfDone(line)
 
 	if p.markerQueued && p.removed() > p.markerSeq {
