@@ -13,8 +13,8 @@ other server holds and that is neither 25575 nor one of the relay's host binds
 whether or not the relay is enabled: the bundled ``migrate`` service is not
 given ``relay.enabled``, and a skipped port only narrows the choice. When no
 port is free the upgrade raises and changes nothing. It logs a WARNING naming
-the server and both ports. The server's next start writes the new port into
-its ``server.properties``.
+the server and both ports. The server's next start or restart writes the new
+port into its ``server.properties``.
 
 Downgrade changes nothing: putting the server back on 25575 would restore the
 conflict.
@@ -89,7 +89,7 @@ def upgrade() -> None:
     )
     _LOG.warning(
         "Moved server %r (%s) from game port %d, the RCON port, to %d; it "
-        "listens there from its next start",
+        "listens there from its next start or restart",
         name,
         server_id,
         RCON_PORT,

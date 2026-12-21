@@ -1652,15 +1652,16 @@ not the relay is on. It logs the server's name and id and both ports, which
 `docker compose logs migrate` shows:
 
 ```
-Moved server 'survival' (<id>) from game port 25575, the RCON port, to 25576; it listens there from its next start
+Moved server 'survival' (<id>) from game port 25575, the RCON port, to 25576; it listens there from its next start or restart
 ```
 
-The server's page in the Web UI shows the new port too. The server's next
-start writes it into `server.properties`; until then the file still says
-`server-port=25575`, and a server that was running keeps listening there. In
-relay mode players join by hostname and nothing changes for them. Without the
-relay, players must connect to the new port, and the host firewall must allow
-it.
+The server's game port in the API (`game_port`) is the new port too, and
+without the relay its page in the Web UI shows it. The server's next start or
+restart writes the new port into `server.properties`; until then the file
+still says `server-port=25575`, and a server that was running keeps listening
+there. In relay mode players join by hostname and nothing changes for them.
+Without the relay, players must connect to the new port, and the host firewall
+must allow it.
 
 This `compose.yaml` gives `migrate` none of the `ports` settings, so it picks
 from the default range `25565..25664` even when `.env` sets another. If the
