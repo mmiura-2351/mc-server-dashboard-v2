@@ -7,7 +7,7 @@ import (
 )
 
 // Redial opens a fresh connection with the address and password the client was
-// dialed with (issue #3511), so a caller can reconnect without reading
+// dialed with, so a caller can reconnect without reading
 // server.properties again.
 func TestRedialReusesTheDialedCredentials(t *testing.T) {
 	fs := newFakeServer(t, "secret")

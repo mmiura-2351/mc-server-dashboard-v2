@@ -188,7 +188,7 @@ func newDialerForTest(ctx context.Context, t *testing.T, game *fakeGame) *Dialer
 
 // recordedPort is a game port resolver answering game's listen port, standing in
 // for the container driver's record of the port the server's launch container
-// was created with (issue #4513).
+// was created with.
 func recordedPort(t *testing.T, game *fakeGame) func(string) (int, error) {
 	t.Helper()
 	port, err := strconv.Atoi(game.port())
@@ -238,7 +238,7 @@ func TestDialSplicesBothDirections(t *testing.T) {
 // TestDialUsesContainerHostOverNetwork: when a gameHost resolver returns a
 // container name (the container driver runs on a user-defined network), the Dialer
 // targets containerName(serverID):<gamePort> over the network — not the worker's
-// own loopback, which has no host-published port (issue #979).
+// own loopback, which has no host-published port.
 func TestDialUsesContainerHostOverNetwork(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -276,8 +276,7 @@ func TestDialUsesContainerHostOverNetwork(t *testing.T) {
 }
 
 // TestDialUsesLoopbackWithoutNetwork: with no network configured (the gameHost
-// resolver returns empty), the Dialer keeps targeting the published-port loopback
-// (issue #979 preserves the no-network path).
+// resolver returns empty), the Dialer targets the published-port loopback.
 func TestDialUsesLoopbackWithoutNetwork(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -309,7 +308,7 @@ func TestDialUsesLoopbackWithoutNetwork(t *testing.T) {
 }
 
 // TestHalfClosePropagates: closing one direction's write half delivers EOF to the
-// peer while the reverse direction keeps flowing (RELAY.md Section 5).
+// peer while the reverse direction keeps flowing.
 func TestHalfClosePropagates(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -372,10 +371,6 @@ func (c *closeRecordingConn) wasClosed() bool { return c.closed.Load() > 0 }
 // TestSpliceClosesBothConnsOnCleanEOF: after a clean EOF in both directions the
 // splice must fully close both conns (not just CloseWrite), so their fds are
 // released deterministically rather than waiting on the netFD finalizer.
-//
-// The test injects close-recording wrappers for both the relay conn (via
-// tlsDial) and the game conn (via gameDial) and asserts that both wrappers
-// observed a Close() call — not just a CloseWrite — after the clean-EOF splice.
 func TestSpliceClosesBothConnsOnCleanEOF(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -440,7 +435,7 @@ func TestSpliceClosesBothConnsOnCleanEOF(t *testing.T) {
 
 	// The close-recording wrappers must have seen Close(), not just CloseWrite().
 	// Without the explicit relayConn.Close() / gameConn.Close() in splice() these
-	// assertions fail — that is the fix this test pins.
+	// assertions fail.
 	if !wrappedRelay.wasClosed() {
 		t.Error("splice did not call Close() on the relay conn after clean EOF")
 	}
@@ -474,7 +469,7 @@ func assertReadClosed(t *testing.T, conn net.Conn) {
 
 // TestHandshakeRejectsInvalidToken: the handshake must reject tokens that are
 // empty or contain newline/carriage-return characters before writing anything to
-// the connection (issue #1053).
+// the connection.
 func TestHandshakeRejectsInvalidToken(t *testing.T) {
 	tests := []struct {
 		name  string

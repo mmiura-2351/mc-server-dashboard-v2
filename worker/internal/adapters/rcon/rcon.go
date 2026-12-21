@@ -35,8 +35,7 @@ const (
 // cannot exhaust memory. It is the largest packet vanilla sends: it splits a
 // reply every 4,096 UTF-16 code units, not bytes, and encodes each piece as
 // UTF-8, which takes at most 3 bytes per code unit (a surrogate pair is 4 bytes
-// for 2 units). The 10 bytes are the id, the type and the two NUL terminators
-// (issue #4753).
+// for 2 units). The 10 bytes are the id, the type and the two NUL terminators.
 const maxBodyLen = 4096*3 + 10
 
 // ErrAuthFailed is returned when the RCON password is rejected (auth response
@@ -45,8 +44,8 @@ var ErrAuthFailed = errors.New("rcon: authentication failed")
 
 // defaultExecuteTimeout is the per-leg ceiling: the TCP connect, the AUTH
 // handshake and each Execute round trip are each bounded by it, or by the time
-// the caller's ctx has left when that is shorter, whatever deadline ctx carries
-// (issue #4031). The server sends a command's reply once the command has
+// the caller's ctx has left when that is shorter, whatever deadline ctx carries.
+// The server sends a command's reply once the command has
 // finished on its server thread, not once the disk writes it started are done:
 // a plain save-all queues its region writes and answers before they land, which
 // is why the quiesce and the stop flush wait for the save to settle afterwards.
@@ -91,7 +90,8 @@ type Client struct {
 // that comes sooner: a peer that never completes the SYN handshake (firewalled or
 // gone) cannot ride the OS's ~2-minute SYN timeout, and one that accepts the
 // connect but never sends an AUTH_RESPONSE cannot hold the read past the ceiling.
-// It returns ctx.Err() when ctx cancellation caused the failure.
+// When ctx cancellation caused the failure, its error matches ctx.Err()
+// (errors.Is).
 func Dial(ctx context.Context, addr, password string) (*Client, error) {
 	// DialContext ends the connect at ctx's deadline or at Timeout, whichever comes
 	// first, so the connect cannot hang on the OS SYN timeout.
@@ -117,7 +117,7 @@ func NewClient(ctx context.Context, conn net.Conn, addr, password string) (*Clie
 
 // Redial opens a fresh connection with the address and password c was dialed
 // with. A caller that must reconnect when the working set's storage may be stuck
-// uses it instead of reading server.properties again (issue #3511). The fresh
+// uses it instead of reading server.properties again. The fresh
 // connection shares c's gate.
 func (c *Client) Redial(ctx context.Context) (execution.ServerControl, error) {
 	fresh, err := Dial(ctx, c.addr, c.password)
@@ -136,7 +136,7 @@ func (c *Client) Redial(ctx context.Context) (execution.ServerControl, error) {
 // signals that all fragments for the real command have been received.
 //
 // The marker goes on the wire only once the command's first reply packet has
-// been read, and never back-to-back with the command itself (issue #2618).
+// been read, and never back-to-back with the command itself.
 // Vanilla reads one packet per read() and drops the connection when the length
 // prefix does not match the byte count that read returned, so two request
 // packets landing in the same read are one malformed packet to it: it closes
@@ -145,8 +145,8 @@ func (c *Client) Redial(ctx context.Context) (execution.ServerControl, error) {
 // the marker can only ever arrive alone.
 //
 // A gated client first waits for its server's gate (Gates) and holds it until
-// the marker's reply is in, so no other connection's command runs in between
-// (issue #4257). Only ctx bounds the wait: a wait that ends with ctx returns
+// the marker's reply is in, so no other connection's command runs in between.
+// Only ctx bounds the wait: a wait that ends with ctx returns
 // ctx.Err() having written nothing, so the connection stays usable.
 //
 // The round trip is bounded by defaultExecuteTimeout, or by ctx's deadline when
@@ -232,8 +232,8 @@ func isConnClosed(err error) bool {
 }
 
 // withDeadline runs fn, one leg, while a deadline is set on the connection:
-// defaultExecuteTimeout from now, or ctx's deadline when that comes sooner (issue
-// #4031), so a hung read fails within the ceiling whatever deadline ctx carries.
+// defaultExecuteTimeout from now, or ctx's deadline when that comes sooner,
+// so a hung read fails within the ceiling whatever deadline ctx carries.
 // A watcher goroutine honours ctx cancellation: on ctx.Done() it sets
 // an immediate connection deadline, the standard net.Conn idiom for unblocking
 // an in-flight read from another goroutine. The watcher is closed and waited for
@@ -304,7 +304,7 @@ func (c *Client) authenticate(password string) error {
 	}
 }
 
-// id allocates the next request id, keeping it positive and avoiding -1 (the
+// id allocates the next request id, keeping it non-negative and avoiding -1 (the
 // auth-failure sentinel) across int32 wraparound.
 func (c *Client) id() int32 {
 	id := c.nextID

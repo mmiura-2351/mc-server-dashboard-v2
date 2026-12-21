@@ -1,5 +1,5 @@
 // Package hostresources reads the host's CPU and memory information using Go
-// stdlib and /proc/meminfo, avoiding external dependencies (issue #1218).
+// stdlib and /proc/meminfo, avoiding external dependencies.
 package hostresources
 
 import (
@@ -22,7 +22,8 @@ func CPUCores() uint32 {
 
 // MemoryBytes returns the total physical memory in bytes, read from
 // /proc/meminfo. It returns 0 on any error (non-Linux, missing file, parse
-// failure) so a best-effort caller can proceed with placement disabled.
+// failure) so a best-effort caller can proceed; the API's placement then skips
+// its memory check for this Worker.
 func MemoryBytes() uint64 {
 	f, err := os.Open(memInfoPath)
 	if err != nil {

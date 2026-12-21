@@ -100,14 +100,11 @@ func TestHeartbeatCadence(t *testing.T) {
 	<-done
 }
 
-// TestHeartbeatNotStarvedByEventTraffic reproduces issue #341: with a steady
-// stream of inbound events arriving at sub-interval spacing across several
-// intervals, the runner must still send a heartbeat at every interval boundary.
-// The previous code re-armed the heartbeat via clock.After on every select
-// iteration, so a never-idle select never chose the heartbeat case — the worker
-// starved its own heartbeat and the API marked it offline. The heartbeat
-// deadline must be a persistent timer, reset only after a beat is sent, so its
-// cadence is independent of event traffic.
+// With a steady stream of inbound events arriving at sub-interval spacing across
+// several intervals, the runner must still send a heartbeat at every interval
+// boundary, or the API marks the Worker offline. The heartbeat deadline must be
+// a persistent timer, reset only after a beat is sent, so its cadence is
+// independent of event traffic.
 func TestHeartbeatNotStarvedByEventTraffic(t *testing.T) {
 	transport := newFakeTransport(acceptedAck())
 	dialer := &fakeDialer{transports: []*fakeTransport{transport}}
@@ -208,8 +205,7 @@ func TestReconnectReRegisters(t *testing.T) {
 // A command the Worker does not handle is answered with the canned
 // "unsupported" result (CommandErrorInternal) correlated to its id and never
 // reaches a handler. The empty-ServerID guard only applies to handled kinds, so
-// an orphan command of an unknown (or empty) Kind stays unsupported too (issue
-// #1618).
+// an orphan command of an unknown (or empty) Kind stays unsupported too.
 func TestUnsupportedCommandIsAcknowledged(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -351,7 +347,7 @@ func TestFailedCommandResultIsLogged(t *testing.T) {
 }
 
 // A handler's error text can quote caller-controlled input (a path, a daemon
-// error), so the WARN caps what it logs (issue #3363). The result sent to the API
+// error), so the WARN caps what it logs. The result sent to the API
 // keeps the full text: only the log line is bounded.
 func TestFailedCommandLogCapsTheErrorMessage(t *testing.T) {
 	atCap := strings.Repeat("a", maxLoggedErrorMessageBytes)
@@ -461,7 +457,7 @@ func recordsWithMessage(capture *captureHandler, level slog.Level, msg string) [
 // A failure its session can still deliver is logged at WARN. One that comes back
 // after the session ended reaches no one, so it is logged at INFO, with its kind
 // and capped message: teardown is what failed it, and a WARN per in-flight command
-// would alarm on every stream drop and shutdown (issue #3940).
+// would alarm on every stream drop and shutdown.
 func TestAFailedResultIsLoggedAtInfoOnceItsSessionHasEnded(t *testing.T) {
 	const failedMsg = "command failed"
 	const undeliveredMsg = "command result not delivered: its session ended before the command finished"
@@ -545,8 +541,8 @@ type gatedDialer struct{ transport *gatedStatusTransport }
 
 func (d gatedDialer) Dial(context.Context) (Transport, error) { return d.transport, nil }
 
-// A result still waiting for the sender when Run is cancelled is never sent
-// (issue #4007). The API failed that command with the rest of the session's
+// A result still waiting for the sender when Run is cancelled is never sent.
+// The API failed that command with the rest of the session's
 // in-flight commands, and a final snapshot the shutdown cancelled answers
 // TRANSFER_FAILED, which would release the server the API holds for it. The
 // serve loop picks at random among its ready cases, so each round runs a fresh
@@ -593,8 +589,8 @@ func TestFileCommandDispatchedToHandler(t *testing.T) {
 	done := make(chan struct{})
 	go func() { _ = r.Run(ctx); close(done) }()
 
-	// ReadFile is small and stays inline on the receive loop; it reaches the
-	// handler and its bytes ride the result (Section 7.2).
+	// ReadFile reaches the handler and its bytes ride the result
+	// (ARCHITECTURE.md Section 7.2).
 	transport.commands <- Command{CommandID: "cmd-3", ServerID: "srv-1", Kind: "ReadFile", Path: "server.properties"}
 
 	waitFor(t, func() bool { return len(handler.handledCopy()) == 1 })
@@ -621,9 +617,8 @@ func TestListFilesDispatchedToHandler(t *testing.T) {
 	done := make(chan struct{})
 	go func() { _ = r.Run(ctx); close(done) }()
 
-	// ListFiles is small and stays inline on the receive loop; it must reach the
-	// handler rather than be answered with the canned "unsupported" result
-	// (issue #219).
+	// ListFiles must reach the handler rather than be answered with the canned
+	// "unsupported" result.
 	transport.commands <- Command{CommandID: "cmd-4", ServerID: "srv-1", Kind: "ListFiles", Path: "."}
 
 	waitFor(t, func() bool { return len(handler.handledCopy()) == 1 })
@@ -669,8 +664,7 @@ func (h *blockingHandler) Logs() <-chan LogEvent        { return nil }
 func (h *blockingHandler) Metrics() <-chan MetricsEvent { return nil }
 
 // A slow snapshot for one server must not block a fast command (e.g. a stop of
-// another server) — the long-running transfer runs off the serial receive loop
-// (issue #95).
+// another server) — the long-running transfer runs off the serial receive loop.
 func TestSlowSnapshotDoesNotBlockOtherCommands(t *testing.T) {
 	transport := newFakeTransport(acceptedAck())
 	dialer := &fakeDialer{transports: []*fakeTransport{transport}}
@@ -760,9 +754,8 @@ func (h *laneHandler) handledIDs() []string {
 	return ids
 }
 
-// A slow graceful Stop on s1 (a lifecycle command, handled inline before issue
-// #95) must not delay a command for a different server s2: per-server lanes run
-// concurrently across servers (issue #95).
+// A slow graceful Stop on s1 must not delay a command for a different server s2:
+// per-server lanes run concurrently across servers.
 func TestSlowStopDoesNotBlockOtherServer(t *testing.T) {
 	transport := newFakeTransport(acceptedAck())
 	dialer := &fakeDialer{transports: []*fakeTransport{transport}}
@@ -810,7 +803,7 @@ func TestSlowStopDoesNotBlockOtherServer(t *testing.T) {
 }
 
 // Commands for the SAME server stay strictly ordered even under a burst: a lane
-// executes its server's commands serially in arrival order (issue #95).
+// executes its server's commands serially in arrival order.
 func TestSameServerCommandsStayOrdered(t *testing.T) {
 	transport := newFakeTransport(acceptedAck())
 	dialer := &fakeDialer{transports: []*fakeTransport{transport}}
@@ -846,7 +839,7 @@ func TestSameServerCommandsStayOrdered(t *testing.T) {
 }
 
 // After a server's lane goes idle, its goroutine and map entry are torn down so
-// an ever-growing roster of servers does not leak goroutines (issue #95).
+// an ever-growing roster of servers does not leak goroutines.
 func TestIdleLaneIsTornDown(t *testing.T) {
 	transport := newFakeTransport(acceptedAck())
 	dialer := &fakeDialer{transports: []*fakeTransport{transport}}
@@ -874,7 +867,7 @@ func TestIdleLaneIsTornDown(t *testing.T) {
 // return immediately. It models long-running lane work (hydrate/stop) saturating
 // the concurrency cap while an instant ServerCommand wants to run. When detached
 // is true, slow commands block only on release (ignoring ctx cancellation),
-// modeling a ctx-detached stop that outlives its stream (issue #1617).
+// modeling a ctx-detached stop that outlives its stream.
 type gateHandler struct {
 	mu        sync.Mutex
 	handled   []Command
@@ -925,7 +918,7 @@ func (h *gateHandler) Metrics() <-chan MetricsEvent { return nil }
 // A burst of slow long-running ops on maxConcurrentLanes distinct servers
 // saturates the global concurrency cap. An instant ServerCommand for a further,
 // otherwise-idle server must still complete promptly — the quick-command bypass
-// lets it skip the cap (issue #169). Without the bypass it blocks on a lane slot
+// lets it skip the cap. Without the bypass it blocks on a lane slot
 // and this test times out.
 func TestQuickCommandBypassesSaturatedCap(t *testing.T) {
 	transport := newFakeTransport(acceptedAck())
@@ -975,7 +968,7 @@ func TestQuickCommandBypassesSaturatedCap(t *testing.T) {
 }
 
 // A TunnelDial (a player join) must also bypass the saturated cap: a join must
-// not queue behind a hydrate (issue #958, RELAY.md Section 5). This mirrors the
+// not queue behind a hydrate (RELAY.md Section 5). This mirrors the
 // ServerCommand bypass with a TunnelDial as the quick command.
 func TestTunnelDialBypassesSaturatedCap(t *testing.T) {
 	transport := newFakeTransport(acceptedAck())
@@ -1020,8 +1013,8 @@ func TestTunnelDialBypassesSaturatedCap(t *testing.T) {
 	<-done
 }
 
-// OpenBedrockTunnel must also bypass the saturated cap (issue #1546,
-// docs/app/BEDROCK_TUNNEL.md): Open returns once the tunnel is registered, not
+// OpenBedrockTunnel must also bypass the saturated cap
+// (docs/app/BEDROCK_TUNNEL.md): Open returns once the tunnel is registered, not
 // once the handshake completes, so it must not queue behind a hydrate either.
 // This mirrors TestTunnelDialBypassesSaturatedCap with OpenBedrockTunnel as the
 // quick command.
@@ -1070,7 +1063,7 @@ func TestOpenBedrockTunnelBypassesSaturatedCap(t *testing.T) {
 
 // The bypass must not break per-server FIFO/safety: a ServerCommand queued behind
 // a same-server long-running op must still wait for that op, never racing ahead
-// of it (issue #169). A command must not run against a server mid-hydrate.
+// of it. A command must not run against a server mid-hydrate.
 func TestQuickCommandStillSerializesWithinServer(t *testing.T) {
 	transport := newFakeTransport(acceptedAck())
 	dialer := &fakeDialer{transports: []*fakeTransport{transport}}
@@ -1219,7 +1212,7 @@ func TestCleanShutdownOnCancel(t *testing.T) {
 }
 
 // The RegisterAck's transfer_deadline is pushed onto a handler that implements
-// the optional TransferDeadlineSetter after registration (issue #874), so the
+// the optional TransferDeadlineSetter after registration, so the
 // instance manager can bound its data-plane transfers from one source.
 func TestRegisterAckTransferDeadlinePlumbedToHandler(t *testing.T) {
 	ack := acceptedAck()
@@ -1249,7 +1242,7 @@ func TestRegisterAckTransferDeadlinePlumbedToHandler(t *testing.T) {
 }
 
 // After a (re-)register the session asks a handler that implements the optional
-// StatusResyncer to re-emit its live instances' state (issue #985), and those
+// StatusResyncer to re-emit its live instances' state, and those
 // re-emitted events are forwarded as StatusChange on the freshly registered
 // stream — so an API restart moves a still-running server out of observed=unknown
 // within seconds instead of over the reconciler grace window.
@@ -1299,7 +1292,7 @@ func TestRegisterTriggersStatusResyncOnNewStream(t *testing.T) {
 
 // The resync waits for a registration the API acknowledged: a session that drops
 // before the ack does not resync, so a one-shot report the handler makes on its
-// first resync (the boot sweep's stopped servers, issues #3486, #3514) is kept
+// first resync (the boot sweep's stopped servers) is kept
 // for the next session instead of being spent on one that never served.
 func TestRegisterWithoutAnAckDoesNotResync(t *testing.T) {
 	first := newFakeTransport(acceptedAck())
@@ -1371,7 +1364,7 @@ func TestRegisterStatusResyncEmptyEmitsNothing(t *testing.T) {
 	<-done
 }
 
-// A status change whose send fails is sent on the next session (issue #3746).
+// A status change whose send fails is sent on the next session.
 // The handler has handed it over, so nothing else would report it again: the
 // next resync covers only what the Worker still holds, and a crashed instance
 // is already forgotten.
@@ -1408,8 +1401,8 @@ func TestFailedStatusChangeIsSentOnTheNextSession(t *testing.T) {
 }
 
 // The status change held from a failed send goes out ahead of every event the
-// next session queues, so it never lands after a newer state for its server
-// (#3587): the API stamps each report as it reads it.
+// next session queues, so it never lands after a newer state for its server:
+// the API stamps each report as it reads it.
 func TestResentStatusChangeDoesNotOvertakeANewerOne(t *testing.T) {
 	first := newFakeTransport(acceptedAck())
 	first.statusErr = errStreamClosed
@@ -1453,7 +1446,7 @@ func TestResentStatusChangeDoesNotOvertakeANewerOne(t *testing.T) {
 }
 
 // A handled-kind command with an empty ServerID must be rejected with
-// CommandErrorServerNotFound and never reach the handler (issue #1618). Every
+// CommandErrorServerNotFound and never reach the handler. Every
 // handled kind is server-scoped by contract; an empty id bypasses the
 // per-server lane machinery and would run inline on the receive goroutine.
 func TestHandledKindWithEmptyServerIDRejected(t *testing.T) {
@@ -1508,7 +1501,7 @@ func TestHandledKindWithEmptyServerIDRejected(t *testing.T) {
 
 // An empty-ServerID handled-kind command must not block the receive loop: it
 // is rejected instantly with CommandErrorServerNotFound, so a subsequent command
-// for a real server proceeds without delay (issue #1618).
+// for a real server proceeds without delay.
 func TestEmptyServerIDCommandDoesNotBlockReceiveLoop(t *testing.T) {
 	transport := newFakeTransport(acceptedAck())
 	dialer := &fakeDialer{transports: []*fakeTransport{transport}}
@@ -1564,7 +1557,7 @@ func TestEmptyServerIDCommandDoesNotBlockReceiveLoop(t *testing.T) {
 }
 
 // The RegisterAck's unknown_held_server_ids is pushed onto a handler that
-// implements the optional ScratchReclaimer after registration (issue #924),
+// implements the optional ScratchReclaimer after registration,
 // intersected with the held set this Register actually advertised.
 func TestRegisterAckUnknownHeldServerIDsPlumbedToReclaimer(t *testing.T) {
 	ack := acceptedAck()
@@ -1600,7 +1593,7 @@ func TestRegisterAckUnknownHeldServerIDsPlumbedToReclaimer(t *testing.T) {
 }
 
 // A server whose scratch dir holds no working set is listed on the Register
-// apart from the held ones (issue #3794). The ack's unknown ids are intersected
+// apart from the held ones. The ack's unknown ids are intersected
 // with both lists, so the reclaimer gets a deleted id from either, and never one
 // the Register did not list.
 func TestRegisterAckUnknownUnheldScratchServerIDsPlumbedToReclaimer(t *testing.T) {
@@ -1688,7 +1681,7 @@ func TestRegisterAckEmptyUnknownHeldServerIDsSkipsReclaimer(t *testing.T) {
 
 // TestReRegistrationRefreshesHeldServers verifies that after a reconnect, the
 // Runner uses the handler's current held-server inventory rather than the stale
-// boot-time snapshot (issue #1711). The test sets up two transports: the first
+// boot-time snapshot. The test sets up two transports: the first
 // stream's close triggers a reconnect onto the second, and the handler's
 // HeldServers() return is changed between the two registrations so the test
 // can assert that the second Register carries the updated inventory.
@@ -1704,7 +1697,7 @@ func TestReRegistrationRefreshesHeldServers(t *testing.T) {
 	base := newFakeHandler(CommandResult{Success: true})
 	handler := &fakeHeldServerHandler{fakeHandler: base}
 
-	// The initial caps advertise server-a at generation 1.
+	// The provider's first inventory has server-a at generation 1.
 	initialHeld := []HeldServer{{ServerID: "server-a", Generation: 1}}
 	// The handler will return a newer inventory on the second call.
 	updatedHeld := []HeldServer{
@@ -1715,8 +1708,9 @@ func TestReRegistrationRefreshesHeldServers(t *testing.T) {
 
 	// The boot list differs from the provider's, so the first Register shows which one the
 	// Runner sent. The provider must win from the very first registration: the Worker's
-	// boot scan persists its torn verdicts in the generation marker the provider reads
-	// (issue #3178), so the marker — not the boot list — is the one source of truth.
+	// boot scan persists its torn verdicts in a file beside the generation marker
+	// (scratchformat.TornVerdictFile) that the provider reads, so the provider — not the
+	// boot list — is the one source of truth.
 	caps := testCaps()
 	caps.HeldServers = []HeldServer{{ServerID: "server-a", Generation: 99}}
 	r := NewRunner(dialer, caps, clock, discardLogger(),
@@ -1777,9 +1771,9 @@ func TestReRegistrationRefreshesHeldServers(t *testing.T) {
 
 // TestLaneCapEnforcedAcrossReconnect verifies that maxConcurrentLanes is
 // enforced worker-wide, not per-connection generation. When a stream drops
-// mid-command, the in-flight lane goroutines (detached stops) still hold their
+// mid-command, the in-flight lane goroutines still hold their
 // cap slots, so the new dispatcher must not allow more than maxConcurrentLanes
-// total (issue #1617).
+// total.
 func TestLaneCapEnforcedAcrossReconnect(t *testing.T) {
 	t1 := newFakeTransport(acceptedAck())
 	t2 := newFakeTransport(acceptedAck())
