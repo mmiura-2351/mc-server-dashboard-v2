@@ -9,7 +9,7 @@ import (
 )
 
 // expiredPrecondition is the contract table's precondition whose rows this
-// package emits (issue #3305). Every other row is the instancemanager's, driven
+// package emits. Every other row is the instancemanager's, driven
 // by its TestCommandErrorContract, which skips these.
 const expiredPrecondition = "command_expired"
 

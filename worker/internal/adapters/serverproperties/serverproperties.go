@@ -1,24 +1,24 @@
 // Package serverproperties reads a server's server.properties out of its working
 // set for the adapters that need values from it: the RCON credentials (rcon) and,
-// for a start that carried no server.properties seed (issue #4769), the container
+// for a start that carried no server.properties seed, the container
 // driver's published ports (containerdriver). The relay tunnel and
-// the RCON dial use the ports recorded at launch instead of reading the file
-// (issue #4513). It returns the file's bytes; parsing stays with
+// the RCON dial use the ports recorded at launch instead of reading the file.
+// It returns the file's bytes; parsing stays with
 // internal/javaproperties, in the charset each caller needs. GamePort and
 // RCONPort resolve the published ports as the Minecraft server reads them.
 //
-// The file sits in a working set the server's own code — which the operator does
-// not control — has bind-mounted and can rewrite at any moment, and under the
-// shipped topology the Worker reading it is root (issue #3335). Read by path, a
-// server.properties replaced by a symlink to another server's file had the Worker
-// authenticate to this server's RCON with the other server's password; one
-// pointing at /dev/zero was read without limit; a FIFO blocked the caller. So,
-// like the snapshot walk (datatransfer) and the install log (containerdriver),
-// the read never resolves a path below the working-set root: the root is opened,
-// the file is opened relative to that descriptor with O_NOFOLLOW (the refusal of
-// a link and the open are one system call) and O_NONBLOCK (a FIFO cannot block
-// it), what was opened is judged with fstat on the descriptor itself, and at most
-// MaxSize bytes are read from it.
+// The file sits in a working set the server's own code — which the operator
+// does not control — has bind-mounted and can rewrite at any moment, and under
+// the shipped topology the Worker reading it is root. Read by path, a
+// server.properties replaced by a symlink to another server's file would have
+// the Worker authenticate to this server's RCON with the other server's
+// password; one pointing at /dev/zero would be read without limit; a FIFO would
+// block the caller. So, like the snapshot walk (datatransfer) and the install
+// log (containerdriver), the read never resolves a path below the working-set
+// root: the root is opened, the file is opened relative to that descriptor with
+// O_NOFOLLOW (the refusal of a link and the open are one system call) and
+// O_NONBLOCK (a FIFO cannot block it), what was opened is judged with fstat on
+// the descriptor itself, and at most MaxSize bytes are read from it.
 package serverproperties
 
 import (
@@ -67,7 +67,7 @@ var readFileAt = nofollow.ReadFileAt
 // A refusal of the file itself — everything above but the symlinked working set,
 // which is the Worker's own entry and not the server's to replace — also
 // satisfies errors.Is(err, execution.ErrServerPropertiesUnreadable), so the
-// operation it fails can tell the user why (issue #3347).
+// operation it fails can tell the user why.
 func Read(workingDir string) ([]byte, error) {
 	path := filepath.Join(workingDir, FileName)
 

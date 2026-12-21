@@ -42,7 +42,7 @@ const handshakeTimeout = 5 * time.Second
 // Dialer dials the relay tunnel and splices it to a local server's game port.
 // One Dialer serves the whole Worker; each Dial handles one player session. The
 // splice goroutines live on baseCtx so they outlive the per-command result and
-// are torn down on Worker shutdown (RELAY.md Section 5).
+// are torn down on Worker shutdown.
 type Dialer struct {
 	// baseCtx bounds every live splice: when it is cancelled (Worker shutdown)
 	// the registry below closes all tunnel conns so no splice goroutine leaks.
@@ -50,13 +50,13 @@ type Dialer struct {
 	// gameBindIP is driver.container.game_bind_ip: the host interface the game
 	// port is published on. The Worker dials the loopback (127.0.0.1) when it is
 	// 0.0.0.0 (loopback still reaches an all-interfaces bind) and the configured
-	// IP otherwise (RELAY.md Section 5).
+	// IP otherwise (RELAY.md Section 4).
 	gameBindIP string
 	// gameHost resolves the per-server dial host for the game port. It returns a
 	// non-empty container name when the container driver runs on a user-defined
 	// network — the worker is itself a container on that network, so the server's
 	// game port is reachable at the container name, not the worker's own loopback
-	// where the host publication does not exist (issue #979). It returns empty for
+	// where the host publication does not exist. It returns empty for
 	// the no-network / non-container case, where dialHost falls back to the
 	// gameBindIP-derived loopback. Never nil: New installs a stub returning empty.
 	gameHost func(serverID string) string
@@ -64,7 +64,7 @@ type Dialer struct {
 	// container was created with, never the server-port its server.properties
 	// names at the dial. The server's own code can rewrite that file while it
 	// runs, and with no network configured a dial that followed it would splice
-	// the player to any port on the Worker host's loopback (issue #4513).
+	// the player to any port on the Worker host's loopback.
 	gamePort func(serverID string) (int, error)
 	logger   *slog.Logger
 	// tlsDial opens a TLS connection to addr verifying against cfg; injectable so
@@ -96,10 +96,10 @@ type Spec struct {
 // New builds a Dialer. baseCtx bounds every splice (cancel it to tear down all
 // live tunnels on Worker shutdown); gameBindIP is driver.container.game_bind_ip;
 // gameHost resolves the per-server game dial host (the container name over a
-// user-defined network, else empty for the gameBindIP loopback fallback — issue
-// #979). A nil gameHost is treated as the no-network case (always loopback).
+// user-defined network, else empty for the gameBindIP loopback fallback).
+// A nil gameHost is treated as the no-network case (always loopback).
 // gamePort resolves the per-server game port the server's launch container was
-// created with (issue #4513).
+// created with.
 func New(baseCtx context.Context, gameBindIP string, gameHost func(serverID string) string, gamePort func(serverID string) (int, error), logger *slog.Logger) *Dialer {
 	if logger == nil {
 		logger = slog.Default()
@@ -136,7 +136,7 @@ func New(baseCtx context.Context, gameBindIP string, gameHost func(serverID stri
 // port, and starts splicing. It returns once the splice is established (or with
 // an error on any dial/handshake failure); the splice itself runs on the
 // Dialer's base context, off the caller's command context, so it outlives the
-// CommandResult (RELAY.md Section 5). ctx bounds only the synchronous setup.
+// CommandResult. ctx bounds only the synchronous setup.
 func (d *Dialer) Dial(ctx context.Context, spec Spec) error {
 	tlsCfg, err := d.tlsConfig(spec.CAPEM)
 	if err != nil {
@@ -194,11 +194,11 @@ func (d *Dialer) tlsConfig(caPEM string) (*tls.Config, error) {
 // dialHost picks the host to dial serverID's game port at. When the container
 // driver runs on a user-defined network it returns the server's container name,
 // reached over that network (the worker is itself a container there, so the
-// host-published port is not on the worker's loopback — issue #979); this mirrors
+// host-published port is not on the worker's loopback); this mirrors
 // the RCON dial-host resolution so the two cannot drift. Otherwise it falls back
 // to the published-port host: loopback when the game bind IP is unset or an
 // any-address — IPv4 0.0.0.0 or IPv6 :: / [::] — since loopback reaches an
-// all-interfaces publish; the configured IP otherwise (RELAY.md Section 5).
+// all-interfaces publish; the configured IP otherwise (RELAY.md Section 4).
 func (d *Dialer) dialHost(serverID string) string {
 	if host := d.gameHost(serverID); host != "" {
 		return host
@@ -261,8 +261,7 @@ func readLine(conn net.Conn, limit int) (string, error) {
 // splice copies bytes both ways between the relay and game connections with
 // half-close propagation: when one direction reaches EOF the peer's write half is
 // closed (CloseWrite) so the other side sees a clean end of stream, and once both
-// directions finish both conns are fully closed and deregistered. RELAY.md
-// Section 5.
+// directions finish both conns are fully closed and deregistered.
 func (d *Dialer) splice(relayConn, gameConn net.Conn, serverID string) {
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -282,8 +281,7 @@ func (d *Dialer) splice(relayConn, gameConn net.Conn, serverID string) {
 
 // copyHalf copies src into dst until EOF or error, then half-closes dst's write
 // side so the peer sees end-of-stream while its own reverse copy still drains. On
-// any error it fully closes both ends to unblock the reverse copy (RELAY.md
-// Section 5 — close both on either side's error/EOF).
+// any error it fully closes both ends to unblock the reverse copy.
 func copyHalf(dst, src net.Conn) {
 	_, err := io.Copy(dst, src)
 	if err != nil {

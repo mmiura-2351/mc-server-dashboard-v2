@@ -21,9 +21,6 @@ func TestBackoffGrowsExponentiallyAndCaps(t *testing.T) {
 		{6, 30 * time.Second}, // stays capped
 	}
 	for _, tc := range cases {
-		// randFloat = 1.0 would map to the full base; we test base directly via
-		// the public Delay with a value approaching 1 by using base through the
-		// boundary check below.
 		if got := b.base(tc.attempt); got != tc.want {
 			t.Errorf("base(%d) = %v, want %v", tc.attempt, got, tc.want)
 		}

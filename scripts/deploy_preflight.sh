@@ -11,6 +11,13 @@
 # PostgreSQL cluster older than the major the incoming revision deploys (#2133),
 # or when the filesystem holding the seaweedfs-data volume has less free space
 # than the minimum the incoming revision gives SeaweedFS (#4204).
+#
+#   scripts/deploy_preflight.sh               # the incoming revision is origin/main
+#   scripts/deploy_preflight.sh <ref> <sha>   # the incoming revision is <sha>
+#
+# scripts/update.sh and scripts/deploy.sh pass the REF they deploy and the commit
+# scripts/deploy_ref.sh resolved it to. Run on its own, it resolves `main` the
+# same way.
 set -euo pipefail
 
 # Resolved with builtins only (no `dirname`): this runs before the PATH is known
@@ -27,6 +34,8 @@ cd "$repo_root"
 
 # shellcheck source=scripts/pg_cluster_lib.sh
 . "$script_dir/pg_cluster_lib.sh"
+# shellcheck source=scripts/deploy_ref.sh
+. "$script_dir/deploy_ref.sh"
 
 fail=0
 
@@ -97,12 +106,12 @@ check_postgres_major() {
 	fi
 
 	if [ "$pg_cluster_major" -lt "$pg_target_major" ]; then
-		echo "deploy preflight: volume '${pg_volume_name}' holds PostgreSQL ${pg_cluster_major} data, but origin/main's compose.yaml deploys ${pg_db_image}." >&2
+		echo "deploy preflight: volume '${pg_volume_name}' holds PostgreSQL ${pg_cluster_major} data, but ${incoming_ref}'s compose.yaml deploys ${pg_db_image}." >&2
 		echo "  PostgreSQL ${pg_target_major} cannot read a PostgreSQL ${pg_cluster_major} cluster: the db container aborts during" >&2
 		echo "  entrypoint init (your data is left untouched) and migrate/api stay down behind its healthcheck." >&2
 		echo "  Migrate the data BEFORE deploying -- the dump must be taken while PostgreSQL ${pg_cluster_major} is still" >&2
 		echo "  running, which it is until a 'docker compose up' recreates the container:" >&2
-		echo "    git pull --ff-only origin main   # swaps no containers; the running db keeps serving ${pg_cluster_major}" >&2
+		echo "    scripts/deploy_ref.sh ${incoming_ref}   # swaps no containers; the running db keeps serving ${pg_cluster_major}" >&2
 		echo "    scripts/pg_major_upgrade.sh      # dumps, verifies, archives the old volume, restores into ${pg_target_major}" >&2
 		echo "  Then deploy. See docs/dev/DEPLOYMENT.md Section 9 (Upgrade)." >&2
 		return 1
@@ -134,10 +143,10 @@ store_unchecked() {
 # volume, because the volume's mountpoint under /var/lib/docker is closed to the
 # deploy user.
 #
-# What it reads before it knows whether the `object` profile is in use --
-# origin/main, python3, the compose render -- is a loud skip, as in the Postgres
-# check: an fs host is never refused here, and python3 is not a requirement of
-# an update. Once the store is known to be in use, anything this cannot
+# What it reads before it knows whether the `object` profile is in use -- the
+# incoming revision, python3, the compose render -- is a loud skip, as in the
+# Postgres check: an fs host is never refused here, and python3 is not a
+# requirement of an update. Once the store is known to be in use, anything this cannot
 # determine REFUSES (the owner's decision on #4204).
 # MCSD_ALLOW_LOW_STORE_SPACE=1 is the explicit way past it.
 #
@@ -243,7 +252,7 @@ print(value)
 	case "$verdict" in
 		"ok "*) return 0 ;;
 		"low "*)
-			echo "deploy preflight: the filesystem holding volume '${store_volume}' is ${verdict#low }% free, below the ${store_min}% minimum origin/main's compose.yaml gives SeaweedFS (-volume.minFreeSpace)." >&2
+			echo "deploy preflight: the filesystem holding volume '${store_volume}' is ${verdict#low }% free, below the ${store_min}% minimum ${incoming_ref}'s compose.yaml gives SeaweedFS (-volume.minFreeSpace)." >&2
 			echo "  Below it SeaweedFS keeps every volume read-only: snapshots, backups and uploads fail until space is freed." >&2
 			echo "  Free space first (docs/dev/DEPLOYMENT.md Section 5, \"Recovery\"), then deploy." >&2
 			echo "  To deploy anyway, set MCSD_ALLOW_LOW_STORE_SPACE=1 (docs/dev/DEPLOYMENT.md Section 9)." >&2
@@ -256,17 +265,21 @@ print(value)
 	esac
 }
 
-# origin/main, not HEAD: this runs BEFORE the pull it is guarding, so the tree
-# still holds the revision already deployed and comparing against it would never
-# refuse anything (#2303). scripts/pg_major_upgrade.sh resolves HEAD instead,
-# because it runs AFTER the pull -- see the header of scripts/pg_cluster_lib.sh.
-# Resolved once, so both checks below read the same revision.
-incoming_revision=""
+# The incoming revision, not HEAD: this runs BEFORE the checkout moves, so the
+# tree still holds the revision already deployed and comparing against it would
+# never refuse anything. scripts/pg_major_upgrade.sh resolves HEAD
+# instead, because it runs AFTER the checkout moved -- see the header of
+# scripts/pg_cluster_lib.sh. Resolved once, so both checks below read the same
+# revision.
+incoming_ref="${1:-main}"
+incoming_revision="${2:-}"
 incoming_reason=""
-if pg_resolve_incoming_revision; then
-	incoming_revision="$pg_target_revision"
-else
-	incoming_reason="$pg_reason"
+if [ -z "$incoming_revision" ]; then
+	if deploy_ref_resolve "$incoming_ref"; then
+		incoming_revision="$deploy_ref_sha"
+	else
+		incoming_reason="$deploy_ref_reason"
+	fi
 fi
 
 check_postgres_major || fail=1

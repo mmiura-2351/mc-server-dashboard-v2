@@ -10,7 +10,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// A check whose context ends mid-walk (issue #3511) stops at its next entry: it
+// A check whose context ends mid-walk stops at its next entry: it
 // returns the context's error and no Report, and scans no further. The context is
 // cancelled from inside the walk, at the open of r.0.1.mca, so the test does not
 // depend on timing.
