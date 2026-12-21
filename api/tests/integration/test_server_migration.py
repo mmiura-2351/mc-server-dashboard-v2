@@ -25,8 +25,8 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.mark.parametrize("server_type", ["fabric", "neoforge"])
 async def test_check_admits_server_type(server_type: str) -> None:
-    # Guards the issue #267 drift: the ORM/enum accept the type but the live
-    # ``ck_server_type`` CHECK must too, or its INSERT 500s on a migrated DB.
+    # The ORM and the enum accept the type, so the live ``ck_server_type`` CHECK
+    # must too, or its INSERT fails with a 500 on a migrated database.
     assert _DB_URL is not None
     await downgrade_base(_DB_URL)
     await upgrade_head(_DB_URL)

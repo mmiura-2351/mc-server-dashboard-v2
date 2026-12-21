@@ -10,7 +10,7 @@ the versions domain owns the *catalog* notion of a distribution and must not
 depend on another context (import-linter contract). The two enums share values
 on purpose (``vanilla`` / ``paper`` / ``fabric`` / ``forge`` / ``neoforge``).
 ``forge`` and ``neoforge`` resolve to the *installer* JAR (the worker runs
-``--installServer`` on first start, issue #307).
+``--installServer`` on first start).
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ class ServerType(enum.Enum):
     """Server distributions the catalog can list/resolve.
 
     ``vanilla`` (Mojang version manifest), ``paper`` (PaperMC API), ``fabric``
-    (meta.fabricmc.net), ``forge`` (the Forge Maven, issue #307) and
+    (meta.fabricmc.net), ``forge`` (the Forge Maven) and
     ``neoforge`` (the NeoForge Maven) are resolvable. ``forge`` and ``neoforge``
     resolve to the *installer* JAR — the worker runs the supervised
     ``--installServer`` step on first start.
@@ -70,8 +70,8 @@ class JarSource:
 
     ``loader_version`` is the mod loader build the JAR runs: Fabric's loader
     version, Forge's build number without the MC version (``47.3.0``, not
-    ``1.20.1-47.3.0``), the form a ``.mrpack`` index names (issue #4990), or
-    NeoForge's version (``21.1.268``). It is ``None`` for vanilla and Paper,
+    ``1.20.1-47.3.0``), the form a ``.mrpack`` index names, or NeoForge's
+    version (``21.1.268``). It is ``None`` for vanilla and Paper,
     which run no mod loader.
     """
 
