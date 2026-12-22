@@ -51,10 +51,10 @@ func recordStamps(m *Manager, seq *[]string) {
 }
 
 // Each Manager answers its snapshots' sync and names its marker temps through seams
-// of its own (issue #4017). As package variables they were state every Manager
-// shared: a test that set one answered every Manager's snapshot, and the snapshot's
-// committed tail may outlive its command, so a test's restore could race a tail still
-// reading it. Here two Managers, each with its own seams, run a running-id snapshot
+// of its own, not package variables: a package variable a test set would answer every
+// Manager's snapshot, and the snapshot's committed tail may outlive its command, so a
+// test's restore could race a tail still reading it. Here two Managers, each with its
+// own seams, run a running-id snapshot
 // at the same time: each seam must see its own Manager's one sync and one temp draw,
 // and -race must report nothing.
 func TestManagersKeepTheirOwnSyncSeams(t *testing.T) {
@@ -106,8 +106,8 @@ func TestManagersKeepTheirOwnSyncSeams(t *testing.T) {
 	}
 }
 
-// A snapshot that stamps the generation marker makes the tree durable first (issue
-// #3999). The server writes its world through the page cache, so a marker made
+// A snapshot that stamps the generation marker makes the tree durable first. The
+// server writes its world through the page cache, so a marker made
 // durable over an unsynced tree can outlive the tree on a power loss: the
 // skip-hydrate gate then boots the older world the marker does not describe, and
 // its next snapshot publishes that world over newer data.
@@ -189,8 +189,8 @@ func TestSnapshotMakesTheTreeDurableBeforeTheMarker(t *testing.T) {
 	}
 }
 
-// The tail's sync runs on the request's context, not the command's deadline (issue
-// #3999): it belongs to the committed tail, which may outlive that deadline, as the
+// The tail's sync runs on the request's context, not the command's deadline: it
+// belongs to the committed tail, which may outlive that deadline, as the
 // stamp it gates does. A walk cut short by the deadline would withhold a stamp over
 // a tree about to be durable. Here the deadline passes as the sync starts, and the
 // fallback walk, which stops with its context, must still finish and let the stamp
@@ -229,7 +229,7 @@ func TestRunningSnapshotSyncsOnTheRequestContextNotTheDeadline(t *testing.T) {
 	}
 }
 
-// A running snapshot logs how long its sync took (issue #3999), so the cost of the
+// A running snapshot logs how long its sync took, so the cost of the
 // sync on a real host can be read off the Worker's log.
 func TestRunningSnapshotLogsHowLongTheSyncTook(t *testing.T) {
 	h := &capturingSlogHandler{}
@@ -298,7 +298,7 @@ func seedSyncTree(t *testing.T, dir string) (want []string, outside string) {
 
 // Where syncfs is unavailable — an old kernel answers ENOSYS, and a seccomp
 // profile that does not know it answers EPERM — the tree is made durable by
-// fsyncing every regular file and directory in it instead (issue #3999). The
+// fsyncing every regular file and directory in it instead. The
 // server wrote those files, so unlike the hydrate's directory-only walk this one
 // syncs the files' contents too. It does not follow a link or open a FIFO.
 func TestSyncWorkingSetFsyncsTheTreeWhereSyncfsIsUnavailable(t *testing.T) {
@@ -399,7 +399,7 @@ func TestSyncWorkingSetWalksATreeAsDeepAsThePackTakesAndNoDeeper(t *testing.T) {
 	}
 }
 
-// A walk whose fsync fails, on a file or on a directory, reports it (issue #3999):
+// A walk whose fsync fails, on a file or on a directory, reports it:
 // swallowing the error would report a tree that may not be on the disk as durable,
 // and the snapshot would stamp it.
 func TestSyncWorkingSetReportsAFailedFsync(t *testing.T) {

@@ -9,10 +9,10 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/session"
 )
 
-// TestHandleRejectsUnsafeServerID covers the command-intake guard (issue #782):
+// TestHandleRejectsUnsafeServerID covers the command-intake guard:
 // an empty, traversal, or separator-bearing ServerID is rejected before any
 // handler joins it into a scratch path, so SnapshotTrigger never tars the
-// scratch ROOT and HydrateTrigger never escapes it. Since issue #3399 the guard
+// scratch ROOT and HydrateTrigger never escapes it. The guard
 // accepts only a canonical UUID, the same rule the held-set scans apply
 // (isServerIDName), so a path-safe id in any other form is refused too. The
 // reject must carry FILE_ACCESS_DENIED and leave the scratch tree untouched.

@@ -28,7 +28,7 @@ func drainStatuses(t *testing.T, m *Manager, want int) []session.StatusEvent {
 }
 
 // ResyncStatus re-emits a StatusChange for every held instance reflecting its
-// current state (issue #985), so an API restart moves the server out of
+// current state, so an API restart moves the server out of
 // observed=unknown at once rather than over the reconciler grace window.
 func TestResyncStatusReEmitsHeldInstances(t *testing.T) {
 	m := newManager(t, &fakeDriver{}, nil)
@@ -53,11 +53,11 @@ func TestResyncStatusReEmitsHeldInstances(t *testing.T) {
 	}
 }
 
-// A control-plane reconnect must not hide a failed-stop orphan (issue #2468
-// item 3): ResyncStatus reports every recorded orphan as `unknown`, the honest
-// answer for a process this Worker could not confirm dead. Before this it
-// snapshotted only m.instances, from which orphans have already been evicted, so
-// a reconnect left the API's row asserting a staler state as fact.
+// A control-plane reconnect must not hide a failed-stop orphan: ResyncStatus
+// reports every recorded orphan as `unknown`, the honest answer for a process
+// this Worker could not confirm dead. Orphans are evicted from m.instances, so a
+// resync of m.instances alone would leave the API's row asserting a staler state
+// as fact.
 func TestResyncStatusReportsOrphanUnknown(t *testing.T) {
 	m := newManager(t, &fakeDriver{}, nil)
 	m.orphans["srv-orphan"] = orphanEntry{inst: newFakeInstance("srv-orphan"), driver: "container"}
@@ -83,7 +83,7 @@ func TestResyncStatusEmptyEmitsNothing(t *testing.T) {
 	}
 }
 
-// ResyncStatus holds m.mu across its emit (issue #3587), so the emit must never
+// ResyncStatus holds m.mu across its emit, so the emit must never
 // wait on the sink: on a full sink it coalesces and wakes the dispatcher instead.
 // This test has a concurrent goroutine that needs m.mu run while the events sink
 // is full: if the emit waited for the sink to drain, the concurrent lock would
@@ -163,7 +163,7 @@ func expectNoStatus(t *testing.T, m *Manager) {
 }
 
 // The servers whose containers the boot sweep removed are reported stopped on the
-// first resync after registration (issues #3486, #3514): the API row of an exited
+// first resync after registration: the API row of an exited
 // container a handed-off stop left behind, or of a running orphan the sweep
 // stopped, otherwise keeps its stale state until the reconciler's slow path.
 func TestResyncStatusReportsTheBootSweptServersStopped(t *testing.T) {
@@ -221,10 +221,10 @@ func startHeld(t *testing.T, m *Manager) {
 	drainStatuses(t, m, 1)
 }
 
-// A reconnect while a stop is confirming termination reports the server stopping
-// (issue #3302). The stop evicted the instance and holds the id only as a
-// reservation, so a resync that read the instances map alone left the API row at
-// the unknown the disconnect wrote until the stop's terminal report.
+// A reconnect while a stop is confirming termination reports the server stopping.
+// The stop evicted the instance and holds the id only as a reservation, so a
+// resync that read the instances map alone would leave the API row at the
+// unknown the disconnect wrote until the stop's terminal report.
 func TestResyncStatusReportsAStopInFlightStopping(t *testing.T) {
 	d := &gatedStopDriver{}
 	m := newManager(t, d, nil).WithTransfer(&fakeTransfer{})
@@ -247,7 +247,7 @@ func TestResyncStatusReportsAStopInFlightStopping(t *testing.T) {
 	}
 }
 
-// The same holds for a restart's stop leg (issue #3302): the row then reads
+// The same holds for a restart's stop leg: the row then reads
 // (running, stopping), which is what the reconciler's restart stand-back
 // recognises, instead of (running, unknown), which it redispatches a start for.
 func TestResyncStatusReportsARestartStopLegStopping(t *testing.T) {
@@ -273,8 +273,8 @@ func TestResyncStatusReportsARestartStopLegStopping(t *testing.T) {
 	}
 }
 
-// A reconnect while a start is reserved but not yet launched reports it starting
-// (issue #3302): the instance is registered only once driver.Start returns.
+// A reconnect while a start is reserved but not yet launched reports it starting:
+// the instance is registered only once driver.Start returns.
 func TestResyncStatusReportsAReservedStartStarting(t *testing.T) {
 	d := newGatedDriver()
 	m := newManager(t, d, nil)
@@ -296,7 +296,7 @@ func TestResyncStatusReportsAReservedStartStarting(t *testing.T) {
 }
 
 // Once a restart's stop is confirmed, the reservation is the relaunch's, and a
-// reconnect reports starting rather than the stop leg it has left (issue #3302).
+// reconnect reports starting rather than the stop leg it has left.
 func TestResyncStatusReportsARestartRelaunchStarting(t *testing.T) {
 	m := newManager(t, &fakeDriver{}, nil)
 	startHeld(t, m)
@@ -345,7 +345,7 @@ func TestResyncStatusReportsNoLegForAQuietReservationAndKeepsTheOrphanUnknown(t 
 // with err set, once release is closed; with err nil, once the launch's context
 // ends, returning that context's error (a cancelled or timed-out launch). That
 // context is a start's command context, and for a restart's relaunch the
-// manager's lifetime, which only Close ends (issue #3304).
+// manager's lifetime, which only Close ends.
 type heldLaunchDriver struct {
 	entered chan struct{}
 	release chan struct{}
@@ -369,7 +369,7 @@ func (d *heldLaunchDriver) Start(ctx context.Context, _ execution.InstanceSpec) 
 // expiringContext is a context that passes its deadline when the test calls
 // expire, not on the wall clock: Done closes and Err is DeadlineExceeded, as a
 // timed-out context's are. A real deadline could pass on a loaded host before
-// the resync the test must run first (issue #4178).
+// the resync the test must run first.
 type expiringContext struct {
 	context.Context
 	done chan struct{}
@@ -394,13 +394,13 @@ func (c *expiringContext) expire() { close(c.done) }
 
 // A launch whose `starting` a resync reported and that then ends without
 // registering an instance — failed, cancelled or past its deadline — reports the
-// server `stopped` (issue #3302). Nothing else would: the failed launch emits no
+// server `stopped`. Nothing else would: the failed launch emits no
 // status of its own, its command result went to the session that dropped, and a
 // restart's `stopped` from its stop leg went out before the resync. The API row
 // would otherwise sit at (running, starting), which the reconciler never selects.
 // The report goes out before the reservation is released, so a replacement start's
 // events follow it. A restart's relaunch is not cancelled or timed out by its
-// command's context, which it no longer runs on (issue #3304), so for a restart
+// command's context, which it does not run on, so for a restart
 // only the failure is run.
 func TestResyncReportedLaunchThatEndsWithoutAnInstanceReportsStopped(t *testing.T) {
 	for _, verb := range []string{"StartServer", "RestartServer"} {
@@ -467,7 +467,7 @@ func TestResyncReportedLaunchThatEndsWithoutAnInstanceReportsStopped(t *testing.
 }
 
 // ctxBoundDriver starts an instance as fakeDriver does, but refuses a done
-// context, as the real driver's first daemon call does (issue #3304).
+// context, as the real driver's first daemon call does.
 type ctxBoundDriver struct {
 	fakeDriver
 }
@@ -479,8 +479,8 @@ func (d *ctxBoundDriver) Start(ctx context.Context, spec execution.InstanceSpec)
 	return d.fakeDriver.Start(ctx, spec)
 }
 
-// A restart whose session drops during its stop leg still relaunches the server
-// (issue #3304). The stop runs detached, so it confirms after the drop, and the
+// A restart whose session drops during its stop leg still relaunches the server.
+// The stop runs detached, so it confirms after the drop, and the
 // relaunch must not then fail on the dead session's context and leave the server
 // down until the reconciler's redispatch.
 func TestRestartRelaunchOutlivesItsSession(t *testing.T) {
@@ -510,7 +510,7 @@ func TestRestartRelaunchOutlivesItsSession(t *testing.T) {
 	}
 }
 
-// Only the Worker's shutdown ends a restart's relaunch (issue #3304): Close
+// Only the Worker's shutdown ends a restart's relaunch: Close
 // cancels one still in flight, which then fails and releases the server's id.
 func TestCloseCancelsARestartRelaunchInFlight(t *testing.T) {
 	m := newManager(t, &fakeDriver{}, nil)
@@ -540,8 +540,8 @@ func TestCloseCancelsARestartRelaunchInFlight(t *testing.T) {
 }
 
 // The corrective report is owed only to a resync that reported the launch: a
-// failed launch nobody reported says nothing, as before, so the API's handling of
-// the command result on an unbroken session meets no extra status (issue #3302).
+// failed launch nobody reported says nothing, so the API's handling of
+// the command result on an unbroken session meets no extra status.
 func TestUnreportedLaunchThatFailsReportsNothing(t *testing.T) {
 	held := newHeldLaunchDriver(errors.New("test: launch failed"))
 	m := newManager(t, held, nil)
@@ -556,7 +556,7 @@ func TestUnreportedLaunchThatFailsReportsNothing(t *testing.T) {
 }
 
 // A resync reports an instance that has ended at its own terminal, a classified
-// crash's Detail and CrashReason included (issue #3621), wherever the Worker
+// crash's Detail and CrashReason included, wherever the Worker
 // still holds it: a live instance whose pump has yet to forward the crash, a
 // failed-stop orphan, or a stop leg's instance. A bare `crashed` would reach a
 // reconnected API, whose row sits at `unknown`, as a crash nobody can explain.
@@ -584,7 +584,7 @@ func TestResyncReportsAnEndedInstancesClassifiedCrashWhole(t *testing.T) {
 }
 
 // On a full sink, a resync report coalesces into the server's pending slot, over
-// whatever is waiting there (issue #3621). When that is the classified crash the
+// whatever is waiting there. When that is the classified crash the
 // pump forwarded, the report replaces it with the same crash, not a bare
 // `crashed`: the event that reaches the API keeps its Detail and CrashReason.
 func TestResyncOnAFullSinkKeepsAPendingClassifiedCrashWhole(t *testing.T) {

@@ -14,7 +14,7 @@ import (
 const generationFile = scratchformat.GenerationMarkerFile
 
 // testGenerationKey is the key the managers newManager builds sign and verify their
-// generation markers with (issue #3349), and the one the helpers below use. It is held
+// generation markers with, and the one the helpers below use. It is held
 // in memory, so no test's scratch root holds a key file the test did not ask for.
 var testGenerationKey = &GenerationKey{key: bytes.Repeat([]byte{0x5a}, generationKeySize)}
 

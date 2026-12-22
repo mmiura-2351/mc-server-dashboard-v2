@@ -19,7 +19,7 @@ import (
 )
 
 // These tests pin the files API's read and edit against what a server can plant in
-// its own working set (issue #3337): the working set is bind-mounted into a
+// its own working set: the working set is bind-mounted into a
 // container running code the operator does not control, the Worker touching it is
 // root in the shipped topology, and both commands run on the server's command lane.
 // They run on a real filesystem as whatever user runs the suite.
@@ -28,9 +28,9 @@ import (
 // within budget. A command that blocks (a FIFO opened without O_NONBLOCK) would
 // otherwise hang the suite; nothing here depends on how fast the answer is, only
 // that there is one. A command that writes nothing gets quickBudget; one that
-// reaches an edit's fsyncs gets writeBudget (issue #3538).
+// reaches an edit's fsyncs gets writeBudget.
 //
-// Failing never leaves the command running (issue #3479). It runs on the test's
+// Failing never leaves the command running. It runs on the test's
 // context, which is cancelled as the test ends, and a cleanup waits for it to
 // return. That cleanup is registered after every package seam the test swapped,
 // so it runs before they are restored, and before the manager is closed. A
@@ -138,8 +138,6 @@ func assertNoEditTemp(t *testing.T, m *Manager, dir, keep string) {
 		}
 	}
 }
-
-// --- read ---------------------------------------------------------------------
 
 // A FIFO at the read path is refused without being opened for reading in a way
 // that can block: with no writer the open itself would block, and with a writer
@@ -289,8 +287,6 @@ func TestReadFileAtTheCapReturnsEveryByte(t *testing.T) {
 	}
 }
 
-// --- edit ---------------------------------------------------------------------
-
 // editPlant is one thing a server can put at the name an edit's temp would take.
 type editPlant struct {
 	name string
@@ -379,8 +375,8 @@ func editOverAPlant(t *testing.T, m *Manager, p editPlant, plantName string) {
 	assertNoEditTemp(t, m, root, plantName)
 }
 
-// The temp name the edit used to take is predictable, so a server could plant
-// something there first. Nothing planted at it is touched any more, and none of it
+// A server can plant something at a predictable temp name beside the target
+// (.edit-server.properties-tmp). Nothing planted there is touched, and none of it
 // can stall or fail the edit.
 func TestEditFileIgnoresWhatIsPlantedAtThePredictableTempName(t *testing.T) {
 	for _, p := range editPlants() {
@@ -510,7 +506,7 @@ func TestEditFileRemovesItsTempWhenItFails(t *testing.T) {
 }
 
 // The edit's file is written without a name and, once written, named only in the
-// scratch root (issue #3359): at no point does the working set hold an entry the
+// scratch root: at no point does the working set hold an entry the
 // edit created other than the published leaf, and the name the rename publishes
 // is in a directory no server can write. Observed at the last step before the
 // rename (the ownership change).
@@ -666,7 +662,7 @@ func TestEditFileReplacesTheTargetNameWithoutOpeningIt(t *testing.T) {
 	})
 }
 
-// A legitimate edit is what it always was: the exact bytes, mode 0640 under the
+// A legitimate edit writes the exact bytes, mode 0640 under the
 // process umask, a fresh file (not a rewrite in place), a bare success, and no
 // temp left — for an overwrite and for a file in directories the edit creates.
 func TestEditFileResultIsUnchangedForALegitimateEdit(t *testing.T) {
