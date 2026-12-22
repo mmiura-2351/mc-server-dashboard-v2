@@ -706,9 +706,10 @@ ps:
 # Build images without starting services. Useful for pre-building before a
 # deploy window. Builds all three components with host networking (the
 # BuildKit DNS workaround documented in the deploy memory). The VERSION build
-# arg injects the git tag into the Go binaries via -ldflags, and into the api
-# image as the version GET /api/version reports.
-BUILD_VERSION := $(shell git describe --tags --always 2>/dev/null || echo 0.0.0-dev)
+# arg injects `git describe` into the Go binaries via -ldflags, and into the api
+# image as the version GET /api/version reports. It is `--long`, as for a deploy
+# of main: only a release deploy stamps a bare tag (scripts/update.sh).
+BUILD_VERSION := $(shell git describe --tags --always --long 2>/dev/null || echo 0.0.0-dev)
 
 # The tags are the names compose.yaml gives these images, which carry the
 # project name (issue #3297).

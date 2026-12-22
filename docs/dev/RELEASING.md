@@ -111,14 +111,19 @@ version in the `MCSD_VERSION` environment variable instead, which the API
 reports at `GET /api/version`. All three Dockerfiles accept a
 `VERSION` build arg (defaulting to `0.0.0-dev`), and `make build`,
 `scripts/update.sh`, and `scripts/deploy.sh` pass
-`git describe --tags --always` as that arg. A deploy of a release
-(`REF=vX.Y.Z`) passes the tag itself, because `git describe` names the newest
-tag on the commit, which can be another one. A plain `go build` without
-`-ldflags`, an API run from source, or a compose build without the arg keeps
-the `0.0.0-dev` fallback, which is correct for local development.
+`git describe --tags --always --long` as that arg: `v0.1.0-3-g1a2b3c4` three
+commits past `v0.1.0`, and `v0.1.0-0-g1a2b3c4` on the tagged commit itself. A
+deploy of a release (`REF=vX.Y.Z`) passes the tag itself, because `git
+describe` names the newest tag on the commit, which can be another one. So
+only a release deploy stamps a bare tag, and it rebuilds every component. A
+deploy of `main` rebuilds only what changed, so a bare tag there would make
+one image read as a release its neighbours were not built from. A plain
+`go build` without `-ldflags`, an API run from source, or a compose build
+without the arg keeps the `0.0.0-dev` fallback, which is correct for local
+development.
 
 `make update` and `make deploy` fetch the tags from origin before they build
-(`scripts/deploy_ref.sh`), so a build at a tagged commit takes the tag as its
+(`scripts/deploy_ref.sh`), so a build of `main` names the latest tag in its
 version rather than a bare SHA. `make update REF=vX.Y.Z` deploys that release
 instead of `main` and rebuilds every component from it, unless the stack
 already runs that release ([`DEPLOYMENT.md`](DEPLOYMENT.md) Section 9).

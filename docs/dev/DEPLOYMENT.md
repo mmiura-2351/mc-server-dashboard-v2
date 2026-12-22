@@ -234,7 +234,8 @@ release tag in `.last-deploy-version` for a release), and a post-deploy
 
 **Version.** `make deploy`, `make update` and `make build` pass every image
 the version it reports: the release tag for a release, `git describe --tags
---always` on `main` ([`RELEASING.md`](RELEASING.md) Section 4.1). The API
+--always --long` on `main`, which is never a bare tag
+([`RELEASING.md`](RELEASING.md) Section 4.1). The API
 reports its own at `GET /api/version`, to platform admins only. The plain
 `docker compose up -d --build` above passes none, so its images report
 `0.0.0-dev`.
@@ -2427,10 +2428,9 @@ diff from a revision that has stopped running:
 | `.last-deploy-health` | whether that revision then passed `/api/healthz` — `ok` or `failed` | after the healthcheck resolves |
 | `.last-deploy-version` | the release tag every image of that stack was built from, each with `VERSION=<tag>` | with the stamp, by a deploy with `REF=<tag>`; a deploy of `main` removes it |
 
-The version record names a release only. A deploy of `main` builds with
-`git describe`, which can name a tag at `HEAD` while a selective rebuild left
-other images from an earlier commit, so it removes the record rather than let
-a release deploy take that stack for the release.
+The version record names a release only. A deploy of `main` rebuilds only
+what changed, so its images can come from several commits, and it removes the
+record rather than let a release deploy take that stack for the release.
 
 `make status` prints what the records say, above its live `API healthcheck`
 line:
