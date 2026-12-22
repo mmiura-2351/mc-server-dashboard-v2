@@ -974,5 +974,49 @@ done
 
 # ---------------------------------------------------------------------------
 echo
+echo "=== the version a build of main stamps ==="
+
+# --- 26. A build of main on a tagged commit does not stamp the bare tag -------
+# Only a release deploy rebuilds every component, so only it stamps the bare
+# tag. A deploy of main rebuilds what changed: here the api alone, on a commit
+# tagged v0.1.0-rc.1, beside images of another release. With the bare tag those
+# would read as two releases on one healthy stack. deploy.sh and `make build`
+# stamp main the same way.
+{
+	base="$(make_fixture)"
+	seed_stamp "$base" "$(head_sha "$base")"
+	advance "$base" api/main.py v2
+	tag_release "$base" v0.1.0-rc.1
+	want="v0.1.0-rc.1-0-g$(git -C "$base/work" rev-parse --short HEAD)"
+
+	for run in "update.sh:api" "deploy.sh:api relay worker" "make build:api relay worker"; do
+		name="${run%%:*}"
+		case "$name" in
+			update.sh) run_update "$base" ;;
+			deploy.sh) run_script "$base" "$DEPLOY_SCRIPT" ;;
+			*)
+				: > "$base/docker.log"
+				(
+					cd "$base/repo" || exit 99
+					env -u MAKEFLAGS -u MAKELEVEL PATH="$base/bin:$PATH" MOCK_LOG="$base/docker.log" \
+						make -f "$MAKEFILE" build > /dev/null 2>&1
+				)
+				docker_log="$(cat "$base/docker.log")"
+				;;
+		esac
+		for component in ${run#*:}; do
+			case "$docker_log" in
+				*"--build-arg VERSION=${want} -t mcsd-${component}:dev"*)
+					ok "$name on a tagged commit of main: ${component} is built with VERSION=${want}" ;;
+				*)
+					fail_test "$name on a tagged commit of main: ${component} is not built with VERSION=${want} -- $docker_log" ;;
+			esac
+		done
+	done
+	rm -rf "$base"
+}
+
+# ---------------------------------------------------------------------------
+echo
 echo "Results: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
