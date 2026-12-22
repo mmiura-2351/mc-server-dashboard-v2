@@ -105,16 +105,18 @@ class RelayServicer(RelayServiceServicer):
         self._clock = clock
         self._bedrock_tunnel_reopener = bedrock_tunnel_reopener
         # The registration the last completed reopen of the running Bedrock
-        # tunnels served; None until one completes.
+        # tunnels served; None until one completes, and again from each change
+        # of the stored registration until one completes for the new one.
         self._reopened_for: RegisteredRelay | None = None
 
     async def Register(  # noqa: N802 (gRPC-generated method name)
         self, request: pb.RegisterRequest, context: aio.ServicerContext
     ) -> pb.RegisterResponse:
         await self._authenticate(context)
-        self._registration.set(
+        if self._registration.set(
             endpoint=request.tunnel_endpoint, ca_pem=request.tunnel_ca_pem
-        )
+        ):
+            self._reopened_for = None
         # Orphan healing (RELAY.md Sections 6, 10): close any open game_session
         # rows the relay no longer tracks — sessions a relay crash dropped without
         # a SessionEnd. The registration's active set is authoritative.
