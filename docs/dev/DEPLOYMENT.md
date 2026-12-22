@@ -3701,10 +3701,11 @@ What players see through the relay after a restart depends on which container
 was recreated:
 
 - **`api` only** (e.g. a UI-only redeploy). The worker keeps its Minecraft
-  servers running, and players already in a game stay connected. While the API
-  is down, a new join gets "Dashboard unavailable". The API's startup reset
-  marks the servers `observed=unknown`, and once the API is up the relay
-  answers the stopped-server status ("offline") until two things have happened.
+  servers running, and Java players already in a game stay connected (Bedrock
+  players below). While the API is down, a new join gets "Dashboard
+  unavailable". The API marks the servers `observed=unknown` as it stops, or at
+  the latest at its startup reset, and once the API is up the relay answers
+  the stopped-server status ("offline") until two things have happened.
   The worker has reconnected, under a backoff that doubles from 1 s to at most
   30 s with jitter, and its first status resync has reported each server it
   runs `running` again
@@ -3720,8 +3721,19 @@ was recreated:
   status. The Minecraft containers outlive the old worker, but the new worker's
   boot sweep stops and removes them before it registers. Its first status
   resync then reports `stopped` for each server whose containers the sweep
-  removed (same section), and the reconciler waits for that divergence to
-  outlast a **grace window** before it re-dispatches the start.
+  removed ([`../app/CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 4.1),
+  and the reconciler waits for that divergence to outlast a **grace window**
+  before it re-dispatches the start.
+
+Bedrock players can lose more on an `api`-only recreate, because the API keeps
+each Bedrock tunnel's token only in memory. If the relay registers with the new
+API process before the worker's resync arrives, the API answers the resync's
+`running` with a new token, and the worker replaces the live tunnel, which ends
+every Bedrock session on that server. If the resync arrives first, the tunnel
+stays up, but once it drops the relay refuses the worker's redials, whose token
+the new API process does not know, until the API next records the server
+`running` (the server's next start, or its worker's next reconnect). Bedrock
+players cannot join the server until then.
 
 The grace is per-action:
 
@@ -3732,9 +3744,10 @@ The grace is per-action:
   recreate, since the scratch directory (`MCSD_SCRATCH_DIR`) is a bind mount that
   outlives the container. The start goes out once the **short**
   `reconciler.held_start_grace_seconds` (default **90 s**) has passed since the
-  resync's report, on the reconciler's next tick (`reconciler.interval_seconds`,
-  default 60 s): 90 to 150 s after that report. The server is back once it has
-  booted.
+  resync's report, on the reconciler's next tick. A tick starts
+  `reconciler.interval_seconds` (default 60 s) after the previous one ends, so
+  the start goes out 90 s to a little over 150 s after that report. The server
+  is back once it has booted.
 - **Slow hydrate / cross-worker path** — a `place_and_start` (orphan, may land on a
   different worker, always hydrates) or a same-worker start whose worker does *not*
   hold a fresh working set (hydrate will run) waits the full
