@@ -2282,9 +2282,10 @@ release is not refused, and it undoes every change `main` made since.
 Migrations are forward-only. `migrate` runs `alembic upgrade head`, which fails
 in an image that lacks a revision the database has applied (`Can't locate
 revision identified by ...`), so the API stays down. A rollback across a
-migration therefore restores the database and the store first, from the backup
-pair taken before the upgrade (Section 10), and then deploys the older release
-past the guard:
+migration therefore stops the API and the Worker, restores the database, the
+store and the scratch dir, all from the backup run taken before the upgrade
+(Section 10), and then deploys the older release past the guard instead of
+starting them again:
 
 ```sh
 MCSD_ALLOW_ROLLBACK=1 make update REF=<older tag>
