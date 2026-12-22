@@ -15,8 +15,9 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/session"
 )
 
-// sysClock is the production Clock; these transport-level tests use real time so
-// the registerAckTimeout drives a genuine deadline.
+// sysClock is a wall clock like the production one (clock.System); these
+// transport-level tests use real time so the registerAckTimeout drives a genuine
+// deadline.
 type sysClock struct{}
 
 func (sysClock) Now() time.Time                         { return time.Now() }
@@ -30,7 +31,7 @@ func (t sysTimer) Reset(d time.Duration) { t.t.Reset(d) }
 func (t sysTimer) Stop()                 { t.t.Stop() }
 
 // silentServer accepts the Session stream but never sends a RegisterAck and never
-// returns: it models an API that wedges after opening the stream (issue #786). It
+// returns: it models an API that wedges after opening the stream. It
 // blocks until its context is cancelled so the client side, not the server, must
 // be the one to release the stream.
 type silentServer struct {
@@ -68,9 +69,7 @@ func dialSilent(t *testing.T) *Dialer {
 }
 
 // TestCloseUnblocksLingeringRecv proves that Close cancels the per-stream context
-// so a Recv stranded on a stream the server never tears down returns promptly
-// (issue #786). Before the fix, Close was CloseSend-only and RecvCommand could
-// linger until process shutdown.
+// so a Recv stranded on a stream the server never tears down returns promptly.
 func TestCloseUnblocksLingeringRecv(t *testing.T) {
 	transport, err := dialSilent(t).Dial(context.Background())
 	if err != nil {
@@ -101,7 +100,7 @@ func TestCloseUnblocksLingeringRecv(t *testing.T) {
 
 // TestRecvRegisterAckTimesOut proves that an API which accepts the stream but
 // never acks fails RecvRegisterAck within the deadline instead of wedging the run
-// loop forever (issue #786).
+// loop forever.
 func TestRecvRegisterAckTimesOut(t *testing.T) {
 	prev := registerAckTimeout
 	registerAckTimeout = 100 * time.Millisecond
@@ -208,7 +207,7 @@ func dialDraining(t *testing.T) *Dialer {
 
 // TestSendUnblocksOnFlowControlStall proves that sendBounded cancels the stream
 // when a Send blocks longer than sendStallTimeout due to HTTP/2 flow-control
-// backpressure (issue #1714). Without the watchdog, the blocked Send would
+// backpressure. Without the watchdog, the blocked Send would
 // starve the heartbeat goroutine until the API's heartbeat timeout kills the
 // session.
 func TestSendUnblocksOnFlowControlStall(t *testing.T) {

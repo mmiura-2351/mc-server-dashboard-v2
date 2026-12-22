@@ -12,7 +12,7 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/scratchformat"
 )
 
-// A failed hydrate says whether its swap began (issue #4041). An error from before
+// A failed hydrate says whether its swap began. An error from before
 // the first rename that moves the working dir aside or the new tree in wraps
 // scratchformat.ErrBeforeSwap: the working dir is as it was. An error from that rename
 // on does not, as the working dir may then be changed or absent. The API puts back the

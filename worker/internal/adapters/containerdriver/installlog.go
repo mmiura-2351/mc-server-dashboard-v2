@@ -17,7 +17,7 @@ import (
 // working set the installer — code the operator does not control — is writing
 // too, and under the shipped topology the Worker is root. Opening it by path
 // would follow whatever the installer planted at logs/ or at the log itself and
-// turn the capture into a root write outside the working set (issue #3298). Like
+// turn the capture into a root write outside the working set. Like
 // the hand-over walk (handover.go), the open therefore never resolves a path: it
 // descends by descriptor from the working-set root, each component opened
 // relative to its parent with O_NOFOLLOW, so the refusal and the open are one
@@ -28,7 +28,7 @@ import (
 // entry can only be removed by name: whatever check came first, the removal
 // could land on what the installer put there since. So instead of creating an
 // entry and taking it back when it cannot be handed to the working set's owner,
-// the open establishes that before it gives anything a name (issue #3338).
+// the open establishes that before it gives anything a name.
 
 // The descriptor-only calls of this file that a test replaces.
 var (
@@ -68,7 +68,7 @@ const installLogDirFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | 
 // file kept under another name.
 //
 // What it creates takes the owner of the directory it is created in, which is the
-// run-as user once the driver has handed the working set over (issue #2600):
+// run-as user once the driver has handed the working set over:
 // left as the Worker's, a logs/ made here would be closed to the unprivileged
 // server that writes its own logs there. When that owner cannot be set (a root
 // Worker without CAP_CHOWN) the open is refused, and nothing is ever removed.

@@ -15,7 +15,7 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/execution"
 )
 
-// stopClock is a fake clock for a stop's wait (issue #3436): After registers a
+// stopClock is a fake clock for a stop's wait: After registers a
 // waiter that fires only when the test advances the clock past it.
 type stopClock struct {
 	mu      sync.Mutex
@@ -232,7 +232,6 @@ func startStopRunOn(t *testing.T, docker dockerAPI, ctrl execution.ServerControl
 
 // A server whose world keeps being written after SIGTERM is saving, so the stop
 // keeps waiting far past the idle window and never kills it; it exits by itself.
-// Before issue #3436 the daemon SIGKILLed it 30 s after SIGTERM, mid-save.
 func TestSignalPhaseWaitsWhileTheWorldIsWritten(t *testing.T) {
 	docker := newFakeDocker()
 	docker.stopNoExit = true // SIGTERM starts a long shutdown save
@@ -257,7 +256,7 @@ func TestSignalPhaseWaitsWhileTheWorldIsWritten(t *testing.T) {
 
 	docker.exit(143, nil) // the save completes and the JVM exits
 	// The exit alone ends the wait, but only once the supervisor has closed the
-	// instance's exited channel, so wait for the return itself (issue #3685).
+	// instance's exited channel, so wait for the return itself.
 	r.awaitReturn()
 	if r.err != nil || docker.killWasCalled() {
 		t.Fatalf("Stop = %v, kill = %v; want a clean stop with no kill", r.err, docker.killWasCalled())
@@ -265,7 +264,7 @@ func TestSignalPhaseWaitsWhileTheWorldIsWritten(t *testing.T) {
 }
 
 // A server that writes nothing after SIGTERM is killed once the idle window has
-// passed since its last write: a hung server is escalated as fast as before.
+// passed since its last write.
 func TestSignalPhaseKillsAfterTheIdleWindow(t *testing.T) {
 	docker := newFakeDocker()
 	docker.stopNoExit = true
@@ -317,9 +316,7 @@ func TestStopKillsAtTheCap(t *testing.T) {
 
 // The cap's kill WARN gives the time the world was last seen written: the newest
 // mtime of the last scan that changed, not the poll that saw it, and never a
-// failed scan, which is no write (issues #3515, #3977). Before, the last poll
-// that counted as progress stood in for it, so since_last_write read ~0 at a cap
-// reached through failed scans.
+// failed scan, which is no write.
 func TestStopCapLogsTheLastObservedWrite(t *testing.T) {
 	docker := newFakeDocker()
 	docker.stopNoExit = true
@@ -361,7 +358,7 @@ func TestStopCapLogsTheLastObservedWrite(t *testing.T) {
 
 // A write whose mtime is ahead of the Worker's clock (a clock correction, or a
 // planted timestamp) is logged at the poll that saw it, flagged, never as a
-// negative age; the idle window still runs from that poll (issue #3515 review).
+// negative age; the idle window still runs from that poll.
 func TestStopLogsAFutureMtimeAtItsPollFlagged(t *testing.T) {
 	docker := newFakeDocker()
 	docker.stopNoExit = true
@@ -393,8 +390,8 @@ func TestStopLogsAFutureMtimeAtItsPollFlagged(t *testing.T) {
 }
 
 // A scan that finds no region files changes the fingerprint but carries no write
-// time, so the write seen before it stays the last one logged (issue #3515
-// review); the change still restarts the idle window.
+// time, so the write seen before it stays the last one logged; the change still
+// restarts the idle window.
 func TestStopKeepsTheLastWriteAcrossAnEmptyScan(t *testing.T) {
 	docker := newFakeDocker()
 	docker.stopNoExit = true
@@ -430,7 +427,7 @@ func TestStopKeepsTheLastWriteAcrossAnEmptyScan(t *testing.T) {
 
 // A scan that fails sees no write, so the idle window still fires: a scan that
 // fails every time, as one refused for the working set's depth does, would
-// otherwise hold every stop of the server to the cap (issue #3977).
+// otherwise hold every stop of the server to the cap.
 func TestStopDoesNotCountAFailedScanAsAWrite(t *testing.T) {
 	docker := newFakeDocker()
 	docker.stopNoExit = true
@@ -483,9 +480,9 @@ func TestRCONPhaseWaitsWhileTheWorldIsWrittenThenSendsSIGTERM(t *testing.T) {
 	// The last idle poll sends SIGTERM, which ends the server, and Stop needs no
 	// further clock advance to return. It sees the exit only once the supervisor
 	// has closed the instance's exited channel, though, and under load it can park
-	// on its next poll first, which step would report as still waiting (issue
-	// #3657). So wait for the return itself. Nothing on this path touches the
-	// filesystem, so it gets awaitReturn's 10 s bound, not the 120 s I/O one (#3637).
+	// on its next poll first, which step would report as still waiting. So wait
+	// for the return itself. Nothing on this path touches the filesystem, so it
+	// gets awaitReturn's 10 s bound.
 	r.clock.advance(testPoll)
 	returned := false
 	select {
@@ -505,7 +502,7 @@ func TestRCONPhaseWaitsWhileTheWorldIsWrittenThenSendsSIGTERM(t *testing.T) {
 }
 
 // stalledProbe is a probe whose calls from the n-th on block until the test ends,
-// modelling a scan wedged on the filesystem (issue #3436 review).
+// modelling a scan wedged on the filesystem.
 func stalledProbe(t *testing.T, from int) func() (execution.WorldProgress, error) {
 	t.Helper()
 	release := make(chan struct{})
@@ -594,13 +591,13 @@ func TestExitDuringAStalledScanEndsTheStop(t *testing.T) {
 
 // An instance stop sends SIGTERM through the kill endpoint and never through
 // `docker stop`, whose daemon-side grace would SIGKILL a save the driver is still
-// watching (issue #3436).
+// watching.
 func TestInstanceStopSignalsWithoutDockerStop(t *testing.T) {
 	docker := newFakeDocker()
 	world := &fakeWorld{}
 	r := startStopRun(t, docker, nil, errors.New("rcon unavailable"), world)
 	// SIGTERM ends the server, and the exit alone ends the wait once the
-	// supervisor has seen it, so wait for the return itself (issue #3685).
+	// supervisor has seen it, so wait for the return itself.
 	r.awaitReturn()
 	if r.err != nil {
 		t.Fatalf("Stop: %v", r.err)
@@ -611,10 +608,10 @@ func TestInstanceStopSignalsWithoutDockerStop(t *testing.T) {
 	}
 }
 
-// A Worker that shuts down in the middle of a stop hands the stop to the daemon
-// (issue #3436 review): `docker stop` with the grace the Worker's own stop had
+// A Worker that shuts down in the middle of a stop hands the stop to the daemon:
+// `docker stop` with the grace the Worker's own stop had
 // left, so the daemon still SIGKILLs a server that never finishes even after the
-// Worker has exited. Before this, the kill lived only in the Worker process.
+// Worker has exited.
 func TestShutdownMidStopHandsTheKillToTheDaemon(t *testing.T) {
 	docker := newFakeDocker()
 	docker.stopNoExit = true
@@ -638,7 +635,7 @@ func TestShutdownMidStopHandsTheKillToTheDaemon(t *testing.T) {
 
 	// The Worker's own stop keeps running while the process does.
 	docker.exit(143, nil)
-	r.awaitReturn() // the exit alone ends the wait (issue #3685)
+	r.awaitReturn() // the exit alone ends the wait
 	if r.err != nil || docker.killWasCalled() {
 		t.Fatalf("Stop = %v, kill = %v; want a clean stop", r.err, docker.killWasCalled())
 	}
@@ -723,8 +720,7 @@ func TestHandOffAfterTheFlushNarrowsToTheCap(t *testing.T) {
 
 // A SIGTERM request that errors with no hand-off and a world nobody writes is
 // escalated after the idle window, not at once: the signal may have landed even
-// though the request failed. This is a deliberate change from the fixed-grace
-// stop, which killed as soon as its `docker stop` call errored.
+// though the request failed.
 func TestSIGTERMErrorKillsAfterTheIdleWindow(t *testing.T) {
 	docker := newFakeDocker()
 	docker.stopErr = errors.New("daemon hiccup")
@@ -750,7 +746,7 @@ func TestSIGTERMErrorKillsAfterTheIdleWindow(t *testing.T) {
 // off with the flush's budget on top of the cap — the Worker's own stop could
 // still have run that long — and once the flush settles the Worker leaves the
 // stop to the daemon: no immediate kill and no signal of its own, only the wait
-// for the exit (issue #3436 review, one owner per kill).
+// for the exit, so each kill has one owner.
 func TestHandOffDuringTheFlushLeavesTheStopToTheDaemon(t *testing.T) {
 	docker := newFakeDocker()
 	ctrl := &fakeControl{}
@@ -794,8 +790,7 @@ func TestHandOffDuringTheFlushLeavesTheStopToTheDaemon(t *testing.T) {
 // A hand-off late in the idle window that follows a failed SIGTERM request takes
 // the stop for good: the daemon's `docker stop` carries the cap's remaining grace,
 // and the Worker no longer kills when its idle window runs out — that window
-// started before the daemon's SIGTERM, which may only now have started the save
-// (issue #3436 review).
+// started before the daemon's SIGTERM, which may only now have started the save.
 func TestLateHandOffAfterAFailedSIGTERMLeavesTheKillToTheDaemon(t *testing.T) {
 	docker := newFakeDocker()
 	docker.stopErr = errors.New("daemon hiccup") // the Worker's SIGTERM never lands
@@ -832,7 +827,7 @@ func TestLateHandOffAfterAFailedSIGTERMLeavesTheKillToTheDaemon(t *testing.T) {
 // A hand-off that lands just as the Worker kills after its idle window matches
 // that kill and sends no `docker stop`: the Worker committed to the kill first, so
 // exactly one owner acts, and the daemon's part is the same kill, never a SIGTERM
-// that would start a save (issue #3436 review).
+// that would start a save.
 func TestHandOffAtTheIdleKillMatchesTheKill(t *testing.T) {
 	docker := newFakeDocker()
 	docker.stopNoExit = true
@@ -941,7 +936,7 @@ func handOffAsync(t *testing.T, d *Driver) {
 	}
 }
 
-// A hand-off is irreversible (issue #3436 review): one whose request fails after
+// A hand-off is irreversible: one whose request fails after
 // the stop is already waiting on the daemon is retried in the background against
 // the same due time, and the Worker never signals the server again — the failed
 // request may well have reached the daemon. The stop ends when the server exits.
@@ -1053,7 +1048,7 @@ func (e engineHandOff) HandOff(ctx context.Context, id string, grace time.Durati
 // after the flush has completed: had the timeout handed the stop back, the
 // flushed path would SIGKILL the save that late `docker stop` starts. Uncertain
 // delivery counts as delivered, so the Worker never kills, and the request the
-// daemon gets carries the grace of the original due time (issue #3436 review).
+// daemon gets carries the grace of the original due time.
 func TestTimedOutHandOffThatLandsLateIsNeverKilled(t *testing.T) {
 	saved := stopHandOffCallTimeout
 	stopHandOffCallTimeout = 50 * time.Millisecond
@@ -1129,7 +1124,7 @@ func isClosed(ch chan struct{}) bool {
 }
 
 // A hand-off request that fails after the daemon's kill came due starts no other:
-// the due time is read after the call, not before it (issue #3436 review). A late
+// the due time is read after the call, not before it. A late
 // `docker stop` would only lengthen what the stop has already given up on.
 func TestHandOffSendsNothingAfterTheDueTimePassedDuringACall(t *testing.T) {
 	docker := newFakeDocker()

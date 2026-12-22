@@ -15,7 +15,7 @@ import (
 )
 
 // TestTheRegisterAckWaitIsTheOneTheContractNames pins the wait the API sizes its
-// registration deadline against (issue #4050): it ends a registration whose
+// registration deadline against: it ends a registration whose
 // database work has not answered within a third of it, so the Worker hears the
 // refusal before it gives up.
 func TestTheRegisterAckWaitIsTheOneTheContractNames(t *testing.T) {
@@ -37,7 +37,7 @@ func TestTheRegisterAckWaitIsTheOneTheContractNames(t *testing.T) {
 // ackStream is a WorkerService_SessionClient double whose Recv blocks until the
 // test releases it and then answers with a RegisterAck. It lets a test place the
 // ack at an exact point relative to the register-ack deadline instead of hoping
-// to hit the boundary by timing (issue #2020).
+// to hit the boundary by timing.
 type ackStream struct {
 	entered chan struct{}
 	release chan struct{}
@@ -89,7 +89,7 @@ func newAckTransport() (tr *transport, stream *ackStream, tick chan time.Time, c
 }
 
 // TestRecvRegisterAckReportsTimeoutWhenDeadlineWins pins the losing half of the
-// boundary race (issue #2020): once the deadline watcher has cancelled the
+// boundary race: once the deadline watcher has cancelled the
 // per-stream context, an ack that lands immediately afterwards must be reported
 // as a timeout. Returning it as a success would hand the run loop a registered
 // session on a context it no longer owns, and the next Send/Recv would fail with
