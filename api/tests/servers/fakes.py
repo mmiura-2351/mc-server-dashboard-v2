@@ -1516,6 +1516,15 @@ class FakeServerRepository(ServerRepository):
             and server.assigned_worker_id is not None
         ]
 
+    async def list_observed_running_bedrock(self) -> list[Server]:
+        return [
+            self._copy(server)
+            for server in self.by_id.values()
+            if server.observed_state is ObservedState.RUNNING
+            and server.bedrock_port is not None
+            and server.assigned_worker_id is not None
+        ]
+
     async def list_all(self) -> list[Server]:
         return [self._copy(server) for server in self.by_id.values()]
 

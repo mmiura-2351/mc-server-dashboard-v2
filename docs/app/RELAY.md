@@ -325,6 +325,11 @@ service RelayService {
   a join for a running server until the relay registers again (Section 10).
   One relay per deployment; a second `Register` from a different
   relay instance simply replaces the stored endpoint (last-writer-wins).
+  A `Register` that changes the stored registration (the API process's first,
+  or a new endpoint or CA) also makes the API send `OpenBedrockTunnel` for
+  every server observed running with a Bedrock port, so a tunnel whose open a
+  restarted API could not send without an endpoint gets one
+  (BEDROCK_TUNNEL.md Section 3). A failure there does not fail the `Register`.
 - **`ResolveJoin`** — the per-connection routing decision described in
   Section 4. Request: `{slug, player_ip, intent: STATUS|LOGIN}`. Response:
   `{decision: TUNNEL|STOPPED|NOT_FOUND, token, server_id}` (`server_id` set
@@ -345,7 +350,8 @@ service RelayService {
   waiter to match against (unlike the per-player join token from
   `ResolveJoin`), so it asks the API to confirm the credential. This keeps
   the relay free of a persistent server list; its own state stays limited to
-  in-flight tunnel connections.
+  in-flight tunnel connections. The relay asks once per dial, at the
+  handshake, and never again for a bound tunnel (BEDROCK_TUNNEL.md Section 3).
 
 ---
 
@@ -526,7 +532,7 @@ see `docs/dev/DEPLOYMENT.md`
 | Failure | Effect | Recovery |
 |---|---|---|
 | **Relay restart/crash** | All active player sessions drop (every session's splice lives in the relay). Worst blast radius in the design — accepted for one relay; multiple relays are not provided (Section 17). | Players reconnect; tunnels re-establish per session. An orderly stop reports each dropped session's `End` before exiting (Section 17); after a crash, orphaned open `game_session` rows are closed at the next `Register`. |
-| **API down** | Existing sessions unaffected (splices are relay↔worker, no API in the data path). New joins fail: relay disconnects with an in-protocol "try again shortly" reason. Status answered from cache while it lasts; cache-miss pings get the stopped-style response with a "dashboard unavailable" MOTD. | Joins resolve again once the API answers. A restarted API process, though, holds no relay registration (Section 6) and answers `STOPPED` for every running server until the relay registers again: up to about 60 s after the API is back, or as soon as the relay's connection is back when a `Register` failed during the outage. Each server's Worker must also have reconnected and reported it `running`; `docs/dev/DEPLOYMENT.md` [Reconciler grace after a worker or API restart](../dev/DEPLOYMENT.md#reconciler-grace-after-a-worker-or-api-restart) says what Java and Bedrock players see until then. |
+| **API down** | Existing sessions unaffected (splices are relay↔worker, no API in the data path). Bedrock sessions too: a connected Bedrock tunnel outlives the API restart that revokes its token, and the new API process sends the Worker a new one; a Bedrock tunnel whose connection drops before then cannot reconnect until it arrives (BEDROCK_TUNNEL.md Section 3). New joins fail: relay disconnects with an in-protocol "try again shortly" reason. Status answered from cache while it lasts; cache-miss pings get the stopped-style response with a "dashboard unavailable" MOTD. | Joins resolve again once the API answers. A restarted API process, though, holds no relay registration (Section 6) and answers `STOPPED` for every running server until the relay registers again: up to about 60 s after the API is back, or as soon as the relay's connection is back when a `Register` failed during the outage. Each server's Worker must also have reconnected and reported it `running`; `docs/dev/DEPLOYMENT.md` [Reconciler grace after a worker or API restart](../dev/DEPLOYMENT.md#reconciler-grace-after-a-worker-or-api-restart) says what Java and Bedrock players see until then. |
 | **Worker process dies mid-session** | Its tunnel connections die with it, so its players drop — even though the MC containers keep running (tunnel sockets are owned by the Worker process). Same blast-radius class as a Worker restart. | The restarted Worker's orphan sweep stops and removes those containers before it registers, and players rejoin once the reconciler has started each server again (`docs/dev/DEPLOYMENT.md` [Reconciler grace after a worker or API restart](../dev/DEPLOYMENT.md#reconciler-grace-after-a-worker-or-api-restart)). |
 | **Worker never dials back** (crashed between command and dial, token expired) | Relay times out at 10 s, player gets Login Disconnect "could not reach the server". The Worker's `CommandResult` error (if any) is logged API-side. | Player retries. |
 | **Slug renamed mid-session** | No effect; the hostname is only consulted at join time. | — |
@@ -550,6 +556,15 @@ see `docs/dev/DEPLOYMENT.md`
   carries a per-IP concurrent-connection cap (default 64, config) bounding how
   many pre-auth handshake windows one source IP can hold; over the cap is a
   silent close.
+- **Bedrock tunnel listener** is QUIC with TLS; a dial must present its
+  server's tunnel token in the hello, which the relay confirms with the API
+  (`ValidateBedrockTunnel`). The API mints the token and keeps it in memory
+  only, never in the database, the logs or the backups. It is valid until the
+  server stops or is deleted, its Bedrock port changes, or the API process
+  exits, so an API restart revokes every token. The relay checks it only at
+  the hello: a revoked token refuses the next dial but ends no bound tunnel,
+  and the Worker closes a stopped server's tunnel itself (BEDROCK_TUNNEL.md
+  Section 3).
 - **Relay↔API** matches the Worker posture: server-side TLS on the gRPC
   listener + a dedicated shared secret (`relay.credential`), constant-time
   compared (NFR-SEC-1). mTLS is reserved, not implemented, on this channel as

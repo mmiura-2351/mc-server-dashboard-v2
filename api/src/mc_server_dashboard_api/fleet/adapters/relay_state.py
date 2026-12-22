@@ -47,14 +47,21 @@ class RelayRegistration:
     def __init__(self) -> None:
         self._current: RegisteredRelay | None = None
 
-    def set(self, *, endpoint: str, ca_pem: str) -> None:
+    def set(self, *, endpoint: str, ca_pem: str) -> bool:
         """Record the relay's endpoint/CA, replacing any prior registration.
 
         One relay per deployment (RELAY.md Section 6): a second ``Register`` from
         a different relay instance simply replaces the stored values.
+
+        Returns whether the stored registration changed: ``True`` for this
+        process's first registration and for a new endpoint or CA, ``False``
+        for the relay's periodic repeat of the same values.
         """
 
-        self._current = RegisteredRelay(endpoint=endpoint, ca_pem=ca_pem)
+        registered = RegisteredRelay(endpoint=endpoint, ca_pem=ca_pem)
+        changed = registered != self._current
+        self._current = registered
+        return changed
 
     def current(self) -> RegisteredRelay | None:
         """Return the current registration, or ``None`` if no relay has registered."""

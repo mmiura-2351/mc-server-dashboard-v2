@@ -5,7 +5,7 @@ repository directly, bypassing the sink's Bedrock-tunnel hook.  This adapter
 exposes the open/close logic as a domain Port so the application layer can
 invoke it without importing fleet (import-linter).
 
-Two entry points:
+Three entry points:
 
 - :meth:`sync_observed` — the Port method. Opens its own session for the Geyser
   plugin read, then opens/closes the tunnel.  Called by the lifecycle use cases
@@ -16,10 +16,21 @@ Two entry points:
   :class:`ServersServerStateSink`, which already holds a session from its
   ``record_observed_state`` read.  Avoids opening a second session per status
   report.
+
+- :meth:`reopen_running` — the fleet :class:`BedrockTunnelReopener` Port.
+  Called by the RelayService servicer when the relay's registration changes, so
+  a tunnel whose open a restarted API process could not send gets one.
+
+One process-wide instance serves all three, so that they share its per-server
+lock: each open or close runs under its server's lock, and the reopen re-reads
+the server's row under it. A stop whose commit lands while the reopen works on
+that server therefore either shows in the re-read, or has its close wait for
+the reopen's open, so no token is minted after the close that revoked the last.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -28,6 +39,9 @@ from mc_server_dashboard_api.fleet.adapters.control_plane import GrpcControlPlan
 from mc_server_dashboard_api.fleet.adapters.relay_state import (
     BedrockTunnelTable,
     RelayRegistration,
+)
+from mc_server_dashboard_api.fleet.domain.bedrock_tunnel_reopener import (
+    BedrockTunnelReopener,
 )
 from mc_server_dashboard_api.fleet.domain.control_plane import (
     CloseBedrockTunnelCommand,
@@ -38,14 +52,22 @@ from mc_server_dashboard_api.fleet.domain.value_objects import WorkerId as Fleet
 from mc_server_dashboard_api.servers.adapters.plugin_repository import (
     SqlAlchemyPluginRepository,
 )
+from mc_server_dashboard_api.servers.adapters.repositories import (
+    SqlAlchemyServerRepository,
+)
 from mc_server_dashboard_api.servers.domain.bedrock_tunnel import BedrockTunnelSync
+from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.plugin import has_enabled_geyser
-from mc_server_dashboard_api.servers.domain.value_objects import ServerId, WorkerId
+from mc_server_dashboard_api.servers.domain.value_objects import (
+    ObservedState,
+    ServerId,
+    WorkerId,
+)
 
 _LOG = logging.getLogger(__name__)
 
 
-class BedrockTunnelSyncer(BedrockTunnelSync):
+class BedrockTunnelSyncer(BedrockTunnelSync, BedrockTunnelReopener):
     """Open/close a Bedrock tunnel to match a server's observed state."""
 
     def __init__(
@@ -62,6 +84,8 @@ class BedrockTunnelSyncer(BedrockTunnelSync):
         self._relay_registration = relay_registration
         self._bedrock_tunnel_table = bedrock_tunnel_table
         self._bedrock_tunnel_port = bedrock_tunnel_port
+        # One lock per server, made on first use (see the module docstring).
+        self._locks: dict[ServerId, asyncio.Lock] = {}
 
     # -- Port method (issue #1602) -------------------------------------------
 
@@ -122,7 +146,65 @@ class BedrockTunnelSyncer(BedrockTunnelSync):
             running=running,
         )
 
+    # -- Fleet Port method ----------------------------------------------------
+
+    async def reopen_running(self) -> None:
+        """Re-send the open of every server observed running with a Bedrock port.
+
+        Each server's row is read again under its lock, in a session of its
+        own, and the open is sent only when the row still says running on the
+        same Worker and port as listed: the write that changed it drives its
+        own open or close. A failure on one server is logged and the others
+        still get their open.
+        """
+
+        async with self._session_factory() as session:
+            listed = await SqlAlchemyServerRepository(
+                session
+            ).list_observed_running_bedrock()
+        _LOG.info(
+            "reopening the Bedrock tunnels of running servers for the relay's "
+            "new registration",
+            extra={"servers": len(listed)},
+        )
+        for server in listed:
+            try:
+                await self._reopen_one(server)
+            except Exception:
+                _LOG.error(
+                    "reopening the Bedrock tunnel of server %s failed; it "
+                    "reopens at the server's next running report",
+                    server.id.value,
+                    exc_info=True,
+                )
+
+    async def _reopen_one(self, server: Server) -> None:
+        async with self._lock(server.id), self._session_factory() as session:
+            current = await SqlAlchemyServerRepository(session).get_by_id(server.id)
+            if current is None:
+                return
+            worker_id = current.assigned_worker_id
+            bedrock_port = current.bedrock_port
+            if (
+                current.observed_state is not ObservedState.RUNNING
+                or worker_id is None
+                or worker_id != server.assigned_worker_id
+                or bedrock_port is None
+                or bedrock_port != server.bedrock_port
+            ):
+                return
+            await self._sync_locked(
+                session=session,
+                server_id=server.id,
+                bedrock_port=bedrock_port,
+                worker_id=worker_id,
+                running=True,
+            )
+
     # -- Shared implementation -----------------------------------------------
+
+    def _lock(self, server_id: ServerId) -> asyncio.Lock:
+        return self._locks.setdefault(server_id, asyncio.Lock())
 
     async def _sync(
         self,
@@ -133,6 +215,26 @@ class BedrockTunnelSyncer(BedrockTunnelSync):
         worker_id: WorkerId,
         running: bool,
     ) -> None:
+        async with self._lock(server_id):
+            await self._sync_locked(
+                session=session,
+                server_id=server_id,
+                bedrock_port=bedrock_port,
+                worker_id=worker_id,
+                running=running,
+            )
+
+    async def _sync_locked(
+        self,
+        *,
+        session: AsyncSession,
+        server_id: ServerId,
+        bedrock_port: int,
+        worker_id: WorkerId,
+        running: bool,
+    ) -> None:
+        """Open or close the tunnel; the caller holds ``server_id``'s lock."""
+
         plugins = await SqlAlchemyPluginRepository(session).list_for_server(server_id)
         if not has_enabled_geyser(plugins):
             _LOG.debug(
