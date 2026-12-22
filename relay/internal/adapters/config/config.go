@@ -56,7 +56,8 @@ type TLSConfig struct {
 	// with TLS verified against it.
 	CAFile string
 	// Insecure opts in to a plaintext (no-TLS) dial. Honoured only when CAFile is
-	// empty; for local/dev use. With neither set, validation fails fast.
+	// empty; for local development or a private network of first-party services,
+	// such as the shipped compose stack's. With neither set, validation fails fast.
 	Insecure bool
 }
 

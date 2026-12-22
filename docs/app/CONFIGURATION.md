@@ -481,9 +481,14 @@ channel there is nothing to re-dispatch.
 
 The same loop restarts a server whose process went down on its own while
 `desired=running`. That covers an observed `crashed` (a crash, or a container
-killed from outside, which the Worker cannot tell apart) and an observed `unknown`
-on a Worker that came back without it (a Worker restart force-removes its orphaned
-containers at boot and reports nothing for them). The restart is re-dispatched to
+killed from outside, which the Worker cannot tell apart) and an observed `stopped`
+or `unknown` on a Worker that came back without it. At boot a restarted Worker
+stops and removes the containers it left behind. Its first status resync after it
+registers reports `stopped` for each server whose containers it removed cleanly and
+that it does not hold again ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 4.1).
+A server it neither holds nor swept, such as one whose container it failed to
+remove, gets no report and keeps the state the API recorded when the Worker's
+session ended, `unknown` unless it had crashed. The restart is re-dispatched to
 the same Worker once the grace below lapses, measured from the last Worker report,
 and repeated crashes back off (`backoff_*`). Which grace applies depends on
 whether the Worker still holds a working set at least as fresh as the store:

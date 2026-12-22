@@ -49,6 +49,11 @@ fail_test() { echo "  FAIL: $1"; fail=$((fail + 1)); }
 #
 # The stubs are driven by MOCK_* environment variables:
 #   MOCK_BUILD_STATUS  exit status of `docker build`      (default 0)
+#   MOCK_BUILD_FAIL    a glob: a `docker build` whose arguments match it fails
+#   MOCK_IMAGES        a directory that holds one file per image tag, naming
+#                      the image: `docker build -t` writes MOCK_RUN there,
+#                      `docker tag` copies, `docker image rm` deletes, and
+#                      `docker compose up` logs what each :dev tag names
 #   MOCK_UP_STATUS     exit status of `docker compose up` (default 0)
 #   MOCK_HEALTH_STATUS exit status of the healthcheck curl (default 0)
 #   MOCK_API_PUBLISHED what `docker compose port api 8000` prints: where the
@@ -100,7 +105,28 @@ SGEOF
 #!/bin/sh
 echo "docker $*" >> "$MOCK_LOG"
 case "$1 $2" in
-	build*)           exit "${MOCK_BUILD_STATUS:-0}" ;;
+	build*)
+		status="${MOCK_BUILD_STATUS:-0}"
+		case "$*" in ${MOCK_BUILD_FAIL:-""}) status=1 ;; esac
+		if [ "$status" -eq 0 ] && [ -n "${MOCK_IMAGES:-}" ]; then
+			while [ "$1" != -t ]; do shift; done
+			echo "$MOCK_RUN" > "$MOCK_IMAGES/$2"
+		fi
+		exit "$status" ;;
+	"tag "*)
+		[ -z "${MOCK_IMAGES:-}" ] || exec cp "$MOCK_IMAGES/$2" "$MOCK_IMAGES/$3"
+		exit 0 ;;
+	"image rm")
+		shift 2
+		for ref; do
+			[ -z "${MOCK_IMAGES:-}" ] || rm "$MOCK_IMAGES/$ref" || exit 1
+		done
+		exit 0 ;;
+	"compose up")
+		if [ "${MOCK_UP_STATUS:-0}" -eq 0 ] && [ -n "${MOCK_IMAGES:-}" ]; then
+			echo "started api=$(cat "$MOCK_IMAGES/mcsd-api:dev") relay=$(cat "$MOCK_IMAGES/mcsd-relay:dev") worker=$(cat "$MOCK_IMAGES/mcsd-worker:dev")" >> "$MOCK_LOG"
+		fi
+		exit "${MOCK_UP_STATUS:-0}" ;;
 	"compose -f")     sed -n 's/^name: */COMPOSE_PROJECT_NAME=/p'; exit 0 ;;
 	"compose config")
 		if [ ! -f .env ]; then
@@ -1082,6 +1108,50 @@ for script in "$UPDATE_SCRIPT" "$DEPLOY_SCRIPT"; do
 		fi
 		rm -rf "$base"
 	done
+done
+
+# ---------------------------------------------------------------------------
+echo
+echo "=== a build that fails part-way ==="
+
+# --- 29. The next deploy starts no image the failed build built ---------------
+# A release deploy builds every component, one after another, and here the
+# worker's build fails after the api's and the relay's have succeeded. The run
+# stops before `docker compose up -d`. The next update of main rebuilds the
+# relay alone, and its `up -d` starts what the :dev tags name: an api built from
+# the failed release would run beside a worker of another revision. Each image
+# in the stub is named after the run that built it.
+for script in "$UPDATE_SCRIPT" "$DEPLOY_SCRIPT"; do
+	name="$(basename "$script")"
+	base="$(make_fixture)"
+	mkdir "$base/images"
+	run_script "$base" "$DEPLOY_SCRIPT" MOCK_IMAGES="$base/images" MOCK_RUN=first
+	advance "$base" docs/notes.md v2
+	tag_release "$base" v0.2.0
+	run_script "$base" "$script" REF=v0.2.0 MOCK_IMAGES="$base/images" MOCK_RUN=failed \
+		MOCK_BUILD_FAIL='*./worker'
+	failed_exit="$exit_code"
+	advance "$base" relay/main.go v2
+	run_update "$base" MOCK_IMAGES="$base/images" MOCK_RUN=next
+
+	if [ "$failed_exit" -ne 0 ]; then
+		ok "$name REF=v0.2.0, worker build failing: exits non-zero"
+	else
+		fail_test "$name REF=v0.2.0, worker build failing: expected a non-zero exit"
+	fi
+	case "$docker_log" in
+		*"started api=first relay=next worker=first"*)
+			ok "$name REF=v0.2.0 failed, then make update: starts the relay it rebuilt and no image of the failed run" ;;
+		*)
+			fail_test "$name REF=v0.2.0 failed, then make update: expected api=first relay=next worker=first -- $docker_log -- $output" ;;
+	esac
+	tags="$(ls "$base/images")"
+	if [ "$tags" = "$(printf 'mcsd-api:dev\nmcsd-relay:dev\nmcsd-worker:dev')" ]; then
+		ok "$name REF=v0.2.0 failed, then make update: leaves no tag but the three :dev"
+	else
+		fail_test "$name REF=v0.2.0 failed, then make update: expected only the three :dev tags, got ${tags//$'\n'/ }"
+	fi
+	rm -rf "$base"
 done
 
 # ---------------------------------------------------------------------------
