@@ -41,11 +41,6 @@ from mc_server_dashboard_api.audit.domain.recorder import (
     AuditRecorder,
     NullAuditRecorder,
 )
-from mc_server_dashboard_api.fleet.adapters.control_plane import GrpcControlPlane
-from mc_server_dashboard_api.fleet.adapters.relay_state import (
-    BedrockTunnelTable,
-    RelayRegistration,
-)
 from mc_server_dashboard_api.fleet.domain.real_time_events import RealTimeEvents
 from mc_server_dashboard_api.fleet.domain.server_state_sink import ServerStateSink
 from mc_server_dashboard_api.servers.adapters.bedrock_tunnel_sync import (
@@ -101,10 +96,7 @@ class ServersServerStateSink(ServerStateSink):
         *,
         clock: Clock,
         real_time_events: RealTimeEvents | None = None,
-        control_plane: GrpcControlPlane | None = None,
-        relay_registration: RelayRegistration | None = None,
-        bedrock_tunnel_table: BedrockTunnelTable | None = None,
-        bedrock_tunnel_port: int = 0,
+        bedrock_tunnel_syncer: BedrockTunnelSyncer | None = None,
         stop_control_plane: ControlPlane | None = None,
         audit: AuditRecorder | None = None,
         max_memory_limit_mb: int | None = None,
@@ -130,22 +122,13 @@ class ServersServerStateSink(ServerStateSink):
         # caller that never lands a write (the parse-failure guards): a write
         # that would commit without it raises ``StatusEventsNotWiredError``.
         self._real_time_events = real_time_events
-        # Bedrock tunnel dispatch dependencies (issue #1544). Optional so a
-        # caller that does not care about the Bedrock relay path (e.g. a unit
-        # test exercising only the parse-failure guards) need not supply them;
-        # left unset, record_observed_state's bedrock sync is a no-op.
-        # Internally builds a BedrockTunnelSyncer when all deps are present
-        # (issue #1602: the syncer is now shared with the lifecycle Port).
-        self._syncer: BedrockTunnelSyncer | None = None
-        if control_plane is not None and bedrock_tunnel_table is not None:
-            assert relay_registration is not None
-            self._syncer = BedrockTunnelSyncer(
-                session_factory,
-                control_plane=control_plane,
-                relay_registration=relay_registration,
-                bedrock_tunnel_table=bedrock_tunnel_table,
-                bedrock_tunnel_port=bedrock_tunnel_port,
-            )
+        # Bedrock tunnel dispatch (issue #1544). Optional so a caller that does
+        # not care about the Bedrock relay path (e.g. a unit test exercising
+        # only the parse-failure guards) need not supply it; left unset,
+        # record_observed_state's bedrock sync is a no-op. The process-wide
+        # syncer, shared with the lifecycle Port (issue #1602) and the relay's
+        # reopen, so that all of them take its per-server lock.
+        self._syncer = bedrock_tunnel_syncer
 
     async def record_observed_state(
         self,
@@ -323,8 +306,10 @@ class ServersServerStateSink(ServerStateSink):
         # (the trigger for this call) must not tear down a still-healthy tunnel,
         # and the worker redials with the SAME token on reconnect (#1546), which
         # the whole-lifetime token validity in BedrockTunnelTable is built for. A
-        # credential rotates only on a genuine stop/crash (an observed-state leave
-        # of running -> CloseBedrockTunnel), never on a mere disconnect.
+        # credential rotates on a genuine stop/crash (an observed-state leave
+        # of running -> CloseBedrockTunnel), never on a mere disconnect. An API
+        # restart loses every credential; the new process mints new ones, which
+        # the Worker takes without dropping a live tunnel.
         async with self._session_factory() as session:
             repo = SqlAlchemyServerRepository(session)
             await repo.mark_worker_servers_unknown(WorkerId(parsed), observed_at)

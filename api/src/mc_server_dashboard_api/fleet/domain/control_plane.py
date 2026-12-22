@@ -383,11 +383,13 @@ class OpenBedrockTunnelCommand:
     Dispatched fire-and-forget, like ``TunnelDialCommand``, but from a different
     trigger: not a relay-initiated ``ResolveJoin``, but the API's own observation
     that a Bedrock-enabled server (non-null ``server.bedrock_port``) reached
-    running state. ``token`` is the credential the Worker presents on its future
-    QUIC dial-out (issue #1546); unlike ``TunnelDialCommand.token`` (single-use,
-    10 s TTL, matched locally by the relay because it minted the waiter itself),
-    this token is valid for the tunnel's whole lifetime -- until a matching
-    ``CloseBedrockTunnelCommand`` -- and the relay validates it against the API
+    running state, or a relay ``Register`` that changed the stored registration
+    while it runs. ``token`` is the credential the Worker presents
+    on its future QUIC dial-out (issue #1546); unlike ``TunnelDialCommand.token``
+    (single-use, 10 s TTL, matched locally by the relay because it minted the
+    waiter itself), this token is valid for the tunnel's whole lifetime -- until
+    a matching ``CloseBedrockTunnelCommand`` or this process's exit -- and the
+    relay validates it, at the dial's handshake only, against the API
     (``RelayService.ValidateBedrockTunnel``) rather than matching it locally,
     since the relay has no prior waiter to match an API-initiated open against.
     """

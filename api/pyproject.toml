@@ -291,7 +291,7 @@ source_modules = [
 ]
 forbidden_modules = ["mc_server_dashboard_api.core.adapters"]
 
-# Domain imports nothing internal (ARCHITECTURE.md 2.1: standard library only):
+# Domain and application import no other context (ARCHITECTURE.md 2.2):
 # the own-quadrant half is the two contracts above, this one states the
 # cross-context half. At the domain/application layer core is a bounded context
 # like the rest, not a shared kernel the others may reach into — every sibling
@@ -321,7 +321,8 @@ forbidden_modules = [
 # Mirrors the core context's shape (ARCHITECTURE.md Section 2.2): a layered
 # contract pins domain <- application <- api, and the forbidden contracts keep
 # adapters at the edge (bound to Ports only in the wiring module) and the domain
-# dependency-free. The registration use case + HTTP edge land here with #55.
+# from importing another context. The registration use case + HTTP edge land
+# here with #55.
 [[tool.importlinter.contracts]]
 name = "identity context layers (domain <- application <- api; adapters at the edge)"
 type = "layers"
@@ -363,7 +364,7 @@ forbidden_modules = [
 # Mirrors the identity context's shape (ARCHITECTURE.md Section 2.2): a layered
 # contract pins domain <- application <- api, and the forbidden contracts keep
 # adapters at the edge (bound to Ports only in the wiring module) and the domain
-# dependency-free — including no import of the identity domain (the user is
+# from importing another context — including the identity domain (the user is
 # referenced by id value only; DATABASE.md Section 5). The application/api
 # quadrants land with the provisioning + management endpoints (#69).
 [[tool.importlinter.contracts]]
@@ -406,8 +407,8 @@ forbidden_modules = [
 # Mirrors the other contexts' shape (ARCHITECTURE.md Section 2.2): a layered
 # contract pins domain <- application <- api, and the forbidden contracts keep
 # adapters at the edge (the gRPC server + in-memory registry are bound to Ports
-# only in the wiring module) and the domain dependency-free — including no
-# import of grpcio, which lives only in the adapter at the transport edge.
+# only in the wiring module) and the domain from importing another context or
+# grpcio, which lives only in the adapter at the transport edge.
 [[tool.importlinter.contracts]]
 name = "fleet context layers (domain <- application <- api; adapters at the edge)"
 type = "layers"
@@ -460,8 +461,8 @@ forbidden_modules = [
 # --- servers context -------------------------------------------------------
 # Mirrors the other contexts' shape (ARCHITECTURE.md Section 2.2): a layered
 # contract pins domain <- application <- api, and the forbidden contracts keep
-# adapters at the edge and the domain dependency-free — including no import of
-# any other context (the owning community and the assigned worker are referenced
+# adapters at the edge and the domain from importing any other context but audit
+# (the owning community and the assigned worker are referenced
 # by id value only, DATABASE.md Section 7; the backend enum is duplicated rather
 # than imported from fleet). The server-delete grant sweep is composed at the
 # adapter layer (the servers UnitOfWork reuses the community resource-grant
@@ -525,8 +526,8 @@ forbidden_modules = [
 # api quadrant yet: the data-plane consumers land in later sub-issues of epic #8).
 # So there is no layered contract to add yet; the forbidden contracts below keep
 # the Storage adapter (filesystem code) at the edge — bound to the Port only in
-# the wiring module — and the domain (the Port + value objects) dependency-free,
-# including no import of any other context: Storage returns opaque keys/handles
+# the wiring module — and the domain (the Port + value objects) and `integrity`
+# from importing any other context: Storage returns opaque keys/handles
 # and never queries another context (STORAGE.md Section 1.1).
 [[tool.importlinter.contracts]]
 name = "storage domain does not import adapters"
@@ -613,7 +614,7 @@ forbidden_modules = [
 # contract pins domain <- application <- api, and the forbidden contracts keep
 # adapters at the edge (the SQLAlchemy AuditWriter / AuditQuery and the
 # must-not-raise recorder are bound to Ports only in the wiring module) and the
-# domain dependency-free, including no import of any other context (events,
+# domain from importing any other context (events,
 # actor/community/target are plain id values; DATABASE.md Section 9). The audit
 # *query* api imports the community domain's AuthUser/Permission to reuse the
 # two-layer authorization seam at the edge, which the api layer is free to do.
