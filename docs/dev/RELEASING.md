@@ -169,7 +169,7 @@ same commit. To cut a release:
 
    ```sh
    git fetch origin
-   S="$(git rev-parse origin/main)"      # or a specific <sha>
+   S="$(git rev-parse origin/main)"      # or "$(git rev-parse <sha>)"
    gh run list --commit "$S" --json name,conclusion,status \
      --jq '.[] | "\((.conclusion | select(. != "")) // .status) \(.name)"'
    ```
@@ -370,9 +370,9 @@ To release one:
 
 4. Bring the fix to `main`: a PR from a branch started from `origin/main`,
    with the hotfix's squash commit cherry-picked onto it.
-5. Upgrade production to it as Section 4.5 does, with `make update
-   REF=vX.Y.(Z+1)` alone in its step 3: the hotfix is checked out on a
-   detached HEAD, which `scripts/pg_major_upgrade.sh` refuses.
+5. Upgrade production to it as Section 4.5 does, with the tag
+   `vX.Y.(Z+1)`. Its first command checks the hotfix out on a detached HEAD,
+   which `scripts/pg_major_upgrade.sh` accepts as it accepts `main`.
 
 A hotfix has no rc. Dev follows `main`, and a hotfix is not deployed there.
 `make update REF=vX.Y.(Z+1)` deploys the hotfix tag, which `main`'s history
@@ -409,9 +409,9 @@ The owner set this policy on 2026-12-21, for the releases from `v0.1.0` on.
   PATCH. `scripts/release_tag.sh next-version` computes it, the lead proposes
   it, and the owner confirms it (Section 4.3 step 2).
 - A release is cut on the owner's order.
-- `v0.1.0` waits for a natural stopping point that the owner picks, with the
-  items on hold taken into account. It does not ship as soon as the #4713 PRs
-  land.
+- `v0.1.0` waits for a natural stopping point that the owner picks, "with
+  the items on hold today taken into account" (the owner's words of
+  2026-12-21). It does not ship as soon as the #4713 PRs land.
 - What `1.0.0` requires is not decided (Section 1.1).
 
 ### 6.4 Compatibility and support
