@@ -1,9 +1,9 @@
-"""What a cancelled fs read leaves behind once its thread finishes (#3584).
+"""What a cancelled fs read leaves behind once its thread finishes.
 
 Cancelling a caller does not stop the executor thread doing its open or read. A
 handle that thread goes on to open is owned by no one, so it must be closed
 explicitly, not left for garbage collection. A backup archive it goes on to
-rename into place is owned by no one too, so it must be deleted (#4186). A fault
+rename into place is owned by no one too, so it must be deleted. A fault
 it goes on to raise has no caller left to observe it, so it must not reach
 asyncio's "Future exception was never retrieved" report either.
 """
@@ -53,7 +53,7 @@ class _PausedOpen:
     def __call__(self, path: Path, _not_found: str) -> io.BufferedReader:
         self.entered.set()
         # No timeout: a hold that let go by itself would let the open finish before
-        # the cancel it is held for (issue #3600). The fixture's teardown and the
+        # the cancel it is held for. The fixture's teardown and the
         # pytest timeout end a hold the test never resumes.
         self.resume.wait()
         handle = _TrackedReader(path, self.closed)
@@ -142,7 +142,7 @@ class _FailingListing:
 
     def __call__(self, *_args: Any) -> Any:
         self.entered.set()
-        self.resume.wait()  # no timeout, as in _PausedOpen (issue #3600)
+        self.resume.wait()  # no timeout, as in _PausedOpen
         raise self.fault
 
 
@@ -238,7 +238,7 @@ class _HeldArchiveRename:
     def __call__(self, src: Any, dst: Any) -> None:
         if str(dst).endswith(".tar.gz"):
             self.entered.set()
-            self.resume.wait()  # no timeout, as in _PausedOpen (issue #3600)
+            self.resume.wait()  # no timeout, as in _PausedOpen
         _REPLACE(src, dst)
 
 
@@ -249,7 +249,7 @@ async def held_rename() -> AsyncIterator[_HeldArchiveRename]:  # async, as pause
     held.resume.set()
 
 
-# 8 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 8 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(8 * 10 + 30)
 async def test_a_backup_create_cancelled_mid_rename_leaves_no_archive_once_its_thread_finishes(  # noqa: E501
     held_rename: _HeldArchiveRename, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

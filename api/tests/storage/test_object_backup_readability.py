@@ -1,22 +1,20 @@
-"""The object backend's backup readability probe (issue #2371).
+"""The object backend's backup readability probe.
 
-``ObjectStorage.check_backup_health`` used to confirm the object EXISTS with a
-``HEAD`` and report healthy without reading a byte, so an archive whose bytes the
-store can no longer produce — unreadable, and therefore unrestorable — was
-indistinguishable from a good one. The probe now streams the stored object end to
-end, checking BOTH that the delivered byte count matches the length ``HEAD``
+``ObjectStorage.check_backup_health`` streams the stored object end to end,
+checking BOTH that the delivered byte count matches the length ``HEAD``
 declares AND that the bytes decompress as a gzip stream terminating at a
 well-formed trailer (so silent bit-rot is caught, not only truncation). The
-decompressed output is discarded as it is produced — nothing is staged or buffered.
+decompressed output is discarded as it is produced; the bytes read are spooled
+to a local temp file for the member walk that follows a sound read.
 
 The delicate case is telling *damage* from an *outage*: the reported defect
 surfaces as a connection teardown mid-body, exactly like a store having a bad
 minute. The probe re-reads after a teardown: a complete re-read is healthy, and
 the archive is called unreadable when both reads delivered bytes and both ended
 short — at the further of the two offsets, since an RST-torn read loses a
-timing-dependent tail (#2381) — or when neither read delivered a byte at all
-(#2379). A read that delivered nothing never corroborates a short one: that pair
-stays an availability failure.
+timing-dependent tail — or when neither read delivered a byte at all. A read that
+delivered nothing never corroborates a short one: that pair stays an availability
+failure.
 """
 
 from __future__ import annotations
@@ -102,8 +100,8 @@ async def test_unknown_key_raises_not_found() -> None:
 
 
 async def test_body_short_of_the_declared_length_is_unreadable() -> None:
-    """The reported deployment signature: ``HEAD`` declares the full archive length
-    but the store can only produce a prefix of it."""
+    """``HEAD`` declares the full archive length but the store can only produce a
+    prefix of it."""
 
     store, storage = _store_and_storage()
     community, server = new_scope()
@@ -156,9 +154,8 @@ _SOUND_TAR = tar_bytes({"world/region/r.0.0.mca": healthy_region_bytes()})
 )
 async def test_a_gzip_stream_restore_reads_whole_stays_healthy(archive: bytes) -> None:
     """A gzip stream of several members, or one with zero padding after it, is
-    healthy: restore reads it whole (issue #3798), so the probe must too. A false
-    "unhealthy" quarantines a restorable backup and emits a spurious audit entry,
-    which is the same class of defect as the false "healthy" this issue is about."""
+    healthy: restore reads it whole, so the probe must too. A false "unhealthy"
+    marks a restorable backup unreadable and emits a spurious audit entry."""
 
     store, storage = _store_and_storage()
     community, server = new_scope()
@@ -195,10 +192,10 @@ def _damaged_second_member() -> bytes:
 async def test_bytes_after_the_archive_restore_refuses_are_unreadable(
     suffix: bytes,
 ) -> None:
-    """Restore reads the archive to its gzip end (issue #3798): bytes after the
+    """Restore reads the archive to its gzip end: bytes after the
     gzip stream must be another sound gzip member or zero padding, and only
     zeros may follow the tar's end-of-archive marker. So these are unreadable to
-    the probe as they are to restore (issue #3236)."""
+    the probe as they are to restore."""
 
     store, storage = _store_and_storage()
     community, server = new_scope()
@@ -234,8 +231,8 @@ def test_the_probe_refuses_no_part_of_a_sound_stream_before_its_end() -> None:
     """The store delivers an archive in parts that may end anywhere: inside a
     member header, inside the zero padding after a member, on the first byte of
     the next member's magic. The probe refuses only what no further byte could
-    make sound, so a body that ends short reaches the re-read (issue #2371);
-    its end is judged by ``finish`` (issue #3835)."""
+    make sound, so a body that ends short reaches the re-read; its end is
+    judged by ``finish``."""
 
     tar = tar_bytes({"server.properties": b"k=v"})
     first, second = gzip_shapes.in_members(tar, [len(tar) // 2])
@@ -251,7 +248,7 @@ def test_the_probe_refuses_no_part_of_a_sound_stream_before_its_end() -> None:
 def test_the_probe_refuses_more_than_10000_gzip_members_as_they_arrive() -> None:
     """The probe reads the parts the store delivers as they arrive, so it
     stops at the 10,001st gzip member rather than walking every member of the
-    part (issue #3835)."""
+    part."""
 
     body = gzip_shapes.refused(tar_bytes({"server.properties": b"k=v"}))[
         "over-the-member-cap"
@@ -266,7 +263,7 @@ async def test_the_probe_stops_decompressing_a_bomb_at_the_restore_cap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The probe counts what it decompresses against the cap restore holds the
-    archive to, and refuses past it as restore does (issue #3914), so a bomb of
+    archive to, and refuses past it as restore does, so a bomb of
     about 1000:1 is not inflated whole before the member walk refuses it. Every
     byte the health check decompresses is counted, the walk's included."""
 
@@ -296,8 +293,7 @@ async def test_the_probe_decompresses_off_the_event_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """One part the store delivers can inflate to the whole cap, 8 GiB, so the
-    probe decompresses each part on a worker thread, not on the event loop
-    (issue #3914)."""
+    probe decompresses each part on a worker thread, not on the event loop."""
 
     _store, storage = _store_and_storage()
     community, server = new_scope()
@@ -319,8 +315,8 @@ async def test_the_probe_decompresses_off_the_event_loop(
 
 
 async def test_reproducible_mid_stream_teardown_is_unreadable() -> None:
-    """The reported defect: the transfer runs at full speed to a fixed offset, then
-    the connection aborts — identically on every attempt. Persistent damage."""
+    """The transfer runs at full speed to a fixed offset, then the connection
+    aborts, identically on every attempt: persistent damage."""
 
     store, storage = _store_and_storage()
     community, server = new_scope()
@@ -340,7 +336,7 @@ async def test_reproducible_mid_stream_teardown_is_unreadable() -> None:
 async def test_reads_ending_short_at_different_offsets_are_unreadable(
     shorter_first: bool,
 ) -> None:
-    """Issue #2381: a connection torn down with an RST discards whatever was still in
+    """A connection torn down with an RST discards whatever was still in
     flight, and how much is timing-dependent — so two reads of the same damaged body
     stop at different offsets. An RST only ever loses bytes, never invents them:
     neither read got past the cut, and the further one is the better estimate of it.
@@ -393,10 +389,10 @@ async def test_a_read_that_delivers_nothing_cannot_corroborate_a_short_one(
 
 
 async def test_reads_that_both_deliver_nothing_are_unreadable() -> None:
-    """Issue #2379: an object whose every read delivers no byte is dead, not an
-    outage. The store answered ``HEAD`` for it moments earlier — a store that is
-    down fails there first — and treating it as an outage aborted every sweep pass
-    on this one object, so no other backup was ever checked again."""
+    """An object whose every read delivers no byte is dead, not an outage. The
+    store answered ``HEAD`` for it moments earlier — a store that is down fails
+    there first — and an outage stops the sweep pass, so treating this object as
+    one would stop every pass on it and no later backup would be checked."""
 
     store, storage = _store_and_storage()
     community, server = new_scope()
@@ -412,7 +408,7 @@ async def test_reads_that_both_deliver_nothing_are_unreadable() -> None:
 
 
 async def test_a_zero_delivery_verdict_is_not_sticky() -> None:
-    """The verdict is revisable (issue #2379): it is re-derived from the reads on
+    """The verdict is revisable: it is re-derived from the reads on
     every probe, so once the store delivers the archive again it reads back healthy.
     A half-up backend can make an intact archive deliver nothing, and that must not
     leave it condemned."""
@@ -460,9 +456,6 @@ async def test_a_sound_archive_is_read_only_once() -> None:
     await storage.check_backup_health(community, server, key)
 
     assert store.read_aborts[object_key] == [None]
-
-
-# --- restore: the same damage-vs-outage line (issue #3230) -------------------
 
 
 async def test_restore_of_a_body_short_of_its_declared_length_is_an_outage() -> None:

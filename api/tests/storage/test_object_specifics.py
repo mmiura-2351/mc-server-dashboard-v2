@@ -1,4 +1,4 @@
-"""Object-adapter mechanics: pointer flip, staged uploads, prefix sweep (#105).
+"""Object-adapter mechanics: pointer flip, staged uploads, prefix sweep.
 
 The backend-agnostic Port contract is covered in ``test_port_contract.py`` against
 both adapters. This file pins the object-specific realizations of STORAGE.md
@@ -108,10 +108,9 @@ async def _publish(
 
 
 async def test_commit_does_not_use_the_client_after_its_context_closes() -> None:
-    # Issue #948: the post-flip GC ran on a client whose context had already
-    # exited, so with the real aioboto3 client it leaked one aiohttp
-    # ClientSession + connector per publish. Refuse any client call made after the
-    # client context closed; a publish must complete without one.
+    # A client call after the client's context exited would leak the real aioboto3
+    # client's aiohttp ClientSession + connector. Refuse any client call made after
+    # the client context closed; a publish must complete without one.
     store = FakeS3Store()
     storage = ObjectStorage(close_tracking_factory(fake_s3_factory(store)))
     community, server = new_scope()
@@ -124,7 +123,7 @@ async def test_commit_does_not_use_the_client_after_its_context_closes() -> None
 
 
 async def test_generation_and_publisher_share_one_atomic_marker_object() -> None:
-    # Issue #847: the generation and the publishing Worker id live in ONE marker
+    # The generation and the publishing Worker id live in ONE marker
     # object, not two. A crash between two separate PUTs could attribute the PREVIOUS
     # publisher to the NEW generation and invert the publish-time guard; one object
     # written by a single atomic PUT keeps the pair all-or-nothing.
@@ -165,7 +164,7 @@ async def test_pointer_object_names_the_live_snapshot_prefix() -> None:
     "body",
     [
         pytest.param(b"not json", id="not-json"),
-        # ``json.loads`` raises RecursionError here (issue #4866).
+        # ``json.loads`` raises RecursionError here.
         pytest.param(b"[" * 200000 + b"]" * 200000, id="nested-past-the-parser"),
     ],
 )
@@ -179,7 +178,7 @@ async def test_a_pointer_that_does_not_parse_raises_value_error(body: bytes) -> 
 
 
 async def test_a_kept_backup_record_nested_past_the_parser_reads_as_none() -> None:
-    # ``json.loads`` raises RecursionError here (issue #4866). Both backends read
+    # ``json.loads`` raises RecursionError here. Both backends read
     # the record with the same parser.
     store, storage = _store_and_storage()
     community, server = new_scope()
@@ -234,7 +233,7 @@ async def test_a_file_of_one_part_is_written_in_one_put(
     monkeypatch: pytest.MonkeyPatch, size: int, multipart_uploads: int
 ) -> None:
     """A file written whole within its first part goes out in one PUT, as its
-    bytes would (issue #3365): an extract writes each of its members from a file,
+    bytes would: an extract writes each of its members from a file,
     and a multipart upload costs three requests where a PUT costs one."""
 
     monkeypatch.setattr(object_store_mod, "_PART", 4096)
@@ -252,7 +251,7 @@ async def test_a_file_of_one_part_is_written_in_one_put(
 
 async def test_a_capped_read_counts_the_body_its_head_understated() -> None:
     """A body past ``max_bytes`` is refused though its HEAD sized it within the
-    cap (issue #5044): a write can replace the object between the read's HEAD
+    cap: a write can replace the object between the read's HEAD
     and its GET, so the cap holds on the bytes that arrive."""
 
     store, storage = _store_and_storage()
@@ -340,7 +339,7 @@ async def test_sweep_reclaims_orphan_prefixes_idempotently(
     await recovered.sweep()
 
     # No object survives outside the live snapshot prefix + the pointer + the
-    # generation marker (issue #763); incoming/ staging and any superseded snapshot
+    # generation marker; incoming/ staging and any superseded snapshot
     # prefix are GC'd, but the server-prefix markers are kept.
     server_objs = [
         k for k in store.objects if k.startswith(_server_prefix(community, server))
@@ -399,11 +398,10 @@ async def test_sweep_skips_leased_superseded_prefix_then_reclaims() -> None:
 async def test_sweep_reread_skips_prefix_made_live_after_pointer_read() -> None:
     """A publish whose new-prefix objects were already listed but whose pointer
     flip lands after the sweep read the pointer must not delete the now-live
-    prefix (issue #113).
+    prefix.
 
-    The sweep lists once, then per server reads the pointer and deletes every
-    snapshot prefix that pointer does not name. The guard re-reads the pointer
-    immediately before deleting each candidate prefix: if it now names the
+    The sweep lists once, then reads the pointer once per candidate snapshot
+    prefix, immediately before deleting it: if the pointer now names the
     candidate, the prefix is live and is skipped.
     """
 
@@ -423,14 +421,14 @@ async def test_sweep_reread_skips_prefix_made_live_after_pointer_read() -> None:
     # fresh prefix (so they are in the sweep's listing) but has not yet flipped the
     # pointer. The name sorts after the live OLD prefix, so the sweep re-reads the
     # pointer for OLD first; the flip lands then, and the guard's re-read for this
-    # NEW candidate sees it live and keeps it (issue #113).
+    # NEW candidate sees it live and keeps it.
     new_prefix = _server_prefix(community, server) + "snapshots/zzz-concurrent-new/"
     store.objects[new_prefix + "f"] = b"NEW"
 
     # The flip lands during the sweep's very first pointer re-read: the first read
     # returns the pre-flip value (OLD live), and the publisher flips the pointer to
     # NEW immediately after. This models the flip landing after the listing but
-    # before the guard re-reads for the NEW candidate (issue #113).
+    # before the guard re-reads for the NEW candidate.
     reads = {"n": 0}
 
     class _FlipAfterFirstReadClient(FakeS3Client):
@@ -469,7 +467,7 @@ async def test_sweep_reread_skips_prefix_made_live_after_pointer_read() -> None:
 async def test_sweep_reclaims_released_staging_after_abort() -> None:
     """Once a transfer is aborted the staging lease is released; a sweep that finds
     any residual incoming/ objects (here re-seeded) reclaims them — the lease only
-    protects in-flight, not released, staging (issue #160)."""
+    protects in-flight, not released, staging."""
 
     store, storage = _store_and_storage()
     community, server = new_scope()
@@ -491,7 +489,7 @@ async def test_sweep_reclaims_released_staging_after_abort() -> None:
 async def test_sweep_reclaims_crash_leftover_staging_with_no_handle() -> None:
     """Crash leftovers have no in-process handle by definition, so a fresh adapter's
     sweep reclaims them — the lease lives only in the process that began the
-    transfer (issue #160)."""
+    transfer."""
 
     store = FakeS3Store()
     seeded = ObjectStorage(close_tracking_factory(fake_s3_factory(store)))
@@ -512,7 +510,7 @@ async def test_sweep_reclaims_crash_leftover_staging_with_no_handle() -> None:
 
 
 async def test_make_dir_writes_marker_and_dir_is_visible() -> None:
-    """make_dir writes a zero-byte marker so the empty directory is visible (#1125).
+    """make_dir writes a zero-byte marker so the empty directory is visible.
 
     The marker object anchors the directory prefix so ``list_dir`` discovers it,
     but ``_entries_at_level`` filters the marker out so it never appears as a file.
@@ -538,7 +536,7 @@ async def test_make_dir_writes_marker_and_dir_is_visible() -> None:
 
 
 async def test_make_dir_root_path_is_noop_guard() -> None:
-    """make_dir with an empty-parts RelPath (root) is a no-op (#1944).
+    """make_dir with an empty-parts RelPath (root) is a no-op.
 
     Defence-in-depth: the use-case layer already rejects the root path, but if
     something bypasses it the adapter must not write the poisoned ``//.dir`` key.
@@ -553,8 +551,8 @@ async def test_make_dir_root_path_is_noop_guard() -> None:
 
 
 async def test_subkey_traversal_is_confined_to_server_prefix() -> None:
-    # RelPath blocks .. at construction; assert the adapter's read path rejects it
-    # too (defence in depth at the key-derivation step, Section 6).
+    # RelPath refuses ``..`` at construction, so no adapter key is ever derived
+    # from one (Section 6).
     store, storage = _store_and_storage()
     community, server = new_scope()
     await _publish(storage, community, server, {"f": b"x"})
@@ -563,13 +561,13 @@ async def test_subkey_traversal_is_confined_to_server_prefix() -> None:
 
 
 async def test_create_backup_refuses_corrupt_live_snapshot() -> None:
-    """The backup-create gate (#750) refuses a known-corrupt live snapshot and
+    """The backup-create gate refuses a known-corrupt live snapshot and
     writes no archive object.
 
     The corrupt-create path is not reachable through the Port (the commit gate
     rejects publishing a corrupt working set), so the corruption is planted by
     PUTting a corrupt ``.mca`` directly under the live snapshot prefix — the object
-    analogue of writing into the fs adapter's ``current/`` (#739 backend tests).
+    analogue of writing into the fs adapter's ``current/``.
     """
 
     store, storage = _store_and_storage()
@@ -577,8 +575,8 @@ async def test_create_backup_refuses_corrupt_live_snapshot() -> None:
     await _publish(storage, community, server, {"world/region/r.0.0.mca": b"\0" * 8192})
     pointer_key = _server_prefix(community, server) + _POINTER
     snap_prefix = json.loads(store.objects[pointer_key])["snapshot"]
-    # The create gate runs in live mode (issue #923), so plant a tear the live rule
-    # still catches (a location entry past EOF), not a mere unaligned size.
+    # A location entry past EOF: a tear every gate flags, unlike a merely
+    # unaligned size.
     store.objects[snap_prefix + "world/region/r.0.0.mca"] = (
         mode_invariant_corrupt_region_bytes()
     )
@@ -592,12 +590,11 @@ async def test_create_backup_refuses_corrupt_live_snapshot() -> None:
 
 async def test_open_backup_streams_without_a_head_precheck() -> None:
     """The download stream locates the archive with its GET alone — no redundant
-    ``head_object`` round-trip (issue #2456).
+    ``head_object`` round-trip.
 
     ``get_object`` already turns a missing object into ``NotFoundError`` on the
-    stream's first iteration (the ``open_backup`` contract, #2341), so the head
-    answered nothing the get would not. It is the check-then-act shape the fs
-    adapter shed (#2341/#2394); the object adapter drops it too. A hit still
+    stream's first iteration (the ``open_backup`` contract), so a head would
+    answer nothing the get does not. A hit still
     streams the exact bytes, and the miss is covered by the Port contract's
     ``test_open_unknown_backup_is_not_found`` on this backend.
     """
@@ -630,7 +627,7 @@ async def test_open_backup_streams_without_a_head_precheck() -> None:
 
 
 async def test_missing_region_refusal_keeps_pointer_and_cleans_staging() -> None:
-    """Object realization of the missing-region refusal (issue #854): the pointer
+    """Object realization of the missing-region refusal: the pointer
     object is not flipped and the incoming/ staging objects are cleaned. The
     refusal, its report, and the unchanged hydrate are the shared contract
     (``test_port_contract.py``).
@@ -664,10 +661,10 @@ async def test_missing_region_refusal_keeps_pointer_and_cleans_staging() -> None
 
 
 async def test_prune_uploads_final_targz_and_drops_working_set_objects() -> None:
-    # Object realization of the DeleteServer reclaim (#777): the live snapshot is
+    # Object realization of the DeleteServer reclaim: the live snapshot is
     # packed into a single final.tar.gz object at the server prefix, and the
     # snapshots/, incoming/, versions/ objects plus the pointer are deleted. The
-    # generation marker is advanced, not deleted (#3434), and its publisher claim is
+    # generation marker is advanced, not deleted, and its publisher claim is
     # dropped once the pointer is gone. backups/ is left untouched.
     store, storage = _store_and_storage()
     community, server = new_scope()
@@ -700,7 +697,7 @@ async def test_prune_without_publish_uploads_no_final_object() -> None:
 
 
 async def test_prune_retry_after_crash_keeps_final_and_finishes_gc() -> None:
-    # Crash-retry regression (#777): the prune invalidates the pointer the instant
+    # Crash-retry: the prune invalidates the pointer once
     # final.tar.gz is durable, so a crash AFTER the pointer delete but before the
     # prefix GC leaves: final present + pointer gone + a leftover snapshots/ object.
     # The retried DeleteServer must finish the GC WITHOUT re-packing, so it never
@@ -735,9 +732,7 @@ async def test_prune_pointer_invalidated_before_prefix_gc() -> None:
     # The ordering that makes the retry above safe: while the pointer is present the
     # source is still complete (re-packing it would be correct); the pointer is only
     # dropped AFTER final.tar.gz is durable and BEFORE the snapshots/ prefix is GC'd.
-    # A failure-seam wired to drop right after the flip would otherwise re-pack a
-    # half-deleted prefix — assert the pointer is the first marker to go by checking
-    # it is gone while the (now-redundant) source prefix has been reclaimed too.
+    # This checks the end state of a clean run only; it cannot observe the order.
     store, storage = _store_and_storage()
     community, server = new_scope()
     await _publish(storage, community, server, {"f": b"v1"})
@@ -745,16 +740,14 @@ async def test_prune_pointer_invalidated_before_prefix_gc() -> None:
 
     await storage.prune_to_final_snapshot(community, server)
 
-    # After a clean run: final durable, pointer gone, source prefix reclaimed. The
-    # invariant the retry leans on is that the pointer never outlives the source it
-    # names, so a present pointer always resolves to a complete snapshot.
+    # After a clean run: final durable, pointer gone, source prefix reclaimed.
     assert (prefix + "final.tar.gz") in store.objects
     assert (prefix + _POINTER) not in store.objects
     assert not any(k.startswith(prefix + "snapshots/") for k in store.objects)
 
 
 async def test_sweep_aborts_old_orphan_multipart_upload() -> None:
-    # Orphan multipart parts (issue #903): a hard crash mid-put_backup leaves an
+    # Orphan multipart parts: a hard crash mid-put_backup leaves an
     # in-progress multipart upload whose parts never complete and never list as
     # objects, so the prefix sweep cannot see them. The sweep aborts one initiated
     # more than the age threshold ago via ListMultipartUploads + AbortMultipartUpload.
@@ -774,10 +767,10 @@ async def test_sweep_aborts_old_orphan_multipart_upload() -> None:
 
 
 async def test_sweep_aborts_old_orphan_multipart_upload_under_jars_prefix() -> None:
-    # jars/ prefix sweep (issue #916): put_jar uploads under jars/ via multipart, so
-    # a hard crash mid-jar-ingest leaks parts there too. _sweep_multipart enumerates
-    # both communities/ and jars/, so an orphan under jars/ older than the threshold
-    # is aborted — not only the communities/ ones.
+    # put_jar uploads under jars/ via multipart, so a hard crash mid-jar-ingest
+    # leaks parts there too. _sweep_multipart enumerates every KeyNamespace, so an
+    # orphan under jars/ older than the threshold is aborted — not only the
+    # communities/ ones.
     store, storage = _store_and_storage()
     store.multipart_uploads["jar-upload-old"] = (
         "jars/abc123.jar",
@@ -803,7 +796,7 @@ async def test_sweep_aborts_old_orphan_multipart_upload_under_every_namespace(
     key: str,
 ) -> None:
     # The resource-pack and plugin-cache stores upload via multipart into the same
-    # bucket (issue #3277), so an upload whose abort failed leaks parts under
+    # bucket, so an upload whose abort failed leaks parts under
     # their namespaces too. The sweep walks every namespace the API writes to, not
     # only the two ObjectStorage itself keys under.
     store, storage = _store_and_storage()
@@ -820,7 +813,7 @@ async def test_sweep_aborts_old_orphan_multipart_upload_under_every_namespace(
 
 
 async def test_sweep_spares_young_multipart_upload() -> None:
-    # Age threshold (issue #903): an upload initiated within the threshold may be a
+    # Age threshold: an upload initiated within the threshold may be a
     # live put_backup/snapshot member upload in progress, so the sweep must NOT abort
     # it — mirroring the fs spool-sweep age guard.
     store, storage = _store_and_storage()
@@ -841,8 +834,8 @@ async def test_sweep_spares_young_multipart_upload() -> None:
 async def test_sweep_degrades_to_warn_when_list_multipart_unsupported(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Graceful degradation (issue #903): a backend without ListMultipartUploads
-    # (e.g. a SeaweedFS build that lacks it) must not fail the whole sweep. The
+    # Graceful degradation: a backend without ListMultipartUploads
+    # must not fail the whole sweep. The
     # multipart branch catches the unsupported-operation error, logs a WARN advising
     # the AbortIncompleteMultipartUpload bucket lifecycle rule, and the prefix sweep
     # still completes.
@@ -871,7 +864,7 @@ async def test_sweep_degrades_to_warn_when_list_multipart_unsupported(
 
 
 async def test_fake_abort_multipart_upload_is_idempotent() -> None:
-    # Idempotent abort (issue #916): the Port documents abort as a no-op for an
+    # Idempotent abort: ``S3Client`` documents abort as a no-op for an
     # already-aborted/completed upload id. The fake honours it (pop(..., None)) so a
     # complete-vs-abort race in a sweep does not crash. Aborting an unknown id is a
     # no-op; aborting twice is too.
@@ -888,16 +881,14 @@ async def test_fake_abort_multipart_upload_is_idempotent() -> None:
 
 
 async def test_fake_list_objects_reports_a_store_time_no_clock_can_age() -> None:
-    """An object seeded without an mtime lists as stored beyond any clock (#2542).
+    """An object seeded without an mtime lists as stored beyond any clock.
 
     Seeding ``objects`` directly — every crash-leftover test's idiom — leaves no
-    ``mtimes`` entry, and the two GCs that read this listing (the JAR pool's,
-    #293, and the plugin cache's, #1332) spare an entry inside their safety
-    window. Reporting the host clock there made "an unstamped object is spared"
-    hold only while the host clock ran later than the caller's ``now`` minus the
-    window: an environmental assumption underneath a safety property (#2529).
-    The store time is now a fixed sentinel — stable across calls, so it is not
-    the moment ``list_objects`` ran, and past any clock a test would use.
+    ``mtimes`` entry, and the GCs that read this listing (the JAR pool's and the
+    plugin cache's among them) spare an entry inside their safety window. The
+    store time is a fixed sentinel past any clock a test would use, so "an
+    unstamped object is spared" does not depend on the host clock. It is stable
+    across calls, so it is not the moment ``list_objects`` ran.
     """
     store = FakeS3Store()
     store.objects["jars/seeded.jar"] = b"jar-bytes"
@@ -911,7 +902,7 @@ async def test_fake_list_objects_reports_a_store_time_no_clock_can_age() -> None
 
 
 async def test_check_reachable_raises_on_unreachable_backend() -> None:
-    """Boot-time reachability probe (issue #945): an unreachable object store
+    """Boot-time reachability probe: an unreachable object store
     must surface a RuntimeError naming the endpoint and bucket, so a
     misconfigured deployment fails fast instead of degrading silently."""
 
@@ -935,15 +926,15 @@ async def test_check_reachable_raises_on_unreachable_backend() -> None:
 
 
 async def test_check_reachable_succeeds_for_healthy_backend() -> None:
-    """A reachable object store does not raise (issue #945)."""
+    """A reachable object store does not raise."""
 
     store, storage = _store_and_storage()
     await storage.check_reachable(endpoint="http://localhost:8333", bucket="mcsdata")
 
 
 async def test_hydrate_reader_rereads_when_gc_lands_in_lease_gap() -> None:
-    """A concurrent restore flips+GCs in the window between resolving the live
-    snapshot prefix and leasing it (issue #1607). The reader must re-verify and
+    """A concurrent publish flips+GCs in the window between resolving the live
+    snapshot prefix and leasing it. The reader must re-verify and
     converge on the NEW snapshot rather than reading from a GC'd prefix."""
 
     store, storage = _store_and_storage()
@@ -959,8 +950,8 @@ async def test_hydrate_reader_rereads_when_gc_lands_in_lease_gap() -> None:
         result = await original(self, client, cid, sid)
         call_count["n"] += 1
         if call_count["n"] == 1:
-            # Between the first resolve and the lease, a concurrent restore
-            # publishes new content (flips + GCs the old snapshot prefix).
+            # Between the first resolve and the lease, a concurrent publish
+            # flips the pointer and GCs the old snapshot prefix.
             await _publish(storage, community, server, {"f": b"NEW"})
         return result
 
@@ -974,7 +965,7 @@ async def test_hydrate_reader_rereads_when_gc_lands_in_lease_gap() -> None:
 
 async def test_hydrate_skips_poisoned_root_dir_marker() -> None:
     """A pre-existing ``//.dir`` key (from a prior root make_dir) is excluded from
-    the hydrate tar so already-poisoned snapshots self-heal (issue #1944).
+    the hydrate tar so already-poisoned snapshots self-heal.
 
     The poisoned key produces a ``/.dir`` tar member (absolute path) that the
     worker's ``safeJoin`` rejects, blocking the server start permanently. The
@@ -985,7 +976,7 @@ async def test_hydrate_skips_poisoned_root_dir_marker() -> None:
     community, server = new_scope()
     await _publish(storage, community, server, {"server.properties": b"x"})
 
-    # Plant the poisoned key directly into the store (simulates the old bug).
+    # Plant the poisoned key directly into the store.
     prefix = _server_prefix(community, server)
     pointer_raw = store.objects[prefix + _POINTER]
     snapshot_prefix = json.loads(pointer_raw)["snapshot"]
@@ -1003,7 +994,7 @@ async def test_hydrate_skips_poisoned_root_dir_marker() -> None:
 async def _publish_with_poisoned_root_dir_marker(
     store: FakeS3Store, storage: ObjectStorage
 ) -> tuple[CommunityId, ServerId]:
-    """Publish a snapshot, then plant the ``//.dir`` key of issue #1944 in it."""
+    """Publish a snapshot, then plant the poisoned root ``//.dir`` key in it."""
 
     community, server = new_scope()
     await _publish(
@@ -1028,10 +1019,10 @@ async def _assert_restorable(
 
 
 async def test_backup_of_a_snapshot_with_a_poisoned_root_dir_marker_restores() -> None:
-    """Backup creation scrubs the #1944 ``//.dir`` key the way hydrate does (#3574).
+    """Backup creation scrubs the poisoned root ``//.dir`` key as hydrate does.
 
-    Copied verbatim, the key became the absolute member ``/.dir``, which the one
-    member rule (#3550) refuses, so the backup could never be restored.
+    Copied verbatim, the key would become the absolute member ``/.dir``, which the
+    member rule refuses, so the backup could never be restored.
     """
 
     store, storage = _store_and_storage()
@@ -1043,7 +1034,7 @@ async def test_backup_of_a_snapshot_with_a_poisoned_root_dir_marker_restores() -
 
 
 async def test_final_archive_of_a_poisoned_snapshot_restores() -> None:
-    """The prune's ``final.tar.gz`` scrubs the #1944 key too (#3574): it is the
+    """The prune's ``final.tar.gz`` scrubs the poisoned root key too: it is the
     recommended recovery source, so it must pass the member rule once uploaded."""
 
     store, storage = _store_and_storage()
@@ -1059,7 +1050,7 @@ async def test_final_archive_of_a_poisoned_snapshot_restores() -> None:
 
 
 async def test_listing_hides_a_poisoned_root_dir_marker() -> None:
-    """The #1944 ``//.dir`` key lists as no entry, not a nameless directory (#3574).
+    """The poisoned root ``//.dir`` key lists as no entry, not a nameless dir.
 
     The nameless directory is what the directory-download walk descended into:
     its child path is the root again, so the walk never ended.
@@ -1091,9 +1082,9 @@ def _plant_in_live_snapshot(
 async def test_listing_skips_a_legacy_empty_segment_key_with_a_warning(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A stored key with an internal empty segment (``world//extra.dat``), which
-    ingest accepted before issue #3574, is not listed as a nameless directory: the
-    listing skips it, so a walk ends, and a WARNING names the whole key."""
+    """A legacy stored key with an internal empty segment (``world//extra.dat``)
+    is not listed as a nameless directory: the listing skips it, so a walk ends,
+    and a WARNING names the whole key."""
 
     store, storage = _store_and_storage()
     community, server = new_scope()
@@ -1118,7 +1109,7 @@ async def test_backup_leaves_out_a_legacy_empty_segment_key_with_a_warning(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The backup writer leaves the same legacy key out, with a WARNING naming it,
-    rather than write a member the member rule refuses (issue #3574)."""
+    rather than write a member the member rule refuses."""
 
     store, storage = _store_and_storage()
     community, server = new_scope()
@@ -1141,8 +1132,8 @@ async def test_backup_leaves_out_a_legacy_empty_segment_key_with_a_warning(
 
 
 async def test_file_stream_rereads_when_gc_lands_in_lease_gap() -> None:
-    """Same as hydrate but for open_file_stream (issue #1607): a concurrent
-    restore in the resolve-lease gap must not yield a stale/deleted file."""
+    """Same as hydrate but for open_file_stream: a concurrent
+    publish in the resolve-lease gap must not yield a stale/deleted file."""
 
     store, storage = _store_and_storage()
     community, server = new_scope()
@@ -1166,9 +1157,6 @@ async def test_file_stream_rereads_when_gc_lands_in_lease_gap() -> None:
 
     blob = await drain(storage.open_file_stream(community, server, RelPath("f")))
     assert blob == b"NEW"
-
-
-# --- spool helpers: temp-file cleanup on stream failure (#1956) ---------------
 
 
 class _MidStreamError(Exception):
@@ -1251,12 +1239,9 @@ async def test_spool_object_unlinks_on_stream_error() -> None:
     assert not leaked, f"spool file leaked: {leaked}"
 
 
-# --- unleased read paths concurrency (issue #1953) ----------------------------
-
-
 async def test_read_file_survives_concurrent_pointer_flip() -> None:
     """read_file must not yield stale/deleted content when a concurrent publish
-    flips the pointer between resolve and get_object (issue #1953)."""
+    flips the pointer between resolve and get_object."""
 
     store, storage = _store_and_storage()
     community, server = new_scope()
@@ -1289,7 +1274,7 @@ async def test_read_file_survives_concurrent_pointer_flip() -> None:
 
 async def test_list_dir_survives_concurrent_pointer_flip() -> None:
     """list_dir must not raise NotFoundError when a concurrent publish flips
-    the pointer between resolve and list_objects (issue #1953)."""
+    the pointer between resolve and list_objects."""
 
     store, storage = _store_and_storage()
     community, server = new_scope()
@@ -1326,12 +1311,12 @@ async def test_list_dir_survives_concurrent_pointer_flip() -> None:
 async def test_retain_file_version_survives_concurrent_pointer_flip() -> None:
     """The per-server lock in retain_file_version serializes against a
     concurrent publish whose post-flip GC would otherwise delete the resolved
-    prefix between head_object and copy_object (issue #1953).
+    prefix between head_object and copy_object.
 
     Coordination: retain signals it has entered the critical section (past
     head_object), then waits for the concurrent publish to attempt completion.
     With the lock the publish is blocked and the wait times out — the prefix
-    is still intact. Without the lock (pre-fix), the publish completes and GCs
+    is still intact. Without the lock, the publish completes and GCs
     the old prefix, so copy_object would raise NotFoundError."""
 
     import asyncio
@@ -1352,7 +1337,7 @@ async def test_retain_file_version_survives_concurrent_pointer_flip() -> None:
         retain_entered.set()
         # Wait for the concurrent publish to complete. With the lock: publish
         # is blocked by the same lock, so this times out and the prefix is
-        # intact. Without the lock (pre-fix): publish completes and GCs the
+        # intact. Without the lock: publish completes and GCs the
         # old prefix, so the copy in _capture_version would crash.
         try:
             await asyncio.wait_for(publish_done.wait(), timeout=1.0)
@@ -1382,7 +1367,7 @@ async def test_backup_pack_survives_concurrent_publish_gc() -> None:
 
     Without a reader lease, the concurrent publish flips the pointer and GCs the
     old snapshot prefix (the backup source), yielding either NotFoundError or a
-    silently incomplete archive recorded HEALTHY (issue #1702).
+    silently incomplete archive recorded HEALTHY.
 
     With the lease, the publish's ``_gc_after_flip`` sees the prefix is leased
     and skips GC, so the backup reads the complete OLD content.
@@ -1435,7 +1420,7 @@ async def test_backup_pack_survives_concurrent_publish_gc() -> None:
 
 
 async def test_a_post_flip_cleanup_outage_does_not_fail_the_publish() -> None:
-    """The flip is the publish; reclaiming the leftovers is the sweep's (#3269)."""
+    """The flip is the publish; reclaiming the leftovers is the sweep's."""
 
     store = FakeS3Store()
     faults = Faults()
@@ -1463,18 +1448,14 @@ async def test_a_post_flip_cleanup_outage_does_not_fail_the_publish() -> None:
     )
 
 
-# --- single-pass restore regression (issue #1945) --------------------------------
-
-
 async def test_restore_opens_gzip_spool_exactly_once() -> None:
-    """Issue #1945: restore_backup must decompress the gzip spool in a single
+    """restore_backup must decompress the gzip spool in a single
     sequential pass, not re-open the archive per member (O(n^2)).
 
-    Patch ``tarfile.TarFile``, which the walk opens the tar with (issue #3931),
-    to count invocations on the spool path during restore. A correct
-    single-pass implementation opens the spool exactly once; the old per-member
-    implementation opened it 1 + N times (once for the member-list scan, once
-    per member).
+    Patch ``tarfile.TarFile``, which the walk opens the tar with,
+    to count invocations on the spool path during restore. A
+    single-pass walk opens the spool exactly once; a per-member one would open
+    it 1 + N times (once for the member-list scan, once per member).
     """
 
     from unittest.mock import patch
@@ -1506,8 +1487,8 @@ async def test_restore_opens_gzip_spool_exactly_once() -> None:
 
 async def test_restore_single_pass_rejects_traversal_escape() -> None:
     """The single-pass restore path must still reject hostile ``../`` members
-    as an unrestorable archive (ArchiveUnreadableError, #3237), leaving no
-    leftover staging objects (#1945)."""
+    as an unrestorable archive (ArchiveUnreadableError), leaving no
+    leftover staging objects."""
 
     store, storage = _store_and_storage()
     community, server = new_scope()
@@ -1540,9 +1521,9 @@ async def test_a_link_member_never_reaches_or_leaves_the_object_store(
 ) -> None:
     """An object is a key and bytes, so the object store has nothing to hold a
     link with: a snapshot ingest takes the archive's regular files and leaves a
-    link member behind, and a hydrate writes regular members only (issue #3371).
+    link member behind, and a hydrate writes regular members only.
     The fs adapter, which could hold one, refuses the archive instead. A backup
-    restore refuses one on both backends (issue #3550, the port contract)."""
+    restore refuses one on both backends (the port contract)."""
 
     _store, storage = _store_and_storage()
     community, server = new_scope()
@@ -1560,7 +1541,7 @@ async def test_a_link_member_never_reaches_or_leaves_the_object_store(
 
 async def test_restore_single_pass_counts_cumulative_bytes() -> None:
     """The single-pass restore path must still enforce the decompressed-bytes
-    budget across members, raising ArchiveTooLargeError (#1945, #287)."""
+    budget across members, raising ArchiveTooLargeError."""
 
     store = FakeS3Store()
     storage = ObjectStorage(
@@ -1578,7 +1559,7 @@ async def test_restore_single_pass_counts_cumulative_bytes() -> None:
 
 
 async def test_a_store_fault_while_packing_a_backup_stays_the_store_fault() -> None:
-    """A store fault while the backup writer packs (issue #3859) is reported as
+    """A store fault while the backup writer packs is reported as
     that fault, which is retried, not as ``ArchiveTooLargeError``, which is not:
     after a failure the end-of-archive marker is left out of the spool, so it
     cannot take a tar already near the cap past it."""
@@ -1598,11 +1579,10 @@ async def test_a_store_fault_while_packing_a_backup_stays_the_store_fault() -> N
 
 
 async def test_commit_refuses_when_generation_marker_removed() -> None:
-    """Issue #1704: once the generation marker is gone (as a pre-#3434 prune left
-    it), _read_generation returns 0. A late commit whose expected_base was the
-    pre-prune generation (>0) must fail with StaleGenerationError, not
-    silently resurrect the snapshot tree. The fix changes the stale check
-    from ``current > expected_base`` to ``current != expected_base``."""
+    """With the generation marker gone, _read_generation returns 0. A late commit
+    whose expected_base was the earlier generation (>0) must fail with
+    StaleGenerationError, not silently resurrect the snapshot tree: the re-check
+    refuses ``current != expected_base``, not only a higher current."""
 
     store, storage = _store_and_storage()
     community, server = new_scope()
@@ -1614,7 +1594,7 @@ async def test_commit_refuses_when_generation_marker_removed() -> None:
     handle = await storage.begin_snapshot(community, server)
     await storage.write_snapshot(handle, tar_stream({"f": b"late-upload"}))
 
-    # ...then remove the generation marker (as prune does).
+    # ...then remove the generation marker.
     generation_key = _server_prefix(community, server) + _GENERATION
     assert generation_key in store.objects
     del store.objects[generation_key]
@@ -1626,9 +1606,9 @@ async def test_commit_refuses_when_generation_marker_removed() -> None:
 async def test_commit_pruned_store_error_identifies_concurrent_delete(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Issue #921: a post-prune commit refusal must be identifiable as a concurrent
+    """A post-prune commit refusal must be identifiable as a concurrent
     delete, not a generic "generation advanced". A concurrent prune advances the
-    generation and deletes the pointer (#3434) — the unambiguous prune signature. The
+    generation and deletes the pointer — the unambiguous prune signature. The
     commit raises PrunedStoreError, a StaleGenerationError subclass, so the edge can
     map it to a distinct code while any existing ``except StaleGenerationError``
     still catches it."""
@@ -1664,7 +1644,7 @@ async def _commit_racing_prune(
     *,
     fail_cleanup: bool = False,
 ) -> tuple[CommunityId, ServerId, list[str]]:
-    """Drive issue #3512's interleaving of a commit's copy with a delete's prune.
+    """Drive an interleaving of a commit's copy with a delete's prune.
 
     The prune deletes ``snapshots/`` while the commit's first staged object is still
     being copied; that copy then lands, the prune deletes ``incoming/``, and the
@@ -1739,7 +1719,7 @@ def _snapshot_keys(
 async def test_copy_failing_after_prune_removes_the_objects_it_copied(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Issue #3512: the object the in-flight copy wrote after the prune deleted
+    # The object the in-flight copy wrote after the prune deleted
     # snapshots/ is removed with the failed copy, not stranded for a pruned server.
     # The commit still answers the prune (409 deleted_during_upload) and releases
     # its staging lease.
@@ -1754,7 +1734,7 @@ async def test_copy_failing_after_prune_removes_the_objects_it_copied(
 async def test_copy_cleanup_failure_keeps_the_original_error(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # Issue #3512: a cleanup that fails is logged and left to the sweep; it never
+    # A cleanup that fails is logged and left to the sweep; it never
     # replaces the error the copy raised (asserted by the helper).
     store, storage = _store_and_storage()
 
@@ -1772,7 +1752,7 @@ async def test_copy_cleanup_failure_keeps_the_original_error(
 async def test_sweep_reclaims_a_copy_leftover_of_a_pruned_server(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Issue #3512 backstop: a copy whose cleanup failed leaves its objects under
+    # Backstop: a copy whose cleanup failed leaves its objects under
     # snapshots/ of a server the prune left with no pointer. Nothing names that
     # prefix, so the sweep reclaims it.
     store, storage = _store_and_storage()
@@ -1786,9 +1766,6 @@ async def test_sweep_reclaims_a_copy_leftover_of_a_pruned_server(
 
     assert _snapshot_keys(store, community, server) == []
     assert _server_prefix(community, server) + "final.tar.gz" in store.objects
-
-
-# --- restore: the generation leads the flip (issue #3564) -------------------
 
 
 async def _faulty_store_with_a_corrupt_backup() -> tuple[
@@ -1876,8 +1853,8 @@ async def test_a_restore_pointer_write_that_fails_leaves_the_prior_world_ahead()
 ):
     # The generation already advanced when the flip fails. The prior world is
     # still live under the new generation: every holder of generation 1 hydrates
-    # it rather than skipping, and the restore sentinel refuses worker-a's
-    # in-flight publish from generation 1.
+    # it rather than skipping, and worker-a's in-flight publish from generation 1
+    # is refused.
     (
         storage,
         faults,
@@ -2008,10 +1985,9 @@ async def test_an_unconfirmable_pointer_write_reports_an_unknown_publication() -
 
 @pytest.mark.parametrize("walk", ["snapshot-ingest", "backup-health"])
 async def test_a_member_walk_allocates_what_a_small_member_holds(walk: str) -> None:
-    # A member's data is read a part at a time, at most what is left of it
-    # (issue #3989): ``tarfile``'s member reader allocates the size it is asked
-    # for before it reads, so asking for a whole part cost each 1-byte member
-    # 8 MiB.
+    # A member's data is read a part at a time, at most what is left of it:
+    # ``tarfile``'s member reader allocates the size it is asked for before it
+    # reads, so asking for a whole part would cost each 1-byte member 8 MiB.
     _store, storage = _store_and_storage()
     community, server = new_scope()
     files = {f"world/f{i}.txt": b"x" for i in range(8)}
@@ -2037,8 +2013,8 @@ async def test_a_member_walk_allocates_what_a_small_member_holds(walk: str) -> N
 async def test_the_backup_writer_holds_a_chunk_of_a_member_not_the_member(
     tmp_path: Path,
 ) -> None:
-    # Issue #4816: the writer read each object's whole body into memory before it
-    # added the member, so a backup's peak grew with the largest file.
+    # The writer streams each object's body into its member, so a backup's peak
+    # does not grow with the largest file.
     mib = 1024 * 1024
     count = 64
     obj = S3Object(

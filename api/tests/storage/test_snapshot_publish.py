@@ -73,12 +73,12 @@ async def _publish(
     await storage.commit_snapshot(handle, publisher=publisher)
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 async def test_generation_and_publisher_share_one_atomic_marker(
     tmp_path: Path,
 ) -> None:
-    # Issue #847: the generation and the publishing Worker id are written as ONE
+    # The generation and the publishing Worker id are written as ONE
     # atomic marker, not two separate files. A crash between two separate writes could
     # leave the PREVIOUS publisher attributed to the NEW generation, which would invert
     # the publish-time guard. Asserting a single ``generation`` marker (no separate
@@ -104,8 +104,8 @@ async def test_generation_and_publisher_share_one_atomic_marker(
     assert await storage.current_generation(community, server) == 1
     assert await storage.current_publisher(community, server) == "worker-a"
 
-    # A publish with no declared id writes the generation alone (no publisher line),
-    # so the guard stays permissive — still a single marker, never a stale id.
+    # A publish with no declared id writes the generation alone (no publisher line):
+    # still a single marker, never a stale id.
     await _publish(storage, community, server, {"server.properties": b"c=d"})
     assert (server_root / "generation").read_text().splitlines() == ["2"]
     assert await storage.current_publisher(community, server) is None
@@ -122,7 +122,7 @@ async def test_commit_publishes_current_symlink_to_a_snapshot(tmp_path: Path) ->
     )
     link = server_root / "current"
     assert link.is_symlink()
-    # current -> snapshots/<id>/ (relative target, Section 4.2)
+    # current -> snapshots/<id>/, a relative target (STORAGE.md Section 4.2)
     target = os.readlink(link)
     assert target.startswith("snapshots" + os.sep)
     assert (server_root / target).is_dir()
@@ -157,8 +157,8 @@ async def test_hydrate_yields_are_bounded_by_the_fs_chunk(tmp_path: Path) -> Non
     storage = FsStorage(tmp_path)
     community, server = new_scope()
     # A large non-region payload: the multi-chunk streaming behaviour under test is
-    # unrelated to file type, and a ``.mca`` name would now trip the publish
-    # integrity gate (issue #739) on this garbage-byte fixture.
+    # unrelated to file type, and a ``.mca`` name would trip the publish
+    # integrity gate on this garbage-byte fixture.
     big = {"world/region.dat": b"x" * (3 * _CHUNK)}
 
     async def _coarse() -> AsyncIterator[bytes]:
@@ -175,7 +175,7 @@ async def test_hydrate_yields_are_bounded_by_the_fs_chunk(tmp_path: Path) -> Non
     assert read_tar(b"".join(chunks)) == big
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 async def test_second_publish_supersedes_and_reclaims_old_snapshot(
     tmp_path: Path,
@@ -196,12 +196,12 @@ async def test_second_publish_supersedes_and_reclaims_old_snapshot(
     assert read_tar(blob) == {"f": b"v2"}
 
 
-# 18 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 18 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(18 * 10 + 30)
 async def test_a_failed_reclaim_after_a_forced_restore_leaves_it_to_the_sweep(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The restore published before it reclaims the prior snapshot (issue #3269).
+    """The restore published before it reclaims the prior snapshot.
 
     A fault reclaiming it is logged rather than raised, so the forced restore
     still returns its report, and the sweep reclaims the tree later.
@@ -259,9 +259,9 @@ async def test_abort_discards_staging_and_leaves_current_untouched(
 async def test_corrupt_region_refusal_keeps_current_link_and_cleans_staging(
     tmp_path: Path,
 ) -> None:
-    """fs realization of the integrity-gate refusal (issue #739): the ``current``
+    """fs realization of the integrity-gate refusal: the ``current``
     symlink still resolves to the last good snapshot directory and the corrupt
-    staging dir is cleaned (last-known-good retention, #703). The refusal and its
+    staging dir is cleaned (last-known-good retention). The refusal and its
     report are the shared contract (``test_port_contract.py``).
     """
 
@@ -286,14 +286,14 @@ async def test_corrupt_region_refusal_keeps_current_link_and_cleans_staging(
     assert not incoming.exists() or not any(incoming.iterdir())
 
 
-# 13 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 13 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(13 * 10 + 30)
 async def test_missing_region_refusal_keeps_current_link_and_cleans_staging(
     tmp_path: Path,
 ) -> None:
-    """fs realization of the missing-region refusal (issue #854): the ``current``
+    """fs realization of the missing-region refusal: the ``current``
     symlink still resolves to the prior snapshot directory and the staging dir is
-    cleaned (#703). The refusal, its report, and the unchanged hydrate are the
+    cleaned. The refusal, its report, and the unchanged hydrate are the
     shared contract (``test_port_contract.py``).
     """
 
@@ -341,14 +341,14 @@ async def _put_backup(
     return await storage.put_backup(community, server, _stream())
 
 
-# 10 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 10 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(10 * 10 + 30)
 async def test_restore_refusal_keeps_current_link_and_cleans_staging(
     tmp_path: Path,
 ) -> None:
-    """fs realization of the restore-gate refusal (issue #743): the restore staging
+    """fs realization of the restore-gate refusal: the restore staging
     is cleaned and ``current`` still resolves to the prior good snapshot directory —
-    the publish never runs (last-known-good, #703). The refusal, its report, and the
+    the publish never runs (last-known-good). The refusal, its report, and the
     unchanged hydrate are the shared contract (``test_port_contract.py``).
     """
 
@@ -358,8 +358,8 @@ async def test_restore_refusal_keeps_current_link_and_cleans_staging(
         storage, community, server, {"world/region/r.0.0.mca": healthy_region_bytes()}
     )
     good_live = snapshot_dir(tmp_path, community, server)
-    # The restore gate runs in live mode (issue #923), so use a tear the live rule
-    # still catches (a location entry past EOF), not a mere unaligned size.
+    # A location entry past EOF: a tear every gate flags, unlike a merely
+    # unaligned size.
     key = await _put_backup(
         storage,
         community,
@@ -401,8 +401,6 @@ async def test_write_snapshot_rejects_symlink_escape_member(tmp_path: Path) -> N
     assert staging_links == []
 
 
-# --- link members (issue #3371) ---------------------------------------------
-#
 # The Worker's hydrate refuses a hard-link or symlink member outright, so a store
 # that held a link would hand out an archive no Worker can unpack, on every
 # hydrate of that server. The fs store therefore takes in and gives out plain
@@ -457,7 +455,7 @@ def _tar_with_directory_member(mode: Literal["w", "w:gz"]) -> bytes:
     return buf.getvalue()
 
 
-# 16 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 16 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(16 * 10 + 30)
 async def test_snapshot_and_restore_keep_a_directory_member(tmp_path: Path) -> None:
     # Refusing link members must not refuse the other bodiless member kind.
@@ -504,9 +502,8 @@ async def test_restore_refuses_a_backup_with_a_contained_link_member(
 async def test_restore_of_a_backup_with_an_escaping_link_is_unreadable_too(
     tmp_path: Path,
 ) -> None:
-    # The same translation covers what ``data`` itself refuses: a member that is
-    # unsafe rather than merely a link used to leave restore as a raw tarfile
-    # error.
+    # The same translation covers what the ``data`` filter itself refuses: a
+    # member that is unsafe, not merely a link.
     storage = FsStorage(tmp_path)
     community, server = new_scope()
     await _publish(storage, community, server, {"keep.txt": b"prior"})
@@ -584,10 +581,10 @@ def _prune_server_root(
     )
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 async def test_prune_packs_final_targz_and_drops_the_tree(tmp_path: Path) -> None:
-    # fs realization of the DeleteServer reclaim (#777): current/ is packed into
+    # fs realization of the DeleteServer reclaim: current/ is packed into
     # final.tar.gz at the server root and the working-set tree is removed.
     storage = FsStorage(tmp_path)
     community, server = new_scope()
@@ -610,7 +607,7 @@ async def test_prune_failclosed_keeps_tree_when_pack_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # If packing raises, the working-set tree is left intact and the error
-    # propagates — a failed delete never silently loses the latest state (#777).
+    # propagates — a failed delete never silently loses the latest state.
     storage = FsStorage(tmp_path)
     community, server = new_scope()
     await _publish(storage, community, server, {"world/level.dat": b"w"})
@@ -635,11 +632,10 @@ async def test_prune_failclosed_keeps_tree_when_pack_fails(
 async def test_commit_refuses_when_generation_marker_removed(
     tmp_path: Path,
 ) -> None:
-    # Issue #1704: once the generation marker is gone (as a pre-#3434 prune left
-    # it), _read_generation returns 0. A late commit whose expected_base was the
-    # pre-prune generation (>0) must fail with StaleGenerationError, not
-    # silently resurrect the snapshot tree. The fix changes the stale check
-    # from ``current > expected_base`` to ``current != expected_base``.
+    # With the generation marker gone, _read_generation returns 0. A late commit
+    # whose expected_base was the earlier generation (>0) must fail with
+    # StaleGenerationError, not silently resurrect the snapshot tree: the
+    # re-check refuses ``current != expected_base``, not only a higher current.
     storage = FsStorage(tmp_path)
     community, server = new_scope()
     await _publish(storage, community, server, {"f": b"v1"})
@@ -650,7 +646,7 @@ async def test_commit_refuses_when_generation_marker_removed(
     handle = await storage.begin_snapshot(community, server)
     await storage.write_snapshot(handle, tar_stream({"f": b"late-upload"}))
 
-    # ...then remove the generation marker (as prune does).
+    # ...then remove the generation marker.
     root = _prune_server_root(tmp_path, community, server)
     marker = root / "generation"
     assert marker.is_file()
@@ -660,14 +656,14 @@ async def test_commit_refuses_when_generation_marker_removed(
         await storage.commit_snapshot(handle, expected_base=base)
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 async def test_commit_pruned_store_error_identifies_concurrent_delete(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Issue #921: a post-prune commit refusal must be identifiable as a concurrent
+    # A post-prune commit refusal must be identifiable as a concurrent
     # delete, not a generic "generation advanced". A concurrent prune advances the
-    # generation and unlinks ``current`` (#3434) — the unambiguous prune signature.
+    # generation and unlinks ``current`` — the unambiguous prune signature.
     # The commit raises PrunedStoreError, a StaleGenerationError subclass, so the
     # edge can map it to a distinct code while any existing
     # ``except StaleGenerationError`` still catches it.
@@ -698,11 +694,11 @@ async def test_commit_pruned_store_error_identifies_concurrent_delete(
         await storage.commit_snapshot(handle, expected_base=base)
 
 
-# 13 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 13 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(13 * 10 + 30)
 async def test_missing_region_gate_runs_under_server_lock(tmp_path: Path) -> None:
-    """TOCTOU regression (issue #921 item 2): check_missing_regions must run inside
-    the per-server publish lock, not before it.
+    """check_missing_regions must run inside the per-server publish lock, not
+    before it.
 
     Monkeypatch ``check_missing_regions`` to probe whether the server lock is held
     at call time: a non-blocking ``acquire()`` that returns ``False`` proves the gate
@@ -759,9 +755,6 @@ async def test_missing_region_gate_runs_under_server_lock(tmp_path: Path) -> Non
         monkeypatch.undo()
 
 
-# --- restore: the generation leads the flip (issue #3564) -------------------
-
-
 async def _store_with_a_corrupt_backup(
     tmp_path: Path,
 ) -> tuple[FsStorage, CommunityId, ServerId, BackupKey, bytes]:
@@ -813,7 +806,7 @@ async def _commit_tagged(
     )
 
 
-# 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(14 * 10 + 30)
 async def test_a_restore_whose_marker_write_fails_publishes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -838,15 +831,15 @@ async def test_a_restore_whose_marker_write_fails_publishes_nothing(
     assert await storage.current_publisher(community, server) == "worker-a"
 
 
-# 22 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 22 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(22 * 10 + 30)
 async def test_a_restore_whose_flip_fails_leaves_the_prior_world_ahead(
     tmp_path: Path,
 ) -> None:
     # The generation already advanced when the flip fails. The prior world is
     # still live under the new generation: every holder of generation 1 hydrates
-    # it rather than skipping, and the restore sentinel refuses worker-a's
-    # in-flight publish from generation 1.
+    # it rather than skipping, and worker-a's in-flight publish from generation 1
+    # is refused.
     storage, community, server, key, _ = await _store_with_a_corrupt_backup(tmp_path)
     storage._seam = CrashAt(PublishPhase.AFTER_MOVE)
 
@@ -862,7 +855,7 @@ async def test_a_restore_whose_flip_fails_leaves_the_prior_world_ahead(
         await _commit_tagged(storage, community, server, b"stale", expected_base=1)
 
 
-# 31 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 31 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(31 * 10 + 30)
 async def test_a_fault_after_the_restore_flip_reports_the_publish(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -128,10 +128,10 @@ class _RaisingAbortClient:
 
 
 async def test_abort_multipart_upload_swallows_no_such_upload() -> None:
-    # Idempotent abort (issue #916): real S3/MinIO raise NoSuchUpload for an already
-    # aborted/completed upload id, but the Port documents abort as a no-op there. The
-    # real client must translate NoSuchUpload to a no-op (mirroring the fake), so a
-    # complete-vs-abort race in a (future periodic) sweep does not crash.
+    # Real S3/MinIO raise NoSuchUpload for an already aborted/completed upload id,
+    # but ``S3Client.abort_multipart_upload`` is idempotent. The real client must
+    # translate NoSuchUpload to a no-op (mirroring the fake), so a complete-vs-abort
+    # race in the sweep does not crash.
     raising = _RaisingAbortClient("NoSuchUpload")
     client = _Aioboto3S3Client(raising, "bucket")
 
@@ -142,7 +142,7 @@ async def test_abort_multipart_upload_swallows_no_such_upload() -> None:
 
 async def test_abort_multipart_upload_reraises_other_client_errors() -> None:
     # A real failure (e.g. AccessDenied) must NOT be swallowed: only NoSuchUpload is
-    # the idempotent no-op (issue #916).
+    # the idempotent no-op.
     raising = _RaisingAbortClient("AccessDenied")
     client = _Aioboto3S3Client(raising, "bucket")
 
@@ -178,13 +178,11 @@ async def _one_part() -> AsyncIterator[bytes]:
 
 
 async def test_upload_multipart_cleanup_abort_no_such_upload_surfaces() -> None:
-    # Complete-vs-abort race (issue #935): the original complete failure (e.g. a
-    # periodic sweep aborted the upload, so complete returns NoSuchUpload) must
-    # surface — NOT be masked by the cleanup abort's own NoSuchUpload. Routing cleanup
-    # through the translated idempotent abort makes that abort a no-op, so the original
-    # error wins. NoSuchUpload is not a backend fault, so it escapes as itself
-    # (issue #4817) — the ORIGINAL complete error, proving the cleanup abort did not
-    # mask it. ``operation_name`` distinguishes the two errors.
+    # Complete-vs-abort race: the original complete failure (e.g. a periodic sweep
+    # aborted the upload, so complete returns NoSuchUpload) must surface — NOT be
+    # masked by the cleanup abort's own NoSuchUpload. Routing cleanup through the
+    # translated idempotent abort makes that abort a no-op, so the original error
+    # wins. NoSuchUpload is not a backend fault, so it escapes as itself.
     complete_error = ClientError(
         {"Error": {"Code": "NoSuchUpload"}}, "CompleteMultipartUpload"
     )
@@ -201,8 +199,8 @@ async def test_upload_multipart_cleanup_abort_no_such_upload_surfaces() -> None:
 async def test_upload_multipart_cleanup_abort_other_error_does_not_mask() -> None:
     # If the cleanup abort fails with a DIFFERENT error (e.g. AccessDenied), the
     # original upload error must still win — the orphan upload is recoverable by the
-    # sweep, masking the cause is not (issue #935). The escaping type is the translated
-    # ObjectStoreUnavailableError (issue #2270) whose ``__cause__`` is the original
+    # sweep, masking the cause is not. The escaping type is the translated
+    # ObjectStoreUnavailableError whose ``__cause__`` is the original
     # complete error, not the cleanup abort's AccessDenied.
     complete_error = _service_error("CompleteMultipartUpload", 500, "InternalError")
     upload = _UploadClient(complete_error, "AccessDenied")
@@ -220,7 +218,7 @@ class _UploadPartRaisingClient:
 
     ``create_multipart_upload`` and the cleanup ``abort_multipart_upload`` succeed, so
     the error under test is exactly the ``UploadPart`` failure the adapter must
-    translate (issue #2270 — the 2026-07-23 SeaweedFS ``UploadPart`` incident)."""
+    translate."""
 
     def __init__(self, error: BaseException) -> None:
         self._error = error
@@ -237,8 +235,8 @@ class _UploadPartRaisingClient:
 
 
 async def test_upload_multipart_translates_client_error_on_upload_part() -> None:
-    # The 2026-07-23 incident: SeaweedFS returns an HTTP 500 ``InternalError`` on
-    # UploadPart. The raw botocore ``ClientError`` must NOT cross the Storage Port
+    # SeaweedFS can answer UploadPart with an HTTP 500 ``InternalError``. The raw
+    # botocore ``ClientError`` must NOT cross the Storage Port
     # boundary (the object-store adapter's contract): it is translated to
     # ObjectStoreUnavailableError so upstream receives a typed, categorizable storage
     # error instead of an untranslated third-party exception. The original error is
@@ -266,7 +264,7 @@ async def test_upload_multipart_translates_transport_errors(
     error: BaseException,
 ) -> None:
     # A connection/timeout transport failure mid-upload is likewise a botocore type
-    # that must not cross the boundary (issue #2270): it is translated to
+    # that must not cross the boundary: it is translated to
     # ObjectStoreUnavailableError, preserving the transport error as the cause.
     upload = _UploadPartRaisingClient(error)
     client = _Aioboto3S3Client(upload, "bucket")
@@ -289,7 +287,7 @@ class _CreateRaisingClient:
 
 async def test_upload_multipart_translates_client_error_on_create() -> None:
     # A backend failure initiating the multipart upload (CreateMultipartUpload) is
-    # translated too (issue #2270); there is no upload id yet, so no cleanup abort.
+    # translated too; there is no upload id yet, so no cleanup abort.
     error = _service_error("CreateMultipartUpload", 500, "InternalError")
     client = _Aioboto3S3Client(_CreateRaisingClient(error), "bucket")
 
@@ -301,7 +299,7 @@ async def test_upload_multipart_translates_client_error_on_create() -> None:
 
 async def test_list_multipart_uploads_reads_initiated_when_present() -> None:
     # The S3 ``Initiated`` timestamp drives the sweep's age threshold; when the
-    # backend supplies it, it is read verbatim (issue #903).
+    # backend supplies it, it is read verbatim.
     initiated = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
     client = _Aioboto3S3Client(
         _ListUploadsClient(
@@ -317,7 +315,7 @@ async def test_list_multipart_uploads_reads_initiated_when_present() -> None:
 
 
 async def test_list_multipart_uploads_ages_via_parts_when_initiated_missing() -> None:
-    # SeaweedFS (issue #702/#934 validation) returns ListMultipartUploads entries
+    # SeaweedFS 4.33 returns ListMultipartUploads entries
     # WITHOUT the optional ``Initiated`` field but DOES return per-part
     # ``LastModified`` from ListParts. The adapter must age-gate the upload by the
     # NEWEST part's LastModified so an old crash-orphan is still reclaimed by the
@@ -410,8 +408,6 @@ class _RaisingListClient:
         raise _client_error(self._code)
 
 
-# --- Bucketless store reads as empty/not-found (issue #946) ------------------
-#
 # SeaweedFS auto-creates the bucket on first WRITE, so on a fresh deployment every
 # READ raises NoSuchBucket before any bucket exists. Empirically (SeaweedFS 4.33):
 # ListObjectsV2 / GetObject / ListMultipartUploads / ListParts all surface
@@ -481,7 +477,7 @@ class _PagesClient:
 async def test_first_key_reads_one_default_size_page_and_stops_at_a_key() -> None:
     # The store's own page size, not a one-key window: a store that spends a small
     # window on emptied directories reports none of the keys behind them (SeaweedFS
-    # 4.33, issue #3886).
+    # 4.33).
     double = _PagesClient(
         [
             {
@@ -582,8 +578,8 @@ class _ThreePagePaginator:
 
 
 async def test_check_reachable_makes_one_bounded_request() -> None:
-    # The boot probe (issue #945) asks only whether the store answers. A full
-    # listing cost one request per page of the bucket (issue #3949).
+    # The boot probe asks only whether the store answers: one request, not one per
+    # page of the bucket.
     double = _ThreePageBucketClient()
 
     @asynccontextmanager
@@ -604,7 +600,7 @@ async def test_list_multipart_uploads_no_such_bucket_returns_empty() -> None:
 
 
 async def test_effective_initiated_survives_parts_no_such_bucket_race() -> None:
-    # Defense-in-depth uniformity (issue #946): if the bucket vanishes between the
+    # Defense-in-depth uniformity: if the bucket vanishes between the
     # ListMultipartUploads that listed an upload and the missing-``Initiated`` fallback
     # ListParts, NoSuchBucket must be treated as "now" (never aborted this sweep)
     # rather than crashing the sweep — mirroring the NoSuchUpload race handling.
@@ -622,9 +618,6 @@ async def test_effective_initiated_survives_parts_no_such_bucket_race() -> None:
     assert uploads[0].initiated >= before
 
 
-# --- copy_object NotFound translation (issue #1953) -----------------------
-
-
 class _CopyRaisingClient:
     """An aioboto3-client double whose ``copy_object`` raises a ClientError."""
 
@@ -637,26 +630,20 @@ class _CopyRaisingClient:
 
 @pytest.mark.parametrize("code", ["404", "NoSuchKey", "NotFound"])
 async def test_copy_object_translates_not_found(code: str) -> None:
-    """copy_object must translate the same error codes as get_object (#1953)."""
+    """copy_object must translate the same error codes as get_object."""
 
     client = _Aioboto3S3Client(_CopyRaisingClient(code), "bucket")
     with pytest.raises(NotFoundError):
         await client.copy_object("src/key", "dst/key")
 
 
-# --- Read-path backend-fault translation (issues #2376, #2378) -------------
-#
-# The write paths translate a backend/transport failure; the read paths did not, so
-# an outage at request initiation leaked a raw botocore type across the Storage Port
-# (#2376) and made the edge's 503 unreachable on the read routes (#2378).
-#
 # These drive REAL botocore errors through ``_Aioboto3S3Client``. The seam tests one
 # layer up fake an already-typed error on an ``FsStorage`` subclass, which is exactly
 # why they cannot catch a regression here.
 #
 # Only a 5xx or a transport failure is an outage: a bare ``ClientError`` would sweep
 # in a 403 ``AccessDenied``, a standing misconfiguration that must stay loud rather
-# than read as "retry". The writes apply the same rule (issue #4817).
+# than read as "retry". The writes apply the same rule.
 
 
 def _service_error(operation: str, status: int, code: str) -> ClientError:
@@ -722,9 +709,8 @@ _READ_CALLS: dict[str, Callable[[_Aioboto3S3Client], Awaitable[object]]] = {
 @pytest.mark.parametrize("operation", sorted(_READ_CALLS))
 async def test_read_translates_backend_5xx(operation: str) -> None:
     # The store answered, but with a fault of its own (the SeaweedFS HTTP 500
-    # ``InternalError`` shape of the 2026-07-23 incident, on a read this time). That is
-    # the transient condition the edge reports as 503, so it must not cross the Port
-    # as a raw botocore type.
+    # ``InternalError`` shape). That is the transient condition the edge reports as
+    # 503, so it must not cross the Port as a raw botocore type.
     error = _service_error("GetObject", 500, "InternalError")
     client = _Aioboto3S3Client(_RaisingReadClient(error), "bucket")
 
@@ -732,7 +718,7 @@ async def test_read_translates_backend_5xx(operation: str) -> None:
         await _READ_CALLS[operation](client)
 
     assert excinfo.value.__cause__ is error
-    # The store answered, so it is reachable: not the narrower type (issue #3871).
+    # The store answered, so it is reachable: not the narrower type.
     assert not isinstance(excinfo.value, StorageUnreachableError)
 
 
@@ -749,8 +735,8 @@ async def test_read_translates_transport_errors(
     operation: str, error: BaseException
 ) -> None:
     # The request never got a usable response back — connection refused, or a
-    # connect/read timeout at request initiation (issue #2376). Same verdict, in
-    # its narrower form: the store gave no answer at all (issue #3871).
+    # connect/read timeout at request initiation. Same verdict, in its narrower
+    # form: the store gave no answer at all.
     client = _Aioboto3S3Client(_RaisingReadClient(error), "bucket")
 
     with pytest.raises(ObjectStoreUnreachableError) as excinfo:
@@ -762,7 +748,7 @@ async def test_read_translates_transport_errors(
 
 @pytest.mark.parametrize("operation", sorted(_READ_CALLS))
 async def test_read_reraises_non_transient_refusal(operation: str) -> None:
-    # The care issue #2376 names: a ``ClientError`` carrying real semantics must keep
+    # A ``ClientError`` carrying real semantics must keep
     # them. A 403 ``AccessDenied`` is a standing credential/policy misconfiguration —
     # retrying it never succeeds, so classifying it as a backend outage would both
     # mislead the operator and tell every client to retry forever.
@@ -773,13 +759,11 @@ async def test_read_reraises_non_transient_refusal(operation: str) -> None:
         await _READ_CALLS[operation](client)
 
 
-# --- Single-object write translation (issue #2273) -------------------------
-#
 # put_object / delete_object are single-object writes (no multipart abort to run),
 # so they are simpler than upload_multipart but carry the same Storage Port contract:
 # a botocore transport/backend failure must not cross the boundary as a raw type, so
 # it is translated to ObjectStoreUnavailableError with the original as the ``__cause__``
-# -- mirroring the upload_multipart translation (#2270). A botocore *usage* error is
+# -- mirroring the upload_multipart translation. A botocore *usage* error is
 # deliberately NOT caught (it is not in ``_TRANSPORT_FAILURE_ERRORS``).
 
 
@@ -802,7 +786,7 @@ class _RaisingWriteClient:
 
 async def test_put_object_translates_client_error() -> None:
     # A backend service failure on PutObject (e.g. a SeaweedFS HTTP 500) must not cross
-    # the Storage Port as a raw botocore type; it is translated (issue #2273).
+    # the Storage Port as a raw botocore type; it is translated.
     error = _service_error("PutObject", 500, "InternalError")
     client = _Aioboto3S3Client(_RaisingWriteClient(error), "bucket")
 
@@ -813,9 +797,9 @@ async def test_put_object_translates_client_error() -> None:
 
 
 async def test_delete_object_translates_client_error() -> None:
-    # A backend service failure on DeleteObject is translated too (issue #2273).
+    # A backend service failure on DeleteObject is translated too.
     # The store answered, so it is reachable: a GC pass skips this one key and
-    # goes on, rather than ending (issue #3871).
+    # goes on, rather than ending.
     error = _service_error("DeleteObject", 500, "InternalError")
     client = _Aioboto3S3Client(_RaisingWriteClient(error), "bucket")
 
@@ -836,7 +820,7 @@ async def test_delete_object_translates_client_error() -> None:
 )
 async def test_put_object_translates_transport_errors(error: BaseException) -> None:
     # A connection/timeout transport failure on PutObject is a botocore type that must
-    # not cross the boundary (issue #2273); it is translated with the error as cause.
+    # not cross the boundary; it is translated with the error as cause.
     client = _Aioboto3S3Client(_RaisingWriteClient(error), "bucket")
 
     with pytest.raises(ObjectStoreUnavailableError) as excinfo:
@@ -854,9 +838,9 @@ async def test_put_object_translates_transport_errors(error: BaseException) -> N
     ],
 )
 async def test_delete_object_translates_transport_errors(error: BaseException) -> None:
-    # A connection/timeout transport failure on DeleteObject is likewise translated
-    # (issue #2273), preserving the transport error as the cause. The store gave
-    # no answer at all, so it is the narrower type a GC pass ends on (issue #3871).
+    # A connection/timeout transport failure on DeleteObject is likewise translated,
+    # preserving the transport error as the cause. The store gave
+    # no answer at all, so it is the narrower type a GC pass ends on.
     client = _Aioboto3S3Client(_RaisingWriteClient(error), "bucket")
 
     with pytest.raises(ObjectStoreUnreachableError) as excinfo:
@@ -877,8 +861,8 @@ async def test_delete_object_failure_names_its_key_escaped(
     error: BaseException,
 ) -> None:
     # A GC pass logs a failed delete with this error in its traceback, and a key
-    # stored before the resource-pack upload refused control characters carries
-    # them (issue #3907): raw, its newline would start a line of its own.
+    # stored before the resource-pack upload refused control characters may carry
+    # them: raw, its newline would start a line of its own.
     key = "resource-packs/p/x\nINFO forged\x1b[2J.zip"
     client = _Aioboto3S3Client(_RaisingWriteClient(error), "bucket")
 
@@ -902,7 +886,7 @@ _WRITE_CALLS: dict[str, Callable[[_Aioboto3S3Client], Awaitable[object]]] = {
 async def test_write_keeps_a_refusal_and_translates_a_backend_fault(
     operation: str,
 ) -> None:
-    # The read paths' rule holds on the writes too (issue #4817, STORAGE.md
+    # The read paths' rule holds on the writes too (STORAGE.md
     # Section 3 "Outages"). A 403 ``AccessDenied`` is a standing credential or
     # policy fault: it stays the raw error, which the API answers 500, because
     # a 503 would invite a retry that never succeeds. A 5xx is the store's own
@@ -999,7 +983,7 @@ async def test_a_failure_names_its_key_escaped(
 ) -> None:
     # The message reaches a log only in a traceback, which keeps its line breaks:
     # a raw newline in a key stored before the resource-pack upload refused
-    # control characters would start a line of its own there (issue #3922).
+    # control characters would start a line of its own there.
     key = "resource-packs/p/x\nINFO forged\x1b[2J.zip"
     client = _Aioboto3S3Client(_RaisingKeyedCallsClient(error), "bucket")
 
@@ -1007,9 +991,6 @@ async def test_a_failure_names_its_key_escaped(
         await call(client, key)
 
     assert repr(key) in str(excinfo.value)
-
-
-# --- put_object_if_absent: the owner-marker claim (issue #3870) -----------
 
 
 class _ConditionalPutClient:
@@ -1076,9 +1057,6 @@ async def test_put_object_if_absent_translates_backend_failures() -> None:
     assert excinfo.value.__cause__ is error
 
 
-# --- Explicit, settings-sourced timeouts + retries (issue #2249) -----------
-
-
 async def test_factory_builds_client_with_settings_sourced_timeouts_and_retries() -> (
     None
 ):
@@ -1109,12 +1087,11 @@ async def test_factory_builds_client_with_settings_sourced_timeouts_and_retries(
         assert config.retries["total_max_attempts"] == 3
 
 
-# --- Body-read translation (issue #2371) ------------------------------------
-#
 # The backup readability probe can only tell a store outage from damaged bytes if a
 # body torn down mid-stream arrives as a typed storage outcome. These tests pin that
-# against the shapes the REAL stack raises, verified end to end by the socket test
-# at the bottom: an enumeration of botocore's ``ClientError`` / ``ConnectionError`` /
+# against the shapes the REAL stack raises, verified end to end by
+# ``test_short_body_over_a_real_socket_is_translated``: an enumeration of botocore's
+# ``ClientError`` / ``ConnectionError`` /
 # ``HTTPClientError`` catches NONE of the short-body shapes, because aiohttp's
 # ``ClientPayloadError`` is a sibling of ``ClientConnectionError`` (so aiobotocore's
 # ``StreamingBody.read`` never maps it) and botocore's ``IncompleteReadError`` is a
@@ -1153,8 +1130,7 @@ async def _drain_body(body: _RaisingBody) -> int:
         # aiobotocore's own short-body signal, raised by _verify_content_length when
         # the stream reaches EOF having read fewer bytes than Content-Length declared.
         IncompleteReadError(actual_bytes=40000, expected_bytes=100000000),
-        # The one shape aiobotocore DOES map (a dropped connection); kept so the
-        # already-covered path cannot regress while the new ones are added.
+        # A shape aiobotocore DOES map (a dropped connection).
         ResponseStreamingError(error="connection reset"),
     ],
     ids=["aiohttp-payload", "botocore-incomplete-read", "response-streaming"],
@@ -1172,12 +1148,10 @@ async def test_body_read_failure_is_translated(error: BaseException) -> None:
 async def test_short_body_over_a_real_socket_is_translated() -> None:
     """End-to-end through the REAL aioboto3/aiobotocore/aiohttp stack: a server that
     declares a large ``Content-Length`` and tears the connection down partway through
-    the body — the reported deployment signature (issue #2371).
+    the body.
 
-    This is the test that would have caught the round-1 defect, where the translation
-    enumerated botocore types and the raw ``aiohttp.ClientPayloadError`` escaped. It
-    drives the actual client rather than a double, so it stays honest if aiobotocore's
-    or aiohttp's exception taxonomy shifts under us.
+    It drives the actual client rather than a double, so it stays honest if
+    aiobotocore's or aiohttp's exception taxonomy shifts under us.
     """
 
     declared = 100_000_000
@@ -1224,8 +1198,6 @@ async def test_short_body_over_a_real_socket_is_translated() -> None:
         server.close()
         await server.wait_closed()
 
-
-# --- a key that is not UTF-8 (issue #4503) ----------------------------------
 
 _NOT_UTF8 = "communities/c/servers/s/snapshots/x/a\udcffb.dat"
 
