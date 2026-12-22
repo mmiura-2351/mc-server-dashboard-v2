@@ -322,14 +322,22 @@ services:
         # metadata log got none and failed every write
         # (docs/dev/DEPLOYMENT.md Section 5, "Disk headroom").
         # -volume.preStopSeconds=0 drops the volume server's wait on SIGTERM.
-        # Unset, it is 10: the volume server stops its heartbeats and sleeps
-        # 10 s before it closes its volumes, so that a cluster's master can
-        # move writes to other volume servers. Here there is no other volume
-        # server, and weed has already stopped the S3 gateway and the filer,
-        # the only clients, when the wait begins. The wait used up Docker's
-        # 10 s grace, and the SIGKILL that ends it raced the closing of the
-        # volumes: many stops ended in exit 137. With 0 the volumes are still
-        # synced and closed, and weed exits 0 well inside the grace.
+        # Unset, it is 10: the volume server stops its heartbeats, syncs its
+        # volumes and sleeps 10 s before it closes them, so that a cluster's
+        # master can send writes to other volume servers. Here there is no
+        # other volume server, and weed has stopped the S3 gateway and the
+        # filer, the only clients, before the wait. The wait takes Docker's
+        # whole 10 s grace, so the SIGKILL races the close and a stop often
+        # ends in exit 137. With 0, a store at rest syncs, closes and exits 0
+        # inside the grace: in 0.2 to 6.5 s over ten stops on 4.57
+        # (2026-12-22).
+        # The service sets no stop_grace_period, as what else a stop waits on
+        # has no bound to size one by: the sync takes as long as the disk
+        # needs for the writes not yet on it, and a compaction in progress
+        # runs to its end before weed exits. Docker can kill either, as it
+        # can on any grace.
+        # In the same drills no such kill lost an object, and weed recovers
+        # an unfinished compaction at its next start.
         exec su-exec seaweed weed -logtostderr=true server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -master.garbageThreshold=0.1 -master.telemetry=false -s3.port.iceberg=0 -s3.port.lance=0 -s3.allowBackslashInKey -volume.minFreeSpace=5 -volume.max=70 -volume.preStopSeconds=0
     environment:
       # `:-` (empty default), NOT `:?`: compose interpolates a service's env even

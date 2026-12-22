@@ -43,10 +43,11 @@ suggests; the master-prefixed flag is the one it accepts.
 
 The store stops without the volume server's pre-stop wait. Unset,
 ``-volume.preStopSeconds`` is 10: on SIGTERM the volume server sleeps 10 s
-before it closes its volumes, so that a cluster's master moves writes to other
-volume servers. ``weed server`` has none, and has already stopped the S3
-gateway and the filer by then. The wait used up Docker's 10 s grace, so
-``docker compose stop seaweedfs`` often ended in SIGKILL (exit 137).
+before it closes its volumes, so that a cluster's master can send writes to
+other volume servers. ``weed server`` has none, and has stopped the S3 gateway
+and the filer by then. The sleep takes Docker's whole 10 s grace, so
+``docker compose stop seaweedfs`` of a store at rest often ends in SIGKILL
+(exit 137).
 
 Static text parsing, like the other ``compose.yaml`` guards in this suite: the
 api has no YAML dependency. Only the entrypoint's ``exec`` line is read, as the
