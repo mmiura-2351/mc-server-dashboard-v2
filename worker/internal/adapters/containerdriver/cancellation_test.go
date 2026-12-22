@@ -11,7 +11,7 @@ import (
 
 // A recorded leftover whose removal or inspect the caller's own cancellation cut
 // short is still the backend's unavailability, unlike a bounded call the caller
-// cancelled (issue #3678): the container stays recorded and may still be running,
+// cancelled: the container stays recorded and may still be running,
 // which is leftover trouble whatever stopped the driver from finding out.
 func TestARecordedLeftoverIsUnavailableEvenOnCallerCancel(t *testing.T) {
 	for _, tc := range []struct {
@@ -38,7 +38,7 @@ func TestARecordedLeftoverIsUnavailableEvenOnCallerCancel(t *testing.T) {
 }
 
 // The quiescence wait the caller cancels while it waits out a live container
-// answers the caller's own error, not the backend's unavailability (issue #3673):
+// answers the caller's own error, not the backend's unavailability:
 // the window did not run out, the caller went away.
 func TestQuiescenceWaitCancelledWhileWaitingOutALiveContainerIsNotUnavailable(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())

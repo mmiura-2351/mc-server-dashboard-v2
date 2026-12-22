@@ -16,7 +16,7 @@ import (
 )
 
 // A hydrate body that does not end at the tar end-of-archive marker is refused
-// before the swap (issue #4812). A store read that fails after the API sent its
+// before the swap. A store read that fails after the API sent its
 // headers can cut the body short and still end it cleanly, and Go's archive/tar
 // reports io.EOF, the walk's clean end, for a cut at each of these places. The
 // Worker must not swap that partial tree in and start the server on it.

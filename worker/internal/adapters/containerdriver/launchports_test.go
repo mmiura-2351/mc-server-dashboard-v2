@@ -15,10 +15,10 @@ import (
 // The relay tunnel and RCON dial the ports a server's launch container was
 // published with, also after the server's own code rewrites server.properties
 // while it runs: with no network configured, a dial that followed the file would
-// reach any port on the Worker host's loopback (issue #4513). With no network,
+// reach any port on the Worker host's loopback. With no network,
 // RCON is published on no fixed host port, so that every server on the Worker
 // can hold its own, and RCON is dialed at the host port the daemon reports after
-// the start (issue #4746). The launch container also carries its RCON container
+// the start. The launch container also carries its RCON container
 // port as a label, which the startup sweep dials an orphan at once the Worker
 // that recorded it is gone. Both launches record them: a JAR server's at Start,
 // a Forge server's after its install.
@@ -118,7 +118,7 @@ func TestDialsUseThePortsPublishedAtLaunch(t *testing.T) {
 }
 
 // A start that carries ports publishes them, not the ones server.properties names
-// when the launch container is created (issue #4769). The file is the server's
+// when the launch container is created. The file is the server's
 // own to rewrite, and a Forge installer runs the server's code with the working
 // set mounted before the launch container is created.
 func TestLaunchPublishesTheSpecPorts(t *testing.T) {
@@ -182,7 +182,7 @@ func TestLaunchPublishesTheSpecPorts(t *testing.T) {
 // as a JVM that fails fast does on a slow daemon, publishes nothing to read. The
 // launch still goes on, so the exit is reported as the server's crash, explained
 // from its output, as for one that exits a moment later, and not as a failed
-// start (issue #4746). Both launches read the port: a JAR server's at Start, a
+// start. Both launches read the port: a JAR server's at Start, a
 // Forge server's after its install.
 func TestLaunchThatExitsBeforeTheRCONPortReadReportsItsCrash(t *testing.T) {
 	refused := frame(dockerStreamStderr,

@@ -17,8 +17,7 @@ import (
 
 // A server.properties the server planted — a link (to a file outside the working
 // set, or to nothing), or a FIFO — fails the start naming the file, without
-// reading the link's target, blocking, or falling back to the 25565 default
-// (issue #3335).
+// reading the link's target, blocking, or falling back to the 25565 default.
 func TestStartRefusesAPlantedServerProperties(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "other-server.properties")
 	if err := os.WriteFile(outside, []byte("server-port=26999\n"), 0o600); err != nil {
@@ -60,7 +59,7 @@ func TestStartRefusesAPlantedServerProperties(t *testing.T) {
 				t.Errorf("Start error = %v, want it to name server.properties", err)
 			}
 			// The instance manager answers the start with its own code on this
-			// sentinel (issue #3347).
+			// sentinel.
 			if !errors.Is(err, execution.ErrServerPropertiesUnreadable) {
 				t.Errorf("Start error = %v, want it to be execution.ErrServerPropertiesUnreadable", err)
 			}

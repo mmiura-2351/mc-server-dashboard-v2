@@ -11,10 +11,10 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/execution"
 )
 
-// This file keeps logs/forge-install.log bounded (issue #3282). One install
-// prints 1–2 MB, a failing one is retried, and a crashed server is started again
-// and again; appended to forever, the log outgrew the files API's read cap — the
-// one way an operator reads it — and every snapshot and backup of the working
+// This file keeps logs/forge-install.log bounded. A failing install is retried
+// and a crashed server is started again and again; appended to forever, the log
+// would outgrow the files API's read cap — the one way an operator reads it — and
+// swell every snapshot and backup of the working
 // set. So the log holds one start's install: it is emptied as the install
 // starts and keeps every attempt of it, and once that would pass
 // execution.ForgeInstallLogMaxBytes it keeps the start of the install, a line
@@ -106,8 +106,7 @@ func (l *installLog) close() {
 
 // write adds p, the next of the install's output, to the log. Like the scan it
 // is teed with, it never fails: the first failed write (a full or failing
-// filesystem) is logged at WARN and drops the log for the rest of the install
-// (issue #3744).
+// filesystem) is logged at WARN and drops the log for the rest of the install.
 //
 // p must be small next to the bound, as demuxLogsTo's writes are (32 KiB at most,
 // io.CopyN): a compaction leaves the head where earlier writes put it, so the

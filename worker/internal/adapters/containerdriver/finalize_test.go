@@ -33,7 +33,7 @@ func bufferedEvents(inst *instance) []execution.StatusEvent {
 }
 
 // assertFinalizedAs fails unless Status, Terminal, the stream and exited all
-// report want as the instance's one terminal (issue #3652).
+// report want as the instance's one terminal.
 func assertFinalizedAs(t *testing.T, inst *instance, evs []execution.StatusEvent, want execution.StatusEvent) {
 	t.Helper()
 	if got := inst.Status(); got != want.State {
@@ -54,7 +54,7 @@ func assertFinalizedAs(t *testing.T, inst *instance, evs []execution.StatusEvent
 
 // A second terminate with a different terminal state changes nothing: the
 // first terminal stays Status, Terminal and the stream's only terminal event,
-// and exited is closed exactly once (issue #3652).
+// and exited is closed exactly once.
 func TestSecondTerminateIsANoOp(t *testing.T) {
 	inst := newFinalizeInstance()
 
@@ -66,7 +66,7 @@ func TestSecondTerminateIsANoOp(t *testing.T) {
 }
 
 // A second install-phase finish is a no-op rather than a panic on the second
-// close of exited or of the event stream (issue #3652).
+// close of exited or of the event stream.
 func TestSecondFinishIsANoOp(t *testing.T) {
 	inst := newFinalizeInstance()
 
@@ -81,7 +81,7 @@ func TestSecondFinishIsANoOp(t *testing.T) {
 }
 
 // Concurrent terminates elect exactly one winner, and Status, Terminal, the
-// stream and exited all agree on its terminal (issue #3652).
+// stream and exited all agree on its terminal.
 func TestConcurrentTerminatesElectOneTerminal(t *testing.T) {
 	inst := newFinalizeInstance()
 	start := make(chan struct{})
