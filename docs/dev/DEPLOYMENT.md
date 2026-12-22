@@ -2493,6 +2493,10 @@ What the records drive on the next `make update`:
 
 A failed build (before `docker compose up`) changes none of the records: no
 container was replaced, so the existing stamp still describes what is running.
+Nor does it change the images Compose starts: each component is built under a
+tag of the run's own, and the `:dev` tags move to the new images only once
+every build has succeeded, so the next run starts no image the failed one
+built.
 
 The stamp also decides two checks of `make update` and `make deploy` before
 anything is built: the rollback guard compares the target with it ("Rolling
