@@ -291,14 +291,34 @@ fi
 # project name (issue #3297).
 project="$(scripts/compose_project.sh)"
 
+# Built under this run's own tags, and moved to :dev only once all three builds
+# have succeeded, so a build that fails leaves every :dev tag where it was. The
+# run's own tags are removed when it exits, except the tag of a build still
+# running when a signal reaches this script alone; see scripts/update.sh.
+run_tag="dev-$$"
+built=()
+remove_run_tags() {
+	if [ "${#built[@]}" -gt 0 ]; then
+		sg docker -c "docker image rm ${built[*]}" > /dev/null || true
+	fi
+}
+trap remove_run_tags EXIT
+
 echo "deploy: building api..."
-sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-api:dev -f api/Dockerfile ."
+sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-api:${run_tag} -f api/Dockerfile ."
+built+=("${project}-api:${run_tag}")
 
 echo "deploy: building relay..."
-sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-relay:dev ./relay"
+sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-relay:${run_tag} ./relay"
+built+=("${project}-relay:${run_tag}")
 
 echo "deploy: building worker..."
-sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-worker:dev ./worker"
+sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-worker:${run_tag} ./worker"
+built+=("${project}-worker:${run_tag}")
+
+for image in "${built[@]}"; do
+	sg docker -c "docker tag ${image} ${image%:*}:dev"
+done
 
 # ── 4. Deploy ─────────────────────────────────────────────────────────────────
 echo "deploy: starting services..."
