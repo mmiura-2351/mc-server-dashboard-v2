@@ -14,10 +14,10 @@ import (
 )
 
 // The seed a start or a restart carries is the server.properties the API renders
-// from the server's assigned game port and a fresh RCON password (issues #2826,
-// #4769). These tests pin how the Worker applies it at every launch, a restart's
-// relaunch included: whole when nothing is at the name, as its four port and
-// RCON lines over a regular file (issue #4769), and never over anything else.
+// from the server's assigned game port and a fresh RCON password. These tests pin
+// how the Worker applies it at every launch, a restart's relaunch included: whole
+// when nothing is at the name, as its four port and RCON lines over a regular
+// file, and never over anything else.
 
 const testSeed = "server-port=30001\nenable-rcon=true\nrcon.port=30002\nrcon.password=secret\n"
 
@@ -92,9 +92,9 @@ func TestLaunchWritesTheSeedWhenServerPropertiesIsAbsent(t *testing.T) {
 	}{
 		{name: "start", want: []string{testSeed}},
 		// The file is lost while the server runs. A restart that carries no seed
-		// of its own (an older API) relaunches on the one its start recorded. One
-		// that carries a seed relaunches on it, and a later restart that carries
-		// none relaunches on that seed, not the start's (issue #4769).
+		// of its own relaunches on the one its start recorded. One that carries a
+		// seed relaunches on it, and a later restart that carries none relaunches
+		// on that seed, not the start's.
 		{
 			name:     "restart's relaunch",
 			restarts: []string{"", restartSeed, ""},
@@ -156,7 +156,7 @@ func TestLaunchAppliesTheSeedToWhatIsAtServerProperties(t *testing.T) {
 			after: testSeed + "motd=mine\n" + testSeed,
 		},
 		{
-			// What the server's own code can put at the name (issue #3431). The
+			// What the server's own code can put at the name. The
 			// seed cannot be applied to it, so the start is refused and the link
 			// is left as it is.
 			name: "symlink",
@@ -194,7 +194,7 @@ func TestLaunchAppliesTheSeedToWhatIsAtServerProperties(t *testing.T) {
 }
 
 // The driver is given the seed's ports, so the container publishes them whatever
-// the file it reads names (issue #4769).
+// the file it reads names.
 func TestLaunchStartsTheDriverOnTheSeedPorts(t *testing.T) {
 	d := &propertiesProbeDriver{}
 	m := newManager(t, d, nil)

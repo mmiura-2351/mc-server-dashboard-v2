@@ -12,13 +12,13 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/execution"
 )
 
-// These tests pin what Close does to a running snapshot's save-off bracket (issue
-// #3176): it cancels the snapshot first, then restores the save-on it owes, within
-// closingSaveOnTimeout. Without it the save-on sat on a session lane nothing joins,
-// so a Worker shutdown mid-pack left a surviving server with auto-save off until
-// the next boot.
+// These tests pin what Close does to a running snapshot's save-off bracket: it
+// cancels the snapshot first, then restores the save-on it owes, within
+// closingSaveOnTimeout. Without it the save-on would sit on a session lane nothing
+// joins, so a Worker shutdown mid-pack would leave a surviving server with
+// auto-save off until the next boot.
 
-// gatedRcon is one server's RCON as the Worker meets it since issue #4257: the
+// gatedRcon is one server's RCON as the Worker meets it: the
 // quiesce's connection and every redial of it run one command at a time through
 // the server's gate, and a command waiting for the gate gives up with its context
 // having written nothing (rcon.Client.Execute). Lines are recorded in the order
@@ -151,7 +151,7 @@ func awaitClosed(t *testing.T, closed <-chan struct{}, bound time.Duration) {
 	}
 }
 
-// Done when 1 and 2: with the pack blocked, Close returns while the pack is still
+// With the pack blocked, Close returns while the pack is still
 // blocked, and by then a save-on has reached the server over a connection redialed
 // with the quiesce's credentials, without reading server.properties again. Every
 // save-on arrives after the snapshot's context is done: Close cancels first, so
@@ -191,7 +191,7 @@ func TestCloseCancelsARunningSnapshotThenRestoresSaveOn(t *testing.T) {
 	awaitFinished(t, released, 10*time.Second) // a fake pack and upload, no files
 }
 
-// Done when 3: a quiesce whose RCON open is still held when Close runs has armed
+// A quiesce whose RCON open is still held when Close runs has armed
 // nothing, so Close has nothing to restore. Once released it must not write
 // save-off either: nothing would restore that one.
 func TestASnapshotWhoseRconOpenOutlastsCloseSendsNoSaveOff(t *testing.T) {
@@ -212,7 +212,7 @@ func TestASnapshotWhoseRconOpenOutlastsCloseSendsNoSaveOff(t *testing.T) {
 	}
 }
 
-// Done when 4, released within the budget: Close's own save-on waits for the
+// Released within the budget: Close's own save-on waits for the
 // save-off still on the wire, so the server receives it after the save-off, never
 // before, and Close returns only once it has. The snapshot's work is held at its
 // save-all until then, so its own save-on cannot stand in for Close's: in
@@ -246,7 +246,7 @@ func TestCloseRestoresSaveOnAfterAHeldSaveOffReturns(t *testing.T) {
 	awaitFinished(t, released, 120*time.Second) // a released settle scan reads the region dir
 }
 
-// Done when 4, never released: Close does not wait past its budget, sends no
+// Never released: Close does not wait past its budget, sends no
 // save-on that the save-off could overtake, and says so at ERROR. The server is
 // left to the next boot's sweepSaveOn.
 func TestCloseDeclinesTheSaveOnWhenTheSaveOffNeverReturns(t *testing.T) {

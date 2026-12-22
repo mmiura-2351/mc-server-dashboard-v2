@@ -21,8 +21,8 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/nofollow"
 )
 
-// The generation marker lies in a working set the server's own code can write (issue
-// #3336), so its value is authenticated (issue #3349): the Worker writes it as
+// The generation marker lies in a working set the server's own code can write, so its
+// value is authenticated: the Worker writes it as
 //
 //	v2 <generation> <hex HMAC-SHA256(key, server id || 8-byte big-endian generation)>
 //
