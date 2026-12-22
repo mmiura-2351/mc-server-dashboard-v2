@@ -249,8 +249,9 @@ same commit. To cut a release:
 
 ### 4.4 Checking a release candidate
 
-Dev follows `main` and hosts each rc. Production deploys a final release only
-once its rc has passed this check on dev (Section 6.2).
+Dev follows `main` and hosts each rc. Production deploys a release cut from
+`main` only once its rc has passed this check on dev (Section 6.2). A hotfix
+has no rc (Section 5).
 
 1. Upgrade dev to the rc as Section 4.5 does, with `REF=vX.Y.Z-rc.N`.
 2. Check what runs:
