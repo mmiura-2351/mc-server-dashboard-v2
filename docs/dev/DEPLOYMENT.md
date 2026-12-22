@@ -2384,6 +2384,25 @@ The version record names a release only. A deploy of `main` builds with
 other images from an earlier commit, so it removes the record rather than let
 a release deploy take that stack for the release.
 
+`make status` prints what the records say, above its live `API healthcheck`
+line:
+
+```text
+Deployed: v0.1.0 (592494b), post-deploy healthcheck ok
+Deployed: main at v0.1.0-3-g1a2b3c4 (1a2b3c4), post-deploy healthcheck ok
+Deployed: unknown (no usable .last-deploy-sha)
+```
+
+The first line is a release deploy, a hotfix's included: the tag
+`.last-deploy-version` holds. The second is a deploy of `main`, which records
+no tag: `main at` the stamped commit's `git describe --tags --always`. A stack
+built from `main` on a tagged commit reads `main at v0.1.0`, and `make update
+REF=v0.1.0` still rebuilds it. The verdict is the one the deploy recorded, `not
+recorded` when `.last-deploy-health` is absent. The third is a stamp that is
+absent, empty, or names a commit this checkout does not have. The line comes
+from the stamp, never `HEAD`: the checkout moves before the build, and a build
+that fails leaves the stack on the stamped revision.
+
 The stamp is written before the healthcheck deliberately: once compose has
 recreated the containers they are running the new revision whether or not the
 API answers in time, and that is the base the next run has to compute "what
