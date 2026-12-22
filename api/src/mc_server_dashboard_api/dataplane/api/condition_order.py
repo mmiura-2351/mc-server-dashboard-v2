@@ -6,8 +6,8 @@ lock, and after the adapter has removed the refused staging or the snapshot the
 commit superseded, which can take as long as a world. So two publishes of one
 server that overlap can reach their writes in the reverse of their order under
 the lock, and the row would keep the earlier one's condition. The write cannot
-move under the lock: a lifecycle operation can hold the shared pool's connections
-while it waits on that lock (``get_assigned_worker_lookup``).
+move under the lock: it runs on the shared pool, whose connections a lifecycle
+operation can hold while it waits on that lock (``get_assigned_worker_lookup``).
 
 So each write carries the store generation its publish was judged at, the writes
 of one server run one at a time, and a write older than one already made is not

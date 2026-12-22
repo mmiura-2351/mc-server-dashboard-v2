@@ -120,11 +120,12 @@ _GENERATION_HEADER = "X-Working-Set-Generation"
 
 # The REQUEST header a publishing Worker stamps with the store generation its
 # generation marker records. The publish-time generation guard refuses a publish
-# whose base is older than the store's current generation when another Worker
-# published that current (see ``publish_snapshot``): committing it would clobber a
-# newer authoritative copy with stale progression. Absent, the guard has no base
-# to check, but a placement awaiting hydrate still refuses the publish. Mirrors
-# the constant the Worker sends (datatransfer.go).
+# whose base is older than the store's current generation when a different
+# publisher recorded that current and the publisher is not the assigned, hydrated
+# Worker (see ``publish_snapshot``): committing it would clobber a newer
+# authoritative copy with stale progression. Absent, the guard has no base to
+# check, but a placement awaiting hydrate still refuses a publish from its Worker
+# or one that names none. Mirrors the constant the Worker sends (datatransfer.go).
 _BASE_GENERATION_HEADER = "X-Working-Set-Base-Generation"
 
 # The REQUEST header carrying the Worker's own id. On a publish it is recorded
@@ -389,8 +390,8 @@ async def hydrate_working_set(
         )
 
         # When a resolved JAR is being injected, exclude the working set's embedded
-        # copy so the stale jar cannot overwrite the freshly injected one (the Worker
-        # unpacks last-wins).
+        # copy: the Worker's unpack refuses a member name it has already written, so
+        # a second ``server.jar`` would fail the hydrate.
         exclude = frozenset({_JAR_RELPATH}) if jar_member is not None else frozenset()
         stream = storage.open_hydrate_source(*scope, exclude=exclude)
         # The hydrate stream resolves + leases the snapshot on its FIRST iteration,
