@@ -171,7 +171,7 @@ same commit. To cut a release:
    git fetch origin
    S="$(git rev-parse origin/main)"      # or a specific <sha>
    gh run list --commit "$S" --json name,conclusion,status \
-     --jq '.[] | "\(.conclusion // .status) \(.name)"'
+     --jq '.[] | "\((.conclusion | select(. != "")) // .status) \(.name)"'
    ```
 
    Dev must not already run a later commit: step 5 deploys the rc there, and
@@ -296,8 +296,10 @@ release"). Run it when the servers may be down.
    ```
 
    These are the three commands of [`DEPLOYMENT.md`](DEPLOYMENT.md) Section 9's
-   PostgreSQL major caveat, which explains each. `make update` without `REF`
-   deploys `main`, so a production deploy always names the release.
+   PostgreSQL major caveat, which explains each. Today `make update` without
+   `REF` deploys `main`, so a production deploy always names the release. The
+   owner has decided that a bare `make update` is to deploy the highest final
+   release tag instead (Section 6.2), and naming `REF` stays correct then.
 
    A checkout from before `REF` existed has no `scripts/deploy_ref.sh`, and its
    `make update` ignores `REF` and deploys `main`. Move such a checkout once by
@@ -387,15 +389,18 @@ The owner set this policy on 2026-12-21, for the releases from `v0.1.0` on.
 ### 6.1 Branches
 
 - `main` is the only long-lived branch. There are no release branches: a
-  release is a tag on `main`'s history.
+  release is a tag on `main`'s history, and a hotfix release is a tag on its
+  `hotfix/vX.Y.Z` branch.
 - A `hotfix/vX.Y.Z` branch exists only for a hotfix (Section 5).
 
 ### 6.2 What each host runs
 
 - Production runs final releases only.
 - Dev follows `main` and hosts each rc (Section 4.4).
-- `make update` and `make deploy` deploy `main` unless `REF` names a release,
-  so a production deploy always passes `REF=vX.Y.Z` (Section 4.5).
+- The default ref is decided but not yet built: a bare `make update` or
+  `make deploy` is to target the highest final release tag, and dev then
+  passes `REF=main`. Today a bare one still deploys `main`, so a production
+  deploy always passes `REF=vX.Y.Z` (Section 4.5).
 
 ### 6.3 Versions and when to release
 
@@ -403,9 +408,10 @@ The owner set this policy on 2026-12-21, for the releases from `v0.1.0` on.
   version: in `0.x`, any `breaking` PR bumps MINOR, and anything else bumps
   PATCH. `scripts/release_tag.sh next-version` computes it, the lead proposes
   it, and the owner confirms it (Section 4.3 step 2).
-- A release is cut on the owner's order, at a stopping point the owner picks,
-  with the work on hold at that time taken into account. Finishing the release
-  tooling does not by itself make one.
+- A release is cut on the owner's order.
+- `v0.1.0` waits for a natural stopping point that the owner picks, with the
+  items on hold taken into account. It does not ship as soon as the #4713 PRs
+  land.
 - What `1.0.0` requires is not decided (Section 1.1).
 
 ### 6.4 Compatibility and support
@@ -447,6 +453,8 @@ Pull requests are managed by CI wherever a machine can decide the rule:
 - **Version bumps:** computed from the labels and confirmed by the owner
   (Section 6.3). The tag is pushed by hand (Section 4.3).
 - **Version source:** the git tag (Section 4.1).
+- **Default ref:** the highest final release tag, not yet built (Section
+  6.2).
 - **Release automation:** the tag-driven workflow (Section 4.3) and the
   release-notes config (Section 3).
 - **Open:** the criteria for `1.0.0`.
