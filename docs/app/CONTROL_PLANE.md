@@ -882,8 +882,13 @@ Notes:
   bounded to a per-listing cap (the Worker clips a pathological directory and sets
   `file_listing.truncated`). Each `FileEntry` carries `name` / `kind` / `size`,
   and the API answers the at-rest listing in the same shape, so the running and
-  at-rest sources unify into one response. `kind` (`FileEntryKind`) is what the
-  directory entry itself is, judged without following a link: `FILE`,
+  at-rest sources unify into one response. The Worker lists every entry; the API
+  leaves out the platform's own marker files (issue #5253): a root entry whose
+  name starts with `.mcsd_generation`, the Worker's markers, which a snapshot
+  leaves out, and a `.dir` file at any level, the object store's folder marker,
+  which a hydrate carries to the Worker and the store's listing hides
+  (STORAGE.md Section 3.4). `kind` (`FileEntryKind`) is what the directory
+  entry itself is, judged without following a link: `FILE`,
   `DIRECTORY`, `SYMLINK`, or `OTHER` (a FIFO, socket or device). Only a `FILE`
   can be read or edited and only a `DIRECTORY` listed; the Worker refuses a
   symlink at any path component and a non-regular file, so the browse view

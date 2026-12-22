@@ -131,9 +131,9 @@ _BASE_GENERATION_HEADER = "X-Working-Set-Base-Generation"
 # The REQUEST header carrying the Worker's own id. On a publish it is recorded
 # alongside the generation at commit so the guard can tell a same-Worker
 # re-publish (lost-response self-heal) from a different-Worker stale-scratch
-# publish (A->B->A). A publish without it cannot be shown to come from another
-# Worker, so the generation guard and the commit-time fence pass it, but a
-# placement awaiting hydrate refuses it. On a hydrate it is required, and the
+# publish (A->B->A). A publish without it skips that check and the commit-time
+# assignment fence, but is still refused before the upload while the server's
+# assigned Worker is awaiting a hydrate. On a hydrate it is required, and the
 # working set is served only to the Worker the server is assigned to. Mirrors
 # the constant the Worker sends (datatransfer.go).
 _WORKER_ID_HEADER = "X-Worker-Id"

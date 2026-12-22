@@ -755,6 +755,21 @@ class DirListing:
     truncated: bool = False
 
 
+def _is_platform_marker(dir_path: str, name: str, kind: FileEntryKind) -> bool:
+    """Whether a running listing's entry is a marker of the platform's own.
+
+    ``dir_path`` is the listed directory as the store resolves it. A root entry
+    named with :data:`_GENERATION_MARKER_PREFIX` is the Worker's, which a
+    snapshot leaves out. A ``.dir`` file is the object store's folder marker,
+    which the hydrate carries to the Worker and the store's own listing hides.
+    The name is reserved on both backends, so it is left out on both.
+    """
+
+    if dir_path == "." and name.startswith(_GENERATION_MARKER_PREFIX):
+        return True
+    return name == _DIR_MARKER_NAME and kind is FileEntryKind.FILE
+
+
 @dataclass(frozen=True)
 class ListDir:
     """Browse a directory, branching at-rest -> Storage / running -> Worker (file:read).
@@ -763,7 +778,9 @@ class ListDir:
     ListFiles over the control plane (closing the RPO-stale-listing gap, issue
     #121); for a server at rest it reads the authoritative Storage copy. Both
     sources yield the same :class:`FileEntry` shape (name / kind / size), so the
-    caller cannot tell them apart. A disconnected worker surfaces
+    caller cannot tell them apart. The running listing leaves out the markers
+    the working set holds and the store does not (:func:`_is_platform_marker`),
+    so both list the same names. A disconnected worker surfaces
     :class:`WorkerUnavailableError` (the edge returns 503), matching read/edit.
     """
 
@@ -797,7 +814,9 @@ class ListDir:
             cp_entries = () if listing is None else listing.entries
             return DirListing(
                 entries=[
-                    FileEntry(name=e.name, kind=e.kind, size=e.size) for e in cp_entries
+                    FileEntry(name=e.name, kind=e.kind, size=e.size)
+                    for e in cp_entries
+                    if not _is_platform_marker(resolved, e.name, e.kind)
                 ],
                 truncated=False if listing is None else listing.truncated,
             )
