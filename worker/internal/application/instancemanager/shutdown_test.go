@@ -72,7 +72,7 @@ func TestCloseEndsTheStatusDispatcher(t *testing.T) {
 
 // The dispatcher's send is BLOCKING by design: coalesced status is state, not a
 // stream, so backpressure is absorbed rather than dropped. By the
-// time Close runs, nothing drains the merged stream any more — main.go closes
+// time Close runs, nothing drains the merged stream any more — cmd/worker/main.go closes
 // the manager only after the session runner has returned — so a dispatcher
 // observing the shutdown only between events would hold Close forever on a full
 // sink. It observes it on the send too, and the parked status is dropped.

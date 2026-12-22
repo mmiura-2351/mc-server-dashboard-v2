@@ -392,7 +392,7 @@ func TestCloseRestoresSaveOnForAnOperatorStopStillInFlight(t *testing.T) {
 }
 
 // Close must not merely ISSUE the restore, it must not return until the save-on
-// has landed: the process exits the moment run() returns (main.go), which kills a
+// has landed: the process exits the moment run() returns (cmd/worker/main.go), which kills a
 // restore still in flight — so a shutdown that left it unjoined would only move
 // the loss.
 //

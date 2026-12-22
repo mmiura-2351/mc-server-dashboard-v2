@@ -763,7 +763,7 @@ func (m *Manager) joinStop() (done func()) {
 //
 // WHAT IS IN FLIGHT IS DROPPED, deliberately, and this changes nothing an operator
 // or the API can observe. Close runs after the session runner has returned
-// (main.go), so by then nothing drains the merged status/log/metrics streams —
+// (cmd/worker/main.go), so by then nothing drains the merged status/log/metrics streams —
 // which is also why the dispatcher must observe the shutdown ON ITS SEND and not
 // only between events, or a full sink would hold Close forever. The alternative,
 // draining first, would deliver into channels no session reads. Each site states
@@ -884,7 +884,7 @@ func (m *Manager) Close() {
 	// than they do — the wait is still one closingSaveOnTimeout past the join, not two.
 	//
 	// THE WAIT IS JOINED AND BOUNDED, and both halves are required. Unjoined, the
-	// process exit that follows Close (main.go returns immediately after) kills a
+	// process exit that follows Close (cmd/worker/main.go returns immediately after) kills a
 	// restore still in flight, which would move the loss rather than close it.
 	// Unbounded, a server that never answers would put the failure path's generous
 	// restoreSaveTimeout on a shutdown leg that nothing overlaps. So each restore
@@ -4200,7 +4200,6 @@ func (m *Manager) attemptStop(ctx context.Context, serverID string, inst executi
 		// converger itself issues land back here and re-record without spawning a
 		// second one.
 		m.recordOrphan(serverID, inst, driverName, mcVersion)
-		// The orphan record is otherwise invisible: nothing enumerates m.orphans.
 		// Say it once, at the moment the state is entered — the id is
 		// now guarded against start / hydrate / restart / console / relay tunnel
 		// dial / Bedrock tunnel open until a retry stop confirms termination or the
@@ -4294,7 +4293,7 @@ func (m *Manager) handleRestart(ctx context.Context, cmd session.Command) sessio
 		return res
 	}
 	// Single atomic take: this is the sole decision point for the restart path.
-	// It distinguishes all three outcomes without a TOCTOU window.
+	// It distinguishes every outcome without a TOCTOU window.
 	inst, start, outcome := m.takeRunningReserve(cmd.ServerID)
 	switch outcome {
 	case takeNotFound:
@@ -5530,7 +5529,7 @@ func (m *Manager) pump(serverID string, inst execution.Instance, done chan struc
 		case <-m.shutdown.Done():
 			// Close. A status the instance has already queued is DROPPED: nothing
 			// drains the merged stream by then (Close runs after the session runner
-			// returns, main.go), so forwarding it would only move it into a channel
+			// returns, cmd/worker/main.go), so forwarding it would only move it into a channel
 			// no one reads.
 			// The orphan record is left alone on this path: the instance has NOT
 			// exited, and retiring its record would claim a fate the Worker never
@@ -5804,7 +5803,7 @@ func (m *Manager) queueStatusLocked(ev session.StatusEvent) {
 // sink, one leaked goroutine per manager ever built.
 //
 // It observes the shutdown on BOTH waits, and the send is the one that matters:
-// Close runs after the session runner has returned (main.go), so nothing drains
+// Close runs after the session runner has returned (cmd/worker/main.go), so nothing drains
 // events any more, and a dispatcher watching the shutdown only between events
 // would hold Close forever on a full sink. Whatever is parked in pendingStatus
 // at that moment is DROPPED — the same fate it meets when the process exits under

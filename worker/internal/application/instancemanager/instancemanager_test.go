@@ -288,7 +288,7 @@ func newManager(t *testing.T, d execution.ExecutionDriver, ctrl execution.Server
 	scratch := t.TempDir()
 	m := New(map[string]execution.ExecutionDriver{"container": d}, scratch, regionfsck.Checker{},
 		func(context.Context, string, string, string) (execution.ServerControl, error) {
-			// The real openControl never yields a nil control without an error (main.go).
+			// The real openControl never yields a nil control without an error (cmd/worker/main.go).
 			// Tests that don't wire one exercise RCON-free paths; surface that as a dial
 			// failure so the stop's flush (and the snapshot quiesce) degrade gracefully
 			// instead of dereferencing a nil control.
@@ -1013,7 +1013,7 @@ func TestServerCommandRefusesALinePastTheRCONCap(t *testing.T) {
 // resolution the RCON dial host depends on: on a worker that advertises both
 // drivers, the manager must hand openControl the driver that actually runs each
 // server. The seam carries the driver name; the resolution itself
-// lives in main.go's openControl, exercised here through the driver value the
+// lives in cmd/worker/main.go's openControl, exercised here through the driver value the
 // manager passes.
 func TestOpenControlReceivesRunningServerDriver(t *testing.T) {
 	var gotDriver string
