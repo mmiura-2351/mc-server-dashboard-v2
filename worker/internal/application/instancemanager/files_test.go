@@ -194,8 +194,8 @@ func TestEditFileIntermediateSymlinkViaNewDirsIsDenied(t *testing.T) {
 	}
 }
 
-// TestOpenParentBeneathWriteRidesDirfd is the resolved-dirfd regression for the
-// residual TOCTOU (issue #122). A truly concurrent symlink swap is inherently
+// TestOpenParentBeneathWriteRidesDirfd pins the write to the resolved dirfd,
+// against a swap between resolve and act. A truly concurrent symlink swap is inherently
 // racy to test; instead it deterministically swaps the lexical parent for an
 // escaping symlink *after* the parent is resolved, then writes through the
 // resolved fd. If the write rode the lexical path it would escape; riding the fd,
@@ -246,8 +246,8 @@ func TestOpenParentBeneathWriteRidesDirfd(t *testing.T) {
 }
 
 // TestOpenParentBeneathResolvesCleanPath pins the happy path (openat2 fast path
-// on Linux, the component walk elsewhere): a clean nested path resolves to a
-// dirfd under which the leaf opens.
+// where the kernel supports it, the component walk on ENOSYS): a clean nested
+// path resolves to a dirfd under which the leaf opens.
 func TestOpenParentBeneathResolvesCleanPath(t *testing.T) {
 	m := newManager(t, &fakeDriver{}, nil)
 	root := filepath.Join(m.scratchDir, s1)
@@ -287,7 +287,7 @@ func TestReadFileOversizedIsDenied(t *testing.T) {
 	if res.ErrorCode != session.CommandErrorFileAccessDenied {
 		t.Fatalf("ErrorCode = %v, want FileAccessDenied", res.ErrorCode)
 	}
-	// issue #548: the refined reason lets the API map it to 413, not invalid_path.
+	// The refined reason lets the API map it to 413, not invalid_path.
 	if res.FileAccessReason != session.FileAccessReasonPayloadTooLarge {
 		t.Fatalf("FileAccessReason = %v, want PayloadTooLarge", res.FileAccessReason)
 	}
@@ -396,7 +396,7 @@ func TestEditFileOversizedIsDenied(t *testing.T) {
 	if res.ErrorCode != session.CommandErrorFileAccessDenied {
 		t.Fatalf("ErrorCode = %v, want FileAccessDenied", res.ErrorCode)
 	}
-	// issue #548: the refined reason lets the API map it to 413, not invalid_path.
+	// The refined reason lets the API map it to 413, not invalid_path.
 	if res.FileAccessReason != session.FileAccessReasonPayloadTooLarge {
 		t.Fatalf("FileAccessReason = %v, want PayloadTooLarge", res.FileAccessReason)
 	}
@@ -515,7 +515,7 @@ func TestEditFileAtomicWriteLeavesNoTemp(t *testing.T) {
 }
 
 // The working-set root is opened without following a link like every directory
-// below it (issue #3359): a root that is a symlink is refused by read, edit and
+// below it: a root that is a symlink is refused by read, edit and
 // list alike, and nothing behind it is read or written.
 func TestFileCommandsRefuseASymlinkedWorkingSetRoot(t *testing.T) {
 	m := newManager(t, &fakeDriver{}, nil)

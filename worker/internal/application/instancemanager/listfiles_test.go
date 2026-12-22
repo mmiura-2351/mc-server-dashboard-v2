@@ -59,7 +59,7 @@ func TestListFilesReturnsEntries(t *testing.T) {
 	}
 }
 
-// Each entry carries its kind (issue #3359): a FIFO and a socket are "other", so
+// Each entry carries its kind: a FIFO and a socket are "other", so
 // the browse view does not offer them as files a read would refuse.
 func TestListFilesReportsTheKindOfSpecialEntries(t *testing.T) {
 	m := newManager(t, &fakeDriver{}, nil)
@@ -152,7 +152,7 @@ func TestListFilesOnRegularFileIsDenied(t *testing.T) {
 	if res.ErrorCode != session.CommandErrorFileAccessDenied {
 		t.Fatalf("ErrorCode = %v, want FileAccessDenied", res.ErrorCode)
 	}
-	// issue #548: a file (not a directory) is its own reason, not invalid_path.
+	// A file (not a directory) is its own reason, not invalid_path.
 	if res.FileAccessReason != session.FileAccessReasonNotADirectory {
 		t.Fatalf("FileAccessReason = %v, want NotADirectory", res.FileAccessReason)
 	}

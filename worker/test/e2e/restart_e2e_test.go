@@ -76,7 +76,7 @@ func seedWorkingSet(t *testing.T, scratchDir, serverID string, files map[string]
 }
 
 // errNoRCON is returned by the RCON openers so graceful stop falls back to
-// `docker stop`: the stub image runs no RCON listener.
+// SIGTERM: the stub image runs no RCON listener.
 var errNoRCON = errors.New("e2e: rcon unavailable for stub")
 
 // TestContainerRestartRecreatesContainer drives a real container-driver restart
@@ -120,7 +120,7 @@ func TestContainerRestartRecreatesContainer(t *testing.T) {
 		docker,
 		containerdriver.NewImageSelector(map[int]string{stubJavaMajor: image}),
 		// RCON is unavailable for the stub, so graceful stop falls back to
-		// `docker stop`. Returning an error here is that fallback's trigger.
+		// SIGTERM. Returning an error here is that fallback's trigger.
 		func(context.Context, execution.InstanceSpec, string) (execution.ServerControl, error) {
 			return nil, errNoRCON
 		},

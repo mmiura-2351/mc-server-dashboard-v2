@@ -7,7 +7,7 @@ import (
 
 // The keys a start replaces in an existing server.properties, and a seed as the
 // API renders it: the four lines, then the default a new file gets, which an
-// existing file must never be given (issue #4769).
+// existing file must never be given.
 var (
 	replacedKeys = []string{"server-port", "enable-rcon", "rcon.port", "rcon.password"}
 	replaceSeed  = "server-port=30001\nenable-rcon=true\nrcon.port=30002\nrcon.password=fresh\nsync-chunk-writes=false\n"
@@ -21,7 +21,7 @@ var (
 // each key, which every Java keeps, so the Java 7, 8 and 11 of an old server read
 // the seed's too where they read a line of the file differently. The first copy
 // is what a server up to Minecraft 1.13.2 starts with when a line of the file
-// makes Properties.load throw (issue #5050); the API's table reads these outputs
+// makes Properties.load throw; the API's table reads these outputs
 // as each Java does.
 func TestReplaceKeysKeepsEverythingButTheReplacedKeys(t *testing.T) {
 	for _, tc := range []struct {
@@ -121,7 +121,7 @@ func TestReplaceKeysKeepsEverythingButTheReplacedKeys(t *testing.T) {
 		{
 			// Java 7 and 8 read the comment's backslash into the run after it,
 			// so they read that run as a line of its own and the next line as
-			// rcon.password (issue #5050). The seed's last copy is the one they
+			// rcon.password. The seed's last copy is the one they
 			// keep.
 			name:  "a comment's trailing backslash before a backslash run",
 			input: "motd=mine\n#\\\n\\\\\\\nrcon.password=OLD\n",
@@ -129,7 +129,7 @@ func TestReplaceKeysKeepsEverythingButTheReplacedKeys(t *testing.T) {
 		},
 		{
 			// Java 7, 8 and 11 complete the escape from the line before and
-			// read rcon.password as empty (issue #5050).
+			// read rcon.password as empty.
 			name:  "a unicode escape cut off at the end of a key",
 			input: "aaaaaaaaaaaaaaaa64=1\nrcon.passwor\\u00\n",
 			kept:  "aaaaaaaaaaaaaaaa64=1\nrcon.passwor\\u00\n",
