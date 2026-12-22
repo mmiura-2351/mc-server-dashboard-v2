@@ -710,6 +710,16 @@ class ServerRepository(abc.ABC):
         """
 
     @abc.abstractmethod
+    async def list_observed_running_bedrock(self) -> list[Server]:
+        """Return every server observed running with a Bedrock port and a Worker.
+
+        The servers whose Bedrock tunnel is reopened when the relay's
+        registration changes (issue #5212). Observed state, unlike
+        :meth:`list_desired_running_assigned`: a tunnel is opened only for a
+        server its Worker reports running. Spans all communities.
+        """
+
+    @abc.abstractmethod
     async def list_all(self) -> list[Server]:
         """Return every server, spanning all communities (FR-BAK-3).
 

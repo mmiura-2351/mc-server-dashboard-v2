@@ -1082,9 +1082,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # evict a deleted server's tunnel credential (issue #1544).
         app.state.bedrock_tunnel_table = bedrock_tunnel_table
         # Bedrock tunnel syncer (issue #1602): shared by the sink (status-change
-        # path) and the lifecycle use cases (INVALID_STATE convergence path).
-        # Built unconditionally; the Port's sync_observed returns early when
-        # bedrock_port is None, so it is harmless when the relay is off.
+        # path), the lifecycle use cases (INVALID_STATE convergence path) and
+        # the relay's Register (reopen path, issue #5212), which all take its
+        # per-server lock. Built unconditionally; the Port's sync_observed
+        # returns early when bedrock_port is None, so it is harmless when the
+        # relay is off.
         bedrock_tunnel_syncer = BedrockTunnelSyncer(
             create_session_factory(engine),
             control_plane=app.state.control_plane,
@@ -1108,10 +1110,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             create_session_factory(engine),
             clock=ServersSystemClock(),
             real_time_events=real_time_events,
-            control_plane=app.state.control_plane,
-            relay_registration=relay_registration,
-            bedrock_tunnel_table=bedrock_tunnel_table,
-            bedrock_tunnel_port=settings.relay.bedrock_tunnel_port,
+            bedrock_tunnel_syncer=bedrock_tunnel_syncer,
             # Stops a Worker's live instance of a stopped server it does not
             # own (issue #3740), on the stop command's own budget.
             stop_control_plane=FleetControlPlaneAdapter(
@@ -1267,6 +1266,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     control_plane=app.state.control_plane,
                     session_sink=ServersSessionSink(create_session_factory(engine)),
                     clock=FleetSystemClock(),
+                    bedrock_tunnel_reopener=bedrock_tunnel_syncer,
                 )
                 logging.getLogger(__name__).info(
                     "relay service registered on the gRPC listener",

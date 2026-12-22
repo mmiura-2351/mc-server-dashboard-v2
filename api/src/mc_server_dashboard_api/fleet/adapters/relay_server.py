@@ -9,8 +9,9 @@ and relay-initiated; the relay has no command inbox.
 
 - ``Register`` stores the relay's tunnel endpoint + CA PEM (last-writer-wins, one
   relay per deployment), closes any open ``game_session`` rows absent from the
-  registration's active set (orphan healing, RELAY.md Sections 6, 10), and returns
-  ``base_domain``.
+  registration's active set (orphan healing, RELAY.md Sections 6, 10), re-sends
+  the open of every running Bedrock tunnel when the stored registration changed
+  (issue #5212), and returns ``base_domain``.
 - ``ResolveJoin`` maps a slug to a routing decision (NOT_FOUND / STOPPED /
   TUNNEL). On TUNNEL it mints a single-use token, dispatches a ``TunnelDial`` to
   the assigned Worker fire-and-forget, and returns ``{TUNNEL, token, server_id}``.
@@ -37,6 +38,9 @@ from mc_server_dashboard_api.fleet.adapters.relay_state import (
     BedrockTunnelTable,
     JoinTokenTable,
     RelayRegistration,
+)
+from mc_server_dashboard_api.fleet.domain.bedrock_tunnel_reopener import (
+    BedrockTunnelReopener,
 )
 from mc_server_dashboard_api.fleet.domain.clock import Clock
 from mc_server_dashboard_api.fleet.domain.control_plane import (
@@ -86,6 +90,7 @@ class RelayServicer(RelayServiceServicer):
         control_plane: GrpcControlPlane,
         session_sink: SessionSink,
         clock: Clock,
+        bedrock_tunnel_reopener: BedrockTunnelReopener,
     ) -> None:
         self._credential = credential
         self._base_domain = base_domain
@@ -97,12 +102,13 @@ class RelayServicer(RelayServiceServicer):
         self._control_plane = control_plane
         self._session_sink = session_sink
         self._clock = clock
+        self._bedrock_tunnel_reopener = bedrock_tunnel_reopener
 
     async def Register(  # noqa: N802 (gRPC-generated method name)
         self, request: pb.RegisterRequest, context: aio.ServicerContext
     ) -> pb.RegisterResponse:
         await self._authenticate(context)
-        self._registration.set(
+        changed = self._registration.set(
             endpoint=request.tunnel_endpoint, ca_pem=request.tunnel_ca_pem
         )
         # Orphan healing (RELAY.md Sections 6, 10): close any open game_session
@@ -126,6 +132,22 @@ class RelayServicer(RelayServiceServicer):
                 "orphan_sessions_closed": closed,
             },
         )
+        # A changed registration is this process's first, or a new relay
+        # endpoint or CA. Either way no Worker holds an open of the running
+        # Bedrock tunnels that this process can vouch for: after an API restart
+        # a resync that came first opened nothing, since there was no
+        # registration to send (issue #5212). So re-send every open now. A
+        # failure there must not fail the registration the relay depends on.
+        if changed:
+            try:
+                await self._bedrock_tunnel_reopener.reopen_running()
+            except Exception:
+                _LOG.error(
+                    "could not reopen the running Bedrock tunnels for the "
+                    "relay's new registration; each reopens at its server's "
+                    "next running report",
+                    exc_info=True,
+                )
         return pb.RegisterResponse(base_domain=self._base_domain)
 
     async def ResolveJoin(  # noqa: N802 (gRPC-generated method name)
@@ -323,6 +345,7 @@ def register_relay_service(
     control_plane: GrpcControlPlane,
     session_sink: SessionSink,
     clock: Clock,
+    bedrock_tunnel_reopener: BedrockTunnelReopener,
 ) -> None:
     """Add the RelayService servicer to an existing gRPC server (RELAY.md 6).
 
@@ -341,5 +364,6 @@ def register_relay_service(
         control_plane=control_plane,
         session_sink=session_sink,
         clock=clock,
+        bedrock_tunnel_reopener=bedrock_tunnel_reopener,
     )
     add_RelayServiceServicer_to_server(servicer, server)
