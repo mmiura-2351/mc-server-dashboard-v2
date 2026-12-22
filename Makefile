@@ -17,7 +17,7 @@
 #   make up             # start the compose stack
 #   make down           # stop the compose stack
 #   make restart        # restart the compose stack
-#   make status         # show service health and container state
+#   make status         # show the deployed version, service health and container state
 #   make logs           # tail live logs (all services)
 #   make ps             # list containers
 #   make build          # build images without deploying
@@ -681,10 +681,12 @@ down:
 restart:
 	sg docker -c "docker compose restart $(SERVICE)"
 
-# Show service health, state, and uptime at a glance.
+# Show the deployed version, service health, state, and uptime at a glance.
+# The version is what the deploy records say (scripts/deploy_status.sh).
 status:
 	@sg docker -c "docker compose ps --format 'table {{.Name}}\t{{.Status}}\t{{.Ports}}'"
 	@echo ""
+	@scripts/deploy_status.sh
 	@if api_url="$$(scripts/api_url.sh 2>/dev/null)" && \
 		curl -sf "$${api_url}/api/healthz" > /dev/null 2>&1; then \
 		echo "API healthcheck: OK"; \
@@ -744,7 +746,7 @@ help:
 	@echo "  up             Start the compose stack"
 	@echo "  down           Stop and remove compose services"
 	@echo "  restart        Restart services (SERVICE=<name> for one)"
-	@echo "  status         Show service health and state"
+	@echo "  status         Show the deployed version, service health and state"
 	@echo "  logs           Tail live logs (SERVICE=<name> for one)"
 	@echo "  ps             List containers"
 	@echo "  build          Build all images without deploying"

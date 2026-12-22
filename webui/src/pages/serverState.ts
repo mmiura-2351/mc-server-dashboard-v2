@@ -270,9 +270,7 @@ export function statePill(state: ObservedState): PillSpec {
 
 /** The 409 reason the API answers a start it refuses. */
 export type StartRefusal =
-  | "creation_incomplete"
-  | "invalid_transition"
-  | "transition_conflict";
+  "creation_incomplete" | "invalid_transition" | "transition_conflict";
 
 /**
  * Why the API would refuse a start, or `null` where it accepts one, by its
