@@ -2341,10 +2341,14 @@ type OpenBedrockTunnel struct {
 	BedrockPort uint32 `protobuf:"varint,3,opt,name=bedrock_port,json=bedrockPort,proto3" json:"bedrock_port,omitempty"`
 	// token is the credential the Worker presents on its QUIC dial-out; the
 	// relay validates it against the API rather than matching it locally
-	// (see the message comment). Unlike TunnelDial.token (single-use, 10 s
-	// TTL), this token is valid for the tunnel's whole lifetime -- until a
-	// matching CloseBedrockTunnel -- since the Worker may need to redial after
-	// a transient QUIC disconnect.
+	// (see the message comment), and only at the dial's handshake. Unlike
+	// TunnelDial.token (single-use, 10 s TTL), this token is valid for the
+	// tunnel's whole lifetime -- until a matching CloseBedrockTunnel, or the
+	// exit of the API process that minted it -- since the Worker may need to
+	// redial after a transient QUIC disconnect. An OpenBedrockTunnel that
+	// differs from the open tunnel's only in its token replaces the token: the
+	// Worker keeps a connected tunnel and presents the new token on its next
+	// dial.
 	Token string `protobuf:"bytes,4,opt,name=token,proto3" json:"token,omitempty"`
 	// tls_ca_pem is the optional PEM-encoded CA bundle the Worker uses to
 	// verify the relay's QUIC certificate. Empty means system roots. Same

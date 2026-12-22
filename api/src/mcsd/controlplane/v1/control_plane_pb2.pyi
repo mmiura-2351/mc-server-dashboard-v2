@@ -1490,10 +1490,14 @@ class OpenBedrockTunnel(_message.Message):
     token: _builtins.str
     """token is the credential the Worker presents on its QUIC dial-out; the
     relay validates it against the API rather than matching it locally
-    (see the message comment). Unlike TunnelDial.token (single-use, 10 s
-    TTL), this token is valid for the tunnel's whole lifetime -- until a
-    matching CloseBedrockTunnel -- since the Worker may need to redial after
-    a transient QUIC disconnect.
+    (see the message comment), and only at the dial's handshake. Unlike
+    TunnelDial.token (single-use, 10 s TTL), this token is valid for the
+    tunnel's whole lifetime -- until a matching CloseBedrockTunnel, or the
+    exit of the API process that minted it -- since the Worker may need to
+    redial after a transient QUIC disconnect. An OpenBedrockTunnel that
+    differs from the open tunnel's only in its token replaces the token: the
+    Worker keeps a connected tunnel and presents the new token on its next
+    dial.
     """
     tls_ca_pem: _builtins.str
     """tls_ca_pem is the optional PEM-encoded CA bundle the Worker uses to
