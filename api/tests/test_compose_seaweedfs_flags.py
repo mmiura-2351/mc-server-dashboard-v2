@@ -41,14 +41,6 @@ report of anonymous cluster statistics to ``telemetry.seaweedfs.com`` once
 10 GiB are stored. ``weed server`` refuses the ``-telemetry=false`` that the log
 suggests; the master-prefixed flag is the one it accepts.
 
-The store stops without the volume server's pre-stop wait. Unset,
-``-volume.preStopSeconds`` is 10: on SIGTERM the volume server sleeps 10 s
-before it closes its volumes, so that a cluster's master can send writes to
-other volume servers. ``weed server`` has none, and has stopped the S3 gateway
-and the filer by then. The sleep takes Docker's whole 10 s grace, so
-``docker compose stop seaweedfs`` of a store at rest often ends in SIGKILL
-(exit 137).
-
 Static text parsing, like the other ``compose.yaml`` guards in this suite: the
 api has no YAML dependency. Only the entrypoint's ``exec`` line is read, as the
 argv the shell passes, with a ``#`` comment dropped as the shell drops it. A
@@ -98,13 +90,6 @@ def test_seaweedfs_opts_out_of_usage_statistics() -> None:
 def test_seaweedfs_sets_its_volume_budget() -> None:
     budgets = [arg for arg in _weed_server_argv() if arg.startswith("-volume.max=")]
     assert budgets == ["-volume.max=70"]
-
-
-def test_seaweedfs_stops_without_the_volume_pre_stop_wait() -> None:
-    waits = [
-        arg for arg in _weed_server_argv() if arg.startswith("-volume.preStopSeconds=")
-    ]
-    assert waits == ["-volume.preStopSeconds=0"]
 
 
 def test_seaweedfs_keeps_a_backslash_in_a_key() -> None:

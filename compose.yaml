@@ -140,6 +140,30 @@ services:
     # this service and the running instance — and of the credential requirement (the
     # env below uses `:-`, not `:?`, so `config`/`up` resolve with no keys set).
     profiles: ["object"]
+    # stop_grace_period covers the waits that weed 4.57 bounds in its own
+    # code when it stops this store. weed stops its S3 gateway, filer, volume
+    # server and master one at a time, so the waits add up: the S3 gateway's
+    # drain, 15 s; the filer's wait for the master to drop it, 5 s, its
+    # drain, 15 s, and its last flush of the metadata log, 15 s; the volume
+    # server's HTTP drain, 30 s, after which it closes what is left at once.
+    # That is 80 s, and 90s leaves room for the rest. The filer's 10 s bound
+    # on leaving its lock ring is not among them: with no other filer the
+    # leave returns at once. test_compose_seaweedfs_stop.py (api/tests) lists
+    # the waits with their place in weed's source, to read again on an image
+    # bump, and fails if the grace drops to their sum.
+    # Docker's 10 s default is shorter than that flush alone. The flush
+    # writes to the volume server, and when weed has closed the volume
+    # server first, it retries for its whole 15 s, then keeps what it could
+    # not write for the next start. The filer writes that log once a minute,
+    # so a stop within a minute of a write can end in SIGKILL (exit 137)
+    # under the default.
+    # Other waits have no bound in weed's code, and the grace is not sized
+    # for them: among them, the volume server syncs what is not yet on disk
+    # for as long as the disk needs, and waits for a compaction in progress
+    # to end. Docker kills weed if one outlasts the grace. In the drills of
+    # 2026-12-22 no such kill lost an object, and weed recovers an
+    # unfinished compaction at its next start.
+    stop_grace_period: 90s
     # All-in-one `server` (master+volume+filer) with the S3 gateway. The S3
     # identities file is written from .env at startup so the access/secret keys
     # live only in .env (matching the db-password posture) and never in the image
@@ -321,23 +345,14 @@ services:
         # a 200 GiB filesystem it gave 6 slots, the bucket took all 6, and the
         # metadata log got none and failed every write
         # (docs/dev/DEPLOYMENT.md Section 5, "Disk headroom").
-        # -volume.preStopSeconds=0 drops the volume server's wait on SIGTERM.
+        # -volume.preStopSeconds=0 drops the volume server's sleep on SIGTERM.
         # Unset, it is 10: the volume server stops its heartbeats, syncs its
         # volumes and sleeps 10 s before it closes them, so that a cluster's
-        # master can send writes to other volume servers. Here there is no
-        # other volume server, and weed has stopped the S3 gateway and the
-        # filer, the only clients, before the wait. The wait takes Docker's
-        # whole 10 s grace, so the SIGKILL races the close and a stop often
-        # ends in exit 137. With 0, a store at rest syncs, closes and exits 0
-        # inside the grace: in 0.2 to 6.5 s over ten stops on 4.57
-        # (2026-12-22).
-        # The service sets no stop_grace_period, as what else a stop waits on
-        # has no bound to size one by: the sync takes as long as the disk
-        # needs for the writes not yet on it, and a compaction in progress
-        # runs to its end before weed exits. Docker can kill either, as it
-        # can on any grace.
-        # In the same drills no such kill lost an object, and weed recovers
-        # an unfinished compaction at its next start.
+        # master can send writes to other volume servers. This store has no
+        # other volume server, so the sleep would add 10 s to every stop for
+        # nothing. Without it, ten stops of a store at rest took 0.2 to 6.5 s
+        # on 4.57 (2026-12-22). The stop_grace_period above covers the waits
+        # weed has left.
         exec su-exec seaweed weed -logtostderr=true server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -master.garbageThreshold=0.1 -master.telemetry=false -s3.port.iceberg=0 -s3.port.lance=0 -s3.allowBackslashInKey -volume.minFreeSpace=5 -volume.max=70 -volume.preStopSeconds=0
     environment:
       # `:-` (empty default), NOT `:?`: compose interpolates a service's env even
