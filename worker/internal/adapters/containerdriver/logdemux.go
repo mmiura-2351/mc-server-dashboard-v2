@@ -26,8 +26,7 @@ const (
 const maxFrameBytes = 16 * 1024 * 1024
 
 // lineSink takes the lines demuxLogs splits out: the LogPump itself, or a launch
-// container's launchLogSink, which scans each line on its way into the pump
-// (issue #3283).
+// container's launchLogSink, which scans each line on its way into the pump.
 type lineSink interface {
 	Emit(line string, stream execution.LogStream)
 }
@@ -38,7 +37,7 @@ type lineSink interface {
 // closed on container exit). Lines are reassembled across frame boundaries: a
 // frame may end mid-line, so a trailing partial is held until the newline
 // arrives in a later frame. Whatever partial is still held when the stream ends
-// is emitted, mirroring LogPump.Scan's EOF handling (issue #2023).
+// is emitted, mirroring LogPump.Scan's EOF handling.
 func demuxLogs(r io.Reader, pump lineSink) {
 	br := bufio.NewReader(r)
 	header := make([]byte, dockerStreamHeaderLen)
@@ -92,7 +91,7 @@ func demuxLogs(r io.Reader, pump lineSink) {
 
 // demuxLogsTo reads Docker's multiplexed log stream from r and writes the frame
 // payloads (both stdout and stderr, interleaved in arrival order) to w, stripping
-// the 8-byte frame headers so the result is plain text (issue #305). It is used to
+// the 8-byte frame headers so the result is plain text. It is used to
 // persist the Forge install container's output to a working-dir log file an
 // operator can read; it returns when r is exhausted or a frame is corrupt.
 func demuxLogsTo(r io.Reader, w io.Writer) {
@@ -119,7 +118,7 @@ func demuxLogsTo(r io.Reader, w io.Writer) {
 // it a newline-less stream (a \r-rewriting progress bar, one enormous stack dump,
 // a binary stream misrouted to stdout) grows the carry with every frame until the
 // stream ends or the worker OOMs: the MaxLogLineBytes cap is only consulted once
-// a newline completes a line (issue #2029).
+// a newline completes a line.
 //
 // It sits two bytes above MaxLogLineBytes so LogPump.Emit's own truncation still
 // sees the overflow: one byte puts a capped carry past the cap (Emit marks a line
@@ -133,7 +132,7 @@ const maxCarryBytes = execution.MaxLogLineBytes + 2
 // until the next newline resynchronizes the stream, and Emit truncates the kept
 // content to MaxLogLineBytes and marks it. This mirrors LogPump.Scan, which keeps
 // at most MaxLogLineBytes of an over-long line, discards the excess until the
-// newline arrives, and emits the line marked as truncated (issue #2029).
+// newline arrives, and emits the line marked as truncated.
 func emitFramePayload(pump lineSink, stream execution.LogStream, buf *strings.Builder, payload string) {
 	for {
 		idx := strings.IndexByte(payload, '\n')

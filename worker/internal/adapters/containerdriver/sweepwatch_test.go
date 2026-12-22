@@ -11,7 +11,7 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/execution"
 )
 
-// sweepDocker models several orphans for the startup Sweep (issue #3445): each
+// sweepDocker models several orphans for the startup Sweep: each
 // listed container exits only when the test says so or when it is killed, and
 // every signal is recorded with the fake clock's time. The embedded fakeDocker
 // serves the endpoints the sweep never calls.
@@ -189,8 +189,7 @@ func orphan(id, workingDir string) Container {
 }
 
 // An orphan still writing its shutdown save keeps its grace far past the idle
-// window, and exits by itself without a kill. Before issue #3445 the Sweep's
-// `docker stop` SIGKILLed it 30 s after SIGTERM, mid-save.
+// window, and exits by itself without a kill.
 func TestSweepWaitsWhileTheOrphansWorldIsWritten(t *testing.T) {
 	clock := newStopClock()
 	docker := newSweepDocker(clock, orphan("s1", "/scratch/s1"))
@@ -307,8 +306,7 @@ func TestSweepStopsOrphansConcurrentlyUnderOneCap(t *testing.T) {
 
 // A Worker told to shut down mid-sweep cancels the Sweep's context, and the
 // sweep abandons the orphan's stop: no kill is sent, so the orphan keeps running
-// until the next boot's sweep. The WARN says so; before issue #3515 it claimed a
-// kill with reason=deadline.
+// until the next boot's sweep. The WARN says so.
 func TestSweepCancelledMidWaitAbandonsTheStopWithoutAKill(t *testing.T) {
 	clock := newStopClock()
 	docker := newSweepDocker(clock, orphan("s1", "/scratch/s1"))
@@ -343,8 +341,8 @@ func TestSweepCancelledMidWaitAbandonsTheStopWithoutAKill(t *testing.T) {
 }
 
 // The cap's kill WARN gives the time the orphan's world was last written, the
-// newest mtime its scans saw (issue #3515). Before, it gave the last poll that saw
-// a change, so an orphan writing every 3 s, which every 5 s poll sees, read a
+// newest mtime its scans saw, not the last poll that saw a change: for an orphan
+// writing every 3 s, which every 5 s poll sees, that would read a
 // since_last_write of ~0.
 func TestSweepCapKillLogsTheLastObservedWrite(t *testing.T) {
 	clock := newStopClock()

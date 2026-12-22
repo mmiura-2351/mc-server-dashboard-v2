@@ -2669,28 +2669,29 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > [`../app/BEDROCK_TUNNEL.md`](../app/BEDROCK_TUNNEL.md) Section 9 for the
 > `bedrock.enabled` key, and "Bedrock (Geyser)" below for turning Bedrock on.
 
-> **Caveat — a running Minecraft container keeps the network it was started
-> on.** `compose.yaml` declares a second pinned network, `mcsd-servers`,
+> **Caveat — a change to the servers network restarts every running
+> server.** `compose.yaml` declares a second pinned network, `mcsd-servers`,
 > attaches `worker` to both it and `mcsd`, and points
 > `MCD_WORKER_DRIVER_CONTAINER_NETWORK` at it, so an MC container is attached to
 > `mcsd-servers` at the moment the worker starts it — and never re-attached
 > afterwards.
 >
-> **Restart every running server after a network change.** `docker compose up
-> -d` creates or renames networks and recreates `worker`. A Minecraft container
-> that is already running is **not** moved: it stays attached to the network it
-> was started on and keeps that network's full reach — a container started on
-> `mcsd` (by an override that points the worker there) reaches everything on
-> it; `grpcurl -plaintext seaweedfs:18333 list` answers from inside it. Each
-> server lands on the configured network only at its next start, so until you
-> cycle them the segmentation is not in effect for them. Whether anything breaks
-> in the meantime depends on the old network. If the worker is still attached
-> to it (as it is to `mcsd`), the dual-homed worker resolves the containers by
-> name and the change is non-disruptive — but "non-disruptive" and "segmented"
-> are different states, and `up -d` alone only gives you the first. If the
-> network was renamed out from under them (a `COMPOSE_PROJECT_NAME` change; see
-> the project-name caveat below), the worker loses container-name DNS to them
-> and their RCON dials fail until each is restarted.
+> **A running server moves to the new network by being restarted.** `docker
+> compose up -d` creates or renames networks and recreates `worker`. The new
+> worker's boot sweep finds every container labelled with its worker id,
+> whatever network the container is on. It stops each running one gracefully,
+> force-removes it, and only then registers. The reconciler then starts each
+> server again, and the worker creates its container on the configured network.
+> So the change interrupts every running server, and each is segmented once it
+> is back. Section 12, "Reconciler grace after a worker or API restart", says
+> how long that takes.
+>
+> The exception is a container the sweep fails to stop and remove (the worker
+> logs `container orphan sweep failed`). It keeps running on the network it was
+> started on, with that network's full reach — a container started on `mcsd`
+> (by an override that points the worker there) reaches everything on it;
+> `grpcurl -plaintext seaweedfs:18333 list` answers from inside it — and the
+> reconciler's start for its server is refused while it runs (Section 12).
 >
 > **React if your compose file is customised**: an override that redefines the
 > `worker` service's `networks:` list, or a second stack that renames the pinned
@@ -2810,7 +2811,7 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > up` recreates it. That is what makes the order below safe.
 >
 > **Primary path — `scripts/pg_major_upgrade.sh`.** Three commands, from the repo
-> root, on a clean `main`, with the old stack still up:
+> root, on a clean tree, with the old stack still up:
 >
 > ```sh
 > ./scripts/deploy_ref.sh <REF>    # 1. how you obtain the script and the new image
@@ -2824,7 +2825,9 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > reports `nothing to do` and tells you to take the new revision. It is
 > safe in either order for the *data* — see the paragraph above. That sequence
 > is the same on every upgrade, major or not: step 2 is a no-op when nothing is
-> pending.
+> pending. Step 1 checks out a hotfix tag, which origin/main does not contain,
+> on a detached HEAD ("Deploying a release" above). Step 2 accepts that
+> checkout, as it accepts `main`, and refuses any other.
 >
 > **Already ran step 1, or brought the stack up?** Nothing is lost either
 > way. Step 1 on its own leaves the running stack exactly as it was — pick the
@@ -2846,7 +2849,9 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > `MCSD_ALLOW_PRIMARY_BRANCH=1` is not optional on the first line: this repo's
 > post-checkout hook silently restores the primary checkout to `main`
 > ([`AGENTS.md`](AGENTS.md) Section 1), which would put `postgres:18` straight
-> back and start it on the 17 data.
+> back and start it on the 17 data. After a hotfix tag, go back with
+> `MCSD_ALLOW_PRIMARY_BRANCH=1 git checkout <the tag>` instead of `git checkout
+> main`: step 2 would then run against `main`, not the hotfix.
 >
 > It refuses unless an upgrade is actually pending (so re-running after a
 > successful one is a no-op), refuses unless the running `db` container is still
@@ -3069,12 +3074,9 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > The trade is the mirror image: the **networks** are then named after that
 > project (`mc-server-dashboard-v2` / `mc-server-dashboard-v2-servers`), so if
 > the stack's networks are named differently (the `mcsd` / `mcsd-servers`
-> default), the next `up` recreates every service container, and Minecraft
-> containers that are already running stay on the old servers network — the
-> worker loses container-name DNS to them and their RCON dials fail until each
-> is restarted (the same cycle-your-servers step the network caveat above
-> describes). Take this path only if you would rather cycle servers than copy
-> volumes.
+> default), the next `up` recreates every service container, and the recreated
+> worker restarts every running Minecraft server onto the new servers network,
+> as the network caveat above describes.
 
 The `api` image pre-creates the storage mount point owned by the app user, so a
 fresh `api-storage` volume is writable. An `api-storage` volume owned by root
@@ -3798,22 +3800,59 @@ created *before* the relay was enabled keeps its `game_port`, so one already
 holding 25565 still collides when the relay comes up — reassign its `game_port`
 before enabling the relay.
 
-### Reconciler grace after an API restart
+### Reconciler grace after a worker or API restart
 
-When a worker or the `api` container is recreated (e.g. a UI-only redeploy), the
-API marks the bounced servers `observed=unknown` at its startup reset or when the
-worker's session ends. A recreated worker's first status resync then reports
-`stopped` for each server whose containers its boot sweep removed
-([`../app/CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 4.1);
-the reconciler then waits for the divergence to outlast a **grace window** before
-re-dispatching the start. The grace is per-action:
+What players see through the relay after a restart depends on which container
+was recreated:
+
+- **`api` only** (e.g. a UI-only redeploy). The worker keeps its Minecraft
+  servers running, and Java players already in a game stay connected (Bedrock
+  players below). While the API is down, a new join gets "Dashboard
+  unavailable". The API marks the servers `observed=unknown` as it stops, or at
+  the latest at its startup reset, and once the API is up the relay answers
+  the stopped-server status ("offline") until two things have happened.
+  The worker has reconnected, under a backoff that doubles from 1 s to at most
+  30 s with jitter, and its first status resync has reported each server it
+  runs `running` again
+  ([`../app/CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 4.1). And the
+  relay has registered with the new API process, which it does every 60 s, or
+  as soon as its connection is back when a registration failed during the
+  outage. The reconciler skips the server while its worker is not connected,
+  and once the resync reports it `running` there is nothing to send it.
+- **`worker`** (any update that recreates it). Its servers go down. Players in
+  a game through the relay drop when the old worker stops. When its session
+  ends, the API marks its servers `observed=unknown`, and from then until each
+  restarted server reports `running` the relay answers the stopped-server
+  status. The Minecraft containers outlive the old worker, but the new worker's
+  boot sweep stops and removes them before it registers. Its first status
+  resync then reports `stopped` for each server whose containers the sweep
+  removed ([`../app/CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 4.1),
+  and the reconciler waits for that divergence to outlast a **grace window**
+  before it re-dispatches the start.
+
+Bedrock players can lose more on an `api`-only recreate, because the API keeps
+each Bedrock tunnel's token only in memory. If the relay registers with the new
+API process before the worker's resync arrives, the API answers the resync's
+`running` with a new token, and the worker replaces the live tunnel, which ends
+every Bedrock session on that server. If the resync arrives first, the tunnel
+stays up, but once it drops the relay refuses the worker's redials, whose token
+the new API process does not know, until the API next records the server
+`running` (the server's next start, or its worker's next reconnect). Bedrock
+players cannot join the server until then.
+
+The grace is per-action:
 
 - **Fast held-restart path** — a same-worker restart where the worker is back
   online **and** still holds a fresh-enough working set (its persistent scratch is
   at least as new as the last published snapshot) skips the destructive hydrate, so
-  the re-dispatched start is command-only. This is the common single-host worker/API
-  restart, and it recovers after the **short** `reconciler.held_start_grace_seconds`
-  (default **90 s**): worker-reconnect (seconds) + ~90 s ≈ under 2 min.
+  the re-dispatched start is command-only. This is the usual path after a worker
+  recreate, since the scratch directory (`MCSD_SCRATCH_DIR`) is a bind mount that
+  outlives the container. The start goes out once the **short**
+  `reconciler.held_start_grace_seconds` (default **90 s**) has passed since the
+  resync's report, on the reconciler's next tick. A tick starts
+  `reconciler.interval_seconds` (default 60 s) after the previous one ends, so
+  the start goes out 90 s to a little over 150 s after that report. The server
+  is back once it has booted.
 - **Slow hydrate / cross-worker path** — a `place_and_start` (orphan, may land on a
   different worker, always hydrates) or a same-worker start whose worker does *not*
   hold a fresh working set (hydrate will run) waits the full
@@ -3822,10 +3861,14 @@ re-dispatching the start. The grace is per-action:
   first dispatch and spawning a duplicate live instance on another worker, so
   it is **not** safe to shorten on these paths.
 
-During the grace window the relay maps `observed=unknown` → `STOPPED` and players
-get the stopped-server status ("offline") even though the MC containers are healthy;
-the fast held path keeps that window short for routine single-host restarts without
-the operator lowering `grace_seconds` below its safety floor.
+A server whose Minecraft container still runs can read offline in other cases
+too. Whenever the server's worker is not connected, the relay answers it
+stopped whatever its state, and the reconciler restarts nothing until the worker
+is back. And a server whose container the boot sweep could not stop and remove
+gets no report in the resync, so it keeps the `unknown` the end of the worker's
+session left. The reconciler's start, sent once the grace has passed, is refused
+(`UNAVAILABLE`) for as long as that container runs
+([`../app/CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 7).
 
 The stop side waits too. A server whose stop intent stands but which is still
 assigned to a worker that has not re-registered yet is released, without its final

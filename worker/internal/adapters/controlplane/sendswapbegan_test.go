@@ -9,7 +9,7 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/session"
 )
 
-// A failed hydrate's word on its swap reaches the wire as it was said (issue #4041):
+// A failed hydrate's word on its swap reaches the wire as it was said:
 // true and false both present, and nothing said stays absent. The API puts back its
 // awaiting_hydrate mark only on a present false, so false must not be dropped, and an
 // unsaid one must not arrive as false.
@@ -42,7 +42,7 @@ func TestCommandErrorCarriesWhetherTheHydratesSwapBegan(t *testing.T) {
 }
 
 // A failed transfer's named reason reaches the wire: the API answers a hydrate's
-// start with it (issue #3976), and shows a snapshot's on the server (issue #900).
+// start with it, and shows a snapshot's on the server.
 func TestCommandErrorCarriesTheTransferFailureReason(t *testing.T) {
 	cases := []struct {
 		reason session.TransferFailureReason

@@ -8,7 +8,7 @@ import (
 )
 
 // The snapshot walk's depth, name and path bounds are the ones the API's
-// member-name rule holds (issues #3973, #3976): each is pinned to the shared
+// member-name rule holds: each is pinned to the shared
 // contract file, so a working set the API lets a user create is one the Worker
 // can snapshot.
 func TestPackBoundsAreTheMemberNameRule(t *testing.T) {
