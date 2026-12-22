@@ -2835,8 +2835,8 @@ func (i *instance) Stop(ctx context.Context, graceful bool, preFallback ...func(
 	// by default, MaxStopDuration; see defaultStopCap), inside the API's stop
 	// dispatch budget (control.stop_timeout_seconds=600).
 	//
-	// When the flush succeeds (returns true), RCON "stop" and docker stop
-	// (SIGTERM) are SKIPPED: both trigger MC's own shutdown save, which
+	// When the flush succeeds (returns true), RCON "stop" and the SIGTERM are
+	// SKIPPED: both trigger MC's own shutdown save, which
 	// re-writes ALL loaded region files. If that save is interrupted by a kill
 	// (the MC 26.1.2 shutdown-hang observed with relay/tunnel connections), the
 	// half-written regions overwrite the safely-flushed data and corrupt the
@@ -2852,7 +2852,7 @@ func (i *instance) Stop(ctx context.Context, graceful bool, preFallback ...func(
 	// Once a stop has begun, detach the escalation from the caller's context. The
 	// graceful stop usually runs on a per-server lane whose ctx is the gRPC
 	// session stream's serveCtx; if the stream drops mid-stop, a cancelled ctx
-	// would fail the docker Stop/Kill HTTP calls and the waits immediately, so a
+	// would fail the SIGTERM and kill calls and the waits immediately, so a
 	// still-healthy, still-stopping container gets recorded as a failed-stop
 	// orphan — spurious churn that blocks start/hydrate until a retried stop
 	// clears it. Decouple instead: run the escalation against a
@@ -2990,7 +2990,7 @@ func (i *instance) Stop(ctx context.Context, graceful bool, preFallback ...func(
 		// The container survived the kill, so this Stop failed but the container is
 		// still alive. Reset the stopping latch (and the recorded state back to its
 		// pre-stop value, since the container is still alive) so a subsequent Stop
-		// re-runs the full graceful→docker stop→docker kill→confirm sequence instead
+		// re-runs the full graceful→SIGTERM→kill→confirm sequence instead
 		// of short-circuiting on the entry guard and returning a false success.
 		// Restoring the prior state rather than hardcoding running keeps a
 		// still-starting instance labelled starting. The reset is
