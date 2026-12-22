@@ -14,6 +14,11 @@ Before a shell command (``{"tool_name": "Bash", "tool_input": {"command":
    Claude Code adds ``agent_id`` when the caller is a subagent; Codex does not
    say.
 
+A ``gh api`` call to the GraphQL endpoint can do both. The guard reads its query
+only in the words of the call, so it refuses, for both roles, a query it cannot
+read there and a mutation that adds labels, which names them by ID
+(``graphql_refusal``).
+
 When the owner submits a prompt (``{"hook_event_name": "UserPromptSubmit",
 "prompt": "...", "session_id": "..."}``) it records the numbers in the prompt,
 which is how rule 1 knows what the owner named. The record is a file outside
@@ -51,8 +56,8 @@ a variable or from a substitution's output passes. So are other programs'
 options: a ``gh`` call starts at any word that is ``gh`` or ends in ``/gh``.
 A subagent's ``gh issue create`` is checked only when the command tokenises;
 when it does not, as with a quote left open, only rule 1 has a fallback
-pattern. ``sh -c '...'``, a JSON body passed with ``--input``, or writing the
-record by hand goes past it too.
+pattern. ``sh -c '...'``, a JSON body passed with ``--input`` to a REST
+endpoint, or writing the record by hand goes past it too.
 
 Run ``scripts/agent_guard.py --self-test`` to check the rules against fixed
 cases. Pure standard library.
@@ -143,6 +148,21 @@ SUBAGENT_REASON = (
     "Refused: a subagent does not file issues. Report the defect to the lead "
     "(AGENTS.md Section 5.3)."
 )
+GRAPHQL_UNREAD_REASON = (
+    "Refused: give a GraphQL query inline, as `gh api graphql -f query='...'`, "
+    "so the guard can read it (AGENTS.md Section 5.6)."
+)
+GRAPHQL_LABEL_REASON = (
+    "Refused: a GraphQL mutation names labels by ID, so the guard cannot tell "
+    "whether it adds 'approved'. Add labels with `gh issue edit` or the REST "
+    "labels endpoint (AGENTS.md Section 5.1)."
+)
+
+# Names in a GraphQL request: the mutation that creates an issue, and the
+# mutation and the input field that add labels. A GraphQL name cannot be escaped
+# or split.
+GRAPHQL_CREATE = re.compile(r"\bcreateIssue\b")
+GRAPHQL_LABELS = re.compile(r"\b(?:addLabelsToLabelable|labelIds)\b")
 
 # A here-document body is text, not commands: ``cat > body.md <<EOF ... EOF``.
 # When its delimiter is unquoted, a shell runs the ``$(...)`` and backtick
@@ -616,10 +636,12 @@ def label_refusal(
     return None
 
 
-def api_call(args: list[str], api: int) -> tuple[list[str], list[str], list[str]]:
-    """The methods, field values and positional arguments of a ``gh api`` call
-    whose command word is ``args[api]``, read as gh reads its flags. The first
-    positional argument is the endpoint.
+def api_call(
+    args: list[str], api: int
+) -> tuple[list[str], list[str], list[str], list[str]]:
+    """The methods, field values, positional arguments and ``--input`` files of a
+    ``gh api`` call whose command word is ``args[api]``, read as gh reads its
+    flags. The first positional argument is the endpoint.
 
     gh reads every word of the call but the command word, so a flag before that
     word counts too. It takes a flag's value from the next word
@@ -629,7 +651,7 @@ def api_call(args: list[str], api: int) -> tuple[list[str], list[str], list[str]
     in ``-t --method=POST``, is neither a flag nor an argument, and every word
     after ``--`` is an argument.
     """
-    methods, fields, positionals = [], [], []
+    methods, fields, positionals, inputs = [], [], [], []
     rest = iter(args[:api] + args[api + 1 :])
     for arg in rest:
         if arg == "--":
@@ -643,6 +665,8 @@ def api_call(args: list[str], api: int) -> tuple[list[str], list[str], list[str]
                 methods.append(value)
             elif name in FIELD_FLAGS:
                 fields.append(value)
+            elif name == "--input":
+                inputs.append(value)
         elif arg.startswith("-") and arg != "-":
             for index, letter in enumerate(arg[1:], start=2):
                 # As in gh, ``=`` and text after any letter, ``-i=t`` too, are
@@ -661,7 +685,7 @@ def api_call(args: list[str], api: int) -> tuple[list[str], list[str], list[str]
                 break
         else:
             positionals.append(arg)
-    return methods, fields, positionals
+    return methods, fields, positionals, inputs
 
 
 def creates_issue(args: list[str], command: list[int]) -> bool:
@@ -670,7 +694,7 @@ def creates_issue(args: list[str], command: list[int]) -> bool:
     if words[:2] in (["issue", "create"], ["issue", "new"]):
         return True
     if words[:1] == ["api"]:
-        methods, fields, positionals = api_call(args, command[0])
+        methods, fields, positionals, _ = api_call(args, command[0])
         methods = [method.upper() for method in methods]
         # gh sends the last method named, and the fields of a GET as query
         # parameters, so a call that names only GET creates nothing.
@@ -679,6 +703,43 @@ def creates_issue(args: list[str], command: list[int]) -> bool:
         endpoint = (positionals or [""])[0].split("?")[0].rstrip("/")
         return endpoint.endswith("/issues") and (bool(fields) or "POST" in methods)
     return False
+
+
+def graphql_refusal(
+    args: list[str], command: list[int], is_subagent: bool
+) -> str | None:
+    """Reason to refuse ``args``, its command words at ``command``, when it is a
+    ``gh api`` call to the GraphQL endpoint, or None.
+
+    gh sends a call to the endpoint ``graphql`` there, and a path or URL that
+    ends in ``/graphql`` reaches it too. gh puts the query of a GET in the URL,
+    and the guard reads it whatever the method.
+
+    The guard reads the query only in the words of the call. A ``query`` field
+    that gh reads from a file or stdin (``-F query=@file``, ``@-``) or that holds
+    a substitution, and a body that ``--input`` reads, may hold any mutation, so
+    they are refused for both roles. In the words, ``createIssue`` creates an
+    issue, and ``addLabelsToLabelable`` or ``labelIds`` adds labels. A mutation
+    names a label by its node ID, and the hook makes no network call to learn the
+    name, so it refuses every label mutation for both roles. A query from a
+    variable, such as ``-f query="$q"``, passes: its value is known only when the
+    command runs.
+    """
+    if [args[index] for index in command][:1] != ["api"]:
+        return None
+    _, fields, positionals, inputs = api_call(args, command[0])
+    endpoint = (positionals or [""])[0].split("?")[0].rstrip("/")
+    if endpoint != "graphql" and not endpoint.endswith("/graphql"):
+        return None
+    queries = [field[len("query=") :] for field in fields if field.startswith("query=")]
+    if inputs or any(q.startswith("@") or SUBSTITUTION in q for q in queries):
+        return GRAPHQL_UNREAD_REASON
+    words = "\n".join(args)
+    if GRAPHQL_LABELS.search(words):
+        return GRAPHQL_LABEL_REASON
+    if is_subagent and GRAPHQL_CREATE.search(words):
+        return SUBAGENT_REASON
+    return None
 
 
 def decide(
@@ -724,6 +785,9 @@ def decide(
                     return reason
             if is_subagent and creates_issue(args, command):
                 return SUBAGENT_REASON
+            reason = graphql_refusal(args, command, is_subagent)
+            if reason:
+                return reason
     return None
 
 
