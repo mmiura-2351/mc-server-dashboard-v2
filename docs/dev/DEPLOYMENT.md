@@ -3694,7 +3694,10 @@ before enabling the relay.
 ### Reconciler grace after an API restart
 
 When a worker or the `api` container is recreated (e.g. a UI-only redeploy), the
-startup reset / worker orphan sweep marks the bounced servers `observed=unknown`;
+API marks the bounced servers `observed=unknown` at its startup reset or when the
+worker's session ends. A recreated worker's first status resync then reports
+`stopped` for each server whose containers its boot sweep removed
+([`../app/CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 4.1);
 the reconciler then waits for the divergence to outlast a **grace window** before
 re-dispatching the start. The grace is per-action:
 
