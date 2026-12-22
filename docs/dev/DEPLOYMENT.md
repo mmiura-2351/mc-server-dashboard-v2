@@ -232,6 +232,13 @@ release tag in `.last-deploy-version` for a release), and a post-deploy
 "The three deploy records"). Prefer it over the manual commands; use
 `make update` for subsequent upgrades (Section 9).
 
+**Version.** `make deploy`, `make update` and `make build` pass every image
+the version it reports: the release tag for a release, `git describe --tags
+--always` on `main` ([`RELEASING.md`](RELEASING.md) Section 4.1). The API
+reports its own at `GET /api/version`, to platform admins only. The plain
+`docker compose up -d --build` above passes none, so its images report
+`0.0.0-dev`.
+
 This builds the `api` and `worker` images, starts `db`, runs `migrate` to apply
 the schema, then starts `api` and `worker`. Check status and logs:
 
@@ -2414,7 +2421,7 @@ diff from a revision that has stopped running:
 |---|---|---|
 | `.last-deploy-sha` | the revision the running stack was **built and started from** | as soon as `docker compose up -d` succeeds — *before* the healthcheck |
 | `.last-deploy-health` | whether that revision then passed `/api/healthz` — `ok` or `failed` | after the healthcheck resolves |
-| `.last-deploy-version` | the release tag every image of that stack was built from, the relay and worker with `VERSION=<tag>` | with the stamp, by a deploy with `REF=<tag>`; a deploy of `main` removes it |
+| `.last-deploy-version` | the release tag every image of that stack was built from, each with `VERSION=<tag>` | with the stamp, by a deploy with `REF=<tag>`; a deploy of `main` removes it |
 
 The version record names a release only. A deploy of `main` builds with
 `git describe`, which can name a tag at `HEAD` while a selective rebuild left
