@@ -221,8 +221,8 @@ func createGenerationTemp(dirFd int, tempSuffix func() string) (string, *os.File
 //
 // The sweep would unlink a CONCURRENT writer's in-flight temp and fail its rename. In
 // a Manager no two writes overlap on one workingDir: both marker stamps and the torn
-// verdict hold the server's working-set lock (workingSetLocks) from before the temp
-// exists until after this sweep. The sweep is best-effort: a listing or unlink failure
+// verdict hold the server's working-set lock (workingSetLocks) across the whole write,
+// this sweep included. The sweep is best-effort: a listing or unlink failure
 // is ignored so it can never fail the marker write.
 func sweepGenerationTemps(dirFd int) {
 	dup, err := unix.Dup(dirFd)

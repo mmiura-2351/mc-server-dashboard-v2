@@ -489,8 +489,8 @@ type Manager struct {
 	//     detached stop confirms termination — a re-sent stop then gets BUSY,
 	//     not SERVER_NOT_FOUND, and the API keeps the assignment instead of unassigning
 	//     over a still-live process.
-	//   - SnapshotTrigger: only the STOPPED-id path (the set is at rest and the API
-	//     has typically unassigned), to block a racing hydrate from rewriting the dir
+	//   - SnapshotTrigger: only the STOPPED-id path (the set is at rest), to block a
+	//     racing hydrate from rewriting the dir
 	//     mid-pack, until the snapshot's body exits — which can be after the command
 	//     answered at its deadline. A running-id snapshot does NOT
 	//     reserve: a live instance already blocks reserve(), and its save-off bracket
@@ -1696,9 +1696,7 @@ func (m *Manager) handleSnapshot(ctx context.Context, cmd session.Command) sessi
 		m.mu.Unlock()
 	}
 	if !running {
-		// Stopped-id snapshot: the set is at rest and the API has typically already
-		// unassigned (a graceful stop snapshots after unassign, so a user start can
-		// re-place this id on the same Worker concurrently). Reserve the id for the
+		// Stopped-id snapshot: the set is at rest. Reserve the id for the
 		// pack so a racing HydrateTrigger (or start) cannot rewrite the working dir
 		// while it is mid-fsck/tar — a mixed capture whose .mca files are each valid
 		// would slip past the API's content-integrity gate. A reservation already held
@@ -1969,7 +1967,7 @@ func (m *Manager) snapshotBody(ctx, cmdCtx context.Context, cmd session.Command,
 	if !running {
 		// Refuse a stopped-id snapshot whose scratch holds no working set:
 		// there is nothing to capture, so packing would upload an empty tar
-		// as a candidate new generation with the staleness guard disabled
+		// as a candidate new generation declaring no base generation
 		// (recordedGeneration on an unmarked dir is 0, so the base-generation header is
 		// omitted) — leaving the API-side empty-staging refusal as the only defense
 		// and burning a full pack+upload+refusal cycle, again on every scheduler
@@ -2202,11 +2200,11 @@ func (m *Manager) snapshotBody(ctx, cmdCtx context.Context, cmd session.Command,
 			return m.skipAbandonedTail(cmd)
 		}
 		// Stopped-id snapshot succeeded: this is the post-stop FINAL snapshot (or a
-		// snapshot of an at-rest set). The working set is now captured authoritatively
-		// and the API has typically already unassigned this Worker, so the local scratch
+		// snapshot of an at-rest set). The working set is now captured authoritatively,
+		// so the local scratch
 		// is redundant — GC it now to reclaim disk and shrink the stale-leftover surface.
-		// It runs here rather than on the stop path, so the final snapshot never packs an
-		// empty dir. The GC is deferred to
+		// It runs here rather than on the stop path, so the final snapshot still has the
+		// working set to pack. The GC is deferred to
 		// AFTER a successful publish: a failed snapshot returned above with the scratch
 		// intact, so nothing is lost. The reservation taken in the stopped branch is
 		// still held (released by the deferred release on return), so no racing hydrate
@@ -2766,8 +2764,8 @@ type saveOnTarget struct {
 //
 // The seal is what bounds Close's drain to two passes instead of a loop. Without it
 // the drain would have to keep re-reading — a stop dispatched before the shutdown
-// began has its own RCON dial (a TCP connect plus an AUTH handshake, up to rcon's
-// 30 s ceiling) between the command and its save-off, so it can arm a debt long after
+// began has its own RCON dial (a TCP connect plus an AUTH handshake, each up to
+// rcon's 30 s ceiling) between the command and its save-off, so it can arm a debt long after
 // the first read — and a loop whose exit depends on no lane re-arming is a loop whose
 // termination is an argument about other code. Refusing instead makes it a local
 // invariant: after the seal, no debt can exist, so the pass that set it is the last
@@ -3521,8 +3519,8 @@ func (m *Manager) handleStop(ctx context.Context, cmd session.Command, graceful 
 	// Do NOT GC the scratch here, even though a confirmed StopServer is an
 	// AUTHORITATIVE stop. The API sends the FINAL snapshot for this id
 	// only AFTER this stop's CommandResult (StopServer.__call__, lifecycle.py,
-	// FR-DATA-7): a stop-time GC would leave that SnapshotTrigger to pack an empty
-	// dir, silently losing the world progressed since the last periodic snapshot.
+	// FR-DATA-7): a stop-time GC would leave that SnapshotTrigger nothing to pack,
+	// silently losing the world progressed since the last periodic snapshot.
 	// The scratch is reclaimed AFTER the post-stop final snapshot publishes
 	// (snapshotBody's stopped-id branch) — see removeScratch.
 	return session.CommandResult{CommandID: cmd.CommandID, Success: true}
@@ -3549,8 +3547,8 @@ var removeScratchTree = os.RemoveAll
 // Reclamation contract:
 //   - GC runs ONLY after a successful STOPPED-id SnapshotTrigger — the post-stop
 //     final snapshot (or a snapshot of an at-rest set). At that point the working
-//     set is captured authoritatively and the API has typically unassigned this
-//     Worker, so the local copy is redundant and safe to reclaim. The scratch dir
+//     set is captured authoritatively, so the local copy is redundant and safe to
+//     reclaim. The scratch dir
 //     and this id's hydrate leftovers are reclaimed together at that moment.
 //   - It does NOT run on the stop itself (the final snapshot has not happened yet),
 //     on a FAILED snapshot (nothing was captured — removing it would lose the

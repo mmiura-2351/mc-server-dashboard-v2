@@ -488,7 +488,7 @@ func sweptTreeHoldsWorkingSet(path string) (bool, error) {
 // holdsWorkingSet is hasWorkingSet's decision over entries the caller has already
 // read. Split out so a caller that must tell "holds no working set" from "cannot be
 // read" applies the SAME predicate without inheriting the swallow above
-// (handleSnapshot's stopped-id guard): there the false-on-error
+// (snapshotBody's stopped-id guard): there the false-on-error
 // answer would classify an EACCES/EMFILE/EIO as the benign refusal the API reads as
 // "nothing was lost". The swallow stays right for the scans above, which ADVERTISE
 // held sets — a set the Worker cannot prove it holds must not be advertised.
