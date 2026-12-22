@@ -1005,6 +1005,19 @@ CASES = [
         True,
         False,
     ),
+    # A GraphQL mutation that creates an issue, and one that names labels by ID.
+    (
+        "gh api graphql -f query='mutation { createIssue(input: "
+        '{repositoryId: "R_1", title: "t"}) { issue { number } } }\'',
+        True,
+        True,
+    ),
+    (
+        "gh api graphql -f query='mutation { addLabelsToLabelable(input: "
+        '{labelableId: "I_1", labelIds: ["LA_1"]}) { clientMutationId } }\'',
+        False,
+        True,
+    ),
 ]
 
 # (command, is_subagent, numbers the owner named, refused?)
