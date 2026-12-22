@@ -24,10 +24,9 @@ func awaitManagerGoroutines(t *testing.T, want int) {
 
 // TestMain runs the package and then hands the result to the shared census,
 // which fails the run if any goroutine a Manager started is still there once
-// every test has finished (issue #2777). The census lives in goroutineleak
-// rather than here so worker/test/e2e — which builds Managers against a real
-// Docker daemon and cannot import this file — asserts the same invariant off the
-// same frame list (issue #2881).
+// every test has finished. The census lives in goroutineleak rather than here so
+// worker/test/e2e — which builds Managers against a real Docker daemon and cannot
+// import this file — asserts the same invariant off the same frame list.
 //
 // Before any test it puts the package's temp dirs on a tmpfs (tmproot.Use).
 func TestMain(m *testing.M) {
@@ -40,11 +39,10 @@ func TestMain(m *testing.M) {
 
 // A running instance's status pump parks on the instance's event channel and the
 // metrics pump runs off the clock until the status pump releases it. Nothing
-// closed either: an instance that never reaches a terminal state — a server
-// still up when the Worker goes down, and every fake in this package — left the
-// pair (and the metrics pump's cancel watcher) parked for the life of the
-// process, against a manager nobody owned any more (issue #2777). Close ends
-// them.
+// else ends either: an instance that never reaches a terminal state — a server
+// still up when the Worker goes down, and every fake in this package — would
+// leave the pair (and the metrics pump's cancel watcher) parked for the life of
+// the process, against a manager nobody owns any more. Close ends them.
 func TestCloseEndsThePumpsOfALiveInstance(t *testing.T) {
 	awaitManagerGoroutines(t, 0)
 	m := newManager(t, &fakeDriver{}, nil)
@@ -61,8 +59,7 @@ func TestCloseEndsThePumpsOfALiveInstance(t *testing.T) {
 }
 
 // statusDispatcher is started by New and parks on statusNotify, which nothing
-// ever closes — so every manager ever built left one behind, one per test in
-// this package (issue #2777).
+// ever closes — so without Close every manager would leave one behind.
 func TestCloseEndsTheStatusDispatcher(t *testing.T) {
 	awaitManagerGoroutines(t, 0)
 	m := newManager(t, &fakeDriver{}, nil)
@@ -74,7 +71,7 @@ func TestCloseEndsTheStatusDispatcher(t *testing.T) {
 }
 
 // The dispatcher's send is BLOCKING by design: coalesced status is state, not a
-// stream, so backpressure is absorbed rather than dropped (issue #96). By the
+// stream, so backpressure is absorbed rather than dropped. By the
 // time Close runs, nothing drains the merged stream any more — main.go closes
 // the manager only after the session runner has returned — so a dispatcher
 // observing the shutdown only between events would hold Close forever on a full
@@ -110,7 +107,7 @@ func TestCloseEndsAStatusDispatcherBlockedOnAFullSink(t *testing.T) {
 // A start that lands after Close registers its instance but starts no pumps.
 // Close has already run the Wait, so a pump spawned afterwards is both a
 // goroutine nobody joins and — an Add racing a Wait that has reached zero — a
-// panic away. It mirrors recordOrphan's guard for convergers (issue #2493).
+// panic away. It mirrors recordOrphan's guard for convergers.
 func TestStartAfterCloseSpawnsNoPumps(t *testing.T) {
 	awaitManagerGoroutines(t, 0)
 	m := newManager(t, &fakeDriver{}, nil)
@@ -135,10 +132,10 @@ func TestStartAfterCloseSpawnsNoPumps(t *testing.T) {
 }
 
 // A stop that is executing when the shutdown begins is waited for, whoever
-// dispatched it (issue #3168). The converger's retry stop always was; an operator
-// or reconciler StopServer, and a restart's stop leg, rode a session lane nothing
-// joins, so the Worker exited under them and took the stop's hand-off retries
-// with it. Both run the same attemptStop, so both are joined now.
+// dispatched it. An operator or reconciler StopServer, and a restart's stop leg,
+// ride a session lane nothing joins, so joinStop counts them as the converger's
+// retry stop is counted; unjoined, the Worker would exit under them and take the
+// stop's hand-off retries with it.
 func TestCloseWaitsForAnOperatorStopInFlight(t *testing.T) {
 	for _, kind := range []string{"StopServer", "RestartServer"} {
 		t.Run(kind, func(t *testing.T) {

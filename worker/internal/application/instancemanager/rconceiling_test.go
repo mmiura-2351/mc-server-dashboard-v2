@@ -17,12 +17,11 @@ import (
 
 // A running server whose RCON peer answers the handshake but never answers
 // save-off fails that leg at rcon's 30 s per-leg ceiling, not at the snapshot
-// command's deadline (issue #4031). The quiesce then refuses the snapshot
-// quiesce_unavailable after one ceiling, and the save-on owed for a save-off that
-// may have landed is still attempted. Before, the leg ran to the command's
-// deadline, here 630 s (a 660 s transfer deadline less the restore's 30 s),
-// holding the server's lane and a command slot for all of it. The real rcon
-// client runs over in-memory connections on synctest's fake clock.
+// command's deadline, here 630 s (a 660 s transfer deadline less the restore's
+// 30 s). The quiesce then refuses the snapshot quiesce_unavailable after one
+// ceiling, and the save-on owed for a save-off that may have landed is still
+// attempted. The real rcon client runs over in-memory connections on synctest's
+// fake clock.
 func TestSnapshotQuiesceRefusesAHungSaveOffAtTheRCONCeiling(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		quiesceConn, quiescePeer := net.Pipe()
