@@ -938,14 +938,16 @@ has no real directories** — a directory exists only as the shared key-prefix o
 its files (Section 7.3), so an *empty* directory has no key to make it visible. To
 give it one, `make_dir` writes a zero-byte `.dir` marker object under the directory
 prefix, so the otherwise-empty directory shows up in listings. `list_dir`
-filters the `.dir` marker out of its entries (`_entries_at_level`), so the API
-never surfaces it as a file. The marker is a real object, though: it rides the
-hydrate tar to the Worker (a literal `foo/.dir` file appears in the live working
-directory), is re-packed into the next snapshot, and is carried into
-`create_backup_from_current`/restore — so on object backends the empty directory
-persists as a `.dir` marker throughout the working-set lifecycle rather than as a
-true directory entry. On both backends `make_dir` bumps the generation marker
-(Section 4.4), so the store generation stays in lockstep across adapters.
+filters the `.dir` marker out of its entries (`_entries_at_level`). The marker is
+a real object, though: it rides the hydrate tar to the Worker (a literal
+`foo/.dir` file appears in the live working directory), so the API leaves a
+`.dir` file out of a running server's listing too, on either backend, and never
+surfaces it as a file (issue #5253). It is re-packed into the next snapshot, and
+is carried into `create_backup_from_current`/restore — so on object backends the
+empty directory persists as a `.dir` marker throughout the working-set lifecycle
+rather than as a true directory entry. On both backends `make_dir` bumps the
+generation marker (Section 4.4), so the store generation stays in lockstep across
+adapters.
 
 **A directory emptied by `delete_file` (issue #3096).** An empty directory is not
 guaranteed to exist. After `delete_file` removes a directory's last member,
