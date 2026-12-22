@@ -2118,9 +2118,9 @@ class FsStorage(Storage):
         publisher: str | None,
         base: int | None = None,
     ) -> None:
-        # Generation on line 1, publisher on line 2 (omitted when None — the last
-        # publish declared no id, so a stale read can never wrongly attribute current
-        # to a foreign Worker), the declared base on line 3.
+        # Generation on line 1, publisher on line 2 (omitted when None — a publish
+        # that named no Worker, or a prune — so a stale read can never wrongly
+        # attribute current to a foreign Worker), the declared base on line 3.
         # Temp-sibling + fsync + atomic rename makes the marker all-or-nothing.
         body = _format_generation_marker(generation, publisher, base)
         path = self._marker_path(server_root)
