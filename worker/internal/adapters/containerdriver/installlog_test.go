@@ -19,7 +19,7 @@ import (
 // a working set the installer — code the operator does not control — is writing
 // to at the same moment. These tests plant what such an installer could plant at
 // logs/ and logs/forge-install.log and pin that the capture never leaves the
-// working set (issue #3298).
+// working set.
 
 const installLogOutput = "downloading libraries\n"
 
@@ -84,8 +84,7 @@ func TestInstallLogCreatedInsideWorkingSet(t *testing.T) {
 	}
 }
 
-// A start's install empties the log: what an earlier start's wrote is not kept
-// (issue #3282).
+// A start's install empties the log: what an earlier start's wrote is not kept.
 func TestInstallLogIsEmptiedForEachStart(t *testing.T) {
 	dir := t.TempDir()
 
@@ -283,7 +282,7 @@ func (w *failingLogFile) Truncate(size int64) error { return w.f.Truncate(size) 
 
 // A write the filesystem fails part way through the install does not cost the
 // failure diagnosis either: the log is dropped with one warning, and the stream is
-// still scanned, from the chunk whose write failed to its end (issue #3744).
+// still scanned, from the chunk whose write failed to its end.
 func TestInstallLogWriteFailureStillScansOutput(t *testing.T) {
 	dir := t.TempDir()
 	sink := &failingLogFile{limit: len(installLogOutput)}
@@ -351,7 +350,7 @@ func swapInstallLogOwner(t *testing.T, uid, gid int) *[]string {
 
 // What the Worker creates takes the owner of the directory it is created in — the
 // run-as user once the working set is handed over — so the unprivileged server
-// can still use its own logs/ (issue #2600). What already existed is never
+// can still use its own logs/. What already existed is never
 // re-owned: it may be the installer's plant.
 func TestInstallLogCreatedEntriesTakeTheDirectoryOwner(t *testing.T) {
 	dir := t.TempDir()
@@ -359,7 +358,7 @@ func TestInstallLogCreatedEntriesTakeTheDirectoryOwner(t *testing.T) {
 
 	captureInstallLog(t, dir, "first attempt\n")
 	// The leading file is the unnamed one the hand-over is tried on before logs/
-	// is created (issue #3338).
+	// is created.
 	if got, want := strings.Join(*calls, ", "), "file 7:7, dir 7:7, file 7:7"; got != want {
 		t.Fatalf("owner changes on create = %q, want %q", got, want)
 	}

@@ -12,8 +12,8 @@ import (
 )
 
 // A log line that is not valid UTF-8 is delivered escaped, over a real gRPC
-// stack, and the session survives: gRPC refused to marshal the line, and the next
-// heartbeat saw EOF (issue #4466). Both shapes are covered: raw invalid bytes from
+// stack, and the session survives: gRPC refuses to marshal such a proto string
+// and ends the stream. Both shapes are covered: raw invalid bytes from
 // the server, and a line the pump's 8 KiB cap cut inside a character.
 func TestALogLineThatIsNotUTF8IsDeliveredEscaped(t *testing.T) {
 	// 2,731 'あ' (3 bytes each) is one character over the cap: the pump keeps

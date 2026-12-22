@@ -12,7 +12,7 @@ import (
 // A status change whose detail is not valid UTF-8 is delivered with the invalid
 // bytes replaced, over a real gRPC stack: gRPC refuses to marshal such a proto
 // string and ends the stream, and the session sends a change whose send failed
-// again first on the next session (issue #3746).
+// again first on the next session.
 func TestAStatusDetailThatIsNotUTF8IsDelivered(t *testing.T) {
 	api := newAPIServer()
 	conn := api.start(t, limitedAPI(), controlplane.MessageSizeDialOption())

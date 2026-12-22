@@ -36,7 +36,7 @@ type fakeDocker struct {
 	// answer: Start marks the container running (runningID), then blocks until its
 	// context is done and returns the context error. While runningID is set, List
 	// and Inspect report the container running, until a stop or a Remove of it
-	// succeeds (issues #3645, #3650). onStart, when set, runs first in every Start,
+	// succeeds. onStart, when set, runs first in every Start,
 	// outside the lock.
 	startRunsThenBlocks bool
 	runningID           string
@@ -44,78 +44,77 @@ type fakeDocker struct {
 	// leftoverWaits, when it holds a channel for an id, makes Wait of that
 	// container block on it (or until its context is done) instead of on the
 	// instance's shared exited channel. A stop of the leftover (runningID) closes
-	// it, modelling a leftover that exits on SIGTERM (issue #3645).
+	// it, modelling a leftover that exits on SIGTERM.
 	leftoverWaits map[string]chan struct{}
 	// conflictsLeft makes the next N Create calls return errNameConflict before a
 	// success, modelling the create racing the async removal of the exited
-	// container (issue #226). createCalls counts every Create call.
+	// container. createCalls counts every Create call.
 	conflictsLeft int
 	createCalls   int
 	// onCreate, when set, runs at the start of every Create call.
 	onCreate func()
 	// createBlocksUntilCtxDone models a stalled daemon for Create once the
 	// scripted conflicts are spent: the call blocks until its context is
-	// cancelled and then returns the context error (issue #3622).
+	// cancelled and then returns the context error.
 	createBlocksUntilCtxDone bool
 	// createCtxErrs records ctx.Err() at each Create call, so a test can assert a
-	// create arrived on a live context (issue #3643).
+	// create arrived on a live context.
 	createCtxErrs []error
 	// createImageMissesLeft makes the next N Create calls fail with the daemon's
 	// "No such image" prose before a success, modelling a host that lacks the base
-	// image until the driver pulls it (issue #904). imagePulls records the images
+	// image until the driver pulls it. imagePulls records the images
 	// passed to ImagePull (in order); imagePullErr forces a pull failure.
 	createImageMissesLeft int
 	imagePulls            []string
 	imagePullErr          error
 	// onImagePull, when set, runs in every ImagePull outside the lock with the
 	// pull's context, and its error fails the pull: a test can make the pull take
-	// time (issue #3643).
+	// time.
 	onImagePull func(ctx context.Context) error
 
 	// inspectInfo / inspectErr are returned by Inspect when resolving a conflict.
 	// inspectSteps, when non-empty, scripts the wait-for-name-free loop: each
 	// Inspect call pops the next step (the last step repeats once exhausted), so a
-	// test can model the name flickering as the daemon finishes teardown (issue
-	// #233).
+	// test can model the name flickering as the daemon finishes teardown.
 	inspectInfo  ContainerInfo
 	inspectErr   error
 	inspectSteps []inspectStep
 	// inspectBlocksUntilCtxDone models a wedged daemon for Inspect: the call
 	// blocks until its context is cancelled and then returns the context error.
-	// It drives the probe-Inspect-bounded test (issue #881): without a context
+	// It drives the probe-Inspect-bounded test: without a context
 	// deadline on the Inspect call the probe would hang past the probe deadline.
 	inspectBlocksUntilCtxDone bool
 
 	stopCalled bool
 	stopNoExit bool
-	// stopBudgetLeft records how much of its context deadline the driver's Stop
-	// call still had when it arrived (stopBudgetSeen marks it recorded). It is the
-	// measurement the stop-deadline pin reads: the escalation budget must not have
-	// been spent by the pre-stop flush (issue #2622).
+	// stopBudgetLeft records how much of its context deadline the driver's Stop or
+	// Terminate call still had when it arrived (stopBudgetSeen marks it
+	// recorded). It is the measurement the stop-deadline pin reads: the
+	// escalation budget must not have been spent by the pre-stop flush.
 	stopBudgetLeft time.Duration
 	stopBudgetSeen bool
 	// stopBlocksUntilCancel models a wedged daemon: Stop ignores the timeout and
 	// blocks until its context is cancelled, returning the context error. It drives
-	// the bounded-Sweep test (issue #338); without a per-call deadline on Sweep's
+	// the bounded-Sweep test; without a per-call deadline on Sweep's
 	// Stop call this would block forever and the test would hang.
 	stopBlocksUntilCancel bool
-	// stopped records the ids passed to Stop (in order), and stopErr forces a Stop
-	// failure. Used by the Sweep tests to assert the graceful-stop-before-remove
-	// ordering for running orphans (issue #336).
+	// stopped records the ids passed to Stop or Terminate (in order), and stopErr
+	// fails either. Used by the Sweep tests to assert the graceful-stop-before-remove
+	// ordering for running orphans.
 	stopped []string
 	stopErr error
 	// ops records, in order, each stop (Stop or Terminate) as "stop <id>" and each
-	// Remove as "remove <id>", so a test can tell which came first (issue #3645).
+	// Remove as "remove <id>", so a test can tell which came first.
 	ops []string
 	// daemonStops counts Stop calls (`docker stop`, daemon-side SIGKILL) and
-	// terminates Terminate calls (SIGTERM alone) (issue #3436).
+	// terminates Terminate calls (SIGTERM alone).
 	daemonStops int
 	terminates  int
 	// handOffs records each HandOff (a Worker shutdown giving a stop to the
-	// daemon, issue #3436) with the grace it passed.
+	// daemon) with the grace it passed.
 	handOffs []handOffCall
-	// handOffSignals models the daemon's `docker stop` sending SIGTERM at once:
-	// each HandOff closes signalled (once). handOffBlock, when set, holds every
+	// signalled models the daemon's `docker stop` sending SIGTERM at once:
+	// each HandOff closes it (once). handOffBlock, when set, holds every
 	// HandOff until it is closed, modelling a slow daemon.
 	signalled    chan struct{}
 	signalOnce   sync.Once
@@ -133,25 +132,24 @@ type fakeDocker struct {
 	killCalled bool
 	killCalls  int
 	// killNoExit models a container that survives docker kill: Kill records the
-	// call but does not release Wait, so the post-Kill waitExit times out.
+	// call but does not release Wait, so the post-Kill waitExitDone times out.
 	killNoExit bool
 	// killSurvive counts how many leading Kill calls survive (do not release Wait);
 	// each Kill decrements it, and a Kill at zero exits the container. It models a
 	// container that lingers through the first kill(s) and dies on a later retry,
-	// driving the re-attemptable-Stop path (issue #253).
+	// driving the re-attemptable-Stop path.
 	killSurvive int
 	// killErrs scripts per-call Kill errors (the last entry repeats once exhausted);
 	// a nil entry lets that Kill proceed normally. It models a docker kill call that
 	// errors (hung/erroring daemon) on the first attempt and succeeds on a retry,
-	// driving the kill-error re-attemptable-Stop path (issue #816).
+	// driving the kill-error re-attemptable-Stop path.
 	killErrs []error
 	removed  []string
 
 	listResult []Container
 	listErr    error
 	// listBlocksUntilCtxDone models a stalled daemon for List: the call blocks
-	// until its context is cancelled and then returns the context error (issue
-	// #3643).
+	// until its context is cancelled and then returns the context error.
 	listBlocksUntilCtxDone bool
 	removeErr              error
 	// removeErrs, when non-empty, scripts per-call Remove results for the loop
@@ -162,11 +160,10 @@ type fakeDocker struct {
 	removeErrFor map[string]error
 	// removeCtxErrs records ctx.Err() at each Remove call, so a test can assert a
 	// cleanup Remove was issued on a live context rather than the already-cancelled
-	// command context (issue #1715).
+	// command context.
 	removeCtxErrs []error
 	// removeStallsLeft models a stalled daemon for the next N Remove calls: each
-	// blocks until its context is cancelled and then returns the context error
-	// (issue #3610).
+	// blocks until its context is cancelled and then returns the context error.
 	removeStallsLeft int
 
 	exitCode int64
@@ -175,7 +172,7 @@ type fakeDocker struct {
 	// waitGate, when non-nil, drives Wait result-by-result instead of the single
 	// f.exited release: each Wait call blocks reading one waitResult from it, so a
 	// test can script a transport error on the first Wait followed by a real exit
-	// on the re-attached waiter (issue #865).
+	// on the re-attached waiter.
 	waitGate chan waitResult
 
 	// logBody is the multiplexed stream Logs returns; logErr forces a Logs error.
@@ -322,11 +319,11 @@ func (f *fakeDocker) Stop(ctx context.Context, id string, _ time.Duration) error
 	return f.term(ctx, id)
 }
 
-// Terminate shares Stop's behaviour fields: both are the SIGTERM a stop sends, the
-// Sweep's through `docker stop` and an instance's through the kill endpoint (issue
-// #3436), so stopCalled, stopNoExit, stopErr and the rest model either. Which of
-// the two was used is counted apart (daemonStops, terminates), since only the kill
-// endpoint leaves the SIGKILL to the driver.
+// Terminate shares Stop's behaviour fields: both are the SIGTERM a stop sends,
+// the sweep's fixed-grace fallback's through `docker stop` and every other stop's
+// through the kill endpoint, so stopCalled, stopNoExit, stopErr and the rest
+// model either. Which of the two was used is counted apart (daemonStops,
+// terminates), since only the kill endpoint leaves the SIGKILL to the driver.
 func (f *fakeDocker) Terminate(ctx context.Context, id string) error {
 	f.mu.Lock()
 	f.terminates++
@@ -561,7 +558,7 @@ func (f *fakeDocker) PublishedPorts(context.Context, string) ([]PortMapping, boo
 }
 
 // fakeAssignedHostPort is the host port the fake daemons give a port published
-// with no host port, as a daemon picks one at the start (issue #4746). No test
+// with no host port, as a daemon picks one at the start. No test
 // publishes a container port with this number.
 const fakeAssignedHostPort = "32771"
 
@@ -605,8 +602,8 @@ func (f *fakeDocker) stopWasCalled() bool {
 	return f.stopCalled
 }
 
-// stopBudget reports how much of its deadline the driver's Stop call had left on
-// arrival, and whether a Stop with a deadline was seen at all (issue #2622).
+// stopBudget reports how much of its deadline the driver's Stop or Terminate call
+// had left on arrival, and whether one with a deadline was seen at all.
 func (f *fakeDocker) stopBudget() (time.Duration, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -695,7 +692,7 @@ func TestContainerSample(t *testing.T) {
 	}
 }
 
-// Sample still succeeds with honest zeroes when RCON is unavailable (issue #1068).
+// Sample still succeeds with honest zeroes when RCON is unavailable.
 func TestContainerSampleNoRCON(t *testing.T) {
 	docker := newFakeDocker()
 	docker.stats = ContainerStats{CPUMillis: 100, MemoryBytes: 4096}
@@ -723,8 +720,8 @@ func TestContainerSampleNoRCON(t *testing.T) {
 }
 
 // queryPlayers dials RCON once and reuses that connection across samples, so
-// the server no longer logs a "Thread RCON Client started/shutting down" pair on
-// every metrics tick (issue #1622).
+// the server does not log a "Thread RCON Client started/shutting down" pair on
+// every metrics tick.
 func TestQueryPlayerCountReusesConnection(t *testing.T) {
 	ctrl := &fakeMetricsControl{listReply: "There are 4 of a max of 20 players online: a, b, c, d"}
 	var dials int
@@ -751,8 +748,7 @@ func TestQueryPlayerCountReusesConnection(t *testing.T) {
 }
 
 // A metrics connection poisoned by an Execute error (execution.ErrConnBroken) is
-// discarded and redialed on the next sample — exactly once, not in a hot loop
-// (issue #1622).
+// discarded and redialed on the next sample — exactly once, not in a hot loop.
 func TestQueryPlayerCountRedialsAfterPoison(t *testing.T) {
 	broken := &fakeMetricsControl{execErr: execution.ErrConnBroken}
 	fresh := &fakeMetricsControl{listReply: "There are 2 of a max of 20 players online: a, b"}
@@ -786,7 +782,7 @@ func TestQueryPlayerCountRedialsAfterPoison(t *testing.T) {
 }
 
 // A dial failure degrades the sample to 0 without caching a connection, so the
-// next tick retries the dial rather than the whole sample failing (issue #1622).
+// next tick retries the dial rather than the whole sample failing.
 func TestQueryPlayerCountDegradesToZeroOnDialFailure(t *testing.T) {
 	var dials int
 	inst := &instance{
@@ -810,7 +806,7 @@ func TestQueryPlayerCountDegradesToZeroOnDialFailure(t *testing.T) {
 }
 
 // A player-count RCON open failure is logged once per cause, not on every metrics
-// tick: a refused server.properties (issue #3345) or any other persistent cause is
+// tick: a refused server.properties or any other persistent cause is
 // visible in the Worker log without one line per sample. A different cause is
 // logged again, and so is a cause that comes back after an open succeeded.
 func TestQueryPlayerCountLogsOpenFailureOncePerCause(t *testing.T) {
@@ -855,7 +851,7 @@ func TestQueryPlayerCountLogsOpenFailureOncePerCause(t *testing.T) {
 // The once-per-cause key ignores per-connection detail: a peer that resets every
 // RCON handshake fails each open with the same cause but a different client
 // ephemeral port in the error text, and that must still be one log line, not one
-// per metrics tick (issue #3345).
+// per metrics tick.
 func TestQueryPlayerCountDedupsOpenFailureAcrossEphemeralPorts(t *testing.T) {
 	reset := func(localPort int) error {
 		return fmt.Errorf("rcon: read length: %w", &net.OpError{
@@ -909,7 +905,7 @@ var defaultRCONPort = strconv.Itoa(serverproperties.DefaultRCONPort)
 var defaultGamePort = strconv.Itoa(serverproperties.DefaultGamePort)
 
 // A graceful stop whose RCON open fails falls back to a signal, and says so in the
-// Worker log with the cause, so a refused server.properties (issue #3345) does not
+// Worker log with the cause, so a refused server.properties does not
 // degrade the stop silently.
 func TestTryRCONStopLogsOpenFailure(t *testing.T) {
 	logged := &syncBuffer{}
@@ -934,7 +930,7 @@ func TestTryRCONStopLogsOpenFailure(t *testing.T) {
 }
 
 // closeMetricsControl releases the cached connection and latches so a later sample
-// does not redial a connection nobody would close (issue #1622).
+// does not redial a connection nobody would close.
 func TestCloseMetricsControlReleasesAndLatches(t *testing.T) {
 	ctrl := &fakeMetricsControl{listReply: "There are 1 of a max of 20 players online: a"}
 	var dials int
@@ -964,7 +960,7 @@ func TestCloseMetricsControlReleasesAndLatches(t *testing.T) {
 }
 
 // supervise closes the cached metrics connection when the container exits, so a
-// persistent RCON connection never leaks past the instance (issue #1622).
+// persistent RCON connection never leaks past the instance.
 func TestSuperviseClosesMetricsConnection(t *testing.T) {
 	docker := newFakeDocker()
 	docker.stats = ContainerStats{CPUMillis: 10, MemoryBytes: 4096}
@@ -1009,7 +1005,7 @@ func TestSuperviseClosesMetricsConnection(t *testing.T) {
 // instance open: the removal is bounded, the event and log streams close and the
 // metrics connection is released anyway, and the failure is logged. The container
 // left behind is removed by the next start's wait-for-name-free loop, which then
-// creates the server under the same name (issue #3610).
+// creates the server under the same name.
 func TestSuperviseFinishesWhenTheExitedContainerRemovalStalls(t *testing.T) {
 	docker := newFakeDocker()
 	docker.removeStallsLeft = 1
@@ -1029,7 +1025,7 @@ func TestSuperviseFinishesWhenTheExitedContainerRemovalStalls(t *testing.T) {
 	})
 	d.exitRemoveTimeout = 50 * time.Millisecond
 	// The log follow here ends only when cancelled, so each crash would otherwise
-	// wait out the whole drain bound before it is reported (issue #3283).
+	// wait out the whole drain bound before it is reported.
 	d.exitLogDrainTimeout = 50 * time.Millisecond
 
 	inst, err := d.Start(context.Background(), spec())
@@ -1090,8 +1086,7 @@ func TestSuperviseFinishesWhenTheExitedContainerRemovalStalls(t *testing.T) {
 
 // A post-exit removal that lost to a restart's conflict loop is not a failure:
 // the container is already gone (DELETE 404) or already being removed (409).
-// Anything else, a timeout included, may leave the container behind (issue
-// #3610).
+// Anything else, a timeout included, may leave the container behind.
 func TestRemovedConcurrently(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -1113,7 +1108,7 @@ func TestRemovedConcurrently(t *testing.T) {
 }
 
 // parsePlayerList reads the count and, when they are valid, the names from each
-// vanilla wording of "list" (issue #4985). Names that do not split into exactly
+// vanilla wording of "list". Names that do not split into exactly
 // count valid pieces are not known, and the count stays as the reply gives it.
 func TestParsePlayerList(t *testing.T) {
 	many := make([]string, 101)
@@ -1129,9 +1124,9 @@ func TestParsePlayerList(t *testing.T) {
 		{"There are 3 of a max of 20 players online: [Admin] Alex, Steve, .Bedrock_Player", 3, []string{"[Admin] Alex", "Steve", ".Bedrock_Player"}},
 		// Minecraft 1.13.2 has no second "of".
 		{"There are 2 of a max 20 players online: Alex, Steve", 2, []string{"Alex", "Steve"}},
-		// Minecraft 1.3.1 to 1.12.2 (issue #4752): two messages RCON joins with nothing between.
+		// Minecraft 1.3.1 to 1.12.2: two messages RCON joins with nothing between.
 		{"There are 3/20 players online:Alex, Steve, Notch", 3, []string{"Alex", "Steve", "Notch"}},
-		// Minecraft 1.2.5 and earlier (issue #4850): no count, so the names are counted.
+		// Minecraft 1.2.5 and earlier: no count, so the names are counted.
 		{"Connected players: Alex, Steve", 2, []string{"Alex", "Steve"}},
 		// Nobody online: the names are known, and there are none.
 		{"There are 0 of a max of 20 players online: ", 0, []string{}},
@@ -1169,10 +1164,10 @@ type fakeControl struct {
 	// hangUntilCtxDone models a pathological peer that drags the RCON "stop"
 	// exchange: Execute blocks until the call's ctx is cancelled (the stop-path
 	// phase deadline), then returns its error. tryRCONStop must give up at the
-	// phase budget rather than ride the whole escalation deadline (issue #832).
+	// phase budget rather than ride the whole escalation deadline.
 	hangUntilCtxDone bool
 	// listReply is returned by Execute when the command is "list" (player count
-	// query, issue #1068). Empty means the default empty reply.
+	// query). Empty means the default empty reply.
 	listReply string
 }
 
@@ -1195,8 +1190,8 @@ func (c *fakeControl) Execute(ctx context.Context, line string) (string, error) 
 
 func (c *fakeControl) Close() error { return nil }
 
-// fakeMetricsControl is a ServerControl double for the player-count metrics tests
-// (issue #1622). listReply is returned for "list"; execErr, when set, fails every
+// fakeMetricsControl is a ServerControl double for the player-count metrics tests.
+// listReply is returned for "list"; execErr, when set, fails every
 // Execute so a test can drive the poison-and-redial path. Close records the call
 // and, when closedCh is non-nil, signals it once so a lifecycle test can await the
 // terminal release without racing. It is used single-goroutine in the direct unit
@@ -1239,18 +1234,18 @@ func newTestDriver(docker *fakeDocker, ctrl execution.ServerControl, ctrlErr err
 		StopTimeout: 50 * time.Millisecond,
 		GameBindIP:  "0.0.0.0",
 		// A short readiness fallback lets tests that do not feed a Done marker reach
-		// running promptly via the timeout path (issue #345).
+		// running promptly via the timeout path.
 		ReadinessTimeout: 20 * time.Millisecond,
 		// Short conflict-loop timing keeps the wait-for-name-free tests fast.
 		ConflictPollInterval: time.Millisecond,
 		ConflictDeadline:     100 * time.Millisecond,
-		// A short sweep margin keeps the wedged-daemon Sweep test fast (issue #338).
+		// A short sweep margin keeps the wedged-daemon Sweep test fast.
 		SweepCallMargin: 50 * time.Millisecond,
 	})
 }
 
 // newReadinessTestDriver builds a driver with an explicit readiness fallback
-// timeout so the readiness tests (issue #345) can isolate the marker path (long
+// timeout so the readiness tests can isolate the marker path (long
 // timeout) from the fallback path (short timeout).
 func newReadinessTestDriver(docker *fakeDocker, readinessTimeout time.Duration) *Driver {
 	return New(docker, images(), func(context.Context, execution.InstanceSpec, string) (execution.ServerControl, error) {
@@ -1278,7 +1273,7 @@ func drainClosed(ch <-chan execution.StatusEvent) {
 
 // drainTo collects status events until it sees want or times out. The budget
 // only bounds a state that never comes; under a parallel `make check` the
-// install-to-launch path has outlasted two seconds (issue #3354).
+// install-to-launch path has outlasted two seconds.
 func drainTo(t *testing.T, ch <-chan execution.StatusEvent, want execution.ServerState) {
 	t.Helper()
 	deadline := time.After(30 * time.Second)
@@ -1354,16 +1349,16 @@ func TestStartReachesRunning(t *testing.T) {
 
 // Running is reported only after the server logs its startup-complete "Done"
 // line; until then the instance holds StateStarting so a client gating console
-// input on running does not hit the RCON boot window (issue #345).
+// input on running does not hit the RCON boot window.
 //
-// This pins the PR's core invariant: running is never observed BEFORE the
+// This pins the core invariant: running is never observed BEFORE the
 // readiness marker. The container log stream is held open (an io.Pipe) without the
 // Done line and the readiness timeout is long, so neither the marker path nor the
 // fallback can fire. A benign boot line driven through to Logs() is the
 // deterministic synchronization point (see awaitLogLine): once it surfaces, the
 // instance must still be starting with no running event emitted; only after the
-// Done frame is written does running arrive. Re-introducing the pre-fix immediate
-// StateRunning emit in beginLaunchTail makes the negative assertions below fail.
+// Done frame is written does running arrive. An immediate StateRunning emit in
+// beginLaunchTail would fail the negative assertions below.
 func TestStartHoldsStartingUntilReadyMarker(t *testing.T) {
 	pr, pw := io.Pipe()
 	docker := newFakeDocker()
@@ -1411,7 +1406,7 @@ func TestStartHoldsStartingUntilReadyMarker(t *testing.T) {
 
 // With no readiness marker in the logs, the instance still reaches running once
 // the fallback timeout elapses, so a server whose log format differs never
-// sticks in starting forever (issue #345).
+// sticks in starting forever.
 func TestStartReachesRunningViaFallbackTimeout(t *testing.T) {
 	docker := newFakeDocker()
 	// No log body, so the Done marker never appears; only the fallback can run it.
@@ -1426,7 +1421,7 @@ func TestStartReachesRunningViaFallbackTimeout(t *testing.T) {
 
 // A container that exits while still starting (before any readiness marker)
 // surfaces as crashed, not running: a boot crash (e.g. eula=false) must not be
-// masked by the readiness wait (issue #345).
+// masked by the readiness wait.
 func TestStartExitDuringStartingReportsCrashed(t *testing.T) {
 	docker := newFakeDocker()
 	// A long readiness timeout: the exit, not the fallback, must drive the state.
@@ -1446,9 +1441,9 @@ func TestStartExitDuringStartingReportsCrashed(t *testing.T) {
 
 // A Wait TRANSPORT error (daemon restart/blip) while the container is still
 // running must NOT emit crashed: supervise re-inspects, sees the container alive,
-// re-attaches a waiter, and only the eventual real exit drives the terminal
-// (issue #865). A wrongly-emitted crashed here would also latch terminal and
-// permanently suppress later running emits (issue #835), so this also guards that.
+// re-attaches a waiter, and only the eventual real exit drives the terminal.
+// A wrongly-emitted crashed here would also latch terminal and
+// permanently suppress later running emits, so this also guards that.
 func TestWaitTransportErrorContainerRunningContinuesSupervising(t *testing.T) {
 	docker := newFakeDocker()
 	// Unbuffered gate: each push blocks until supervise reads it, synchronising the
@@ -1479,7 +1474,7 @@ func TestWaitTransportErrorContainerRunningContinuesSupervising(t *testing.T) {
 
 // A Wait TRANSPORT error while the container is actually GONE (the daemon blip
 // coincided with the container's exit) emits crashed: the re-inspect resolves a
-// 404 to gone, so the terminal is correct rather than suppressed (issue #865).
+// 404 to gone, so the terminal is correct rather than suppressed.
 func TestWaitTransportErrorContainerGoneEmitsCrashed(t *testing.T) {
 	docker := newFakeDocker()
 	docker.waitGate = make(chan waitResult)
@@ -1499,7 +1494,7 @@ func TestWaitTransportErrorContainerGoneEmitsCrashed(t *testing.T) {
 
 // A Wait TRANSPORT error while a Stop is in flight and the container is GONE
 // emits stopped, not crashed: the sticky stop intent still governs the terminal
-// once the re-inspect confirms the exit (issues #257/#865).
+// once the re-inspect confirms the exit.
 func TestWaitTransportErrorWhileStoppingContainerGoneEmitsStopped(t *testing.T) {
 	docker := newFakeDocker()
 	docker.waitGate = make(chan waitResult)
@@ -1532,7 +1527,7 @@ func TestWaitTransportErrorWhileStoppingContainerGoneEmitsStopped(t *testing.T) 
 
 // When the daemon stays unreachable past the re-inspect bound, supervise emits
 // NOTHING and keeps supervising (re-attaches a waiter), leaving the manager's
-// last authoritative state standing until the next observation (issue #865). The
+// last authoritative state standing until the next observation. The
 // chosen behavior: no speculative terminal on a wedged daemon.
 func TestWaitTransportErrorDaemonUnreachableEmitsNothing(t *testing.T) {
 	docker := newFakeDocker()
@@ -1570,7 +1565,7 @@ func TestWaitTransportErrorDaemonUnreachableEmitsNothing(t *testing.T) {
 
 // The probe's Inspect call must be bounded by the probe deadline context so a
 // wedged-but-connected daemon cannot hang a single Inspect call past the 30s
-// probe bound (issue #881). The fake's inspectBlocksUntilCtxDone models a daemon
+// probe bound. The fake's inspectBlocksUntilCtxDone models a daemon
 // that never returns from Inspect; once the context deadline fires the call must
 // unblock and supervise must proceed (re-attach) rather than hanging forever.
 func TestProbeInspectBoundedByProbeDeadline(t *testing.T) {
@@ -1608,7 +1603,7 @@ func TestProbeInspectBoundedByProbeDeadline(t *testing.T) {
 
 // After a Wait transport error + re-inspect, supervise throttles re-attach with
 // a sleep so there is no tight hot-spin against the daemon socket even if
-// multiple transport errors arrive back-to-back (issue #881). The re-attach must
+// multiple transport errors arrive back-to-back. The re-attach must
 // still work correctly: a real exit after the throttled re-attach emits crashed.
 func TestSuperviseReAttachThrottledAfterTransportError(t *testing.T) {
 	docker := newFakeDocker()
@@ -1638,7 +1633,7 @@ func TestSuperviseReAttachThrottledAfterTransportError(t *testing.T) {
 }
 
 // ProbeAlive answers "is this container alive right now?" from a single live
-// Inspect, sharing the classification the re-inspect probe uses (issue #2473).
+// Inspect, sharing the classification the re-inspect probe uses.
 // A container the daemon does not know (404) is definitively not alive; only an
 // unreachable daemon makes the answer unavailable, and that is an error return
 // rather than a guessed false.
@@ -1688,9 +1683,9 @@ func TestProbeAlive(t *testing.T) {
 	}
 }
 
-// ProbeAlive must never answer from the cached state: both Stop failure paths
-// deliberately reset i.state to the pre-stop value, so a cached read cannot say
-// whether the container is alive now (issue #2473).
+// ProbeAlive must never answer from the cached state: a failed Stop resets
+// i.state to the pre-stop value, so a cached read cannot say whether the
+// container is alive now.
 func TestProbeAliveIgnoresCachedState(t *testing.T) {
 	docker := newFakeDocker()
 	docker.inspectInfo = ContainerInfo{ID: "container-1", Running: true}
@@ -1730,7 +1725,7 @@ func TestStartCreateSpec(t *testing.T) {
 		t.Fatalf("Labels = %v, want worker/server labels", got.Labels)
 	}
 	// The Minecraft version rides on the container so the startup sweep can read
-	// it back after a crash took the StartServer command with it (issue #3116).
+	// it back after a crash took the StartServer command with it.
 	if got.Labels[labelMCVersion] != spec().MinecraftVersion {
 		t.Fatalf("Labels = %v, want the Minecraft version %q", got.Labels, spec().MinecraftVersion)
 	}
@@ -1738,9 +1733,9 @@ func TestStartCreateSpec(t *testing.T) {
 
 // The launch container carries the per-server resource allocation. A memory
 // ceiling becomes the Docker host-config Memory limit, converted MiB→bytes; unset
-// (0) leaves the container unconstrained (issue #707). The CPU weight is
+// (0) leaves the container unconstrained. The CPU weight is
 // proportional to CPUMillis at 1024 shares = 1 core; unset (0) keeps the
-// historical fixed weight so existing servers do not regress (issue #724).
+// fixed default weight (gameServerCPUShares).
 func TestStartLaunchContainerResources(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -1808,8 +1803,7 @@ func TestStartGamePortBindIP(t *testing.T) {
 }
 
 // The driver publishes the port server.properties names, not the Minecraft
-// default: the game port is the DB-tracked one the API seeds into the file
-// (issue #2621).
+// default: the game port is the DB-tracked one the API seeds into the file.
 func TestStartPublishesConfiguredGamePort(t *testing.T) {
 	dir := t.TempDir()
 	writeProperties(t, dir, "motd=hi\nserver-port=26590\n")
@@ -1832,7 +1826,7 @@ func TestStartPublishesConfiguredGamePort(t *testing.T) {
 
 // A server.properties that cannot be read must fail the start naming the file
 // rather than falling back to the 25565 default, which is the relay's port and
-// collides on the host (issue #2621). A directory in the file's place is the
+// collides on the host. A directory in the file's place is the
 // stand-in for any such I/O failure.
 func TestStartFailsOnUnreadableProperties(t *testing.T) {
 	dir := t.TempDir()
@@ -1856,9 +1850,8 @@ func TestStartFailsOnUnreadableProperties(t *testing.T) {
 	}
 }
 
-// A line longer than bufio.Scanner's token cap used to truncate the parse and
-// lose every key after it; the shared parser reads the whole file, so the
-// tracked port is still published (issue #2811).
+// A line longer than bufio.Scanner's token cap does not lose the keys after it:
+// the shared parser reads the whole file, so the tracked port is still published.
 func TestStartPublishesGamePortAfterAnOverlongLine(t *testing.T) {
 	dir := t.TempDir()
 	writeProperties(t, dir, "motd="+strings.Repeat("x", bufio.MaxScanTokenSize+1)+"\nserver-port=26590\n")
@@ -1877,7 +1870,7 @@ func TestStartPublishesGamePortAfterAnOverlongLine(t *testing.T) {
 }
 
 // The driver publishes the port the Minecraft server will bind, whatever
-// Java-recognized spelling the file uses (issue #2811).
+// Java-recognized spelling the file uses.
 func TestStartPublishesColonSpelledGamePort(t *testing.T) {
 	dir := t.TempDir()
 	writeProperties(t, dir, "motd=hi\nserver-port:26590\n")
@@ -1904,7 +1897,7 @@ func TestStartPublishesColonSpelledGamePort(t *testing.T) {
 // line folds into the value -- reaches the container create. A non-integer value
 // publishes the default 25565 the server falls back to; an out-of-range one fails
 // the start before any container is created, naming server-port but not the
-// value (issue #3417).
+// value.
 func TestStartResolvesServerPortAsANumber(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -1964,7 +1957,7 @@ func TestStartResolvesServerPortAsANumber(t *testing.T) {
 // Minecraft server falls back to and the RCON dial uses; the mapping is built
 // from that number, so no text from the file -- not the password a
 // backslash-continued port line folds into the value -- reaches the container
-// create (issue #3345).
+// create.
 func TestStartPublishesTheDefaultRCONPortForANonIntegerPort(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -1997,7 +1990,7 @@ func TestStartPublishesTheDefaultRCONPortForANonIntegerPort(t *testing.T) {
 }
 
 // An integer rcon.port no server can bind fails the start before any container
-// is created, with an error naming rcon.port but not the value (issue #3345).
+// is created, with an error naming rcon.port but not the value.
 func TestStartRefusesAnOutOfRangeRCONPortWithoutEchoingIt(t *testing.T) {
 	dir := t.TempDir()
 	writeProperties(t, dir, "rcon.port=70000\n")
@@ -2026,7 +2019,7 @@ func writeProperties(t *testing.T, dir, content string) {
 }
 
 // When driver.container.network is unset the driver attaches no network and
-// publishes RCON on the host loopback (current behavior), where RCON is dialed.
+// publishes RCON on the host loopback, where RCON is dialed.
 func TestStartNoNetworkPublishesRCON(t *testing.T) {
 	docker := newFakeDocker()
 	d := newTestDriver(docker, nil, errors.New("no rcon"))
@@ -2052,7 +2045,7 @@ func TestStartNoNetworkPublishesRCON(t *testing.T) {
 // When driver.container.network is set the driver attaches the container to that
 // network, DROPS the RCON host publication (RCON never leaves the docker
 // network), keeps the game-port publication, and surfaces the RCON dial host as
-// the container name (issue #218).
+// the container name.
 func TestStartWithNetworkDropsRCONPublication(t *testing.T) {
 	docker := newFakeDocker()
 	d := New(docker, images(), func(context.Context, execution.InstanceSpec, string) (execution.ServerControl, error) {
@@ -2130,7 +2123,7 @@ func TestCrashEmitsCrashed(t *testing.T) {
 	drainTo(t, inst.Events(), execution.StateCrashed)
 }
 
-// The instance's Terminal is the crashed event its stream carries (issue #3597).
+// The instance's Terminal is the crashed event its stream carries.
 func TestCrashIsTheInstancesTerminal(t *testing.T) {
 	docker := newFakeDocker()
 	d := newTestDriver(docker, nil, errors.New("no rcon"))
@@ -2175,7 +2168,7 @@ func TestCrashEmitsCrashedOnce(t *testing.T) {
 }
 
 // A graceful stop prefers RCON "stop"; when it succeeds the container exits and
-// the instance reaches stopped without docker stop/kill.
+// the instance reaches stopped without a SIGTERM or kill.
 func TestGracefulStopViaRCON(t *testing.T) {
 	docker := newFakeDocker()
 	ctrl := &fakeControl{onStop: func() { docker.exit(0, nil) }}
@@ -2199,8 +2192,8 @@ func TestGracefulStopViaRCON(t *testing.T) {
 	}
 }
 
-// When the preFallback flush returns true, the driver skips RCON stop and docker
-// stop entirely and issues a direct SIGKILL. The container must reach stopped, and
+// When the preFallback flush returns true, the driver skips RCON stop and the
+// SIGTERM entirely and issues a direct SIGKILL. The container must reach stopped, and
 // the log must say "flush succeeded" (not "timed out").
 func TestGracefulStopFlushTrueSkipsRCONAndDockerStop(t *testing.T) {
 	var buf syncBuffer
@@ -2246,7 +2239,7 @@ func TestGracefulStopFlushTrueSkipsRCONAndDockerStop(t *testing.T) {
 }
 
 // When the preFallback flush returns false, the driver falls back to the normal
-// graceful shutdown: RCON stop, then docker stop, then kill — same as if no
+// graceful shutdown: RCON stop, then SIGTERM, then kill — same as if no
 // preFallback was supplied.
 func TestGracefulStopFlushFalseFallsBackToRCON(t *testing.T) {
 	docker := newFakeDocker()
@@ -2273,12 +2266,11 @@ func TestGracefulStopFlushFalseFallsBackToRCON(t *testing.T) {
 }
 
 // The stop escalation's deadline starts AFTER the pre-stop flush, so a flush that
-// burns its entire budget does not shorten the SIGTERM grace `docker stop` gets
-// (issue #2622). The flush here hangs until the driver cancels it at its own
-// flush budget — the worst case, a wedged RCON — and the assertion measures the
-// budget the docker Stop call actually arrived with: it must still be the full
-// stop deadline, not the deadline minus the flush. This reddens if stopCtx is
-// created before the flush again.
+// burns its entire budget does not shorten the escalation. The flush here hangs
+// until the driver cancels it at its own flush budget — the worst case, a wedged
+// RCON — and the assertion measures the budget the SIGTERM call actually arrived
+// with: it must still be the full stop deadline, not the deadline minus the
+// flush. This reddens if stopCtx is created before the flush.
 func TestStopDeadlineStartsAfterFlush(t *testing.T) {
 	const (
 		stopTimeout  = 50 * time.Millisecond
@@ -2289,7 +2281,7 @@ func TestStopDeadlineStartsAfterFlush(t *testing.T) {
 	)
 	docker := newFakeDocker()
 	// No RCON: tryRCONStop fails immediately, so the only wall clock between the
-	// stop deadline starting and the docker Stop call is the flush.
+	// stop deadline starting and the SIGTERM call is the flush.
 	d := New(docker, images(), func(context.Context, execution.InstanceSpec, string) (execution.ServerControl, error) {
 		return nil, errors.New("no rcon")
 	}, Options{
@@ -2333,11 +2325,11 @@ func TestStopDeadlineStartsAfterFlush(t *testing.T) {
 // A container that exits mid-graceful-stop releases the Stop wait via
 // close(exited) rather than timing out. The stop is already in flight, so
 // supervise records the terminal state as stopped, and the driver never escalates
-// to docker stop/kill.
+// to SIGTERM/kill.
 func TestStopWaitSatisfiedByCrash(t *testing.T) {
 	docker := newFakeDocker()
 	// RCON "stop" does not exit the container immediately; it exits shortly after,
-	// and waitExit completes when supervise closes exited.
+	// and the stop's wait ends when supervise closes exited.
 	ctrl := &fakeControl{onStop: func() {
 		go func() {
 			time.Sleep(5 * time.Millisecond)
@@ -2365,12 +2357,12 @@ func TestStopWaitSatisfiedByCrash(t *testing.T) {
 	}
 }
 
-// Once a stop has begun, escalation is decoupled from the caller's context
-// (issue #770): a cancelled ctx — e.g. the gRPC session stream dropping mid-stop
+// Once a stop has begun, escalation is decoupled from the caller's context:
+// a cancelled ctx — e.g. the gRPC session stream dropping mid-stop
 // — must NOT fail the docker calls/waits immediately and record a still-healthy,
 // still-stopping container as a failed-stop orphan. The RCON "stop" is accepted
 // and the container exits within its grace, so Stop completes cleanly without
-// docker stop/kill even though ctx was cancelled before Stop ran.
+// SIGTERM/kill even though ctx was cancelled before Stop ran.
 func TestStopDetachesEscalationFromContextCancellation(t *testing.T) {
 	docker := newFakeDocker()
 	// RCON "stop" is accepted; the container exits shortly after, well inside the
@@ -2391,10 +2383,9 @@ func TestStopDetachesEscalationFromContextCancellation(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	// ctx is already cancelled, modelling the dropped stream. Pre-fix the cancelled
-	// ctx made waitExit return false instantly and docker Stop/Kill fail, recording
-	// a failed-stop orphan; now the escalation runs on a detached context, so the
-	// container keeps its full grace and exits on its own.
+	// ctx is already cancelled, modelling the dropped stream. The escalation runs
+	// on a detached context, so the container keeps its full grace and exits on
+	// its own.
 	if err := inst.Stop(ctx, true); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
@@ -2404,7 +2395,7 @@ func TestStopDetachesEscalationFromContextCancellation(t *testing.T) {
 	}
 }
 
-// When RCON is unavailable, a graceful stop falls back to docker stop.
+// When RCON is unavailable, a graceful stop falls back to SIGTERM.
 func TestGracefulStopFallsBackToDockerStop(t *testing.T) {
 	docker := newFakeDocker()
 	d := newTestDriver(docker, nil, errors.New("rcon dial failed"))
@@ -2429,10 +2420,9 @@ func TestGracefulStopFallsBackToDockerStop(t *testing.T) {
 
 // A pathological RCON peer that drags the "stop" exchange must not consume the
 // whole escalation budget: tryRCONStop runs under its own phase deadline, so it
-// gives up promptly and the docker stop/kill steps keep their full grace (issue
-// #832). Here the peer hangs the "stop" until its phase ctx fires; the docker
-// stop then exits the container, so Stop completes without escalating to docker
-// kill.
+// gives up promptly and the SIGTERM/kill steps keep their full grace. Here the
+// peer hangs the "stop" until its phase ctx fires; the SIGTERM then exits the
+// container, so Stop completes without escalating to docker kill.
 func TestStopRCONPhaseBudgetPreservesEscalationGrace(t *testing.T) {
 	prev := rconPhaseCap
 	rconPhaseCap = 20 * time.Millisecond
@@ -2463,8 +2453,8 @@ func TestStopRCONPhaseBudgetPreservesEscalationGrace(t *testing.T) {
 	}
 }
 
-// When the container ignores docker stop past the timeout, the driver escalates
-// to docker kill and logs the escalation at WARN with the server id (issue #927):
+// When the container ignores SIGTERM past the timeout, the driver escalates
+// to docker kill and logs the escalation at WARN with the server id:
 // a stop timeout can leave the world's regions unpadded for the stop-leg snapshot,
 // so the escalation must be diagnosable.
 func TestGracefulStopEscalatesToKill(t *testing.T) {
@@ -2479,7 +2469,7 @@ func TestGracefulStopEscalatesToKill(t *testing.T) {
 		ReadinessTimeout: 20 * time.Millisecond,
 		Logger:           slog.New(slog.NewTextHandler(&buf, nil)),
 	})
-	// docker stop does not exit the container; only kill does.
+	// SIGTERM does not exit the container; only kill does.
 	docker.stopNoExit = true
 
 	inst, err := d.Start(context.Background(), spec())
@@ -2504,7 +2494,7 @@ func TestGracefulStopEscalatesToKill(t *testing.T) {
 
 // A forced stop (graceful=false) that escalates to a kill logs the FORCED-stop
 // WARN, not the graceful one: a forced stop skips the clean shutdown by design, so
-// "graceful stop escalating" would misdescribe it (#927 diagnostic accuracy).
+// "graceful stop escalating" would misdescribe it.
 func TestForcedStopEscalatesToKillWithForcedMessage(t *testing.T) {
 	var buf syncBuffer
 	docker := newFakeDocker()
@@ -2517,7 +2507,7 @@ func TestForcedStopEscalatesToKillWithForcedMessage(t *testing.T) {
 		ReadinessTimeout: 20 * time.Millisecond,
 		Logger:           slog.New(slog.NewTextHandler(&buf, nil)),
 	})
-	// docker stop does not exit the container; only kill does.
+	// SIGTERM does not exit the container; only kill does.
 	docker.stopNoExit = true
 
 	inst, err := d.Start(context.Background(), spec())
@@ -2562,14 +2552,14 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-// When docker kill fails to terminate the container, the post-Kill waitExit times
-// out. Stop must report this as a failure so the manager reports the command
-// failed, the API keeps the assignment, and the reconciler retries (issue #211);
+// When docker kill fails to terminate the container, the post-Kill waitExitDone
+// times out. Stop must report this as a failure so the manager reports the command
+// failed, the API keeps the assignment, and the reconciler retries;
 // reporting success here would let the API unassign while the container lingers.
 func TestGracefulStopFailsWhenContainerSurvivesKill(t *testing.T) {
 	docker := newFakeDocker()
 	d := newTestDriver(docker, nil, errors.New("rcon dial failed"))
-	// Neither docker stop nor docker kill exits the container.
+	// Neither SIGTERM nor docker kill exits the container.
 	docker.stopNoExit = true
 	docker.killNoExit = true
 
@@ -2590,15 +2580,15 @@ func TestGracefulStopFailsWhenContainerSurvivesKill(t *testing.T) {
 // A stop escalation that hits the survived-docker-kill failure path while the
 // instance is still starting must not relabel the still-booting container as
 // running. Stop is reachable from starting because readiness gating holds
-// starting through the MC boot (issue #350); the survived-kill reset restores the
+// starting through the MC boot; the survived-kill reset restores the
 // pre-stop state, so a starting instance stays starting rather than misreporting
-// running to the control plane (issue #352).
+// running to the control plane.
 func TestSurvivedKillFromStartingDoesNotReportRunning(t *testing.T) {
 	pr, pw := io.Pipe()
 	defer func() { _ = pw.Close() }()
 	docker := newFakeDocker()
 	docker.logBody = pr
-	// Neither docker stop nor docker kill exits the container.
+	// Neither SIGTERM nor docker kill exits the container.
 	docker.stopNoExit = true
 	docker.killNoExit = true
 	// A readiness timeout beyond every wait in this test, with no Done marker,
@@ -2636,11 +2626,11 @@ func TestSurvivedKillFromStartingDoesNotReportRunning(t *testing.T) {
 // The container can exit during the post-kill confirm wait, in the window between
 // waitExitDone timing out and the survived-kill restore re-acquiring the lock:
 // supervise sets the terminal state, and the restore must not stomp it back to
-// the pre-stop state (issue #392). The beforeSurvivedReset hook drives the exit
+// the pre-stop state. The beforeSurvivedReset hook drives the exit
 // and supervise into that exact window, then the restore runs.
 func TestSurvivedKillRestoreDoesNotStompTerminalState(t *testing.T) {
 	docker := newFakeDocker()
-	docker.stopNoExit = true // docker stop falls through to docker kill
+	docker.stopNoExit = true // SIGTERM falls through to docker kill
 	docker.killNoExit = true // the first confirm wait times out: the kill "survived"
 	d := newTestDriver(docker, nil, errors.New("rcon dial failed"))
 
@@ -2670,12 +2660,12 @@ func TestSurvivedKillRestoreDoesNotStompTerminalState(t *testing.T) {
 
 // A container that survives the kill for the whole timeout and then dies after the
 // survived-kill restore reset the stopping latch must still be recorded stopped,
-// not a spurious crash: a stop was requested (issue #257). The reset clears
+// not a spurious crash: a stop was requested. The reset clears
 // stopping (so a retry can run), but the sticky stop intent makes supervise
 // report the operator-requested stop correctly.
 func TestSurvivedKillThenLateExitRecordsStopped(t *testing.T) {
 	docker := newFakeDocker()
-	docker.stopNoExit = true // docker stop falls through to docker kill
+	docker.stopNoExit = true // SIGTERM falls through to docker kill
 	docker.killNoExit = true // the kill survives for the whole confirm wait
 	d := newTestDriver(docker, nil, errors.New("rcon dial failed"))
 
@@ -2703,12 +2693,12 @@ func TestSurvivedKillThenLateExitRecordsStopped(t *testing.T) {
 // After a Stop that fails because the container survives docker kill, a retry
 // Stop must re-run the kill-and-confirm sequence rather than short-circuit on the
 // stopping latch. When the container then dies on the retry kill, the retry
-// returns success (issue #253). Without the latch reset the retry would return a
+// returns success. Without the latch reset the retry would return a
 // false nil.
 func TestStopReattemptableAfterSurvivedKill(t *testing.T) {
 	docker := newFakeDocker()
 	d := newTestDriver(docker, nil, errors.New("rcon dial failed"))
-	// docker stop never exits the container, so each Stop falls through to docker
+	// SIGTERM never exits the container, so each Stop falls through to docker
 	// kill; the first kill survives and the next kill exits it.
 	docker.stopNoExit = true
 	docker.killSurvive = 1
@@ -2734,7 +2724,7 @@ func TestStopReattemptableAfterSurvivedKill(t *testing.T) {
 
 // A retry Stop while the container is STILL surviving the kill must fail again,
 // never return a false nil: the orphan is still alive and the API must keep the
-// assignment (issue #253).
+// assignment.
 func TestRetryStopStillSurvivingFailsAgain(t *testing.T) {
 	docker := newFakeDocker()
 	d := newTestDriver(docker, nil, errors.New("rcon dial failed"))
@@ -2762,11 +2752,11 @@ func TestRetryStopStillSurvivingFailsAgain(t *testing.T) {
 // without leaving the stopping latch set: a retried Stop has to re-run the full
 // kill sequence rather than short-circuit on the entry guard and return a false
 // nil success, which would let the API remove the orphan and GC its scratch while
-// the container may still be alive (issue #816). Here the retry kill succeeds.
+// the container may still be alive. Here the retry kill succeeds.
 func TestStopReattemptableAfterKillError(t *testing.T) {
 	docker := newFakeDocker()
 	d := newTestDriver(docker, nil, errors.New("rcon dial failed"))
-	// docker stop never exits the container, so each Stop falls through to docker
+	// SIGTERM never exits the container, so each Stop falls through to docker
 	// kill; the first kill errors and the retry kill exits the container.
 	docker.stopNoExit = true
 	docker.killErrs = []error{errors.New("daemon hung"), nil}
@@ -2790,7 +2780,7 @@ func TestStopReattemptableAfterKillError(t *testing.T) {
 	drainTo(t, inst.Events(), execution.StateStopped)
 }
 
-// A forced stop skips RCON and goes straight to docker stop.
+// A forced stop skips RCON and goes straight to SIGTERM.
 func TestForcedStopSkipsRCON(t *testing.T) {
 	docker := newFakeDocker()
 	ctrl := &fakeControl{onStop: func() { docker.exit(0, nil) }}
@@ -2871,7 +2861,7 @@ func TestStartCreateFailure(t *testing.T) {
 
 // A docker start error whose daemon message reports a host-port collision is
 // classified as a port conflict so the instance manager can emit the sanitized
-// port_conflict code (issue #225).
+// port_conflict code.
 func TestStartPortConflictClassified(t *testing.T) {
 	docker := newFakeDocker()
 	docker.startErr = errors.New(
@@ -2888,7 +2878,7 @@ func TestStartPortConflictClassified(t *testing.T) {
 
 // A docker create error whose daemon message reports a missing image is
 // classified as image-missing so the instance manager can emit the sanitized
-// image_missing code (issue #225).
+// image_missing code.
 func TestStartImageMissingClassified(t *testing.T) {
 	docker := newFakeDocker()
 	docker.createErr = errors.New(
@@ -2903,7 +2893,7 @@ func TestStartImageMissingClassified(t *testing.T) {
 }
 
 // A pull-access-denied create error (a private/typo image the daemon cannot
-// pull) is also classified as image-missing (issue #225).
+// pull) is also classified as image-missing.
 func TestStartPullAccessDeniedClassifiedImageMissing(t *testing.T) {
 	docker := newFakeDocker()
 	docker.createErr = errors.New(
@@ -2920,7 +2910,7 @@ func TestStartPullAccessDeniedClassifiedImageMissing(t *testing.T) {
 
 // On a fresh host the base image is absent, so the first create fails
 // image-missing; the driver pulls the configured image and retries the create
-// once, and the start then succeeds (issue #904). The pull targets the exact
+// once, and the start then succeeds. The pull targets the exact
 // image the create asked for.
 func TestStartImageMissingPullsAndRetries(t *testing.T) {
 	docker := newFakeDocker()
@@ -2949,7 +2939,7 @@ func TestStartImageMissingPullsAndRetries(t *testing.T) {
 // When the pull itself fails (an offline host, a denied or unknown image) the
 // driver keeps the friendly ErrImageMissing classification so the operator sees
 // the sanitized image_missing code rather than a raw 404; the pull error rides
-// along for diagnostics (issue #904).
+// along for diagnostics.
 func TestStartImageMissingPullFailsPreservesClassification(t *testing.T) {
 	docker := newFakeDocker()
 	docker.createImageMissesLeft = 1
@@ -2973,8 +2963,7 @@ func TestStartImageMissingPullFailsPreservesClassification(t *testing.T) {
 }
 
 // A non-image-missing create error (e.g. a daemon-internal failure) must NOT
-// trigger a pull: the lazy pull is scoped to the image-missing class only (issue
-// #904).
+// trigger a pull: the lazy pull is scoped to the image-missing class only.
 func TestStartNonImageMissingCreateErrorDoesNotPull(t *testing.T) {
 	docker := newFakeDocker()
 	docker.createErr = errors.New("containerdriver: POST /containers/create: status 500: boom")
@@ -2992,7 +2981,7 @@ func TestStartNonImageMissingCreateErrorDoesNotPull(t *testing.T) {
 }
 
 // An unclassified start failure carries neither sanitized category, so the
-// instance manager keeps the generic internal code (issue #225).
+// instance manager keeps the generic internal code.
 func TestStartUnclassifiedFailureNoCategory(t *testing.T) {
 	docker := newFakeDocker()
 	docker.startErr = errors.New("containerdriver: POST /containers/c/start: status 500: out of memory")
@@ -3024,14 +3013,14 @@ func TestStartFailureCleansUpContainer(t *testing.T) {
 // The start-failure cleanup Remove runs detached from the command context: when
 // the session stream drops mid-start, Start fails with context.Canceled and a
 // Remove on the same context would fail instantly, leaking a Created container
-// that pins the deterministic name mcsd-<id> (issue #1715).
+// that pins the deterministic name mcsd-<id>.
 func TestStartFailureCleanupDetachedFromCancelledContext(t *testing.T) {
 	docker := newFakeDocker()
 	docker.startErr = context.Canceled
 	d := newTestDriver(docker, nil, nil)
 
 	// The stream drops while the container is being created: a context that is
-	// already gone gets no further than the working-set lock (issue #3371).
+	// already gone gets no further than the working-set lock.
 	ctx, cancel := context.WithCancel(context.Background())
 	docker.onCreate = cancel
 	if _, err := d.Start(ctx, spec()); err == nil {
@@ -3083,7 +3072,7 @@ func TestSweepRemovesWorkerContainers(t *testing.T) {
 
 // A RUNNING orphan is stopped gracefully (docker stop with the grace) before it
 // is removed, so the MC server's SIGTERM shutdown hook saves the world instead of
-// being SIGKILLed by the force-remove (issue #336).
+// being SIGKILLed by the force-remove.
 func TestSweepGracefullyStopsRunningContainerBeforeRemove(t *testing.T) {
 	docker := newFakeDocker()
 	docker.listResult = []Container{{ID: "a", Name: "/mcsd-s1", State: "running"}}
@@ -3100,8 +3089,8 @@ func TestSweepGracefullyStopsRunningContainerBeforeRemove(t *testing.T) {
 	}
 }
 
-// A non-running orphan (exited/created) keeps the force-remove-only behavior: no
-// graceful stop is issued (issue #336).
+// A non-running orphan (exited/created) is only force-removed: no graceful stop
+// is issued.
 func TestSweepRemovesExitedContainerWithoutStop(t *testing.T) {
 	docker := newFakeDocker()
 	docker.listResult = []Container{{ID: "a", Name: "/mcsd-s1", State: "exited"}}
@@ -3119,8 +3108,7 @@ func TestSweepRemovesExitedContainerWithoutStop(t *testing.T) {
 }
 
 // A graceful-stop failure on a running orphan must not leak the container: Sweep
-// still removes it (force) and surfaces the stop error in the joined result
-// (issue #336).
+// still removes it (force) and surfaces the stop error in the joined result.
 func TestSweepStopFailureStillRemovesAndSurfaces(t *testing.T) {
 	docker := newFakeDocker()
 	docker.listResult = []Container{{ID: "a", Name: "/mcsd-s1", State: "running"}}
@@ -3139,7 +3127,7 @@ func TestSweepStopFailureStillRemovesAndSurfaces(t *testing.T) {
 	}
 }
 
-// Sweep reports the server of every container it removed (issues #3486, #3514):
+// Sweep reports the server of every container it removed:
 // an exited one a stop handed to the daemon left behind, and a running orphan it
 // stopped. The Worker reports those servers stopped once it is registered, so it
 // reads each id from the container's server-id label, the server's own id.
@@ -3261,7 +3249,7 @@ func TestSweepListError(t *testing.T) {
 
 // A wedged daemon must not block worker startup: Sweep bounds each daemon call so
 // a Stop that never returns is cut off by its per-call deadline and surfaced as a
-// stop error, rather than hanging startup forever (issue #338). The fake's Stop
+// stop error, rather than hanging startup forever. The fake's Stop
 // blocks until its context is cancelled, so without the bound this test would
 // hang; with it, Sweep returns within the deadline and still force-removes the
 // orphan.
@@ -3293,12 +3281,12 @@ func TestSweepBoundsWedgedStop(t *testing.T) {
 	}
 }
 
-// A running orphan receives a best-effort RCON save-on before the docker stop
-// (issue #1710): a worker crash mid-snapshot may have left auto-save disabled.
+// A running orphan receives a best-effort RCON save-on before the docker stop:
+// a worker crash mid-snapshot may have left auto-save disabled.
 // The save-on must precede the stop so the MC shutdown hook can auto-save. It
-// dials the RCON port the container was created with, which its label records
-// (issue #4513), at the host port the daemon published it on, as no network is
-// configured (issue #4746).
+// dials the RCON port the container was created with, which its label records,
+// at the host port the daemon published it on, as no network is
+// configured.
 func TestSweepIssuesSaveOnToRunningOrphanBeforeStop(t *testing.T) {
 	docker := newFakeDocker()
 	docker.listResult = []Container{{
@@ -3342,11 +3330,12 @@ func TestSweepIssuesSaveOnToRunningOrphanBeforeStop(t *testing.T) {
 
 // The sweep's save-on dial must carry the swept server's Minecraft version: it
 // decides the charset that server's server.properties -- and so its RCON
-// password -- is read in (issue #3116). The Worker crash this sweep cleans up
+// password -- is read in. The Worker crash this sweep cleans up
 // after took the StartServer command the version came from, so the version is
 // recovered from the container's own label. Dialing without it reads a 1.20+
 // server's non-ASCII password as latin-1, auth fails, and the sweep stops the
-// container with auto-save still off -- the very loss #1710 exists to prevent.
+// container with auto-save still off -- the very loss the save-on exists to
+// prevent.
 func TestSweepSaveOnDialsWithTheContainersMinecraftVersion(t *testing.T) {
 	docker := newFakeDocker()
 	docker.listResult = []Container{{
@@ -3381,8 +3370,8 @@ func TestSweepSaveOnDialsWithTheContainersMinecraftVersion(t *testing.T) {
 	}
 }
 
-// A failed save-on must not prevent the stop or removal (issue #1710): the pre-fix
-// behavior was no save-on at all, so any save-on failure degrades gracefully.
+// A failed save-on must not prevent the stop or removal: the save-on is
+// best-effort.
 func TestSweepSaveOnFailureStillStopsAndRemoves(t *testing.T) {
 	docker := newFakeDocker()
 	docker.listResult = []Container{{ID: "a", Name: "/mcsd-s1", State: "running"}}
@@ -3421,10 +3410,10 @@ func (c *fakeRconControl) Execute(_ context.Context, line string) (string, error
 
 func (c *fakeRconControl) Close() error { return nil }
 
-// The wait-for-name-free loop (issue #233) heals every interleaving of the
-// create-vs-async-remover race on the deterministic name. The five tests below
-// drive the loop branches; a foreign label or a running own container still
-// fails immediately (the conservative posture is unchanged).
+// The wait-for-name-free loop heals every interleaving of the
+// create-vs-async-remover race on the deterministic name. The tests below
+// drive the loop branches; a foreign label or a running own container
+// fails immediately.
 
 // The async exit-watcher remover wins the race: the create 409s, the inspect
 // finds the name already gone (404), so the driver retries the create and Start
@@ -3452,7 +3441,7 @@ func TestStartConflictLoopInspect404ThenCreateSucceeds(t *testing.T) {
 	}
 }
 
-// The third race variant: the inspect finds the exited container, the driver
+// The inspect finds the exited container, the driver
 // issues a remove, but the watcher's removal is already in flight so the DELETE
 // 409s ("removal in progress"). That counts as progress: the loop keeps polling,
 // the next inspect 404s, and the retried create succeeds.
@@ -3543,8 +3532,8 @@ func TestStartConflictLoopRemovesOwnStoppedThenSucceeds(t *testing.T) {
 // A foreign-labelled or running own conflict fails immediately, with no polling:
 // the driver never removes a container it does not own or a live server. A
 // running own container is a race past the start's quiescence gate, so it is the
-// backend's unavailability, as the gate's own refusal of a live container is
-// (issue #3698); a foreign one is an operator problem and stays unmarked.
+// backend's unavailability, as the gate's own refusal of a live container is;
+// a foreign one is an operator problem and stays unmarked.
 func TestStartConflictFailsImmediatelyWithoutPolling(t *testing.T) {
 	cases := []struct {
 		name            string
@@ -3601,8 +3590,7 @@ func TestStartConflictFailsImmediatelyWithoutPolling(t *testing.T) {
 
 // When the name never frees within the deadline (remove keeps failing for a
 // reason other than removal-in-progress), the loop gives up and fails with the
-// original conflict wrapped by the last decline reason, keeping #231's
-// observability.
+// original conflict wrapped by the last decline reason.
 func TestStartConflictLoopDeadlineFails(t *testing.T) {
 	docker := newFakeDocker()
 	// Every create conflicts; the conflict never resolves.
@@ -3626,7 +3614,7 @@ func TestStartConflictLoopDeadlineFails(t *testing.T) {
 // A daemon call that stalls inside the wait-for-name-free loop cannot outlast the
 // loop's ConflictDeadline, even under a caller context with no deadline: each
 // Inspect, Remove and Create runs under the loop deadline, and one cut short by it
-// fails as the timeout it is (issue #3622).
+// fails as the timeout it is.
 func TestConflictLoopStalledCallReturnsWithinDeadline(t *testing.T) {
 	own := ContainerInfo{ID: "stale-1", Labels: map[string]string{labelWorkerID: "w1"}, Running: false}
 	for _, tc := range []struct {
@@ -3664,7 +3652,7 @@ func TestConflictLoopStalledCallReturnsWithinDeadline(t *testing.T) {
 }
 
 // The caller's own cancellation during a stalled loop call still reports a
-// cancellation, not the loop's timeout (issue #3622).
+// cancellation, not the loop's timeout.
 func TestConflictLoopStalledCallHonorsCallerCancel(t *testing.T) {
 	docker := newFakeDocker()
 	docker.conflictsLeft = 1
@@ -3693,7 +3681,7 @@ func TestConflictLoopStalledCallHonorsCallerCancel(t *testing.T) {
 // and the one retried after an image pull each run under a bound of their own,
 // and one cut short by it fails as the timeout it is. The image pull keeps its
 // own budget: a pull that outlasts the create bound still completes, and the
-// retried create starts its bound afresh (issue #3643).
+// retried create starts its bound afresh.
 func TestCreateStalledCallReturnsWithinItsBound(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -3756,7 +3744,7 @@ func TestCreateStalledCallReturnsWithinItsBound(t *testing.T) {
 }
 
 // The caller's own cancellation during a stalled create still reports the
-// caller's error, not the create bound's timeout (issue #3643).
+// caller's error, not the create bound's timeout.
 func TestCreateStalledCallHonorsCallerCancel(t *testing.T) {
 	docker := newFakeDocker()
 	docker.createBlocksUntilCtxDone = true
@@ -3783,8 +3771,8 @@ func TestCreateStalledCallHonorsCallerCancel(t *testing.T) {
 
 // A docker start of the launch container that stalls cannot hold a start, and
 // with it the server's reservation, indefinitely: Start runs it under a bound of
-// its own, and one the bound cuts short fails as the timeout it is (issue
-// #3650). The installer's counterpart is in forge_test.go.
+// its own, and one the bound cuts short fails as the timeout it is. The
+// installer's counterpart is in forge_test.go.
 func TestStartStalledLaunchStartReturnsWithinItsBound(t *testing.T) {
 	docker := newFakeDocker()
 	docker.startRunsThenBlocks = true
@@ -3799,7 +3787,7 @@ func TestStartStalledLaunchStartReturnsWithinItsBound(t *testing.T) {
 }
 
 // The caller's own cancellation during a stalled launch start still reports the
-// caller's error, not the start bound's timeout (issue #3650).
+// caller's error, not the start bound's timeout.
 func TestStartStalledLaunchStartHonorsCallerCancel(t *testing.T) {
 	docker := newFakeDocker()
 	docker.startRunsThenBlocks = true
@@ -3819,7 +3807,7 @@ func TestStartStalledLaunchStartHonorsCallerCancel(t *testing.T) {
 // container behind, and here its force-remove fails as well. The next start of
 // the server removes it first, instead of being refused while it runs until the
 // next boot's sweep; while it still cannot be removed, the start is refused
-// naming it (issue #3645).
+// naming it.
 func TestStartRemovesTheContainerAnAmbiguousStartLeftRunning(t *testing.T) {
 	docker := newFakeDocker()
 	docker.startRunsThenBlocks = true
@@ -3856,8 +3844,7 @@ func TestStartRemovesTheContainerAnAmbiguousStartLeftRunning(t *testing.T) {
 
 // A start the daemon refused outright did not run its container, so a failed
 // removal of it is left to the next create's wait-for-name-free loop and the
-// next boot's sweep, as before: the next start of the server is not refused for
-// it (issue #3645).
+// next boot's sweep: the next start of the server is not refused for it.
 func TestStartDoesNotHoldBackTheNextStartForAContainerARefusedStartLeft(t *testing.T) {
 	docker := newFakeDocker()
 	docker.startErr = statusError{method: "POST", path: "/containers/container-1/start", code: 500, message: "port is already allocated"}
@@ -3881,7 +3868,7 @@ func TestStartDoesNotHoldBackTheNextStartForAContainerARefusedStartLeft(t *testi
 // A container an unanswered start left running, which its cleanup failed to
 // remove, may be a live Minecraft server with unsaved world state. The next start
 // of the server stops it gracefully, as the boot's sweep stops a running orphan,
-// before it force-removes it (issue #3645). A cleanup removal the daemon reports
+// before it force-removes it. A cleanup removal the daemon reports
 // already in progress keeps the id too, since the daemon may fail that removal
 // and leave the container running.
 func TestStartStopsTheContainerAnAmbiguousStartLeftRunningBeforeRemovingIt(t *testing.T) {
@@ -3937,7 +3924,7 @@ func TestStartStopsTheContainerAnAmbiguousStartLeftRunningBeforeRemovingIt(t *te
 // A graceful stop of a running leftover that stalls is cut short by its own
 // bound. The leftover is not force-removed and stays recorded, and the start is
 // refused naming it; once a later start can stop it, that start removes it and
-// goes ahead (issue #3645).
+// goes ahead.
 func TestStartKeepsARunningLeftoverWhoseGracefulStopStalls(t *testing.T) {
 	docker := newFakeDocker()
 	docker.runningID = "container-1"
@@ -3981,8 +3968,7 @@ func TestStartKeepsARunningLeftoverWhoseGracefulStopStalls(t *testing.T) {
 // With a world to watch, the leftover's stop follows the sweep's rule on the
 // server's working set: SIGTERM, then a wait while the world may still be
 // written. One still running when the stop's bound runs out is abandoned with no
-// kill and stays recorded, and the WARN says the next start tries again (issue
-// #3645).
+// kill and stays recorded, and the WARN says the next start tries again.
 func TestStartAbandonsAWatchedStopOfALeftoverAtItsBound(t *testing.T) {
 	docker := newFakeDocker()
 	docker.runningID = "container-1"
@@ -4022,7 +4008,7 @@ func TestStartAbandonsAWatchedStopOfALeftoverAtItsBound(t *testing.T) {
 
 // With a world to watch, a leftover that finishes its shutdown save and exits on
 // the SIGTERM ends the stop before the idle window or the cap: the start removes
-// it with no kill, clears its record, and goes ahead (issue #3645).
+// it with no kill, clears its record, and goes ahead.
 func TestStartRemovesALeftoverThatExitsOnSIGTERM(t *testing.T) {
 	// The leftover's id is one the fake's Create never returns, so the started
 	// instance's Wait is not the leftover's.
@@ -4060,7 +4046,7 @@ func TestStartRemovesALeftoverThatExitsOnSIGTERM(t *testing.T) {
 
 // A recorded leftover that cannot be inspected may still be running, so it is
 // neither stopped nor removed: it stays recorded and the start is refused naming
-// it (issue #3645).
+// it.
 func TestStartRefusesWhileALeftoverCannotBeInspected(t *testing.T) {
 	docker := newFakeDocker()
 	docker.inspectBlocksUntilCtxDone = true
@@ -4086,8 +4072,8 @@ func TestStartRefusesWhileALeftoverCannotBeInspected(t *testing.T) {
 
 // A recorded leftover the daemon no longer knows, answered 404 by the inspect or
 // by the removal (the cleanup's removal may have finished on the daemon after it
-// timed out on ours), is gone: the record is cleared and the start goes ahead
-// (issue #3645). One that is present but not running is removed with no stop.
+// timed out on ours), is gone: the record is cleared and the start goes ahead.
+// One that is present but not running is removed with no stop.
 func TestStartClearsALeftoverTheDaemonNoLongerKnows(t *testing.T) {
 	notFound := statusError{method: "DELETE", path: "/containers/container-1", code: 404, message: "No such container"}
 	for _, tc := range []struct {
@@ -4129,7 +4115,7 @@ func TestStartClearsALeftoverTheDaemonNoLongerKnows(t *testing.T) {
 // refuse the start: the quiescence wait that follows refuses it while the
 // container still runs. The daemon may still fail that removal, so the id stays
 // recorded, and the next create's removal, answered 404 once it is gone, clears
-// it (issue #3645).
+// it.
 func TestStartKeepsALeftoverWhoseRemovalIsInProgress(t *testing.T) {
 	docker := newFakeDocker()
 	docker.removeErrs = []error{fmt.Errorf("%w: status 409", errRemovalInProgress), nil}
@@ -4168,7 +4154,7 @@ func TestStartKeepsALeftoverWhoseRemovalIsInProgress(t *testing.T) {
 // A recorded leftover's deferred removal that stalls is cut short by its own
 // bound, so it cannot hold the start, and with it the server's reservation, while
 // the session stays connected. The start is refused naming the container, which
-// stays recorded (issue #3645).
+// stays recorded.
 func TestStartRefusesWhileALeftoversRemovalStalls(t *testing.T) {
 	docker := newFakeDocker()
 	docker.removeStallsLeft = 1
@@ -4194,7 +4180,7 @@ func TestStartRefusesWhileALeftoversRemovalStalls(t *testing.T) {
 // The caller's own cancellation ends the deferred handling of a recorded leftover,
 // here its graceful stop: a dropped session or a Worker shutdown does not go on
 // stopping the container. The start reports the cancellation, nothing is
-// removed, and the container stays recorded (issue #3645).
+// removed, and the container stays recorded.
 func TestStartLeftoverStopHonorsCallerCancel(t *testing.T) {
 	docker := newFakeDocker()
 	docker.runningID = "container-1"
@@ -4237,7 +4223,7 @@ func TestStartLeftoverStopHonorsCallerCancel(t *testing.T) {
 // A server can have more than one recorded leftover: a removal answered 409 keeps
 // its id, and a later unanswered start records a second one. A leftover that
 // refuses the start does not cut the others short: each is still handled, and
-// each outcome is recorded (issue #3645).
+// each outcome is recorded.
 func TestStartHandlesEveryLeftoverWhenOneRefuses(t *testing.T) {
 	busy := errors.New("daemon busy")
 	docker := newFakeDocker()
@@ -4268,7 +4254,7 @@ func TestStartHandlesEveryLeftoverWhenOneRefuses(t *testing.T) {
 // window all the same. The kill ended the container, so the force-remove
 // follows and the start goes ahead, as the boot's sweep removes an orphan it
 // killed. A kill that fails too leaves the container possibly running: it is
-// not removed, it stays recorded, and the start is refused (issue #3645).
+// not removed, it stays recorded, and the start is refused.
 func TestStartRemovesALeftoverKilledAfterAFailedSIGTERM(t *testing.T) {
 	termErr := errors.New("sigterm request failed")
 	for _, tc := range []struct {
@@ -4331,7 +4317,7 @@ func TestStartRemovesALeftoverKilledAfterAFailedSIGTERM(t *testing.T) {
 }
 
 // unremovedOf returns the containers d records for serverID's next create to
-// remove (issue #3645).
+// remove.
 func unremovedOf(d *Driver, serverID string) []string {
 	d.unremoved.mu.Lock()
 	defer d.unremoved.mu.Unlock()
@@ -4361,7 +4347,7 @@ func startWithin(ctx context.Context, t *testing.T, d *Driver, sp execution.Inst
 
 // TestEmitCoalescesTerminalEventOnFullBuffer bursts more events than the 8-slot
 // buffer with no consumer, then drains. The latest-state-wins coalescing must
-// have kept the terminal event so it is never dropped (issue #790).
+// have kept the terminal event so it is never dropped.
 func TestEmitCoalescesTerminalEventOnFullBuffer(t *testing.T) {
 	inst := &instance{
 		spec:   execution.InstanceSpec{ServerID: "srv-790"},
@@ -4393,8 +4379,7 @@ func TestEmitCoalescesTerminalEventOnFullBuffer(t *testing.T) {
 // TestEmitDropsNonTerminalAfterTerminal asserts the terminal latch: once a
 // terminal state is emitted, a later non-terminal event (awaitReady's running or
 // Stop's stopping racing past supervise's stopped|crashed) is dropped so a
-// latest-wins consumer never sees a dead container flip back to running/stopping
-// (issue #835).
+// latest-wins consumer never sees a dead container flip back to running/stopping.
 func TestEmitDropsNonTerminalAfterTerminal(t *testing.T) {
 	inst := &instance{
 		spec:   execution.InstanceSpec{ServerID: "srv-835"},
@@ -4416,7 +4401,7 @@ func TestEmitDropsNonTerminalAfterTerminal(t *testing.T) {
 // assumption: many goroutines burst non-terminal events while one emits the
 // terminal state. The latch is read and set under i.mu, so regardless of
 // scheduling the last buffered event is the terminal one and no non-terminal
-// event is buffered after it (issue #835).
+// event is buffered after it.
 func TestEmitTerminalLatchUnderConcurrentBurst(t *testing.T) {
 	for trial := 0; trial < 50; trial++ {
 		inst := &instance{
@@ -4481,10 +4466,8 @@ func drainStates(ch <-chan execution.StatusEvent) []execution.ServerState {
 // A Stop that lands between awaitReady's state write and event publish must not
 // cause running to appear after stopping on the event channel. The
 // beforeReadyPublish hook fires inside awaitReady after state=Running is written
-// but before the event is published (under i.mu in the fix). Pre-fix the lock
-// was released between those two steps, so Stop could acquire it and emit
-// stopping first; post-fix both happen under one lock hold so Stop blocks until
-// running is already enqueued (issue #2022).
+// but before the event is published. Both happen under one hold of i.mu, so Stop
+// blocks until running is already enqueued.
 //
 // stopNoExit + killNoExit prevent the container from exiting during the window,
 // which would set terminalLatched and mask the ordering violation.
@@ -4502,9 +4485,8 @@ func TestStopDuringReadyPublishWindowDoesNotEmitRunning(t *testing.T) {
 	}
 	in := inst.(*instance)
 
-	// The hook fires after state=Running is written. In the fixed code i.mu is
-	// held, so Stop blocks; in the broken code the lock was already released, so
-	// Stop acquires it immediately and emits stopping before running.
+	// The hook fires after state=Running is written, with i.mu held, so Stop
+	// blocks until running is published.
 	stopDone := make(chan error, 1)
 	in.beforeReadyPublish = func() {
 		go func() { stopDone <- inst.Stop(context.Background(), true) }()

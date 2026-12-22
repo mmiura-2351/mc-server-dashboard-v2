@@ -16,7 +16,7 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/scratchformat"
 )
 
-// These tests pin the snapshot's member-path budget (issue #3341). The pack and
+// These tests pin the snapshot's member-path budget. The pack and
 // the hydrate can run on different Workers whose data roots differ in length, so
 // the budget is a fixed limit on the member's path relative to the working set,
 // and the hydrate never names a member by its joined absolute path. A member at
