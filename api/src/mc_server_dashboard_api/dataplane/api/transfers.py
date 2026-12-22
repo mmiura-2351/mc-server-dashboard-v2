@@ -1,4 +1,4 @@
-"""Worker-authenticated data-plane HTTP endpoints (issue #106).
+"""Worker-authenticated data-plane HTTP endpoints.
 
 The control plane triggers a transfer; the bulk bytes ride here. Two endpoints,
 both scoped by ``(community_id, server_id)`` and both authenticated by the shared
@@ -8,10 +8,10 @@ never community-authenticated: a Worker is platform infrastructure, not a member
 
 - ``GET .../working-set`` streams the authoritative working set as a tar
   (hydrate). The resolved server JAR is injected as a ``server.jar`` tar member
-  when the server has one recorded and it is present in the pool (issue #118);
+  when the server has one recorded and it is present in the pool;
   otherwise the working set is sent alone. A server with neither a published
-  snapshot nor a resolved JAR is **204 No Content** (the Worker treats it as an
-  empty working set and starts fresh), distinct from a never-existing scope; a
+  snapshot nor a resolved JAR is **204 No Content** (the Worker unpacks nothing
+  and records generation 0), distinct from a never-existing scope; a
   resolved JAR with no snapshot is a ``200`` tar carrying just ``server.jar``.
 - ``POST .../snapshot`` streams the Worker's tar into staging and atomically
   publishes it (snapshot). The "proven complete" gate (STORAGE.md Section 4.1):
@@ -21,8 +21,7 @@ never community-authenticated: a Worker is platform infrastructure, not a member
   size cap rejects an implausibly large body before it can fill the disk.
 
 The archive format is the plain, uncompressed stdlib tar stream Storage already
-produces/consumes (STORAGE.md Section 7.1 wire-format note); this surface carries
-it verbatim.
+produces/consumes (STORAGE.md Section 8); this surface carries it verbatim.
 """
 
 from __future__ import annotations
@@ -114,30 +113,28 @@ _JAR_RELPATH = "server.jar"
 _TAR_BLOCK = 512
 
 # The response header carrying the authoritative working-set generation on both
-# data-plane transfers (issue #763): the generation served on a hydrate, and the
+# data-plane transfers: the generation served on a hydrate, and the
 # new generation published on a snapshot. The Worker records it as the generation
 # its local scratch is at. Mirrors the constant the Worker reads (datatransfer.go).
 _GENERATION_HEADER = "X-Working-Set-Generation"
 
 # The REQUEST header a publishing Worker stamps with the store generation its
-# working set was hydrated from (issue #847). The publish-time generation guard
-# (defense-in-depth) refuses a publish whose base generation no longer matches the
-# store's current generation: the set this Worker holds was hydrated from a now-
-# superseded store state, so committing it would clobber a newer authoritative copy
-# with stale progression. Absent (a Worker that never hydrated, or an older Worker
-# not sending it) means "no claim to check" — the publish proceeds as before, so the
-# header is backward-compatible. Mirrors the constant the Worker sends
-# (datatransfer.go).
+# generation marker records. The publish-time generation guard refuses a publish
+# whose base is older than the store's current generation when another Worker
+# published that current (see ``publish_snapshot``): committing it would clobber a
+# newer authoritative copy with stale progression. Absent, the guard has no base
+# to check, but a placement awaiting hydrate still refuses the publish. Mirrors
+# the constant the Worker sends (datatransfer.go).
 _BASE_GENERATION_HEADER = "X-Working-Set-Base-Generation"
 
-# The REQUEST header carrying the Worker's own id. On a publish (issue #847 bug 3)
-# it is recorded alongside the generation at commit so the guard can tell a
-# same-Worker re-publish (lost-response self-heal) from a different-Worker
-# stale-scratch publish (A->B->A); absent there means "publisher unknown" — the
-# guard then cannot prove a foreign publisher and stays permissive. On a hydrate
-# (issue #4005) it is required, and the working set is served only to the Worker
-# the server is assigned to. Mirrors the constant the Worker sends
-# (datatransfer.go).
+# The REQUEST header carrying the Worker's own id. On a publish it is recorded
+# alongside the generation at commit so the guard can tell a same-Worker
+# re-publish (lost-response self-heal) from a different-Worker stale-scratch
+# publish (A->B->A). A publish without it cannot be shown to come from another
+# Worker, so the generation guard and the commit-time fence pass it, but a
+# placement awaiting hydrate refuses it. On a hydrate it is required, and the
+# working set is served only to the Worker the server is assigned to. Mirrors
+# the constant the Worker sends (datatransfer.go).
 _WORKER_ID_HEADER = "X-Worker-Id"
 
 router = APIRouter(prefix="/data-plane", route_class=RequestBodyLimitRoute)
@@ -156,17 +153,16 @@ _MISSING_REGION_DIR_CAP = 20
 _MISSING_REGION_NAME_CAP = 50
 
 # Reject an implausibly large snapshot body before it can exhaust the disk. A
-# generous M1 ceiling (a Minecraft working set is well under this); a real-world
-# limit can be made configurable when a deployment needs it.
+# generous ceiling: a Minecraft working set is well under this.
 _MAX_SNAPSHOT_BYTES = 50 * 1024 * 1024 * 1024  # 50 GiB
 
 # What reading a snapshot body raises when its own bytes are not a publishable
-# plain tar (issues #3365, #3779, #3786): a ``TarError`` (not a plain tar, a bad
+# plain tar: a ``TarError`` (not a plain tar, a bad
 # header, headers past the storage walks' limits or a chain of extended headers
-# too long to read (issue #3931), a member the fs extraction refuses), or the
+# too long to read, a member the fs extraction refuses), or the
 # ``PathTraversalError`` the object backend's member listing raises for an
-# escaping, non-canonical or too deep member name (issue #4607), or for a path
-# named both as a file and as a directory (issue #4615), its only source inside
+# escaping, non-canonical or too deep member name, or for a path
+# named both as a file and as a directory, its only source inside
 # the handler.
 # Both backends read the body as a plain tar, never through a decompressor, so
 # no decompressor error can reach here. A plain ``OSError`` is deliberately not
@@ -177,7 +173,7 @@ _UNREADABLE_SNAPSHOT_ERRORS: tuple[type[Exception], ...] = (
     PathTraversalError,
 )
 
-# Per-chunk idle timeout for the snapshot upload stream (issue #1699). If no new
+# Per-chunk idle timeout for the snapshot upload stream. If no new
 # chunk arrives within this many seconds, the upload is treated as a silently
 # partitioned worker and the staging is aborted. Individual chunks should arrive
 # well within 120 s even on slow links; the timeout only fires when the TCP
@@ -185,7 +181,7 @@ _UNREADABLE_SNAPSHOT_ERRORS: tuple[type[Exception], ...] = (
 # would eventually clean it up, but that can take hours).
 _CHUNK_IDLE_TIMEOUT: float = 120
 
-# Per-chunk send timeout for the hydrate download stream (issue #1822). If the
+# Per-chunk send timeout for the hydrate download stream. If the
 # ASGI send (pushing a body chunk to the worker) blocks longer than this, the
 # worker is assumed partitioned (TCP buffer full, no reads). The stream is
 # aborted and the reader lease released so old-snapshot reclaim is not starved.
@@ -208,7 +204,7 @@ def _bounded_missing_regions(
     prefix.
 
     A name is bytes, and JSON text must be UTF-8, so each path and name is
-    escaped as the Files tab lists it (``escape_key_name``, issue #4586): a
+    escaped as the Files tab lists it (``escape_key_name``): a
     byte that is not UTF-8 as DEL and two hex digits, a DEL as DEL ``7f``.
     """
 
@@ -241,13 +237,13 @@ async def _write_working_set_condition(
     generation: int,
 ) -> None:
     """Record what the publish's refusal said for the server's page, or clear it
-    once a publish committed (issue #900).
+    once a publish committed.
 
     ``generation`` is the store generation the publish was judged at: the one its
     commit made, or the base it was refused against. Of two publishes of the
     server that overlap, the row keeps the later one's condition: the earlier
-    one's write is not made once the later one's was (issue #4639,
-    ``condition_order.py``).
+    one's write is not made once the later one's was
+    (``condition_order.py``).
 
     A write that fails is logged and changes nothing of the publish's answer: a
     committed publish answered 500 would have the Worker report a failure for a
@@ -278,11 +274,11 @@ async def require_worker_credential(
     Mirrors the control-plane auth model (CONTROL_PLANE.md Section 4.1): a
     ``Authorization: Bearer <credential>`` header compared constant-time against
     ``control.worker_credential``, injected via ``Depends(get_worker_credential)``
-    so a test can substitute it through ``dependency_overrides`` (issue #1753). A
-    missing/wrong credential is a uniform 401. The credential is required to mount
-    the data plane, enforced at app startup (the app factory fails fast); it is
-    non-None here. The compare is over the UTF-8 bytes, as ``has_body_credential``
-    compares (issue #3690): ``compare_digest`` refuses a non-ASCII ``str``, and a
+    so a test can substitute it through ``dependency_overrides``. A
+    missing/wrong credential is a uniform 401. The app factory requires the
+    credential only when the control plane is enabled; without one, every
+    request is 401. The compare is over the UTF-8 bytes, as ``has_body_credential``
+    compares: ``compare_digest`` refuses a non-ASCII ``str``, and a
     header value is one whenever it carries a non-ASCII byte.
     """
 
@@ -315,26 +311,20 @@ def _bearer(authorization: str | None) -> str | None:
     return authorization[len(_BEARER_PREFIX) :]
 
 
-# Declare ``Cache-Control: no-store`` on the data-plane transfers (issue #2593),
-# as the browser-facing downloads do (issue #2491). #2519 originally declined the
-# header, resting on two legs: (1) every request carries the Bearer credential
-# (``require_worker_credential`` above; the Worker sets it, datatransfer.go), so
-# RFC 9111 Section 3.5 bars a *conforming* shared cache from reusing it; and (2)
-# the shipped compose topology pins the Worker-facing base URL to the internal
-# address (issue #1549), so no intermediary is present. Leg (2) weakened once
-# #2591 documented a cross-host topology in which an operator may terminate TLS in
-# front of the data plane — deliberately inviting an intermediary. Section 3.5
-# does not bind an operator-configured or non-conforming cache, and the hydrate
-# bodies are mutable per-server working sets whose generation advances: a cache
-# serving generation N after N+1 published would roll a world back (a correctness
-# failure, worse than #2491's privacy leak). ``no-store`` is cheap and removes the
-# reliance on leg (2). Both header dicts below (the generation-0 branch and the
-# streaming branch) carry it, feeding all four transfer responses.
+# Declare ``Cache-Control: no-store`` on the hydrate responses, as the
+# browser-facing downloads do. Every request carries the Bearer credential, so
+# RFC 9111 Section 3.5 bars a *conforming* shared cache from reusing it, but an
+# operator may terminate TLS in front of the data plane (DEPLOYMENT.md Section 8),
+# and Section 3.5 does not bind an operator-configured or non-conforming cache.
+# The hydrate bodies are mutable per-server working sets whose generation
+# advances: a cache serving generation N after N+1 published would roll a world
+# back. Both header dicts below (the generation-0 branch and the streaming
+# branch) carry it, feeding all four hydrate responses.
 @router.get(
     "/communities/{community_id}/servers/{server_id}/working-set",
     dependencies=[Depends(require_worker_credential)],
     response_class=StreamingResponse,
-    # Not a problem+json body, so the 204 is declared here (issue #2883).
+    # Not a problem+json body, so the 204 is declared here.
     responses={
         status.HTTP_200_OK: binary_openapi_response("application/x-tar"),
         status.HTTP_204_NO_CONTENT: {
@@ -400,7 +390,7 @@ async def hydrate_working_set(
 
         # When a resolved JAR is being injected, exclude the working set's embedded
         # copy so the stale jar cannot overwrite the freshly injected one (the Worker
-        # unpacks last-wins). Issue #1942.
+        # unpacks last-wins).
         exclude = frozenset({_JAR_RELPATH}) if jar_member is not None else frozenset()
         stream = storage.open_hydrate_source(*scope, exclude=exclude)
         # The hydrate stream resolves + leases the snapshot on its FIRST iteration,
@@ -409,8 +399,8 @@ async def hydrate_working_set(
         # unpublished server becomes a clean 204 rather than a stream that aborts
         # mid-body with headers already committed.
         #
-        # The generation is read atomically with the snapshot lease inside the stream
-        # (issue #1954): after priming, ``stream.generation`` carries the marker value
+        # The generation is read atomically with the snapshot lease inside the stream:
+        # after priming, ``stream.generation`` carries the marker value
         # that corresponds to the leased snapshot. On the 204/JAR-only path (no
         # published snapshot) the stream never leased, so fall back to
         # ``current_generation`` (which returns 0 for an unpublished server).
@@ -419,9 +409,9 @@ async def hydrate_working_set(
         except NotFoundError:
             # NotFoundError from the lazy lease proves the pointer is absent (no
             # published snapshot) — the generation is definitionally 0. Stamping a
-            # literal avoids re-reading current_generation, which would reintroduce
-            # the mislabel race if a publish lands between the NotFoundError and the
-            # read (issue #1954).
+            # literal avoids re-reading current_generation, which would mislabel
+            # the response if a publish lands between the NotFoundError and the
+            # read.
             headers = {_GENERATION_HEADER: "0", "Cache-Control": "no-store"}
             if jar_member is None:
                 transfer_semaphore.release()
@@ -464,7 +454,7 @@ async def hydrate_working_set(
 async def _releasing(
     semaphore: asyncio.Semaphore, inner: AsyncIterator[bytes]
 ) -> AsyncIterator[bytes]:
-    """Wrap *inner* so the semaphore is released when iteration ends (#1696)."""
+    """Wrap *inner* so the semaphore is released when iteration ends."""
     try:
         async for chunk in inner:
             yield chunk
@@ -484,8 +474,8 @@ async def _jar_member(
     """Build the ``server.jar`` tar member bytes (header + content, no EOF).
 
     Returns ``None`` when the server has no resolved JAR recorded, or the recorded
-    JAR is no longer in the pool (then the working set is sent alone, the prior
-    posture). The JAR is read fully here: an M1 server JAR is tens of MB, within
+    JAR is no longer in the pool (then the working set is sent alone). The JAR is
+    read fully here: a server JAR is tens of MB, within
     memory, which keeps the splice simple; the working set itself still streams.
     """
 
@@ -500,7 +490,7 @@ async def _jar_member(
 
 
 def _canonical_publisher(raw: str | None) -> str | None:
-    """The ``X-Worker-Id`` in its canonical form (issue #3542).
+    """The ``X-Worker-Id`` in its canonical form.
 
     Parsed exactly as registration parses the Worker's id, so every spelling a
     Worker can register under compares equal to the assigned worker id (read back
@@ -527,7 +517,7 @@ def _canonical_publisher(raw: str | None) -> str | None:
 def _storage_unavailable(
     transfer: str, server_id: uuid.UUID, exc: StorageUnavailableError
 ) -> ProblemException:
-    """Log a store outage under a *transfer* and build its 503 (#4443, #4675).
+    """Log a store outage under a *transfer* and build its 503.
 
     The transient 503 the restore route answers: the store failed, not the body,
     and a 500 would log it as an unhandled error.
@@ -547,8 +537,8 @@ async def _outage_as_503(
 ) -> _T:
     """Await a store call a *transfer* makes before it holds anything to undo.
 
-    Used before a snapshot's upload (#4443), where nothing is staged yet, and
-    before a hydrate's headers (#4675), where nothing is sent yet.
+    Used before a snapshot's upload, where nothing is staged yet, and
+    before a hydrate's headers, where nothing is sent yet.
     """
 
     try:
@@ -698,19 +688,19 @@ async def publish_snapshot(
     if content_length > _MAX_SNAPSHOT_BYTES:
         raise problem(status.HTTP_413_CONTENT_TOO_LARGE, "snapshot_too_large")
 
-    # Counted as in flight before the transfer-slot wait and the first read below
-    # (issue #3950), until the commit has published or the upload has given up:
+    # Counted as in flight before the transfer-slot wait and the first read below,
+    # until the commit has published or the upload has given up:
     # a start that hydrates this Worker waits for it, so the hydrate serves what
     # it publishes. See ``uploads.py``. The working-set condition writes of the
-    # server's publishes in flight are ordered (issue #4639, ``condition_order.py``).
+    # server's publishes in flight are ordered (``condition_order.py``).
     async with (
         uploads.track(server_id, publisher),
         transfer_semaphore,
         condition_order.publishing(server_id) as condition_writes,
     ):
         scope = (CommunityId(community_id), ServerId(server_id))
-        # Nothing publishes from a Worker not known to hold the store's working
-        # set (issues #3890 and #4024), whatever the base header says; see the
+        # While the placement awaits hydrate, nothing publishes from its Worker,
+        # nor without naming a Worker, whatever the base header says; see the
         # docstring.
         assigned = await assigned_worker(community_id, server_id)
         if (
@@ -727,21 +717,16 @@ async def publish_snapshot(
             )
             raise problem(status.HTTP_409_CONFLICT, "publisher_awaiting_hydrate")
         # Read the store's ``current`` once here (guard time) and ALWAYS
-        # thread it into ``commit_snapshot`` as ``expected_base`` (issue
-        # #899/#920): the commit re-checks it AFTER the upload stream, so
-        # an at-rest edit (issue #889) or backup restore (issue #873) that
+        # thread it into ``commit_snapshot`` as ``expected_base``: the
+        # commit re-checks it AFTER the upload stream, so
+        # an at-rest edit or backup restore that
         # advances the store during the (multi-minute) upload window is
         # caught at publish time. This re-check is derived purely
         # server-side, so it applies even to a publish that declares no
-        # base generation (older Worker / never hydrated) -- previously
-        # that path skipped the re-check and left the clobber window open
-        # (#920 review). The port still accepts ``expected_base=None`` for
-        # callers genuinely outside this upload guard (e.g. an initial
-        # publish / restore performed by storage internals, which read
-        # ``current`` under the same lock themselves).
+        # base generation.
         #
         # The read is ``settled_generation``, taken under the per-server
-        # lock (issue #3564). Every mutation of the published working set
+        # lock. Every mutation of the published working set
         # (a commit's or a restore's bump and flip, an at-rest edit's bump
         # and write, a prune) runs whole under that lock, so this
         # observation can never land inside one: it waits for a mutation in
@@ -763,15 +748,15 @@ async def publish_snapshot(
                 # stale-scratch case where committing would clobber
                 # another Worker's newer authoritative copy. When it names
                 # the SAME Worker (or an unknown publisher), the publish is
-                # allowed (issue #847 bug 3). For the same Worker that is
+                # allowed. For the same Worker that is
                 # safe while its scratch descends from the world current/
                 # holds, which holds unless a hydrate of an older generation
-                # replaced the scratch since (issue #3950). The lags that
+                # replaced the scratch since. The lags that
                 # reach it: a lost publish response, whose scratch is the
                 # tree it published; its own upload committed after its
                 # command ended, which a start's hydrate of this Worker
                 # waits for, so the hydrate serves it; and its own commit
-                # whose bump landed and whose flip failed (issue #4495),
+                # whose bump landed and whose flip failed,
                 # which left current/ at the world its scratch descends
                 # from. A restore or an at-rest edit never does: they
                 # stamp an API publisher. What stays uncovered is in
@@ -787,18 +772,18 @@ async def publish_snapshot(
                 ):
                     # The publisher differs from the last recorder of current. Before
                     # refusing, check whether the publisher is the CURRENTLY-ASSIGNED
-                    # worker (issue #1703): it is the authoritative session, and
+                    # worker: it is the authoritative session, and
                     # refusing it would wedge the server. The case that reaches here
-                    # is an instance a start adopted instead of hydrating (#3865),
+                    # is an instance a start adopted instead of hydrating,
                     # whose base lags the ``api-edit`` of that start's EULA or group
                     # write. A restore or an at-rest edit reaches here only that way:
                     # one made after the release, then a start that adopts a live
                     # instance from before it, which a start whose own hydrate is
-                    # refused audits (issue #4004). Those doors refuse a server
-                    # still assigned (issue #3998), so none lands under a stop's
+                    # refused audits. Those doors refuse a server
+                    # still assigned, so none lands under a stop's
                     # final snapshot.
                     # That holds only once the worker has hydrated the server under
-                    # its assignment (issue #3890). The check above refused a
+                    # its assignment. The check above refused a
                     # marked assigned worker, but this read is a second one: a
                     # placement that committed since is marked, and still refused.
                     assigned = await assigned_worker(community_id, server_id)
@@ -843,7 +828,7 @@ async def publish_snapshot(
                 # prior snapshot intact.
                 await storage.abort_snapshot(handle)
                 raise problem(status.HTTP_400_BAD_REQUEST, "length_mismatch")
-            # Commit-time assignment fence (issue #1703): after the (multi-minute)
+            # Commit-time assignment fence: after the (multi-minute)
             # upload stream completes, re-read the server's assignment. If the
             # publisher is known AND a different worker is now assigned, this is the
             # late final snapshot from an old worker whose assignment was cleared and
@@ -851,12 +836,12 @@ async def publish_snapshot(
             # Abort the staging and refuse. Cases that still pass: the publisher IS
             # the assigned worker (normal); no assignment exists (post-clear with no
             # replacement yet, or the held-assignment final-snapshot window); absent
-            # publisher header (older worker, permissive).
+            # publisher header (no fence to run).
             #
             # This check is the cheap early refusal. The commit's own slow steps
             # (the fs staging fsync, the object copy) can stall past a release and
             # re-placement, so the commit runs the same fence again under the
-            # per-server publish lock, immediately before the publish (issue #3544).
+            # per-server publish lock, immediately before the publish.
             publisher_fence: PublisherFence | None = None
             if publisher is not None:
                 publisher_fence = _assignment_fence(
@@ -868,7 +853,7 @@ async def publish_snapshot(
                         status.HTTP_409_CONFLICT,
                         "publisher_not_assigned",
                     )
-            # The declared base rides in the store's stamp (issue #4005): a start
+            # The declared base rides in the store's stamp: a start
             # on this Worker reads it to tell that the Worker holds the lineage
             # this publish came from, should this answer be lost.
             generation = await storage.commit_snapshot(
@@ -878,7 +863,7 @@ async def publish_snapshot(
                 publisher_fence=publisher_fence,
                 declared_base=base_generation,
             )
-            # Stamp the new authoritative generation on the response (issue #763): the
+            # Stamp the new authoritative generation on the response: the
             # Worker records the header as the generation its scratch is now at (the
             # source of this published snapshot). The reconciler reads the authoritative
             # value back from Storage directly, so there is no DB mirror to write here.
@@ -899,7 +884,7 @@ async def publish_snapshot(
             await storage.abort_snapshot(handle)
             raise problem(status.HTTP_400_BAD_REQUEST, "length_mismatch") from None
         except _ChunkIdleTimeout:
-            # No new chunk arrived within the per-chunk idle deadline (issue #1699):
+            # No new chunk arrived within the per-chunk idle deadline:
             # the worker is likely silently partitioned. Abort the staging so it does
             # not pin the staging directory (and block sweep reclamation) for hours.
             _logger.warning(
@@ -912,7 +897,7 @@ async def publish_snapshot(
                 status.HTTP_408_REQUEST_TIMEOUT, "chunk_idle_timeout"
             ) from None
         except ClientDisconnect:
-            # The Worker went away mid-upload (issue #3365): an operational event,
+            # The Worker went away mid-upload: an operational event,
             # not a fault here, so a line and no traceback. Nobody is left to read
             # the answer; it is the truncated transfer's, for the access log.
             await storage.abort_snapshot(handle)
@@ -926,7 +911,7 @@ async def publish_snapshot(
             raise problem(status.HTTP_400_BAD_REQUEST, "length_mismatch") from None
         except _UNREADABLE_SNAPSHOT_ERRORS as exc:
             # The byte-complete body does not read as a plain tar, or carries a
-            # member the ingest refuses (issues #3365, #3779, #3786): the body is at
+            # member the ingest refuses: the body is at
             # fault, as an uploaded backup's is (422 ``invalid_archive``), not the API.
             await storage.abort_snapshot(handle)
             _logger.warning(
@@ -939,8 +924,8 @@ async def publish_snapshot(
                 status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid_archive"
             ) from None
         except PrunedStoreError as exc:
-            # A concurrent delete pruned the store DURING the upload window
-            # (issue #921): the delete-retention prune ran under the same
+            # A concurrent delete pruned the store DURING the upload window:
+            # the delete-retention prune ran under the same
             # per-server lock the commit takes, advanced the generation, and
             # discarded the working set — so the commit's re-check found the
             # generation moved and no live snapshot. This is NOT the generic
@@ -967,7 +952,7 @@ async def publish_snapshot(
             ) from None
         except StaleGenerationError as exc:
             # The store advanced past the base the pre-stream guard
-            # validated against DURING the upload window (issue #899):
+            # validated against DURING the upload window:
             # an at-rest edit or a backup restore landed after the guard
             # passed, so committing the just-uploaded staging would
             # clobber that newer authoritative copy with stale
@@ -1002,7 +987,7 @@ async def publish_snapshot(
             ) from None
         except PublisherFencedError:
             # The publisher stopped being the assigned worker while the commit's
-            # slow steps ran (issue #3544): the fence under the publish lock refused
+            # slow steps ran: the fence under the publish lock refused
             # it, and commit_snapshot already discarded the staging. The same 409
             # as the pre-commit fence.
             raise problem(
@@ -1018,7 +1003,7 @@ async def publish_snapshot(
             raise problem(status.HTTP_400_BAD_REQUEST, "empty_snapshot") from None
         except IntegrityCheckError as exc:
             # The byte-complete body staged a structurally corrupt working set (a
-            # crash-during-save truncation, #703): the content-integrity gate (#739)
+            # crash-during-save truncation): the content-integrity gate
             # refused to publish it, so ``current`` keeps the prior good snapshot.
             # commit_snapshot already cleaned the corrupt staging area. Surface a clear
             # non-2xx with a machine-readable reason and the corrupt-file count so the
@@ -1031,7 +1016,7 @@ async def publish_snapshot(
                 corrupt,
             )
             # The server's page shows the refusal, as it does the Worker's own
-            # check's (issue #900). The check ran before the lock, so the refusal
+            # check's. The check ran before the lock, so the refusal
             # is placed by the base the guard read (``condition_order.py``).
             await _write_working_set_condition(
                 condition_writes,
@@ -1048,7 +1033,7 @@ async def publish_snapshot(
             ) from None
         except MissingRegionsError as exc:
             # The byte-complete, structurally-clean body DROPPED region
-            # files from a dimension that still exists (issue #854): MC
+            # files from a dimension that still exists: MC
             # would silently regenerate the missing chunks, so the
             # missing-region gate refused to publish and ``current``
             # keeps the prior good snapshot. commit_snapshot already
@@ -1077,7 +1062,7 @@ async def publish_snapshot(
                 named["directories"],
                 " [truncated]" if truncated else "",
             )
-            # The server's page shows the refusal and the names (issue #900):
+            # The server's page shows the refusal and the names:
             # only this Worker reads the answer. The gate ran under the lock once
             # the store was re-checked at the base the guard read.
             await _write_working_set_condition(
@@ -1098,7 +1083,7 @@ async def publish_snapshot(
                 },
             ) from None
         except StorageUnavailableError as exc:
-            # The store failed under the upload or the commit (issue #4443). The
+            # The store failed under the upload or the commit. The
             # same outage usually fails the abort too, which must not turn the
             # answer back into a 500.
             outage = _storage_unavailable("snapshot publish", server_id, exc)
@@ -1117,7 +1102,7 @@ async def publish_snapshot(
             await storage.abort_snapshot(handle)
             raise
         # The publish committed, so the refusal the server's page shows, if any,
-        # is over (issue #900).
+        # is over.
         await _write_working_set_condition(
             condition_writes,
             working_set_condition,
@@ -1134,7 +1119,7 @@ def _assignment_fence(
     server_id: uuid.UUID,
     publisher: str,
 ) -> PublisherFence:
-    """The commit-time assignment fence (issues #1703, #3544) for one publish.
+    """The commit-time assignment fence for one publish.
 
     Passes unless a worker other than ``publisher`` is assigned the server.
     """
@@ -1164,11 +1149,11 @@ class _DeclaredLengthExceeded(Exception):
 
 
 class _ChunkIdleTimeout(Exception):
-    """No new chunk arrived within the per-chunk idle deadline (issue #1699)."""
+    """No new chunk arrived within the per-chunk idle deadline."""
 
 
 class _ChunkSendTimeout(Exception):
-    """Worker did not accept a response chunk within the send deadline (#1822)."""
+    """Worker did not accept a response chunk within the send deadline."""
 
 
 class _ByteCounter:
@@ -1178,7 +1163,7 @@ class _ByteCounter:
     on every chunk: an under-declaring (or runaway) client is stopped as soon as it
     crosses a boundary, before the over-long body can be spooled to disk in full.
 
-    A per-chunk idle timeout (issue #1699) aborts the stream when no new chunk
+    A per-chunk idle timeout aborts the stream when no new chunk
     arrives within ``chunk_idle_timeout`` seconds: a silently partitioned worker
     leaves ``request.stream()`` awaiting the next chunk indefinitely (uvicorn/h11
     has no mid-body read timeout), pinning the staging directory and the request
@@ -1220,7 +1205,7 @@ class _ByteCounter:
 
 
 class _DeadlineStreamingResponse(ClosingStreamingResponse):
-    """ClosingStreamingResponse with a per-chunk send deadline (issue #1822).
+    """ClosingStreamingResponse with a per-chunk send deadline.
 
     Wraps the ASGI ``send`` callable with ``asyncio.wait_for``: if pushing a
     body chunk back-pressures longer than ``send_timeout`` seconds (the TCP
@@ -1229,7 +1214,7 @@ class _DeadlineStreamingResponse(ClosingStreamingResponse):
     ``finally`` releases the reader lease.
 
     A store read that fails after the headers, or a send stall, ends the body
-    without its chunked terminator (issue #4812), so the Worker sees an
+    without its chunked terminator, so the Worker sees an
     incomplete transfer rather than a tar that ends cleanly short of the
     working set. The closing response marks a failure of the body; the stall
     happens in ``send``, and :meth:`__call__` marks it.
