@@ -6,8 +6,7 @@
 //
 // Working-set posture: HydrateTrigger pulls the server's working set from the
 // API data plane into scratchDir/<server_id> before launch; the API issues it
-// before StartServer (FR-DATA-4). A server with no published working set yet
-// gets a 204, which unpacks nothing. SnapshotTrigger pushes the working set
+// before StartServer (FR-DATA-4). SnapshotTrigger pushes the working set
 // back. Hydrate/snapshot are long-running and run off the session's serial
 // receive loop; the session bounds their concurrency.
 package instancemanager
@@ -362,7 +361,8 @@ type Manager struct {
 	// spec.
 	startCmds map[string]session.Command
 	// orphans remembers instances whose driver Stop failed (could not confirm
-	// termination): takeStoppableReserve already evicted them from instances, so a
+	// termination): the stop's take (takeStoppableReserve, or takeRunningReserve on
+	// a restart) already evicted them from instances, so a
 	// retry stop would otherwise find no tracked instance and return
 	// SERVER_NOT_FOUND, which the API's stop convergence reads as "no live process"
 	// and unassigns — over a process/container that may still be lingering.
@@ -2560,8 +2560,9 @@ func (m *Manager) restoreSaveOn(ctx context.Context, serverID string, ctrl execu
 // reconciler retries.
 //
 // Unlike restoreSaveOn (the snapshot path), the caller's RCON connection is
-// already closed and the instance was evicted from startCmds by
-// takeStoppableReserve, so controlTargetFor would return empty. The helper
+// already closed and the instance was evicted from startCmds by the stop's take
+// (takeStoppableReserve, or takeRunningReserve on a restart), so controlTargetFor
+// would return empty. The helper
 // accepts driverName and mcVersion explicitly (captured before eviction) and
 // dials a fresh RCON connection on a context detached from the (possibly
 // cancelled) request.
@@ -3910,10 +3911,7 @@ func (m *Manager) ReclaimDeletedScratches(serverIDs []string) {
 //
 // It acts only for an id this Worker has a scratch dir for, or one its driver
 // records a leftover container for. The dir need not hold a working
-// set: a server that never published anything hydrates to a dir holding only the
-// generation marker, which the launch guard accepts, so a start the daemon did not
-// answer can leave a container recorded for it, and a dir can be empty. A
-// registration lists every such dir (HeldServers, or UnheldScratchServerIDs once it
+// set. A registration lists every such dir (HeldServers, or UnheldScratchServerIDs once it
 // holds no working set), and the session offers a registration's reclaim only ids
 // it listed. The record alone covers a container whose dir is gone. The API
 // reports a delete to every connected Worker, and one with neither for the id

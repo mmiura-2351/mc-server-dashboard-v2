@@ -91,8 +91,9 @@ func writeGeneration(key *GenerationKey, workingDir, serverID string, gen uint64
 // ever publish.
 func writeGenerationGuarded(key *GenerationKey, workingDir, serverID string, gen uint64, tempSuffix func() string, guard func() bool) error {
 	// Ensure the working dir exists: a hydrate that served a 204 (no published
-	// snapshot) does not create it, but the generation (0) still needs recording so
-	// a same-Worker restart re-reports the empty-set generation rather than nothing.
+	// snapshot and no resolved JAR) does not create it, but the generation (0)
+	// still needs recording so a same-Worker restart re-reports the empty-set
+	// generation rather than nothing.
 	if err := os.MkdirAll(workingDir, 0o750); err != nil {
 		return err
 	}

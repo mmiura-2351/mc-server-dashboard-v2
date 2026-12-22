@@ -270,8 +270,7 @@ func (m *Manager) HeldServers() []session.HeldServer {
 }
 
 // UnheldScratchServerIDs returns the servers whose scratch dir exists but holds no
-// working set: it is empty, or holds only the generation marker, which is what a
-// server that never published anything hydrates to. HeldServers
+// working set: it is empty, or holds only the generation marker. HeldServers
 // leaves such a dir out, since it holds no world a start could skip its hydrate
 // for. The session lists these ids on each registration as well, the API checks
 // them for a delete, and a deleted one is reclaimed as a held one is: a container

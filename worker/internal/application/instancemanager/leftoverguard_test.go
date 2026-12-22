@@ -684,10 +684,8 @@ func TestReclaimDeletedServerReportAfterAReclaimEndedStartsAnother(t *testing.T)
 	}
 }
 
-// A server that never published anything hydrates to a scratch holding only its
-// generation marker, which the launch guard accepts, so a start the daemon did not
-// answer can leave a container recorded for an id whose scratch holds no working
-// set. A delete report still ends that container and removes the
+// A delete report ends a leftover container recorded for an id whose scratch holds
+// only its generation marker, and removes the
 // dir: the report reclaims an id the driver records a leftover for, as well as a
 // held one.
 func TestReclaimDeletedServerCommandEndsALeftoverOfAnUnheldScratch(t *testing.T) {
@@ -721,8 +719,7 @@ func TestReclaimDeletedServerCommandEndsALeftoverOfAnUnheldScratch(t *testing.T)
 	}
 }
 
-// seedMarkerOnly makes the scratch dir a server that never published anything
-// hydrates to: the generation marker and nothing else.
+// seedMarkerOnly makes the scratch dir hold the generation marker and nothing else.
 func seedMarkerOnly(t *testing.T, m *Manager, serverID string) string {
 	t.Helper()
 	dir := filepath.Join(m.scratchDir, serverID)
