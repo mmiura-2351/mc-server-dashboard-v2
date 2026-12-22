@@ -307,6 +307,20 @@ fi
 
 say "PostgreSQL ${pg_cluster_major} -> ${pg_target_major} upgrade of volume '${pg_volume_name}' (this checkout deploys ${pg_db_image})."
 
+# ── 2c. Would the deploy refuse HEAD as a rollback? ──────────────────────────
+# The deploy after this run refuses a target that would roll the stack back
+# (deploy_ref_check_rollback, against the stamp). The same guard runs here, with
+# the deploy's override, so such a target is refused before the irreversible
+# volume swap rather than after it.
+if ! deploy_ref_check_rollback "${hotfix_tag:-main}" "$pg_target_revision" .last-deploy-sha; then
+	echo "pg upgrade: ${deploy_ref_reason}" >&2
+	if [ "${MCSD_ALLOW_ROLLBACK:-}" != "1" ]; then
+		echo "  To upgrade for it anyway, set MCSD_ALLOW_ROLLBACK=1, here and on the deploy that follows." >&2
+		exit 1
+	fi
+	echo "pg upgrade: MCSD_ALLOW_ROLLBACK=1 is set -- upgrading for it anyway." >&2
+fi
+
 # ── 3. The way back: which revision deploys the OLD major ────────────────────
 # The recovery block has to name a checkout that starts PostgreSQL ${pg_cluster_major} against the
 # restored volume. This script runs after the checkout moves, so that is no

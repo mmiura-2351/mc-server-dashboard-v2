@@ -2334,6 +2334,12 @@ after the fetch, before the preflight and any build:
 A hotfix over a stack built from a `main` that has added no migration since the
 release is not refused, and it undoes every change `main` made since.
 
+`scripts/pg_major_upgrade.sh` runs the same guard against the revision it
+upgrades for, before it stops a service or touches the volume, so it refuses
+the same targets ("Caveat — PostgreSQL major upgrades" below).
+`MCSD_ALLOW_ROLLBACK=1` lets it go ahead, and the `make update` after it needs
+the override too.
+
 Migrations are forward-only. `migrate` runs `alembic upgrade head`, which fails
 in an image that lacks a revision the database has applied (`Can't locate
 revision identified by ...`), so the API stays down. A rollback across a
@@ -2854,7 +2860,9 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > main`: step 2 would then run against `main`, not the hotfix.
 >
 > It refuses unless an upgrade is actually pending (so re-running after a
-> successful one is a no-op), refuses unless the running `db` container is still
+> successful one is a no-op), refuses a revision that step 3's rollback guard
+> would refuse, unless `MCSD_ALLOW_ROLLBACK=1` is set ("Rolling back a release"
+> above), refuses unless the running `db` container is still
 > the major that wrote the volume — which is also the check that catches a stack
 > already restarted onto `postgres:18` — stops the writers, and takes the dump,
 > then **verifies it**, on `pg_dumpall`'s own exit status *and* PostgreSQL's
