@@ -2961,13 +2961,16 @@ name `compose.yaml` pins — `mcsd` — unless you override it with
 
 ## 10. Backups
 
-Two pieces of persistent state matter, both Docker named volumes:
+Three pieces of persistent state matter, two Docker named volumes and one host
+directory:
 
 - `db-data` — the PostgreSQL data (all metadata).
 - The storage volume holding server files, backups, and snapshots — which volume
   depends on the active backend (Section 5): `seaweedfs-data` for the default
   `object` backend, or `api-storage` for the `fs` backend
   (`MCD_API_STORAGE__FS__ROOT`).
+- The worker scratch dir (`MCSD_SCRATCH_DIR`), a host bind mount. Only a few
+  entries in it hold what the store does not (below).
 
 Back up the database with a logical dump and archive the storage volume, with
 the `api` service stopped for both. The API is the only client of the database
@@ -2985,18 +2988,25 @@ the next update. A backup on the disk it protects is lost with that disk.
 `BACKUP_DIR` below names that directory. Give it as an absolute path:
 `docker run -v` reads a bare name as the name of a volume. `STORE` names the
 storage volume: `mcsd_seaweedfs-data` for the default object backend, or
-`mcsd_api-storage` for the `fs` backend. The steps are chained with `&&`, so
-the first one that fails stops the rest, and the last line starts the API again
-either way. The backup is whole only when it ends with `backup complete`:
+`mcsd_api-storage` for the `fs` backend. `SCRATCH` is your `MCSD_SCRATCH_DIR`,
+and `KEEP` lists the scratch directories to keep (below). The steps are chained
+with `&&`, so the first one that fails stops the rest, and the last line starts
+the API again either way. The backup is whole only when it ends with
+`backup complete`:
 
 ```sh
 BACKUP_DIR=/mnt/backup/mcsd    # absolute, outside the checkout
 STORE=mcsd_seaweedfs-data      # mcsd_api-storage for the fs backend
+SCRATCH=/opt/mcsd/scratch      # your MCSD_SCRATCH_DIR
+KEEP=""                        # scratch directories to keep (below)
 mkdir -p "$BACKUP_DIR" &&
   docker compose stop api &&
   docker compose exec -T db pg_dump -U mcsd -d mcsd > "$BACKUP_DIR/backup-db.sql" &&
   docker run --rm -v "$STORE":/data -v "$BACKUP_DIR":/backup \
     debian:bookworm-slim tar czf /backup/backup-storage.tar.gz -C /data . &&
+  docker run --rm -v "$SCRATCH":/scratch:ro -v "$BACKUP_DIR":/backup \
+    debian:bookworm-slim tar --numeric-owner -czf /backup/backup-scratch.tar.gz \
+    -C /scratch worker-id .generation-key $KEEP &&
   echo "backup complete: $BACKUP_DIR"
 docker compose start api
 ```
@@ -3005,8 +3015,7 @@ docker compose start api
 where `<project>` is the project name `compose.yaml` pins — `mcsd` — unless you
 override it; `docker volume ls` shows the exact names.)
 
-**The worker scratch dir** (`MCSD_SCRATCH_DIR`) is a host bind mount, so the
-archives above leave it out. The Worker rebuilds most of it from the store, but
+**The worker scratch dir.** The Worker rebuilds most of it from the store, but
 these entries in its root hold what the store does not:
 
 - `worker-id`, the Worker's identity. A Worker that loses it registers as a new
@@ -3031,33 +3040,26 @@ these entries in its root hold what the store does not:
   recovery until the server's next successful snapshot on this Worker, and the
   store need not hold what it holds (STORAGE.md Section 4.6).
 
-Copy `worker-id` and `.generation-key` with every backup, and with them each
-`.displaced-<id>` tree and the `<id>` directory of each server that is not
-running. Copy them between the same stop and start: with the API stopped,
-nothing starts, hydrates or snapshots a server, so they stay as they are. Leave
-out the directory of a running server, which is still being written: one whose
-container, `mcsd-<id>`, `docker ps` lists. To have its latest play in the
-backup, take an on-demand backup of the server before the stop: for a running
-server it publishes a quiesced snapshot first (STORAGE.md Section 3.3). In the
-compose deployment the two files are root's, mode `0600`, and a working set
-belongs to the containers' user (`25565:25565`), so the copy runs in a root
-container, and `--numeric-owner` keeps those owners by number for the restore.
-`BACKUP_DIR` is the backup's directory, an absolute path outside the checkout,
-and `/opt/mcsd/scratch` stands for your `MCSD_SCRATCH_DIR`. Replace
-`<directories>` with the directories named above, or drop it when there are
-none:
+The block above copies `worker-id` and `.generation-key` every time. Set
+`KEEP` to each `.displaced-<id>` tree and the `<id>` directory of each server
+that is not running, separated by spaces, or leave it empty. The block
+copies them while the API is stopped: then nothing starts, hydrates or
+snapshots a server, so they stay as they are. Leave out the directory of a
+running server, which is still being written. This lists the ids of the
+running servers, a Forge install's container included:
 
 ```sh
-docker run --rm -v /opt/mcsd/scratch:/scratch:ro \
-  -v "$BACKUP_DIR":/backup debian:bookworm-slim \
-  tar --numeric-owner -czf /backup/backup-scratch.tar.gz -C /scratch \
-  worker-id .generation-key <directories>
+docker ps --filter label=mcsd.server.id --format '{{.Label "mcsd.server.id"}}'
 ```
 
-Restore them into the scratch dir before the Worker starts, `.generation-key`
-with the directories it signed. To recover a world from a copied directory
-without the Worker, repack it as a backup (STORAGE.md Section 4.6, "Operator
-recovery procedure").
+To have a running server's latest play in the backup, take an on-demand backup
+of it before the block: for a running server it publishes a quiesced snapshot
+first (STORAGE.md Section 3.3). In the compose deployment the two files are
+root's, mode `0600`, and a working set belongs to the containers' user
+(`25565:25565`), so the copy runs in a root container, and `--numeric-owner`
+keeps those owners by number for the restore. To recover a world from a copied
+directory without the Worker, repack it as a backup (STORAGE.md Section 4.6,
+"Operator recovery procedure").
 
 **Restoring the database.** Stop the API before you replace its database, and
 restore the storage volume from the same backup run, or copy out what the store
@@ -3071,6 +3073,37 @@ of a live server is kept for `storage_sweep.rowless_archive_grace_seconds` (7
 days by default) from the first start, whose reclaim is the first to see it with
 no row (STORAGE.md Section 4.3, under "Cases the marker does not cover").
 Copying such an object out is the only way to keep it.
+
+**Restoring the scratch dir.** Restore it from the same backup run as the
+database, with the Worker stopped, before it starts again. A working set left
+in the scratch dir from after the backup outranks the restored store: its
+marker names a generation above the store's, and a start skips the hydrate when
+the Worker holds a generation at least the store's (`may_skip_hydrate` in the
+API), so the server boots that newer world and the restore is undone for it.
+A `tar -x` over a directory that is still there mixes the two worlds, and the
+Worker's region check need not find the mix torn. So the restore reads the
+archive through first and stops if it cannot, then moves everything in the
+scratch root into `.pre-restore-<time>`, which the Worker leaves alone, and
+unpacks the archive as root with the owners it recorded. Set `BACKUP_DIR` and
+`SCRATCH` as for the backup:
+
+```sh
+docker compose stop api worker
+docker run --rm -v "$SCRATCH":/scratch -v "$BACKUP_DIR":/backup:ro \
+  debian:bookworm-slim sh -ec '
+    tar -tzf /backup/backup-scratch.tar.gz > /dev/null
+    cd /scratch
+    aside=.pre-restore-$(date -u +%Y%m%dT%H%M%SZ)
+    mkdir "$aside"
+    find . -mindepth 1 -maxdepth 1 ! -name "$aside" ! -name lost+found \
+      -exec mv -t "$aside" {} +
+    tar --numeric-owner -xzpf /backup/backup-scratch.tar.gz'
+```
+
+Remove `.pre-restore-<time>` once the restored servers have started as they
+should. For a backup run with no scratch archive, still move every `<id>`
+directory out of the scratch root before the Worker starts, and keep
+`worker-id` and `.generation-key` where they are.
 
 ## 11. Server export / import (ZIP)
 
