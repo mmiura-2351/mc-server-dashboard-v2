@@ -189,7 +189,7 @@ runs `npm ci` (webui) and `uv sync` (api).
   | The `upgrade-note` label if and only if a `## Upgrade note` section | checked |
   | A title with no trailing period and no conventional-commit prefix | not checked |
   | The `## Why`, `## What changed`, `## Done when` and `## Verification` sections, and the 40-line limit | not checked |
-  | No comment or docstring on an added line cites this repository (Section 9) | checked |
+  | No comment or docstring on an added line cites this repository (Section 9). In shell, YAML, TOML, a Dockerfile or the Makefile, a `#` after whitespace counts as a comment even inside a heredoc, a YAML literal or folded block or a TOML multi-line string | checked |
 
   A bot's pull request is one GitHub marks as opened by a bot, such as
   Dependabot's and the lock refresh's. The bot generates its title and body:
@@ -269,7 +269,8 @@ never in passing ([`../../AGENTS.md`](../../AGENTS.md) Section 5.2).
   workarounds with their trigger, an upstream issue or advisory included.
 - **Fix** a claim the code no longer bears out. Check every rewritten sentence
   against the code. A change made to clean up comments lists each correction
-  in its pull request body.
+  in its pull request body or, when the list would take the body past the
+  limit of Section 5, in a comment on the pull request that the body links to.
 - **Never change**, under this rule, tool directives (`noqa`, `type: ignore`,
   `pragma`, `//go:`, `nolint`, `biome-ignore`, `@ts-expect-error`,
   `@vitest-environment`, `/// <reference`, `shellcheck`, `# syntax=`,
