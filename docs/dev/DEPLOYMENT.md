@@ -2493,6 +2493,10 @@ What the records drive on the next `make update`:
 
 A failed build (before `docker compose up`) changes none of the records: no
 container was replaced, so the existing stamp still describes what is running.
+Nor does it change the images Compose starts: each component is built under a
+tag of the run's own, and the `:dev` tags move to the new images only once
+every build has succeeded, so the next run starts no image the failed one
+built.
 
 The stamp also decides two checks of `make update` and `make deploy` before
 anything is built: the rollback guard compares the target with it ("Rolling
@@ -3698,7 +3702,10 @@ before enabling the relay.
 ### Reconciler grace after an API restart
 
 When a worker or the `api` container is recreated (e.g. a UI-only redeploy), the
-startup reset / worker orphan sweep marks the bounced servers `observed=unknown`;
+API marks the bounced servers `observed=unknown` at its startup reset or when the
+worker's session ends. A recreated worker's first status resync then reports
+`stopped` for each server whose containers its boot sweep removed
+([`../app/CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 4.1);
 the reconciler then waits for the divergence to outlast a **grace window** before
 re-dispatching the start. The grace is per-action:
 
