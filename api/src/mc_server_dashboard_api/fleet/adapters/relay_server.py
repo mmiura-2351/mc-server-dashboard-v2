@@ -10,8 +10,8 @@ and relay-initiated; the relay has no command inbox.
 - ``Register`` stores the relay's tunnel endpoint + CA PEM (last-writer-wins, one
   relay per deployment), closes any open ``game_session`` rows absent from the
   registration's active set (orphan healing, RELAY.md Sections 6, 10), re-sends
-  the open of every running Bedrock tunnel when the stored registration changed,
-  and returns ``base_domain``.
+  the open of every running Bedrock tunnel until that completes for the stored
+  registration, and returns ``base_domain``.
 - ``ResolveJoin`` maps a slug to a routing decision (NOT_FOUND / STOPPED /
   TUNNEL). On TUNNEL it mints a single-use token, dispatches a ``TunnelDial`` to
   the assigned Worker fire-and-forget, and returns ``{TUNNEL, token, server_id}``.
@@ -37,6 +37,7 @@ from mc_server_dashboard_api.fleet.adapters.credential import credential_matches
 from mc_server_dashboard_api.fleet.adapters.relay_state import (
     BedrockTunnelTable,
     JoinTokenTable,
+    RegisteredRelay,
     RelayRegistration,
 )
 from mc_server_dashboard_api.fleet.domain.bedrock_tunnel_reopener import (
@@ -103,12 +104,15 @@ class RelayServicer(RelayServiceServicer):
         self._session_sink = session_sink
         self._clock = clock
         self._bedrock_tunnel_reopener = bedrock_tunnel_reopener
+        # The registration the last completed reopen of the running Bedrock
+        # tunnels served; None until one completes.
+        self._reopened_for: RegisteredRelay | None = None
 
     async def Register(  # noqa: N802 (gRPC-generated method name)
         self, request: pb.RegisterRequest, context: aio.ServicerContext
     ) -> pb.RegisterResponse:
         await self._authenticate(context)
-        changed = self._registration.set(
+        self._registration.set(
             endpoint=request.tunnel_endpoint, ca_pem=request.tunnel_ca_pem
         )
         # Orphan healing (RELAY.md Sections 6, 10): close any open game_session
@@ -132,22 +136,27 @@ class RelayServicer(RelayServiceServicer):
                 "orphan_sessions_closed": closed,
             },
         )
-        # A changed registration is this process's first, or a new relay
-        # endpoint or CA. Either way no Worker holds an open of the running
-        # Bedrock tunnels that this process can vouch for: after an API restart
-        # a resync that came first opened nothing, since there was no
-        # registration to send. So re-send every open now. A
-        # failure there must not fail the registration the relay depends on.
-        if changed:
+        # Until a reopen completes for the stored registration (this process's
+        # first, or a new relay endpoint or CA), no Worker holds an open of the
+        # running Bedrock tunnels that this process can vouch for: after an API
+        # restart a resync that came first opened nothing, since there was no
+        # registration to send. So re-send every open. Only a reopen that
+        # returns counts: one that failed, or that the relay's deadline
+        # cancelled with this call, runs again at the relay's next Register.
+        # A failure must not fail the registration the relay depends on.
+        registered = self._registration.current()
+        if registered != self._reopened_for:
             try:
                 await self._bedrock_tunnel_reopener.reopen_running()
             except Exception:
                 _LOG.error(
-                    "could not reopen the running Bedrock tunnels for the "
-                    "relay's new registration; each reopens at its server's "
-                    "next running report",
+                    "could not reopen every running Bedrock tunnel for the "
+                    "relay's registration; the relay's next Register tries "
+                    "again",
                     exc_info=True,
                 )
+            else:
+                self._reopened_for = registered
         return pb.RegisterResponse(base_domain=self._base_domain)
 
     async def ResolveJoin(  # noqa: N802 (gRPC-generated method name)

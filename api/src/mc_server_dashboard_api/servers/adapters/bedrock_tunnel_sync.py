@@ -18,8 +18,9 @@ Three entry points:
   report.
 
 - :meth:`reopen_running` — the fleet :class:`BedrockTunnelReopener` Port.
-  Called by the RelayService servicer when the relay's registration changes, so
-  a tunnel whose open a restarted API process could not send gets one.
+  Called by the RelayService servicer on the relay's ``Register`` until a call
+  completes for the stored registration, so a tunnel whose open a restarted API
+  process could not send gets one.
 
 One process-wide instance serves all three, so that they share its per-server
 lock: each open or close runs under its server's lock, and the reopen re-reads
@@ -154,8 +155,9 @@ class BedrockTunnelSyncer(BedrockTunnelSync, BedrockTunnelReopener):
         Each server's row is read again under its lock, in a session of its
         own, and the open is sent only when the row still says running on the
         same Worker and port as listed: the write that changed it drives its
-        own open or close. A failure on one server is logged and the others
-        still get their open.
+        own open or close. A failure on one server is logged, the others
+        still get their open, and the call then raises, so that the caller
+        runs the reopen again.
         """
 
         async with self._session_factory() as session:
@@ -164,19 +166,25 @@ class BedrockTunnelSyncer(BedrockTunnelSync, BedrockTunnelReopener):
             ).list_observed_running_bedrock()
         _LOG.info(
             "reopening the Bedrock tunnels of running servers for the relay's "
-            "new registration",
+            "registration",
             extra={"servers": len(listed)},
         )
+        failed = 0
         for server in listed:
             try:
                 await self._reopen_one(server)
             except Exception:
+                failed += 1
                 _LOG.error(
-                    "reopening the Bedrock tunnel of server %s failed; it "
-                    "reopens at the server's next running report",
+                    "reopening the Bedrock tunnel of server %s failed",
                     server.id.value,
                     exc_info=True,
                 )
+        if failed:
+            raise RuntimeError(
+                f"the Bedrock tunnels of {failed} of {len(listed)} running "
+                "servers were not reopened"
+            )
 
     async def _reopen_one(self, server: Server) -> None:
         async with self._lock(server.id), self._session_factory() as session:

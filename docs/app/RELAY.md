@@ -330,6 +330,9 @@ service RelayService {
   every server observed running with a Bedrock port, so a tunnel whose open a
   restarted API could not send without an endpoint gets one
   (BEDROCK_TUNNEL.md Section 3). A failure there does not fail the `Register`.
+  Later `Register` calls send the opens again until one call has sent them
+  all, so a `Register` that fails or runs past its deadline, or an open that
+  fails, delays them only to the relay's next `Register`.
 - **`ResolveJoin`** — the per-connection routing decision described in
   Section 4. Request: `{slug, player_ip, intent: STATUS|LOGIN}`. Response:
   `{decision: TUNNEL|STOPPED|NOT_FOUND, token, server_id}` (`server_id` set
