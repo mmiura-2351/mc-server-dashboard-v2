@@ -742,6 +742,7 @@ CASES = [
     ('gh api --method POST -H "Accept: x" /repos/o/r/issues -f title=t', True, True),
     ("gh api -X POST repos/o/r/issues -f title=t", False, False),
     ("gh api -X GET repos/o/r/issues", True, False),
+    ("gh api -X GET search/issues -f q='repo:o/r is:issue x'", True, False),
     (
         'gh api repos/o/r/issues/5/comments -f body="see github.com/o/r/issues"',
         True,
