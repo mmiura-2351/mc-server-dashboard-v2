@@ -517,6 +517,11 @@ done
 	else
 		fail_test "happy path: expected exit 0, got $exit_code -- $output"
 	fi
+	case "$output" in
+		*"Bring the rest of the stack up:  make update REF=<REF>"*)
+			ok "happy path: the checklist's make update carries no override" ;;
+		*) fail_test "happy path: the checklist's make update is not the plain command -- $output" ;;
+	esac
 
 	# The invariant: a readable copy of the data that is not the file just
 	# written exists at every instant. The archive is what holds it once the
@@ -1495,6 +1500,13 @@ ADVANCEEOF
 	case "$exit_code $log" in
 		"0 "*"restore compose exec"*) ok "rollback target, MCSD_ALLOW_ROLLBACK=1: upgrades" ;;
 		*) fail_test "rollback target, MCSD_ALLOW_ROLLBACK=1: expected exit 0 and a restore, got $exit_code -- $output" ;;
+	esac
+	# The deploy that follows refuses the same target, so the checklist's
+	# command has to carry the override too.
+	case "$output" in
+		*"Bring the rest of the stack up:  MCSD_ALLOW_ROLLBACK=1 make update REF=<REF>"*)
+			ok "rollback target, MCSD_ALLOW_ROLLBACK=1: the checklist's make update carries the override" ;;
+		*) fail_test "rollback target, MCSD_ALLOW_ROLLBACK=1: the checklist's make update lacks the override -- $output" ;;
 	esac
 	rm -rf "$base"
 }
