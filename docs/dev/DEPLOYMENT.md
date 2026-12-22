@@ -3214,13 +3214,16 @@ Copying such an object out is the only way to keep it.
 
 The restore below first checks that the dump ran to its end. It then renames
 the current database to `mcsd_pre_restore_<time>`, which refuses while anything
-is still connected to it, and loads the dump into a new, empty `mcsd`. The load
-runs in one transaction and stops at the first error, so it either restores the
-whole dump or leaves `mcsd` empty. The `mcsd` role and its password belong to
-the cluster, which the restore leaves alone, and the dump sets the owner and the
-grants of everything it creates. Restoring into a fresh `db-data` volume instead
-would delete the current database before the load has run. Set `BACKUP_DIR` as
-for the backup:
+is still connected to it, and loads the dump into a new, empty `mcsd`. It wraps
+the dump in `BEGIN` and `COMMIT` and stops at the first error, so the load
+commits only once the whole dump has arrived: a failed load, or one whose input
+ends early, for example when the session drops, leaves `mcsd` empty. Last, it
+reads the restored `alembic_version`, and prints `database restored` only once
+that row is there. The `mcsd` role and its password belong to the cluster,
+which the restore leaves alone, and the dump sets the owner and the grants of
+everything it creates. Restoring into a fresh `db-data` volume instead would
+delete the current database before the load has run. Set `BACKUP_DIR` as for
+the backup:
 
 ```sh
 docker compose stop api worker
@@ -3228,16 +3231,24 @@ grep -q '^-- PostgreSQL database dump complete' "$BACKUP_DIR/backup-db.sql" &&
   docker compose exec -T db psql -U mcsd -d postgres -v ON_ERROR_STOP=1 \
     -c "ALTER DATABASE mcsd RENAME TO mcsd_pre_restore_$(date -u +%Y%m%d%H%M%S)" \
     -c 'CREATE DATABASE mcsd' &&
-  docker compose exec -T db psql -U mcsd -d mcsd -v ON_ERROR_STOP=1 -q \
-    --single-transaction < "$BACKUP_DIR/backup-db.sql" &&
+  { echo 'BEGIN;'; cat "$BACKUP_DIR/backup-db.sql"; echo 'COMMIT;'; } |
+    docker compose exec -T db psql -U mcsd -d mcsd -v ON_ERROR_STOP=1 -q &&
+  docker compose exec -T db psql -U mcsd -d mcsd -tA \
+    -c 'SELECT version_num FROM alembic_version' | grep . &&
   echo "database restored"
 ```
 
-When the load fails, put the old database back before anything starts:
+When the block renamed the database but did not print `database restored`,
+because `CREATE DATABASE` or the load failed or was interrupted, put the old
+database back before anything starts. `docker compose exec db psql -U mcsd -l`
+lists the renamed databases; take the newest `<time>`. The first line stops
+unless that database is there, so a mistyped name drops nothing:
 
 ```sh
-docker compose exec -T db psql -U mcsd -d postgres -v ON_ERROR_STOP=1 \
-  -c 'DROP DATABASE mcsd' -c 'ALTER DATABASE mcsd_pre_restore_<time> RENAME TO mcsd'
+docker compose exec -T db psql -U mcsd -d postgres -tA \
+    -c "SELECT datname FROM pg_database WHERE datname = 'mcsd_pre_restore_<time>'" | grep . &&
+  docker compose exec -T db psql -U mcsd -d postgres -v ON_ERROR_STOP=1 \
+    -c 'DROP DATABASE IF EXISTS mcsd' -c 'ALTER DATABASE mcsd_pre_restore_<time> RENAME TO mcsd'
 ```
 
 Otherwise drop `mcsd_pre_restore_<time>` once the restored system runs as it
@@ -3247,28 +3258,59 @@ should: `docker compose exec db dropdb -U mcsd mcsd_pre_restore_<time>`.
 database, with the API and the Worker stopped, before either starts again. A
 `tar -x` over the volume would keep every object the store gained since the
 backup, and SeaweedFS must not run while its files change. So the restore stops
-SeaweedFS too, for the object backend, reads the archive through first and
-stops if it cannot, then moves everything in the volume into
-`.pre-restore-<time>`, which neither SeaweedFS nor the API reads, and unpacks
-the archive as root with the owners it recorded. Until you remove
-`.pre-restore-<time>`, the volume's disk holds both. Set `BACKUP_DIR` and
-`STORE` as for the backup:
+SeaweedFS too, for the object backend, and goes on only once it has stopped. It
+reads the archive through first and stops if it cannot. It keeps the current
+contents until you remove them, so the volume's disk must hold both: it stops
+too when the disk has less free space than the archive's files take unpacked,
+counted with 4 KiB more for each entry. Then it moves everything in the volume
+into `.pre-restore-<time>`, which neither SeaweedFS nor the API reads, prints
+that name, and unpacks the archive as root with the owners it recorded. It
+starts SeaweedFS again and prints `storage restored` only when the unpack
+succeeded. Set `BACKUP_DIR` and `STORE` as for the backup. For the `fs`
+backend, drop `seaweedfs` from the first line and leave out the line that
+starts it:
 
 ```sh
-docker compose stop api worker seaweedfs   # just api worker for the fs backend
-docker run --rm -v "$STORE":/data -v "$BACKUP_DIR":/backup:ro \
-  debian:bookworm-slim sh -ec '
-    tar -tzf /backup/backup-storage.tar.gz > /dev/null
-    cd /data
-    aside=.pre-restore-$(date -u +%Y%m%dT%H%M%SZ)
-    mkdir "$aside"
-    find . -mindepth 1 -maxdepth 1 ! -name "$aside" -exec mv -t "$aside" {} +
-    tar --numeric-owner -xzpf /backup/backup-storage.tar.gz'
-docker compose start seaweedfs             # object backend only
+docker compose stop api worker seaweedfs &&
+  docker run --rm -v "$STORE":/data -v "$BACKUP_DIR":/backup:ro \
+    debian:bookworm-slim sh -ec '
+      tar -tvzf /backup/backup-storage.tar.gz > /tmp/list
+      need=0
+      while read -r _ _ size _; do need=$((need + size + 4096)); done < /tmp/list
+      free=$(df -B1 --output=avail /data | tail -n 1)
+      [ "$need" -le "$free" ] || { echo "needs $need bytes, $free free" >&2; exit 1; }
+      cd /data
+      aside=.pre-restore-$(date -u +%Y%m%dT%H%M%SZ)
+      mkdir "$aside"
+      echo "moving the current contents to $aside"
+      find . -mindepth 1 -maxdepth 1 ! -name "$aside" -exec mv -t "$aside" {} +
+      tar --numeric-owner -xzpf /backup/backup-storage.tar.gz' &&
+  docker compose start seaweedfs &&
+  echo "storage restored"
 ```
 
-Remove `.pre-restore-<time>` once the restored servers have started as they
-should: `docker run --rm -v "$STORE":/data debian:bookworm-slim rm -rf
+When the block printed the `.pre-restore-<time>` name but not `storage
+restored`, or the restored store is not the one you want, put the old contents
+back before anything starts. This removes everything else in the volume and
+moves the contents of `.pre-restore-<time>` back. It stops unless that
+directory is there, so a mistyped name removes nothing. For the `fs` backend,
+change its first line and leave out its start line as above:
+
+```sh
+docker compose stop api worker seaweedfs &&
+  docker run --rm -v "$STORE":/data debian:bookworm-slim sh -ec '
+      cd /data
+      aside=.pre-restore-<time>
+      test -d "$aside"
+      find . -mindepth 1 -maxdepth 1 ! -name "$aside" -exec rm -rf {} +
+      find "$aside" -mindepth 1 -maxdepth 1 -exec mv -t . {} +
+      rmdir "$aside"' &&
+  docker compose start seaweedfs &&
+  echo "old contents back"
+```
+
+Otherwise remove `.pre-restore-<time>` once the restored servers have started
+as they should: `docker run --rm -v "$STORE":/data debian:bookworm-slim rm -rf
 /data/.pre-restore-<time>`.
 
 **Restoring the scratch dir.** Restore it from the same backup run as the
@@ -3285,16 +3327,16 @@ leaves alone, and unpacks the archive as root with the owners it recorded. Set
 `BACKUP_DIR` and `SCRATCH` as for the backup:
 
 ```sh
-docker compose stop api worker
-docker run --rm -v "$SCRATCH":/scratch -v "$BACKUP_DIR":/backup:ro \
-  debian:bookworm-slim sh -ec '
-    tar -tzf /backup/backup-scratch.tar.gz > /dev/null
-    cd /scratch
-    aside=.pre-restore-$(date -u +%Y%m%dT%H%M%SZ)
-    mkdir "$aside"
-    find . -mindepth 1 -maxdepth 1 ! -name "$aside" ! -name lost+found \
-      -exec mv -t "$aside" {} +
-    tar --numeric-owner -xzpf /backup/backup-scratch.tar.gz'
+docker compose stop api worker &&
+  docker run --rm -v "$SCRATCH":/scratch -v "$BACKUP_DIR":/backup:ro \
+    debian:bookworm-slim sh -ec '
+      tar -tzf /backup/backup-scratch.tar.gz > /dev/null
+      cd /scratch
+      aside=.pre-restore-$(date -u +%Y%m%dT%H%M%SZ)
+      mkdir "$aside"
+      find . -mindepth 1 -maxdepth 1 ! -name "$aside" ! -name lost+found \
+        -exec mv -t "$aside" {} +
+      tar --numeric-owner -xzpf /backup/backup-scratch.tar.gz'
 ```
 
 Remove `.pre-restore-<time>` once the restored servers have started as they
