@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"net"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -50,9 +51,14 @@ func waitFor(t *testing.T, cond func() bool) {
 
 // fakeGeyser is a loopback UDP listener standing in for the container's
 // Geyser port: it echoes every received datagram back to its source address,
-// prefixed with "echo:" so a reply is distinguishable from a fresh probe.
+// prefixed with "echo:" so a reply is distinguishable from a fresh probe. It
+// records the last source address, which is how Geyser tells one player's
+// flow from another.
 type fakeGeyser struct {
 	conn *net.UDPConn
+
+	mu   sync.Mutex
+	last string
 }
 
 func newFakeGeyser(t *testing.T) *fakeGeyser {
@@ -74,12 +80,22 @@ func (g *fakeGeyser) serve() {
 		if err != nil {
 			return
 		}
+		g.mu.Lock()
+		g.last = addr.String()
+		g.mu.Unlock()
 		reply := append([]byte("echo:"), buf[:n]...)
 		_, _ = g.conn.WriteToUDP(reply, addr)
 	}
 }
 
 func (g *fakeGeyser) addr() string { return g.conn.LocalAddr().String() }
+
+// lastSource is the source address of the last datagram Geyser received.
+func (g *fakeGeyser) lastSource() string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.last
+}
 
 // dialToGeyser builds a dialUDP func that ignores the requested address and
 // always dials geyser -- the tests exercising the datagram pump target a fake
@@ -430,21 +446,58 @@ func TestOpenIdempotentSameSpec(t *testing.T) {
 	}
 }
 
-// An Open with a spec that differs from an already-open tunnel for the same
-// server (e.g. a fresh token after a restart) supersedes it: the old
-// connection is closed and a new one dialed with the new credential.
+// An Open whose spec differs from a connected tunnel's in more than the token
+// (here the public port, as after a Geyser reinstall) supersedes it: the old
+// connection is closed and a new one dialed with the new spec.
 func TestOpenReplacesOnSpecChange(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	relay := newFakeRelay(t, nil)
+	geyser := newFakeGeyser(t)
 	m := newTestManager(ctx, t)
+	m.dialUDP = dialToGeyser(geyser)
+
+	spec1 := specFor(relay, "s1", "tok")
+	if err := m.Open(spec1); err != nil {
+		t.Fatalf("Open(spec1) = %v, want nil", err)
+	}
+	first := relay.waitAccepted(t)
+	waitPumpRunning(t, first.conn)
+
+	spec2 := spec1
+	spec2.BedrockPort = 19133
+	if err := m.Open(spec2); err != nil {
+		t.Fatalf("Open(spec2) = %v, want nil", err)
+	}
+
+	waitConnDone(t, first.conn)
+	second := relay.waitAccepted(t)
+	if second.hello.GetBedrockPort() != 19133 {
+		t.Fatalf("new tunnel bedrock_port = %d, want 19133", second.hello.GetBedrockPort())
+	}
+}
+
+// An Open that changes only the token of a connected tunnel, as the API sends
+// after it restarted and minted a new one, keeps the live
+// connection: the relay sees no second hello, and Geyser keeps seeing the flow
+// from the same source address, so a Bedrock player on it stays in the game.
+func TestOpenTokenOnlyChangeKeepsEstablishedTunnel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	relay := newFakeRelay(t, nil)
+	geyser := newFakeGeyser(t)
+	m := newTestManager(ctx, t)
+	m.dialUDP = dialToGeyser(geyser)
 
 	spec1 := specFor(relay, "s1", "tok-1")
 	if err := m.Open(spec1); err != nil {
 		t.Fatalf("Open(spec1) = %v, want nil", err)
 	}
 	first := relay.waitAccepted(t)
+	waitPumpRunning(t, first.conn)
+	source := geyser.lastSource()
 
 	spec2 := spec1
 	spec2.Token = "tok-2"
@@ -452,10 +505,85 @@ func TestOpenReplacesOnSpecChange(t *testing.T) {
 		t.Fatalf("Open(spec2) = %v, want nil", err)
 	}
 
-	waitConnDone(t, first.conn)
+	waitPumpRunning(t, first.conn)
+	if got := geyser.lastSource(); got != source {
+		t.Fatalf("Geyser source address = %s, want %s (the flow must survive)", got, source)
+	}
+	select {
+	case <-relay.accepted:
+		t.Fatal("a token-only Open triggered a second dial")
+	case <-time.After(200 * time.Millisecond):
+	}
+	if got := relay.helloCount(); got != 1 {
+		t.Fatalf("relay saw %d TunnelHello, want 1", got)
+	}
+}
+
+// After a token-only Open kept the live connection, the next redial presents
+// the new token: the API no longer knows the old one.
+func TestTokenOnlyChangeUsedOnNextRedial(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	relay := newFakeRelay(t, nil)
+	geyser := newFakeGeyser(t)
+	m := newTestManager(ctx, t)
+	m.dialUDP = dialToGeyser(geyser)
+
+	spec1 := specFor(relay, "s1", "tok-1")
+	if err := m.Open(spec1); err != nil {
+		t.Fatalf("Open(spec1) = %v, want nil", err)
+	}
+	first := relay.waitAccepted(t)
+	waitPumpRunning(t, first.conn)
+
+	spec2 := spec1
+	spec2.Token = "tok-2"
+	if err := m.Open(spec2); err != nil {
+		t.Fatalf("Open(spec2) = %v, want nil", err)
+	}
+	waitPumpRunning(t, first.conn) // the connection was kept
+
+	_ = first.conn.CloseWithError(0, "simulated drop")
+
 	second := relay.waitAccepted(t)
 	if second.hello.GetToken() != "tok-2" {
-		t.Fatalf("new tunnel token = %q, want tok-2", second.hello.GetToken())
+		t.Fatalf("redial token = %q, want tok-2", second.hello.GetToken())
+	}
+}
+
+// A token-only Open for a tunnel that is not connected, because the relay
+// refuses its redials as after an API restart, dials at once
+// with the new token instead of waiting out the backoff.
+func TestTokenOnlyChangeRestartsRejectedTunnelAtOnce(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	relay := newFakeRelay(t, func(hello *bedrocktunnelv1.TunnelHello) (bool, string) {
+		if hello.GetToken() == "tok-2" {
+			return true, ""
+		}
+		return false, "unknown token"
+	})
+	m := newTestManager(ctx, t)
+	// A backoff that never ends: only a dial that skips it reaches the relay.
+	m.afterFunc = func(time.Duration) <-chan time.Time { return nil }
+
+	spec1 := specFor(relay, "s1", "tok-1")
+	if err := m.Open(spec1); err != nil {
+		t.Fatalf("Open(spec1) = %v, want nil", err)
+	}
+	waitFor(t, func() bool { return relay.helloCount() == 1 })
+
+	spec2 := spec1
+	spec2.Token = "tok-2"
+	if err := m.Open(spec2); err != nil {
+		t.Fatalf("Open(spec2) = %v, want nil", err)
+	}
+
+	got := relay.waitAccepted(t)
+	if got.hello.GetToken() != "tok-2" {
+		t.Fatalf("accepted hello token = %q, want tok-2", got.hello.GetToken())
 	}
 }
 

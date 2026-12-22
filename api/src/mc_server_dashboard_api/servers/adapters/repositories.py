@@ -1388,6 +1388,15 @@ class SqlAlchemyServerRepository(ServerRepository):
         rows = (await self._session.execute(stmt)).scalars().all()
         return [_to_server(row) for row in rows]
 
+    async def list_observed_running_bedrock(self) -> list[Server]:
+        stmt = select(ServerModel).where(
+            ServerModel.observed_state == ObservedState.RUNNING.value,
+            ServerModel.bedrock_port.is_not(None),
+            ServerModel.assigned_worker_id.is_not(None),
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return [_to_server(row) for row in rows]
+
     async def list_all(self) -> list[Server]:
         stmt = select(ServerModel)
         rows = (await self._session.execute(stmt)).scalars().all()

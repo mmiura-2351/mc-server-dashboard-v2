@@ -3923,15 +3923,19 @@ was recreated:
   and the reconciler waits for that divergence to outlast a **grace window**
   before it re-dispatches the start.
 
-Bedrock players can lose more on an `api`-only recreate, because the API keeps
-each Bedrock tunnel's token only in memory. If the relay registers with the new
-API process before the worker's resync arrives, the API answers the resync's
-`running` with a new token, and the worker replaces the live tunnel, which ends
-every Bedrock session on that server. If the resync arrives first, the tunnel
-stays up, but once it drops the relay refuses the worker's redials, whose token
-the new API process does not know, until the API next records the server
-`running` (the server's next start, or its worker's next reconnect). Bedrock
-players cannot join the server until then.
+Bedrock players already in a game stay connected on an `api`-only recreate
+too. The API keeps each Bedrock tunnel's token only in memory, so the new API
+process knows none of them, but the relay checks a token only when a tunnel
+connects, and the worker's tunnels stay connected. Once the relay has
+registered with the new API process and the worker's resync has reported a
+server `running`, in either order, the API sends the worker a new token for
+that server's tunnel, which keeps its connection and uses the token the next
+time it reconnects. A tunnel whose connection drops before the new token
+arrives cannot reconnect until it does, and Bedrock players cannot join that
+server until then, up to about 60 s after the API is back
+([`../app/BEDROCK_TUNNEL.md`](../app/BEDROCK_TUNNEL.md) Section 3). If the
+relay's first registration with the new API process fails part way, the token
+can instead wait for the server's next restart or its worker's next reconnect.
 
 The grace is per-action:
 
