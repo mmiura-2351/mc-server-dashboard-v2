@@ -1449,6 +1449,56 @@ ADVANCEEOF
 	rm -rf "$base"
 }
 
+# --- 17. A target the deploy's rollback guard refuses is refused first -------
+# The stack was built from v0.1.1, a hotfix of the PostgreSQL 17 line that adds
+# a migration. main moves to PostgreSQL 18 without it, so `make update` refuses
+# main as a rollback. The upgrade for main refuses it too, with the guard's
+# reason and override, before it stops a service or touches the volume. With
+# the override it upgrades.
+{
+	base="$(make_fixture)"
+	repo="$base/repo"
+	work="$base/work"
+	git clone -q -b main "$base/origin.git" "$work"
+	git -C "$work" config user.email "test@example.com"
+	git -C "$work" config user.name "Test"
+	git -C "$work" checkout -q --detach HEAD~1
+	mkdir -p "$work/api/migrations/versions"
+	echo "hotfix" > "$work/api/migrations/versions/0002_hotfix.py"
+	git -C "$work" add api
+	git -C "$work" commit -q -m "hotfix with a migration"
+	git -C "$work" tag -a v0.1.1 -m v0.1.1
+	git -C "$work" push -q origin v0.1.1
+	git -C "$repo" fetch -q origin tag v0.1.1
+	git -C "$work" rev-parse HEAD > "$repo/.last-deploy-sha"
+	echo ".last-deploy-sha" >> "$repo/.git/info/exclude"
+
+	run_upgrade "$base" MOCK_PG_VERSION=17
+	if [ "$exit_code" -ne 0 ]; then
+		ok "rollback target: refused"
+	else
+		fail_test "rollback target: expected a refusal, got exit 0 -- $output"
+	fi
+	case "$output" in
+		*"api/migrations/versions/0002_hotfix.py"*"MCSD_ALLOW_ROLLBACK=1"*)
+			ok "rollback target: the refusal names the missing migration and the override" ;;
+		*) fail_test "rollback target: the refusal lacks the migration or the override -- $output" ;;
+	esac
+	case "$log" in
+		*"compose stop"* | *"dump "* | *"volume rm"*)
+			fail_test "rollback target: stopped a service, dumped, or removed the volume -- $log" ;;
+		*) ok "rollback target: nothing was stopped, dumped or removed" ;;
+	esac
+
+	rm -f "$base/docker.log"
+	run_upgrade "$base" MOCK_PG_VERSION=17 MCSD_ALLOW_ROLLBACK=1
+	case "$exit_code $log" in
+		"0 "*"restore compose exec"*) ok "rollback target, MCSD_ALLOW_ROLLBACK=1: upgrades" ;;
+		*) fail_test "rollback target, MCSD_ALLOW_ROLLBACK=1: expected exit 0 and a restore, got $exit_code -- $output" ;;
+	esac
+	rm -rf "$base"
+}
+
 # The "no branch is decided by a pipeline the reader can leave early" guard used
 # to be section 14 here. It is scripts/test_shell_pipefail.sh now (#2465): the
 # same shape turned up in the git hooks tests and the e2e scripts, so the guard
