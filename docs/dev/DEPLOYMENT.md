@@ -3208,6 +3208,58 @@ days by default) from the first start, whose reclaim is the first to see it with
 no row (STORAGE.md Section 4.3, under "Cases the marker does not cover").
 Copying such an object out is the only way to keep it.
 
+The restore below first checks that the dump ran to its end. It then renames
+the current database to `mcsd_pre_restore_<time>`, which refuses while anything
+is still connected to it, and loads the dump into a new, empty `mcsd`. The load
+runs in one transaction and stops at the first error, so it either restores the
+whole dump or leaves `mcsd` empty: then drop the empty one and rename the old
+one back. The `mcsd` role and its password belong to the cluster, which the
+restore leaves alone, and the dump sets the owner and the grants of everything
+it creates. Restoring into a fresh `db-data` volume instead would delete the
+current database before the load has run. Set `BACKUP_DIR` as for the backup:
+
+```sh
+docker compose stop api worker
+grep -q '^-- PostgreSQL database dump complete' "$BACKUP_DIR/backup-db.sql" &&
+  docker compose exec -T db psql -U mcsd -d postgres -v ON_ERROR_STOP=1 \
+    -c "ALTER DATABASE mcsd RENAME TO mcsd_pre_restore_$(date -u +%Y%m%d%H%M%S)" \
+    -c 'CREATE DATABASE mcsd' &&
+  docker compose exec -T db psql -U mcsd -d mcsd -v ON_ERROR_STOP=1 -q \
+    --single-transaction < "$BACKUP_DIR/backup-db.sql" &&
+  echo "database restored"
+```
+
+Drop `mcsd_pre_restore_<time>` once the restored system runs as it should:
+`docker compose exec db dropdb -U mcsd mcsd_pre_restore_<time>`.
+
+**Restoring the storage volume.** Restore it from the same backup run as the
+database, with the API and the Worker stopped, before either starts again. A
+`tar -x` over the volume would keep every object the store gained since the
+backup, and SeaweedFS must not run while its files change. So the restore stops
+SeaweedFS too, for the object backend, reads the archive through first and
+stops if it cannot, then moves everything in the volume into
+`.pre-restore-<time>`, which neither SeaweedFS nor the API reads, and unpacks
+the archive as root with the owners it recorded. Until you remove
+`.pre-restore-<time>`, the volume's disk holds both. Set `BACKUP_DIR` and
+`STORE` as for the backup:
+
+```sh
+docker compose stop api worker seaweedfs   # just api worker for the fs backend
+docker run --rm -v "$STORE":/data -v "$BACKUP_DIR":/backup:ro \
+  debian:bookworm-slim sh -ec '
+    tar -tzf /backup/backup-storage.tar.gz > /dev/null
+    cd /data
+    aside=.pre-restore-$(date -u +%Y%m%dT%H%M%SZ)
+    mkdir "$aside"
+    find . -mindepth 1 -maxdepth 1 ! -name "$aside" -exec mv -t "$aside" {} +
+    tar --numeric-owner -xzpf /backup/backup-storage.tar.gz'
+docker compose start seaweedfs             # object backend only
+```
+
+Remove `.pre-restore-<time>` once the restored servers have started as they
+should: `docker run --rm -v "$STORE":/data debian:bookworm-slim rm -rf
+/data/.pre-restore-<time>`.
+
 **Restoring the scratch dir.** Restore it from the same backup run as the
 database, with the API and the Worker stopped, before either starts again. A
 working set left in the scratch dir from after the backup outranks the restored
