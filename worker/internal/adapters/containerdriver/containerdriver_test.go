@@ -1688,9 +1688,9 @@ func TestProbeAlive(t *testing.T) {
 	}
 }
 
-// ProbeAlive must never answer from the cached state: both Stop failure paths
-// deliberately reset i.state to the pre-stop value, so a cached read cannot say
-// whether the container is alive now (issue #2473).
+// ProbeAlive must never answer from the cached state: a failed Stop resets
+// i.state to the pre-stop value, so a cached read cannot say whether the
+// container is alive now.
 func TestProbeAliveIgnoresCachedState(t *testing.T) {
 	docker := newFakeDocker()
 	docker.inspectInfo = ContainerInfo{ID: "container-1", Running: true}
