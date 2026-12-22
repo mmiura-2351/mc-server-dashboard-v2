@@ -261,8 +261,11 @@ project="$(scripts/compose_project.sh)"
 # compose.yaml runs move to the new images only once every build has succeeded.
 # A build that fails leaves every :dev tag where it was, so no later
 # `docker compose up -d` starts an image of this run beside images of another
-# revision. The run's own tags are removed however it exits; after the move,
-# that only untags.
+# revision. The run's own tags are removed when it exits, normally, on an error,
+# or on Ctrl-C or a hang-up to its process group; after the move, that only
+# untags. A signal to this script alone runs that removal while a build may
+# still be going: that build then tags its <component>:dev-<pid> afterwards, and
+# the tag stays until `docker image rm` removes it.
 run_tag="dev-$$"
 built=()
 remove_run_tags() {

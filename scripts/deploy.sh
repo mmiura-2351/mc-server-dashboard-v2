@@ -292,8 +292,9 @@ fi
 project="$(scripts/compose_project.sh)"
 
 # Built under this run's own tags, and moved to :dev only once all three builds
-# have succeeded, so a build that fails leaves every :dev tag where it was; see
-# scripts/update.sh.
+# have succeeded, so a build that fails leaves every :dev tag where it was. The
+# run's own tags are removed when it exits, except the tag of a build still
+# running when a signal reaches this script alone; see scripts/update.sh.
 run_tag="dev-$$"
 built=()
 remove_run_tags() {
