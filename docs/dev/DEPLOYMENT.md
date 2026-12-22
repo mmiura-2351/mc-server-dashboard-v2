@@ -2669,28 +2669,29 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > [`../app/BEDROCK_TUNNEL.md`](../app/BEDROCK_TUNNEL.md) Section 9 for the
 > `bedrock.enabled` key, and "Bedrock (Geyser)" below for turning Bedrock on.
 
-> **Caveat — a running Minecraft container keeps the network it was started
-> on.** `compose.yaml` declares a second pinned network, `mcsd-servers`,
+> **Caveat — a change to the servers network restarts every running
+> server.** `compose.yaml` declares a second pinned network, `mcsd-servers`,
 > attaches `worker` to both it and `mcsd`, and points
 > `MCD_WORKER_DRIVER_CONTAINER_NETWORK` at it, so an MC container is attached to
 > `mcsd-servers` at the moment the worker starts it — and never re-attached
 > afterwards.
 >
-> **Restart every running server after a network change.** `docker compose up
-> -d` creates or renames networks and recreates `worker`. A Minecraft container
-> that is already running is **not** moved: it stays attached to the network it
-> was started on and keeps that network's full reach — a container started on
-> `mcsd` (by an override that points the worker there) reaches everything on
-> it; `grpcurl -plaintext seaweedfs:18333 list` answers from inside it. Each
-> server lands on the configured network only at its next start, so until you
-> cycle them the segmentation is not in effect for them. Whether anything breaks
-> in the meantime depends on the old network. If the worker is still attached
-> to it (as it is to `mcsd`), the dual-homed worker resolves the containers by
-> name and the change is non-disruptive — but "non-disruptive" and "segmented"
-> are different states, and `up -d` alone only gives you the first. If the
-> network was renamed out from under them (a `COMPOSE_PROJECT_NAME` change; see
-> the project-name caveat below), the worker loses container-name DNS to them
-> and their RCON dials fail until each is restarted.
+> **A running server moves to the new network by being restarted.** `docker
+> compose up -d` creates or renames networks and recreates `worker`. The new
+> worker's boot sweep finds every container labelled with its worker id,
+> whatever network the container is on. It stops each running one gracefully,
+> force-removes it, and only then registers. The reconciler then starts each
+> server again, and the worker creates its container on the configured network.
+> So the change interrupts every running server, and each is segmented once it
+> is back. Section 12, "Reconciler grace after a worker or API restart", says
+> how long that takes.
+>
+> The exception is a container the sweep fails to stop and remove (the worker
+> logs `container orphan sweep failed`). It keeps running on the network it was
+> started on, with that network's full reach — a container started on `mcsd`
+> (by an override that points the worker there) reaches everything on it;
+> `grpcurl -plaintext seaweedfs:18333 list` answers from inside it — and the
+> reconciler's start for its server is refused while it runs (Section 12).
 >
 > **React if your compose file is customised**: an override that redefines the
 > `worker` service's `networks:` list, or a second stack that renames the pinned
@@ -3073,12 +3074,9 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > The trade is the mirror image: the **networks** are then named after that
 > project (`mc-server-dashboard-v2` / `mc-server-dashboard-v2-servers`), so if
 > the stack's networks are named differently (the `mcsd` / `mcsd-servers`
-> default), the next `up` recreates every service container, and Minecraft
-> containers that are already running stay on the old servers network — the
-> worker loses container-name DNS to them and their RCON dials fail until each
-> is restarted (the same cycle-your-servers step the network caveat above
-> describes). Take this path only if you would rather cycle servers than copy
-> volumes.
+> default), the next `up` recreates every service container, and the recreated
+> worker restarts every running Minecraft server onto the new servers network,
+> as the network caveat above describes.
 
 The `api` image pre-creates the storage mount point owned by the app user, so a
 fresh `api-storage` volume is writable. An `api-storage` volume owned by root
