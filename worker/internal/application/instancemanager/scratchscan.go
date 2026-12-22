@@ -14,7 +14,7 @@ import (
 )
 
 // displacedPrefix is the dot-prefixed name prefix datatransfer uses for a displaced
-// old working set kept aside for recovery (issue #906/#910). It is a sibling of the
+// old working set kept aside for recovery. It is a sibling of the
 // server-id scratch dirs and must be skipped by ScanHeldServers: it is not a held
 // server, and scanning it would trigger a per-boot header fsck of a world-sized tree
 // and emit a confusing server_id=.displaced-<id> corrupt warning. The constant is
@@ -23,8 +23,8 @@ const displacedPrefix = ".displaced-"
 
 // sweepingPrefix is the dot-prefixed name prefix sweepDisplaced renames a
 // .displaced-<id> tree to (".sweeping-<id>-*") before removing it, so the slot is
-// emptied atomically instead of being traversed in place (issue #2799). A tree still
-// under this name is one whose removal did not finish — or, since issue #3118, one whose
+// emptied atomically instead of being traversed in place. A tree still
+// under this name is one whose removal did not finish — or one whose
 // removal the sweep withdrew and left here, because the tree held no working set or the
 // slot was not empty to put it back into. The boot reclaim takes it either way; the cases
 // where such a tree was still worth something, and why none of them can be told apart
@@ -43,7 +43,7 @@ func isReservedScratchName(name string) bool {
 
 // isServerIDName reports whether a scratch-root entry name is a server id: the
 // canonical text form of a UUID, which is what the API sends and every working
-// set's directory is named after (issue #3395). Anything else under the scratch
+// set's directory is named after. Anything else under the scratch
 // root — a stray directory, a filesystem's lost+found — is not a server the Worker
 // holds, and the API logs every non-UUID id it is sent as an invariant violation. A
 // non-canonical spelling of a UUID is refused too: the API would parse it but answer
@@ -54,9 +54,9 @@ func isServerIDName(name string) bool {
 }
 
 // ScanHeldServers returns the working sets this Worker already holds in its
-// persistent local scratch (issue #763): the immediate subdirectories of
+// persistent local scratch: the immediate subdirectories of
 // scratchDir that hold a NON-EMPTY working set, each tagged with the generation
-// recorded in its marker file (issue #763, the store generation the set was last
+// recorded in its marker file (the store generation the set was last
 // hydrated from or snapshotted to). The list is advertised on Register
 // (held_servers) so the API skips the destructive hydrate on a same-worker restart
 // ONLY when the held generation is fresh enough — a hydrate would unpack the last
@@ -64,20 +64,20 @@ func isServerIDName(name string) bool {
 // world back, while a STALE held generation (e.g. an A->B->A leftover scratch) must
 // still hydrate.
 //
-// A held set is structurally fsck'd by regions (issue #834): a periodic running-id
+// A held set is structurally fsck'd by regions: a periodic running-id
 // snapshot records the gen-N marker durably while the live world files are written by
 // the Minecraft process and never fsynced by the Worker, so a power loss right after a
 // snapshot can leave a durable gen-N marker next to a TORN local world. A held set
 // with a structurally corrupt region is reported torn, at the generation its marker
-// records (issue #3204). The set may hold the only copy of the world: the store's copy
+// records. The set may hold the only copy of the world: the store's copy
 // may be the setup-only seed, or older than the set by any number of refused
 // snapshots. So the Worker neither boots it nor lets a hydrate replace it; an
 // operator recovers it (STORAGE.md Section 4.7).
 //
-// The verdict is PERSISTED as a file beside the marker (scratchformat.TornVerdictFile,
-// issue #3178). The list this returns is not what reaches the API — the session
+// The verdict is PERSISTED as a file beside the marker (scratchformat.TornVerdictFile).
+// The list this returns is not what reaches the API — the session
 // replaces it with the in-session HeldServers() before every Register, the first
-// included (issue #1711), and that scan runs no fsck — so a verdict kept only here
+// included, and that scan runs no fsck — so a verdict kept only here
 // would never leave the process. The hydrate and the launch refuse a set that carries
 // it (handleHydrate, launchReserved), and a set that carries it is not checked again
 // here. Only an operator removes it. A verdict write that fails is logged; the boot
@@ -85,18 +85,19 @@ func isServerIDName(name string) bool {
 // itself and refuses it.
 //
 // A marker the read REFUSES — a link, a FIFO, a directory, an oversized file, any of
-// which the server's own code can plant (issue #3336) — is read as 0 with a WARN, like an
+// which the server's own code can plant — is read as 0 with a WARN, like an
 // absent one: the set is still advertised, at the generation that makes the API hydrate
 // it, and the scan moves on to the next server without having followed, blocked on or
 // read through the plant (readGenerationMarker). So is a marker that does not verify
-// under key for that server (issue #3349): one the server rewrote, copied from another
+// under key for that server: one the server rewrote, copied from another
 // server's working set, or written before markers were signed.
 //
 // quiesced is the CALLER's statement that no container this Worker started can still
-// be writing into a scratch tree — the same premise the boot reclaims above require,
+// be writing into a scratch tree — the same premise the boot reclaims
+// (ReclaimInterruptedDisplacedSweeps, ReclaimHydrateLeftovers) require,
 // established by the container orphan sweep and by nothing else. The fsck is skipped
 // when it is false, no verdict is written, and a held set is reported torn only when
-// it already carries a verdict (issue #3171). A torn verdict is only meaningful on a
+// it already carries a verdict. A torn verdict is only meaningful on a
 // quiesced set (regionfsck states that contract at its own site): after a failed sweep
 // an orphan can still be running with <scratch>/<id> bind-mounted, and since nothing
 // re-adopts containers the Worker does not even know the world is live, so the scan
@@ -110,11 +111,12 @@ func isServerIDName(name string) bool {
 // other candidate — advertises NOTHING held, so the API hydrates every server on this
 // Worker.
 //
-// The fsck uses the single region rule set (issue #927/#926 item 1): a held scratch
+// The fsck uses the single region rule set: a held scratch
 // of a crashed or non-gracefully-stopped 26.x server is live-format (unaligned tails)
 // and structurally sound, so it PASSES. A genuinely torn scratch (a referenced chunk
 // overrunning EOF, an entry past EOF, a severed prefix) fails the byte-precise check
-// and is reported torn. The fsck reads only the region headers (regionfsck), so it is
+// and is reported torn. The fsck reads only each region file's location table and
+// chunk prefixes (regionfsck), so it is
 // bounded; it runs at most once per held set per boot. A fsck I/O error is best-effort
 // (logged, the set is not reported torn): the startup scan must not wedge on a read
 // fault, and the next hydrate or launch checks the set again.
@@ -123,7 +125,7 @@ func isServerIDName(name string) bool {
 // and SKIPPED: it holds no real working set, so the API must still hydrate (never
 // silently boot a fresh/empty world). A missing or unreadable scratch root yields
 // an empty list (the Worker reports holding nothing). The scan does not recurse, and
-// it skips a directory whose name is not a server id (isServerIDName, issue #3395)
+// it skips a directory whose name is not a server id (isServerIDName)
 // silently: HeldServers logs those once, and its list is the one the API is told.
 func ScanHeldServers(scratchDir string, key *GenerationKey, regions regioncheck.Checker, quiesced bool, log *slog.Logger) []session.HeldServer {
 	entries, err := os.ReadDir(scratchDir)
@@ -135,10 +137,10 @@ func ScanHeldServers(scratchDir string, key *GenerationKey, regions regioncheck.
 		if !entry.IsDir() {
 			continue
 		}
-		// A .displaced-<id> sibling is a recovery copy a hydrate kept aside (issue
-		// #906/#910), a .hydrate-<id>-* one is a crashed hydrate's leftover (issue
-		// #2290) and a .sweeping-<id>-* one an interrupted displaced sweep's (issue
-		// #2799), not held servers: skip them so they are never reported (and never
+		// A .displaced-<id> sibling is a recovery copy a hydrate kept aside, a
+		// .hydrate-<id>-* one is a crashed hydrate's leftover and a .sweeping-<id>-*
+		// one an interrupted displaced sweep's, not held servers: skip them so they
+		// are never reported (and never
 		// header-fsck'd per boot under a server_id=.displaced-<id> warning).
 		if isReservedScratchName(entry.Name()) || !isServerIDName(entry.Name()) {
 			continue
@@ -157,17 +159,17 @@ func ScanHeldServers(scratchDir string, key *GenerationKey, regions regioncheck.
 	return held
 }
 
-// heldSetTorn reports whether the boot scan reports a held set torn (issue #3204): it
+// heldSetTorn reports whether the boot scan reports a held set torn: it
 // carries a verdict, or, on a quiesced boot, a region fsck finds a corrupt region file
 // now. A tear found now is recorded in a verdict (writeTornVerdict), so the in-session
-// scan every Register sends carries it (issue #3178), and the WARN names the recorded
+// scan every Register sends carries it, and the WARN names the recorded
 // generation and the first corrupt file, which a recovery needs (STORAGE.md Section
 // 4.7). The marker is left as it is. A fsck I/O error reports the set sound (best
 // effort, logged): the scan must not wedge on a read fault, and the next hydrate or
 // launch checks the set itself.
 //
-// The fsck does not run at all unless the caller established quiescence (issue
-// #3171): on a world a container may still be writing, a torn verdict is not a fact
+// The fsck does not run at all unless the caller established quiescence: on a
+// world a container may still be writing, a torn verdict is not a fact
 // about the world but an artefact of the read, and the verdict would block a live
 // server for good. ScanHeldServers' doc has the full argument.
 func heldSetTorn(workingDir, serverID string, gen uint64, regions regioncheck.Checker, quiesced bool, log *slog.Logger) bool {
@@ -219,19 +221,19 @@ func heldSetTorn(workingDir, serverID string, gen uint64, regions regioncheck.Ch
 }
 
 // HeldServers returns the working sets this Worker currently holds in its local
-// scratch, each tagged with its recorded generation (issue #1711). The session calls
+// scratch, each tagged with its recorded generation. The session calls
 // this before each registration, the first included, so the advertised held set
 // reflects servers placed or generations advanced since boot — which makes this, not
 // ScanHeldServers, what the API is told.
 //
-// It runs no region fsck, and it does not need one: a torn verdict (issue #3204) is
+// It runs no region fsck, and it does not need one: a torn verdict is
 // reached by a check of the set at rest — the quiesced boot scan, a hydrate, a launch
-// or a stopped server's snapshot — and persisted in a file read here (issue #3178), so
+// or a stopped server's snapshot — and persisted in a file read here, so
 // a torn set is reported torn until an operator removes the verdict. Re-judging here
 // would pay a region walk per held world on every reconnect and, worse, read worlds
 // this Worker is running mid-write.
 //
-// A directory whose name is not a server id is skipped (issue #3395) and logged at
+// A directory whose name is not a server id is skipped and logged at
 // INFO the first time this manager sees it, so a permanent stray is named once rather
 // than on every registration.
 func (m *Manager) HeldServers() []session.HeldServer {
@@ -269,7 +271,7 @@ func (m *Manager) HeldServers() []session.HeldServer {
 
 // UnheldScratchServerIDs returns the servers whose scratch dir exists but holds no
 // working set: it is empty, or holds only the generation marker, which is what a
-// server that never published anything hydrates to (issue #3794). HeldServers
+// server that never published anything hydrates to. HeldServers
 // leaves such a dir out, since it holds no world a start could skip its hydrate
 // for. The session lists these ids on each registration as well, the API checks
 // them for a delete, and a deleted one is reclaimed as a held one is: a container
@@ -293,13 +295,13 @@ func (m *Manager) UnheldScratchServerIDs() []string {
 }
 
 // WarnOrphanDisplacedTrees logs a WARN for each .displaced-<id> tree in scratchDir
-// whose server id is NOT in heldServers (issue #911). A .displaced-<id> tree is a
+// whose server id is NOT in heldServers. A .displaced-<id> tree is a
 // last-resort recovery copy kept aside by a hydrate when a server's final stop
 // snapshot failed (STORAGE.md Section 4.6). When the server id is in heldServers
 // the tree will be GC'd on the next successful snapshot (sweepDisplaced); when it
 // is NOT in heldServers the server was deleted or re-placed elsewhere and the tree
 // is an orphan the operator should be aware of. A .displaced-<x> whose <x> is not
-// a server id (isServerIDName) is no recovery tree and is not logged (issue #3399).
+// a server id (isServerIDName) is no recovery tree and is not logged.
 //
 // One WARN line is logged per orphaned tree. The function is best-effort: a scan
 // error is ignored (the scratchDir may not yet exist on a first boot). If log is
@@ -328,7 +330,7 @@ func WarnOrphanDisplacedTrees(scratchDir string, held []session.HeldServer, log 
 		if !isServerIDName(serverID) {
 			// Not a recovery tree: the Worker only displaces a working set under a
 			// server id (validateServerID), so this is a stray lookalike, skipped
-			// like every other stray name the boot scans meet (issue #3399).
+			// like every other stray name the boot scans meet.
 			continue
 		}
 		if heldIDs[serverID] {
@@ -342,18 +344,18 @@ func WarnOrphanDisplacedTrees(scratchDir string, held []session.HeldServer, log 
 	}
 }
 
-// ReclaimInterruptedDisplacedSweeps removes every .sweeping-<id>-* tree in scratchDir
-// (issue #2799): a displaced tree sweepDisplaced renamed out of its slot but did not
+// ReclaimInterruptedDisplacedSweeps removes every .sweeping-<id>-* tree in scratchDir:
+// a displaced tree sweepDisplaced renamed out of its slot but did not
 // finish removing, because the Worker crashed mid-traversal or the removal failed. It
 // runs once at boot, where it is unconditional GIVEN ITS PRECONDITION: no sweep is in
 // flight yet, and the sweep had already decided each such tree was garbage. The
 // precondition is the CALLER's to establish — no container this Worker started is still
 // writing into the tree, which only a SUCCESSFUL container orphan sweep proves, so run()
-// skips this call (and its .hydrate- sibling below) when that sweep failed (PR #3170
-// review round 2). Without that gate a tree a hydrate parked aside while an unswept orphan
-// kept writing into it is deleted under a live server. It stays unconditional now that a sweep
+// skips this call (and its .hydrate- sibling below) when that sweep failed. Without
+// that gate a tree a hydrate parked aside while an unswept orphan
+// kept writing into it is deleted under a live server. It stays unconditional although a sweep
 // can also leave one behind by withdrawing its removal and having nowhere to put the tree
-// back (issue #3118), and it is deliberately not taught to put trees back itself: the
+// back, and it is deliberately not taught to put trees back itself: the
 // withdrawn case, the crash mid-traversal and a power loss inside the sweep's own
 // put-back window leave the same state on disk, and only the last of the three is a tree
 // the slot is missing. Restoring on that guess would resurrect trees a sweep was entitled
@@ -374,17 +376,17 @@ func ReclaimInterruptedDisplacedSweeps(scratchDir string) {
 	}
 }
 
-// ReclaimHydrateLeftovers removes every .hydrate-<id>-* tree in scratchDir (issue
-// #3167) — the per-hydrate temp tree datatransfer.unpackAndSwap unpacks into, and the
+// ReclaimHydrateLeftovers removes every .hydrate-<id>-* tree in scratchDir — the
+// per-hydrate temp tree datatransfer.unpackAndSwap unpacks into, and the
 // superseded working set it parks aside when oldest-wins keeps an older .displaced-<id>
-// instead (issue #2278). It is the sibling of ReclaimInterruptedDisplacedSweeps above,
+// instead. It is the sibling of ReclaimInterruptedDisplacedSweeps above,
 // runs at the same point in boot and for the same reason: nothing else reclaims one once
 // the id's scratch dir is gone. Both held-set scans skip .hydrate- names
 // (isReservedScratchName), so such a tree is never advertised on its own; the per-id
 // sweeps (removeScratch, ReclaimDeletedScratches) are only ever offered an id the
 // scratch dir still advertises; and datatransfer's own sweep runs only if the server is
-// re-placed onto this Worker. A server deleted or re-placed elsewhere mid-hydrate
-// therefore leaked a world-sized tree permanently.
+// re-placed onto this Worker. Without this pass, a server deleted or re-placed
+// elsewhere mid-hydrate would leak a world-sized tree permanently.
 //
 // Unconditional at boot, and what that rests on:
 //
@@ -397,15 +399,15 @@ func ReclaimInterruptedDisplacedSweeps(scratchDir string) {
 //     bind-mounted (a container gets <scratch>/<id>), but a container that held such a
 //     tree under its old name across a park-aside keeps writing into it through the
 //     inode, and only the container orphan sweep stops that. run() therefore calls this
-//     ONLY when that sweep succeeded (PR #3170 review round 2): a failed sweep is
+//     ONLY when that sweep succeeded: a failed sweep is
 //     non-fatal by design, so quiescence has to be checked rather than assumed, and the
 //     trees wait for a boot whose sweep succeeds.
 //   - None of them is the copy worth keeping. The live set a hydrate displaces is parked
 //     DIRECTLY at .displaced-<id> whenever that slot is free, precisely so the recovery
-//     copy is never left under a name a sweep deletes (issue #910). What is left under a
+//     copy is never left under a name a sweep deletes. What is left under a
 //     .hydrate- name is the store's own copy being unpacked, or the set oldest-wins
 //     elected to DROP — including the case where the post-swap drop declined and left it
-//     "for the next leftover sweep" (issue #3112). Every existing sweeper already deletes
+//     for the next leftover sweep. Every existing sweeper already deletes
 //     these three unconditionally, so this pass changes WHEN they go, not what goes.
 //
 // Best-effort: an unreadable scratch root or a failed removal is ignored and retried at
@@ -426,14 +428,14 @@ func ReclaimHydrateLeftovers(scratchDir string) {
 // child that is NOT the generation marker. A dir holding only the marker (or no
 // children, or unreadable) holds no working set.
 //
-// The marker match is by PREFIX, not exact name (issue #2279), the same convention
-// the snapshot pack path applies for the same reason (issue #834): writeGeneration
+// The marker match is by PREFIX, not exact name, the same convention
+// the snapshot pack path applies for the same reason: writeGeneration
 // writes the marker atomically via a ".mcsd_generation-XXXX" temp sibling + rename,
 // so a crash before the rename leaves such a temp in the scratch dir. An exact-name
 // comparison would read that leftover as a working set and make the Worker advertise
-// holding a world it does not hold. Only the marker and its temp siblings live
-// directly under workingDir, so the prefix cannot mask a real world file (the scan
-// does not recurse).
+// holding a world it does not hold. The prefix also covers the torn verdict
+// (scratchformat.TornVerdictFile), which is no world content either; the scan does
+// not recurse.
 func hasWorkingSet(workingDir string) bool {
 	children, err := os.ReadDir(workingDir)
 	if err != nil {
@@ -451,19 +453,19 @@ func hasWorkingSet(workingDir string) bool {
 var readSweptTree = os.ReadDir
 
 // sweptTreeHoldsWorkingSet reports whether a tree the running-id sweep took out of the
-// .displaced-<id> slot holds a world worth putting back (issue #3118).
+// .displaced-<id> slot holds a world worth putting back.
 //
 // It is NOT hasWorkingSet, and the difference is the point. This is a durability
 // decision about one specific tree, so it applies the rule the HYDRATE applies to that
 // same slot (datatransfer.displacedSlotHoldsWorkingSet) — the two must agree, and
-// TestSweptTreeClassifierMatchesTheHydrateSlotRule pins them to each other in the issue
-// #2280 twin-test style, since the adapter deliberately imports nothing from here:
+// TestSweptTreeClassifierMatchesTheHydrateSlotRule pins them to each other, since the
+// adapter deliberately imports nothing from here:
 //
 //   - TYPE-AWARE: Lstat plus IsDir, never a symlink-following read. hasWorkingSet lists
 //     through a symlink, so it calls a link to a populated directory a working set while
 //     the hydrate calls it junk. A sweep acting on that puts the link back into the slot,
 //     where it occupies the slot against a concurrent sweep holding the real recovery
-//     tree (PR #3121 review, round 2).
+//     tree.
 //   - ERROR-RETURNING: a read failure is returned, not folded into "no working set" the
 //     way hasWorkingSet folds it. That fold is right for the held-set scans, which must
 //     not ADVERTISE a set they cannot prove; it is wrong here, where the same answer
@@ -486,7 +488,7 @@ func sweptTreeHoldsWorkingSet(path string) (bool, error) {
 // holdsWorkingSet is hasWorkingSet's decision over entries the caller has already
 // read. Split out so a caller that must tell "holds no working set" from "cannot be
 // read" applies the SAME predicate without inheriting the swallow above
-// (handleSnapshot's stopped-id guard, PR #2840 review): there the false-on-error
+// (handleSnapshot's stopped-id guard): there the false-on-error
 // answer would classify an EACCES/EMFILE/EIO as the benign refusal the API reads as
 // "nothing was lost". The swallow stays right for the scans above, which ADVERTISE
 // held sets — a set the Worker cannot prove it holds must not be advertised.
