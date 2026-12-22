@@ -17,8 +17,10 @@
 set -uo pipefail
 
 # Drop GIT_* leaks from any enclosing hook / test runner (pre-push runs this
-# via `make check`), so the temp repos below are truly isolated.
-unset "${!GIT_@}"
+# via `make check`), so the temp repos below are truly isolated. The deploy
+# scripts' hand-off variable goes too: a shell that has it set must not decide
+# what the cases below run.
+unset "${!GIT_@}" MCSD_DEPLOY_CHECKED_OUT
 
 SCRIPTS_DIR="$(cd "$(dirname "$0")" && pwd)"
 MAKEFILE="$(cd "$SCRIPTS_DIR/.." && pwd)/Makefile"
@@ -1042,6 +1044,44 @@ for script in "$UPDATE_SCRIPT" "$DEPLOY_SCRIPT"; do
 			fail_test "$name, first run after a merge that changes its build: built the old way (exit $exit_code) -- $docker_log -- $output" ;;
 	esac
 	rm -rf "$base"
+done
+
+# --- 28. A hand-off value from anyone else skips nothing ---------------------
+# The hand-off binds MCSD_DEPLOY_CHECKED_OUT to the commit it checked out and to
+# its own process. A value set from outside, as an export or a make variable
+# would, is ignored: junk, or HEAD's commit with another process's PID. The
+# rollback guard still refuses v0.1.0 under a stamp with a migration it lacks,
+# and a deploy of main still runs the preflight on origin/main's tip.
+for script in "$UPDATE_SCRIPT" "$DEPLOY_SCRIPT"; do
+	name="$(basename "$script")"
+	for form in junk "another process"; do
+		base="$(make_fixture)"
+		advance "$base" api/migrations/versions/0001_a.py a
+		tag_release "$base" v0.1.0
+		advance "$base" api/migrations/versions/0002_b.py b
+		tip="$(git -C "$base/work" rev-parse HEAD)"
+		seed_stamp "$base" "$tip"
+		value=junk
+		if [ "$form" != junk ]; then
+			value="$(head_sha "$base"):$$"
+		fi
+
+		run_script "$base" "$script" REF=v0.1.0 MCSD_DEPLOY_CHECKED_OUT="$value"
+		if [ "$exit_code" -ne 0 ] && [ -z "$docker_log" ]; then
+			ok "$name, MCSD_DEPLOY_CHECKED_OUT from $form: the rollback guard still refuses"
+		else
+			fail_test "$name, MCSD_DEPLOY_CHECKED_OUT from $form: expected a refusal and no docker command, got exit $exit_code -- $docker_log -- $output"
+		fi
+
+		run_script "$base" "$script" MCSD_DEPLOY_CHECKED_OUT="$value" \
+			MOCK_PREFLIGHT_ARGS="$base/preflight.args"
+		if [ "$(cat "$base/preflight.args" 2> /dev/null)" = "main $tip" ]; then
+			ok "$name, MCSD_DEPLOY_CHECKED_OUT from $form: the preflight still runs"
+		else
+			fail_test "$name, MCSD_DEPLOY_CHECKED_OUT from $form: the preflight got '$(cat "$base/preflight.args" 2> /dev/null)', expected 'main $tip' -- $output"
+		fi
+		rm -rf "$base"
+	done
 done
 
 # ---------------------------------------------------------------------------
