@@ -22,8 +22,7 @@ import (
 var errCrash = errors.New("the worker died here")
 
 // editedServerID names the working set the stranded-edit test edits. It is a UUID
-// because the held-set scan advertises only directories named by a server id (issue
-// #3395).
+// because the held-set scan advertises only directories named by a server id.
 const editedServerID = "0e000000-0000-4000-8000-000000000001"
 
 // crashBeforePublish runs an edit of editedServerID's server.properties that dies
@@ -55,7 +54,7 @@ func crashBeforePublish(t *testing.T, m *Manager) {
 }
 
 // A crash between naming an edit's file and publishing it strands the staged
-// name (issue #3359). It is in the scratch root, so the working set's snapshot
+// name. It is in the scratch root, so the working set's snapshot
 // does not pack it and no held-set scan counts it, and the next boot removes it —
 // and nothing else: a server's own file under the same prefix is the server's.
 func TestAStrandedEditStagingIsNotPackedAndIsReclaimedAtBoot(t *testing.T) {

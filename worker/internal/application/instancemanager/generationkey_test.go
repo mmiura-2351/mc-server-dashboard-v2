@@ -25,7 +25,7 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/adapters/regionfsck"
 )
 
-// These tests pin the generation marker's authentication (issue #3349): the marker
+// These tests pin the generation marker's authentication: the marker
 // lies in a directory the server's own code can write, so the Worker believes it only
 // when it carries an HMAC over (server id, generation) under the Worker's key, which
 // lies at the scratch root, outside every working set.

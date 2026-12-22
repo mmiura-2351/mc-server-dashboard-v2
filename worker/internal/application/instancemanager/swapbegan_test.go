@@ -10,7 +10,7 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/session"
 )
 
-// A hydrate whose transfer failed says whether its swap began (issue #4041): false
+// A hydrate whose transfer failed says whether its swap began: false
 // only when the transfer marked its error as from before the swap, and true for any
 // other error, so a transfer that does not say reads as one that may have replaced the
 // working dir. The API puts back its awaiting_hydrate mark only on false.
@@ -69,7 +69,7 @@ func TestHydrateRefusalSaysNothingOfTheSwap(t *testing.T) {
 	}
 }
 
-// A hydrate the transfer refused under the member-name rule names it (issue #3976),
+// A hydrate the transfer refused under the member-name rule names it,
 // so the API answers the start with the reason; any other transfer failure names
 // nothing.
 func TestHydrateTransferFailureNamesAMemberNameRefusal(t *testing.T) {

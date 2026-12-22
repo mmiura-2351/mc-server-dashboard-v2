@@ -12,7 +12,7 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/session"
 )
 
-// These tests pin the settle-wait's caps (issue #3503): the stop flush's is the
+// These tests pin the settle-wait's caps: the stop flush's is the
 // time its context has left, less a margin, and the snapshot quiesce's is 180 s.
 // They run the real caps on a clock only the test moves, so minutes of settle
 // pass at once.
@@ -107,7 +107,7 @@ func loggedSettleBudget(t *testing.T, records []slog.Record, caller string) (tim
 // The stop flush runs under the driver's flush budget (defaultFlushTimeout, 90 s),
 // which also pays for the dial, save-off and save-all before the settle starts. Its
 // settle may use what that budget has left, less a 5 s margin, never below zero,
-// and must give up before the context does: a fixed 60 s cap wasted the rest of a
+// and must give up before the context does: a fixed cap would waste the rest of a
 // slow disk's save time, and a cap equal to the time left would be cut by the
 // context.
 func TestStopFlushSettleCapIsTheTimeItsContextHasLeft(t *testing.T) {
@@ -166,9 +166,8 @@ func TestStopFlushSettleWithoutADeadlineTakesTheSettleBudget(t *testing.T) {
 	}
 }
 
-// A slow disk's save can take minutes (85-143 s for a small vanilla world, issue
-// #3436). The snapshot quiesce waits up to 180 s for it, so a save past the old
-// 60 s budget is still taken.
+// A slow disk's save can take minutes. The snapshot quiesce waits up to 180 s for
+// it, so a save that settles after 170 s is still taken.
 func TestSnapshotQuiesceTakesASaveThatSettlesWithin180Seconds(t *testing.T) {
 	tr := &fakeTransfer{}
 	m := newManager(t, &fakeDriver{}, &fakeControl{reply: "ok"}).WithTransfer(tr)
@@ -222,9 +221,9 @@ func TestSnapshotQuiesceRefusesASaveStillWritingAfter180Seconds(t *testing.T) {
 
 // A settle scan that fails, other than on an entry changed under it, can never
 // certify the save, so the quiesce gives up at that scan and the refusal names the
-// cause, instead of polling out the 180 s cap into a bare quiesce_unavailable
-// (issue #3977). A scan refused by the member-name rule's depth also carries
-// MEMBER_NAME_REFUSED, so a backup of the server answers with it (issue #3342).
+// cause, instead of polling out the 180 s cap into a bare quiesce_unavailable.
+// A scan refused by the member-name rule's depth also carries
+// MEMBER_NAME_REFUSED, so a backup of the server answers with it.
 func TestSnapshotQuiesceRefusesAtOnceNamingAFailedSettleScan(t *testing.T) {
 	tr := &fakeTransfer{}
 	m := newManager(t, &fakeDriver{}, &fakeControl{reply: "ok"}).WithTransfer(tr)

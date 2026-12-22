@@ -12,7 +12,7 @@ import (
 )
 
 // A snapshot whose session ends before it has finished — the stream dropped, or
-// the Worker is shutting down — is reported as cancelled (issue #3340), not as a
+// the Worker is shutting down — is reported as cancelled, not as a
 // snapshot abandoned at its deadline nor as a failed pack: no deadline passed,
 // and the answer reaches no caller, since the session sends nothing once it has
 // ended. That holds whether the command answers while its work is still blocked
@@ -75,7 +75,7 @@ func TestASnapshotWhoseSessionEndsIsReportedAsCancelled(t *testing.T) {
 }
 
 // The other side of that split: a snapshot whose deadline passes while its
-// session is alive is still a failed snapshot (issue #3511). It answers
+// session is alive is still a failed snapshot. It answers
 // "abandoned at its deadline" and WARNs, because the API receives that answer
 // and the world was not captured.
 func TestASnapshotPastItsDeadlineIsStillReportedAsAbandoned(t *testing.T) {

@@ -307,6 +307,23 @@ fi
 
 say "PostgreSQL ${pg_cluster_major} -> ${pg_target_major} upgrade of volume '${pg_volume_name}' (this checkout deploys ${pg_db_image})."
 
+# ── 2c. Would the deploy refuse HEAD as a rollback? ──────────────────────────
+# The deploy after this run refuses a target that would roll the stack back
+# (deploy_ref_check_rollback, against the stamp). The same guard runs here, with
+# the deploy's override, so such a target is refused before the irreversible
+# volume swap rather than after it. When the override lets the target through,
+# the deploy in the closing checklist needs it as well.
+update_override=""
+if ! deploy_ref_check_rollback "${hotfix_tag:-main}" "$pg_target_revision" .last-deploy-sha; then
+	echo "pg upgrade: ${deploy_ref_reason}" >&2
+	if [ "${MCSD_ALLOW_ROLLBACK:-}" != "1" ]; then
+		echo "  To upgrade for it anyway, set MCSD_ALLOW_ROLLBACK=1, here and on the deploy that follows." >&2
+		exit 1
+	fi
+	echo "pg upgrade: MCSD_ALLOW_ROLLBACK=1 is set -- upgrading for it anyway." >&2
+	update_override="MCSD_ALLOW_ROLLBACK=1 "
+fi
+
 # ── 3. The way back: which revision deploys the OLD major ────────────────────
 # The recovery block has to name a checkout that starts PostgreSQL ${pg_cluster_major} against the
 # restored volume. This script runs after the checkout moves, so that is no
@@ -593,7 +610,7 @@ say "  restore log     ${restore_log}"
 say "  public tables in '${pg_db_name}' after the restore: ${table_count:-unknown}"
 echo
 say "NOT done by this script -- verify these before calling the upgrade finished:"
-say "  1. Bring the rest of the stack up:  make update REF=<REF>, with the REF you checked out"
+say "  1. Bring the rest of the stack up:  ${update_override}make update REF=<REF>, with the REF you checked out"
 say "  2. Exercise the app: log in, list servers, open a backup and a snapshot."
 say "  3. Remove ${out_dir} yourself once satisfied. Nothing else will: until then it holds"
 say "     the only copies of the PostgreSQL ${pg_cluster_major} data, and a bad restore can still be reverted by"

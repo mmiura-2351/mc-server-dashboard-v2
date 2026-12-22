@@ -16,7 +16,7 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/session"
 )
 
-// These tests pin the snapshot command's deadline (issue #3511): the command
+// These tests pin the snapshot command's deadline: the command
 // answers at its deadline whatever its body is blocked on, the abandoned body
 // keeps the id's claim until it exits, and it deletes nothing once abandoned.
 // Each one stalls one call the way storage that stops answering would, waits for
@@ -94,9 +94,8 @@ func awaitAnswer(t *testing.T, done <-chan session.CommandResult) session.Comman
 
 // awaitCompleted fails the test unless a snapshot command none of whose calls is
 // held answers within 120 s. It runs every phase, so its answer waits on
-// filesystem work, the marker stamp's fsyncs among it: the I/O bound (#3637)
-// fits that, and awaitAnswer's 5 s for an answer given while the body is held
-// does not (issue #3770).
+// filesystem work, the marker stamp's fsyncs among it: that I/O bound fits it,
+// and awaitAnswer's 5 s for an answer given while the body is held does not.
 func awaitCompleted(t *testing.T, done <-chan session.CommandResult) session.CommandResult {
 	t.Helper()
 	select {
@@ -110,8 +109,8 @@ func awaitCompleted(t *testing.T, done <-chan session.CommandResult) session.Com
 
 // awaitFinished fails the test unless c receives within bound. It waits for a
 // held call's caller to finish after the test released it, which awaitEnter's 2 s
-// arrival bound does not fit (issue #3685): a finish behind filesystem work gets
-// the 120 s I/O bound (#3637), one without gets 10 s.
+// arrival bound does not fit: a finish behind filesystem work gets the 120 s I/O
+// bound, one without gets 10 s.
 func awaitFinished(t *testing.T, c <-chan struct{}, bound time.Duration) {
 	t.Helper()
 	select {
@@ -339,7 +338,7 @@ func TestRunningSnapshotAnswersWhileTheSpoolUnlinkIsStuck(t *testing.T) {
 }
 
 // The save-on restore reconnects with the credentials the quiesce resolved, not
-// by reading server.properties again (issue #3511): a stuck reread would hold the
+// by reading server.properties again: a stuck reread would hold the
 // restore, and the command with it.
 func TestRunningSnapshotRestoreDoesNotReopenFromTheWorkingDir(t *testing.T) {
 	ctrl := &redialControl{fakeControl: &fakeControl{reply: "ok", failLines: map[string]error{"save-on": errors.New("save-on boom")}}}
@@ -362,7 +361,7 @@ func TestRunningSnapshotRestoreDoesNotReopenFromTheWorkingDir(t *testing.T) {
 }
 
 // When the deadline passes after the upload published, the command answers
-// success, declaring no generation (issue #2481), and the body finishes its tail
+// success, declaring no generation, and the body finishes its tail
 // under its claim. The marker stamp is held here on the working-set lock.
 func TestRunningSnapshotCommittedBeforeTheDeadlineAnswersSuccess(t *testing.T) {
 	ctrl := &redialControl{fakeControl: &fakeControl{reply: "ok"}}
@@ -387,8 +386,8 @@ func TestRunningSnapshotCommittedBeforeTheDeadlineAnswersSuccess(t *testing.T) {
 
 	lock.Unlock()
 	// Once released, the body's tail stamps the marker, which fsyncs. Its
-	// completion therefore gets the 120 s I/O bound (#3637), not awaitEnter's 2 s
-	// arrival bound, which one fsync stall on a loaded host exceeds (issue #3662).
+	// completion therefore gets the 120 s I/O bound, not awaitEnter's 2 s
+	// arrival bound, which one fsync stall on a loaded host exceeds.
 	select {
 	case <-exited:
 	case <-time.After(120 * time.Second):
@@ -438,7 +437,7 @@ func (c *heldRedialControl) Redial(ctx context.Context) (execution.ServerControl
 }
 
 // The command's own save-on recovery keeps the running-snapshot mark until it has
-// finished, even after the body exited (issue #3511 review). Otherwise a second
+// finished, even after the body exited. Otherwise a second
 // snapshot could send its save-off and then meet the first attempt's late save-on
 // in the middle of its quiesce. Here the recovery dial is held, the body exits,
 // and a second snapshot from another context is BUSY until the dial completes.
@@ -488,7 +487,7 @@ func (c *lostReplyControl) Execute(ctx context.Context, line string) (string, er
 }
 
 // A save-off whose reply was lost may have been applied, so a save-on is owed
-// even when the body's result reaches the command first (issue #3511 review): the
+// even when the body's result reaches the command first: the
 // body's own restore skips a save-off it saw fail, so the command restores it.
 // The body wins the race deterministically here, as the deadline never ends.
 func TestRunningSnapshotRestoresASaveOffWhoseReplyWasLost(t *testing.T) {

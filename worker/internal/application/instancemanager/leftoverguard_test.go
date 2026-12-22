@@ -115,7 +115,7 @@ func packCount(tr *fakeTransfer) int {
 	return len(tr.packs) + len(tr.snapshots)
 }
 
-// finalSnapshotCmd is a stop's final snapshot (issue #4053).
+// finalSnapshotCmd is a stop's final snapshot.
 func finalSnapshotCmd() session.Command {
 	cmd := snapshotCmd()
 	cmd.Final = true
@@ -138,7 +138,7 @@ func guardCalls(m *Manager, steps ...string) []string {
 
 // A hydrate over a stopped server first ends what the driver left running for
 // it, then asks whether anything still may be, and only then writes the working
-// set (issue #3672). A leftover's graceful stop saves onto the working set as it
+// set. A leftover's graceful stop saves onto the working set as it
 // is then, so ending it after the hydrate would overwrite the fresh copy.
 func TestHydrateEndsLeftoversBeforeItWritesTheWorkingSet(t *testing.T) {
 	m, g, tr := newGuardedManager(t)
@@ -160,8 +160,8 @@ func TestHydrateEndsLeftoversBeforeItWritesTheWorkingSet(t *testing.T) {
 // A hydrate is refused UNAVAILABLE, and writes nothing, while a container the
 // manager does not track may be running against the working set: a leftover that
 // could not be ended, a running container of the server the driver lists, or an
-// answer the driver could not get (issue #3672). It is not BUSY: no other command
-// holds the id, so the API backs its retries off (issue #3678). The reservation is
+// answer the driver could not get. It is not BUSY: no other command
+// holds the id, so the API backs its retries off. The reservation is
 // released, so the retry goes ahead once the driver reports the server clear.
 func TestHydrateRefusedUnavailableWhileAnUntrackedContainerMayRun(t *testing.T) {
 	for _, tc := range []struct {
@@ -202,7 +202,7 @@ func TestHydrateRefusedUnavailableWhileAnUntrackedContainerMayRun(t *testing.T) 
 }
 
 // A stop's final snapshot of a stopped server first ends what the driver left
-// running for it, as a hydrate does, and packs only then (issue #4053). That
+// running for it, as a hydrate does, and packs only then. That
 // container's shutdown save is the progression the stop exists to keep, so ending
 // it after the pack would publish the set without it. The publish GCs the scratch,
 // as any stopped snapshot's does.
@@ -233,7 +233,7 @@ func TestFinalStoppedSnapshotEndsLeftoversBeforeItPacks(t *testing.T) {
 
 // A stop's final snapshot of a stopped server with no working set still ends
 // what the driver left running for it, then answers the pinned working_set_absent
-// refusal (issue #4053). The API reads that refusal as nothing left to capture and
+// refusal. The API reads that refusal as nothing left to capture and
 // releases the server, so a leftover the snapshot did not end would outlive the
 // stop.
 func TestFinalStoppedSnapshotWithNoWorkingSetEndsLeftoversThenAnswersAbsent(t *testing.T) {
@@ -255,12 +255,11 @@ func TestFinalStoppedSnapshotWithNoWorkingSetEndsLeftoversThenAnswersAbsent(t *t
 }
 
 // A stopped server's snapshot is refused UNAVAILABLE, and packs nothing, while a
-// container the manager does not track may be running against the working set
-// (issues #3672, #3678). A periodic or on-demand one ends nothing: under a running
+// container the manager does not track may be running against the working set.
+// A periodic or on-demand one ends nothing: under a running
 // intent the re-sent start's hydrate ends the leftover. A stop's final one first
-// tries to end it, as a hydrate does, and is refused for what that leaves (issue
-// #4053). The reservation is released, so the retry goes ahead once the server is
-// clear.
+// tries to end it, as a hydrate does, and is refused for what that leaves. The
+// reservation is released, so the retry goes ahead once the server is clear.
 func TestStoppedSnapshotRefusedUnavailableWhileAnUntrackedContainerMayRun(t *testing.T) {
 	running := errors.New("test: container /mcsd-s1 of the server is \"running\"; its working set is in use")
 	daemonDown := errors.New("test: cannot establish that no container of the server is running: daemon down")
@@ -312,10 +311,10 @@ func TestStoppedSnapshotRefusedUnavailableWhileAnUntrackedContainerMayRun(t *tes
 }
 
 // A guard answer the command's own cancellation cut short still refuses the
-// hydrate and the stopped snapshot UNAVAILABLE (issue #3678): nothing was ruled
+// hydrate and the stopped snapshot UNAVAILABLE: nothing was ruled
 // out, and the answer of a cancelled command reaches no caller, so it is not
 // worth a code of its own. A stop's final snapshot answers so too, after trying to
-// end the leftover as the hydrate does (issue #4053).
+// end the leftover as the hydrate does.
 func TestGuardRefusalOnCallerCancelIsStillUnavailable(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -344,9 +343,9 @@ func TestGuardRefusalOnCallerCancelIsStillUnavailable(t *testing.T) {
 	}
 }
 
-// A stopped server's snapshot asks its leftover guard under the command's deadline
-// (issue #4053): ending a leftover can take a graceful stop, so it is not left
-// outside the bound. A deadline that has ended cuts the guard short, and the
+// A stopped server's snapshot asks its leftover guard under the command's deadline:
+// ending a leftover can take a graceful stop, so it is not left outside the
+// bound. A deadline that has ended cuts the guard short, and the
 // snapshot is refused UNAVAILABLE with nothing packed, as for a cancelled caller.
 func TestStoppedSnapshotGuardRunsUnderTheCommandDeadline(t *testing.T) {
 	for _, tc := range []struct {
@@ -383,9 +382,9 @@ func TestStoppedSnapshotGuardRunsUnderTheCommandDeadline(t *testing.T) {
 
 // The running-server paths ask the guard nothing: a running instance already
 // refuses the hydrate, and a running snapshot quiesces with its save-off
-// bracket, so neither pays a daemon round-trip (issue #3672). A final snapshot of
-// a running server ends nothing either: its instance is tracked (issue #4053).
-// Only the start that launched it asked, before its region check (issue #3204).
+// bracket, so neither pays a daemon round-trip. A final snapshot of
+// a running server ends nothing either: its instance is tracked.
+// Only the start that launched it asked, before its region check.
 func TestRunningServerPathsAskTheGuardNothing(t *testing.T) {
 	g := &fakeGuard{}
 	tr := &fakeTransfer{}
@@ -408,13 +407,13 @@ func TestRunningServerPathsAskTheGuardNothing(t *testing.T) {
 }
 
 // A launch a resync reported `starting` that fails while the driver may have
-// left its container running reports `crashed`, not `stopped` (issue #3672): a
+// left its container running reports `crashed`, not `stopped`: a
 // container may still be running, and `stopped` would say none is. The
 // reconciler redispatches the start either way, and that start ends the
 // leftover. With the server clear it still reports `stopped`, a cancelled launch
 // included: the question is not asked on the launch's own context. The leftover
 // appears once the launch is under way: before it, the launch's own guard call
-// (issue #3204) would refuse it.
+// would refuse it.
 func TestResyncReportedLaunchThatFailsReportsCrashedWhileALeftoverMayRun(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -469,8 +468,8 @@ func TestResyncReportedLaunchThatFailsReportsCrashedWhileALeftoverMayRun(t *test
 }
 
 // A failed launch no resync reported says nothing and asks the guard nothing
-// more than the launch's own call before its region check (issue #3204): only
-// the corrective report needs the answer (issue #3672).
+// more than the launch's own call before its region check: only
+// the corrective report needs the answer.
 func TestUnreportedLaunchThatFailsAsksTheGuardNothing(t *testing.T) {
 	g := &fakeGuard{}
 	held := newHeldLaunchDriver(errors.New("test: launch failed"))
@@ -489,7 +488,7 @@ func TestUnreportedLaunchThatFailsAsksTheGuardNothing(t *testing.T) {
 
 // The reclaim of a deleted server's scratch first ends what the driver left
 // running for it, with the working set still in place for the leftover's
-// graceful stop to watch, then removes the scratch (issue #3672). Without it the
+// graceful stop to watch, then removes the scratch. Without it the
 // leftover of a deleted server would run until the Worker's next boot.
 func TestReclaimEndsADeletedServersLeftoversBeforeRemovingTheScratch(t *testing.T) {
 	m, g, _ := newGuardedManager(t)
@@ -514,7 +513,7 @@ func TestReclaimEndsADeletedServersLeftoversBeforeRemovingTheScratch(t *testing.
 }
 
 // A connected Worker reclaims a deleted server when the API reports the delete,
-// without waiting for its next registration (issue #3679). The command hands the
+// without waiting for its next registration. The command hands the
 // id to the same reclaim a registration runs: it ends what the driver left
 // running for the server, with the working set still in place, then removes the
 // hydrate leftovers and the scratch. The reclaim runs in the background, so the
@@ -559,7 +558,7 @@ func TestReclaimDeletedServerCommandReclaimsWithoutReconnecting(t *testing.T) {
 	}
 }
 
-// Delete reports reclaim single-flight per Worker (issue #3679): a report that
+// Delete reports reclaim single-flight per Worker: a report that
 // arrives while the reclaim runs is queued for it, and the running reclaim takes
 // every queued id in one more pass. So a burst of deletes costs one goroutine and
 // two passes, never one goroutine per report, and no reported id is dropped.
@@ -640,9 +639,8 @@ func TestReclaimDeletedServerReportsDuringAReclaimJoinItsNextPass(t *testing.T) 
 }
 
 // A report that arrives after the Worker's previous reclaim has ended starts a
-// new one (issue #3679). The single-flight flag is released when a reclaim ends;
-// one left set would queue every later report's id for a reclaim that never runs,
-// which is this issue's symptom again for every delete after the first burst.
+// new one. The single-flight flag is released when a reclaim ends;
+// one left set would queue every later report's id for a reclaim that never runs.
 func TestReclaimDeletedServerReportAfterAReclaimEndedStartsAnother(t *testing.T) {
 	m, _, _ := newGuardedManager(t)
 	first := seedScratch(t, m, s1)
@@ -686,10 +684,8 @@ func TestReclaimDeletedServerReportAfterAReclaimEndedStartsAnother(t *testing.T)
 	}
 }
 
-// A server that never published anything hydrates to a scratch holding only its
-// generation marker, which the launch guard accepts, so a start the daemon did not
-// answer can leave a container recorded for an id whose scratch holds no working
-// set (issue #3679). A delete report still ends that container and removes the
+// A delete report ends a leftover container recorded for an id whose scratch holds
+// only its generation marker, and removes the
 // dir: the report reclaims an id the driver records a leftover for, as well as a
 // held one.
 func TestReclaimDeletedServerCommandEndsALeftoverOfAnUnheldScratch(t *testing.T) {
@@ -723,8 +719,7 @@ func TestReclaimDeletedServerCommandEndsALeftoverOfAnUnheldScratch(t *testing.T)
 	}
 }
 
-// seedMarkerOnly makes the scratch dir a server that never published anything
-// hydrates to: the generation marker and nothing else.
+// seedMarkerOnly makes the scratch dir hold the generation marker and nothing else.
 func seedMarkerOnly(t *testing.T, m *Manager, serverID string) string {
 	t.Helper()
 	dir := filepath.Join(m.scratchDir, serverID)
@@ -752,8 +747,8 @@ func seedEmptyScratch(t *testing.T, m *Manager, serverID string) string {
 const s3 = "53000000-0000-4000-8000-000000000003"
 
 // The manager lists as unheld every server-id scratch dir that holds no working
-// set, empty or marker-only, whether or not a driver records a leftover for it
-// (issue #3794). A held dir is advertised as held instead, never as both, and a
+// set, empty or marker-only, whether or not a driver records a leftover for it.
+// A held dir is advertised as held instead, never as both, and a
 // dir whose name is not a server id is not listed at all.
 func TestUnheldScratchServerIDsListsEveryServerIDDirWithNoWorkingSet(t *testing.T) {
 	m, g, _ := newGuardedManager(t)
@@ -826,7 +821,7 @@ func (a *registrationAPI) Close() error                                         
 
 // A deleted server whose scratch holds only its generation marker, and whose
 // failed start left a container the driver records, is reclaimed when the Worker
-// registers (issue #3794), not left until its next boot. The manager lists the id
+// registers, not left until its next boot. The manager lists the id
 // as unheld, the API answers it deleted, and the session hands it to the reclaim,
 // which ends the container and then removes the dir.
 func TestRegistrationReclaimsALeftoverOfAnUnheldScratch(t *testing.T) {
@@ -859,8 +854,8 @@ func TestRegistrationReclaimsALeftoverOfAnUnheldScratch(t *testing.T) {
 }
 
 // A deleted server whose scratch dir holds no working set, empty or marker-only,
-// is reclaimed when the Worker registers even with no leftover recorded (issue
-// #3794): the dir is removed, after the leftover check every reclaimed id gets. A
+// is reclaimed when the Worker registers even with no leftover recorded: the dir
+// is removed, after the leftover check every reclaimed id gets. A
 // live server's marker-only dir is listed too, but the API does not answer it
 // deleted, so it is left as it is.
 func TestRegistrationReclaimsADeletedServersUnheldScratch(t *testing.T) {
@@ -903,7 +898,7 @@ func TestRegistrationReclaimsADeletedServersUnheldScratch(t *testing.T) {
 }
 
 // A delete report reclaims a scratch dir that holds no working set, empty or
-// marker-only, with no leftover recorded (issue #3794), as a registration does:
+// marker-only, with no leftover recorded, as a registration does:
 // any scratch dir of the deleted server admits the id, not only a held one.
 func TestReclaimDeletedServerCommandRemovesAnUnheldScratchWithNoLeftover(t *testing.T) {
 	m, g, _ := newGuardedManager(t)
@@ -937,7 +932,7 @@ func TestReclaimDeletedServerCommandRemovesAnUnheldScratchWithNoLeftover(t *test
 }
 
 // A delete report ends a recorded leftover even when the server's scratch dir is
-// gone (issue #3794): the record alone admits the id, and the reclaim then has no
+// gone: the record alone admits the id, and the reclaim then has no
 // dir to remove.
 func TestReclaimDeletedServerCommandEndsALeftoverWithNoScratchDir(t *testing.T) {
 	m, g, _ := newGuardedManager(t)
@@ -959,7 +954,7 @@ func TestReclaimDeletedServerCommandEndsALeftoverWithNoScratchDir(t *testing.T) 
 }
 
 // A symlink named like a server id is not a scratch dir: a delete report does not
-// admit it, just as neither registration listing lists it (issue #3794). Read
+// admit it, just as neither registration listing lists it. Read
 // through the link, it would be a dir, so the gate must not follow it. s2,
 // reported after it, is the positive control.
 func TestReclaimDeletedServerCommandDoesNotAdmitASymlinkedScratch(t *testing.T) {
@@ -999,8 +994,8 @@ func TestReclaimDeletedServerCommandDoesNotAdmitASymlinkedScratch(t *testing.T) 
 	}
 }
 
-// Widening the report's gate to any scratch dir does not widen what the reclaim
-// touches (issue #3794): a running id and a reserved one, each with a marker-only
+// Admitting any scratch dir at the report's gate does not widen what the reclaim
+// touches: a running id and a reserved one, each with a marker-only
 // dir, are queued but skipped at reserve(), before the leftover check, and keep
 // their dirs. s3, reported after them, is the positive control.
 func TestReclaimDeletedServerCommandLeavesARunningOrReservedUnheldScratch(t *testing.T) {
@@ -1045,7 +1040,7 @@ func TestReclaimDeletedServerCommandLeavesARunningOrReservedUnheldScratch(t *tes
 }
 
 // A Worker reclaims on a delete report only an id it has a scratch dir or a
-// recorded leftover for (issues #3679, #3794). The API reports a delete to every
+// recorded leftover for. The API reports a delete to every
 // connected Worker, so one with neither for the id does nothing for it, not even
 // ask the driver.
 func TestReclaimDeletedServerCommandLeavesAnIDThisWorkerDoesNotHold(t *testing.T) {
@@ -1077,7 +1072,7 @@ func TestReclaimDeletedServerCommandLeavesAnIDThisWorkerDoesNotHold(t *testing.T
 }
 
 // A closed manager starts no reclaim, so it does not answer a delete report as if
-// it had (issue #3679). The scratch stays, and the next registration offers it.
+// it had. The scratch stays, and the next registration offers it.
 func TestReclaimDeletedServerCommandRefusedOnAClosedManager(t *testing.T) {
 	m, g, _ := newGuardedManager(t)
 	dir := seedScratch(t, m, s1)
@@ -1098,9 +1093,9 @@ func TestReclaimDeletedServerCommandRefusedOnAClosedManager(t *testing.T) {
 	}
 }
 
-// The delete report keeps the reclaim's fencing (issue #3679): a deleted server
+// The delete report keeps the reclaim's fencing: a deleted server
 // whose working set a container the Worker does not track may still use keeps its
-// scratch, as at registration (issue #3672), so the next registration offers it
+// scratch, as at registration, so the next registration offers it
 // again.
 func TestReclaimDeletedServerCommandKeepsAWorkingSetThatMayBeInUse(t *testing.T) {
 	m, g, _ := newGuardedManager(t)
@@ -1132,9 +1127,9 @@ func TestReclaimDeletedServerCommandKeepsAWorkingSetThatMayBeInUse(t *testing.T)
 	}
 }
 
-// The delete report's reclaim is the manager's background work, not the lane's
-// (issue #3679): the command answers at once, and Close joins the reclaim it
-// started, as it joins a registration's (issue #2878). A session lane is joined
+// The delete report's reclaim is the manager's background work, not the lane's:
+// the command answers at once, and Close joins the reclaim it started, as it joins
+// a registration's. A session lane is joined
 // by nothing, so a reclaim run on it could be cut off between its scratch removal
 // and its reservation release.
 func TestReclaimDeletedServerCommandAnswersAtOnceAndCloseJoinsItsReclaim(t *testing.T) {
@@ -1192,7 +1187,7 @@ func TestReclaimDeletedServerCommandAnswersAtOnceAndCloseJoinsItsReclaim(t *test
 // A deleted server whose working set may still be in use keeps its scratch:
 // removing it would pull the tree from under a running container. The id stays
 // advertised, so the next registration offers it again, and the boot's sweep
-// removes the container should nothing earlier end it (issue #3672). The
+// removes the container should nothing earlier end it. The
 // reservation is released.
 func TestReclaimSkipsADeletedServerWhoseWorkingSetMayBeInUse(t *testing.T) {
 	for _, tc := range []struct {
