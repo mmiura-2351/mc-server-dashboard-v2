@@ -402,7 +402,7 @@ func TestBaseCtxCancelGracefullyClosesTunnel(t *testing.T) {
 }
 
 // A repeated Open with an unchanged spec is idempotent: it does not tear down
-// or redial a healthy tunnel (docs/app/BEDROCK_TUNNEL.md Section 3).
+// or redial a healthy tunnel (docs/app/CONTROL_PLANE.md Section 5).
 func TestOpenIdempotentSameSpec(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -459,8 +459,7 @@ func TestOpenReplacesOnSpecChange(t *testing.T) {
 	}
 }
 
-// A rejected handshake (the relay's stale-bind window, up to ~15s,
-// docs/app/BEDROCK_TUNNEL.md Section 3.1) is retried with backoff using the
+// A rejected handshake is retried with backoff using the
 // SAME token, and a later acceptance succeeds.
 func TestRetryBackoffOnRejectedRedial(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -490,8 +489,8 @@ func TestRetryBackoffOnRejectedRedial(t *testing.T) {
 
 // After a successful handshake whose connection drops immediately (pump
 // returns), the run loop must apply a backoff delay before redialing
-// rather than looping with zero delay — the fix for the duel hot-loop
-// described in issue #1988. Mirrors session.Runner.Run, which delays
+// rather than looping with zero delay, which lets two Workers holding the
+// same token duel at network speed. Mirrors session.Runner.Run, which delays
 // before every redial regardless of whether the previous attempt succeeded.
 func TestRedialAfterPumpDropAppliesBackoff(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -528,7 +527,7 @@ func TestRedialAfterPumpDropAppliesBackoff(t *testing.T) {
 
 	// The run loop must call afterFunc with the correct backoff delay
 	// after the pump returns. With fastBackoff (Initial=1ms) and
-	// randFloat=0.5, Delay(0, 0.5) = 500ns (attempt starts at 0; an instant
+	// randFloat=0.5, Delay(0, 0.5) = 500µs (attempt starts at 0; an instant
 	// pump drop does not reset it, but it was already 0).
 	want := m.backoff.Delay(0, 0.5)
 	select {
@@ -549,7 +548,7 @@ func TestRedialAfterPumpDropAppliesBackoff(t *testing.T) {
 
 // Repeated instant displacements (pump returns well under minStableDuration)
 // must escalate the backoff delay rather than staying at Delay(0) forever
-// (issue #2153: two workers with the same token displacing each other).
+// (two Workers with the same token displacing each other).
 func TestInstantDisplacementEscalatesBackoff(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -576,7 +575,7 @@ func TestInstantDisplacementEscalatesBackoff(t *testing.T) {
 	// minStableDuration each time, so the backoff must escalate. Wait for
 	// the pump's echo before each drop, so the Worker is provably past the
 	// handshake — otherwise the drop lands in dialAndHandshake, which never
-	// reset attempt even before this fix and so would not pin it.
+	// resets attempt and so would not pin it.
 	for i := range 3 {
 		conn := relay.waitAccepted(t)
 		waitPumpRunning(t, conn.conn)
@@ -595,7 +594,7 @@ func TestInstantDisplacementEscalatesBackoff(t *testing.T) {
 }
 
 // A connection that survives longer than minStableDuration resets the backoff
-// counter, so the next drop starts the sequence over (issue #2153).
+// counter, so the next drop starts the sequence over.
 func TestStableConnectionResetsBackoff(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -655,8 +654,7 @@ func TestStableConnectionResetsBackoff(t *testing.T) {
 }
 
 // An always-rejecting relay does not make the Worker give up: it keeps
-// retrying with backoff indefinitely while the tunnel is still open
-// (docs/app/BEDROCK_TUNNEL.md Section 3.1).
+// retrying with backoff indefinitely while the tunnel is still open.
 func TestRejectionRetriesIndefinitely(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

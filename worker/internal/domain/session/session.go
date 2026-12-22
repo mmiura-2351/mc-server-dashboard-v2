@@ -35,16 +35,16 @@ type Runner struct {
 
 	// sem bounds concurrent long-running lane work worker-wide (not per-stream)
 	// so that maxConcurrentLanes is enforced even when in-flight goroutines
-	// from a dropped stream outlive the dispatcher that started them (issue
-	// #1617). Quick commands bypass it (issue #169).
+	// from a dropped stream outlive the dispatcher that started them.
+	// Quick commands bypass it.
 	sem chan struct{}
 
 	// undelivered is the status change whose send failed as its session ended,
-	// as the handler queued it (issue #3746). The handler has handed it over, so
+	// as the handler queued it. The handler has handed it over, so
 	// the next serve sends it before anything else. Everything still queued for
 	// its server is newer, the next registration's resync reports included, so
-	// it reaches the API in the order an unbroken stream would have sent it
-	// (#3587). Only Run's goroutine touches it, so it needs no lock.
+	// it reaches the API in the order an unbroken stream would have sent it.
+	// Only Run's goroutine touches it, so it needs no lock.
 	undelivered *StatusEvent
 
 	// dispatcher holds the per-server command lanes for the active stream. It is
@@ -144,7 +144,7 @@ func (r *Runner) runOnce(ctx context.Context) (registered bool, err error) {
 	}()
 
 	// Refresh the held-server inventory so each (re-)registration advertises
-	// current generations, not the stale boot-time snapshot (issue #1711).
+	// current generations, not the stale boot-time snapshot.
 	if provider, ok := r.handler.(HeldServerProvider); ok {
 		r.caps.HeldServers = provider.HeldServers()
 	}
@@ -172,15 +172,15 @@ func (r *Runner) runOnce(ctx context.Context) (registered bool, err error) {
 	)
 
 	// Hand the ack's data-plane transfer bound to the handler so it can apply a
-	// per-transfer deadline (issue #874). The handler derives the bound from this
-	// one source (the API's budget + margin); a non-positive value (an older API)
-	// leaves transfers unbounded, the prior behavior.
+	// per-transfer deadline. The handler derives the bound from this
+	// one source (the API's budget + margin); a non-positive value
+	// leaves transfers unbounded.
 	if setter, ok := r.handler.(TransferDeadlineSetter); ok {
 		setter.SetTransferDeadline(ack.TransferDeadline)
 	}
 
-	// Reclaim scratch dirs for servers the API reports as deleted (issue #924),
-	// held ones and ones whose dir holds no working set (issue #3794).
+	// Reclaim scratch dirs for servers the API reports as deleted,
+	// held ones and ones whose dir holds no working set.
 	// Defense in depth: intersect the ack's list with the ids this Register
 	// actually listed, so a malformed ack cannot point the Worker at a server it
 	// never claimed.
@@ -205,12 +205,12 @@ func (r *Runner) runOnce(ctx context.Context) (registered bool, err error) {
 
 	// Re-emit the current state of every still-held instance so the API moves
 	// them out of its post-restart observed=unknown state within seconds rather
-	// than over the reconciler grace window (issue #985). These events flow
+	// than over the reconciler grace window. These events flow
 	// through the handler's Events() channel, which serve() begins draining onto
 	// this fresh stream below; the handler's coalesce/pending buffer absorbs them
 	// if they are emitted before serve() starts draining, so none are lost. On a
 	// fresh process the handler holds no instances; it reports the servers whose
-	// containers its boot sweep removed, once (issues #3486, #3514).
+	// containers its boot sweep removed, once.
 	if resyncer, ok := r.handler.(StatusResyncer); ok {
 		resyncer.ResyncStatus()
 	}
@@ -219,14 +219,14 @@ func (r *Runner) runOnce(ctx context.Context) (registered bool, err error) {
 }
 
 // maxConcurrentLanes bounds how many per-server command lanes execute commands
-// at once off the receive loop (issue #95). A small cap keeps a burst of distinct
+// at once off the receive loop. A small cap keeps a burst of distinct
 // servers from spawning unbounded goroutines while still letting independent
 // servers' commands — including a slow graceful Stop — proceed in parallel. The
 // cap limits concurrent execution, not routing: the receive loop never blocks on
 // it, so a full pool delays only the start of additional servers' work, never the
 // dispatch of further commands. Quick commands (ServerCommand) bypass the cap
 // entirely so an instant op is never delayed by long-running lane work on other
-// servers (issue #169); see runLane and isQuickCommand.
+// servers; see runLane and isQuickCommand.
 const maxConcurrentLanes = 4
 
 // serve runs the steady state: a heartbeat ticker, an inbound-command receive
@@ -238,7 +238,7 @@ const maxConcurrentLanes = 4
 // concurrent Send).
 //
 // serve joins no lane when it returns, at a Worker shutdown as at a dropped
-// stream (issue #3168). A command still queued is discarded (runLane). A stop
+// stream. A command still queued is discarded (runLane). A stop
 // already executing, a StopServer or a RestartServer's stop leg, is waited for by
 // the handler instead: the instance manager's Close joins it before the Worker
 // exits. Every other command already executing is abandoned at a shutdown, a
@@ -274,10 +274,8 @@ func (r *Runner) serve(ctx context.Context, transport Transport, interval time.D
 
 	// The heartbeat deadline is a persistent timer armed once and reset only after
 	// a beat is sent. Sending other message types does not touch it, so the
-	// cadence stays independent of event traffic — a never-idle select no longer
-	// starves the heartbeat (issue #341). The old code re-armed clock.After on
-	// every iteration, so a steady stream of inbound events kept resetting the
-	// deadline and the heartbeat case could never win.
+	// cadence stays independent of event traffic — a never-idle select cannot
+	// starve the heartbeat.
 	heartbeat := r.clock.NewTimer(interval)
 	defer heartbeat.Stop()
 
@@ -298,7 +296,7 @@ func (r *Runner) serve(ctx context.Context, transport Transport, interval time.D
 			// select picks at random among ready cases, so it can take a result
 			// after the session has ended. That result reaches no one, and a final
 			// snapshot cancelled by the session's end would answer TRANSFER_FAILED,
-			// releasing the server the API holds for it (issue #4007). Such a
+			// releasing the server the API holds for it. Such a
 			// result exists only once serveCtx is done, so this check catches it.
 			if err := serveCtx.Err(); err != nil {
 				return err
@@ -340,17 +338,17 @@ func (r *Runner) serve(ctx context.Context, transport Transport, interval time.D
 // server's lane, which executes the server's commands in arrival order (so
 // start/stop for one server never interleave; runLane has the one exception)
 // while different servers' lanes run concurrently —
-// a slow graceful Stop on one server no longer delays commands for another (issue
-// #95). A command with no server id (or an unset/unknown oneof) has no lane to
+// a slow graceful Stop on one server does not delay commands for another.
+// A command with no server id (or an unset/unknown oneof) has no lane to
 // order against, so it is handled inline; the inline path is guaranteed instant:
 // for an empty id, handleCommand either rejects a handled (server-scoped) kind
-// with CommandErrorServerNotFound (issue #1618) or returns the canned
+// with CommandErrorServerNotFound or returns the canned
 // "unsupported" result. A command is never silently dropped (CONTROL_PLANE.md
 // Section 5). Every result is pushed to results, drained by the single sender in
 // serve.
 //
 // The receipt time is taken here, on the session's clock, because a command's
-// ExpiresAfter budget runs from its receipt (issue #3305): the lane checks it
+// ExpiresAfter budget runs from its receipt: the lane checks it
 // just before the command would start.
 func (r *Runner) receiveLoop(ctx context.Context, transport Transport, disp *dispatcher) error {
 	for {
@@ -398,7 +396,7 @@ const tooLargeMessage = "session: the result exceeds the control-plane message l
 // sendResult sends a command's result. A result the transport refuses as over
 // the control-plane message limit is replaced by one that fits, so an oversized
 // payload costs its own command and never the stream every server on this
-// Worker shares (issue #3360).
+// Worker shares.
 func (r *Runner) sendResult(ctx context.Context, transport Transport, o outcome) error {
 	result := o.result
 	err := transport.SendCommandResult(ctx, result)
@@ -450,7 +448,7 @@ func (r *Runner) emitResult(ctx context.Context, results chan<- outcome, o outco
 }
 
 // expired reports the EXPIRED outcome for a queued command whose ExpiresAfter
-// budget has run out by now, or false when it may still run (issue #3305). The
+// budget has run out by now, or false when it may still run. The
 // API stopped waiting for such a command, so running it now would act on an
 // intent the API may already have moved past; it is answered instead, never
 // dropped. Only a command that has not started can expire: the check runs just
@@ -482,12 +480,12 @@ func (r *Runner) expired(q queuedCommand) (outcome, bool) {
 
 // handle dispatches a command to the handler when it is a handled kind and a
 // handler is wired; otherwise it returns the "unsupported" result. Every result
-// flows back through here, so a single failure-logging site (issue #194) covers
+// flows back through here, so a single failure-logging site covers
 // every handler: a failed result is logged at WARN with the command context the
 // CommandResult itself does not carry (server_id, kind).
 //
 // A failure that comes back after the session's context is done is logged at
-// INFO instead (issue #3940): the session sends nothing once it has ended, the
+// INFO instead: the session sends nothing once it has ended, the
 // API has already failed the command with the rest of that session's in-flight
 // commands, and the cause is almost always the teardown itself, so a WARN per
 // in-flight command would alarm on every stream drop and shutdown.
@@ -511,7 +509,7 @@ func (r *Runner) handle(ctx context.Context, cmd Command) outcome {
 }
 
 // maxLoggedErrorMessageBytes caps the error text the "command failed" WARN
-// carries (issue #3363). A handler's message can quote caller-controlled input (a
+// carries. A handler's message can quote caller-controlled input (a
 // path, a daemon error), so without a cap one failed command writes a log line
 // as large as the control-plane message limit. The CommandResult sent to the API
 // keeps the full text.
@@ -538,7 +536,7 @@ func CappedForLog(message string) string {
 // handler for a handled kind and answering "unsupported" otherwise. A handled
 // kind with an empty ServerID is rejected with CommandErrorServerNotFound
 // rather than dispatched: every handled kind is server-scoped by contract, so
-// an empty id means the command cannot reach any server (issue #1618).
+// an empty id means the command cannot reach any server.
 func (r *Runner) handleCommand(ctx context.Context, cmd Command) CommandResult {
 	if r.handler != nil && IsHandledKind(cmd.Kind) {
 		if cmd.ServerID == "" {
@@ -568,11 +566,11 @@ func (r *Runner) handleCommand(ctx context.Context, cmd Command) CommandResult {
 // It must stay in lockstep with the handler's own switch (the instance
 // manager's Manager.Handle): a kind the handler accepts but this filter omits
 // is answered with the canned "unsupported" result and never reaches the
-// handler (issue #219). An instancemanager test guards that contract.
+// handler. An instancemanager test guards that contract.
 //
 // Every kind listed here is server-scoped; a future worker-scoped (fleet-wide)
 // command kind must NOT be added to this list without revisiting the empty-
-// ServerID guard in handleCommand (issue #1618).
+// ServerID guard in handleCommand.
 func IsHandledKind(kind string) bool {
 	switch kind {
 	case "StartServer", "StopServer", "RestartServer", "ServerCommand",
@@ -584,7 +582,7 @@ func IsHandledKind(kind string) bool {
 	}
 }
 
-// dispatcher routes commands to per-server lanes (issue #95). Each lane runs one
+// dispatcher routes commands to per-server lanes. Each lane runs one
 // server's commands in order on its own goroutine (runLane); lanes run
 // concurrently up to sem's capacity. A lane is created on first use and removed
 // once its queue drains and its snapshot has finished, so an ever-growing roster
@@ -610,7 +608,7 @@ type lane struct {
 }
 
 // queuedCommand is a command waiting in its lane, with the time the receive loop
-// received it, from which its ExpiresAfter budget runs (issue #3305).
+// received it, from which its ExpiresAfter budget runs.
 type queuedCommand struct {
 	cmd        Command
 	receivedAt time.Time
@@ -653,7 +651,7 @@ func (d *dispatcher) dispatch(q queuedCommand) {
 // and its snapshot, if one runs, has finished, then removes the lane and exits.
 // The lane preserves per-server FIFO: one goroutine takes the server's commands
 // in arrival order, so a command never races ahead of an earlier same-server op.
-// The one exception is a SnapshotTrigger (issue #3659): it runs on its own
+// The one exception is a SnapshotTrigger: it runs on its own
 // goroutine, and while it runs the lane goes on with the ServerCommands and
 // TunnelDials queued directly behind it (passesSnapshot), since a running
 // server's backup can take minutes and a player join or a console line must not
@@ -665,17 +663,17 @@ func (d *dispatcher) dispatch(q queuedCommand) {
 // then still waits for it.
 //
 // The global concurrency cap (sem) is acquired per-command and only for
-// long-running ops; quick commands bypass it (issue #169), so an instant
+// long-running ops; quick commands bypass it, so an instant
 // ServerCommand for an otherwise-idle server is not delayed by other servers'
 // slow hydrate/stop work holding every cap slot. The bypass touches only the
 // global cap — the same-server ordering above is unaffected.
 //
 // A command is checked for expiry immediately before it would start, on both
 // paths: a quick command after the lane reaches it, a capped one after it has
-// also acquired its slot, since the wait for the slot counts too (issue #3305).
+// also acquired its slot, since the wait for the slot counts too.
 //
 // Once the session's stream has dropped, the lane discards every command still
-// queued, quick ones included, and exits (issue #3658). The lane does not
+// queued, quick ones included, and exits. The lane does not
 // interrupt a command already executing, but its handler sees d.ctx cancelled:
 // a Bedrock tunnel Open or Close that has not yet reached the tunneler does
 // nothing, and a ctx-bound step such as a TunnelDial's dial is cut short.
@@ -709,9 +707,9 @@ func (d *dispatcher) runLane(serverID string, l *lane) {
 
 		// A dead-generation lane (stream already dropped) runs nothing more, quick
 		// or capped: the API failed its commands at teardown, no result can reach
-		// it, and a stale one run now would act after a newer session's commands
-		// (issue #3658). Bailing here also keeps it from taking a worker-wide cap
-		// slot (issue #1617).
+		// it, and a stale one run now would act after a newer session's commands.
+		// Bailing here also keeps it from taking a worker-wide cap
+		// slot.
 		if d.ctx.Err() != nil {
 			d.removeLane(serverID)
 			return
@@ -760,7 +758,7 @@ func (d *dispatcher) runCapped(q queuedCommand) bool {
 }
 
 // passesSnapshot reports whether a command kind may run while a SnapshotTrigger
-// queued ahead of it for the same server is still running (issue #3659). A
+// queued ahead of it for the same server is still running. A
 // snapshot neither starts nor stops the server, so a join or a console line gets
 // the same answer beside it as after it. The other quick kinds keep their place.
 // A Bedrock player's join rides the tunnel already open, not a command, so
@@ -777,15 +775,15 @@ func passesSnapshot(kind string) bool {
 // (RELAY.md Section 5): it dials the relay, completes the token handshake, and
 // returns once the splice is established — the long-lived splice runs on its own
 // goroutines off the lane, so the command itself is instant and a join must not
-// queue behind a hydrate (issue #958). OpenBedrockTunnel/CloseBedrockTunnel
-// qualify for the same reason (docs/app/BEDROCK_TUNNEL.md, issue #1546): Open
+// queue behind a hydrate. OpenBedrockTunnel/CloseBedrockTunnel
+// qualify for the same reason (docs/app/BEDROCK_TUNNEL.md): Open
 // returns once the tunnel is registered, and its dial/handshake/reconnect-with-
 // backoff run off the lane on the tunnel's own long-lived context, so neither
-// command should queue behind a hydrate. ReclaimDeletedServer qualifies too (issue
-// #3679): it hands the reclaim to the handler's background work and returns. Every
+// command should queue behind a hydrate. ReclaimDeletedServer qualifies too:
+// it hands the reclaim to the handler's background work and returns. Every
 // other server-scoped kind
 // (StartServer/StopServer/RestartServer, HydrateTrigger/SnapshotTrigger, and the
-// file ops) can run long and stays bounded by the cap (issue #169). The bypass
+// file ops) can run long and stays bounded by the cap. The bypass
 // keeps per-server FIFO: it changes only whether a lane acquires a cap slot for a
 // command, never the order in which a server's commands run.
 func isQuickCommand(kind string) bool {
@@ -797,7 +795,7 @@ func isQuickCommand(kind string) bool {
 	}
 }
 
-// removeLane drops a lane that never started draining (ctx already cancelled).
+// removeLane drops a lane whose session has ended (ctx cancelled).
 func (d *dispatcher) removeLane(serverID string) {
 	d.mu.Lock()
 	delete(d.lanes, serverID)

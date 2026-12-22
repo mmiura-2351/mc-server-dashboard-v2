@@ -31,14 +31,12 @@ import (
 // an observed CONNECTION_CLOSE, the datagram round trips, and the convergence
 // polls. Nothing here measures elapsed time, so the ceiling costs nothing on
 // the happy path and only bounds a pathologically CPU-starved run -- which a
-// short fixed budget merely turns into a flake (issue #2050).
+// short fixed budget merely turns into a flake.
 //
-// 30 s is ~2.5x the worst stall #2050's starvation rig actually measured
-// (starved handshakes finished in 1-12 s), and leaves room for 20 budget-
-// expiring failures inside `go test`'s 10 m default package timeout, so a
-// genuinely broken package still reports readable per-test failures rather
-// than a timeout panic (issue #2389). The relay-side twin of this helper
-// carries the same constant at the same value.
+// 30 s leaves room for 20 budget-expiring failures inside `go test`'s 10 m
+// default package timeout, so a genuinely broken package still reports
+// readable per-test failures rather than a timeout panic. The relay-side twin
+// of this helper carries the same constant at the same value.
 //
 // Negative assertions ("nothing arrived within X") deliberately keep their own
 // short windows: they always run to their deadline and fail safe under load,
@@ -92,7 +90,7 @@ type acceptResult struct {
 
 // fakeRelay is a real loopback QUIC listener standing in for the relay's
 // Bedrock tunnel listener: it runs the TunnelHello/TunnelHelloAck handshake
-// exactly as docs/app/BEDROCK_TUNNEL.md Section 4 specifies, deciding
+// in the docs/app/BEDROCK_TUNNEL.md Section 4 wire format, deciding
 // accept/reject via acceptFn, and hands every accepted connection to the test
 // over the accepted channel.
 type fakeRelay struct {
@@ -138,8 +136,7 @@ func (r *fakeRelay) serve() {
 // bidirectional stream, read TunnelHello, decide accept/reject, write
 // TunnelHelloAck, close the stream. On acceptance the connection is handed to
 // the test via r.accepted; on rejection the connection is closed, mirroring
-// the relay's own posture (docs/app/BEDROCK_TUNNEL.md Section 3: "connection
-// closed by relay on rejection").
+// the relay's own posture (docs/app/BEDROCK_TUNNEL.md Section 3).
 func (r *fakeRelay) handle(conn *quic.Conn) {
 	ctx, cancel := context.WithTimeout(context.Background(), starvationBudget)
 	defer cancel()

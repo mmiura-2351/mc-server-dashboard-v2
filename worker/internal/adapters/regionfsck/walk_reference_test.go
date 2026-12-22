@@ -15,9 +15,8 @@ import (
 )
 
 // referenceCheckRegionFile and referenceCheckWorkingSet are the path-based region
-// check as it stood before issue #3335 (filepath.WalkDir, then os.Open by path),
-// retained here — in the test only, comments included — as the definition of the
-// verdict. The descriptor-relative walk that replaced it must return the same
+// check (filepath.WalkDir, then os.Open by path), kept in the test only as the
+// definition of the verdict. The descriptor-relative walk must return the same
 // Report for a working set nobody is changing.
 
 func referenceCheckRegionFile(path string) (regioncheck.Reason, error) {
@@ -35,14 +34,14 @@ func referenceCheckRegionFile(path string) (regioncheck.Reason, error) {
 
 	// A 0-byte file is an empty region container — Minecraft legitimately writes
 	// these (e.g. fresh poi/r.*.mca with no chunks yet) — so it is structurally
-	// sound, not a torn save (issue #905).
+	// sound, not a torn save.
 	if size == 0 {
 		return regioncheck.ReasonNone, nil
 	}
 
 	// A valid region carries both header tables (location + timestamp), so the
 	// smallest sound non-empty file is two sectors. A non-zero size below that is a
-	// torn save. A size that is not a 4096 multiple is NOT corruption (issue #927):
+	// torn save. A size that is not a 4096 multiple is NOT corruption:
 	// it is the normal unpadded tail of a 26.x world, so only the below-header-size
 	// floor is enforced; the per-chunk byte-precise EOF bound below catches a real
 	// overrun.
@@ -133,7 +132,7 @@ func referenceCheckRegionFile(path string) (regioncheck.Reason, error) {
 // sits. An absent root is an empty, healthy scan (a server with no published
 // working set snapshots to an empty tar); corruption is reported in the Report,
 // never returned as an error. A non-nil error is reserved for a real I/O failure
-// while walking or reading. The single rule set (issue #927; see CheckRegionFile)
+// while walking or reading. The single rule set (see CheckRegionFile)
 // applies to every region.
 func referenceCheckWorkingSet(root string) (regioncheck.Report, error) {
 	var report regioncheck.Report
@@ -214,7 +213,7 @@ func representativeWorkingSet(t *testing.T) string {
 		"plugins/dynmap/a region backup/r.0.0.mca":      make([]byte, 5000),
 		"plugins/dynmap/ワールド/r.0.0.mca":                 buildRegion(nil, 3, -1, 2),
 		// Names that sort around the ones above, and names the suffix match must
-		// take or leave exactly as before.
+		// take or leave as the path-based walk does.
 		"world/region-old/r.0.0.mca":        make([]byte, 1),
 		"world/region.bak/r.0.0.mca":        healthy,
 		"world/region/r.0.0.mca.bak":        make([]byte, 1),

@@ -16,11 +16,11 @@
 # preflight checks the commit the checkout then moves to, even when a push lands
 # on origin in between.
 #
-# The checkout stays on branch `main` whatever REF names: `git checkout -B main
-# <sha>` moves the branch to the commit. The post-checkout hook and the
-# preflight's branch check therefore hold as written (docs/dev/AGENTS.md
-# Section 1). That needs a commit on origin/main's history, so a release tag
-# origin/main does not contain is refused.
+# A commit on origin/main's history is checked out on branch `main`: `git
+# checkout -B main <sha>` moves the branch to the commit, so the post-checkout
+# hook and the preflight's branch check hold as written (docs/dev/AGENTS.md
+# Section 1). A release tag origin/main does not contain, a hotfix, is checked
+# out on a detached HEAD instead, which the preflight accepts.
 #
 # The functions use bash builtins and git only: the preflight sources this file,
 # and runs on hosts where python3 or timeout may be missing.
@@ -102,19 +102,62 @@ deploy_ref_resolve() {
 		deploy_ref_reason="origin has no release tag '${ref}'."
 		return 1
 	fi
-	if ! git merge-base --is-ancestor "$deploy_ref_sha" "refs/remotes/origin/main" 2>/dev/null; then
-		deploy_ref_reason="release tag '${ref}' (${deploy_ref_sha:0:7}) is not on origin/main's history, so 'main' cannot be moved to it."
-		deploy_ref_sha=""
-		return 1
-	fi
 	return 0
 }
 
-# Move the checkout to <sha>, on branch `main`. Returns 1 with
-# `deploy_ref_reason` set when it cannot.
+# Refuse a rollback: a target <sha> the deployed revision, the commit
+# <stamp file> names, descends from, or one that lacks a migration file that
+# revision has. Migrations are forward-only, so the database is at the deployed
+# revision's schema. Returns 1 with `deploy_ref_reason` set to the refusal, 0
+# otherwise. A missing stamp, or one this checkout does not have, gives nothing
+# to compare with, and returns 0.
+deploy_ref_check_rollback() {
+	local ref="$1" sha="$2" stamp_file="$3" stamp="" missing file
+	deploy_ref_reason=""
+
+	if [ -f "$stamp_file" ]; then
+		read -r stamp < "$stamp_file" || true
+	fi
+	if [ -z "$stamp" ] ||
+		! stamp="$(git rev-parse --verify --quiet "${stamp}^{commit}" 2>/dev/null)" ||
+		[ "$stamp" = "$sha" ]; then
+		return 0
+	fi
+
+	# Files at the stamp and not at <sha>: added going from <sha> to the stamp.
+	missing="$(git diff --no-renames --diff-filter=A --name-only "$sha" "$stamp" -- api/migrations/versions)"
+	if [ -n "$missing" ]; then
+		deploy_ref_reason="${ref} (${sha:0:7}) lacks migrations that the deployed revision ${stamp:0:7} (${stamp_file}) has, and the database has applied:"
+		while IFS= read -r file; do
+			deploy_ref_reason+=$'\n'"    ${file}"
+		done <<< "$missing"
+		deploy_ref_reason+=$'\n'"  Its migrate cannot run on that schema, and the API would stay down."
+	elif git merge-base --is-ancestor "$sha" "$stamp" 2>/dev/null; then
+		deploy_ref_reason="${ref} (${sha:0:7}) is older than the deployed revision ${stamp:0:7} (${stamp_file}), which descends from it."
+	else
+		return 0
+	fi
+	deploy_ref_reason+=$'\n'"  Rolling back: docs/dev/DEPLOYMENT.md Section 9, \"Rolling back a release\"."
+	return 1
+}
+
+# Move the checkout to <sha>: on branch `main` when origin/main's history
+# contains it, on a detached HEAD otherwise. Returns 1 with `deploy_ref_reason`
+# set when it cannot.
 deploy_ref_checkout() {
 	local sha="$1" ahead
 	deploy_ref_reason=""
+
+	# `main` cannot move to a commit off its history. Without the override, the
+	# post-checkout hook would put the root checkout back on `main`, and the
+	# deploy would build that instead.
+	if ! git merge-base --is-ancestor "$sha" "refs/remotes/origin/main" 2>/dev/null; then
+		if ! MCSD_ALLOW_PRIMARY_BRANCH=1 git checkout --quiet --detach "$sha"; then
+			deploy_ref_reason="could not check out ${sha:0:7} on a detached HEAD."
+			return 1
+		fi
+		return 0
+	fi
 
 	# Moving `main` drops whatever it holds beyond <sha>. A commit origin/main
 	# lacks would then be reachable from the reflog only, so refuse instead.
@@ -145,5 +188,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 		echo "deploy ref: ${deploy_ref_reason}" >&2
 		exit 1
 	fi
-	echo "deploy ref: the checkout is on 'main' at ${ref} (${deploy_ref_sha})."
+	if git symbolic-ref --quiet HEAD > /dev/null 2>&1; then
+		echo "deploy ref: the checkout is on 'main' at ${ref} (${deploy_ref_sha})."
+	else
+		echo "deploy ref: the checkout is on a detached HEAD at ${ref} (${deploy_ref_sha}), which origin/main does not contain."
+	fi
 fi

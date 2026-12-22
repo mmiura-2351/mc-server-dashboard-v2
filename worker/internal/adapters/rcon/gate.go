@@ -6,7 +6,7 @@ import (
 )
 
 // Gates keeps one command in flight per server across every RCON connection to
-// it (issue #4257). Minecraft collects the output of all RCON connections in one
+// it. Minecraft collects the output of all RCON connections in one
 // shared command source, so two commands in flight at once each read the other's
 // output; Execute's empty marker command is a command too. Every party that sends
 // a server commands — the console, the snapshot bracket, the stop flush, the
