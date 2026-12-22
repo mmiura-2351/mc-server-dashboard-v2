@@ -405,7 +405,7 @@ driver's/Worker's concern, not the API's"). The Worker's version-to-Java mapping
 | ≤ 1.17.1 | 16 |
 | ≤ 1.20.4 | 17 |
 | ≤ 1.21.11 | 21 |
-| newer | 25 (the newest configured runtime) |
+| newer | 25 |
 
 ### 7.4 API framework stack: FastAPI + async SQLAlchemy + Alembic
 
