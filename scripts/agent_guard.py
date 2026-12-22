@@ -715,15 +715,17 @@ def graphql_refusal(
     ends in ``/graphql`` reaches it too. gh puts the query of a GET in the URL,
     and the guard reads it whatever the method.
 
-    The guard reads the query only in the words of the call. A ``query`` field
-    that gh reads from a file or stdin (``-F query=@file``, ``@-``) or that holds
-    a substitution, and a body that ``--input`` reads, may hold any mutation, so
-    they are refused for both roles. In the words, ``createIssue`` creates an
-    issue, and ``addLabelsToLabelable`` or ``labelIds`` adds labels. A mutation
-    names a label by its node ID, and the hook makes no network call to learn the
-    name, so it refuses every label mutation for both roles. A query from a
-    variable, such as ``-f query="$q"``, passes: its value is known only when the
-    command runs.
+    The guard reads the query only in the words of the call. So it refuses, for
+    both roles, a ``query`` field whose value starts with ``@``
+    (``-F query=@file`` reads a file, ``@-`` stdin) or ``$`` (a variable), or
+    holds a substitution, and a body that ``--input`` reads: each may hold any
+    mutation. No query starts with either character. A variable later in the
+    value, as in ``-f query="mutation $rest"``, passes. Then a word of the call
+    that holds ``createIssue`` creates an issue, and one that holds
+    ``addLabelsToLabelable`` or ``labelIds`` adds labels, wherever the name
+    stands, a string in a read-only query included. A mutation names a label by
+    its node ID, and the hook makes no network call to learn the name, so it
+    refuses every label mutation for both roles.
     """
     if [args[index] for index in command][:1] != ["api"]:
         return None
@@ -732,7 +734,9 @@ def graphql_refusal(
     if endpoint != "graphql" and not endpoint.endswith("/graphql"):
         return None
     queries = [field[len("query=") :] for field in fields if field.startswith("query=")]
-    if inputs or any(q.startswith("@") or SUBSTITUTION in q for q in queries):
+    if inputs or any(
+        q.lstrip()[:1] in ("@", "$") or SUBSTITUTION in q for q in queries
+    ):
         return GRAPHQL_UNREAD_REASON
     words = "\n".join(args)
     if GRAPHQL_LABELS.search(words):
