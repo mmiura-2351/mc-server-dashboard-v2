@@ -475,15 +475,50 @@ def api_endpoint(args: list[str]) -> str:
     return ""
 
 
+def api_methods(args: list[str]) -> list[str]:
+    """The methods a ``gh api`` call names, read as gh reads its flags.
+
+    gh takes ``-X GET``, ``-XGET``, ``-X=GET``, ``--method GET``,
+    ``--method=GET``, and ``-X`` after other shorthands in one word, as in
+    ``-iX GET``. A word that is the value of another flag, as in ``-f -X=GET``,
+    names no method, and neither does a word after ``--``.
+    """
+    methods = []
+    rest = iter(args[args.index("api") + 1 :])
+    for arg in rest:
+        if arg == "--":
+            break
+        if arg.startswith("--"):
+            name, has_value, value = arg.partition("=")
+            if not has_value and name in API_VALUE_FLAGS:
+                value = next(rest, "")
+            if name == "--method":
+                methods.append(value)
+        elif arg.startswith("-"):
+            for index, letter in enumerate(arg[1:], start=2):
+                if "-" + letter in API_VALUE_FLAGS:
+                    value = arg[index:]
+                    if len(value) > 1 and value[0] == "=":
+                        value = value[1:]
+                    value = value or next(rest, "")
+                    if letter == "X":
+                        methods.append(value)
+                    break
+    return methods
+
+
 def creates_issue(args: list[str]) -> bool:
     words = [arg for arg in args if not arg.startswith("-")]
     if words[:2] in (["issue", "create"], ["issue", "new"]):
         return True
     if words[:1] == ["api"]:
         endpoint = api_endpoint(args).split("?")[0].rstrip("/")
-        writes = bool(flag_values(args, FIELD_FLAGS)) or any(
-            method.upper() == "POST" for method in flag_values(args, ("-X", "--method"))
-        )
+        methods = [method.upper() for method in api_methods(args)]
+        # gh sends the last method named, and the fields of a GET as query
+        # parameters, so a call that names only GET creates nothing.
+        if methods and all(method == "GET" for method in methods):
+            return False
+        writes = bool(flag_values(args, FIELD_FLAGS)) or "POST" in methods
         return endpoint.endswith("/issues") and writes
     return False
 
