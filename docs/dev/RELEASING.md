@@ -187,6 +187,9 @@ same commit. To cut a release:
    scripts/release_tag.sh next-version vX.Y.Z      # the previous final release
    ```
 
+   With no final release yet there is nothing to count from: the first
+   release is `v0.1.0`, by the owner's decision.
+
 3. Tag the release candidate (annotated), from `-rc.1`, and push the tag:
 
    ```sh
@@ -270,24 +273,19 @@ deploy rebuilds every component, so the Worker's restart stops every running
 Minecraft server ([`DEPLOYMENT.md`](DEPLOYMENT.md) Section 9, "Deploying a
 release"). Run it when the servers may be down.
 
-1. Read the upgrade notes. `make status` names the release the host runs.
-   Read the Upgrade Notes of every release after it, up to the target, oldest
-   first: a host may skip releases, but not their notes (Section 6.4).
-   `gh release view <tag>` prints a release's notes, and each PR listed under
-   Upgrade Notes gives its step in its `## Upgrade note` section. A host that
-   runs a build of `main`, as every host does before the first release,
-   follows instead the notes of [`DEPLOYMENT.md`](DEPLOYMENT.md) Section 9
-   that are newer than that build.
+1. Read the upgrade notes. `make status` names the release the host runs on
+   its `Deployed:` line. Read the Upgrade Notes of every release after it, up
+   to the target, oldest first: a host may skip releases, but not their notes
+   (Section 6.4). `gh release view <tag>` prints a release's notes, and each PR
+   listed under Upgrade Notes gives its step in its `## Upgrade note` section.
+   A host that runs a build of `main`, as every host does before the first
+   release, follows instead the notes of [`DEPLOYMENT.md`](DEPLOYMENT.md)
+   Section 9 that are newer than that build, the commit `.last-deploy-sha`
+   names.
 2. Back up with the commands of [`DEPLOYMENT.md`](DEPLOYMENT.md) Section 10,
-   into a `BACKUP_DIR` of its own for this upgrade, and record there what the
-   backup was taken from:
-
-   ```sh
-   scripts/deploy_status.sh > "$BACKUP_DIR/deployed.txt"
-   ```
-
-   Keep the backup until the release has passed step 4. A rollback across a
-   migration restores it (Section 4.6).
+   into a `BACKUP_DIR` of its own for this upgrade. Keep the backup until the
+   release has passed step 4. A rollback across a migration restores it
+   (Section 4.6).
 3. Deploy the tag, from the repo root:
 
    ```sh
@@ -369,7 +367,9 @@ To release one:
 
 4. Bring the fix to `main`: a PR from a branch started from `origin/main`,
    with the hotfix's squash commit cherry-picked onto it.
-5. Upgrade production to it as Section 4.5 does, with `REF=vX.Y.(Z+1)`.
+5. Upgrade production to it as Section 4.5 does, with `make update
+   REF=vX.Y.(Z+1)` alone in its step 3: the hotfix is checked out on a
+   detached HEAD, which `scripts/pg_major_upgrade.sh` refuses.
 
 A hotfix has no rc. Dev follows `main`, and a hotfix is not deployed there.
 `make update REF=vX.Y.(Z+1)` deploys the hotfix tag, which `main`'s history
