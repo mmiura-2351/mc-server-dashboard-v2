@@ -8,10 +8,12 @@
 //
 // One Manager serves the whole Worker; it owns at most one live-or-reconnecting
 // tunnel per server. Open is idempotent for a repeated command carrying the
-// same credential (docs/app/BEDROCK_TUNNEL.md Section 3: the token is valid for
-// the tunnel's whole lifetime, so the Worker may see it again on a resync). A
-// connection that drops while the tunnel is still open is redialed with
-// backoff, and so is a rejected handshake: a rejection is
+// same spec (docs/app/BEDROCK_TUNNEL.md Section 3: the token is valid for the
+// tunnel's whole lifetime, so the Worker may see it again on a resync). An
+// Open that changes only the token, as one after an API restart does, keeps a
+// connected tunnel and presents the new token on its next redial (issue
+// #5212). A connection that drops while the tunnel is still open is redialed
+// with backoff, and so is a rejected handshake: a rejection is
 // retryable, not terminal. Close (or the Manager's base context ending, i.e.
 // Worker shutdown) gracefully closes the QUIC connection and every per-flow
 // local UDP socket.
@@ -88,19 +90,26 @@ type Spec struct {
 	BedrockPort uint32
 	// Token is the credential presented in TunnelHello; valid for the tunnel's
 	// whole lifetime, so the same value is presented again on every redial
-	// (docs/app/BEDROCK_TUNNEL.md Section 3).
+	// until an Open replaces it (docs/app/BEDROCK_TUNNEL.md Section 3).
 	Token string
 	// CAPEM is the optional PEM CA bundle to verify the relay's QUIC
 	// certificate; empty means system roots.
 	CAPEM string
 }
 
-// equal reports whether two specs describe the same tunnel, so a repeated Open
-// with an unchanged spec can be treated as idempotent
-// (docs/app/CONTROL_PLANE.md Section 5).
+// equal reports whether two specs are identical, so a repeated Open with an
+// unchanged spec can be treated as idempotent (docs/app/CONTROL_PLANE.md
+// Section 5).
 func (s Spec) equal(o Spec) bool {
+	return s.sameTunnel(o) && s.Token == o.Token
+}
+
+// sameTunnel reports whether two specs describe the same tunnel, whatever
+// their tokens: the same server, relay endpoint, public port and CA. An Open
+// that changes only the token keeps a connected tunnel (issue #5212).
+func (s Spec) sameTunnel(o Spec) bool {
 	return s.ServerID == o.ServerID && s.RelayEndpoint == o.RelayEndpoint &&
-		s.BedrockPort == o.BedrockPort && s.Token == o.Token && s.CAPEM == o.CAPEM
+		s.BedrockPort == o.BedrockPort && s.CAPEM == o.CAPEM
 }
 
 // Manager owns at most one QUIC tunnel per server. Open starts (or, for an
@@ -139,10 +148,15 @@ type Manager struct {
 }
 
 // tunnelHandle is one server's live-or-reconnecting tunnel entry in the
-// Manager's registry.
+// Manager's registry. spec and connected are read and written under the
+// Manager's mu.
 type tunnelHandle struct {
+	// spec is the tunnel's current spec. A token-only Open on a connected
+	// tunnel replaces its Token here, and run reads spec before every dial.
 	spec   Spec
 	cancel context.CancelFunc
+	// connected is true from a completed handshake until the pump returns.
+	connected bool
 }
 
 // New builds a Manager. baseCtx bounds every tunnel's lifetime. gameBindIP and
@@ -182,9 +196,12 @@ func New(baseCtx context.Context, gameBindIP string, gameHost func(serverID stri
 // Open starts spec's tunnel, or confirms an already-open one is current
 // (idempotent for a repeated Open with the same spec — docs/app/CONTROL_PLANE.md
 // Section 5: neither tears down nor redials a healthy tunnel). A spec that
-// differs from an already-open tunnel for the same server (e.g. a fresh token
-// after a restart) supersedes it: the old connection is closed and a new one
-// dialed. Open returns once the tunnel is registered — the dial, handshake,
+// changes only the token of a connected tunnel, as the API sends after it
+// restarted and minted a new one (issue #5212), keeps the live connection and
+// its flows: the new token is presented on the next redial. Any other change,
+// and a token change while the tunnel is redialing or being refused,
+// supersedes the tunnel: the old connection is closed and a new one dialed at
+// once. Open returns once the tunnel is registered — the dial, handshake,
 // datagram pump, and any reconnect-with-backoff all run off the Manager's
 // baseCtx, not this call. The only synchronous failure is a malformed
 // spec.CAPEM.
@@ -200,12 +217,18 @@ func (m *Manager) Open(spec Spec) error {
 		if existing.spec.equal(spec) {
 			return nil
 		}
+		if existing.connected && existing.spec.sameTunnel(spec) {
+			existing.spec.Token = spec.Token
+			m.logger.Info("bedrock tunnel credential updated; live connection kept",
+				"server_id", spec.ServerID)
+			return nil
+		}
 		existing.cancel()
 	}
 	ctx, cancel := context.WithCancel(m.baseCtx)
 	handle := &tunnelHandle{spec: spec, cancel: cancel}
 	m.tunnels[spec.ServerID] = handle
-	go m.run(ctx, handle, spec, tlsCfg)
+	go m.run(ctx, handle, spec.ServerID, tlsCfg)
 	return nil
 }
 
@@ -234,22 +257,24 @@ func (m *Manager) forget(serverID string, handle *tunnelHandle) {
 	}
 }
 
-// run dials, handshakes, and pumps spec's tunnel until ctx is cancelled
+// run dials, handshakes, and pumps handle's tunnel until ctx is cancelled
 // (Close, a superseding Open, or Worker shutdown), redialing with backoff
-// whenever a connection drops or a handshake is rejected.
+// whenever a connection drops or a handshake is rejected. Every dial reads
+// handle's current spec, so it presents the token the last Open gave.
 //
 // Backoff is applied before every redial, including after a successful
 // handshake whose connection then drops (mirroring session.Runner.Run) —
 // without this, two Workers holding the same token duel at network speed,
 // each displacing the other's connection on every handshake.
-func (m *Manager) run(ctx context.Context, handle *tunnelHandle, spec Spec, tlsCfg *tls.Config) {
-	defer m.forget(spec.ServerID, handle)
+func (m *Manager) run(ctx context.Context, handle *tunnelHandle, serverID string, tlsCfg *tls.Config) {
+	defer m.forget(serverID, handle)
 
 	attempt := 0
 	for {
 		if ctx.Err() != nil {
 			return
 		}
+		spec := m.currentSpec(handle)
 		conn, err := m.dialAndHandshake(ctx, spec, tlsCfg)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -258,9 +283,11 @@ func (m *Manager) run(ctx context.Context, handle *tunnelHandle, spec Spec, tlsC
 			m.logger.Warn("bedrock tunnel dial/handshake failed; retrying",
 				"server_id", spec.ServerID, "error", err)
 		} else {
+			m.setConnected(handle, true)
 			m.logger.Info("bedrock tunnel established", "server_id", spec.ServerID, "bedrock_port", spec.BedrockPort)
 			connStart := time.Now()
 			m.pump(ctx, conn, spec)
+			m.setConnected(handle, false)
 			// pump returned: either ctx was cancelled (checked below) or
 			// the connection dropped — both fall through to the backoff.
 			// Only reset the backoff when the connection survived long
@@ -283,6 +310,21 @@ func (m *Manager) run(ctx context.Context, handle *tunnelHandle, spec Spec, tlsC
 		case <-m.afterFunc(delay):
 		}
 	}
+}
+
+// currentSpec returns handle's spec as it stands, under mu.
+func (m *Manager) currentSpec(handle *tunnelHandle) Spec {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return handle.spec
+}
+
+// setConnected records whether handle has a connection past its handshake,
+// under mu.
+func (m *Manager) setConnected(handle *tunnelHandle, connected bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	handle.connected = connected
 }
 
 // dialAndHandshake opens one QUIC connection to spec.RelayEndpoint and runs
