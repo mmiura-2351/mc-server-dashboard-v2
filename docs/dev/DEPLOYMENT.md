@@ -3212,11 +3212,11 @@ The restore below first checks that the dump ran to its end. It then renames
 the current database to `mcsd_pre_restore_<time>`, which refuses while anything
 is still connected to it, and loads the dump into a new, empty `mcsd`. The load
 runs in one transaction and stops at the first error, so it either restores the
-whole dump or leaves `mcsd` empty: then drop the empty one and rename the old
-one back. The `mcsd` role and its password belong to the cluster, which the
-restore leaves alone, and the dump sets the owner and the grants of everything
-it creates. Restoring into a fresh `db-data` volume instead would delete the
-current database before the load has run. Set `BACKUP_DIR` as for the backup:
+whole dump or leaves `mcsd` empty. The `mcsd` role and its password belong to
+the cluster, which the restore leaves alone, and the dump sets the owner and the
+grants of everything it creates. Restoring into a fresh `db-data` volume instead
+would delete the current database before the load has run. Set `BACKUP_DIR` as
+for the backup:
 
 ```sh
 docker compose stop api worker
@@ -3229,8 +3229,15 @@ grep -q '^-- PostgreSQL database dump complete' "$BACKUP_DIR/backup-db.sql" &&
   echo "database restored"
 ```
 
-Drop `mcsd_pre_restore_<time>` once the restored system runs as it should:
-`docker compose exec db dropdb -U mcsd mcsd_pre_restore_<time>`.
+When the load fails, put the old database back before anything starts:
+
+```sh
+docker compose exec -T db psql -U mcsd -d postgres -v ON_ERROR_STOP=1 \
+  -c 'DROP DATABASE mcsd' -c 'ALTER DATABASE mcsd_pre_restore_<time> RENAME TO mcsd'
+```
+
+Otherwise drop `mcsd_pre_restore_<time>` once the restored system runs as it
+should: `docker compose exec db dropdb -U mcsd mcsd_pre_restore_<time>`.
 
 **Restoring the storage volume.** Restore it from the same backup run as the
 database, with the API and the Worker stopped, before either starts again. A
