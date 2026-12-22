@@ -125,16 +125,16 @@ _GENERATION_HEADER = "X-Working-Set-Generation"
 # store's current generation: the set this Worker holds was hydrated from a now-
 # superseded store state, so committing it would clobber a newer authoritative copy
 # with stale progression. Absent (a Worker that never hydrated, or an older Worker
-# not sending it) means "no claim to check" — the publish proceeds as before, so the
-# header is backward-compatible. Mirrors the constant the Worker sends
-# (datatransfer.go).
+# not sending it) means "no claim to check": only that refusal is skipped. Mirrors
+# the constant the Worker sends (datatransfer.go).
 _BASE_GENERATION_HEADER = "X-Working-Set-Base-Generation"
 
 # The REQUEST header carrying the Worker's own id. On a publish (issue #847 bug 3)
 # it is recorded alongside the generation at commit so the guard can tell a
 # same-Worker re-publish (lost-response self-heal) from a different-Worker
-# stale-scratch publish (A->B->A); absent there means "publisher unknown" — the
-# guard then cannot prove a foreign publisher and stays permissive. On a hydrate
+# stale-scratch publish (A->B->A). A publish without it skips that check and the
+# commit-time assignment fence, but is still refused before the upload while the
+# server's assigned Worker is awaiting a hydrate. On a hydrate
 # (issue #4005) it is required, and the working set is served only to the Worker
 # the server is assigned to. Mirrors the constant the Worker sends
 # (datatransfer.go).
