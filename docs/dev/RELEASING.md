@@ -106,14 +106,16 @@ push (Section 4.3), and nothing that can drift out of step.
 
 Both `worker/cmd/worker/main.go` and `relay/cmd/relay/main.go` declare
 `var version = "0.0.0-dev"`, overridden at build time via
-`go build -ldflags "-X main.version=<tag>"`. The Dockerfiles accept a
+`go build -ldflags "-X main.version=<tag>"`. `api/Dockerfile` puts the
+version in the `MCSD_VERSION` environment variable instead, which the API
+reports at `GET /api/version`. All three Dockerfiles accept a
 `VERSION` build arg (defaulting to `0.0.0-dev`), and `make build`,
 `scripts/update.sh`, and `scripts/deploy.sh` pass
 `git describe --tags --always` as that arg. A deploy of a release
 (`REF=vX.Y.Z`) passes the tag itself, because `git describe` names the newest
 tag on the commit, which can be another one. A plain `go build` without
-`-ldflags` (or a compose build without the arg) keeps the `0.0.0-dev`
-fallback, which is correct for local development.
+`-ldflags`, an API run from source, or a compose build without the arg keeps
+the `0.0.0-dev` fallback, which is correct for local development.
 
 `make update` and `make deploy` fetch the tags from origin before they build
 (`scripts/deploy_ref.sh`), so a build at a tagged commit takes the tag as its

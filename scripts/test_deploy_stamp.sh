@@ -799,29 +799,31 @@ done
 # --- 22. A release builds with its own tag as VERSION, not git describe's -----
 # Two tags on one commit: `git describe` names the newer, v0.1.0, but the deploy
 # is of v0.1.0-rc.1. The tagger dates are pinned so the order is not a race.
+# Both scripts pass the tag to every component's build, the api's included.
 # `make status` names the release deployed too.
-{
+for script in "$UPDATE_SCRIPT" "$DEPLOY_SCRIPT"; do
+	name="$(basename "$script")"
 	base="$(make_fixture)"
 	seed="$(head_sha "$base")"
 	seed_stamp "$base" "$seed"
 	GIT_COMMITTER_DATE="2026-12-01T00:00:00Z" git -C "$base/repo" tag -a v0.1.0-rc.1 -m v0.1.0-rc.1
 	GIT_COMMITTER_DATE="2026-12-02T00:00:00Z" git -C "$base/repo" tag -a v0.1.0 -m v0.1.0
 	git -C "$base/repo" push -q origin v0.1.0-rc.1 v0.1.0
-	run_update "$base" REF=v0.1.0-rc.1
+	run_script "$base" "$script" REF=v0.1.0-rc.1
 
-	for component in relay worker; do
+	for component in api relay worker; do
 		case "$docker_log" in
 			*"--build-arg VERSION=v0.1.0-rc.1 -t mcsd-${component}:dev"*)
-				ok "two tags on one commit: ${component} is built with VERSION=v0.1.0-rc.1" ;;
+				ok "$name, two tags on one commit: ${component} is built with VERSION=v0.1.0-rc.1" ;;
 			*)
-				fail_test "two tags on one commit: ${component} is not built with VERSION=v0.1.0-rc.1 -- $docker_log" ;;
+				fail_test "$name, two tags on one commit: ${component} is not built with VERSION=v0.1.0-rc.1 -- $docker_log" ;;
 		esac
 	done
 	run_status "$base"
-	assert_output_contains "two tags on one commit: make status names v0.1.0-rc.1" \
+	assert_output_contains "$name, two tags on one commit: make status names v0.1.0-rc.1" \
 		"Deployed: v0.1.0-rc.1 (${seed:0:7}), post-deploy healthcheck ok"
 	rm -rf "$base"
-}
+done
 
 # --- 23. A failed release healthcheck names the re-run that rebuilds nothing --
 # A bare `make update` would deploy main instead. The re-run the message names
