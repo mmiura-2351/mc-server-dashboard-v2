@@ -1645,11 +1645,13 @@ port, and an explicit request for it is refused with 409. An earlier version
 could assign it, which put a server's game listener and RCON on one port.
 
 The upgrade's `migrate` step moves such a server (at most one: game ports are
-unique) to the port the allocator would assign: the lowest port of
+unique) by the allocator's rule: to the lowest port of
 `ports.range_start..ports.range_end` that no other server holds, other than
 25575 and the relay's host binds 25565 and 25665, which it skips whether or
-not the relay is on. It logs the server's name and id and both ports, which
-`docker compose logs migrate` shows:
+not the relay is on. This `compose.yaml` gives `migrate` the same
+`MCD_API_PORTS__RANGE_START` and `MCD_API_PORTS__RANGE_END` as `api`, so the
+new port is in the range the API allocates from. It logs the server's name and
+id and both ports, which `docker compose logs migrate` shows:
 
 ```
 Moved server 'survival' (<id>) from game port 25575, the RCON port, to 25576; it listens there from its next start or restart
@@ -1663,14 +1665,10 @@ there. In relay mode players join by hostname and nothing changes for them.
 Without the relay, players must connect to the new port, and the host firewall
 must allow it.
 
-This `compose.yaml` gives `migrate` none of the `ports` settings, so it picks
-from the default range `25565..25664` even when `.env` sets another. If the
-new port is outside your range, re-port the server with the update-port API
-above; in relay mode the Settings tab has no port field, so send the `PATCH`
-by hand. If no port is free, the upgrade fails naming the server, `migrate`
-exits non-zero, nothing changes and the new `api` does not start; free a port
-in the range the error names and run the update again. A downgrade past this migration leaves
-the server on its new port.
+If no port is free, the upgrade fails naming the server, `migrate` exits
+non-zero, nothing changes and the new `api` does not start; free a port in the
+range the error names and run the update again. A downgrade past this
+migration leaves the server on its new port.
 
 ### Backfilling rows without a tracked `game_port`
 
