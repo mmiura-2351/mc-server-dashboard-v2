@@ -3351,27 +3351,74 @@ hydrate when the Worker holds a generation at least the store's
 (`may_skip_hydrate` in the API), so the server boots that newer world and the
 restore is undone for it. A `tar -x` over a directory that is still there mixes
 the two worlds, and the Worker's region check need not find the mix torn. So the
-restore reads the archive through first and stops if it cannot, then moves
-everything in the scratch root into `.pre-restore-<time>`, which the Worker
-leaves alone, and unpacks the archive as root with the owners it recorded. Set
-`BACKUP_DIR` and `SCRATCH` as for the backup:
+restore reads the archive through first and stops if it cannot. It keeps the
+current contents until you remove them, so the scratch dir's disk must hold
+both: it stops too when the disk has less free space than the archive's files
+take unpacked, counted with 4 KiB more for each entry. That count leaves out the
+inodes the entries take and the blocks of large directories, so for a scratch
+dir of many small files it can fall short; the unpack then fails, and the block
+stops as below. Then it moves everything in the scratch root into
+`.pre-restore-<time>`, which the Worker leaves alone, prints that name, and
+unpacks the archive as root with the owners it recorded. It prints
+`scratch restored` only when the unpack succeeded. Set `BACKUP_DIR` and
+`SCRATCH` as for the backup:
 
 ```sh
 docker compose stop api worker &&
-  docker run --rm -v "$SCRATCH":/scratch -v "$BACKUP_DIR":/backup:ro \
+  docker run --rm --name mcsd-scratch-restore \
+    -v "$SCRATCH":/scratch -v "$BACKUP_DIR":/backup:ro \
     debian:bookworm-slim sh -ec '
-      tar -tzf /backup/backup-scratch.tar.gz > /dev/null
+      tar -tvzf /backup/backup-scratch.tar.gz > /tmp/list
+      need=0
+      while read -r _ _ size _; do need=$((need + size + 4096)); done < /tmp/list
+      free=$(df -B1 --output=avail /scratch | tail -n 1)
+      [ "$need" -le "$free" ] || { echo "needs $need bytes, $free free" >&2; exit 1; }
       cd /scratch
       aside=.pre-restore-$(date -u +%Y%m%dT%H%M%SZ)
       mkdir "$aside"
+      echo "moving the current contents to $aside"
       find . -mindepth 1 -maxdepth 1 ! -name "$aside" ! -name lost+found \
         -exec mv -t "$aside" {} +
-      tar --numeric-owner -xzpf /backup/backup-scratch.tar.gz'
+      tar --numeric-owner -xzpf /backup/backup-scratch.tar.gz' &&
+  echo "scratch restored"
 ```
 
-Remove `.pre-restore-<time>` once the restored servers have started as they
-should. For a backup run with no scratch archive, still move every `<id>`
-directory out of the scratch root before the Worker starts, and keep
+The container keeps running when the session that started it drops, and goes
+on unpacking. Both this block and the move-back below name their container
+`mcsd-scratch-restore`, so neither starts while that container still runs.
+After a dropped session, wait until
+`docker ps --filter name=mcsd-scratch-restore` lists no container before you
+go on.
+
+When the block stops before it prints the `.pre-restore-<time>` name, it has
+changed nothing in the scratch dir: free space and run it again, or put the
+old database and store back (above). When it printed the name but not
+`scratch restored`, or the restored scratch dir is not the one you want, put
+the old contents back before anything starts. This removes everything else in
+the scratch root but `lost+found`, and moves the contents of
+`.pre-restore-<time>` back. It stops unless that directory is there, so a
+mistyped name removes nothing. After a database or storage restore that printed
+its success line, put those back too (above), or run the scratch restore again:
+the move-back alone leaves working sets from after the backup over the restored
+store, and they outrank it:
+
+```sh
+docker compose stop api worker &&
+  docker run --rm --name mcsd-scratch-restore \
+    -v "$SCRATCH":/scratch debian:bookworm-slim sh -ec '
+      cd /scratch
+      aside=.pre-restore-<time>
+      test -d "$aside"
+      find . -mindepth 1 -maxdepth 1 ! -name "$aside" ! -name lost+found \
+        -exec rm -rf {} +
+      find "$aside" -mindepth 1 -maxdepth 1 -exec mv -t . {} +
+      rmdir "$aside"' &&
+  echo "old contents back"
+```
+
+Otherwise remove `.pre-restore-<time>` once the restored servers have started
+as they should. For a backup run with no scratch archive, still move every
+`<id>` directory out of the scratch root before the Worker starts, and keep
 `worker-id` and `.generation-key` where they are.
 
 ## 11. Server export / import (ZIP)
