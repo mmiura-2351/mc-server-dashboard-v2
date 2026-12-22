@@ -142,11 +142,7 @@ export interface GapFrame {
 }
 
 export type ServerFrame =
-  | StatusFrame
-  | SnapshotFrame
-  | LogFrame
-  | MetricsFrame
-  | GapFrame;
+  StatusFrame | SnapshotFrame | LogFrame | MetricsFrame | GapFrame;
 
 export interface ServerEventsCallbacks {
   /** A parsed frame from any subscribed stream (or the GAP marker). */
