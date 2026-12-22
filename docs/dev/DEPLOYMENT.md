@@ -3289,9 +3289,11 @@ docker compose stop api worker seaweedfs &&
   echo "storage restored"
 ```
 
-When the block printed the `.pre-restore-<time>` name but not `storage
-restored`, or the restored store is not the one you want, put the old contents
-back before anything starts. This removes everything else in the volume and
+When the block stops before it prints the `.pre-restore-<time>` name, it has
+changed nothing in the volume: free space and run it again, or put the old
+database back (above). When it printed the name but not `storage restored`, or
+the restored store is not the one you want, put the old contents back before
+anything starts. This removes everything else in the volume and
 moves the contents of `.pre-restore-<time>` back. It stops unless that
 directory is there, so a mistyped name removes nothing. For the `fs` backend,
 change its first line and leave out its start line as above:
