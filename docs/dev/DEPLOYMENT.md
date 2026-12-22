@@ -1638,6 +1638,41 @@ API above to set its port (it backfills `game_port` and rewrites
 `server.properties` together); the manual SQL backfill below is the fallback
 when you have already set `server-port` directly in the file.
 
+### A server on the RCON port
+
+Every server's `server.properties` sets `rcon.port=25575`, the port RCON
+listens on inside the server's container, so 25575 is never assigned as a game
+port, and an explicit request for it is refused with 409. An earlier version
+could assign it, which put a server's game listener and RCON on one port.
+
+The upgrade's `migrate` step moves such a server (at most one: game ports are
+unique) by the allocator's rule: to the lowest port of
+`ports.range_start..ports.range_end` that no other server holds, other than
+25575 and, when the relay is on, its host binds 25565 and 25665. This
+`compose.yaml` gives `migrate` the same `MCD_API_PORTS__RANGE_START`,
+`MCD_API_PORTS__RANGE_END` and `MCD_API_RELAY__ENABLED` as `api`, so it picks
+the port the API would. It logs the server's name and id and both ports, which
+`docker compose logs migrate` shows:
+
+```
+Moved server 'survival' (<id>) from game port 25575, the RCON port, to 25576; it listens there from its next start or restart
+```
+
+The server's game port in the API (`game_port`) is the new port too, and
+without the relay its page in the Web UI shows it. The new port reaches
+`server.properties` at the server's next start or restart, or earlier through
+a write that re-applies the tracked port: a `PATCH` that carries `game_port`
+or `config` while the server is at rest and no Worker holds it, or a restore
+(above). A server that was running keeps listening on 25575 until it is
+restarted. In relay mode players join by hostname and nothing changes for them.
+Without the relay, players must connect to the new port, and the host firewall
+must allow it.
+
+If no port is free, the upgrade fails naming the server, `migrate` exits
+non-zero, nothing changes and the new `api` does not start; free a port in the
+range the error names and run the update again. A downgrade past this
+migration leaves the server on its new port.
+
 ### Backfilling rows without a tracked `game_port`
 
 A row with `game_port = NULL` is **invisible to port auto-assignment**: it is
@@ -1670,7 +1705,8 @@ it to `0.0.0.0` so a started server accepts players out of the box, leaving the
 host firewall to govern which game ports are actually exposed.
 
 The **RCON port** is the worker's control channel and is never exposed off-host.
-Its handling depends on `driver.container.network` (env
+Inside each server's container it is 25575, which is never a game port (see
+"A server on the RCON port" above). Its handling depends on `driver.container.network` (env
 `MCD_WORKER_DRIVER_CONTAINER_NETWORK`):
 
 - **Set** (this `compose.yaml`, rendering `mcsd-servers` — the value is
@@ -2384,6 +2420,25 @@ The version record names a release only. A deploy of `main` builds with
 other images from an earlier commit, so it removes the record rather than let
 a release deploy take that stack for the release.
 
+`make status` prints what the records say, above its live `API healthcheck`
+line:
+
+```text
+Deployed: v0.1.0 (592494b), post-deploy healthcheck ok
+Deployed: main at v0.1.0-3-g1a2b3c4 (1a2b3c4), post-deploy healthcheck ok
+Deployed: unknown (no usable .last-deploy-sha)
+```
+
+The first line is a release deploy, a hotfix's included: the tag
+`.last-deploy-version` holds. The second is a deploy of `main`, which records
+no tag: `main at` the stamped commit's `git describe --tags --always`. A stack
+built from `main` on a tagged commit reads `main at v0.1.0`, and `make update
+REF=v0.1.0` still rebuilds it. The verdict is the one the deploy recorded, `not
+recorded` when `.last-deploy-health` is absent. The third is a stamp that is
+absent, empty, or names a commit this checkout does not have. The line comes
+from the stamp, never `HEAD`: the checkout moves before the build, and a build
+that fails leaves the stack on the stamped revision.
+
 The stamp is written before the healthcheck deliberately: once compose has
 recreated the containers they are running the new revision whether or not the
 API answers in time, and that is the base the next run has to compute "what
@@ -3027,29 +3082,34 @@ the archive are taken at one point in time, and restoring the pair gives back
 the system as it stood then. A dump and an archive taken while the API runs
 do not pair up: a backup written between the two steps is restored with its
 archive but no row, and the reclaim deletes that archive once it is older than
-its grace (below). For the default object backend:
+its grace (below).
+
+Write the backup to a directory outside the checkout, on another disk or host.
+The preflight that `make deploy` and `make update` run refuses a checkout with
+an untracked file (Sections 4 and 9), so a backup left in the checkout blocks
+the next update. A backup on the disk it protects is lost with that disk.
+`BACKUP_DIR` below names that directory. Give it as an absolute path:
+`docker run -v` reads a bare name as the name of a volume. `STORE` names the
+storage volume: `mcsd_seaweedfs-data` for the default object backend, or
+`mcsd_api-storage` for the `fs` backend. The steps are chained with `&&`, so
+the first one that fails stops the rest, and the last line starts the API again
+either way. The backup is whole only when it ends with `backup complete`:
 
 ```sh
-docker compose stop api
-docker compose exec -T db pg_dump -U mcsd -d mcsd > backup-db.sql
-docker run --rm -v mcsd_seaweedfs-data:/data \
-  -v "$PWD":/backup debian:bookworm-slim \
-  tar czf /backup/backup-storage.tar.gz -C /data .
+BACKUP_DIR=/mnt/backup/mcsd    # absolute, outside the checkout
+STORE=mcsd_seaweedfs-data      # mcsd_api-storage for the fs backend
+mkdir -p "$BACKUP_DIR" &&
+  docker compose stop api &&
+  docker compose exec -T db pg_dump -U mcsd -d mcsd > "$BACKUP_DIR/backup-db.sql" &&
+  docker run --rm -v "$STORE":/data -v "$BACKUP_DIR":/backup \
+    debian:bookworm-slim tar czf /backup/backup-storage.tar.gz -C /data . &&
+  echo "backup complete: $BACKUP_DIR"
 docker compose start api
 ```
 
-For the `fs` backend, archive the `api-storage` volume instead, between the
-same stop and start:
-
-```sh
-docker run --rm -v mcsd_api-storage:/data \
-  -v "$PWD":/backup debian:bookworm-slim \
-  tar czf /backup/backup-storage.tar.gz -C /data .
-```
-
-(The volume name is `<project>_api-storage`, where `<project>` is the project
-name `compose.yaml` pins — `mcsd` — unless you override it; `docker volume ls`
-shows the exact names.) The worker scratch dir
+(The volume names are `<project>_seaweedfs-data` and `<project>_api-storage`,
+where `<project>` is the project name `compose.yaml` pins — `mcsd` — unless you
+override it; `docker volume ls` shows the exact names.) The worker scratch dir
 (`MCSD_SCRATCH_DIR`) is a working set rebuilt from the API on demand and does not
 need backing up beyond the persisted `worker-id`.
 

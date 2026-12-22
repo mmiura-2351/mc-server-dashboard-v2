@@ -496,13 +496,16 @@ var controlPlaneKeepalive = keepalive.ClientParameters{
 
 // dial opens the gRPC client connection to the API control plane. A configured
 // CA file verifies the API's TLS (with optional mTLS when a client cert/key pair
-// is set); api.tls.insecure=true selects a plaintext dial for local/dev with a
-// loud warning. Config validation guarantees at least one of the two is set,
-// and a set CA file wins (CONFIGURATION.md Section 6.1).
+// is set); api.tls.insecure=true selects a plaintext dial, for local development
+// or a private network of first-party services, with a loud warning. Config
+// validation guarantees at least one of the two is set, and a set CA file wins
+// (CONFIGURATION.md Section 6.1).
 func dial(api config.APIConfig, logger *slog.Logger) (*grpc.ClientConn, error) {
 	var creds credentials.TransportCredentials
 	if api.TLS.CAFile == "" {
-		logger.Warn("dialing the API control plane WITHOUT TLS (api.tls.insecure=true); use only for local development")
+		logger.Warn("dialing the API control plane WITHOUT TLS (api.tls.insecure=true); use only for local " +
+			"development or on a private network whose only members are first-party services, such as the " +
+			"shipped compose stack's; never for a Worker on another host")
 		creds = insecure.NewCredentials()
 	} else {
 		tlsCfg, err := buildTLSConfig(api.TLS)
