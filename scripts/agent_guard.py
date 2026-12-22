@@ -300,7 +300,7 @@ def shell_tokens(command: str, backticks: bool) -> list[tuple[str, bool]]:
             elif redirect == index - 1:
                 redirect = index + 1
             index += 1
-        elif char in " \t\r":
+        elif char in " \t":  # as in bash, a carriage return is part of a word
             word = None
         elif char == "#" and word is None:
             while index < len(command) and command[index] != "\n":
@@ -392,7 +392,7 @@ def adds_approved(args: list[str]) -> bool:
                 if APPROVED in (label.strip().lower() for label in value.split(",")):
                     return True
     if words[:1] == ["api"]:
-        for value in flag_values(args, FIELD_FLAGS):
+        for value in api_call(args)[1]:
             key, _, label = value.partition("=")
             if key.startswith("labels") and label.strip().lower() == APPROVED:
                 return True
@@ -461,32 +461,21 @@ def label_refusal(
     return None
 
 
-def api_endpoint(args: list[str]) -> str:
-    """The endpoint of a ``gh api`` call: its first argument after ``api`` that
-    is neither a flag nor the value of one."""
-    is_value = False
-    for arg in args[args.index("api") + 1 :]:
-        if is_value:
-            is_value = False
-        elif arg.startswith("-"):
-            is_value = arg in API_VALUE_FLAGS
-        else:
-            return arg
-    return ""
+def api_call(args: list[str]) -> tuple[list[str], list[str], list[str]]:
+    """The methods, field values and positional arguments of a ``gh api`` call,
+    read as gh reads its flags. The first positional argument is the endpoint.
 
-
-def api_methods(args: list[str]) -> list[str]:
-    """The methods a ``gh api`` call names, read as gh reads its flags.
-
-    gh takes ``-X GET``, ``-XGET``, ``-X=GET``, ``--method GET``,
-    ``--method=GET``, and ``-X`` after other shorthands in one word, as in
-    ``-iX GET``. A word that is the value of another flag, as in ``-f -X=GET``,
-    names no method, and neither does a word after ``--``.
+    gh takes a flag's value from the next word (``-X GET``), attached to the
+    flag (``-XGET``, ``-ftitle=x``), after ``=`` (``-X=GET``, ``--method=GET``),
+    or after other shorthands in one word (``-iX GET``, ``-if title=x``). A word
+    that is the value of another flag, as in ``-t --method=POST``, is neither a
+    flag nor an argument, and every word after ``--`` is an argument.
     """
-    methods = []
+    methods, fields, positionals = [], [], []
     rest = iter(args[args.index("api") + 1 :])
     for arg in rest:
         if arg == "--":
+            positionals += rest
             break
         if arg.startswith("--"):
             name, has_value, value = arg.partition("=")
@@ -494,7 +483,9 @@ def api_methods(args: list[str]) -> list[str]:
                 value = next(rest, "")
             if name == "--method":
                 methods.append(value)
-        elif arg.startswith("-"):
+            elif name in FIELD_FLAGS:
+                fields.append(value)
+        elif arg.startswith("-") and arg != "-":
             for index, letter in enumerate(arg[1:], start=2):
                 # As in gh, ``=`` and text after any letter, ``-i=t`` too, are
                 # that letter's value and end the word.
@@ -507,8 +498,12 @@ def api_methods(args: list[str]) -> list[str]:
                     continue
                 if letter == "X":
                     methods.append(value)
+                elif "-" + letter in FIELD_FLAGS:
+                    fields.append(value)
                 break
-    return methods
+        else:
+            positionals.append(arg)
+    return methods, fields, positionals
 
 
 def creates_issue(args: list[str]) -> bool:
@@ -516,14 +511,14 @@ def creates_issue(args: list[str]) -> bool:
     if words[:2] in (["issue", "create"], ["issue", "new"]):
         return True
     if words[:1] == ["api"]:
-        endpoint = api_endpoint(args).split("?")[0].rstrip("/")
-        methods = [method.upper() for method in api_methods(args)]
+        methods, fields, positionals = api_call(args)
+        methods = [method.upper() for method in methods]
         # gh sends the last method named, and the fields of a GET as query
         # parameters, so a call that names only GET creates nothing.
         if methods and all(method == "GET" for method in methods):
             return False
-        writes = bool(flag_values(args, FIELD_FLAGS)) or "POST" in methods
-        return endpoint.endswith("/issues") and writes
+        endpoint = (positionals or [""])[0].split("?")[0].rstrip("/")
+        return endpoint.endswith("/issues") and (bool(fields) or "POST" in methods)
     return False
 
 
