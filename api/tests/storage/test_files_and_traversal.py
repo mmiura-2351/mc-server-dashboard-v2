@@ -1295,8 +1295,8 @@ def test_restore_extract_preserves_file_mode_and_mtime(tmp_path: Path) -> None:
     """Streaming a member body out by hand still restores its mode and mtime.
 
     The size-bounded restore extraction writes file bodies via a plain ``open`` /
-    ``write`` loop instead of ``extractall``, so the mode/mtime are reapplied from
-    the data-filter-sanitized member, as ``extractall(filter="data")`` sets them.
+    ``write`` loop instead of ``tar.extract``, so the mode/mtime are reapplied from
+    the data-filter-sanitized member, as ``tar.extract(filter="data")`` sets them.
     """
 
     archive = tmp_path / "backup.tar.gz"

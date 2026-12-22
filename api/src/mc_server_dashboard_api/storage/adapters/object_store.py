@@ -1233,7 +1233,7 @@ class ObjectStorage(Storage):
     async def current_publisher(
         self, community_id: CommunityId, server_id: ServerId
     ) -> str | None:
-        # Read the Worker id recorded for the latest publish.
+        # Read the publisher the marker records: a Worker id or an API sentinel.
         server_prefix = self._server_prefix(community_id, server_id)
         async with self._client_factory() as client:
             return await self._read_publisher(client, server_prefix)

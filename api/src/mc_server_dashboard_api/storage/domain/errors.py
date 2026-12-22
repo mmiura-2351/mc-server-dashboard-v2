@@ -217,7 +217,7 @@ class ArchiveUnreadableError(StorageError):
     the delivered byte count disagrees with the length ``HEAD`` declares, the gzip
     stream never reaches its trailer, or the trailer's CRC32/ISIZE no longer
     describes the payload (silent bit-rot). Such a backup is unrestorable — the
-    same read path backs restore — so the sweep quarantines it.
+    same read path backs restore — so the sweep marks it unreadable.
 
     Also raised wherever an archive is extracted — ``restore_backup`` on both
     backends and the fs ``check_backup_health`` — when its bytes do not read back

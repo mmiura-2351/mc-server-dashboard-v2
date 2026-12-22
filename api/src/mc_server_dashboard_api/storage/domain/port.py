@@ -303,7 +303,8 @@ class WorkingSetStore(abc.ABC):
         ``exclude`` names exact top-level member relpaths to omit from the stream.
         When the resolved JAR is being injected, the caller passes
         ``frozenset({"server.jar"})`` so the working set's embedded (stale) copy
-        does not overwrite the freshly injected one on unpack (last-wins).
+        does not reach the Worker beside the freshly injected one: its unpack
+        refuses a name it has already written, so the hydrate would fail.
 
         The returned :class:`HydrateSource` exposes ``generation`` — ``None`` until
         the first chunk is pulled, then the marker value read atomically with the
@@ -1019,13 +1020,14 @@ class FileStore(abc.ABC):
 
         Every entry describes ITSELF, never what it points at. On a
         backend with symlinks that means the link, not its target: a link is always
-        ``is_dir=False`` and carries the link's own size, and READING that entry is
-        a miss (see :meth:`read_file`) — so the size a listing publishes is never
-        contradicted by what reading it yields. A dangling link and a link loop are
-        therefore ordinary entries, not failures and not omissions: neither
-        vanished, so neither is the case above. This is the contract the Worker's
-        running-server listing already ships, so a running and an at-rest listing
-        describe the same entry the same way.
+        ``is_dir=False`` and carries the link's own size, and READING that entry
+        never yields the target: a read refuses a path through a link
+        (:class:`~.errors.SymlinkRefusedError`) — so the size a listing publishes is
+        never contradicted by what reading it yields. A dangling link and a link loop
+        are therefore ordinary entries, not failures and not omissions: neither
+        vanished, so neither is the case above. The Worker's running-server listing
+        does not follow a link either and gives the link's own size, but it reports
+        the entry as a symlink, where the at-rest file browser shows a file.
 
         Passing a link's own path back to THIS method is the same question and
         gets the same answer: the leaf is not followed, so listing a link to a
@@ -1378,9 +1380,9 @@ class Storage(
 ):
     """The full ``Storage`` Port: the composition of all five slices (Section 3).
 
-    A concrete adapter (``FsStorage``, and later ``ObjectStorage``) implements
-    every operation; a use case may depend on one slice. The crash-recovery sweep
+    A concrete adapter (``FsStorage`` or ``ObjectStorage``) implements every
+    operation; a use case may depend on one slice. The crash-recovery sweep
     (Section 4.3) is an adapter operation, not part of the abstract contract — it
     is keyed off the live ``current`` target and exposed on the concrete adapter
-    for the startup lifespan hook and manual invocation.
+    for the startup lifespan hook and the periodic sweep loop.
     """

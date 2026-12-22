@@ -54,10 +54,10 @@ _PART = 8 * 1024 * 1024
 # missing credentials) is deliberately NOT included — that is a bug or
 # misconfiguration to surface loudly, not a backend-availability condition.
 #
-# The reads and ``delete_object`` raise :class:`ObjectStoreUnreachableError` for
-# them: the store gave no answer at all, so a GC pass ends rather than skipping one
-# key after another. The uploads raise the wider
-# :class:`ObjectStoreUnavailableError`.
+# The reads, ``copy_object`` and ``delete_object`` raise
+# :class:`ObjectStoreUnreachableError` for them: the store gave no answer at all,
+# so a GC pass ends rather than skipping one key after another. The uploads raise
+# the wider :class:`ObjectStoreUnavailableError`.
 _TRANSPORT_FAILURE_ERRORS = (
     botocore.exceptions.ConnectionError,
     botocore.exceptions.HTTPClientError,

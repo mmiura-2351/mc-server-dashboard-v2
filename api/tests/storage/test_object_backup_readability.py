@@ -164,7 +164,7 @@ async def test_a_gzip_stream_restore_reads_whole_stays_healthy(archive: bytes) -
     report = await storage.check_backup_health(community, server, key)
 
     assert report.healthy
-    # The precondition that makes this a false-quarantine test rather than a
+    # The precondition that makes this a false-unreadable test rather than a
     # preference: restore really does accept these bytes.
     await storage.restore_backup(community, server, key)
 

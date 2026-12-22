@@ -78,8 +78,8 @@ class GzipReadProbe:
     the bytes stop being a well-formed gzip stream.
 
     **It refuses nothing restore accepts.** A probe that condemns an archive the
-    restore path would read quarantines a good backup and emits a spurious audit
-    entry. So it reads gzip as restore does, through the same
+    restore path would read marks a good backup unreadable and emits a spurious
+    audit entry. So it reads gzip as restore does, through the same
     ``archive_member.GzipDecoder``: every gzip member, its
     header and its trailer checked, zero padding between and after them, and at
     most 10,000 of them. Only :meth:`finish` judges where the stream ended, so a

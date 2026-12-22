@@ -1440,8 +1440,7 @@ class FsStorage(Storage):
         removed, and every leftover ``incoming/`` entry is removed: a transfer's
         staging dir, or the staged file of a single-file write.
         Safe to re-run; never touches the snapshot ``current`` resolves to. Exposed
-        for the API startup lifespan hook, the periodic sweep loop,
-        and manual invocation.
+        for the API startup lifespan hook and the periodic sweep loop.
 
         Sweep-vs-flip race: a concurrent publish whose new snapshot
         directory was already in the iteration but whose pointer flip lands after
@@ -1840,7 +1839,7 @@ class FsStorage(Storage):
         generation and refuse if it advanced past the base the pre-stream guard
         validated against. Holding the lock across the re-check, the bump, and the
         pointer flip is what closes the window: an edit cannot land between the
-        re-check and the flip. ``None`` skips the re-check (no base claim).
+        re-check and the flip. ``None`` skips the re-check.
 
         ``fence`` is the commit's publisher fence, called under the
         lock immediately before the publish; ``False`` raises
@@ -2475,7 +2474,7 @@ class FsStorage(Storage):
     async def current_publisher(
         self, community_id: CommunityId, server_id: ServerId
     ) -> str | None:
-        # Read the Worker id recorded for the latest publish.
+        # Read the publisher the marker records: a Worker id or an API sentinel.
         server_root = self._server_root(community_id, server_id)
         return await asyncio.to_thread(self._read_publisher, server_root)
 
