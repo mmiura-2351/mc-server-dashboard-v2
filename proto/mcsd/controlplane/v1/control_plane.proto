@@ -487,8 +487,10 @@ message TunnelDial {
 // dispatched per player session in response to a relay-initiated
 // ResolveJoin, this is dispatched by the API itself once, when a
 // Bedrock-enabled server (non-null server.bedrock_port) reaches running
-// state. The Worker's future QUIC dial-out to the relay (issue #1546)
-// carries (server_id, bedrock_port, token); because the relay has no prior
+// state, and again for each such running server when the relay's Register
+// changes the API's stored registration. The Worker's future
+// QUIC dial-out to the relay (issue #1546) carries (server_id, bedrock_port,
+// token); because the relay has no prior
 // waiter to match the dial against (unlike the per-player TunnelDial flow),
 // it validates the token against the API instead
 // (mcsd.relay.v1.RelayService.ValidateBedrockTunnel) rather than matching it
@@ -508,10 +510,14 @@ message OpenBedrockTunnel {
 
   // token is the credential the Worker presents on its QUIC dial-out; the
   // relay validates it against the API rather than matching it locally
-  // (see the message comment). Unlike TunnelDial.token (single-use, 10 s
-  // TTL), this token is valid for the tunnel's whole lifetime -- until a
-  // matching CloseBedrockTunnel -- since the Worker may need to redial after
-  // a transient QUIC disconnect.
+  // (see the message comment), and only at the dial's handshake. Unlike
+  // TunnelDial.token (single-use, 10 s TTL), this token is valid for the
+  // tunnel's whole lifetime -- until a matching CloseBedrockTunnel, or the
+  // exit of the API process that minted it -- since the Worker may need to
+  // redial after a transient QUIC disconnect. An OpenBedrockTunnel that
+  // differs from the open tunnel's only in its token replaces the token: the
+  // Worker keeps a connected tunnel and presents the new token on its next
+  // dial.
   string token = 4;
 
   // tls_ca_pem is the optional PEM-encoded CA bundle the Worker uses to
