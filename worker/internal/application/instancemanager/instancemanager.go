@@ -2317,7 +2317,7 @@ func (m *Manager) quiesceRunning(ctx context.Context, serverID, workingDir strin
 		}
 		return m.openControl(dialCtx, serverID, driverName, mcVersion)
 	}
-	// Wrap in resilientControl: a mid-bracket Execute error poisons the
+	// Wrap in resilientControl: a failed mid-bracket round trip poisons the
 	// rcon connection, so save-all after a timed-out save-off (or save-on after
 	// a timed-out save-all) would return ErrConnBroken instantly. The wrapper
 	// auto-redials so the bracket's trailing commands still reach the server.
@@ -2422,7 +2422,7 @@ func (m *Manager) flushBeforeStopWithDriver(ctx context.Context, serverID, drive
 			"server_id", serverID, "error", err)
 		return false
 	}
-	// Wrap in resilientControl: a save-off failure poisons the rcon
+	// Wrap in resilientControl: a failed save-off round trip poisons the rcon
 	// connection, so save-all on the same client returns ErrConnBroken instantly.
 	// The wrapper auto-redials so save-all degrades to a flush without save-off
 	// instead of silently losing the flush entirely. It
