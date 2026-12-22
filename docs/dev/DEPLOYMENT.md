@@ -3216,35 +3216,41 @@ Copying such an object out is the only way to keep it.
 
 The restore below first checks that the dump ran to its end. It then renames
 the current database to `mcsd_pre_restore_<time>`, which refuses while anything
-is still connected to it, and loads the dump into a new, empty `mcsd`. It wraps
-the dump in `BEGIN` and `COMMIT` and stops at the first error, so the load
-commits only once the whole dump has arrived: a failed load, or one whose input
-ends early, for example when the session drops, leaves `mcsd` empty. Last, it
-reads the restored `alembic_version`, and prints `database restored` only once
-that row is there. The `mcsd` role and its password belong to the cluster,
-which the restore leaves alone, and the dump sets the owner and the grants of
-everything it creates. Restoring into a fresh `db-data` volume instead would
-delete the current database before the load has run. Set `BACKUP_DIR` as for
-the backup:
+is still connected to it, prints that name, and loads the dump into a new, empty
+`mcsd`. It wraps the dump in `BEGIN` and `COMMIT`, sends the `COMMIT` only once
+the whole file was read, and stops at the first error, so the load commits only
+once the whole dump has arrived: a failed load, or one whose input ends early,
+for example when the session drops or the backup disk fails a read, leaves
+`mcsd` empty. Last, it reads the restored `alembic_version`, and prints
+`database restored` only once that row is there. The `mcsd` role and its
+password belong to the cluster, which the restore leaves alone, and the dump
+sets the owner and the grants of everything it creates. Restoring into a fresh
+`db-data` volume instead would delete the current database before the load has
+run. Set `BACKUP_DIR` as for the backup:
 
 ```sh
 docker compose stop api worker
 grep -q '^-- PostgreSQL database dump complete' "$BACKUP_DIR/backup-db.sql" &&
+  OLD_DB=mcsd_pre_restore_$(date -u +%Y%m%d%H%M%S) &&
   docker compose exec -T db psql -U mcsd -d postgres -v ON_ERROR_STOP=1 \
-    -c "ALTER DATABASE mcsd RENAME TO mcsd_pre_restore_$(date -u +%Y%m%d%H%M%S)" \
-    -c 'CREATE DATABASE mcsd' &&
-  { echo 'BEGIN;'; cat "$BACKUP_DIR/backup-db.sql"; echo 'COMMIT;'; } |
+    -c "ALTER DATABASE mcsd RENAME TO $OLD_DB" &&
+  echo "the current database is now $OLD_DB" &&
+  docker compose exec -T db psql -U mcsd -d postgres -c 'CREATE DATABASE mcsd' &&
+  { echo 'BEGIN;'; cat "$BACKUP_DIR/backup-db.sql" && echo 'COMMIT;'; } |
     docker compose exec -T db psql -U mcsd -d mcsd -v ON_ERROR_STOP=1 -q &&
   docker compose exec -T db psql -U mcsd -d mcsd -tA \
     -c 'SELECT version_num FROM alembic_version' | grep . &&
   echo "database restored"
 ```
 
-When the block renamed the database but did not print `database restored`,
-because `CREATE DATABASE` or the load failed or was interrupted, put the old
-database back before anything starts. `docker compose exec db psql -U mcsd -l`
-lists the renamed databases; take the newest `<time>`. The first line stops
-unless that database is there, so a mistyped name drops nothing:
+When the block printed the name but not `database restored`, because `CREATE
+DATABASE` or the load failed or was interrupted, put the old database back
+before anything starts, with the `<time>` it printed. The first line stops
+unless that database is there, so a mistyped name drops nothing. It does not
+check that this run renamed it, and a `mcsd_pre_restore_<time>` left from an
+earlier restore passes it too, so take `<time>` from this run's output. If that
+is lost, `docker compose exec db psql -U mcsd -l` lists the renamed databases;
+only one whose `<time>` falls in this run is yours:
 
 ```sh
 docker compose exec -T db psql -U mcsd -d postgres -tA \
@@ -3264,7 +3270,9 @@ SeaweedFS too, for the object backend, and goes on only once it has stopped. It
 reads the archive through first and stops if it cannot. It keeps the current
 contents until you remove them, so the volume's disk must hold both: it stops
 too when the disk has less free space than the archive's files take unpacked,
-counted with 4 KiB more for each entry. Then it moves everything in the volume
+counted with 4 KiB more for each entry. That count leaves out the blocks of
+directories, so for a store of many small files it can fall short; the unpack
+then fails, and the block stops as below. Then it moves everything in the volume
 into `.pre-restore-<time>`, which neither SeaweedFS nor the API reads, prints
 that name, and unpacks the archive as root with the owners it recorded. It
 starts SeaweedFS again and prints `storage restored` only when the unpack
@@ -3274,8 +3282,8 @@ starts it:
 
 ```sh
 docker compose stop api worker seaweedfs &&
-  docker run --rm -v "$STORE":/data -v "$BACKUP_DIR":/backup:ro \
-    debian:bookworm-slim sh -ec '
+  docker run --rm --name mcsd-store-restore \
+    -v "$STORE":/data -v "$BACKUP_DIR":/backup:ro debian:bookworm-slim sh -ec '
       tar -tvzf /backup/backup-storage.tar.gz > /tmp/list
       need=0
       while read -r _ _ size _; do need=$((need + size + 4096)); done < /tmp/list
@@ -3291,18 +3299,28 @@ docker compose stop api worker seaweedfs &&
   echo "storage restored"
 ```
 
+The container keeps running when the session that started it drops, and goes
+on unpacking. Both this block and the move-back below name their container
+`mcsd-store-restore`, so neither starts while that container still runs.
+After a dropped session, wait until `docker ps --filter name=mcsd-store-restore`
+lists nothing before you go on.
+
 When the block stops before it prints the `.pre-restore-<time>` name, it has
 changed nothing in the volume: free space and run it again, or put the old
 database back (above). When it printed the name but not `storage restored`, or
 the restored store is not the one you want, put the old contents back before
 anything starts. This removes everything else in the volume and
 moves the contents of `.pre-restore-<time>` back. It stops unless that
-directory is there, so a mistyped name removes nothing. For the `fs` backend,
-change its first line and leave out its start line as above:
+directory is there, so a mistyped name removes nothing. After a database
+restore that printed `database restored`, put the old database back too
+(above), or run the storage restore again: the move-back alone leaves the
+backup's database over the current store. For the `fs` backend, change its
+first line and leave out its start line as above:
 
 ```sh
 docker compose stop api worker seaweedfs &&
-  docker run --rm -v "$STORE":/data debian:bookworm-slim sh -ec '
+  docker run --rm --name mcsd-store-restore \
+    -v "$STORE":/data debian:bookworm-slim sh -ec '
       cd /data
       aside=.pre-restore-<time>
       test -d "$aside"
