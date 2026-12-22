@@ -144,8 +144,9 @@ def parse_index(raw: bytes, *, max_files: int = MAX_INDEX_FILES) -> MrpackIndex:
 
     A shape the format does not allow is :class:`InvalidModpackIndexError`, a
     file path that leaves the instance :class:`InvalidFilePathError`, more
-    files than ``max_files`` :class:`ModpackTooLargeError`, and a loader the
-    platform has no server for :class:`UnsupportedModpackLoaderError`.
+    files than ``max_files`` :class:`ModpackTooLargeError`, and a pack that is
+    not for exactly one of Fabric and Forge, the only loaders a modpack
+    installs for, :class:`UnsupportedModpackLoaderError`.
     """
 
     # ``RecursionError`` is JSON nested deeper than the parser goes.
