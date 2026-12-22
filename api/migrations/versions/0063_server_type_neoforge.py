@@ -9,8 +9,8 @@ Downgrade refuses to run while a ``neoforge`` server exists, and names the
 count; such a row would violate the restored four-value CHECK, and what it
 should become is left to the operator.
 
-Revision ID: 0062_server_type_neoforge
-Revises: 0061_grant_server_community
+Revision ID: 0063_server_type_neoforge
+Revises: 0062_game_port_off_rcon_port
 Create Date: 2026-12-21
 """
 
@@ -21,8 +21,8 @@ from collections.abc import Sequence
 from alembic import op
 from sqlalchemy import text
 
-revision: str = "0062_server_type_neoforge"
-down_revision: str | None = "0061_grant_server_community"
+revision: str = "0063_server_type_neoforge"
+down_revision: str | None = "0062_game_port_off_rcon_port"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
