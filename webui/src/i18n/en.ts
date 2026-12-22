@@ -2390,6 +2390,11 @@ export const en = {
   "admin.workers.colLoad": "Load",
   "admin.workers.colResources": "Resources",
   "admin.workers.colHeartbeat": "Heartbeat",
+  // Above the table: the version GET /api/version reports.
+  "admin.workers.apiVersion": "API version: {version}",
+  // Beside a Worker's version when it and the API's are both release tags
+  // and differ.
+  "admin.workers.otherRelease": "not the API's release",
   "admin.workers.cpuCores": "c",
   "admin.workers.drain": "Drain",
   "admin.workers.undrain": "Undrain",

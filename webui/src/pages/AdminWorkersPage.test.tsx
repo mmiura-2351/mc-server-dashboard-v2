@@ -78,10 +78,11 @@ function methodOf(init: RequestInit | undefined): string {
 
 // Wire a signed-in admin. `onDrain` is invoked for the drain/undrain calls so a
 // case can assert the request shape or force an error; `workers` replaces the
-// fleet list.
+// fleet list, and `apiVersion` is what GET /api/version reports.
 function signedIn(
   onDrain?: (url: string, init: RequestInit | undefined) => Response,
   workers: unknown = WORKERS,
+  apiVersion = "0.9.2",
 ) {
   fetchMock.mockImplementation(
     (input: RequestInfo | URL, init?: RequestInit) => {
@@ -93,6 +94,8 @@ function signedIn(
         return Promise.resolve(jsonResponse({}));
       if (url === "/api/workers" && methodOf(init) === "GET")
         return Promise.resolve(jsonResponse(workers));
+      if (url === "/api/version")
+        return Promise.resolve(jsonResponse({ version: apiVersion }));
       if (/^\/api\/workers\/[^/]+\/drain$/.test(url) && onDrain !== undefined)
         return Promise.resolve(onDrain(url, init));
       return Promise.resolve(tokenResponse());
@@ -155,6 +158,63 @@ describe("admin workers page", () => {
     expect(rowOf("worker-a").getByText("2 / 8")).toBeInTheDocument();
     expect(rowOf("worker-b").getByText("1 / ∞")).toBeInTheDocument();
     expect(rowOf("worker-b").queryByText("1 / 0")).not.toBeInTheDocument();
+  });
+
+  it("shows the API's version and marks only a Worker on another release tag", async () => {
+    // Only a release deploy stamps a bare tag, and it rebuilds every component.
+    // A build of main reads <tag>-N-g<sha>, so after a selective rebuild either
+    // side can be one: those pairs are one deployment and stay unmarked.
+    const workerAt = (id: string, version: string) => ({
+      ...WORKERS.workers[0],
+      id,
+      version,
+    });
+    const mark = t("admin.workers.otherRelease");
+    const rowOf = (id: string) => {
+      const row = screen.getByText(id).closest("tr");
+      if (row === null) throw new Error(`no row for ${id}`);
+      return within(row);
+    };
+
+    signedIn(
+      undefined,
+      {
+        workers: [
+          workerAt("w-older", "v0.1.0"),
+          workerAt("w-same", "v0.2.0"),
+          workerAt("w-main", "v0.1.0-3-g1a2b3c4"),
+          workerAt("w-dev", "0.0.0-dev"),
+        ],
+      },
+      "v0.2.0",
+    );
+    const first = renderApp({ path: "/admin/workers" });
+
+    expect(
+      await screen.findByText(
+        t("admin.workers.apiVersion", { version: "v0.2.0" }),
+      ),
+    ).toBeInTheDocument();
+    expect(rowOf("w-older").getByText(mark)).toBeInTheDocument();
+    for (const id of ["w-same", "w-main", "w-dev"]) {
+      expect(rowOf(id).queryByText(mark)).not.toBeInTheDocument();
+    }
+    first.unmount();
+
+    // The API's own version built from main: no Worker is marked against it.
+    signedIn(
+      undefined,
+      { workers: [workerAt("w-older", "v0.1.0")] },
+      "v0.2.0-0-g5d6e7f8",
+    );
+    renderApp({ path: "/admin/workers" });
+
+    expect(
+      await screen.findByText(
+        t("admin.workers.apiVersion", { version: "v0.2.0-0-g5d6e7f8" }),
+      ),
+    ).toBeInTheDocument();
+    expect(rowOf("w-older").queryByText(mark)).not.toBeInTheDocument();
   });
 
   it("drains an online worker after confirm with PUT /workers/{id}/drain", async () => {
