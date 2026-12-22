@@ -3027,29 +3027,34 @@ the archive are taken at one point in time, and restoring the pair gives back
 the system as it stood then. A dump and an archive taken while the API runs
 do not pair up: a backup written between the two steps is restored with its
 archive but no row, and the reclaim deletes that archive once it is older than
-its grace (below). For the default object backend:
+its grace (below).
+
+Write the backup to a directory outside the checkout, on another disk or host.
+The preflight that `make deploy` and `make update` run refuses a checkout with
+an untracked file (Sections 4 and 9), so a backup left in the checkout blocks
+the next update. A backup on the disk it protects is lost with that disk.
+`BACKUP_DIR` below names that directory. Give it as an absolute path:
+`docker run -v` reads a bare name as the name of a volume. `STORE` names the
+storage volume: `mcsd_seaweedfs-data` for the default object backend, or
+`mcsd_api-storage` for the `fs` backend. The steps are chained with `&&`, so
+the first one that fails stops the rest, and the last line starts the API again
+either way. The backup is whole only when it ends with `backup complete`:
 
 ```sh
-docker compose stop api
-docker compose exec -T db pg_dump -U mcsd -d mcsd > backup-db.sql
-docker run --rm -v mcsd_seaweedfs-data:/data \
-  -v "$PWD":/backup debian:bookworm-slim \
-  tar czf /backup/backup-storage.tar.gz -C /data .
+BACKUP_DIR=/mnt/backup/mcsd    # absolute, outside the checkout
+STORE=mcsd_seaweedfs-data      # mcsd_api-storage for the fs backend
+mkdir -p "$BACKUP_DIR" &&
+  docker compose stop api &&
+  docker compose exec -T db pg_dump -U mcsd -d mcsd > "$BACKUP_DIR/backup-db.sql" &&
+  docker run --rm -v "$STORE":/data -v "$BACKUP_DIR":/backup \
+    debian:bookworm-slim tar czf /backup/backup-storage.tar.gz -C /data . &&
+  echo "backup complete: $BACKUP_DIR"
 docker compose start api
 ```
 
-For the `fs` backend, archive the `api-storage` volume instead, between the
-same stop and start:
-
-```sh
-docker run --rm -v mcsd_api-storage:/data \
-  -v "$PWD":/backup debian:bookworm-slim \
-  tar czf /backup/backup-storage.tar.gz -C /data .
-```
-
-(The volume name is `<project>_api-storage`, where `<project>` is the project
-name `compose.yaml` pins — `mcsd` — unless you override it; `docker volume ls`
-shows the exact names.) The worker scratch dir
+(The volume names are `<project>_seaweedfs-data` and `<project>_api-storage`,
+where `<project>` is the project name `compose.yaml` pins — `mcsd` — unless you
+override it; `docker volume ls` shows the exact names.) The worker scratch dir
 (`MCSD_SCRATCH_DIR`) is a working set rebuilt from the API on demand and does not
 need backing up beyond the persisted `worker-id`.
 
