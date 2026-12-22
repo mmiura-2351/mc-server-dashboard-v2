@@ -1638,6 +1638,41 @@ API above to set its port (it backfills `game_port` and rewrites
 `server.properties` together); the manual SQL backfill below is the fallback
 when you have already set `server-port` directly in the file.
 
+### A server on the RCON port
+
+Every server's `server.properties` sets `rcon.port=25575`, the port RCON
+listens on inside the server's container, so 25575 is never assigned as a game
+port, and an explicit request for it is refused with 409. An earlier version
+could assign it, which put a server's game listener and RCON on one port.
+
+The upgrade's `migrate` step moves such a server (at most one: game ports are
+unique) by the allocator's rule: to the lowest port of
+`ports.range_start..ports.range_end` that no other server holds, other than
+25575 and, when the relay is on, its host binds 25565 and 25665. This
+`compose.yaml` gives `migrate` the same `MCD_API_PORTS__RANGE_START`,
+`MCD_API_PORTS__RANGE_END` and `MCD_API_RELAY__ENABLED` as `api`, so it picks
+the port the API would. It logs the server's name and id and both ports, which
+`docker compose logs migrate` shows:
+
+```
+Moved server 'survival' (<id>) from game port 25575, the RCON port, to 25576; it listens there from its next start or restart
+```
+
+The server's game port in the API (`game_port`) is the new port too, and
+without the relay its page in the Web UI shows it. The new port reaches
+`server.properties` at the server's next start or restart, or earlier through
+a write that re-applies the tracked port: a `PATCH` that carries `game_port`
+or `config` while the server is at rest and no Worker holds it, or a restore
+(above). A server that was running keeps listening on 25575 until it is
+restarted. In relay mode players join by hostname and nothing changes for them.
+Without the relay, players must connect to the new port, and the host firewall
+must allow it.
+
+If no port is free, the upgrade fails naming the server, `migrate` exits
+non-zero, nothing changes and the new `api` does not start; free a port in the
+range the error names and run the update again. A downgrade past this
+migration leaves the server on its new port.
+
 ### Backfilling rows without a tracked `game_port`
 
 A row with `game_port = NULL` is **invisible to port auto-assignment**: it is
@@ -1670,7 +1705,8 @@ it to `0.0.0.0` so a started server accepts players out of the box, leaving the
 host firewall to govern which game ports are actually exposed.
 
 The **RCON port** is the worker's control channel and is never exposed off-host.
-Its handling depends on `driver.container.network` (env
+Inside each server's container it is 25575, which is never a game port (see
+"A server on the RCON port" above). Its handling depends on `driver.container.network` (env
 `MCD_WORKER_DRIVER_CONTAINER_NETWORK`):
 
 - **Set** (this `compose.yaml`, rendering `mcsd-servers` — the value is
