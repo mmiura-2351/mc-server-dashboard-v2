@@ -3302,7 +3302,7 @@ async def test_list_dir_running_lists_a_made_folder_as_at_rest(
     On the object store a folder made through the files API is kept as a
     ``.dir`` marker, which the hydrate carries to the Worker as a file. The
     Worker's working dir here is that hydrate unpacked, with the generation
-    marker the Worker stamps at its root.
+    marker the Worker stamps at its root and a temp a crashed stamp leaves there.
     """
 
     community, server_id = uuid.uuid4(), uuid.uuid4()
@@ -3337,6 +3337,7 @@ async def test_list_dir_running_lists_a_made_folder_as_at_rest(
     with tarfile.open(fileobj=io.BytesIO(hydrate)) as tar:
         tar.extractall(working_dir, filter="data")
     (working_dir / ".mcsd_generation").write_bytes(b"2\n")
+    (working_dir / ".mcsd_generation-1k2j").write_bytes(b"")
     list_dir = ListDir(
         uow=uow, control_plane=_ListsAWorkingDir(working_dir), file_store=store
     )
