@@ -380,7 +380,8 @@ echo "=== pg_major_upgrade tests ==="
 # The one wrong turn the new order makes possible (#2309). A checkout that has
 # not pulled still pins the old image, so it matches the volume and this exits
 # "nothing to do" -- which is true of THIS checkout and the exact opposite of
-# what the operator wanted to hear. It has to name the pull, or they read it as
+# what the operator wanted to hear. It has to name the step that takes the new
+# revision, or they read it as
 # "no upgrade is pending" and deploy into the entrypoint abort.
 {
 	base="$(make_fixture postgres:17 postgres:17)"
@@ -391,8 +392,8 @@ echo "=== pg_major_upgrade tests ==="
 		fail_test "not pulled yet: expected exit 0, got $exit_code -- $output"
 	fi
 	case "$output" in
-		*"git pull --ff-only origin main"*)
-			ok "not pulled yet: points at the pull that would make an upgrade pending" ;;
+		*"scripts/deploy_ref.sh"*)
+			ok "not pulled yet: points at the checkout move that would make an upgrade pending" ;;
 		*)
 			fail_test "not pulled yet: 'nothing to do' with no mention of pulling -- $output" ;;
 	esac

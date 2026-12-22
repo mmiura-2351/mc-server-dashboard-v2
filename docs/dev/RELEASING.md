@@ -109,9 +109,17 @@ Both `worker/cmd/worker/main.go` and `relay/cmd/relay/main.go` declare
 `go build -ldflags "-X main.version=<tag>"`. The Dockerfiles accept a
 `VERSION` build arg (defaulting to `0.0.0-dev`), and `make build`,
 `scripts/update.sh`, and `scripts/deploy.sh` pass
-`git describe --tags --always` as that arg. A plain `go build` without
+`git describe --tags --always` as that arg. A deploy of a release
+(`REF=vX.Y.Z`) passes the tag itself, because `git describe` names the newest
+tag on the commit, which can be another one. A plain `go build` without
 `-ldflags` (or a compose build without the arg) keeps the `0.0.0-dev`
 fallback, which is correct for local development.
+
+`make update` and `make deploy` fetch the tags from origin before they build
+(`scripts/deploy_ref.sh`), so a build at a tagged commit takes the tag as its
+version rather than a bare SHA. `make update REF=vX.Y.Z` deploys that release
+instead of `main` and rebuilds every component from it, unless the stack
+already runs that release ([`DEPLOYMENT.md`](DEPLOYMENT.md) Section 9).
 
 **Alternatives considered and rejected:**
 
@@ -134,9 +142,9 @@ fallback, which is correct for local development.
    Release, and no registry-publish target exists. The runtime components have
    Dockerfiles and a single-host compose stack
    ([`DEPLOYMENT.md`](DEPLOYMENT.md)), and the deployment procedure builds them
-   from the checked-out revision, stamping `git describe --tags --always` as
-   the version (Section 4.1) — deploying the tagged commit is what makes a
-   release's artifacts come from one source revision.
+   from the checked-out revision, stamping the version Section 4.1 names
+   (the release tag, for a release deploy) — deploying the tagged commit is
+   what makes a release's artifacts come from one source revision.
 
 ### 4.3 Cutting a release (operator steps)
 
@@ -197,6 +205,13 @@ For a critical bug in a released version, a hotfix branched from the release tag
 is acceptable instead of the normal flow from the main branch: branch from
 `vX.Y.Z`, commit the fix, release as `vX.Y.(Z+1)`, and merge the fix back into
 the main line.
+
+`make update REF=vX.Y.(Z+1)` deploys the hotfix tag, which `main`'s history
+does not contain, on a detached HEAD ([`DEPLOYMENT.md`](DEPLOYMENT.md)
+Section 9, "Deploying a release"). On a host that follows `main`, the hotfix
+undoes every change `main` made since `vX.Y.Z`. The deploy refuses it there as a
+rollback only when one of those changes is a migration
+([`DEPLOYMENT.md`](DEPLOYMENT.md) Section 9, "Rolling back a release").
 
 ## 6. Open decisions
 

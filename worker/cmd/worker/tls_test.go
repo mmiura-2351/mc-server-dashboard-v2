@@ -1,13 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"os"
@@ -81,8 +84,7 @@ func TestBuildTLSConfigWithoutClientPair(t *testing.T) {
 
 // TestBuildTLSConfigWithClientPair pins the mTLS branch: when both
 // client_cert_file and client_key_file are set, the loaded client certificate
-// is attached to the config. A regression dropping this branch would compile,
-// pass CI, and surface only as a rejected mTLS handshake at runtime (#1981).
+// is attached to the config.
 func TestBuildTLSConfigWithClientPair(t *testing.T) {
 	dir := t.TempDir()
 	caPath, _ := writeSelfSignedCertKey(t, dir)
@@ -101,12 +103,12 @@ func TestBuildTLSConfigWithClientPair(t *testing.T) {
 	}
 }
 
-// TestBuildTLSConfigHalfClientPairIsRejected flips the #1981 pin: a
+// TestBuildTLSConfigHalfClientPairIsRejected: a
 // half-configured mTLS client pair (only one of client_cert_file /
-// client_key_file) is now a fatal config-validation error, so buildTLSConfig
+// client_key_file) is a fatal config-validation error, so buildTLSConfig
 // never sees one. The full both-direction / accept-side coverage lives in the
 // config package's validator tests; this pins that main's Load path rejects it
-// and names the missing half (issue #2661).
+// and names the missing half.
 func TestBuildTLSConfigHalfClientPairIsRejected(t *testing.T) {
 	env := map[string]string{
 		"MCD_WORKER_API_GRPC_ENDPOINT":        "api:50051",
@@ -214,11 +216,24 @@ func TestDialGate(t *testing.T) {
 	logger := newLogger(config.LogConfig{})
 
 	t.Run("insecure dial with no CA file", func(t *testing.T) {
+		var buf bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&buf, nil))
 		conn, err := dial(config.APIConfig{GRPCEndpoint: "127.0.0.1:1", TLS: config.TLSConfig{Insecure: true}}, logger)
 		if err != nil {
 			t.Fatalf("dial() error = %v, want nil", err)
 		}
 		_ = conn.Close()
+		// The warning names the posture CONFIGURATION.md gives api.tls.insecure.
+		const want = "dialing the API control plane WITHOUT TLS (api.tls.insecure=true); use only for local " +
+			"development or on a private network whose only members are first-party services, such as the " +
+			"shipped compose stack's; never for a Worker on another host"
+		var rec struct{ Level, Msg string }
+		if err := json.Unmarshal(buf.Bytes(), &rec); err != nil {
+			t.Fatalf("not one json record: %q", buf.String())
+		}
+		if rec.Level != "WARN" || rec.Msg != want {
+			t.Errorf("dial() logged %s %q, want WARN %q", rec.Level, rec.Msg, want)
+		}
 	})
 
 	t.Run("TLS dial with a valid CA file", func(t *testing.T) {

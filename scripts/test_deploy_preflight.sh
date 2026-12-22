@@ -52,9 +52,9 @@ write_compose() {
 # The two images are set independently because the guard must read its target
 # from the revision that is about to be deployed. When they differ the repo is
 # left one commit BEHIND origin/main -- the state every deploy path runs the
-# preflight in, since all of them are preflight -> git pull -> docker compose up
-# (#2303). The remote-tracking ref is dropped afterwards, so origin/main only
-# resolves if the guard really fetches.
+# preflight in, since all of them run it before the checkout moves and
+# `docker compose up` follows. The remote-tracking ref is dropped afterwards, so
+# origin/main only resolves if the guard really fetches.
 # ---------------------------------------------------------------------------
 make_fixture() {
 	local wt_image="${1:-postgres:18}" origin_image="${2:-}" store_cmd="${3:-}" base dir bin
@@ -397,10 +397,10 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 	rm -rf "$base"
 }
 
-# --- 12. Pre-pull checkout: the target comes from origin/main, not the tree ---
-# Every deploy path is preflight -> git pull -> docker compose up, so the tree
+# --- 12. Checkout not moved yet: the target comes from origin/main, not the tree
+# Every deploy path runs the preflight before the checkout moves, so the tree
 # still pins the OLD image when the guard runs. Reading it compares 17 against
-# 17, passes, and the stack goes down on the `up` right after the pull (#2303).
+# 17, passes, and the stack goes down on the `up` that follows the move.
 {
 	base="$(make_fixture postgres:17 postgres:18)"
 	run_preflight "$base" MOCK_PG_VERSION=17
@@ -667,6 +667,103 @@ low_figures="100000 90000 4990 95%"
 		esac
 		rm -rf "$base"
 	done
+}
+
+# ---------------------------------------------------------------------------
+echo
+echo "=== deploy_preflight incoming revision of a REF deploy ==="
+
+# --- 23. A release that pins 18 is checked as 18, while origin/main pins 19 ---
+# scripts/update.sh and scripts/deploy.sh pass the REF they deploy and the commit
+# it resolved to. That commit, not origin/main, is what the checkout then moves
+# to and builds, so PostgreSQL 18 data is no reason to refuse it.
+{
+	base="$(make_fixture postgres:18 postgres:19)"
+	release_sha="$(git -C "$base/repo" rev-parse HEAD)"
+	exit_code=0
+	output="$(
+		cd "$base/repo" || exit 99
+		env PATH="$base/bin:$PATH" MOCK_PG_VERSION=18 bash "$SCRIPT" v0.1.0 "$release_sha" 2>&1
+	)" || exit_code=$?
+	if [ "$exit_code" -eq 0 ]; then
+		ok "PG18 data, REF pins postgres:18, origin/main pins postgres:19: deploy allowed"
+	else
+		fail_test "PG18 data, REF pins postgres:18, origin/main pins postgres:19: expected exit 0, got $exit_code -- $output"
+	fi
+	case "$output" in
+		*SKIPPED*) fail_test "PG18 data, REF pins postgres:18: the check was skipped, not run -- $output" ;;
+		*) ok "PG18 data, REF pins postgres:18: the check ran rather than skipping" ;;
+	esac
+	rm -rf "$base"
+}
+
+# ---------------------------------------------------------------------------
+echo
+echo "=== deploy_preflight after a hotfix deploy ==="
+
+# Run the preflight as scripts/update.sh does, with the REF and its commit.
+#   run_preflight_ref <base> <ref> <sha>
+run_preflight_ref() {
+	local base="$1" ref="$2" sha="$3"
+	exit_code=0
+	output="$(
+		cd "$base/repo" || exit 99
+		env PATH="$base/bin:$PATH" bash "$SCRIPT" "$ref" "$sha" 2>&1
+	)" || exit_code=$?
+}
+
+# --- 24. The detached HEAD a hotfix deploy leaves is accepted, and no other ---
+# The hotfix's commit is not on main. Its deploy leaves the checkout detached
+# there, and stamps it once `docker compose up` succeeds. The next preflight
+# accepts that checkout: at the stamp, when it deploys main, and with no stamp,
+# when it re-runs the hotfix deploy that failed before stamping. A detached HEAD
+# at any other commit is refused, origin/main's tip included when main is
+# deployed. The callers fetch origin/main before the preflight, and the stamp is
+# gitignored in the repository, so it is excluded here.
+{
+	base="$(make_fixture)"
+	repo="$base/repo"
+	main_sha="$(git -C "$repo" rev-parse HEAD)"
+	git -C "$repo" fetch -q origin main
+	echo ".last-deploy-sha" >> "$repo/.git/info/exclude"
+	git -C "$repo" checkout -q --detach
+	git -C "$repo" commit -q --allow-empty -m "hotfix"
+	hotfix_sha="$(git -C "$repo" rev-parse HEAD)"
+
+	echo "$hotfix_sha" > "$repo/.last-deploy-sha"
+	run_preflight_ref "$base" main "$main_sha"
+	if [ "$exit_code" -eq 0 ]; then
+		ok "detached at the stamped hotfix, deploying main: allowed"
+	else
+		fail_test "detached at the stamped hotfix, deploying main: expected exit 0, got $exit_code -- $output"
+	fi
+
+	rm "$repo/.last-deploy-sha"
+	run_preflight_ref "$base" v0.1.1 "$hotfix_sha"
+	if [ "$exit_code" -eq 0 ]; then
+		ok "detached at the hotfix, no stamp, re-deploying it: allowed"
+	else
+		fail_test "detached at the hotfix, no stamp, re-deploying it: expected exit 0, got $exit_code -- $output"
+	fi
+
+	echo "$hotfix_sha" > "$repo/.last-deploy-sha"
+	git -C "$repo" commit -q --allow-empty -m "stray"
+	stray_sha="$(git -C "$repo" rev-parse HEAD)"
+	for stray in "$stray_sha" "$main_sha"; do
+		[ "$stray" = "$main_sha" ] && label="origin/main's tip" || label="another commit"
+		git -C "$repo" checkout -q --detach "$stray"
+		run_preflight_ref "$base" main "$main_sha"
+		if [ "$exit_code" -ne 0 ]; then
+			ok "detached at $label, deploying main: refused"
+		else
+			fail_test "detached at $label, deploying main: expected a refusal, got exit 0 -- $output"
+		fi
+		case "$output" in
+			*"checkout is on 'detached HEAD"*"not 'main'"*) ok "detached at $label: the refusal names the detached HEAD" ;;
+			*) fail_test "detached at $label: the refusal does not name the detached HEAD -- $output" ;;
+		esac
+	done
+	rm -rf "$base"
 }
 
 # ---------------------------------------------------------------------------

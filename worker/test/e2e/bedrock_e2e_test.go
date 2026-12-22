@@ -1,7 +1,7 @@
 //go:build e2e
 
-// This file drives the Bedrock relay protocol-level e2e (epic #1540, issue
-// #1547): the REAL worker/internal/adapters/bedrocktunnel.Manager, opening a
+// This file drives the Bedrock relay protocol-level e2e:
+// the REAL worker/internal/adapters/bedrocktunnel.Manager, opening a
 // tunnel to the REAL relay/internal/bedrock.Listener (run by the sibling
 // relay/test/e2e/bedrock_relay_e2e_test.go, see its package doc for why this
 // needs two coordinating `go test` processes), forwarding to a REAL Docker
@@ -22,9 +22,9 @@
 //  3. tunnel teardown on server stop unbinds the relay's public UDP port.
 //
 // Not proven here (explicitly out of scope): the API's OpenBedrockTunnel
-// dispatch and ValidateBedrockTunnel credential minting (issue #1544, faked by
-// the relay-side stubValidator), a real Geyser/Floodgate RakNet stack (validated
-// live, epic #1540 issue #1542), and a full Bedrock login.
+// dispatch and ValidateBedrockTunnel credential minting (faked by
+// the relay-side stubValidator), a real Geyser/Floodgate RakNet stack, and a
+// full Bedrock login.
 //
 // Gated three ways, like restart_e2e_test.go:
 //   - the `e2e` build tag,
@@ -83,9 +83,6 @@ func bedrockE2EPort(t *testing.T) uint32 {
 	}
 	return uint32(port)
 }
-
-// --- minimal RakNet client (mirrors worker/test/e2e/stub-geyser/main.go's
-// server-side framing) ---
 
 const (
 	raknetIDUnconnectedPing = 0x01
@@ -194,8 +191,8 @@ func TestBedrockTunnelEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	// A dedicated user-defined network, matching how compose.yaml pins the real
-	// deployment's `mcsd` network for container-name DNS
+	// A dedicated user-defined network, like the `mcsd-servers` network
+	// compose.yaml puts the MC containers on for container-name DNS
 	// (docs/dev/DEPLOYMENT.md Section 7): the default bridge has none.
 	networkName := "mcsd-bedrock-e2e-" + newServerID(t)
 	if out, err := exec.CommandContext(ctx, "docker", "network", "create", networkName).CombinedOutput(); err != nil {
@@ -215,7 +212,7 @@ func TestBedrockTunnelEndToEnd(t *testing.T) {
 	// Started through the Driver, the Worker's own create path, so the fake
 	// Geyser runs in a container hardened exactly like a server's: run-as user,
 	// no capabilities, no-new-privileges, the task limit, a read-only root and a
-	// tmpfs /tmp (issues #3343, #3369), attached to the configured network. The
+	// tmpfs /tmp, attached to the configured network. The
 	// Driver's `java ...` command reaches the image's ENTRYPOINT as arguments,
 	// which stub-geyser ignores. The worker-id prefix lets the e2e reaper reclaim
 	// a container a killed run leaves behind.

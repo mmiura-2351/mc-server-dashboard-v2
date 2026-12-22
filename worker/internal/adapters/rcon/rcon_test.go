@@ -27,10 +27,10 @@ import (
 //
 // The settle covers only the post-auth (command) read, not the auth read: the
 // sequencing it catches is a property of the EXEC_COMMAND path (a command written
-// back-to-back with its end-of-response marker, issue #2618), and the auth
+// back-to-back with its end-of-response marker), and the auth
 // handshake only ever puts a single packet on the wire. Keeping the auth read off
-// the settle also keeps this constant decoupled from Dial's handshake deadline —
-// raising it no longer eats into that budget (issue #2624). See serve().
+// the settle also keeps this constant decoupled from Dial's handshake deadline.
+// See serve().
 const mcReadSettle = 25 * time.Millisecond
 
 // errMCFraming is what the fake reports when a read carried something other than
@@ -43,8 +43,7 @@ var errMCFraming = errors.New("fake mc server: read did not carry exactly one pa
 // It frames reads the way Minecraft's own RCON server does, not the way a
 // stream-oriented client would — see readPacketMC. That distinction is the whole
 // point of the fake: a stub that reassembles the request stream accepts wire
-// traffic vanilla Minecraft rejects, which is exactly how issue #2618 survived
-// a full test suite.
+// traffic vanilla Minecraft rejects.
 type fakeServer struct {
 	ln       net.Listener
 	password string
@@ -281,13 +280,11 @@ func TestExecuteCtxCancellationUnblocksSilentServer(t *testing.T) {
 	}
 }
 
-// Execute must never keep two request packets in flight (issue #2618): vanilla
+// Execute must never keep two request packets in flight: vanilla
 // Minecraft reads one packet per read() and drops the connection when the length
 // prefix does not match the bytes that read returned, so a command written
 // back-to-back with its end-of-response marker lands in one read and kills the
-// connection before either command runs. Against a real 1.21.1 server that made
-// every save-off / save-all fail with "rcon: read length: EOF", so no running
-// server could be quiesced.
+// connection before either command runs.
 func TestExecuteKeepsOneRequestPacketInFlight(t *testing.T) {
 	fs := newFakeServer(t, "secret")
 	fs.reply["save-off"] = "Automatic saving is now disabled"
@@ -355,10 +352,8 @@ func (r *recordingConn) Write(p []byte) (int, error) {
 	return r.Conn.Write(p)
 }
 
-// Vanilla RCON accepts a packet only when it arrives in ONE read (measured on
-// 1.16.5, issue #3366): a packet written in two parts more than ~1 ms apart was
-// dropped 100/100 times, even a 114-byte one, and two back-to-back writes were
-// dropped 23-37% of the time. So every packet the client sends -- the auth, the
+// Vanilla RCON accepts a packet only when it arrives in ONE read (readPacketMC).
+// So every packet the client sends -- the auth, the
 // command and the end-of-response marker -- must leave in a single Write that
 // carries exactly that packet. The command is the largest one the server accepts
 // (MaxConsoleLineBytes in instancemanager), so a split at any size shows here.
@@ -410,7 +405,7 @@ func TestEveryPacketIsOneWrite(t *testing.T) {
 
 // A server that closes the connection without replying to a command dropped it:
 // vanilla does that, without running the command, to a packet that did not arrive
-// in one read (issue #3366). Execute names that case so it can be told apart from
+// in one read. Execute names that case so it can be told apart from
 // any other RCON failure. A close shows up as EOF when the server had read
 // everything, and as a reset when bytes it never read were still queued -- the
 // tail of a packet split across TCP segments.
@@ -572,7 +567,7 @@ func TestDialAuthFailure(t *testing.T) {
 
 // With no deadline on ctx, Dial against an address that never completes the SYN
 // handshake (firewalled / blackholed) must bound the TCP connect at the default
-// fallback rather than ride the OS's ~2-minute SYN timeout (issue #832). It uses
+// fallback rather than ride the OS's ~2-minute SYN timeout. It uses
 // a TEST-NET-3 address (RFC 5737, guaranteed non-routable) so the SYN is dropped
 // with no RST, exercising the connect bound rather than a fast refusal.
 func TestDialDefaultDeadlineBoundsConnect(t *testing.T) {
@@ -675,8 +670,7 @@ func (l *closingListener) Close() error {
 
 // After a round trip fails mid-stream, the connection is poisoned: a subsequent
 // Execute on the same Client fails fast with execution.ErrConnBroken instead of
-// reading a stale, mis-framed response. This forces the only reuser (instancemanager's
-// quiesce save-on, on the next snapshot) to redial rather than act on garbage.
+// reading a stale, mis-framed response.
 func TestExecutePoisonsConnAfterIOError(t *testing.T) {
 	prev := defaultExecuteTimeout
 	defaultExecuteTimeout = 100 * time.Millisecond
@@ -793,7 +787,7 @@ func TestExecuteFragmentedReply(t *testing.T) {
 
 // Vanilla splits a reply every 4,096 UTF-16 code units and encodes each piece as
 // UTF-8, so one reply packet can carry 4,096 three-byte characters: the largest
-// packet it sends (issue #4753).
+// packet it sends.
 func TestExecuteReadsAFullPacketOfThreeByteCharacters(t *testing.T) {
 	fs := newFakeServer(t, "secret")
 	want := strings.Repeat("あ", 4096)
@@ -859,7 +853,7 @@ func TestExecuteRejectsOversizedResponse(t *testing.T) {
 			return
 		}
 		// Execute writes the marker only after the command's first reply packet
-		// arrives (#2618), so send one fragment, drain the marker, then send the
+		// arrives, so send one fragment, drain the marker, then send the
 		// rest — fragments totalling > maxResponseSize.
 		frag := strings.Repeat("X", 4096)
 		if err := writePacket(srv, cmdID, typeResponseValue, frag); err != nil {
@@ -882,7 +876,7 @@ func TestExecuteRejectsOversizedResponse(t *testing.T) {
 	}
 }
 
-// id() must stay positive and never return -1 (the auth-failure sentinel),
+// id() must stay non-negative and never return -1 (the auth-failure sentinel),
 // even after int32 overflow.
 func TestIDWrapsPositiveAndSkipsNegativeOne(t *testing.T) {
 	c := &Client{nextID: math.MaxInt32 - 1}
@@ -914,7 +908,7 @@ func TestExecuteRejectsWrongPacketType(t *testing.T) {
 			return
 		}
 		// Execute writes the marker only after the command's first reply packet
-		// arrives (#2618), so send one valid fragment, drain the marker, then send
+		// arrives, so send one valid fragment, drain the marker, then send
 		// a fragment with the wrong packet type.
 		_ = writePacket(srv, cmdID, typeResponseValue, "good")
 		if _, _, _, err := readPacket(srv); err != nil { // marker
@@ -934,7 +928,7 @@ func TestExecuteRejectsWrongPacketType(t *testing.T) {
 }
 
 // readPacketMC reads one request packet the way vanilla Minecraft's RCON server
-// does. Measured against a real 1.21.1 server for issue #2618: it performs ONE
+// does: it performs ONE
 // read() per loop iteration into a fixed 1460-byte buffer and requires the
 // length prefix to equal the bytes that read returned, minus the 4 prefix bytes.
 // Anything else — including two well-formed packets that happened to arrive in

@@ -34,11 +34,9 @@ func MajorsFor(mcVersion string) ([]int, error) {
 	case v.atMost(1, 21, 11):
 		return []int{21}, nil
 	default:
-		// Policy: a Minecraft version newer than every bracket in this table
-		// selects the newest configured runtime. New MC releases generally require
-		// the latest Java, so until the table is extended with the next published
-		// bracket, the safest default is the most recent Java we know about (the
-		// current newest bracket targets Java 25). The table is the authoritative
+		// Policy: a Minecraft version newer than every bracket above selects
+		// Java 25, the most recent Java we know about: new MC releases generally
+		// require the latest Java. The table is the authoritative
 		// list and is extended as Mojang publishes new Java requirements.
 		return []int{25}, nil
 	}
@@ -68,8 +66,8 @@ func (v version) atMost(major, minor, patch int) bool {
 var preRelease = regexp.MustCompile(`[-_](?:pre|rc)-?[0-9]+$`)
 
 // parseVersion parses up to three dot-separated numeric components. A
-// pre-release or release candidate parses as the release it precedes (issue
-// #4338): "1.13-pre7" as 1.13. A version with no parseable leading number is an
+// pre-release or release candidate parses as the release it precedes:
+// "1.13-pre7" as 1.13. A version with no parseable leading number is an
 // error.
 func parseVersion(s string) (version, error) {
 	parts := strings.Split(preRelease.ReplaceAllString(strings.TrimSpace(s), ""), ".")
