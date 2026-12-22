@@ -2846,8 +2846,7 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > ([`AGENTS.md`](AGENTS.md) Section 1), which would put `postgres:18` straight
 > back and start it on the 17 data. After a hotfix tag, go back with
 > `MCSD_ALLOW_PRIMARY_BRANCH=1 git checkout <the tag>` instead of `git checkout
-> main`, which would upgrade for `main` rather than the hotfix. The script's
-> messages name the command for the checkout it found.
+> main`: step 2 would then run against `main`, not the hotfix.
 >
 > It refuses unless an upgrade is actually pending (so re-running after a
 > successful one is a no-op), refuses unless the running `db` container is still
