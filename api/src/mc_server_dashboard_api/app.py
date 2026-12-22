@@ -52,7 +52,7 @@ from mc_server_dashboard_api.core.adapters.database import (
 )
 from mc_server_dashboard_api.core.adapters.installation import read_installation_id
 from mc_server_dashboard_api.core.adapters.metrics import HTTP_TELEMETRY
-from mc_server_dashboard_api.core.api import health, meta, readiness
+from mc_server_dashboard_api.core.api import health, meta, readiness, version
 from mc_server_dashboard_api.dataplane.api import transfers
 from mc_server_dashboard_api.dataplane.api.condition_order import ConditionWriteOrder
 from mc_server_dashboard_api.dataplane.api.uploads import SnapshotUploads
@@ -1914,6 +1914,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api_router.include_router(health.router)
     api_router.include_router(readiness.router)
     api_router.include_router(meta.router, responses=unauthorized)
+    api_router.include_router(version.router, responses=unauthorized)
     api_router.include_router(users.registration_router)
     api_router.include_router(users.router, responses=unauthorized)
     api_router.include_router(admin_users.router, responses=unauthorized)

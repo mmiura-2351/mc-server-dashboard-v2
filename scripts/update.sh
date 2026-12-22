@@ -57,8 +57,8 @@ fi
 . scripts/deploy_ref.sh
 
 # ── 1. Resolve the ref, then preflight ───────────────────────────────────────
-# The preflight checks the commit the ref resolves to, and step 2 moves the
-# checkout to that same commit.
+# The rollback guard and the preflight check the commit the ref resolves to, and
+# step 2 moves the checkout to that same commit.
 echo "update: fetching and resolving ${ref}..."
 if ! deploy_ref_resolve "$ref"; then
 	echo "update: ${deploy_ref_reason}" >&2
@@ -66,10 +66,19 @@ if ! deploy_ref_resolve "$ref"; then
 fi
 target_sha="$deploy_ref_sha"
 
+if ! deploy_ref_check_rollback "$ref" "$target_sha" "$STAMP_FILE"; then
+	echo "update: ${deploy_ref_reason}" >&2
+	if [ "${MCSD_ALLOW_ROLLBACK:-}" != "1" ]; then
+		echo "  To deploy it anyway, set MCSD_ALLOW_ROLLBACK=1." >&2
+		exit 1
+	fi
+	echo "update: MCSD_ALLOW_ROLLBACK=1 is set -- deploying it anyway." >&2
+fi
+
 scripts/deploy_preflight.sh "$ref" "$target_sha"
 
 # ── 2. Move the checkout to the ref ──────────────────────────────────────────
-echo "update: checking out ${ref} (${target_sha:0:7}) on 'main'..."
+echo "update: checking out ${ref} (${target_sha:0:7})..."
 if ! deploy_ref_checkout "$target_sha"; then
 	echo "update: ${deploy_ref_reason}" >&2
 	exit 1
@@ -82,7 +91,7 @@ build_worker=0
 
 head_sha="$(git rev-parse HEAD)"
 
-# The version the relay and worker builds stamp. A release's is its tag: `git
+# The version every component's build stamps. A release's is its tag: `git
 # describe` names the newest tag on the commit, which can be another one.
 if [ "$ref" = "main" ]; then
 	build_version="$(git describe --tags --always 2>/dev/null || echo 0.0.0-dev)"
@@ -221,7 +230,7 @@ project="$(scripts/compose_project.sh)"
 
 if [ "$build_api" -eq 1 ]; then
 	echo "update: building api..."
-	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host -t ${project}-api:dev -f api/Dockerfile ."
+	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-api:dev -f api/Dockerfile ."
 fi
 
 if [ "$build_relay" -eq 1 ]; then

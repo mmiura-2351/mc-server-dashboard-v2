@@ -106,14 +106,16 @@ push (Section 4.3), and nothing that can drift out of step.
 
 Both `worker/cmd/worker/main.go` and `relay/cmd/relay/main.go` declare
 `var version = "0.0.0-dev"`, overridden at build time via
-`go build -ldflags "-X main.version=<tag>"`. The Dockerfiles accept a
+`go build -ldflags "-X main.version=<tag>"`. `api/Dockerfile` puts the
+version in the `MCSD_VERSION` environment variable instead, which the API
+reports at `GET /api/version`. All three Dockerfiles accept a
 `VERSION` build arg (defaulting to `0.0.0-dev`), and `make build`,
 `scripts/update.sh`, and `scripts/deploy.sh` pass
 `git describe --tags --always` as that arg. A deploy of a release
 (`REF=vX.Y.Z`) passes the tag itself, because `git describe` names the newest
 tag on the commit, which can be another one. A plain `go build` without
-`-ldflags` (or a compose build without the arg) keeps the `0.0.0-dev`
-fallback, which is correct for local development.
+`-ldflags`, an API run from source, or a compose build without the arg keeps
+the `0.0.0-dev` fallback, which is correct for local development.
 
 `make update` and `make deploy` fetch the tags from origin before they build
 (`scripts/deploy_ref.sh`), so a build at a tagged commit takes the tag as its
@@ -173,8 +175,16 @@ runs on push of any `v*` tag. To cut a release:
    ```
 
    While no final release exists, the tag's message is the release body
-   (Section 3): write the notes in a file and tag with `-F <file>` in place of
-   `-m "vX.Y.Z"`.
+   (Section 3). Write the notes in a file, and tag with this command in place
+   of the `git tag` line above:
+
+   ```sh
+   git tag -a --cleanup=verbatim vX.Y.Z -F <file> origin/main
+   ```
+
+   `--cleanup=verbatim` keeps the file as written. Without it, git drops every
+   line that starts with `#` as a comment, and with them every Markdown
+   heading in the notes.
 
    The pre-push hook does not run `make check` for a push that updates only
    tags, such as this one or the deletion in step 4: the gate tests the
@@ -205,6 +215,13 @@ For a critical bug in a released version, a hotfix branched from the release tag
 is acceptable instead of the normal flow from the main branch: branch from
 `vX.Y.Z`, commit the fix, release as `vX.Y.(Z+1)`, and merge the fix back into
 the main line.
+
+`make update REF=vX.Y.(Z+1)` deploys the hotfix tag, which `main`'s history
+does not contain, on a detached HEAD ([`DEPLOYMENT.md`](DEPLOYMENT.md)
+Section 9, "Deploying a release"). On a host that follows `main`, the hotfix
+undoes every change `main` made since `vX.Y.Z`. The deploy refuses it there as a
+rollback only when one of those changes is a migration
+([`DEPLOYMENT.md`](DEPLOYMENT.md) Section 9, "Rolling back a release").
 
 ## 6. Open decisions
 

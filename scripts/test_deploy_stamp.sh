@@ -73,7 +73,8 @@ make_fixture() {
 	git -C "$dir" config user.name "Test"
 	printf '#!/bin/sh\necho "$*" > "${MOCK_PREFLIGHT_ARGS:-/dev/null}"\n' > "$dir/scripts/deploy_preflight.sh"
 	chmod +x "$dir/scripts/deploy_preflight.sh"
-	cp "$SCRIPTS_DIR/compose_project.sh" "$SCRIPTS_DIR/api_url.sh" "$SCRIPTS_DIR/deploy_ref.sh" "$dir/scripts/"
+	cp "$SCRIPTS_DIR/compose_project.sh" "$SCRIPTS_DIR/api_url.sh" "$SCRIPTS_DIR/deploy_ref.sh" \
+		"$SCRIPTS_DIR/deploy_status.sh" "$dir/scripts/"
 	printf 'name: mcsd\nservices: {}\n' > "$dir/compose.yaml"
 	printf 'API_HTTP_PORT=8000\n' > "$dir/.env"
 	echo v1 > "$dir/api/main.py"
@@ -137,6 +138,7 @@ advance() {
 	git clone -q -b main "$base/origin.git" "$work"
 	git -C "$work" config user.email "test@example.com"
 	git -C "$work" config user.name "Test"
+	mkdir -p "$(dirname "$work/$path")"
 	echo "$content" > "$work/$path"
 	git -C "$work" add -A
 	git -C "$work" commit -q -m "change $path"
@@ -180,6 +182,18 @@ run_update() {
 	local base="$1"
 	shift
 	run_script "$base" "$UPDATE_SCRIPT" "$@"
+}
+
+# Run `make status` in a fixture, outside the enclosing gate's make so it is not
+# that make's sub-make. Captures stdout+stderr in `output`.
+#   run_status <base>
+run_status() {
+	local base="$1"
+	output="$(
+		cd "$base/repo" || exit 99
+		env -u MAKEFLAGS -u MAKELEVEL PATH="$base/bin:$PATH" MOCK_LOG="$base/docker.log" \
+			make -f "$MAKEFILE" status 2>&1
+	)"
 }
 
 head_sha()  { git -C "$1/repo" rev-parse HEAD; }
@@ -356,6 +370,9 @@ echo "=== deploy stamp semantics (update.sh / deploy.sh) ==="
 		fail_test "failed compose up: health record survived as '$(health_of "$base")'"
 	fi
 	assert_output_contains "failed compose up: says what it cleared" "$STAMP"
+	run_status "$base"
+	assert_output_contains "failed compose up: make status says the deployed revision is unknown" \
+		"Deployed: unknown (no usable $STAMP)"
 
 	# ... and the next run rebuilds everything off that cleared stamp.
 	run_update "$base"
@@ -381,6 +398,11 @@ echo "=== deploy stamp semantics (update.sh / deploy.sh) ==="
 		fail_test "failed build: expected a non-zero exit, got 0 -- $output"
 	fi
 	assert_stamp "$base" "$seed" "failed build: the still-running revision stays stamped"
+	# The update moved the checkout before the build failed: HEAD is the new
+	# commit, and the stack still runs the stamped one.
+	run_status "$base"
+	assert_output_contains "failed build: make status names the stamped revision, not HEAD" \
+		"Deployed: main at ${seed:0:7} (${seed:0:7}), post-deploy healthcheck ok"
 	rm -rf "$base"
 }
 
@@ -718,12 +740,17 @@ done
 # --- 20. A release tag on the stamped commit still rebuilds every component --
 # The stack runs the tag's commit already, deployed from main and verified, so
 # its images carry a bare SHA as their version. Deploying the tag rebuilds all
-# three, the relay and the worker with the tag as their version.
+# three, the relay and the worker with the tag as their version. Until then
+# `make status` reads that stack as main's, not as the release.
 {
 	base="$(make_fixture)"
-	seed_stamp "$base" "$(head_sha "$base")"
+	seed="$(head_sha "$base")"
+	seed_stamp "$base" "$seed"
 	git -C "$base/repo" tag -a v0.1.0 -m v0.1.0
 	git -C "$base/repo" push -q origin v0.1.0
+	run_status "$base"
+	assert_output_contains "tag on the stamped commit: make status reads the stack as main's" \
+		"Deployed: main at v0.1.0 (${seed:0:7}), post-deploy healthcheck ok"
 	run_update "$base" REF=v0.1.0
 
 	if [ "$exit_code" -eq 0 ]; then
@@ -772,24 +799,31 @@ done
 # --- 22. A release builds with its own tag as VERSION, not git describe's -----
 # Two tags on one commit: `git describe` names the newer, v0.1.0, but the deploy
 # is of v0.1.0-rc.1. The tagger dates are pinned so the order is not a race.
-{
+# Both scripts pass the tag to every component's build, the api's included.
+# `make status` names the release deployed too.
+for script in "$UPDATE_SCRIPT" "$DEPLOY_SCRIPT"; do
+	name="$(basename "$script")"
 	base="$(make_fixture)"
-	seed_stamp "$base" "$(head_sha "$base")"
+	seed="$(head_sha "$base")"
+	seed_stamp "$base" "$seed"
 	GIT_COMMITTER_DATE="2026-12-01T00:00:00Z" git -C "$base/repo" tag -a v0.1.0-rc.1 -m v0.1.0-rc.1
 	GIT_COMMITTER_DATE="2026-12-02T00:00:00Z" git -C "$base/repo" tag -a v0.1.0 -m v0.1.0
 	git -C "$base/repo" push -q origin v0.1.0-rc.1 v0.1.0
-	run_update "$base" REF=v0.1.0-rc.1
+	run_script "$base" "$script" REF=v0.1.0-rc.1
 
-	for component in relay worker; do
+	for component in api relay worker; do
 		case "$docker_log" in
 			*"--build-arg VERSION=v0.1.0-rc.1 -t mcsd-${component}:dev"*)
-				ok "two tags on one commit: ${component} is built with VERSION=v0.1.0-rc.1" ;;
+				ok "$name, two tags on one commit: ${component} is built with VERSION=v0.1.0-rc.1" ;;
 			*)
-				fail_test "two tags on one commit: ${component} is not built with VERSION=v0.1.0-rc.1 -- $docker_log" ;;
+				fail_test "$name, two tags on one commit: ${component} is not built with VERSION=v0.1.0-rc.1 -- $docker_log" ;;
 		esac
 	done
+	run_status "$base"
+	assert_output_contains "$name, two tags on one commit: make status names v0.1.0-rc.1" \
+		"Deployed: v0.1.0-rc.1 (${seed:0:7}), post-deploy healthcheck ok"
 	rm -rf "$base"
-}
+done
 
 # --- 23. A failed release healthcheck names the re-run that rebuilds nothing --
 # A bare `make update` would deploy main instead. The re-run the message names
@@ -821,6 +855,120 @@ for script in "$UPDATE_SCRIPT" "$DEPLOY_SCRIPT"; do
 		*) ok "$name, then make update REF=v0.1.0: builds nothing" ;;
 	esac
 	assert_output_contains "$name, then make update REF=v0.1.0: re-starts and re-checks" "restarting and re-verifying"
+	rm -rf "$base"
+done
+
+# ---------------------------------------------------------------------------
+echo
+echo "=== a hotfix tag, and a rollback ==="
+
+# Cut a hotfix: a commit on <from-tag>, tagged <tag>. Only the tag is pushed,
+# so origin/main's history does not contain it.
+#   hotfix_release <base> <from-tag> <path> <content> <tag>
+hotfix_release() {
+	local base="$1" from="$2" path="$3" content="$4" tag="$5" work="$base/hotfix"
+	rm -rf "$work"
+	git clone -q "$base/origin.git" "$work"
+	git -C "$work" config user.email "test@example.com"
+	git -C "$work" config user.name "Test"
+	git -C "$work" checkout -q --detach "$from"
+	echo "$content" > "$work/$path"
+	git -C "$work" add -A
+	git -C "$work" commit -q -m "hotfix $path"
+	git -C "$work" tag -a "$tag" -m "$tag"
+	git -C "$work" push -q origin "$tag"
+}
+
+# --- 24. A release tag origin/main does not contain deploys on a detached HEAD
+# A hotfix of v0.1.0, cut after main moved on: `main` cannot move to it. The
+# repository's post-checkout hook is installed, which puts a checkout that
+# leaves `main` back on it unless the deploy overrides it for that checkout.
+{
+	base="$(make_fixture)"
+	mkdir -p "$base/hooks"
+	cp "$SCRIPTS_DIR/../.githooks/post-checkout" "$base/hooks/"
+	git -C "$base/repo" config core.hooksPath "$base/hooks"
+	advance "$base" relay/main.go v2
+	tag_release "$base" v0.1.0
+	seed_stamp "$base" "$(git -C "$base/work" rev-parse HEAD)"
+	advance "$base" api/main.py v3
+	hotfix_release "$base" v0.1.0 worker/main.go fix v0.1.1
+	hotfix_sha="$(git -C "$base/hotfix" rev-parse HEAD)"
+	run_update "$base" REF=v0.1.1
+
+	if [ "$exit_code" -eq 0 ]; then
+		ok "hotfix tag v0.1.1: exit 0"
+	else
+		fail_test "hotfix tag v0.1.1: expected exit 0, got $exit_code -- $output"
+	fi
+	if ! git -C "$base/repo" symbolic-ref --quiet HEAD > /dev/null &&
+		[ "$(head_sha "$base")" = "$hotfix_sha" ]; then
+		ok "hotfix tag v0.1.1: the checkout is on a detached HEAD at the tag's commit"
+	else
+		fail_test "hotfix tag v0.1.1: checkout is '$(git -C "$base/repo" symbolic-ref --quiet --short HEAD || echo detached)' at $(head_sha "$base"), expected detached at $hotfix_sha"
+	fi
+	assert_stamp "$base" "$hotfix_sha" "hotfix tag v0.1.1: stamps the tag's commit"
+	for component in relay worker; do
+		case "$docker_log" in
+			*"--build-arg VERSION=v0.1.1 -t mcsd-${component}:dev"*)
+				ok "hotfix tag v0.1.1: ${component} is built with VERSION=v0.1.1" ;;
+			*)
+				fail_test "hotfix tag v0.1.1: ${component} is not built with VERSION=v0.1.1 -- $docker_log" ;;
+		esac
+	done
+	run_status "$base"
+	assert_output_contains "hotfix tag v0.1.1: make status names v0.1.1" \
+		"Deployed: v0.1.1 (${hotfix_sha:0:7}), post-deploy healthcheck ok"
+	rm -rf "$base"
+}
+
+# --- 25. A rollback is refused, unless MCSD_ALLOW_ROLLBACK=1 ------------------
+# v0.1.0 adds a migration, v0.1.1 changes the relay only, v0.2.0 adds a second
+# migration, and the hotfix v0.1.2 of v0.1.1 lacks it. Refused before any build,
+# the checkout and the stamp left as they were: v0.1.0 over v0.1.1, an ancestor
+# with the same migrations, and v0.1.2 over v0.2.0, not an ancestor but without
+# 0002_b.py. The override deploys v0.1.2.
+for script in "$UPDATE_SCRIPT" "$DEPLOY_SCRIPT"; do
+	name="$(basename "$script")"
+	base="$(make_fixture)"
+	advance "$base" api/migrations/versions/0001_a.py a
+	tag_release "$base" v0.1.0
+	advance "$base" relay/main.go v2
+	tag_release "$base" v0.1.1
+	advance "$base" api/migrations/versions/0002_b.py b
+	tag_release "$base" v0.2.0
+	hotfix_release "$base" v0.1.1 worker/main.go fix v0.1.2
+	hotfix_sha="$(git -C "$base/hotfix" rev-parse HEAD)"
+	seed="$(head_sha "$base")"
+
+	for rollback in "v0.1.0 v0.1.1" "v0.1.2 v0.2.0"; do
+		ref="${rollback% *}"
+		over="${rollback#* }"
+		stamp="$(git -C "$base/work" rev-parse "${over}^{commit}")"
+		seed_stamp "$base" "$stamp"
+		run_script "$base" "$script" REF="$ref"
+
+		if [ "$exit_code" -ne 0 ] && [ -z "$docker_log" ]; then
+			ok "$name REF=$ref over $over: refused before any docker command"
+		else
+			fail_test "$name REF=$ref over $over: expected a refusal and no docker command, got exit $exit_code -- $docker_log -- $output"
+		fi
+		assert_output_contains "$name REF=$ref over $over: the refusal names the runbook" "DEPLOYMENT.md Section 9, \"Rolling back a release\""
+		assert_output_contains "$name REF=$ref over $over: the refusal names the override" "MCSD_ALLOW_ROLLBACK=1"
+		if [ "$(head_sha "$base")" = "$seed" ] && [ "$(stamp_of "$base")" = "$stamp" ]; then
+			ok "$name REF=$ref over $over: the checkout and the stamp are unchanged"
+		else
+			fail_test "$name REF=$ref over $over: HEAD is $(head_sha "$base") and the stamp '$(stamp_of "$base")', expected $seed and $stamp"
+		fi
+	done
+	assert_output_contains "$name REF=v0.1.2 over v0.2.0: the refusal names the missing migration" "api/migrations/versions/0002_b.py"
+
+	run_script "$base" "$script" REF=v0.1.2 MCSD_ALLOW_ROLLBACK=1
+	if [ "$exit_code" -eq 0 ] && [ "$(stamp_of "$base")" = "$hotfix_sha" ]; then
+		ok "$name REF=v0.1.2 over v0.2.0, MCSD_ALLOW_ROLLBACK=1: deploys it"
+	else
+		fail_test "$name REF=v0.1.2 over v0.2.0, MCSD_ALLOW_ROLLBACK=1: expected exit 0 and the stamp at $hotfix_sha, got $exit_code and '$(stamp_of "$base")' -- $output"
+	fi
 	rm -rf "$base"
 done
 

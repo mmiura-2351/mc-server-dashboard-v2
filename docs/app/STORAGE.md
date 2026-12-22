@@ -3115,12 +3115,13 @@ SeaweedFS's `-volume.minFreeSpace` and of the host check in DEPLOYMENT.md
 Section 5.
 
 **The SeaweedFS answer.** Its shape was read from the SeaweedFS source at tag
-4.55, the version `compose.yaml` pins: `DiskStatus` in `volume_server.pb.go`,
-written by the volume server's `statusHandler` with `encoding/json`. Tag 4.56
-has the same code. Two live answers had that shape: 4.41 on the canonical host,
-and 4.55 run on its own outside compose (2026-12-08). A full disk has not been
-probed. Every field is `omitempty`, and the volume server drops a failed statfs
-silently:
+4.55: `DiskStatus` in `volume_server.pb.go`, written by the volume server's
+`statusHandler` with `encoding/json`. Tag 4.56 has the same code, and so does
+4.57, the version `compose.yaml` pins (read 2026-12-22: the same `DiskStatus`
+fields and `statusHandler`). Two live answers had that shape: 4.41 on the
+canonical host, and 4.55 run on its own outside compose (2026-12-08). A full
+disk has not been probed. Every field is `omitempty`, and the volume server
+drops a failed statfs silently:
 
 - A full disk has `Bavail` 0, so `free` is missing. The probe reads that as 0
   free, not as a failure.

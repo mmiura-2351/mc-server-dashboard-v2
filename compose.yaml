@@ -113,6 +113,11 @@ services:
     command: ["alembic", "upgrade", "head"]
     environment:
       MCD_API_DATABASE__URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      # The api service's game-port range and relay switch: a migration that
+      # moves a server's game port picks from them, as the API's allocator does.
+      MCD_API_PORTS__RANGE_START: "${MCD_API_PORTS__RANGE_START:-25565}"
+      MCD_API_PORTS__RANGE_END: "${MCD_API_PORTS__RANGE_END:-25664}"
+      MCD_API_RELAY__ENABLED: "${MCD_API_RELAY__ENABLED:-false}"
     depends_on:
       db:
         condition: service_healthy
@@ -124,7 +129,7 @@ services:
     # CopyObject-heavy and small-object-heavy (thousands of region/.mca per world).
     # Pinned to an explicit version tag (never `latest`) so a rebuild is
     # reproducible.
-    image: chrislusf/seaweedfs:4.56
+    image: chrislusf/seaweedfs:4.57
     restart: unless-stopped
     logging: *bounded-logging
     # Gated behind the `object` compose profile so an fs-backend operator can drop
