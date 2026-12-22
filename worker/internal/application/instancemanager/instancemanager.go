@@ -4499,7 +4499,8 @@ func (m *Manager) handleTunnelDial(ctx context.Context, cmd session.Command) ses
 // be running locally, and a failed-stop orphan is refused as INVALID_STATE
 // rather than SERVER_NOT_FOUND — an orphan reaches this handler
 // because the API dispatches Open off an observed=running WRITE (the sink's hook
-// on an applied StatusChange(running), or a lifecycle convergence;
+// on an applied StatusChange(running), a lifecycle convergence, or the reopen
+// on a changed relay registration, which reads that write back;
 // servers/adapters/bedrock_tunnel_sync.py) and that dispatch is fire-and-forget,
 // so a stop whose driver Stop cannot confirm termination in the gap records the
 // orphan before the command lands: the API's cached running state does not move

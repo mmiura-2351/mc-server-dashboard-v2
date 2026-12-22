@@ -115,6 +115,39 @@ talking to that server, multiplexed by flow id).
    accepts a repeated presentation for as long as the tunnel is open
    API-side.
 
+The relay checks the token only at the hello (step 3). This is a contract: a
+bound tunnel stays bound until its connection closes or a takeover displaces
+it (Section 3.1), whatever happens to its token afterwards. Revoking a token
+therefore refuses the next dial but ends no connection. What ends a stopped
+server's tunnel is the Worker closing it: on `CloseBedrockTunnel`, and on its
+own as soon as it confirms the server's stop or sees it crash.
+
+**API restart.** The API keeps the tokens in process memory only, never in
+the database, the logs or the backups, so an API restart revokes them all. A
+connected tunnel stays up, by the contract above, and the new API process
+sends the Worker a new token. Which event sends it depends on the order of
+the two that follow the restart:
+
+- **The relay registers first.** The Worker's status resync then reports the
+  server `running`, and the API answers it with an `OpenBedrockTunnel` that
+  carries a new token.
+- **The resync comes first.** The API cannot open a tunnel then, as it has no
+  relay endpoint yet. When the relay's `Register` changes the stored
+  registration, the API sends the open of every server observed running with
+  a Bedrock port (RELAY.md Section 6).
+
+An `OpenBedrockTunnel` that differs from the Worker's tunnel only in its token
+replaces the token. A connected tunnel keeps its connection and its flows, so
+Bedrock players stay in the game, and its next redial presents the new token.
+A tunnel that is redialing, or whose dials are refused, dials again at once
+with the new token. Any other change (endpoint, port or CA) replaces the
+tunnel. A tunnel whose connection drops between the API's exit and the new
+token's arrival is refused until the token arrives: that is the later of the
+relay's next `Register` (every 60 s) and the Worker's control-plane reconnect
+(a backoff of up to 30 s). If that `Register` fails part way, or the reopen
+fails for one server, the token can instead wait for that server's next
+`running` report.
+
 Two obligations on the Worker's side of the connection (binding for the
 Worker implementation):
 
