@@ -50,6 +50,7 @@ import pytest
 from mc_server_dashboard_api.servers.adapters.author_directory import (
     IdentityAuthorDirectory,
 )
+from mc_server_dashboard_api.servers.adapters.file_store import StorageFileStoreAdapter
 from mc_server_dashboard_api.servers.application import files, platform_properties
 from mc_server_dashboard_api.servers.application.files import (
     MAX_EDIT_BYTES,
@@ -118,7 +119,13 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 )
 from mc_server_dashboard_api.storage.adapters.fs import _write_tar_gz
 from mc_server_dashboard_api.storage.domain.errors import PathTraversalError
+from mc_server_dashboard_api.storage.domain.value_objects import (
+    CommunityId as StorageCommunityId,
+)
 from mc_server_dashboard_api.storage.domain.value_objects import RelPath
+from mc_server_dashboard_api.storage.domain.value_objects import (
+    ServerId as StorageServerId,
+)
 from tests import gzip_shapes
 from tests.identity.fakes import FakeUnitOfWork as IdentityFakeUnitOfWork
 from tests.servers import archive_cap_shapes
@@ -129,10 +136,13 @@ from tests.servers.executor_starvation import (
 )
 from tests.servers.fakes import FakeControlPlane, FakeUnitOfWork
 from tests.servers.streamed_upload import FaultingSpool, ThreadRecordingSpool
+from tests.storage.conftest import build_harness
 from tests.storage.helpers import (
     INVALID_SPARSE_LAYOUTS,
     SPARSE_EXTENSION_CUTS,
+    drain,
     tar_cut_in_a_sparse_extension_block,
+    tar_stream,
     tar_with_an_invalid_sparse_layout,
 )
 
@@ -3258,6 +3268,104 @@ async def test_list_dir_running_passes_truncated_flag_through() -> None:
     )
     assert [e.name for e in listing.entries] == ["world"]
     assert listing.truncated is True
+
+
+class _ListsAWorkingDir(FakeControlPlane):
+    """A Worker that lists a real working dir as its raw directory read does."""
+
+    def __init__(self, working_dir: Path) -> None:
+        super().__init__()
+        self.working_dir = working_dir
+
+    async def list_files(
+        self, *, worker_id: WorkerId, server_id: ServerId, rel_path: str
+    ) -> CommandOutcome:
+        entries = tuple(
+            OutcomeFileEntry(
+                name=child.name,
+                kind=FileEntryKind.DIRECTORY if child.is_dir() else FileEntryKind.FILE,
+                size=0 if child.is_dir() else child.stat().st_size,
+            )
+            for child in (self.working_dir / rel_path).iterdir()
+        )
+        return CommandOutcome(
+            status=CommandStatus.OK,
+            listing=OutcomeFileListing(entries=entries, truncated=False),
+        )
+
+
+async def test_list_dir_running_lists_a_made_folder_as_at_rest(
+    tmp_path: Path,
+) -> None:
+    """A running listing holds the names the at-rest listing holds.
+
+    On the object store a folder made through the files API is kept as a
+    ``.dir`` marker, which the hydrate carries to the Worker as a file. The
+    Worker's working dir here is that hydrate unpacked, with the generation
+    marker the Worker stamps at its root.
+    """
+
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    cid, sid = CommunityId(community), ServerId(server_id)
+    stored = (StorageCommunityId(community), StorageServerId(server_id))
+    storage = build_harness("object", tmp_path).storage
+    handle = await storage.begin_snapshot(*stored)
+    await storage.write_snapshot(handle, tar_stream({"eula.txt": b"eula=true\n"}))
+    await storage.commit_snapshot(handle)
+    store = StorageFileStoreAdapter(storage=storage)
+    uow = FakeUnitOfWork()
+    _seed(
+        uow,
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.STOPPED,
+            observed=ObservedState.STOPPED,
+        ),
+    )
+    await MakeDir(uow=uow, file_store=store)(
+        community_id=cid, server_id=sid, rel_path="folder"
+    )
+    await WriteFile(uow=uow, control_plane=FakeControlPlane(), file_store=store)(
+        community_id=cid,
+        server_id=sid,
+        rel_path="folder/random.bin",
+        content=b"\x00" * 16,
+    )
+    working_dir = tmp_path / "working"
+    hydrate = await drain(storage.open_hydrate_source(*stored))
+    with tarfile.open(fileobj=io.BytesIO(hydrate)) as tar:
+        tar.extractall(working_dir, filter="data")
+    (working_dir / ".mcsd_generation").write_bytes(b"2\n")
+    list_dir = ListDir(
+        uow=uow, control_plane=_ListsAWorkingDir(working_dir), file_store=store
+    )
+
+    async def names() -> dict[str, list[str]]:
+        return {
+            path: sorted(
+                e.name
+                for e in (
+                    await list_dir(community_id=cid, server_id=sid, rel_path=path)
+                ).entries
+            )
+            for path in (".", "folder")
+        }
+
+    at_rest = await names()
+    _seed(
+        uow,
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.RUNNING,
+            observed=ObservedState.RUNNING,
+            worker=uuid.uuid4(),
+        ),
+    )
+
+    assert at_rest == {".": ["eula.txt", "folder"], "folder": ["random.bin"]}
+    assert await names() == at_rest
 
 
 async def test_list_dir_running_disconnected_worker_raises_unavailable() -> None:
