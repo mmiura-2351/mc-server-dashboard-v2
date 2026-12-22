@@ -2273,7 +2273,11 @@ after the fetch, before the preflight and any build:
   from `v0.2.0`;
 - a target that lacks a migration file of `api/migrations/versions/` that
   revision has, whatever lies between them, such as a hotfix of an earlier
-  release over a stack built from `main`. The refusal lists the files.
+  release over a stack built from a `main` that has added a migration since
+  that release. The refusal lists the files.
+
+A hotfix over a stack built from a `main` that has added no migration since the
+release is not refused, and it undoes every change `main` made since.
 
 Migrations are forward-only. `migrate` runs `alembic upgrade head`, which fails
 in an image that lacks a revision the database has applied (`Can't locate

@@ -208,10 +208,10 @@ the main line.
 
 `make update REF=vX.Y.(Z+1)` deploys the hotfix tag, which `main`'s history
 does not contain, on a detached HEAD ([`DEPLOYMENT.md`](DEPLOYMENT.md)
-Section 9, "Deploying a release"). A host whose deployed revision has a
-migration the hotfix lacks, such as one that follows `main`, refuses it as a
-rollback ([`DEPLOYMENT.md`](DEPLOYMENT.md) Section 9, "Rolling back a
-release").
+Section 9, "Deploying a release"). On a host that follows `main`, the hotfix
+undoes every change `main` made since `vX.Y.Z`. The deploy refuses it there as a
+rollback only when one of those changes is a migration
+([`DEPLOYMENT.md`](DEPLOYMENT.md) Section 9, "Rolling back a release").
 
 ## 6. Open decisions
 
