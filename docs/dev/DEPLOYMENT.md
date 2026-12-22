@@ -3290,10 +3290,10 @@ into `.pre-restore-<time>`, which neither SeaweedFS nor the API reads, prints
 that name, and unpacks the archive as root with the owners it recorded. It
 starts SeaweedFS again and prints `storage restored` only when the unpack
 succeeded. Set `BACKUP_DIR` and `STORE` as for the backup. Before you run the
-block, run `date -u +%Y%m%dT%H%M%SZ` and note the time it prints where a
-dropped session does not lose it: after a drop, it tells this run's
-`.pre-restore-<time>` from an older one (below). For the `fs` backend, drop
-`seaweedfs` from the first line and leave out the line that starts it:
+block, run `date -u +%Y%m%dT%H%M%SZ` and note down, outside the session, the
+time it prints: after a drop, it tells this run's `.pre-restore-<time>` from an
+older one (below). For the `fs` backend, drop `seaweedfs` from the first line
+and leave out the line that starts it:
 
 ```sh
 docker compose stop api worker seaweedfs &&
@@ -3377,9 +3377,9 @@ stops as below. Then it moves everything in the scratch root into
 unpacks the archive as root with the owners it recorded. It prints
 `scratch restored` only when the unpack succeeded. Set `BACKUP_DIR` and
 `SCRATCH` as for the backup. Before you run the block, run
-`date -u +%Y%m%dT%H%M%SZ` and note the time it prints where a dropped session
-does not lose it: after a drop, it tells this run's `.pre-restore-<time>` from
-an older one (below):
+`date -u +%Y%m%dT%H%M%SZ` and note down, outside the session, the time it
+prints: after a drop, it tells this run's `.pre-restore-<time>` from an older
+one (below):
 
 ```sh
 docker compose stop api worker &&
