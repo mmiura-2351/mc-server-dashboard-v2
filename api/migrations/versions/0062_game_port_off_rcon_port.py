@@ -7,15 +7,14 @@ that port, but a row that got it earlier keeps it.
 
 The upgrade moves that row (``UNIQUE(game_port)`` admits at most one) by the
 allocator's rule: the lowest port of ``ports.range_start`` ..
-``ports.range_end``, read from the configuration as the API reads it, that no
-other server holds and that is neither 25575 nor one of the relay's host binds
-``relay.game_port`` and ``relay.tunnel_port``. The relay binds are skipped
-whether or not the relay is enabled: the bundled ``migrate`` service is not
-given ``relay.enabled``, and a skipped port only narrows the choice. The port
-and the rule are written out here, so the migration does not change when the
-app's do. When no port is free the upgrade raises and changes nothing. It logs
-a WARNING naming the server and both ports. The server's next start or restart
-writes the new port into its ``server.properties``.
+``ports.range_end`` that no other server holds and that is neither 25575 nor,
+when ``relay.enabled``, one of the relay's host binds ``relay.game_port`` and
+``relay.tunnel_port``. The settings are read from the configuration as the API
+reads them. The port and the rule are written out here, so the migration does
+not change when the app's do. When no port is free the upgrade raises and
+changes nothing. It logs a WARNING naming the server and both ports. The
+server's next start or restart writes the new port into its
+``server.properties``.
 
 Downgrade changes nothing: putting the server back on 25575 would restore the
 conflict.
@@ -59,7 +58,9 @@ def upgrade() -> None:
     server_id, name = row
     settings = load_settings(_resolve_config_file())
     start, end = settings.ports.range_start, settings.ports.range_end
-    reserved = {_RCON_PORT, settings.relay.game_port, settings.relay.tunnel_port}
+    reserved = {_RCON_PORT}
+    if settings.relay.enabled:
+        reserved |= {settings.relay.game_port, settings.relay.tunnel_port}
     taken = set(
         bind.execute(
             text("SELECT game_port FROM server WHERE game_port IS NOT NULL")

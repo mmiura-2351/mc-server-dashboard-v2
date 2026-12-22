@@ -1647,11 +1647,11 @@ could assign it, which put a server's game listener and RCON on one port.
 The upgrade's `migrate` step moves such a server (at most one: game ports are
 unique) by the allocator's rule: to the lowest port of
 `ports.range_start..ports.range_end` that no other server holds, other than
-25575 and the relay's host binds 25565 and 25665, which it skips whether or
-not the relay is on. This `compose.yaml` gives `migrate` the same
-`MCD_API_PORTS__RANGE_START` and `MCD_API_PORTS__RANGE_END` as `api`, so the
-new port is in the range the API allocates from. It logs the server's name and
-id and both ports, which `docker compose logs migrate` shows:
+25575 and, when the relay is on, its host binds 25565 and 25665. This
+`compose.yaml` gives `migrate` the same `MCD_API_PORTS__RANGE_START`,
+`MCD_API_PORTS__RANGE_END` and `MCD_API_RELAY__ENABLED` as `api`, so it picks
+the port the API would. It logs the server's name and id and both ports, which
+`docker compose logs migrate` shows:
 
 ```
 Moved server 'survival' (<id>) from game port 25575, the RCON port, to 25576; it listens there from its next start or restart

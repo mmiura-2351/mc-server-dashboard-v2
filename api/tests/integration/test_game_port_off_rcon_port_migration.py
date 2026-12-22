@@ -4,7 +4,7 @@ Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5). Verifies that:
 
 - upgrade moves a server on 25575 to the port the allocator would pick, the
-  relay's binds skipped although the relay is off, and logs the move;
+  relay's binds skipped only when the relay is on, and logs the move;
 - upgrade refuses, and changes nothing, when the range has no free port;
 - the moved server's next start seeds its new port and the RCON port.
 """
@@ -121,12 +121,22 @@ async def _revision(engine: AsyncEngine) -> str:
         return str(await conn.scalar(text("SELECT version_num FROM alembic_version")))
 
 
+@pytest.mark.parametrize(
+    ("relay_enabled", "expected"),
+    [("false", 25565), ("true", 25576)],
+    ids=["relay off", "relay on"],
+)
 async def test_upgrade_moves_the_server_to_the_allocators_port(
-    engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+    engine: AsyncEngine,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    relay_enabled: str,
+    expected: int,
 ) -> None:
-    # 25566..25574 held and 25565 free: the relay's game bind is skipped although
-    # the migration's configuration has the relay off, so the pick is 25576.
+    # 25566..25574 held and 25565 free: the relay's game bind 25565 is skipped
+    # only when the relay is on.
     assert _DB_URL is not None
+    monkeypatch.setenv("MCD_API_RELAY__ENABLED", relay_enabled)
     async with engine.begin() as conn:
         community_id = await _insert_community(conn)
         others = {
@@ -138,11 +148,11 @@ async def test_upgrade_moves_the_server_to_the_allocators_port(
     with caplog.at_level(logging.WARNING):
         await upgrade_to(_MIGRATION, _DB_URL)
 
-    assert await _ports(engine) == {**others, moved: 25576}
+    assert await _ports(engine) == {**others, moved: expected}
     assert any(
         str(moved) in record.getMessage()
         and "25575" in record.getMessage()
-        and "25576" in record.getMessage()
+        and str(expected) in record.getMessage()
         for record in caplog.records
         if record.levelno == logging.WARNING
     )
@@ -191,6 +201,6 @@ async def test_next_start_after_the_upgrade_seeds_the_new_port(
     )(community_id=CommunityId(community_id), server_id=ServerId(moved))
 
     assert control_plane.start_server_properties_seed == new_server_properties(
-        game_port=25566, rcon_password="injected"
+        game_port=25565, rcon_password="injected"
     )
     assert b"\nrcon.port=25575\n" in control_plane.start_server_properties_seed
