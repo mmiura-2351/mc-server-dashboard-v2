@@ -1822,6 +1822,15 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   drained shows a `drained` tag beside its status and offers Undrain (#4804).
   A Worker with no cap (`max_servers` 0) shows its load as `assigned / ∞`, on
   this page and in the Overview's fleet table (#4540).
+  Above the table, "API version: <version>" from `GET /version` (Section 2.4),
+  polled with the table. A Worker is marked "not the API's release" beside its
+  version when its version and the API's are both release tags (`vX.Y.Z` or
+  `vX.Y.Z-rc.N`) and differ. Only a release deploy stamps a bare tag, and it
+  rebuilds every component. A build of `main` reads `<tag>-N-g<sha>`, so the
+  components a selective rebuild leaves on different commits are not marked
+  ([`RELEASING.md`](../dev/RELEASING.md) Section 4.1). While the API's version
+  loads, or when its first load fails, the line is absent and nothing is
+  marked; a failed refresh keeps the last version.
 - **Versions**: per-type catalog freshness, refresh button (all or one type);
   JAR pool stats + GC trigger showing reclaimed bytes. A pass that could not
   delete some JARs names their count in an error toast; a `409
