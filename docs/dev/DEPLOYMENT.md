@@ -3935,8 +3935,9 @@ arrives cannot reconnect until it does, and Bedrock players cannot join that
 server until then, up to about 60 s after the API is back
 ([`../app/BEDROCK_TUNNEL.md`](../app/BEDROCK_TUNNEL.md) Section 3). If the
 new API process cannot send the tokens at the relay's first registration, for
-instance on a database error, it sends them at the relay's next one: within
-about 30 s when that registration failed, and 60 s later when it succeeded.
+instance when the database fails or is slow, it sends them at the relay's next
+one: within about 30 s when that registration failed, and 60 s later when it
+succeeded.
 
 The grace is per-action:
 

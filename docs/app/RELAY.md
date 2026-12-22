@@ -332,7 +332,11 @@ service RelayService {
   (BEDROCK_TUNNEL.md Section 3). A failure there does not fail the `Register`.
   Later `Register` calls send the opens again until one call has sent them
   all, so a `Register` that fails or runs past its deadline, or an open that
-  fails, delays them only to the relay's next `Register`.
+  fails, delays them only to the relay's next `Register`. The API gives the
+  opens 5 s from the start of the `Register`, half the relay's 10 s deadline,
+  and then stops them and answers: a database too slow to send them all must
+  not fail every `Register` and leave a relay that has just started without
+  its `base_domain`.
 - **`ResolveJoin`** — the per-connection routing decision described in
   Section 4. Request: `{slug, player_ip, intent: STATUS|LOGIN}`. Response:
   `{decision: TUNNEL|STOPPED|NOT_FOUND, token, server_id}` (`server_id` set

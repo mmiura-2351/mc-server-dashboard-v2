@@ -30,7 +30,8 @@ class BedrockTunnelReopener(abc.ABC):
         moved to another Worker or port) is skipped: the write that changed it
         drives its own open or close. Returns only when every listed server
         was handled; raises when the listing or any server failed, so that
-        the caller calls it again.
+        the caller calls it again. The caller may also cancel a call that
+        takes too long, and calls it again later.
         """
 
 
