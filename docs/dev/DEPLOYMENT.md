@@ -2428,9 +2428,11 @@ diff from a revision that has stopped running:
 | `.last-deploy-health` | whether that revision then passed `/api/healthz` — `ok` or `failed` | after the healthcheck resolves |
 | `.last-deploy-version` | the release tag every image of that stack was built from, each with `VERSION=<tag>` | with the stamp, by a deploy with `REF=<tag>`; a deploy of `main` removes it |
 
-The version record names a release only. A deploy of `main` rebuilds only
-what changed, so its images can come from several commits, and it removes the
-record rather than let a release deploy take that stack for the release.
+The version record names a release only. A deploy of `main` removes it rather
+than let a release deploy take that stack for the release: `make update` of
+`main` rebuilds only what changed, so its images can come from several
+commits, and `make deploy` of `main` builds all three with `git describe`, not
+the tag.
 
 `make status` prints what the records say, above its live `API healthcheck`
 line:

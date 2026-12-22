@@ -115,16 +115,17 @@ reports at `GET /api/version`. All three Dockerfiles accept a
 commits past `v0.1.0`, and `v0.1.0-0-g1a2b3c4` on the tagged commit itself. A
 deploy of a release (`REF=vX.Y.Z`) passes the tag itself, because `git
 describe` names the newest tag on the commit, which can be another one. So
-only a release deploy stamps a bare tag, and it rebuilds every component. A
-deploy of `main` rebuilds only what changed, so a bare tag there would make
-one image read as a release its neighbours were not built from. A plain
+only a release deploy stamps a bare tag, and it rebuilds every component.
+`make update` of `main` rebuilds only what changed, so a bare tag there would
+make one image read as a release its neighbours were not built from. A plain
 `go build` without `-ldflags`, an API run from source, or a compose build
 without the arg keeps the `0.0.0-dev` fallback, which is correct for local
 development.
 
 `make update` and `make deploy` fetch the tags from origin before they build
-(`scripts/deploy_ref.sh`), so a build of `main` names the latest tag in its
-version rather than a bare SHA. `make update REF=vX.Y.Z` deploys that release
+(`scripts/deploy_ref.sh`), so a build of `main` names the nearest tag in
+`main`'s history rather than a bare SHA. A hotfix tag is not on that history,
+so a build of `main` never names it. `make update REF=vX.Y.Z` deploys that release
 instead of `main` and rebuilds every component from it, unless the stack
 already runs that release ([`DEPLOYMENT.md`](DEPLOYMENT.md) Section 9).
 
