@@ -412,6 +412,19 @@ def gh_invocations(command: str, backticks: bool) -> list[list[str]]:
     return calls
 
 
+def flag_values(args: list[str], flags: tuple[str, ...]) -> list[str]:
+    """Values given to any of ``flags``, as ``--flag value`` or ``--flag=value``."""
+    values = []
+    for index, arg in enumerate(args):
+        if arg in flags and index + 1 < len(args):
+            values.append(args[index + 1])
+        else:
+            for flag in flags:
+                if flag.startswith("--") and arg.startswith(flag + "="):
+                    values.append(arg[len(flag) + 1 :])
+    return values
+
+
 def csv_record(value: str) -> list[str]:
     """The fields of ``value``, as gh reads the value of a flag that takes a list,
     such as ``--label``: the first record of Go's ``encoding/csv``.
@@ -524,7 +537,14 @@ def adds_approved(args: list[str], command: list[int]) -> bool:
     if words[:1] and words[0] in ("issue", "pr") and words[1:2]:
         if words[1] in ("create", "new", "edit"):
             rest = [arg for index, arg in enumerate(args) if index not in command]
-            if APPROVED in (label.strip().lower() for label in added_labels(rest)):
+            labels = added_labels(rest)
+            # The shell drops an empty unquoted ``$(...)`` or ``$VAR``, which the
+            # guard reads as a word, so gh may pair a flag with the word after
+            # the one the guard pairs it with. So a label flag paired with the
+            # next word as written counts too, whatever stands before it.
+            for value in flag_values(args, LABEL_FLAGS):
+                labels += value.split(",")
+            if APPROVED in (label.strip().lower() for label in labels):
                 return True
     if words[:1] == ["api"]:
         for value in api_call(args, command[0])[1]:
@@ -977,6 +997,9 @@ CASES = [
     ("gh issue edit 3 --add-label '\"approved\"'", True, True),
     ('gh issue edit 3 --add-label "approved\nbug"', False, True),
     ('gh issue edit 3 --add-label "approved\nbug"', True, True),
+    # The shell drops an empty ``$(...)``: gh reads ``-b -t --label approved``.
+    ("gh issue create -t x -b $(true) -t --label approved", False, True),
+    ("gh pr create -t x -b $(true) -t --label approved", True, True),
     (
         'gh api repos/o/r/issues/5/comments -f body="see github.com/o/r/issues"',
         True,
