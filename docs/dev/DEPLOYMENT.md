@@ -3115,9 +3115,13 @@ directory:
   entries in it hold what the store does not (below).
 
 Back up the database with a logical dump, archive the storage volume, and copy
-the scratch entries below, with the `api` service stopped for all three. The API
-is the only client of the database and the only component that writes the store,
-and with it stopped no server is started, hydrated or snapshotted, so the dump,
+the scratch entries below, with the `api` service stopped for all three, and
+`seaweedfs` too for the object backend. The API is the only client of the
+database and of the store, and with it stopped no server is started, hydrated or
+snapshotted. SeaweedFS still rewrites its own files with no client: its metadata
+in the minutes after a write, and a volume whenever its periodic vacuum
+compacts one. A vacuum during the archive fails the `tar`, and the archive it
+leaves restores with objects that no longer read. With both stopped, the dump,
 the archive and the scratch copy are taken at one point in time. Restoring all
 three from that run gives back the system as it stood then. Leave the scratch
 dir out and a Worker that kept a later working set boots it over the restored
@@ -3136,8 +3140,9 @@ storage volume: `mcsd_seaweedfs-data` for the default object backend, or
 `mcsd_api-storage` for the `fs` backend. `SCRATCH` is your `MCSD_SCRATCH_DIR`,
 and `KEEP` lists the scratch directories to keep (below). The steps are chained
 with `&&`, so the first one that fails stops the rest, and the last line starts
-the API again either way. The backup is whole only when it ends with
-`backup complete`:
+SeaweedFS and the API again either way. For the `fs` backend, drop `seaweedfs`
+from the `docker compose stop` line and from the last line. The backup is whole
+only when it ends with `backup complete`:
 
 ```sh
 BACKUP_DIR=/mnt/backup/mcsd    # absolute, outside the checkout
@@ -3145,7 +3150,7 @@ STORE=mcsd_seaweedfs-data      # mcsd_api-storage for the fs backend
 SCRATCH=/opt/mcsd/scratch      # your MCSD_SCRATCH_DIR
 KEEP=""                        # scratch directories to keep (below)
 mkdir -p "$BACKUP_DIR" &&
-  docker compose stop api &&
+  docker compose stop api seaweedfs &&
   docker compose exec -T db pg_dump -U mcsd -d mcsd > "$BACKUP_DIR/backup-db.sql" &&
   docker run --rm -v "$STORE":/data -v "$BACKUP_DIR":/backup \
     debian:bookworm-slim tar czf /backup/backup-storage.tar.gz -C /data . &&
@@ -3153,7 +3158,7 @@ mkdir -p "$BACKUP_DIR" &&
     debian:bookworm-slim tar --numeric-owner -czf /backup/backup-scratch.tar.gz \
     -C /scratch worker-id .generation-key $KEEP &&
   echo "backup complete: $BACKUP_DIR"
-docker compose start api
+docker compose start seaweedfs api
 ```
 
 (The volume names are `<project>_seaweedfs-data` and `<project>_api-storage`,
