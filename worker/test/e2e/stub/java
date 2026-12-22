@@ -1,5 +1,5 @@
 #!/bin/sh
-# Stub `java` for the container-driver e2e scenarios (issues #234, #326). It runs
+# Stub `java` for the container-driver e2e scenarios. It runs
 # as the container's PID 1 and branches on its argv:
 #
 #   - A Forge SUPERVISED INSTALL invocation carries `--installServer`
@@ -12,7 +12,7 @@
 #   - Any OTHER invocation (a plain JAR launch, or a Forge args-file launch)
 #     BLOCKS until SIGTERM so the container stays running like a real server.
 #     PID 1 receives only signals it traps, so install an explicit handler for
-#     `docker stop` to end it promptly; `wait` lets the trap fire between sleeps.
+#     SIGTERM to end it promptly; `wait` lets the trap fire between sleeps.
 
 for arg in "$@"; do
 	if [ "$arg" = "--installServer" ]; then

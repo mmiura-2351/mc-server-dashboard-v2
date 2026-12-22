@@ -9,18 +9,18 @@ import (
 // parityCases is the parse table mirrored one-for-one by the API's
 // tests/servers/test_server_properties.py::PARITY_CASES. Same input, same
 // parse -- that mirroring is the evidence that the platform-key guard and the
-// worker read a server.properties alike (issue #2811). Keep the two tables in
+// worker read a server.properties alike. Keep the two tables in
 // sync: a case added here but not there leaves the invariant unpinned. The table
 // runs through Parse, whose latin-1 decode is the API's too; ParseUTF8 reads a
-// valid-UTF-8 non-ASCII byte differently from both (issue #3116), so such an
+// valid-UTF-8 non-ASCII byte differently from both, so such an
 // input is pinned in TestParseUTF8DecodesAsMinecraft120Does, not here. An
 // UNPAIRED surrogate escape has no row either: a Go string cannot hold the lone
 // UTF-16 unit Java keeps, so it is U+FFFD here while the API's Python string
-// holds the surrogate itself (issue #3120); TestParseSurrogateEscapes pins it.
+// holds the surrogate itself; TestParseSurrogateEscapes pins it.
 // The wants are what this package reads, which is what Properties.load of Java
 // 16 and later reads where it does not throw. Java 7 and 8 read some rows
 // otherwise, and Java 11 one of them; the API's table records those readings
-// too (issue #5050).
+// too.
 var parityCases = []struct {
 	name  string
 	input string
@@ -123,7 +123,7 @@ var parityCases = []struct {
 	},
 	// A zero-length continuation: a lone backslash, blanks aside, continues a
 	// logical line that is still empty, and Java reads the line after it as the
-	// start of a logical line (issue #3041).
+	// start of a logical line.
 	{
 		name:  "a zero-length continuation onto a blank line",
 		input: "\\\n\n",
@@ -290,7 +290,7 @@ var parityCases = []struct {
 		want:  map[string]string{"motd": "auZZZZb"},
 	},
 	// Java 7 and 8 read the next two otherwise, and Java 11 the second, which
-	// Java 16 and later refuse (issue #5050). The API's table records what each
+	// Java 16 and later refuse. The API's table records what each
 	// of them reads; ReplaceKeys writes the seed so that they all read it.
 	{
 		name:  "a comment's trailing backslash before a backslash run",
@@ -354,8 +354,7 @@ func TestParseUTF8KeepsTheGrammar(t *testing.T) {
 
 // TestParseUTF8DecodesAsMinecraft120Does pins the reader a Minecraft 1.20+
 // server loads server.properties with (Settings.loadFromFile): UTF-8, and
-// latin-1 for the WHOLE file when any byte of it is not valid UTF-8 (issue
-// #3116).
+// latin-1 for the WHOLE file when any byte of it is not valid UTF-8.
 func TestParseUTF8DecodesAsMinecraft120Does(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -406,7 +405,7 @@ func TestParseUTF8DecodesAsMinecraft120Does(t *testing.T) {
 // a high half immediately followed by a low half, which is how
 // Properties.store spells a supplementary character and therefore how a
 // pre-1.20 server's own rewrite spells one -- is the single character its two
-// UTF-16 units make, as Properties.load reads it (issue #3120). An UNPAIRED
+// UTF-16 units make, as Properties.load reads it. An UNPAIRED
 // half is U+FFFD: Java holds the lone unit, which has no UTF-8 spelling for the
 // Worker to send. That last row is the one place the two readers part, so these
 // cases live here and not in parityCases.
@@ -437,9 +436,8 @@ func TestParseSurrogateEscapes(t *testing.T) {
 }
 
 // TestParseHandlesLinesLongerThanTheScannerCap pins that the parser has no
-// bufio.Scanner token cap: a huge motd used to truncate the parse and drop every
-// key after it (issue #2811), which the container driver could only defend
-// against by failing the start outright.
+// bufio.Scanner token cap: a huge motd neither truncates the parse nor drops
+// the keys after it.
 func TestParseHandlesLinesLongerThanTheScannerCap(t *testing.T) {
 	huge := strings.Repeat("x", bufio.MaxScanTokenSize+1)
 	props := Parse([]byte("motd=" + huge + "\nserver-port=26590\n"))
@@ -454,7 +452,7 @@ func TestParseHandlesLinesLongerThanTheScannerCap(t *testing.T) {
 
 // TestParseLongContinuedLogicalLine pins the parse of one logical line spread
 // over many continued lines, which the parser accumulates in a single buffer
-// rather than copying the whole line again per continuation (issue #3346). The
+// rather than copying the whole line again per continuation. The
 // backslash-run rows pin that whether a continuation line continues is decided
 // by its own trailing run alone: the logical line it extends ends in an even
 // run, so an even run on the new line ends the value and an odd one continues.
@@ -511,13 +509,12 @@ func TestParseLongContinuedLogicalLine(t *testing.T) {
 	}
 }
 
-// TestParseContinuationsAllocateLinearly pins the allocation side of issue
-// #3346: a logical line of n continued lines is accumulated in one growing
-// buffer, so its allocations stay logarithmic in n. Copying the logical line
-// per continuation allocates at least once per line, which the generous n/10
-// ceiling catches. Rescanning the logical line's trailing backslash run
-// allocates nothing, so this test cannot see that path; the backslash-runs
-// rows of BenchmarkParseContinuations measure it.
+// TestParseContinuationsAllocateLinearly pins that a logical line of n continued
+// lines is accumulated in one growing buffer, so its allocations stay
+// logarithmic in n. Copying the logical line per continuation allocates at least
+// once per line, which the generous n/10 ceiling catches. Rescanning the logical
+// line's trailing backslash run allocates nothing, so this test cannot see that
+// path; the backslash-runs rows of BenchmarkParseContinuations measure it.
 func TestParseContinuationsAllocateLinearly(t *testing.T) {
 	const n = 10000
 	for _, input := range []struct {
