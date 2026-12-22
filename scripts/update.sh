@@ -56,32 +56,41 @@ fi
 # shellcheck source=scripts/deploy_ref.sh
 . scripts/deploy_ref.sh
 
-# ── 1. Resolve the ref, then preflight ───────────────────────────────────────
-# The rollback guard and the preflight check the commit the ref resolves to, and
-# step 2 moves the checkout to that same commit.
-echo "update: fetching and resolving ${ref}..."
-if ! deploy_ref_resolve "$ref"; then
-	echo "update: ${deploy_ref_reason}" >&2
-	exit 1
-fi
-target_sha="$deploy_ref_sha"
-
-if ! deploy_ref_check_rollback "$ref" "$target_sha" "$STAMP_FILE"; then
-	echo "update: ${deploy_ref_reason}" >&2
-	if [ "${MCSD_ALLOW_ROLLBACK:-}" != "1" ]; then
-		echo "  To deploy it anyway, set MCSD_ALLOW_ROLLBACK=1." >&2
+# Steps 1 and 2 run from the checkout as it stands. Step 2 ends by handing off
+# to the update.sh it checked out, on every run: bash reads a script from the
+# file it opened as it goes, so a run that went on would finish with the steps
+# of the revision it moved away from. The hand-off sets MCSD_DEPLOY_CHECKED_OUT
+# to the commit it moved to, and a run that finds it set starts at step 3, with
+# REF, FORCE and the rest of the environment as they were.
+if [ -z "${MCSD_DEPLOY_CHECKED_OUT:-}" ]; then
+	# ── 1. Resolve the ref, then preflight ───────────────────────────────────
+	# The rollback guard and the preflight check the commit the ref resolves
+	# to, and step 2 moves the checkout to that same commit.
+	echo "update: fetching and resolving ${ref}..."
+	if ! deploy_ref_resolve "$ref"; then
+		echo "update: ${deploy_ref_reason}" >&2
 		exit 1
 	fi
-	echo "update: MCSD_ALLOW_ROLLBACK=1 is set -- deploying it anyway." >&2
-fi
+	target_sha="$deploy_ref_sha"
 
-scripts/deploy_preflight.sh "$ref" "$target_sha"
+	if ! deploy_ref_check_rollback "$ref" "$target_sha" "$STAMP_FILE"; then
+		echo "update: ${deploy_ref_reason}" >&2
+		if [ "${MCSD_ALLOW_ROLLBACK:-}" != "1" ]; then
+			echo "  To deploy it anyway, set MCSD_ALLOW_ROLLBACK=1." >&2
+			exit 1
+		fi
+		echo "update: MCSD_ALLOW_ROLLBACK=1 is set -- deploying it anyway." >&2
+	fi
 
-# ── 2. Move the checkout to the ref ──────────────────────────────────────────
-echo "update: checking out ${ref} (${target_sha:0:7})..."
-if ! deploy_ref_checkout "$target_sha"; then
-	echo "update: ${deploy_ref_reason}" >&2
-	exit 1
+	scripts/deploy_preflight.sh "$ref" "$target_sha"
+
+	# ── 2. Move the checkout to the ref, and hand off ────────────────────────
+	echo "update: checking out ${ref} (${target_sha:0:7})..."
+	if ! deploy_ref_checkout "$target_sha"; then
+		echo "update: ${deploy_ref_reason}" >&2
+		exit 1
+	fi
+	MCSD_DEPLOY_CHECKED_OUT="$target_sha" exec "$repo_root/scripts/update.sh" "$@"
 fi
 
 # ── 3. Determine what changed ────────────────────────────────────────────────

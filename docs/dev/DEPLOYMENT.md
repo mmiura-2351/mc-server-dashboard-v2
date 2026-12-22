@@ -2269,6 +2269,10 @@ components changed since the last deploy (via `.last-deploy-sha`), rebuilds only
 what changed (api before worker — worker restart bounces running MC servers),
 starts the stack, stamps the started revision, and runs a post-deploy
 `/api/healthz` check. Use `FORCE=1` to rebuild all components unconditionally.
+Once the checkout has moved, the run carries on in the `scripts/update.sh` it
+checked out, so a merge that changes the script takes effect on the first
+`make update` after it. `make deploy` carries on the same way in
+`scripts/deploy.sh`.
 
 **Deploying a release:** `make update` follows `main`. `make update REF=vX.Y.Z`
 (or `REF=vX.Y.Z-rc.N`, and `make deploy REF=...` alike) deploys that release
