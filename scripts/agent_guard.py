@@ -390,9 +390,8 @@ def command_words(args: list[str]) -> list[int]:
     They are the words before any ``--`` that are neither a flag nor a flag's
     value, so flags may stand before and between them. gh finds its command
     before it knows the command's flags, so a ``-x`` or ``--name`` takes the
-    next word as its value, unless it is ``--help`` (or ``--version``, which gh
-    then refuses). Any other word that starts with ``-``, such as ``-Ro/r``,
-    ``-R=o/r`` or ``--repo=o/r``, is a flag alone.
+    next word as its value, unless it is ``--help``. Any other word that starts
+    with ``-``, such as ``-Ro/r``, ``-R=o/r`` or ``--repo=o/r``, is a flag alone.
     """
     positions = []
     index = 0
