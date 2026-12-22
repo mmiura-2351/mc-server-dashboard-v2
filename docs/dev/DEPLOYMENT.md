@@ -1006,9 +1006,10 @@ still free, instead of at SeaweedFS's 1% default.
 - SeaweedFS checks free space when it starts and then once a minute, and the
   master learns the result at the next heartbeat, which runs every 5 seconds. So
   the store stops writing up to a minute after free space drops below 5%, and
-  writes in between still succeed. Writes resume up to about 65 seconds after 5%
-  or more is free again: up to a minute until the next check, plus a heartbeat.
-  Nothing has to be restarted.
+  writes in between still succeed. Writes resume up to about 65 seconds after 6%
+  or more is free again: a store that went low stays read-only until free space
+  is 1% of the filesystem above the minimum, and then it takes up to a minute
+  until the next check, plus a heartbeat. Nothing has to be restarted.
 
 SeaweedFS measures free space as `df`'s `Avail` divided by its `Size`. That can
 be lower than `100% - Use%`, because `Use%` leaves the blocks the filesystem
@@ -1327,19 +1328,22 @@ metadata-log lines:
 
 ```sh
 docker compose logs seaweedfs \
-  | grep -i -E 'disk free .* < required|disk status:|no writable volumes' \
+  | grep -i -E 'disk free .* (< required|needed to leave)|disk status:|no writable volumes' \
   | grep -v -e 'for collection:_meta replication:' \
       -e 'for collection: replication:' -e 'metadata log write failed'
 ```
 
 - `dir /data disk free 3.21% < required 5.00%`: the volumes are read-only for
   low disk. Logged once a minute while it lasts.
+- `dir /data disk free 5.50% >= required 5.00% but still below 6.00% needed to
+  leave the low-disk state`: the volumes are still read-only for low disk, until
+  6% is free (Disk headroom above). Logged once a minute while it lasts.
 - `disk status:` followed by the filesystem's figures: more than 95% of it is
   used, the same point as the 5% minimum. Logged at every free-space check while
   it lasts.
 - `No writable volumes and no free volumes left for …`: a write found no
-  writable volume and no free slot to grow one. With the low-disk line it is low
-  disk; without it, the volume slots are used up (Disk headroom above). Other
+  writable volume and no free slot to grow one. With a low-disk line it is low
+  disk; without one, the volume slots are used up (Disk headroom above). Other
   writes failing at the same moment can log the shorter `No writable volumes`.
 - `no writable volumes for …, volume growth in progress`: a write came while
   SeaweedFS was still creating volumes, with slots free. It is transient, and not
@@ -2499,9 +2503,10 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > full figure the same way, and the figure is cut, not rounded, to two decimals:
 > 4.97% prints `4.97% free: BELOW 5%, free space first`, and 4.999% prints
 > `4.99% free: BELOW 5%, free space first`.
-> For a verdict of BELOW, free space first (Section 5, "Recovery"). Once 5% is
-> free, writes resume up to about 65 seconds later (a minute until the next
-> check, plus a heartbeat), with no restart. See Section 5, "Disk headroom".
+> For a verdict of BELOW, free space first (Section 5, "Recovery"). Once 6% is
+> free (the minimum plus SeaweedFS's 1% margin), writes resume up to about 65
+> seconds later (a minute until the next check, plus a heartbeat), with no
+> restart. See Section 5, "Disk headroom".
 >
 > Once the checkout holds issue #4204, `scripts/deploy_preflight.sh` (run by
 > `make deploy` and `make update`) makes the same check before each update,
