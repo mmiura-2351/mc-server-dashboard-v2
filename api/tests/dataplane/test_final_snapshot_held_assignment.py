@@ -1,7 +1,7 @@
 """At-rest writes and the final snapshot of a stop that still holds its Worker.
 
 A stop keeps the server assigned until its final snapshot settles. That
-snapshot declares the base its scratch was hydrated from, and the publish guard
+snapshot declares the base its generation marker records, and the publish guard
 lets the assigned Worker through even when an API sentinel published ``current``
 since (the assigned-Worker exemption). An at-rest restore or edit made while the
 row is still assigned would be overwritten by the snapshot that follows it, so

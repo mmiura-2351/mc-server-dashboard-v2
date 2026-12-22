@@ -1022,8 +1022,9 @@ class FileStore(abc.ABC):
         backend with symlinks that means the link, not its target: a link is always
         ``is_dir=False`` and carries the link's own size, and READING that entry
         never yields the target: a read refuses a path through a link
-        (:class:`~.errors.SymlinkRefusedError`) — so the size a listing publishes is
-        never contradicted by what reading it yields. A dangling link and a link loop
+        (:class:`~.errors.SymlinkRefusedError`), or misses when the link loops — so
+        the size a listing publishes is never contradicted by what reading it
+        yields. A dangling link and a link loop
         are therefore ordinary entries, not failures and not omissions: neither
         vanished, so neither is the case above. The Worker's running-server listing
         does not follow a link either and gives the link's own size, but it reports

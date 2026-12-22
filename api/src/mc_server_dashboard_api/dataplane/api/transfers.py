@@ -742,8 +742,8 @@ async def publish_snapshot(
         expected_base: int | None = current
         if base_generation is not None:
             if base_generation < current:
-                # The publisher's working set was hydrated from
-                # generation ``base_generation`` but the store has since
+                # The publisher's generation marker records
+                # ``base_generation``, but the store has since
                 # moved to ``current``. Refuse ONLY when the store's marker
                 # names a DIFFERENT Worker as publisher -- that is the A->B->A
                 # stale-scratch case where committing would clobber
@@ -835,9 +835,9 @@ async def publish_snapshot(
             # late final snapshot from an old worker whose assignment was cleared and
             # the server was re-placed — committing it would wedge the new session.
             # Abort the staging and refuse. Cases that still pass: the publisher IS
-            # the assigned worker (normal); no assignment exists (post-clear with no
-            # replacement yet, or the held-assignment final-snapshot window); absent
-            # publisher header (no fence to run).
+            # the assigned worker (normal, and the held-assignment final-snapshot
+            # window); no assignment exists (post-clear with no replacement yet);
+            # absent publisher header (no fence to run).
             #
             # This check is the cheap early refusal. The commit's own slow steps
             # (the fs staging fsync, the object copy) can stall past a release and

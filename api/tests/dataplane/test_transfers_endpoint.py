@@ -2724,7 +2724,7 @@ def test_snapshot_stale_base_from_assigned_worker_is_allowed(tmp_path: Path) -> 
 
     client, storage = _setup(tmp_path, assigned_worker_id=worker_b)
     community, server = _scope()
-    # A published gen1, then A published gen2 (late final snapshot).
+    # A published gen1, then A published gen2.
     asyncio.run(_publish(storage, community, server, {"k": b"g1"}, publisher=worker_a))
     asyncio.run(_publish(storage, community, server, {"k": b"g2"}, publisher=worker_a))
     current = asyncio.run(
