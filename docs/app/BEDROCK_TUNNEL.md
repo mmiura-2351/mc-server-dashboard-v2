@@ -119,7 +119,8 @@ The relay checks the token only at the hello (step 3). This is a contract: a
 bound tunnel stays bound until its connection closes or a takeover displaces
 it (Section 3.1), whatever happens to its token afterwards. Revoking a token
 therefore refuses the next dial but ends no connection. What ends a stopped
-server's tunnel is the Worker closing it on `CloseBedrockTunnel`.
+server's tunnel is the Worker closing it: on `CloseBedrockTunnel`, and on its
+own as soon as it confirms the server's stop or sees it crash.
 
 **API restart.** The API keeps the tokens in process memory only, never in
 the database, the logs or the backups, so an API restart revokes them all. A
