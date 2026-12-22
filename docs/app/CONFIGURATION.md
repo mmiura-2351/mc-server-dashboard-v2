@@ -1253,7 +1253,7 @@ it; a version with no configured image fails the launch. The brackets:
 | ≤ 1.17.1 | 16 |
 | ≤ 1.20.4 | 17 |
 | ≤ 1.21.11 | 21 |
-| newer | 25 (the newest configured runtime) |
+| newer | 25 |
 
 ```toml
 [driver.container]
@@ -1353,10 +1353,11 @@ installer's output is followed into
 `logs/forge-install.log` for as long as the install runs. Once the installer
 exits, the driver waits at most 5 s for the rest of that output, so a stalled log
 stream cannot hold back the install's outcome or a stop. The sweep recovers from
-a crash that left a server's container behind, but because it force-removes *running* containers too,
-a graceful Worker restart while servers are up kills those live servers — this is
-the deliberate stateless-worker posture (the Worker adopts no prior state; the
-API observes the resulting state via the Worker's reconnect/status).
+a crash that left a server's container behind, but because it removes *running*
+containers too, after stopping each gracefully (below), a Worker restart while
+servers are up stops those servers. This is the deliberate stateless-worker
+posture (the Worker adopts no prior state; the API observes the resulting state
+via the Worker's reconnect/status).
 
 The sweep stops a running container the way a graceful stop does (next
 section). It sends SIGTERM and waits while the server's shutdown save keeps

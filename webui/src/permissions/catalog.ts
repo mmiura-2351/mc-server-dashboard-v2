@@ -93,9 +93,7 @@ export type CommunityPermissionCode =
 
 /** Platform-axis codes (flag-driven, not assignable to roles). */
 export type PlatformPermissionCode =
-  | "worker:manage"
-  | "community:provision"
-  | "platform:monitor";
+  "worker:manage" | "community:provision" | "platform:monitor";
 
 /** Every permission code the UI may check `can()` against. */
 export type PermissionCode = CommunityPermissionCode | PlatformPermissionCode;
