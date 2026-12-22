@@ -1423,7 +1423,8 @@ def _bind_port(
         "use only for local development, behind a TLS-terminating proxy, or on a "
         "private network whose only members are first-party services with the gRPC "
         "port unpublished, such as the shipped compose stack's; a Worker on another "
-        "host must reach it through the proxy"
+        "host needs TLS first: on this listener (control.tls.cert_file/key_file) "
+        "or at a proxy it dials"
     )
     server.add_insecure_port(address)
 
