@@ -529,9 +529,9 @@ func dial(api config.APIConfig, logger *slog.Logger) (*grpc.ClientConn, error) {
 // buildTransferClient builds the HTTP client for the data plane. A set CA file
 // verifies the API's TLS with the same CA bundle and client cert/key pair as the
 // control channel (CONFIGURATION.md Section 6.1). Without one
-// (api.tls.insecure=true) the client keeps Go's default transport, so the scheme
-// of the transfer URL the API hands over decides: plaintext for http, or TLS
-// verified against the system roots for https.
+// (api.tls.insecure=true) the transport sets no TLS config, so the scheme of the
+// transfer URL the API hands over decides: plaintext for http, or TLS verified
+// against the system roots for https.
 func buildTransferClient(api config.APIConfig) (*http.Client, error) {
 	transport := &http.Transport{}
 	if api.TLS.CAFile != "" {
