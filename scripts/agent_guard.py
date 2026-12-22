@@ -809,6 +809,21 @@ CASES = [
     ("gh -R o/r issue create --title x --body b", True, True),
     ("gh issue -R o/r create --title x --body b", True, True),
     ("gh -X POST api repos/o/r/issues -f title=x", True, True),
+    # gh's root knows that ``--version`` takes no value, and gh measures ``-é`` in
+    # bytes, so each is a flag alone; a run of shorthands such as ``-it`` takes it
+    # as its value once the command is found.
+    ("gh -it --version api repos/o/r/issues -f title=x", True, True),
+    ("gh -it -é api repos/o/r/issues -f title=x", True, True),
+    (
+        "gh -it --version api repos/o/r/issues/3/labels -f 'labels[]=approved'",
+        False,
+        True,
+    ),
+    ("gh pr -dt -é create --label approved --body b", False, True),
+    ("gh pr -dt -é create --label approved --body b", True, True),
+    ("gh -dt --version pr --draft create --label approved --body b", False, True),
+    # A command group does not know ``--version``, so there it takes a value.
+    ("gh pr -dt --version --draft create --label approved", False, True),
     (
         'gh api repos/o/r/issues/5/comments -f body="see github.com/o/r/issues"',
         True,
