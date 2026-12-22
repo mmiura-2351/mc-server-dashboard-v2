@@ -413,11 +413,12 @@ func TestStartRefusedWhenWorkingDirAbsent(t *testing.T) {
 }
 
 // A working dir holding ONLY the generation marker STARTS. That is
-// the 204 "nothing published yet" shape: writeGenerationGuarded MkdirAll's the dir
+// the shape a 204 hydrate leaves: writeGenerationGuarded MkdirAll's the dir
 // and stamps the marker as its only write, and booting a fresh world out of it is
 // the contract, not an accident. It is the case that decides the guard's predicate
-// — a content predicate ("level.dat present") would refuse this legitimate first
-// start, which is why the predicate is the marker and nothing else.
+// — a content predicate ("level.dat present") would refuse it, and a first start
+// too, whose working set has no level.dat yet, which is why the predicate is the
+// marker and nothing else.
 func TestStartAcceptsMarkerOnlyWorkingDir(t *testing.T) {
 	d := &fakeDriver{}
 	m := newManager(t, d, nil)

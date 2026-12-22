@@ -516,7 +516,7 @@ func TestHydrateDuringDisplacedSweepFindsTheSlotEmpty(t *testing.T) {
 // the caller's identity pin passed. The pin gates the sweep,
 // but it keeps passing right up to the moment the racing hydrate renames the working dir
 // aside — and what the sweep's rename takes out of the slot is whatever sits there at
-// THAT instant, not what its Lstat saw. The shape is routine, not exotic: the slot held
+// THAT instant, not what its Lstat saw. The shape: the slot held
 // marker-only junk (a 204 hydrate leaves a world-less <scratch>/<id> that the next
 // hydrate parks here by the ordinary displace path), the hydrate clears that junk and
 // parks its live set directly in the slot as its recovery copy, and the sweep then
