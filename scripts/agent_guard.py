@@ -779,6 +779,10 @@ CASES = [
     ("gh api -X GET search/issues -f q='repo:o/r is:issue x'", True, False),
     ("gh api -t --method=POST repos/o/r/issues -ftitle=x", True, True),
     ("gh api repos/o/r/issues -f title=x\r-X\rGET", True, True),
+    # gh's flags may stand before and between its command words.
+    ("gh -R o/r issue create --title x --body b", True, True),
+    ("gh issue -R o/r create --title x --body b", True, True),
+    ("gh -X POST api repos/o/r/issues -f title=x", True, True),
     (
         'gh api repos/o/r/issues/5/comments -f body="see github.com/o/r/issues"',
         True,
