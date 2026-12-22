@@ -479,7 +479,7 @@ func TestOpenReplacesOnSpecChange(t *testing.T) {
 }
 
 // An Open that changes only the token of a connected tunnel, as the API sends
-// after it restarted and minted a new one (issue #5212), keeps the live
+// after it restarted and minted a new one, keeps the live
 // connection: the relay sees no second hello, and Geyser keeps seeing the flow
 // from the same source address, so a Bedrock player on it stays in the game.
 func TestOpenTokenOnlyChangeKeepsEstablishedTunnel(t *testing.T) {
@@ -520,7 +520,7 @@ func TestOpenTokenOnlyChangeKeepsEstablishedTunnel(t *testing.T) {
 }
 
 // After a token-only Open kept the live connection, the next redial presents
-// the new token: the API no longer knows the old one (issue #5212).
+// the new token: the API no longer knows the old one.
 func TestTokenOnlyChangeUsedOnNextRedial(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -553,7 +553,7 @@ func TestTokenOnlyChangeUsedOnNextRedial(t *testing.T) {
 }
 
 // A token-only Open for a tunnel that is not connected, because the relay
-// refuses its redials as after an API restart (issue #5212), dials at once
+// refuses its redials as after an API restart, dials at once
 // with the new token instead of waiting out the backoff.
 func TestTokenOnlyChangeRestartsRejectedTunnelAtOnce(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())

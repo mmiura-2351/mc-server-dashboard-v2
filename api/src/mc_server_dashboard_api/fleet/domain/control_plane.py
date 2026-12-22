@@ -384,7 +384,7 @@ class OpenBedrockTunnelCommand:
     trigger: not a relay-initiated ``ResolveJoin``, but the API's own observation
     that a Bedrock-enabled server (non-null ``server.bedrock_port``) reached
     running state, or a relay ``Register`` that changed the stored registration
-    while it runs (issue #5212). ``token`` is the credential the Worker presents
+    while it runs. ``token`` is the credential the Worker presents
     on its future QUIC dial-out (issue #1546); unlike ``TunnelDialCommand.token``
     (single-use, 10 s TTL, matched locally by the relay because it minted the
     waiter itself), this token is valid for the tunnel's whole lifetime -- until

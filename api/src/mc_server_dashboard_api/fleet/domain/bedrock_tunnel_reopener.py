@@ -4,7 +4,7 @@ The API keeps Bedrock tunnel tokens in process memory only, and it can send an
 ``OpenBedrockTunnel`` only while a relay registration is stored, which a
 restarted API process lacks. A Worker's status resync that lands before the
 relay's first ``Register`` therefore opens nothing, and nothing would re-send
-the open later (issue #5212). So when ``Register`` changes the stored
+the open later. So when ``Register`` changes the stored
 registration, the RelayService servicer asks this Port to re-send the open of
 every server observed running with a Bedrock port: with a token the process
 knows, and with the relay endpoint and CA it just stored.

@@ -127,7 +127,7 @@ class ServersServerStateSink(ServerStateSink):
         # only the parse-failure guards) need not supply it; left unset,
         # record_observed_state's bedrock sync is a no-op. The process-wide
         # syncer, shared with the lifecycle Port (issue #1602) and the relay's
-        # reopen (issue #5212), so that all of them take its per-server lock.
+        # reopen, so that all of them take its per-server lock.
         self._syncer = bedrock_tunnel_syncer
 
     async def record_observed_state(
@@ -309,7 +309,7 @@ class ServersServerStateSink(ServerStateSink):
         # credential rotates on a genuine stop/crash (an observed-state leave
         # of running -> CloseBedrockTunnel), never on a mere disconnect. An API
         # restart loses every credential; the new process mints new ones, which
-        # the Worker takes without dropping a live tunnel (issue #5212).
+        # the Worker takes without dropping a live tunnel.
         async with self._session_factory() as session:
             repo = SqlAlchemyServerRepository(session)
             await repo.mark_worker_servers_unknown(WorkerId(parsed), observed_at)

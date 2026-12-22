@@ -714,7 +714,7 @@ class ServerRepository(abc.ABC):
         """Return every server observed running with a Bedrock port and a Worker.
 
         The servers whose Bedrock tunnel is reopened when the relay's
-        registration changes (issue #5212). Observed state, unlike
+        registration changes. Observed state, unlike
         :meth:`list_desired_running_assigned`: a tunnel is opened only for a
         server its Worker reports running. Spans all communities.
         """

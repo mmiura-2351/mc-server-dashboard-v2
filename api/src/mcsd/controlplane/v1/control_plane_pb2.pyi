@@ -1461,7 +1461,7 @@ class OpenBedrockTunnel(_message.Message):
     ResolveJoin, this is dispatched by the API itself once, when a
     Bedrock-enabled server (non-null server.bedrock_port) reaches running
     state, and again for each such running server when the relay's Register
-    changes the API's stored registration (issue #5212). The Worker's future
+    changes the API's stored registration. The Worker's future
     QUIC dial-out to the relay (issue #1546) carries (server_id, bedrock_port,
     token); because the relay has no prior
     waiter to match the dial against (unlike the per-player TunnelDial flow),

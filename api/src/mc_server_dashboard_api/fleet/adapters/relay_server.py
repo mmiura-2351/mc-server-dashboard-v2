@@ -10,8 +10,8 @@ and relay-initiated; the relay has no command inbox.
 - ``Register`` stores the relay's tunnel endpoint + CA PEM (last-writer-wins, one
   relay per deployment), closes any open ``game_session`` rows absent from the
   registration's active set (orphan healing, RELAY.md Sections 6, 10), re-sends
-  the open of every running Bedrock tunnel when the stored registration changed
-  (issue #5212), and returns ``base_domain``.
+  the open of every running Bedrock tunnel when the stored registration changed,
+  and returns ``base_domain``.
 - ``ResolveJoin`` maps a slug to a routing decision (NOT_FOUND / STOPPED /
   TUNNEL). On TUNNEL it mints a single-use token, dispatches a ``TunnelDial`` to
   the assigned Worker fire-and-forget, and returns ``{TUNNEL, token, server_id}``.
@@ -136,7 +136,7 @@ class RelayServicer(RelayServiceServicer):
         # endpoint or CA. Either way no Worker holds an open of the running
         # Bedrock tunnels that this process can vouch for: after an API restart
         # a resync that came first opened nothing, since there was no
-        # registration to send (issue #5212). So re-send every open now. A
+        # registration to send. So re-send every open now. A
         # failure there must not fail the registration the relay depends on.
         if changed:
             try:

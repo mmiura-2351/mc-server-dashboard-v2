@@ -1083,8 +1083,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.bedrock_tunnel_table = bedrock_tunnel_table
         # Bedrock tunnel syncer (issue #1602): shared by the sink (status-change
         # path), the lifecycle use cases (INVALID_STATE convergence path) and
-        # the relay's Register (reopen path, issue #5212), which all take its
-        # per-server lock. Built unconditionally; the Port's sync_observed
+        # the relay's Register (reopen path), which all take its per-server
+        # lock. Built unconditionally; the Port's sync_observed
         # returns early when bedrock_port is None, so it is harmless when the
         # relay is off.
         bedrock_tunnel_syncer = BedrockTunnelSyncer(

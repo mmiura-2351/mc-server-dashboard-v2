@@ -11,9 +11,9 @@
 // same spec (docs/app/BEDROCK_TUNNEL.md Section 3: the token is valid for the
 // tunnel's whole lifetime, so the Worker may see it again on a resync). An
 // Open that changes only the token, as one after an API restart does, keeps a
-// connected tunnel and presents the new token on its next redial (issue
-// #5212). A connection that drops while the tunnel is still open is redialed
-// with backoff, and so is a rejected handshake: a rejection is
+// connected tunnel and presents the new token on its next redial. A
+// connection that drops while the tunnel is still open is redialed with
+// backoff, and so is a rejected handshake: a rejection is
 // retryable, not terminal. Close (or the Manager's base context ending, i.e.
 // Worker shutdown) gracefully closes the QUIC connection and every per-flow
 // local UDP socket.
@@ -106,7 +106,7 @@ func (s Spec) equal(o Spec) bool {
 
 // sameTunnel reports whether two specs describe the same tunnel, whatever
 // their tokens: the same server, relay endpoint, public port and CA. An Open
-// that changes only the token keeps a connected tunnel (issue #5212).
+// that changes only the token keeps a connected tunnel.
 func (s Spec) sameTunnel(o Spec) bool {
 	return s.ServerID == o.ServerID && s.RelayEndpoint == o.RelayEndpoint &&
 		s.BedrockPort == o.BedrockPort && s.CAPEM == o.CAPEM
@@ -197,7 +197,7 @@ func New(baseCtx context.Context, gameBindIP string, gameHost func(serverID stri
 // (idempotent for a repeated Open with the same spec — docs/app/CONTROL_PLANE.md
 // Section 5: neither tears down nor redials a healthy tunnel). A spec that
 // changes only the token of a connected tunnel, as the API sends after it
-// restarted and minted a new one (issue #5212), keeps the live connection and
+// restarted and minted a new one, keeps the live connection and
 // its flows: the new token is presented on the next redial. Any other change,
 // and a token change while the tunnel is redialing or being refused,
 // supersedes the tunnel: the old connection is closed and a new one dialed at

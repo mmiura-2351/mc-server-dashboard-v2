@@ -13,7 +13,7 @@ real RelayService client, so the relay-to-API contract is exercised end to end
 - ReportSessions persists start/end events through the SessionSink (issue #957);
 - Register closes orphaned sessions absent from the active set (issue #957).
 - Register reopens the running Bedrock tunnels only when it changes the stored
-  registration, and returns even when that fails (issue #5212).
+  registration, and returns even when that fails.
 - a non-ASCII presented credential or token, or a configured credential with no
   UTF-8 encoding, is rejected rather than raised (issue #3695).
 """
@@ -847,8 +847,7 @@ async def test_register_reopens_bedrock_tunnels_only_when_registration_changes(
 ) -> None:
     # A changed registration (this process's first, or a new endpoint or CA)
     # reopens the running Bedrock tunnels; the relay's periodic repeat of the
-    # same values does not; and a failing reopen does not fail the Register
-    # (issue #5212).
+    # same values does not; and a failing reopen does not fail the Register.
     reopener = _CountingReopener()
     harness, stub = await _make_harness(
         resolver=FakeResolver(), registry=registry, bedrock_tunnel_reopener=reopener
