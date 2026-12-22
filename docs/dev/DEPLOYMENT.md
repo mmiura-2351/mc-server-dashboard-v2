@@ -3303,7 +3303,7 @@ The container keeps running when the session that started it drops, and goes
 on unpacking. Both this block and the move-back below name their container
 `mcsd-store-restore`, so neither starts while that container still runs.
 After a dropped session, wait until `docker ps --filter name=mcsd-store-restore`
-lists nothing before you go on.
+lists no container before you go on.
 
 When the block stops before it prints the `.pre-restore-<time>` name, it has
 changed nothing in the volume: free space and run it again, or put the old
