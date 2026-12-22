@@ -26,7 +26,7 @@ worker/
     │   ├── regioncheck/   # region-check Port and its Report/Finding/Reason verdict types
     │   ├── scratchformat/ # persisted Worker scratch entry names shared across layers
     │   └── session/       # control-plane session state machine + backoff
-    ├── application/       # use cases, depending only on domain
+    ├── application/       # use cases, depending on domain and the shared helpers (nofollow, javaproperties)
     │   └── instancemanager/  # control-plane commands → driver calls; observed state → session
     └── adapters/          # concrete Port implementations (drivers, clients)
         ├── bedrocktunnel/ # Worker side of the Bedrock relay QUIC tunnel

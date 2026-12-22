@@ -167,27 +167,40 @@ Dependencies always point inward to `domain`:
 edge  →  application  →  domain  ←  adapters
 ```
 
-`domain` depends on nothing else in the project; `application` depends on no
-layer but `domain`; `adapters` depend on `domain` (for the Port interfaces they
+`domain` depends on no other layer; `application` depends on no layer but
+`domain`; `adapters` depend on `domain` (for the Port interfaces they
 implement) and on external libraries; the edge wires concrete adapters to Ports
-in one place. In `worker/`, `internal/nofollow` and `internal/javaproperties`
-are shared helpers outside the layers: `application` and `adapters` import
-them, `domain` does not. The full rationale is in
-[`../app/ARCHITECTURE.md`](../app/ARCHITECTURE.md) Section 2.2.
+in one place. Each service also has shared helpers outside the layers. In
+`worker/` they are `internal/nofollow` and `internal/javaproperties`, which
+`application` and `adapters` import and `domain` does not. In `api/` they are
+the root-level modules `archive_member`, `gc_pass`, `member_name`,
+`name_characters` and `rfc3339`, which `domain` and `application` import. The
+full rationale is in [`../app/ARCHITECTURE.md`](../app/ARCHITECTURE.md)
+Section 2.2.
 
-On the `api/` (Python) side these rules are mechanically enforced by
-[import-linter](https://import-linter.readthedocs.io/), configured in
-`api/pyproject.toml`. Run it via the root gate or directly:
+On the `api/` (Python) side,
+[import-linter](https://import-linter.readthedocs.io/) checks part of these
+rules. It is configured in `api/pyproject.toml`. Run it via the root gate or
+directly:
 
 ```sh
 make lint                  # runs import-linter as part of api-lint
 cd api && uv run lint-imports   # just the import contracts
 ```
 
-Each bounded context carries its own contracts — a layered contract
-(`domain ← application ← api`) plus forbidden-import contracts that keep
-`adapters` out of `domain` / `application` and keep contexts independent of
-each other; a new context adds its own.
+Each bounded context with a `domain` and an `application` carries its own
+contracts — a layered contract (`domain ← application ← api`) plus
+forbidden-import contracts that keep `adapters` out of `domain` /
+`application` and keep contexts independent of each other; a new context adds
+its own. The servers contract leaves out `audit`, so the servers `application`
+imports the audit `domain`. `storage` has no `application` and no layered
+contract: its contracts keep its `adapters` and the other contexts out of its
+`domain` and `integrity`, and no contract covers imports between those two.
+`dataplane` has only an `api` package and no contract. One more contract keeps
+every context's `domain` and `application`, and storage's `integrity`, from
+importing a root-level module other than the five shared helpers. No contract
+limits `domain` to the standard library: only named packages are banned, such
+as `grpc` and `mcsd` in fleet and `httpx2` in servers and versions.
 
 On the Go side (`worker/` and `relay/`) the same direction is enforced by
 golangci-lint's `depguard` linter, configured per module in
