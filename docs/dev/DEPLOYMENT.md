@@ -3691,22 +3691,45 @@ created *before* the relay was enabled keeps its `game_port`, so one already
 holding 25565 still collides when the relay comes up — reassign its `game_port`
 before enabling the relay.
 
-### Reconciler grace after an API restart
+### Reconciler grace after a worker or API restart
 
-When a worker or the `api` container is recreated (e.g. a UI-only redeploy), the
-API marks the bounced servers `observed=unknown` at its startup reset or when the
-worker's session ends. A recreated worker's first status resync then reports
-`stopped` for each server whose containers its boot sweep removed
-([`../app/CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 4.1);
-the reconciler then waits for the divergence to outlast a **grace window** before
-re-dispatching the start. The grace is per-action:
+What players see through the relay after a restart depends on which container
+was recreated:
+
+- **`api` only** (e.g. a UI-only redeploy). The worker keeps its Minecraft
+  servers running, and players already in a game stay connected. While the API
+  is down, a new join gets "Dashboard unavailable". The API's startup reset
+  marks the servers `observed=unknown`, and once the API is up the relay
+  answers the stopped-server status ("offline") until two things have happened.
+  The worker has reconnected, under a backoff that doubles from 1 s to at most
+  30 s with jitter, and its first status resync has reported each server it
+  runs `running` again
+  ([`../app/CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 4.1). And the
+  relay has registered with the new API process, which it does every 60 s.
+  Nothing diverges for a server the worker still runs, so the reconciler sends
+  it nothing.
+- **`worker`** (any update that recreates it). Its servers go down. Players in
+  a game through the relay drop when the old worker stops. When its session
+  ends, the API marks its servers `observed=unknown`, and from then until each
+  restarted server reports `running` the relay answers the stopped-server
+  status. The Minecraft containers outlive the old worker, but the new worker's
+  boot sweep stops and removes them before it registers. Its first status
+  resync then reports `stopped` for each server whose containers the sweep
+  removed (same section), and the reconciler waits for that divergence to
+  outlast a **grace window** before it re-dispatches the start.
+
+The grace is per-action:
 
 - **Fast held-restart path** — a same-worker restart where the worker is back
   online **and** still holds a fresh-enough working set (its persistent scratch is
   at least as new as the last published snapshot) skips the destructive hydrate, so
-  the re-dispatched start is command-only. This is the common single-host worker/API
-  restart, and it recovers after the **short** `reconciler.held_start_grace_seconds`
-  (default **90 s**): worker-reconnect (seconds) + ~90 s ≈ under 2 min.
+  the re-dispatched start is command-only. This is the usual path after a worker
+  recreate, since the scratch directory (`MCSD_SCRATCH_DIR`) is a bind mount that
+  outlives the container. The start goes out once the **short**
+  `reconciler.held_start_grace_seconds` (default **90 s**) has passed since the
+  resync's report, on the reconciler's next tick (`reconciler.interval_seconds`,
+  default 60 s): 90 to 150 s after that report. The server is back once it has
+  booted.
 - **Slow hydrate / cross-worker path** — a `place_and_start` (orphan, may land on a
   different worker, always hydrates) or a same-worker start whose worker does *not*
   hold a fresh working set (hydrate will run) waits the full
@@ -3715,10 +3738,14 @@ re-dispatching the start. The grace is per-action:
   first dispatch and spawning a duplicate live instance on another worker, so
   it is **not** safe to shorten on these paths.
 
-During the grace window the relay maps `observed=unknown` → `STOPPED` and players
-get the stopped-server status ("offline") even though the MC containers are healthy;
-the fast held path keeps that window short for routine single-host restarts without
-the operator lowering `grace_seconds` below its safety floor.
+Players can see a server offline while its Minecraft container still runs in two
+cases. While the server's worker is not connected, the relay answers it stopped
+whatever its state, and the reconciler restarts nothing until the worker is
+back. And when the boot sweep failed to stop and remove a server's container,
+the resync sends no report for it, so it keeps the `unknown` the end of the
+worker's session left. The reconciler's start, sent once the grace has passed,
+is refused (`UNAVAILABLE`) for as long as that container runs
+([`../app/CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 7).
 
 The stop side waits too. A server whose stop intent stands but which is still
 assigned to a worker that has not re-registered yet is released, without its final
