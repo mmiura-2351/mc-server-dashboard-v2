@@ -257,20 +257,42 @@ fi
 # project name (issue #3297).
 project="$(scripts/compose_project.sh)"
 
+# Each image is built under a tag of this run's own, and the :dev tags that
+# compose.yaml runs move to the new images only once every build has succeeded.
+# A build that fails leaves every :dev tag where it was, so no later
+# `docker compose up -d` starts an image of this run beside images of another
+# revision. The run's own tags are removed however it exits; after the move,
+# that only untags.
+run_tag="dev-$$"
+built=()
+remove_run_tags() {
+	if [ "${#built[@]}" -gt 0 ]; then
+		sg docker -c "docker image rm ${built[*]}" > /dev/null || true
+	fi
+}
+trap remove_run_tags EXIT
+
 if [ "$build_api" -eq 1 ]; then
 	echo "update: building api..."
-	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-api:dev -f api/Dockerfile ."
+	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-api:${run_tag} -f api/Dockerfile ."
+	built+=("${project}-api:${run_tag}")
 fi
 
 if [ "$build_relay" -eq 1 ]; then
 	echo "update: building relay..."
-	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-relay:dev ./relay"
+	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-relay:${run_tag} ./relay"
+	built+=("${project}-relay:${run_tag}")
 fi
 
 if [ "$build_worker" -eq 1 ]; then
 	echo "update: building worker..."
-	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-worker:dev ./worker"
+	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-worker:${run_tag} ./worker"
+	built+=("${project}-worker:${run_tag}")
 fi
+
+for image in "${built[@]}"; do
+	sg docker -c "docker tag ${image} ${image%:*}:dev"
+done
 
 # ── 5. Deploy ─────────────────────────────────────────────────────────────────
 echo "update: starting services..."
