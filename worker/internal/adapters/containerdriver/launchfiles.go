@@ -23,10 +23,10 @@ import (
 // The working set is written by the server and the Forge installer — code the
 // operator does not control — and under the shipped topology the Worker is root.
 // Answered by path (filepath.Glob, os.Stat), a symlink planted at any component
-// was followed out of the working set: entries outside it decided whether Forge
-// was installed, the name of an outside directory went onto the server's command
-// line, and whether an arbitrary host path existed could be read back from that
-// command line (issue #3352). Like the stale-artifact cleanup (forgeclean.go),
+// would be followed out of the working set: entries outside it would decide
+// whether Forge is installed, the name of an outside directory would go onto the
+// server's command line, and whether an arbitrary host path exists could be read
+// back from that command line. Like the stale-artifact cleanup (forgeclean.go),
 // the lookup therefore never resolves a path below the working-set root: it
 // descends by descriptor, each directory opened relative to its parent with
 // O_NOFOLLOW, and examines a candidate by name in the directory it holds open,

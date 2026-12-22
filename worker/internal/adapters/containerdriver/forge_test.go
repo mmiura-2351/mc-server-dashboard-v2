@@ -61,7 +61,7 @@ type forgeFakeDocker struct {
 	killNoExitIDs map[string]bool
 	// removeStallIDs and startStallIDs model a stalled daemon: a Remove or Start
 	// of a named container blocks until its context is cancelled and then returns
-	// the context error (issue #3622).
+	// the context error.
 	removeStallIDs map[string]bool
 	startStallIDs  map[string]bool
 	// removeErrIDs fails the Remove of a named container with the error, leaving
@@ -71,14 +71,14 @@ type forgeFakeDocker struct {
 	// removed, and present the containers created and not yet removed. When
 	// reportsState is set, List reports the running ones and Inspect reports a
 	// present one with its running state, as a daemon would: a stalled Start still
-	// runs its container, as a daemon that does not answer in time may (issue
-	// #3645). startErrIDs fails the Start of a named container with the error,
+	// runs its container, as a daemon that does not answer in time may.
+	// startErrIDs fails the Start of a named container with the error,
 	// without running it, as a daemon that refuses the start does.
 	running      map[string]bool
 	present      map[string]bool
 	reportsState bool
 	startErrIDs  map[string]error
-	// logStalls models a stalled install log follow (issue #3644): opening the
+	// logStalls models a stalled install log follow: opening the
 	// stream, or reading it once the container's log body is sent, blocks until
 	// the follow's context is cancelled. logStallEnded is closed once the stalled
 	// follow has let go of the stream.
@@ -86,7 +86,7 @@ type forgeFakeDocker struct {
 	logStallEnded chan struct{}
 	// logTrails maps a container id to output its log stream sends only after the
 	// container has exited, just before the stream ends, as the daemon does with
-	// the last lines it flushes (issue #3644).
+	// the last lines it flushes.
 	logTrails map[string]string
 }
 
@@ -162,13 +162,13 @@ func (f *forgeFakeDocker) Stop(_ context.Context, id string, _ time.Duration) er
 	return nil
 }
 
-// HandOff is a Worker shutdown giving a stop to the daemon (issue #3436); the
+// HandOff is a Worker shutdown giving a stop to the daemon; the
 // Forge tests never shut down, so it only answers.
 func (f *forgeFakeDocker) HandOff(context.Context, string, time.Duration) error {
 	return nil
 }
 
-// Terminate is an instance stop's SIGTERM (issue #3436); it behaves as Stop.
+// Terminate is an instance stop's SIGTERM; it behaves as Stop.
 func (f *forgeFakeDocker) Terminate(ctx context.Context, id string) error {
 	return f.Stop(ctx, id, 0)
 }
@@ -411,12 +411,12 @@ func forgeSpec(dir string) execution.InstanceSpec {
 
 const forgeArgsRel = "libraries/net/minecraftforge/forge/1.20.1-47.2.0/unix_args.txt"
 
-// neoforgeArgsRel is where a NeoForge install leaves its args file (issue #4986).
+// neoforgeArgsRel is where a NeoForge install leaves its args file.
 const neoforgeArgsRel = "libraries/net/neoforged/neoforge/21.1.268/unix_args.txt"
 
 // installerModes are the launch modes that install the server before launching
 // it, each with the loader its crash details name and the args file its install
-// leaves (issue #4986).
+// leaves.
 var installerModes = []struct {
 	loader  string
 	mode    execution.LaunchMode
@@ -439,7 +439,7 @@ func writeArgsfile(t *testing.T, dir string) {
 
 // A Forge start with the install already completed launches one container (the
 // launch container, deterministic name), reaching running, with no install
-// container created (issue #305).
+// container created.
 func TestForgeContainerArgsfilePresentLaunches(t *testing.T) {
 	dir := t.TempDir()
 	writeInstalled(t, dir)
@@ -462,7 +462,7 @@ func TestForgeContainerArgsfilePresentLaunches(t *testing.T) {
 // A Forge or NeoForge start with no args file creates the install container under
 // the distinct mcsd-<id>-install name, runs it, then on success creates+starts the
 // launch container under the deterministic name as the SAME instance, through the
-// args file that loader's install left (issues #305, #4986). The install
+// args file that loader's install left. The install
 // container is removed before the launch create.
 func TestForgeContainerInstallThenLaunch(t *testing.T) {
 	for _, tc := range installerModes {
@@ -515,7 +515,7 @@ func TestForgeContainerInstallThenLaunch(t *testing.T) {
 
 // Both the Forge install container and the post-install launch container carry
 // the per-server memory ceiling as the Docker host-config Memory limit, converted
-// MiB→bytes (issue #707).
+// MiB→bytes.
 func TestForgeContainerMemoryLimit(t *testing.T) {
 	dir := t.TempDir()
 	docker := newForgeFakeDocker()
@@ -550,7 +550,7 @@ func TestForgeContainerMemoryLimit(t *testing.T) {
 
 // Both the Forge install container and the post-install launch container carry
 // the per-server CPU weight, proportional to CPUMillis (1024 shares = 1 core),
-// so 2000m → 2048 (issue #724).
+// so 2000m → 2048.
 func TestForgeContainerCPUShares(t *testing.T) {
 	dir := t.TempDir()
 	docker := newForgeFakeDocker()
@@ -584,7 +584,7 @@ func TestForgeContainerCPUShares(t *testing.T) {
 
 // A Forge install container exiting non-zero is retried up to maxInstallRetries
 // times; after all attempts fail the instance reports crashed with an attempt
-// count and never creates the launch container (issue #305, #1128).
+// count and never creates the launch container.
 func TestForgeContainerInstallFailureCrashesNoLaunch(t *testing.T) {
 	prev := installRetryBackoff
 	installRetryBackoff = []time.Duration{time.Millisecond, time.Millisecond}
@@ -614,7 +614,7 @@ func TestForgeContainerInstallFailureCrashesNoLaunch(t *testing.T) {
 }
 
 // Stop during the install phase terminates the install container and reports
-// stopped; no launch container is created (issue #305).
+// stopped; no launch container is created.
 func TestForgeContainerStopDuringInstall(t *testing.T) {
 	dir := t.TempDir()
 	docker := newForgeFakeDocker()
@@ -638,7 +638,7 @@ func TestForgeContainerStopDuringInstall(t *testing.T) {
 }
 
 // The install container's output is captured to logs/forge-install.log in the
-// working dir (issue #305).
+// working dir.
 func TestForgeContainerInstallOutputWrittenToLog(t *testing.T) {
 	dir := t.TempDir()
 	docker := newForgeFakeDocker()
@@ -668,8 +668,8 @@ func TestForgeContainerInstallOutputWrittenToLog(t *testing.T) {
 	drainClosed(inst.Events())
 }
 
-// The JAR launch (default mode) keeps its historical in-container Cmd
-// byte-for-byte: `java -jar /data/server.jar nogui` (issue #305 parity).
+// The JAR launch (default mode) keeps its in-container Cmd byte-for-byte:
+// `java -Duser.home=/tmp -jar /data/server.jar nogui`.
 func TestJarContainerCmdParity(t *testing.T) {
 	docker := newForgeFakeDocker()
 	d := forgeDriver(docker)
@@ -699,7 +699,7 @@ func TestJarContainerCmdParity(t *testing.T) {
 // A Stop that wins the stopping latch after the install container has exited but
 // before the launch container is started must abort the launch: no launch
 // container is started, Stop reports cleanly, and the instance ends stopped with
-// no server left running (issue #306). The beforeLaunch hook fires in the exact
+// no server left running. The beforeLaunch hook fires in the exact
 // install-exit→launch window the critical section must close, driving a Stop to
 // win the latch there. The launch container has been created at that point, so the
 // abort must remove it before it can start.
@@ -760,7 +760,7 @@ func (d *stallStartDocker) Start(ctx context.Context, id string) error {
 	return d.forgeFakeDocker.Start(ctx, id)
 }
 
-// Status never waits on the instance lock (issue #3587). The install-to-launch
+// Status never waits on the instance lock. The install-to-launch
 // handoff holds that lock across the launch container's Docker Start, and the
 // instance manager reads Status while holding its own locks, so a stalled daemon
 // would otherwise stall the whole manager and its status stream.
@@ -800,7 +800,7 @@ func TestForgeStatusDoesNotWaitOnAStalledLaunchStart(t *testing.T) {
 // A Wait TRANSPORT error on the install container where the container is gone
 // and no argsfile was produced still crashes — the re-plan check (not the stale
 // transport error) is the authority: no install artifacts means the install
-// failed (issue #895).
+// failed.
 func TestInstallWaitTransportErrorContainerGoneEmitsCrashed(t *testing.T) {
 	dir := t.TempDir()
 	docker := newForgeFakeDocker()
@@ -835,8 +835,7 @@ func TestInstallWaitTransportErrorContainerGoneEmitsCrashed(t *testing.T) {
 
 // A Wait TRANSPORT error on the install container where the container is gone
 // BUT the install actually succeeded (argsfile written) must fall through to the
-// re-plan check and proceed to launch, not crash with the stale transport error
-// (issue #895).
+// re-plan check and proceed to launch, not crash with the stale transport error.
 func TestInstallWaitTransportErrorContainerGoneButArgsfileExistsLaunches(t *testing.T) {
 	dir := t.TempDir()
 	docker := newForgeFakeDocker()
@@ -870,7 +869,7 @@ func TestInstallWaitTransportErrorContainerGoneButArgsfileExistsLaunches(t *test
 		t.Fatalf("Status = %v, want running after install transport error with argsfile present", inst.Status())
 	}
 	// Nothing says the install completed, so it is not recorded as complete and
-	// the next start installs again (issue #3355).
+	// the next start installs again.
 	if _, err := os.Lstat(filepath.Join(dir, execution.ForgeInstalledMarker)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("install record: %v, want none for an install whose exit status was lost", err)
 	}
@@ -880,7 +879,7 @@ func TestInstallWaitTransportErrorContainerGoneButArgsfileExistsLaunches(t *test
 
 // A Wait TRANSPORT error on the install container while the container is STILL
 // RUNNING means the daemon blipped but the install is ongoing: superviseInstall
-// must re-attach a waiter and continue, not crash prematurely (issue #881).
+// must re-attach a waiter and continue, not crash prematurely.
 func TestInstallWaitTransportErrorContainerRunningContinuesSupervising(t *testing.T) {
 	dir := t.TempDir()
 	docker := newForgeFakeDocker()
@@ -918,7 +917,7 @@ func TestInstallWaitTransportErrorContainerRunningContinuesSupervising(t *testin
 }
 
 // A Forge install that produces a legacy forge-*.jar (no unix_args.txt) proceeds
-// to launch via JAR mode instead of crashing (issue #1093).
+// to launch via JAR mode instead of crashing.
 func TestForgeContainerLegacyJarFallback(t *testing.T) {
 	dir := t.TempDir()
 	docker := newForgeFakeDocker()
@@ -961,7 +960,7 @@ func TestForgeContainerLegacyJarFallback(t *testing.T) {
 }
 
 // A Forge install that produces no args file and no legacy forge jar still
-// crashes with the original error message (issue #1093).
+// crashes, and no launch container is created.
 func TestForgeContainerNoArgsNoLegacyJarCrashes(t *testing.T) {
 	dir := t.TempDir()
 	docker := newForgeFakeDocker()
@@ -984,7 +983,7 @@ func TestForgeContainerNoArgsNoLegacyJarCrashes(t *testing.T) {
 }
 
 // First install attempt fails, second succeeds: the instance proceeds to launch
-// without crashing (issue #1128).
+// without crashing.
 func TestForgeInstallRetrySucceeds(t *testing.T) {
 	prev := installRetryBackoff
 	installRetryBackoff = []time.Duration{time.Millisecond, time.Millisecond}
@@ -1026,8 +1025,7 @@ func TestForgeInstallRetrySucceeds(t *testing.T) {
 }
 
 // The Forge install container, first attempt and retry, joins the configured
-// servers network, as the launch container does, rather than the default bridge
-// (issue #3300).
+// servers network, as the launch container does, rather than the default bridge.
 func TestForgeInstallContainersJoinTheServersNetwork(t *testing.T) {
 	prev := installRetryBackoff
 	installRetryBackoff = []time.Duration{time.Millisecond, time.Millisecond}
@@ -1079,7 +1077,7 @@ func TestForgeInstallContainersJoinTheServersNetwork(t *testing.T) {
 }
 
 // All install attempts fail: the instance crashes with an attempt-count message
-// that names the loader the install was for (issues #1128, #4986).
+// that names the loader the install was for.
 func TestForgeInstallRetryExhausted(t *testing.T) {
 	prev := installRetryBackoff
 	installRetryBackoff = []time.Duration{time.Millisecond, time.Millisecond}
@@ -1115,7 +1113,7 @@ func TestForgeInstallRetryExhausted(t *testing.T) {
 	}
 }
 
-// Stop during the retry backoff aborts the retry and reports stopped (issue #1128).
+// Stop during the retry backoff aborts the retry and reports stopped.
 func TestForgeInstallRetryStopDuringBackoff(t *testing.T) {
 	// Use a long backoff so Stop arrives during the sleep.
 	prev := installRetryBackoff
@@ -1170,7 +1168,7 @@ func TestForgeInstallRetryStopDuringBackoff(t *testing.T) {
 // installBackoffOrStopping must detect a stop via the sticky stopRequested flag,
 // not the transient stopping flag: a Stop whose kill fails or is survived clears
 // stopping but leaves stopRequested set. Without the sticky read, the backoff
-// poll misses the abort and the retry proceeds (issue #1442).
+// poll misses the abort and the retry proceeds.
 func TestInstallBackoffOrStoppingReadsStopRequested(t *testing.T) {
 	inst := &instance{}
 	// Simulate a Stop whose kill was survived: stopping is cleared but
@@ -1188,7 +1186,7 @@ func TestInstallBackoffOrStoppingReadsStopRequested(t *testing.T) {
 // survived-kill latch reset must still be recorded stopped (not a spurious
 // crash): the sticky stopRequested flag tells superviseInstall the exit was
 // operator-requested, even though the transient stopping latch was cleared by
-// the survived-kill failure path (issue #595, mirrors #257 for the install phase).
+// the survived-kill failure path, as in the launch phase.
 func TestInstallSurvivedKillThenLateExitRecordsStopped(t *testing.T) {
 	dir := t.TempDir()
 	docker := newForgeFakeDocker()
@@ -1236,8 +1234,7 @@ func TestInstallSurvivedKillThenLateExitRecordsStopped(t *testing.T) {
 // from stomping a terminal state that superviseInstall already set. The install
 // container exits in the window between waitExitDone timing out and the
 // survived-kill restore re-acquiring the lock; superviseInstall sets exitObserved
-// under the lock, and the restore skips the reset (issue #595, mirrors #392 for
-// the install phase).
+// under the lock, and the restore skips the reset, as in the launch phase.
 func TestInstallSurvivedKillRestoreDoesNotStompTerminalState(t *testing.T) {
 	dir := t.TempDir()
 	docker := newForgeFakeDocker()
@@ -1283,8 +1280,8 @@ func TestInstallSurvivedKillRestoreDoesNotStompTerminalState(t *testing.T) {
 
 // A Stop that arrives after the first install attempt fails but before the retry
 // container is started must win: the retry container is never started, Stop
-// returns nil, and the instance reaches stopped. Without the guarded publish
-// (issue #1987), Stop captures a stale containerID pointing at the removed old
+// returns nil, and the instance reaches stopped. Without the guarded publish,
+// Stop captures a stale containerID pointing at the removed old
 // container, gets 404s, checks the stale exitObserved=true, and returns a false
 // nil while the retried installer keeps running.
 func TestForgeInstallRetryStopWinsLatchBeforeRetryStart(t *testing.T) {
@@ -1383,7 +1380,7 @@ func TestForgeInstallRetryStopWinsLatchBeforeRetryStart(t *testing.T) {
 // starts a new container, exitObserved must be reset so a Stop during attempt
 // N+1 whose kill is survived still triggers the survived-kill restore. Without
 // the reset, exitObserved stays true from the old container and Stop returns a
-// false nil — the new container is still alive (issue #595).
+// false nil — the new container is still alive.
 func TestInstallRetryResetsExitObservedForNewContainer(t *testing.T) {
 	prev := installRetryBackoff
 	installRetryBackoff = []time.Duration{time.Millisecond, time.Millisecond}
@@ -1415,10 +1412,10 @@ func TestInstallRetryResetsExitObservedForNewContainer(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 
-	// Wait until the retry container is started (issue #1987: with the guarded
-	// publish, we must wait for Start to complete — not just Create — otherwise
-	// Stop may win the lock before Start and abort the retry instead of racing
-	// the Wait). The install container name is reused, so count Start calls.
+	// Wait until the retry container is started, not just created: with the
+	// guarded publish, a Stop that wins the lock before the Start aborts the retry
+	// instead of racing the Wait. The install container name is reused, so count
+	// Start calls.
 	deadline := time.After(30 * time.Second)
 	for {
 		docker.mu.Lock()
@@ -1448,7 +1445,7 @@ func TestInstallRetryResetsExitObservedForNewContainer(t *testing.T) {
 }
 
 // stalledCallForgeDriver is forgeDriver with the install supervisor's Docker-call
-// bounds shrunk, logging to logged, for the stalled-daemon tests (issue #3622).
+// bounds shrunk, logging to logged, for the stalled-daemon tests.
 // The stop's wait for the exit is lengthened far past the removal bound, so a Stop
 // waiting out a stalled removal never reads it as a container that survived.
 func stalledCallForgeDriver(docker dockerAPI, logged *syncBuffer) *Driver {
@@ -1480,7 +1477,7 @@ func awaitStreamClosed(t *testing.T, ch <-chan execution.StatusEvent) execution.
 
 // A failed install whose container removal stalls still finishes: the removal is
 // bounded, the crash is the instance's Terminal, the event stream closes, and the
-// failed removal is logged (issue #3622).
+// failed removal is logged.
 func TestForgeInstallCrashFinishesWhenTheInstallRemovalStalls(t *testing.T) {
 	dir := t.TempDir()
 	docker := newForgeFakeDocker()
@@ -1508,7 +1505,7 @@ func TestForgeInstallCrashFinishesWhenTheInstallRemovalStalls(t *testing.T) {
 
 // A Stop during the install is released even when the stopped install
 // container's removal stalls: the removal is bounded and the instance reports
-// stopped (issue #3622).
+// stopped.
 func TestForgeStopDuringInstallReturnsWhenTheInstallRemovalStalls(t *testing.T) {
 	dir := t.TempDir()
 	docker := newForgeFakeDocker()
@@ -1535,7 +1532,7 @@ func TestForgeStopDuringInstallReturnsWhenTheInstallRemovalStalls(t *testing.T) 
 }
 
 // A successful install whose container removal stalls still hands over to the
-// launch: the removal is bounded and the server reaches running (issue #3622).
+// launch: the removal is bounded and the server reaches running.
 func TestForgeLaunchReachesRunningWhenTheInstallRemovalStalls(t *testing.T) {
 	dir := t.TempDir()
 	docker := newForgeFakeDocker()
@@ -1554,7 +1551,7 @@ func TestForgeLaunchReachesRunningWhenTheInstallRemovalStalls(t *testing.T) {
 
 // A post-install launch whose docker start stalls fails within its bound instead
 // of holding the instance lock forever: the instance crashes, both containers are
-// removed, and the event stream closes (issue #3622).
+// removed, and the event stream closes.
 func TestForgeLaunchStartStallCrashesTheInstance(t *testing.T) {
 	dir := t.TempDir()
 	docker := newForgeFakeDocker()
@@ -1579,7 +1576,7 @@ func TestForgeLaunchStartStallCrashesTheInstance(t *testing.T) {
 
 // A docker start of the first Forge installer that stalls cannot hold a start
 // indefinitely: Start runs it under a bound of its own, and one the bound cuts
-// short fails as the timeout it is (issue #3650).
+// short fails as the timeout it is.
 func TestForgeStalledInstallerStartReturnsWithinItsBound(t *testing.T) {
 	docker := newForgeFakeDocker()
 	docker.startStallIDs = map[string]bool{forgeInstallID: true}
@@ -1596,7 +1593,7 @@ func TestForgeStalledInstallerStartReturnsWithinItsBound(t *testing.T) {
 // The first installer's start times out after the daemon did start it, and the
 // force-remove of it fails too, so a running installer is left that no instance
 // tracks. The server's next start removes it and goes ahead, instead of being
-// refused until the next boot's sweep (issue #3645). The failure stands in for a
+// refused until the next boot's sweep. The failure stands in for a
 // stalled removal, which the cleanup's fixed 10 s bound would make the test wait
 // out.
 func TestForgeNextStartRemovesTheFirstInstallerAnAmbiguousStartLeftRunning(t *testing.T) {
@@ -1636,8 +1633,8 @@ func TestForgeNextStartRemovesTheFirstInstallerAnAmbiguousStartLeftRunning(t *te
 // The post-install launch's start times out after the daemon did start the
 // container, and the force-remove of it stalls too, so a running launch container
 // is left that the crashed instance no longer tracks. The server's next start
-// removes it and starts, instead of being refused until the next boot's sweep
-// (issue #3645). A removal the daemon reports already in progress keeps the id
+// removes it and starts, instead of being refused until the next boot's sweep.
+// A removal the daemon reports already in progress keeps the id
 // too, since the daemon may fail that removal and leave the container running.
 func TestForgeNextStartRemovesTheLaunchAnAmbiguousStartLeftRunning(t *testing.T) {
 	for _, tc := range []struct {
@@ -1687,7 +1684,7 @@ func TestForgeNextStartRemovesTheLaunchAnAmbiguousStartLeftRunning(t *testing.T)
 // The retry installer's start times out after the daemon did start it, and the
 // force-remove of it stalls too, so a running installer is left that the crashed
 // instance no longer tracks. The server's next start removes it and starts,
-// instead of being refused until the next boot's sweep (issue #3645).
+// instead of being refused until the next boot's sweep.
 func TestForgeNextStartRemovesTheRetryInstallerAnAmbiguousStartLeftRunning(t *testing.T) {
 	prev := installRetryBackoff
 	installRetryBackoff = []time.Duration{time.Millisecond, time.Millisecond}
@@ -1736,8 +1733,8 @@ func TestForgeNextStartRemovesTheRetryInstallerAnAmbiguousStartLeftRunning(t *te
 
 // The post-install launch's start is refused by the daemon (a status error), so
 // it did not run the container, and the force-remove of it stalls. The container
-// is left to the next create's wait-for-name-free loop and the next boot's sweep,
-// as before: the server's next start is not refused for it (issue #3645).
+// is left to the next create's wait-for-name-free loop and the next boot's sweep:
+// the server's next start is not refused for it.
 func TestForgeNextStartIsNotHeldBackByALaunchARefusedStartLeft(t *testing.T) {
 	dir := t.TempDir()
 	docker := newForgeFakeDocker()
@@ -1772,8 +1769,8 @@ func TestForgeNextStartIsNotHeldBackByALaunchARefusedStartLeft(t *testing.T) {
 	awaitStreamClosed(t, next.Events())
 }
 
-// A stalled install log follow no longer holds back the install's exit
-// supervision (issue #3644): whether the stream's open or a read stalls, an
+// A stalled install log follow does not hold back the install's exit
+// supervision: whether the stream's open or a read stalls, an
 // installer that exits hands over to the launch, and a Stop during the install is
 // released with stopped. Each time the follow is cancelled after its drain bound
 // and lets go of the stream, and output it read before the stall is kept.
@@ -1865,7 +1862,7 @@ func assertStalledFollowEnded(t *testing.T, docker *forgeFakeDocker, dir string,
 }
 
 // Output the installer's log stream sends only after the container exited is
-// still captured within the drain bound (issue #3644): it lands in the install
+// still captured within the drain bound: it lands in the install
 // log and is what explains the failure.
 func TestForgeInstallLogCapturesOutputSentAfterTheExit(t *testing.T) {
 	dir := t.TempDir()
@@ -1922,7 +1919,7 @@ func (r *gatedTrail) Read(p []byte) (int, error) {
 	return copy(p, r.trail), nil
 }
 
-// Observing the installer's exit is the cutoff for stop intent (issue #3667), as
+// Observing the installer's exit is the cutoff for stop intent, as
 // in supervise: a Stop that arrives while the supervisor drains the log of an
 // installer it already saw fail does not turn that failure into stopped. The
 // out-of-memory crash the log explains is published, and Stop returns nil.
