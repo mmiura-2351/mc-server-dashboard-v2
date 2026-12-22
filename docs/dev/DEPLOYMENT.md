@@ -3023,14 +3023,17 @@ directory:
 - The worker scratch dir (`MCSD_SCRATCH_DIR`), a host bind mount. Only a few
   entries in it hold what the store does not (below).
 
-Back up the database with a logical dump and archive the storage volume, with
-the `api` service stopped for both. The API is the only client of the database
-and the only component that writes the store, so with it stopped the dump and
-the archive are taken at one point in time, and restoring the pair gives back
-the system as it stood then. A dump and an archive taken while the API runs
-do not pair up: a backup written between the two steps is restored with its
-archive but no row, and the reclaim deletes that archive once it is older than
-its grace (below).
+Back up the database with a logical dump, archive the storage volume, and copy
+the scratch entries below, with the `api` service stopped for all three. The API
+is the only client of the database and the only component that writes the store,
+and with it stopped no server is started, hydrated or snapshotted, so the dump,
+the archive and the scratch copy are taken at one point in time. Restoring all
+three from that run gives back the system as it stood then. Leave the scratch
+dir out and a Worker that kept a later working set boots it over the restored
+store ("Restoring the scratch dir" below). A dump and an archive taken while the
+API runs do not pair up: a backup written between the two steps is restored with
+its archive but no row, and the reclaim deletes that archive once it is older
+than its grace (below).
 
 Write the backup to a directory outside the checkout, on another disk or host.
 The preflight that `make deploy` and `make update` run refuses a checkout with
@@ -3112,9 +3115,12 @@ keeps those owners by number for the restore. To recover a world from a copied
 directory without the Worker, repack it as a backup (STORAGE.md Section 4.6,
 "Operator recovery procedure").
 
-**Restoring the database.** Stop the API before you replace its database, and
-restore the storage volume from the same backup run, or copy out what the store
-gained since the dump, before the restored database's API starts. The API's GCs
+**Restoring the database.** Stop the API and the Worker before you replace the
+database (`docker compose stop api worker`). Before either starts again, restore
+the storage volume from the same backup run, or copy out what the store gained
+since the dump, and restore the scratch dir from that run too, or move every
+`<id>` out of it ("Restoring the scratch dir" below). Only then start both with
+`docker compose start api worker`. The API's GCs
 delete what no row of its database names, and a database restored to an earlier
 point has no row for anything the store gained since, backup archives included.
 The JAR-pool, plugin-cache and resource-pack GCs spare only the objects stored
@@ -3126,17 +3132,17 @@ no row (STORAGE.md Section 4.3, under "Cases the marker does not cover").
 Copying such an object out is the only way to keep it.
 
 **Restoring the scratch dir.** Restore it from the same backup run as the
-database, with the Worker stopped, before it starts again. A working set left
-in the scratch dir from after the backup outranks the restored store: its
-marker names a generation above the store's, and a start skips the hydrate when
-the Worker holds a generation at least the store's (`may_skip_hydrate` in the
-API), so the server boots that newer world and the restore is undone for it.
-A `tar -x` over a directory that is still there mixes the two worlds, and the
-Worker's region check need not find the mix torn. So the restore reads the
-archive through first and stops if it cannot, then moves everything in the
-scratch root into `.pre-restore-<time>`, which the Worker leaves alone, and
-unpacks the archive as root with the owners it recorded. Set `BACKUP_DIR` and
-`SCRATCH` as for the backup:
+database, with the API and the Worker stopped, before either starts again. A
+working set left in the scratch dir from after the backup outranks the restored
+store: its marker names a generation above the store's, and a start skips the
+hydrate when the Worker holds a generation at least the store's
+(`may_skip_hydrate` in the API), so the server boots that newer world and the
+restore is undone for it. A `tar -x` over a directory that is still there mixes
+the two worlds, and the Worker's region check need not find the mix torn. So the
+restore reads the archive through first and stops if it cannot, then moves
+everything in the scratch root into `.pre-restore-<time>`, which the Worker
+leaves alone, and unpacks the archive as root with the owners it recorded. Set
+`BACKUP_DIR` and `SCRATCH` as for the backup:
 
 ```sh
 docker compose stop api worker
