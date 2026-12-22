@@ -245,8 +245,8 @@ func TestPackSnapshotFailsWhenTheSpoolDoesNotClose(t *testing.T) {
 }
 
 // The walk retries a stat the kernel interrupted, as the os package does: on a
-// scratch filesystem that interrupts it (FUSE, NFS, CIFS), an EINTR fails no
-// snapshot.
+// scratch filesystem that interrupts it (FUSE, NFS, CIFS), an EINTR at that stat
+// fails no snapshot.
 func TestPackRetriesAnInterruptedStat(t *testing.T) {
 	scratch := t.TempDir()
 	srcDir := filepath.Join(scratch, "server")

@@ -717,9 +717,11 @@ func fsyncTree(rootFd int, rel string) error {
 
 // ignoringEINTR calls fn again for as long as it fails with EINTR, as the os
 // package does around its own system calls, and returns its first other
-// outcome. The hydrate's *at calls go through it, and so do the snapshot walk's
-// root open and stats, so a scratch filesystem that interrupts them (FUSE, NFS,
-// CIFS) fails neither a hydrate nor a snapshot with EINTR.
+// outcome. The hydrate's *at calls go through it (openDirBeneath's nofollow
+// calls retry the same way), and so do the snapshot walk's root open and stats,
+// so a scratch filesystem that interrupts them (FUSE, NFS, CIFS) fails no
+// hydrate or snapshot at those calls. The walk's Fstat of an opened entry
+// (packDir, packRegular) is not retried.
 func ignoringEINTR(fn func() error) error {
 	for {
 		if err := fn(); !errors.Is(err, unix.EINTR) {
@@ -819,7 +821,7 @@ func unpackTar(r io.Reader, destFd int) error {
 		// by name, never part of the world. A stored working set can
 		// still hold one — planted at rest before the API reserved the name — and
 		// unpacked as a directory at the marker's name it would fail the marker
-		// write below with EISDIR.
+		// write below with EEXIST.
 		if isRootGenerationMarkerMember(header.Name) {
 			continue
 		}
@@ -1074,7 +1076,7 @@ const (
 // per level, and the tree's shape is the server's to choose: without a bound a
 // deliberately deep tree would exhaust the Worker's descriptor table, which every
 // other server on the Worker shares. A working set nested deeper fails its
-// snapshot.
+// snapshot (a Minecraft tree is around ten levels deep).
 const maxPackDepth = 128
 
 // maxMemberPath is the longest path a snapshot member may have relative to the

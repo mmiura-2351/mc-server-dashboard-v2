@@ -1980,7 +1980,7 @@ func TestGenerationMarkerPresentAtSwapTime(t *testing.T) {
 // A stored working set can hold an
 // entry at the generation marker's name — a directory planted at rest before the
 // API reserved the name. Unpacked as-is, the directory would take the marker's name
-// and fail the marker write that follows with EISDIR, and with it every hydrate and
+// and fail the marker write that follows with EEXIST, and with it every hydrate and
 // every start. The unpack leaves out every
 // root member the snapshot walk leaves out (walkInto's prefix exclusion): such a
 // member is Worker-private by name and never part of the world, so the hydrate stamps
