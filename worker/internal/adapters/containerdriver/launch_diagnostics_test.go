@@ -12,7 +12,7 @@ import (
 )
 
 // The outputs below are what real servers printed when launched in a container
-// on a Java too old for them (issue #3283), stack frames shortened. Each part is
+// on a Java too old for them, stack frames shortened. Each part is
 // one frame on the stream the line came on.
 
 const genericCrashDetail = "container exited unexpectedly"

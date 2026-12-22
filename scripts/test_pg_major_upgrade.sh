@@ -1362,6 +1362,143 @@ ADVANCEEOF
 	rm -rf "$base"
 }
 
+# --- 16. A hotfix tag that moves the major upgrades by the printed commands ---
+# v0.2.0 moves main to PostgreSQL 18, and its hotfix v0.2.1 is a tag origin/main
+# does not contain. The host still runs 17. Deploying v0.2.1 is refused by the
+# preflight, which prints the commands to run first. Run as printed, they leave
+# the checkout on a detached HEAD at the hotfix and upgrade the volume for it,
+# and the preflight then lets the hotfix deploy through. A detached HEAD at a
+# commit no release tag names is still refused.
+{
+	base="$(make_fixture postgres:17 postgres:17)"
+	repo="$base/repo"
+	work="$base/work"
+	git clone -q -b main "$base/origin.git" "$work"
+	git -C "$work" config user.email "test@example.com"
+	git -C "$work" config user.name "Test"
+	write_compose "$work" postgres:18
+	git -C "$work" commit -q -am "move to PostgreSQL 18"
+	git -C "$work" tag -a v0.2.0 -m v0.2.0
+	echo "later" > "$work/later.txt"
+	git -C "$work" add later.txt
+	git -C "$work" commit -q -m "main moves on"
+	git -C "$work" push -q origin main v0.2.0
+	git -C "$work" checkout -q --detach v0.2.0
+	echo "fix" > "$work/fix.txt"
+	git -C "$work" add fix.txt
+	git -C "$work" commit -q -m "hotfix"
+	git -C "$work" tag -a v0.2.1 -m v0.2.1
+	git -C "$work" push -q origin v0.2.1
+	hotfix_sha="$(git -C "$work" rev-parse HEAD)"
+
+	refusal="$(cd "$repo" && env PATH="$base/bin:$PATH" MOCK_PG_VERSION=17 \
+		bash "$SCRIPTS_DIR/deploy_preflight.sh" v0.2.1 2>&1)"
+	printed="$(printf '%s\n' "$refusal" | sed -n 's/^[[:space:]]*\(scripts\/[^#]*\).*/\1/p')"
+	case "$printed" in
+		"scripts/deploy_ref.sh v0.2.1"*$'\n'"scripts/pg_major_upgrade.sh"*)
+			ok "hotfix: the preflight prints the checkout move, then the upgrade" ;;
+		*) fail_test "hotfix: the preflight does not print the two commands -- $refusal" ;;
+	esac
+
+	output=""
+	exit_code=0
+	while read -r -a words; do
+		[ "${#words[@]}" -gt 0 ] || continue
+		output+="$(cd "$repo" && env PATH="$base/bin:$PATH" MCSD_PG_UPGRADE_DIR="$base/out" \
+			MOCK_LOG="$base/docker.log" MOCK_PG_VERSION=17 \
+			bash "$SCRIPTS_DIR/${words[0]#scripts/}" "${words[@]:1}" 2>&1)"$'\n' || exit_code=$?
+	done <<< "$printed"
+	log="$(cat "$base/docker.log" 2>/dev/null || true)"
+	if [ "$exit_code" -eq 0 ]; then
+		ok "hotfix: every printed command exits 0"
+	else
+		fail_test "hotfix: a printed command exited $exit_code -- $output"
+	fi
+	case "$log" in
+		*"restore compose exec"*) ok "hotfix: the dump is restored into the new major" ;;
+		*) fail_test "hotfix: nothing was restored -- $log" ;;
+	esac
+	if ! git -C "$repo" symbolic-ref --quiet HEAD > /dev/null &&
+		[ "$(git -C "$repo" rev-parse HEAD)" = "$hotfix_sha" ] &&
+		grep -q 'postgres:18' "$repo/compose.yaml"; then
+		ok "hotfix: the checkout stays on a detached HEAD at the hotfix, which pins postgres:18"
+	else
+		fail_test "hotfix: the checkout is at $(git -C "$repo" rev-parse HEAD), not detached at $hotfix_sha"
+	fi
+	if (cd "$repo" && env PATH="$base/bin:$PATH" MOCK_PG_VERSION=18 \
+		bash "$SCRIPTS_DIR/deploy_preflight.sh" v0.2.1 "$hotfix_sha" > /dev/null 2>&1); then
+		ok "hotfix: the preflight then lets the hotfix deploy through"
+	else
+		fail_test "hotfix: the preflight still refuses the hotfix after the upgrade"
+	fi
+
+	git -C "$repo" commit -q --allow-empty -m "stray"
+	rm -f "$base/docker.log"
+	run_upgrade "$base" MOCK_PG_VERSION=17
+	if [ "$exit_code" -ne 0 ]; then
+		ok "detached HEAD no release tag names: refused"
+	else
+		fail_test "detached HEAD no release tag names: expected a refusal, got exit 0 -- $output"
+	fi
+	assert_nothing_destructive "detached HEAD no release tag names" "$base"
+	case "$output" in
+		*"git checkout main"*) fail_test "detached HEAD no release tag names: the refusal sends the operator to main -- $output" ;;
+		*"scripts/deploy_ref.sh <REF>"*) ok "detached HEAD no release tag names: the refusal names scripts/deploy_ref.sh" ;;
+		*) fail_test "detached HEAD no release tag names: the refusal names no way on -- $output" ;;
+	esac
+	rm -rf "$base"
+}
+
+# --- 17. A target the deploy's rollback guard refuses is refused first -------
+# The stack was built from v0.1.1, a hotfix of the PostgreSQL 17 line that adds
+# a migration. main moves to PostgreSQL 18 without it, so `make update` refuses
+# main as a rollback. The upgrade for main refuses it too, with the guard's
+# reason and override, before it stops a service or touches the volume. With
+# the override it upgrades.
+{
+	base="$(make_fixture)"
+	repo="$base/repo"
+	work="$base/work"
+	git clone -q -b main "$base/origin.git" "$work"
+	git -C "$work" config user.email "test@example.com"
+	git -C "$work" config user.name "Test"
+	git -C "$work" checkout -q --detach HEAD~1
+	mkdir -p "$work/api/migrations/versions"
+	echo "hotfix" > "$work/api/migrations/versions/0002_hotfix.py"
+	git -C "$work" add api
+	git -C "$work" commit -q -m "hotfix with a migration"
+	git -C "$work" tag -a v0.1.1 -m v0.1.1
+	git -C "$work" push -q origin v0.1.1
+	git -C "$repo" fetch -q origin tag v0.1.1
+	git -C "$work" rev-parse HEAD > "$repo/.last-deploy-sha"
+	echo ".last-deploy-sha" >> "$repo/.git/info/exclude"
+
+	run_upgrade "$base" MOCK_PG_VERSION=17
+	if [ "$exit_code" -ne 0 ]; then
+		ok "rollback target: refused"
+	else
+		fail_test "rollback target: expected a refusal, got exit 0 -- $output"
+	fi
+	case "$output" in
+		*"api/migrations/versions/0002_hotfix.py"*"MCSD_ALLOW_ROLLBACK=1"*)
+			ok "rollback target: the refusal names the missing migration and the override" ;;
+		*) fail_test "rollback target: the refusal lacks the migration or the override -- $output" ;;
+	esac
+	case "$log" in
+		*"compose stop"* | *"dump "* | *"volume rm"*)
+			fail_test "rollback target: stopped a service, dumped, or removed the volume -- $log" ;;
+		*) ok "rollback target: nothing was stopped, dumped or removed" ;;
+	esac
+
+	rm -f "$base/docker.log"
+	run_upgrade "$base" MOCK_PG_VERSION=17 MCSD_ALLOW_ROLLBACK=1
+	case "$exit_code $log" in
+		"0 "*"restore compose exec"*) ok "rollback target, MCSD_ALLOW_ROLLBACK=1: upgrades" ;;
+		*) fail_test "rollback target, MCSD_ALLOW_ROLLBACK=1: expected exit 0 and a restore, got $exit_code -- $output" ;;
+	esac
+	rm -rf "$base"
+}
+
 # The "no branch is decided by a pipeline the reader can leave early" guard used
 # to be section 14 here. It is scripts/test_shell_pipefail.sh now (#2465): the
 # same shape turned up in the git hooks tests and the e2e scripts, so the guard

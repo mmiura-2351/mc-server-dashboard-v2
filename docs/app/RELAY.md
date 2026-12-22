@@ -310,12 +310,19 @@ service RelayService {
 }
 ```
 
-- **`Register`** — called at relay startup and on reconnect. Carries the
+- **`Register`** — called at relay startup, then again 60 s after each
+  successful call. After a failed call the relay tries again after a random
+  wait under a cap that doubles from 1 s to 30 s, or as soon as its connection
+  to the API is back, whichever comes first. A connection that drops and
+  recovers between two successful calls triggers no `Register`. Carries the
   relay's advertised tunnel endpoint (`tunnel.public_endpoint`), its tunnel
   CA PEM (if self-signed), and the set of session IDs still active on the
-  relay. The API stores the endpoint/CA for use in `TunnelDial` commands and
-  **closes any `game_session` rows that are open but absent from the active
-  set** — this is how sessions orphaned by a relay crash get an `ended_at`.
+  relay. The API stores the endpoint/CA, in process memory only, for use in
+  `TunnelDial` commands and **closes any `game_session` rows that are open
+  but absent from the active set** — this is how sessions orphaned by a relay
+  crash get an `ended_at`.
+  A restarted API process has no endpoint to send, so it answers `STOPPED` to
+  a join for a running server until the relay registers again (Section 10).
   One relay per deployment; a second `Register` from a different
   relay instance simply replaces the stored endpoint (last-writer-wins).
 - **`ResolveJoin`** — the per-connection routing decision described in
@@ -519,8 +526,8 @@ see `docs/dev/DEPLOYMENT.md`
 | Failure | Effect | Recovery |
 |---|---|---|
 | **Relay restart/crash** | All active player sessions drop (every session's splice lives in the relay). Worst blast radius in the design — accepted for one relay; multiple relays are not provided (Section 17). | Players reconnect; tunnels re-establish per session. An orderly stop reports each dropped session's `End` before exiting (Section 17); after a crash, orphaned open `game_session` rows are closed at the next `Register`. |
-| **API down** | Existing sessions unaffected (splices are relay↔worker, no API in the data path). New joins fail: relay disconnects with an in-protocol "try again shortly" reason. Status answered from cache while it lasts; cache-miss pings get the stopped-style response with a "dashboard unavailable" MOTD. | Relay retries gRPC with backoff; service resumes when API returns. |
-| **Worker process dies mid-session** | Its tunnel connections die with it, so its players drop — even though the MC containers keep running (tunnel sockets are owned by the Worker process). Same blast-radius class as a Worker restart. | Players rejoin after the Worker reconnects and the orphan sweep settles. |
+| **API down** | Existing sessions unaffected (splices are relay↔worker, no API in the data path). New joins fail: relay disconnects with an in-protocol "try again shortly" reason. Status answered from cache while it lasts; cache-miss pings get the stopped-style response with a "dashboard unavailable" MOTD. | Joins resolve again once the API answers. A restarted API process, though, holds no relay registration (Section 6) and answers `STOPPED` for every running server until the relay registers again: up to about 60 s after the API is back, or as soon as the relay's connection is back when a `Register` failed during the outage. Each server's Worker must also have reconnected and reported it `running`; `docs/dev/DEPLOYMENT.md` [Reconciler grace after a worker or API restart](../dev/DEPLOYMENT.md#reconciler-grace-after-a-worker-or-api-restart) says what Java and Bedrock players see until then. |
+| **Worker process dies mid-session** | Its tunnel connections die with it, so its players drop — even though the MC containers keep running (tunnel sockets are owned by the Worker process). Same blast-radius class as a Worker restart. | The restarted Worker's orphan sweep stops and removes those containers before it registers, and players rejoin once the reconciler has started each server again (`docs/dev/DEPLOYMENT.md` [Reconciler grace after a worker or API restart](../dev/DEPLOYMENT.md#reconciler-grace-after-a-worker-or-api-restart)). |
 | **Worker never dials back** (crashed between command and dial, token expired) | Relay times out at 10 s, player gets Login Disconnect "could not reach the server". The Worker's `CommandResult` error (if any) is logged API-side. | Player retries. |
 | **Slug renamed mid-session** | No effect; the hostname is only consulted at join time. | — |
 | **Stale hostname after delete + slug re-claimed** | Players using an old link land on the new claimant's server (immediate-reuse decision, Section 3). | Operator-level concern; revisit with a cooldown if it bites. |

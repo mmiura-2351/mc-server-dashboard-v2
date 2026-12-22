@@ -8,8 +8,8 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/execution"
 )
 
-// What a server launched on a Java too old for it prints before it exits (issue
-// #3283), as read off real vanilla, Paper and Forge servers on older runtimes.
+// What a server launched on a Java too old for it prints before it exits, as
+// read off real vanilla, Paper and Forge servers on older runtimes.
 // Each form is the report the JVM, or the server's own launcher, gives up with:
 //
 //   - The Java 9+ launcher cannot load the main class (vanilla):

@@ -359,9 +359,14 @@ The **QUIC tunnel listener itself** carries a separate per-IP cap on
 concurrent unauthenticated handshake windows
 (`bedrock.tunnel_max_conns_per_ip`, default 64) -- the same posture as
 the TCP tunnel listener's `tunnel.max_conns_per_ip`. Each pre-auth connection
-holds relay resources for up to ~15 s and a parseable `TunnelHello` drives a
-`ValidateBedrockTunnel` RPC to the API, so an uncapped listener would let one
-source IP burn relay TLS work and amplify RPCs against the API indefinitely.
+holds relay resources through up to five phases, each bounded by
+`handshakeDeadline` (5 s, `relay/internal/bedrock/handshake.go`): accepting the
+handshake stream, reading the `TunnelHello`, the `ValidateBedrockTunnel` RPC,
+writing the ack, and, on a rejection, waiting for the Worker to close its side
+of the stream (Section 4). That is up to about 25 s, and a parseable
+`TunnelHello` drives a `ValidateBedrockTunnel` RPC to the API, so an uncapped
+listener would let one source IP burn relay TLS work and amplify RPCs against
+the API indefinitely.
 The slot covers only the pre-auth window: it is released once the handshake
 resolves either way, so long-lived accepted tunnels do not count against it.
 

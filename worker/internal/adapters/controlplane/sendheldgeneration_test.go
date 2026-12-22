@@ -57,7 +57,7 @@ func sentCommandResult(t *testing.T, stream *capturingStream) *controlplanev1.Co
 }
 
 // TestCommandResultCarriesTheDeclaredHeldGeneration pins the wire mapping for the
-// Worker's retention declaration (issue #2481). The API records a held generation
+// Worker's retention declaration. The API records a held generation
 // from this field alone, so a declaration the Worker made must reach it intact.
 func TestCommandResultCarriesTheDeclaredHeldGeneration(t *testing.T) {
 	tr, stream := newCapturingTransport()
@@ -83,7 +83,7 @@ func TestCommandResultCarriesTheDeclaredHeldGeneration(t *testing.T) {
 // carries the data-safety weight. A snapshot that GC'd the scratch (the stopped-id
 // branch) or whose marker stamp was refused declares nothing, and the wire must
 // say ABSENT rather than 0: the API records only on presence, so a spuriously
-// present field would let a start skip a hydrate it needs (issue #696 class).
+// present field would let a start skip a hydrate it needs.
 func TestCommandResultOmitsHeldGenerationWhenNothingIsDeclared(t *testing.T) {
 	tr, stream := newCapturingTransport()
 

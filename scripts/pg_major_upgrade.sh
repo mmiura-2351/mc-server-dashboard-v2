@@ -76,6 +76,8 @@ sentinel="$repo_root/.pg-upgrade-incomplete"
 
 # shellcheck source=scripts/pg_cluster_lib.sh
 . "$script_dir/pg_cluster_lib.sh"
+# shellcheck source=scripts/deploy_ref.sh
+. "$script_dir/deploy_ref.sh"
 
 # ── The way back ─────────────────────────────────────────────────────────────
 # Printed by every failure that can leave this deployment without a working
@@ -87,11 +89,12 @@ sentinel="$repo_root/.pg-upgrade-incomplete"
 #
 # Serving both means closing over nothing run-local: everything specific to the
 # run being recovered is a parameter, supplied by the live run from its own
-# variables and by section 2b from the sentinel that run left behind. The three
-# globals it does read -- repo_root, sentinel, pg_target_major -- are facts about
-# this host NOW rather than about any particular run, which is what the last
-# paragraph below needs: if the hook restores the checkout to main, what comes up
-# is whatever main pins today.
+# variables and by section 2b from the sentinel that run left behind. The four
+# globals it does read -- repo_root, sentinel, pg_target_major, back_to_head --
+# are facts about this host NOW rather than about any particular run, which is
+# what the last paragraph below needs: if the hook restores the checkout to main,
+# what comes up is whatever main pins today, and the way back before a re-run is
+# to the checkout this run found.
 #
 # The MCSD_ALLOW_PRIMARY_BRANCH=1 prefix on the checkout is load-bearing, not
 # decoration. On the canonical host the post-checkout hook auto-restores this
@@ -130,8 +133,8 @@ print_recovery() {
 	echo "pg upgrade: post-checkout hook restores the checkout to main (docs/dev/AGENTS.md Section 1), and the" >&2
 	echo "pg upgrade: 'up -d --wait db' above would then start PostgreSQL ${pg_target_major} on the PostgreSQL ${cluster_major} data it just" >&2
 	echo "pg upgrade: put back. With the override the hook only prints a loud NOTICE -- expected. As a command" >&2
-	echo "pg upgrade: prefix it applies to that one checkout, which is left on a detached HEAD; 'git checkout main'" >&2
-	echo "pg upgrade: (no override needed) before re-running this script." >&2
+	echo "pg upgrade: prefix it applies to that one checkout, which is left on a detached HEAD. Before re-running" >&2
+	echo "pg upgrade: this script, go back with: ${back_to_head}" >&2
 	echo "pg upgrade: The dump (${dump}) is the second, independent copy if the archive ever fails." >&2
 }
 
@@ -152,12 +155,29 @@ sentinel_field() {
 # ── 1. Preconditions ─────────────────────────────────────────────────────────
 # Everything below reads HEAD as the revision that will be deployed, and the
 # recovery block hands the operator a checkout to leave and come back to. Both
-# of those are only true of the deploy source itself: on a stray branch HEAD is
-# not what the next `docker compose up` builds, and with a dirty tree HEAD is not
-# even what this checkout would deploy.
+# of those are only true of the deploy source itself: `main`, or the detached
+# HEAD scripts/deploy_ref.sh leaves at a hotfix, a release tag origin/main does
+# not contain. On a stray branch or any other detached HEAD, HEAD is not what
+# the next deploy builds, and with a dirty tree HEAD is not even what this
+# checkout would deploy. The tag and origin/main are read from this checkout's
+# refs, as the checkout move left them: like HEAD, never from the remote.
 branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || echo "")"
-if [ "$branch" != "main" ]; then
-	die "checkout is on '${branch:-a detached HEAD}', not 'main'. This run migrates the volume to what the deploy source deploys; restore it first: git checkout main"
+hotfix_tag=""
+if [ -z "$branch" ] && ! git merge-base --is-ancestor HEAD refs/remotes/origin/main 2>/dev/null; then
+	while IFS= read -r tag; do
+		if [[ "$tag" =~ $deploy_ref_tag_re ]]; then
+			hotfix_tag="$tag"
+		fi
+	done < <(git tag --points-at HEAD)
+fi
+# What puts the checkout back here, for the messages that send the operator to
+# another revision first.
+if [ "$branch" = "main" ]; then
+	back_to_head="git checkout main"
+elif [ -n "$hotfix_tag" ]; then
+	back_to_head="MCSD_ALLOW_PRIMARY_BRANCH=1 git checkout ${hotfix_tag}"
+else
+	die "checkout is on '${branch:-a detached HEAD}', neither 'main' nor a hotfix tag, a release tag origin/main does not contain. This run migrates the volume to what the deploy source deploys; move it there first: scripts/deploy_ref.sh <REF>, where REF is main or the release you deploy."
 fi
 if [ -n "$(git status --porcelain)" ]; then
 	git status --short >&2
@@ -287,6 +307,20 @@ fi
 
 say "PostgreSQL ${pg_cluster_major} -> ${pg_target_major} upgrade of volume '${pg_volume_name}' (this checkout deploys ${pg_db_image})."
 
+# ── 2c. Would the deploy refuse HEAD as a rollback? ──────────────────────────
+# The deploy after this run refuses a target that would roll the stack back
+# (deploy_ref_check_rollback, against the stamp). The same guard runs here, with
+# the deploy's override, so such a target is refused before the irreversible
+# volume swap rather than after it.
+if ! deploy_ref_check_rollback "${hotfix_tag:-main}" "$pg_target_revision" .last-deploy-sha; then
+	echo "pg upgrade: ${deploy_ref_reason}" >&2
+	if [ "${MCSD_ALLOW_ROLLBACK:-}" != "1" ]; then
+		echo "  To upgrade for it anyway, set MCSD_ALLOW_ROLLBACK=1, here and on the deploy that follows." >&2
+		exit 1
+	fi
+	echo "pg upgrade: MCSD_ALLOW_ROLLBACK=1 is set -- upgrading for it anyway." >&2
+fi
+
 # ── 3. The way back: which revision deploys the OLD major ────────────────────
 # The recovery block has to name a checkout that starts PostgreSQL ${pg_cluster_major} against the
 # restored volume. This script runs after the checkout moves, so that is no
@@ -343,7 +377,7 @@ fi
 # checkout has moved, the compose file says ${pg_target_major} while the container is still
 # ${pg_cluster_major}, which is exactly the state this must not be confused by.
 running_version="$(pg_docker docker compose exec -T db pg_dumpall --version 2> /dev/null)" ||
-	die "the 'db' service is not running, so there is nothing to dump. Start it from the revision that deploys PostgreSQL ${pg_cluster_major}${old_revision:+ (${old_revision})} -- 'MCSD_ALLOW_PRIMARY_BRANCH=1 git checkout <that revision> && docker compose up -d --wait db' -- then 'git checkout main' and re-run."
+	die "the 'db' service is not running, so there is nothing to dump. Start it from the revision that deploys PostgreSQL ${pg_cluster_major}${old_revision:+ (${old_revision})} -- 'MCSD_ALLOW_PRIMARY_BRANCH=1 git checkout <that revision> && docker compose up -d --wait db' -- then '${back_to_head}' and re-run."
 running_major="$(printf '%s' "$running_version" | sed -n 's/.*(PostgreSQL) \([0-9][0-9]*\).*/\1/p')"
 [ -n "$running_major" ] || die "could not read a PostgreSQL major from the running db container's pg_dumpall: '${running_version}'."
 if [ "$running_major" -ne "$pg_cluster_major" ]; then

@@ -2334,6 +2334,12 @@ after the fetch, before the preflight and any build:
 A hotfix over a stack built from a `main` that has added no migration since the
 release is not refused, and it undoes every change `main` made since.
 
+`scripts/pg_major_upgrade.sh` runs the same guard against the revision it
+upgrades for, before it stops a service or touches the volume, so it refuses
+the same targets ("Caveat — PostgreSQL major upgrades" below).
+`MCSD_ALLOW_ROLLBACK=1` lets it go ahead, and the `make update` after it needs
+the override too.
+
 Migrations are forward-only. `migrate` runs `alembic upgrade head`, which fails
 in an image that lacks a revision the database has applied (`Can't locate
 revision identified by ...`), so the API stays down. A rollback across a
@@ -2493,6 +2499,10 @@ What the records drive on the next `make update`:
 
 A failed build (before `docker compose up`) changes none of the records: no
 container was replaced, so the existing stamp still describes what is running.
+Nor does it change the images Compose starts: each component is built under a
+tag of the run's own, and the `:dev` tags move to the new images only once
+every build has succeeded, so the next run starts no image the failed one
+built.
 
 The stamp also decides two checks of `make update` and `make deploy` before
 anything is built: the rollback guard compares the target with it ("Rolling
@@ -2665,28 +2675,29 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > [`../app/BEDROCK_TUNNEL.md`](../app/BEDROCK_TUNNEL.md) Section 9 for the
 > `bedrock.enabled` key, and "Bedrock (Geyser)" below for turning Bedrock on.
 
-> **Caveat — a running Minecraft container keeps the network it was started
-> on.** `compose.yaml` declares a second pinned network, `mcsd-servers`,
+> **Caveat — a change to the servers network restarts every running
+> server.** `compose.yaml` declares a second pinned network, `mcsd-servers`,
 > attaches `worker` to both it and `mcsd`, and points
 > `MCD_WORKER_DRIVER_CONTAINER_NETWORK` at it, so an MC container is attached to
 > `mcsd-servers` at the moment the worker starts it — and never re-attached
 > afterwards.
 >
-> **Restart every running server after a network change.** `docker compose up
-> -d` creates or renames networks and recreates `worker`. A Minecraft container
-> that is already running is **not** moved: it stays attached to the network it
-> was started on and keeps that network's full reach — a container started on
-> `mcsd` (by an override that points the worker there) reaches everything on
-> it; `grpcurl -plaintext seaweedfs:18333 list` answers from inside it. Each
-> server lands on the configured network only at its next start, so until you
-> cycle them the segmentation is not in effect for them. Whether anything breaks
-> in the meantime depends on the old network. If the worker is still attached
-> to it (as it is to `mcsd`), the dual-homed worker resolves the containers by
-> name and the change is non-disruptive — but "non-disruptive" and "segmented"
-> are different states, and `up -d` alone only gives you the first. If the
-> network was renamed out from under them (a `COMPOSE_PROJECT_NAME` change; see
-> the project-name caveat below), the worker loses container-name DNS to them
-> and their RCON dials fail until each is restarted.
+> **A running server moves to the new network by being restarted.** `docker
+> compose up -d` creates or renames networks and recreates `worker`. The new
+> worker's boot sweep finds every container labelled with its worker id,
+> whatever network the container is on. It stops each running one gracefully,
+> force-removes it, and only then registers. The reconciler then starts each
+> server again, and the worker creates its container on the configured network.
+> So the change interrupts every running server, and each is segmented once it
+> is back. Section 12, "Reconciler grace after a worker or API restart", says
+> how long that takes.
+>
+> The exception is a container the sweep fails to stop and remove (the worker
+> logs `container orphan sweep failed`). It keeps running on the network it was
+> started on, with that network's full reach — a container started on `mcsd`
+> (by an override that points the worker there) reaches everything on it;
+> `grpcurl -plaintext seaweedfs:18333 list` answers from inside it — and the
+> reconciler's start for its server is refused while it runs (Section 12).
 >
 > **React if your compose file is customised**: an override that redefines the
 > `worker` service's `networks:` list, or a second stack that renames the pinned
@@ -2806,7 +2817,7 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > up` recreates it. That is what makes the order below safe.
 >
 > **Primary path — `scripts/pg_major_upgrade.sh`.** Three commands, from the repo
-> root, on a clean `main`, with the old stack still up:
+> root, on a clean tree, with the old stack still up:
 >
 > ```sh
 > ./scripts/deploy_ref.sh <REF>    # 1. how you obtain the script and the new image
@@ -2820,7 +2831,9 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > reports `nothing to do` and tells you to take the new revision. It is
 > safe in either order for the *data* — see the paragraph above. That sequence
 > is the same on every upgrade, major or not: step 2 is a no-op when nothing is
-> pending.
+> pending. Step 1 checks out a hotfix tag, which origin/main does not contain,
+> on a detached HEAD ("Deploying a release" above). Step 2 accepts that
+> checkout, as it accepts `main`, and refuses any other.
 >
 > **Already ran step 1, or brought the stack up?** Nothing is lost either
 > way. Step 1 on its own leaves the running stack exactly as it was — pick the
@@ -2842,10 +2855,14 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > `MCSD_ALLOW_PRIMARY_BRANCH=1` is not optional on the first line: this repo's
 > post-checkout hook silently restores the primary checkout to `main`
 > ([`AGENTS.md`](AGENTS.md) Section 1), which would put `postgres:18` straight
-> back and start it on the 17 data.
+> back and start it on the 17 data. After a hotfix tag, go back with
+> `MCSD_ALLOW_PRIMARY_BRANCH=1 git checkout <the tag>` instead of `git checkout
+> main`: step 2 would then run against `main`, not the hotfix.
 >
 > It refuses unless an upgrade is actually pending (so re-running after a
-> successful one is a no-op), refuses unless the running `db` container is still
+> successful one is a no-op), refuses a revision that step 3's rollback guard
+> would refuse, unless `MCSD_ALLOW_ROLLBACK=1` is set ("Rolling back a release"
+> above), refuses unless the running `db` container is still
 > the major that wrote the volume — which is also the check that catches a stack
 > already restarted onto `postgres:18` — stops the writers, and takes the dump,
 > then **verifies it**, on `pg_dumpall`'s own exit status *and* PostgreSQL's
@@ -3065,12 +3082,9 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > The trade is the mirror image: the **networks** are then named after that
 > project (`mc-server-dashboard-v2` / `mc-server-dashboard-v2-servers`), so if
 > the stack's networks are named differently (the `mcsd` / `mcsd-servers`
-> default), the next `up` recreates every service container, and Minecraft
-> containers that are already running stay on the old servers network — the
-> worker loses container-name DNS to them and their RCON dials fail until each
-> is restarted (the same cycle-your-servers step the network caveat above
-> describes). Take this path only if you would rather cycle servers than copy
-> volumes.
+> default), the next `up` recreates every service container, and the recreated
+> worker restarts every running Minecraft server onto the new servers network,
+> as the network caveat above describes.
 
 The `api` image pre-creates the storage mount point owned by the app user, so a
 fresh `api-storage` volume is writable. An `api-storage` volume owned by root
@@ -3208,6 +3222,127 @@ days by default) from the first start, whose reclaim is the first to see it with
 no row (STORAGE.md Section 4.3, under "Cases the marker does not cover").
 Copying such an object out is the only way to keep it.
 
+The restore below first checks that the dump ran to its end. It then renames
+the current database to `mcsd_pre_restore_<time>`, which refuses while anything
+is still connected to it, prints that name, and loads the dump into a new, empty
+`mcsd`. It wraps the dump in `BEGIN` and `COMMIT`, sends the `COMMIT` only once
+the whole file was read, and stops at the first error, so the load commits only
+once the whole dump has arrived: a failed load, or one whose input ends early,
+for example when the session drops or the backup disk fails a read, leaves
+`mcsd` empty. Last, it reads the restored `alembic_version`, and prints
+`database restored` only once that row is there. The `mcsd` role and its
+password belong to the cluster, which the restore leaves alone, and the dump
+sets the owner and the grants of everything it creates. Restoring into a fresh
+`db-data` volume instead would delete the current database before the load has
+run. Set `BACKUP_DIR` as for the backup:
+
+```sh
+docker compose stop api worker
+grep -q '^-- PostgreSQL database dump complete' "$BACKUP_DIR/backup-db.sql" &&
+  OLD_DB=mcsd_pre_restore_$(date -u +%Y%m%d%H%M%S) &&
+  docker compose exec -T db psql -U mcsd -d postgres -v ON_ERROR_STOP=1 \
+    -c "ALTER DATABASE mcsd RENAME TO $OLD_DB" &&
+  echo "the current database is now $OLD_DB" &&
+  docker compose exec -T db psql -U mcsd -d postgres -c 'CREATE DATABASE mcsd' &&
+  { echo 'BEGIN;'; cat "$BACKUP_DIR/backup-db.sql" && echo 'COMMIT;'; } |
+    docker compose exec -T db psql -U mcsd -d mcsd -v ON_ERROR_STOP=1 -q &&
+  docker compose exec -T db psql -U mcsd -d mcsd -tA \
+    -c 'SELECT version_num FROM alembic_version' | grep . &&
+  echo "database restored"
+```
+
+When the block printed the name but not `database restored`, because `CREATE
+DATABASE` or the load failed or was interrupted, put the old database back
+before anything starts, with the `<time>` it printed. The first line stops
+unless that database is there, so a mistyped name drops nothing. It does not
+check that this run renamed it, and a `mcsd_pre_restore_<time>` left from an
+earlier restore passes it too, so take `<time>` from this run's output. If that
+is lost, `docker compose exec db psql -U mcsd -l` lists the renamed databases;
+only one whose `<time>` falls in this run is yours:
+
+```sh
+docker compose exec -T db psql -U mcsd -d postgres -tA \
+    -c "SELECT datname FROM pg_database WHERE datname = 'mcsd_pre_restore_<time>'" | grep . &&
+  docker compose exec -T db psql -U mcsd -d postgres -v ON_ERROR_STOP=1 \
+    -c 'DROP DATABASE IF EXISTS mcsd' -c 'ALTER DATABASE mcsd_pre_restore_<time> RENAME TO mcsd'
+```
+
+Otherwise drop `mcsd_pre_restore_<time>` once the restored system runs as it
+should: `docker compose exec db dropdb -U mcsd mcsd_pre_restore_<time>`.
+
+**Restoring the storage volume.** Restore it from the same backup run as the
+database, with the API and the Worker stopped, before either starts again. A
+`tar -x` over the volume would keep every object the store gained since the
+backup, and SeaweedFS must not run while its files change. So the restore stops
+SeaweedFS too, for the object backend, and goes on only once it has stopped. It
+reads the archive through first and stops if it cannot. It keeps the current
+contents until you remove them, so the volume's disk must hold both: it stops
+too when the disk has less free space than the archive's files take unpacked,
+counted with 4 KiB more for each entry. That count leaves out the blocks of
+directories, so for a store of many small files it can fall short; the unpack
+then fails, and the block stops as below. Then it moves everything in the volume
+into `.pre-restore-<time>`, which neither SeaweedFS nor the API reads, prints
+that name, and unpacks the archive as root with the owners it recorded. It
+starts SeaweedFS again and prints `storage restored` only when the unpack
+succeeded. Set `BACKUP_DIR` and `STORE` as for the backup. For the `fs`
+backend, drop `seaweedfs` from the first line and leave out the line that
+starts it:
+
+```sh
+docker compose stop api worker seaweedfs &&
+  docker run --rm --name mcsd-store-restore \
+    -v "$STORE":/data -v "$BACKUP_DIR":/backup:ro debian:bookworm-slim sh -ec '
+      tar -tvzf /backup/backup-storage.tar.gz > /tmp/list
+      need=0
+      while read -r _ _ size _; do need=$((need + size + 4096)); done < /tmp/list
+      free=$(df -B1 --output=avail /data | tail -n 1)
+      [ "$need" -le "$free" ] || { echo "needs $need bytes, $free free" >&2; exit 1; }
+      cd /data
+      aside=.pre-restore-$(date -u +%Y%m%dT%H%M%SZ)
+      mkdir "$aside"
+      echo "moving the current contents to $aside"
+      find . -mindepth 1 -maxdepth 1 ! -name "$aside" -exec mv -t "$aside" {} +
+      tar --numeric-owner -xzpf /backup/backup-storage.tar.gz' &&
+  docker compose start seaweedfs &&
+  echo "storage restored"
+```
+
+The container keeps running when the session that started it drops, and goes
+on unpacking. Both this block and the move-back below name their container
+`mcsd-store-restore`, so neither starts while that container still runs.
+After a dropped session, wait until `docker ps --filter name=mcsd-store-restore`
+lists no container before you go on.
+
+When the block stops before it prints the `.pre-restore-<time>` name, it has
+changed nothing in the volume: free space and run it again, or put the old
+database back (above). When it printed the name but not `storage restored`, or
+the restored store is not the one you want, put the old contents back before
+anything starts. This removes everything else in the volume and
+moves the contents of `.pre-restore-<time>` back. It stops unless that
+directory is there, so a mistyped name removes nothing. After a database
+restore that printed `database restored`, put the old database back too
+(above), or run the storage restore again: the move-back alone leaves the
+backup's database over the current store. For the `fs` backend, change its
+first line and leave out its start line as above:
+
+```sh
+docker compose stop api worker seaweedfs &&
+  docker run --rm --name mcsd-store-restore \
+    -v "$STORE":/data debian:bookworm-slim sh -ec '
+      cd /data
+      aside=.pre-restore-<time>
+      test -d "$aside"
+      find . -mindepth 1 -maxdepth 1 ! -name "$aside" -exec rm -rf {} +
+      find "$aside" -mindepth 1 -maxdepth 1 -exec mv -t . {} +
+      rmdir "$aside"' &&
+  docker compose start seaweedfs &&
+  echo "old contents back"
+```
+
+Otherwise remove `.pre-restore-<time>` once the restored servers have started
+as they should: `docker run --rm -v "$STORE":/data debian:bookworm-slim rm -rf
+/data/.pre-restore-<time>`.
+
 **Restoring the scratch dir.** Restore it from the same backup run as the
 database, with the API and the Worker stopped, before either starts again. A
 working set left in the scratch dir from after the backup outranks the restored
@@ -3222,16 +3357,16 @@ leaves alone, and unpacks the archive as root with the owners it recorded. Set
 `BACKUP_DIR` and `SCRATCH` as for the backup:
 
 ```sh
-docker compose stop api worker
-docker run --rm -v "$SCRATCH":/scratch -v "$BACKUP_DIR":/backup:ro \
-  debian:bookworm-slim sh -ec '
-    tar -tzf /backup/backup-scratch.tar.gz > /dev/null
-    cd /scratch
-    aside=.pre-restore-$(date -u +%Y%m%dT%H%M%SZ)
-    mkdir "$aside"
-    find . -mindepth 1 -maxdepth 1 ! -name "$aside" ! -name lost+found \
-      -exec mv -t "$aside" {} +
-    tar --numeric-owner -xzpf /backup/backup-scratch.tar.gz'
+docker compose stop api worker &&
+  docker run --rm -v "$SCRATCH":/scratch -v "$BACKUP_DIR":/backup:ro \
+    debian:bookworm-slim sh -ec '
+      tar -tzf /backup/backup-scratch.tar.gz > /dev/null
+      cd /scratch
+      aside=.pre-restore-$(date -u +%Y%m%dT%H%M%SZ)
+      mkdir "$aside"
+      find . -mindepth 1 -maxdepth 1 ! -name "$aside" ! -name lost+found \
+        -exec mv -t "$aside" {} +
+      tar --numeric-owner -xzpf /backup/backup-scratch.tar.gz'
 ```
 
 Remove `.pre-restore-<time>` once the restored servers have started as they
@@ -3691,19 +3826,59 @@ created *before* the relay was enabled keeps its `game_port`, so one already
 holding 25565 still collides when the relay comes up — reassign its `game_port`
 before enabling the relay.
 
-### Reconciler grace after an API restart
+### Reconciler grace after a worker or API restart
 
-When a worker or the `api` container is recreated (e.g. a UI-only redeploy), the
-startup reset / worker orphan sweep marks the bounced servers `observed=unknown`;
-the reconciler then waits for the divergence to outlast a **grace window** before
-re-dispatching the start. The grace is per-action:
+What players see through the relay after a restart depends on which container
+was recreated:
+
+- **`api` only** (e.g. a UI-only redeploy). The worker keeps its Minecraft
+  servers running, and Java players already in a game stay connected (Bedrock
+  players below). While the API is down, a new join gets "Dashboard
+  unavailable". The API marks the servers `observed=unknown` as it stops, or at
+  the latest at its startup reset, and once the API is up the relay answers
+  the stopped-server status ("offline") until two things have happened.
+  The worker has reconnected, under a backoff that doubles from 1 s to at most
+  30 s with jitter, and its first status resync has reported each server it
+  runs `running` again
+  ([`../app/CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 4.1). And the
+  relay has registered with the new API process, which it does every 60 s, or
+  as soon as its connection is back when a registration failed during the
+  outage. The reconciler skips the server while its worker is not connected,
+  and once the resync reports it `running` there is nothing to send it.
+- **`worker`** (any update that recreates it). Its servers go down. Players in
+  a game through the relay drop when the old worker stops. When its session
+  ends, the API marks its servers `observed=unknown`, and from then until each
+  restarted server reports `running` the relay answers the stopped-server
+  status. The Minecraft containers outlive the old worker, but the new worker's
+  boot sweep stops and removes them before it registers. Its first status
+  resync then reports `stopped` for each server whose containers the sweep
+  removed ([`../app/CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 4.1),
+  and the reconciler waits for that divergence to outlast a **grace window**
+  before it re-dispatches the start.
+
+Bedrock players can lose more on an `api`-only recreate, because the API keeps
+each Bedrock tunnel's token only in memory. If the relay registers with the new
+API process before the worker's resync arrives, the API answers the resync's
+`running` with a new token, and the worker replaces the live tunnel, which ends
+every Bedrock session on that server. If the resync arrives first, the tunnel
+stays up, but once it drops the relay refuses the worker's redials, whose token
+the new API process does not know, until the API next records the server
+`running` (the server's next start, or its worker's next reconnect). Bedrock
+players cannot join the server until then.
+
+The grace is per-action:
 
 - **Fast held-restart path** — a same-worker restart where the worker is back
   online **and** still holds a fresh-enough working set (its persistent scratch is
   at least as new as the last published snapshot) skips the destructive hydrate, so
-  the re-dispatched start is command-only. This is the common single-host worker/API
-  restart, and it recovers after the **short** `reconciler.held_start_grace_seconds`
-  (default **90 s**): worker-reconnect (seconds) + ~90 s ≈ under 2 min.
+  the re-dispatched start is command-only. This is the usual path after a worker
+  recreate, since the scratch directory (`MCSD_SCRATCH_DIR`) is a bind mount that
+  outlives the container. The start goes out once the **short**
+  `reconciler.held_start_grace_seconds` (default **90 s**) has passed since the
+  resync's report, on the reconciler's next tick. A tick starts
+  `reconciler.interval_seconds` (default 60 s) after the previous one ends, so
+  the start goes out 90 s to a little over 150 s after that report. The server
+  is back once it has booted.
 - **Slow hydrate / cross-worker path** — a `place_and_start` (orphan, may land on a
   different worker, always hydrates) or a same-worker start whose worker does *not*
   hold a fresh working set (hydrate will run) waits the full
@@ -3712,10 +3887,14 @@ re-dispatching the start. The grace is per-action:
   first dispatch and spawning a duplicate live instance on another worker, so
   it is **not** safe to shorten on these paths.
 
-During the grace window the relay maps `observed=unknown` → `STOPPED` and players
-get the stopped-server status ("offline") even though the MC containers are healthy;
-the fast held path keeps that window short for routine single-host restarts without
-the operator lowering `grace_seconds` below its safety floor.
+A server whose Minecraft container still runs can read offline in other cases
+too. Whenever the server's worker is not connected, the relay answers it
+stopped whatever its state, and the reconciler restarts nothing until the worker
+is back. And a server whose container the boot sweep could not stop and remove
+gets no report in the resync, so it keeps the `unknown` the end of the worker's
+session left. The reconciler's start, sent once the grace has passed, is refused
+(`UNAVAILABLE`) for as long as that container runs
+([`../app/CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 7).
 
 The stop side waits too. A server whose stop intent stands but which is still
 assigned to a worker that has not re-registered yet is released, without its final

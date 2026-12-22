@@ -1,12 +1,10 @@
 package javaproperties
 
-// Benchmark: backslash-continuation accumulation (issue #3346).
-//
-// A tenant-written server.properties is parsed on every launch, RCON open,
-// tunnel dial and player-count poll, bounded only by the reader's 4 MiB cap
-// (serverproperties.MaxSize). Each input below is one logical line made of
-// many short continued lines, at sizes up to that cap: ns/op growing in
-// proportion to the size is the linear behaviour the parse must keep.
+// A tenant-written server.properties is parsed whole. Each input below is one
+// logical line made of many short continued lines, at sizes up to
+// serverproperties.MaxSize (4 MiB), the largest server.properties the Worker
+// reads: ns/op growing in proportion to the size is the linear behaviour the
+// parse must keep.
 
 import (
 	"fmt"
