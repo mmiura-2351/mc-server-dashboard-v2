@@ -394,6 +394,36 @@ func TestEngineClientHandOffReturnsOnceTheDaemonHasTheRequest(t *testing.T) {
 	}
 }
 
+// An orphan with no working-set bind that exits between the Sweep's list and its
+// fixed-grace stop gets a 304 from the daemon's stop. It is stopped either way,
+// so once it is removed the Sweep reports its server.
+func TestSweepReportsAnOrphanTheDaemonFoundAlreadyStopped(t *testing.T) {
+	d := startFakeDaemon(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/containers/json"):
+			_ = json.NewEncoder(w).Encode([]map[string]any{{
+				"Id": "abc", "Names": []string{"/mcsd-s1"}, "State": "running",
+				"Labels": map[string]string{labelWorkerID: "w1", labelServerID: "s1"},
+			}})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/containers/abc/stop"):
+			w.WriteHeader(http.StatusNotModified)
+		case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/containers/abc"):
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.Error(w, "unexpected request", http.StatusInternalServerError)
+		}
+	})
+	driver := New(d.client(t), images(), nil, Options{WorkerID: "w1", StopTimeout: time.Second})
+
+	swept, err := driver.Sweep(context.Background())
+	if err != nil {
+		t.Fatalf("Sweep: %v", err)
+	}
+	if len(swept) != 1 || swept[0] != "s1" {
+		t.Fatalf("swept = %v, want [s1]", swept)
+	}
+}
+
 // The sweep watches an orphan's world while it stops it, so List
 // carries the host directory bind-mounted at the container's working directory,
 // and nothing for a container without that mount.
