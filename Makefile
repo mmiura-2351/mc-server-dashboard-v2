@@ -17,7 +17,7 @@
 #   make up             # start the compose stack
 #   make down           # stop the compose stack
 #   make restart        # restart the compose stack
-#   make status         # show service health and container state
+#   make status         # show the deployed version, service health and container state
 #   make logs           # tail live logs (all services)
 #   make ps             # list containers
 #   make build          # build images without deploying
@@ -681,10 +681,12 @@ down:
 restart:
 	sg docker -c "docker compose restart $(SERVICE)"
 
-# Show service health, state, and uptime at a glance.
+# Show the deployed version, service health, state, and uptime at a glance.
+# The version is what the deploy records say (scripts/deploy_status.sh).
 status:
 	@sg docker -c "docker compose ps --format 'table {{.Name}}\t{{.Status}}\t{{.Ports}}'"
 	@echo ""
+	@scripts/deploy_status.sh
 	@if api_url="$$(scripts/api_url.sh 2>/dev/null)" && \
 		curl -sf "$${api_url}/api/healthz" > /dev/null 2>&1; then \
 		echo "API healthcheck: OK"; \
@@ -704,14 +706,15 @@ ps:
 # Build images without starting services. Useful for pre-building before a
 # deploy window. Builds all three components with host networking (the
 # BuildKit DNS workaround documented in the deploy memory). The VERSION build
-# arg injects the git tag into the Go binaries via -ldflags (issue #1624).
+# arg injects the git tag into the Go binaries via -ldflags, and into the api
+# image as the version GET /api/version reports.
 BUILD_VERSION := $(shell git describe --tags --always 2>/dev/null || echo 0.0.0-dev)
 
 # The tags are the names compose.yaml gives these images, which carry the
 # project name (issue #3297).
 build:
 	project="$$(scripts/compose_project.sh)" && \
-	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host -t $$project-api:dev -f api/Dockerfile ." && \
+	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=$(BUILD_VERSION) -t $$project-api:dev -f api/Dockerfile ." && \
 	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=$(BUILD_VERSION) -t $$project-relay:dev ./relay" && \
 	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=$(BUILD_VERSION) -t $$project-worker:dev ./worker"
 
@@ -744,7 +747,7 @@ help:
 	@echo "  up             Start the compose stack"
 	@echo "  down           Stop and remove compose services"
 	@echo "  restart        Restart services (SERVICE=<name> for one)"
-	@echo "  status         Show service health and state"
+	@echo "  status         Show the deployed version, service health and state"
 	@echo "  logs           Tail live logs (SERVICE=<name> for one)"
 	@echo "  ps             List containers"
 	@echo "  build          Build all images without deploying"

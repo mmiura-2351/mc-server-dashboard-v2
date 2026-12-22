@@ -232,6 +232,13 @@ release tag in `.last-deploy-version` for a release), and a post-deploy
 "The three deploy records"). Prefer it over the manual commands; use
 `make update` for subsequent upgrades (Section 9).
 
+**Version.** `make deploy`, `make update` and `make build` pass every image
+the version it reports: the release tag for a release, `git describe --tags
+--always` on `main` ([`RELEASING.md`](RELEASING.md) Section 4.1). The API
+reports its own at `GET /api/version`, to platform admins only. The plain
+`docker compose up -d --build` above passes none, so its images report
+`0.0.0-dev`.
+
 This builds the `api` and `worker` images, starts `db`, runs `migrate` to apply
 the schema, then starts `api` and `worker`. Check status and logs:
 
@@ -1642,6 +1649,41 @@ API above to set its port (it backfills `game_port` and rewrites
 `server.properties` together); the manual SQL backfill below is the fallback
 when you have already set `server-port` directly in the file.
 
+### A server on the RCON port
+
+Every server's `server.properties` sets `rcon.port=25575`, the port RCON
+listens on inside the server's container, so 25575 is never assigned as a game
+port, and an explicit request for it is refused with 409. An earlier version
+could assign it, which put a server's game listener and RCON on one port.
+
+The upgrade's `migrate` step moves such a server (at most one: game ports are
+unique) by the allocator's rule: to the lowest port of
+`ports.range_start..ports.range_end` that no other server holds, other than
+25575 and, when the relay is on, its host binds 25565 and 25665. This
+`compose.yaml` gives `migrate` the same `MCD_API_PORTS__RANGE_START`,
+`MCD_API_PORTS__RANGE_END` and `MCD_API_RELAY__ENABLED` as `api`, so it picks
+the port the API would. It logs the server's name and id and both ports, which
+`docker compose logs migrate` shows:
+
+```
+Moved server 'survival' (<id>) from game port 25575, the RCON port, to 25576; it listens there from its next start or restart
+```
+
+The server's game port in the API (`game_port`) is the new port too, and
+without the relay its page in the Web UI shows it. The new port reaches
+`server.properties` at the server's next start or restart, or earlier through
+a write that re-applies the tracked port: a `PATCH` that carries `game_port`
+or `config` while the server is at rest and no Worker holds it, or a restore
+(above). A server that was running keeps listening on 25575 until it is
+restarted. In relay mode players join by hostname and nothing changes for them.
+Without the relay, players must connect to the new port, and the host firewall
+must allow it.
+
+If no port is free, the upgrade fails naming the server, `migrate` exits
+non-zero, nothing changes and the new `api` does not start; free a port in the
+range the error names and run the update again. A downgrade past this
+migration leaves the server on its new port.
+
 ### Backfilling rows without a tracked `game_port`
 
 A row with `game_port = NULL` is **invisible to port auto-assignment**: it is
@@ -1674,7 +1716,8 @@ it to `0.0.0.0` so a started server accepts players out of the box, leaving the
 host firewall to govern which game ports are actually exposed.
 
 The **RCON port** is the worker's control channel and is never exposed off-host.
-Its handling depends on `driver.container.network` (env
+Inside each server's container it is 25575, which is never a game port (see
+"A server on the RCON port" above). Its handling depends on `driver.container.network` (env
 `MCD_WORKER_DRIVER_CONTAINER_NETWORK`):
 
 - **Set** (this `compose.yaml`, rendering `mcsd-servers` — the value is
@@ -2286,9 +2329,10 @@ release is not refused, and it undoes every change `main` made since.
 Migrations are forward-only. `migrate` runs `alembic upgrade head`, which fails
 in an image that lacks a revision the database has applied (`Can't locate
 revision identified by ...`), so the API stays down. A rollback across a
-migration therefore restores the database and the store first, from the backup
-pair taken before the upgrade (Section 10), and then deploys the older release
-past the guard:
+migration therefore stops the API and the Worker, restores the database, the
+store and the scratch dir, all from the backup run taken before the upgrade
+(Section 10), and then deploys the older release past the guard instead of
+starting them again:
 
 ```sh
 MCSD_ALLOW_ROLLBACK=1 make update REF=<older tag>
@@ -2381,12 +2425,31 @@ diff from a revision that has stopped running:
 |---|---|---|
 | `.last-deploy-sha` | the revision the running stack was **built and started from** | as soon as `docker compose up -d` succeeds — *before* the healthcheck |
 | `.last-deploy-health` | whether that revision then passed `/api/healthz` — `ok` or `failed` | after the healthcheck resolves |
-| `.last-deploy-version` | the release tag every image of that stack was built from, the relay and worker with `VERSION=<tag>` | with the stamp, by a deploy with `REF=<tag>`; a deploy of `main` removes it |
+| `.last-deploy-version` | the release tag every image of that stack was built from, each with `VERSION=<tag>` | with the stamp, by a deploy with `REF=<tag>`; a deploy of `main` removes it |
 
 The version record names a release only. A deploy of `main` builds with
 `git describe`, which can name a tag at `HEAD` while a selective rebuild left
 other images from an earlier commit, so it removes the record rather than let
 a release deploy take that stack for the release.
+
+`make status` prints what the records say, above its live `API healthcheck`
+line:
+
+```text
+Deployed: v0.1.0 (592494b), post-deploy healthcheck ok
+Deployed: main at v0.1.0-3-g1a2b3c4 (1a2b3c4), post-deploy healthcheck ok
+Deployed: unknown (no usable .last-deploy-sha)
+```
+
+The first line is a release deploy, a hotfix's included: the tag
+`.last-deploy-version` holds. The second is a deploy of `main`, which records
+no tag: `main at` the stamped commit's `git describe --tags --always`. A stack
+built from `main` on a tagged commit reads `main at v0.1.0`, and `make update
+REF=v0.1.0` still rebuilds it. The verdict is the one the deploy recorded, `not
+recorded` when `.last-deploy-health` is absent. The third is a stamp that is
+absent, empty, or names a commit this checkout does not have. The line comes
+from the stamp, never `HEAD`: the checkout moves before the build, and a build
+that fails leaves the stack on the stamped revision.
 
 The stamp is written before the healthcheck deliberately: once compose has
 recreated the containers they are running the new revision whether or not the
@@ -3017,22 +3080,28 @@ name `compose.yaml` pins — `mcsd` — unless you override it with
 
 ## 10. Backups
 
-Two pieces of persistent state matter, both Docker named volumes:
+Three pieces of persistent state matter, two Docker named volumes and one host
+directory:
 
 - `db-data` — the PostgreSQL data (all metadata).
 - The storage volume holding server files, backups, and snapshots — which volume
   depends on the active backend (Section 5): `seaweedfs-data` for the default
   `object` backend, or `api-storage` for the `fs` backend
   (`MCD_API_STORAGE__FS__ROOT`).
+- The worker scratch dir (`MCSD_SCRATCH_DIR`), a host bind mount. Only a few
+  entries in it hold what the store does not (below).
 
-Back up the database with a logical dump and archive the storage volume, with
-the `api` service stopped for both. The API is the only client of the database
-and the only component that writes the store, so with it stopped the dump and
-the archive are taken at one point in time, and restoring the pair gives back
-the system as it stood then. A dump and an archive taken while the API runs
-do not pair up: a backup written between the two steps is restored with its
-archive but no row, and the reclaim deletes that archive once it is older than
-its grace (below).
+Back up the database with a logical dump, archive the storage volume, and copy
+the scratch entries below, with the `api` service stopped for all three. The API
+is the only client of the database and the only component that writes the store,
+and with it stopped no server is started, hydrated or snapshotted, so the dump,
+the archive and the scratch copy are taken at one point in time. Restoring all
+three from that run gives back the system as it stood then. Leave the scratch
+dir out and a Worker that kept a later working set boots it over the restored
+store ("Restoring the scratch dir" below). A dump and an archive taken while the
+API runs do not pair up: a backup written between the two steps is restored with
+its archive but no row, and the reclaim deletes that archive once it is older
+than its grace (below).
 
 Write the backup to a directory outside the checkout, on another disk or host.
 The preflight that `make deploy` and `make update` run refuses a checkout with
@@ -3041,31 +3110,85 @@ the next update. A backup on the disk it protects is lost with that disk.
 `BACKUP_DIR` below names that directory. Give it as an absolute path:
 `docker run -v` reads a bare name as the name of a volume. `STORE` names the
 storage volume: `mcsd_seaweedfs-data` for the default object backend, or
-`mcsd_api-storage` for the `fs` backend. The steps are chained with `&&`, so
-the first one that fails stops the rest, and the last line starts the API again
-either way. The backup is whole only when it ends with `backup complete`:
+`mcsd_api-storage` for the `fs` backend. `SCRATCH` is your `MCSD_SCRATCH_DIR`,
+and `KEEP` lists the scratch directories to keep (below). The steps are chained
+with `&&`, so the first one that fails stops the rest, and the last line starts
+the API again either way. The backup is whole only when it ends with
+`backup complete`:
 
 ```sh
 BACKUP_DIR=/mnt/backup/mcsd    # absolute, outside the checkout
 STORE=mcsd_seaweedfs-data      # mcsd_api-storage for the fs backend
+SCRATCH=/opt/mcsd/scratch      # your MCSD_SCRATCH_DIR
+KEEP=""                        # scratch directories to keep (below)
 mkdir -p "$BACKUP_DIR" &&
   docker compose stop api &&
   docker compose exec -T db pg_dump -U mcsd -d mcsd > "$BACKUP_DIR/backup-db.sql" &&
   docker run --rm -v "$STORE":/data -v "$BACKUP_DIR":/backup \
     debian:bookworm-slim tar czf /backup/backup-storage.tar.gz -C /data . &&
+  docker run --rm -v "$SCRATCH":/scratch:ro -v "$BACKUP_DIR":/backup \
+    debian:bookworm-slim tar --numeric-owner -czf /backup/backup-scratch.tar.gz \
+    -C /scratch worker-id .generation-key $KEEP &&
   echo "backup complete: $BACKUP_DIR"
 docker compose start api
 ```
 
 (The volume names are `<project>_seaweedfs-data` and `<project>_api-storage`,
 where `<project>` is the project name `compose.yaml` pins — `mcsd` — unless you
-override it; `docker volume ls` shows the exact names.) The worker scratch dir
-(`MCSD_SCRATCH_DIR`) is a working set rebuilt from the API on demand and does not
-need backing up beyond the persisted `worker-id`.
+override it; `docker volume ls` shows the exact names.)
 
-**Restoring the database.** Stop the API before you replace its database, and
-restore the storage volume from the same backup run, or copy out what the store
-gained since the dump, before the restored database's API starts. The API's GCs
+**The worker scratch dir.** The Worker rebuilds most of it from the store, but
+these entries in its root hold what the store does not:
+
+- `worker-id`, the Worker's identity. A Worker that loses it registers as a new
+  Worker, and the servers assigned to the old id stay assigned until each is
+  stopped and started ([`../app/CONFIGURATION.md`](../app/CONFIGURATION.md)
+  Section 6.1, `worker.id`).
+- `.generation-key`, which signs the generation marker in each working set. A
+  marker that does not verify reads as generation 0, so a working set restored
+  without its key is hydrated over at the server's next start. The hydrate parks
+  the restored set at `.displaced-<id>` only while that slot is free, and the
+  server's next successful snapshot removes it
+  ([`../app/STORAGE.md`](../app/STORAGE.md) Sections 4.6 and 8).
+- `<id>`, the working set of the server with that id. While the server runs, it
+  holds what the server played since its last snapshot. A stop publishes a final
+  snapshot and then removes the directory. When that snapshot does not publish,
+  the directory stays and holds the only copy of that play: the server's page
+  shows `final_snapshot_failure` (for example `transfer_failed`) or
+  `final_snapshot_refusal`, or the set is torn (STORAGE.md Section 4.7). So the
+  `<id>` directory of a server that is not running can hold play the store does
+  not.
+- `.displaced-<id>`, a working set a hydrate replaced. The Worker keeps it for
+  recovery until the server's next successful snapshot on this Worker, and the
+  store need not hold what it holds (STORAGE.md Section 4.6).
+
+The block above copies `worker-id` and `.generation-key` every time. Set
+`KEEP` to each `.displaced-<id>` tree and the `<id>` directory of each server
+that is not running, separated by spaces, or leave it empty. The block
+copies them while the API is stopped: then nothing starts, hydrates or
+snapshots a server, so they stay as they are. Leave out the directory of a
+running server, which is still being written. This lists the ids of the
+running servers, a Forge install's container included:
+
+```sh
+docker ps --filter label=mcsd.server.id --format '{{.Label "mcsd.server.id"}}'
+```
+
+To have a running server's latest play in the backup, take an on-demand backup
+of it before the block: for a running server it publishes a quiesced snapshot
+first (STORAGE.md Section 3.3). In the compose deployment the two files are
+root's, mode `0600`, and a working set belongs to the containers' user
+(`25565:25565`), so the copy runs in a root container, and `--numeric-owner`
+keeps those owners by number for the restore. To recover a world from a copied
+directory without the Worker, repack it as a backup (STORAGE.md Section 4.6,
+"Operator recovery procedure").
+
+**Restoring the database.** Stop the API and the Worker before you replace the
+database (`docker compose stop api worker`). Before either starts again, restore
+the storage volume from the same backup run, or copy out what the store gained
+since the dump, and restore the scratch dir from that run too, or move every
+`<id>` out of it ("Restoring the scratch dir" below). Only then start both with
+`docker compose start api worker`. The API's GCs
 delete what no row of its database names, and a database restored to an earlier
 point has no row for anything the store gained since, backup archives included.
 The JAR-pool, plugin-cache and resource-pack GCs spare only the objects stored
@@ -3075,6 +3198,37 @@ of a live server is kept for `storage_sweep.rowless_archive_grace_seconds` (7
 days by default) from the first start, whose reclaim is the first to see it with
 no row (STORAGE.md Section 4.3, under "Cases the marker does not cover").
 Copying such an object out is the only way to keep it.
+
+**Restoring the scratch dir.** Restore it from the same backup run as the
+database, with the API and the Worker stopped, before either starts again. A
+working set left in the scratch dir from after the backup outranks the restored
+store: its marker names a generation above the store's, and a start skips the
+hydrate when the Worker holds a generation at least the store's
+(`may_skip_hydrate` in the API), so the server boots that newer world and the
+restore is undone for it. A `tar -x` over a directory that is still there mixes
+the two worlds, and the Worker's region check need not find the mix torn. So the
+restore reads the archive through first and stops if it cannot, then moves
+everything in the scratch root into `.pre-restore-<time>`, which the Worker
+leaves alone, and unpacks the archive as root with the owners it recorded. Set
+`BACKUP_DIR` and `SCRATCH` as for the backup:
+
+```sh
+docker compose stop api worker
+docker run --rm -v "$SCRATCH":/scratch -v "$BACKUP_DIR":/backup:ro \
+  debian:bookworm-slim sh -ec '
+    tar -tzf /backup/backup-scratch.tar.gz > /dev/null
+    cd /scratch
+    aside=.pre-restore-$(date -u +%Y%m%dT%H%M%SZ)
+    mkdir "$aside"
+    find . -mindepth 1 -maxdepth 1 ! -name "$aside" ! -name lost+found \
+      -exec mv -t "$aside" {} +
+    tar --numeric-owner -xzpf /backup/backup-scratch.tar.gz'
+```
+
+Remove `.pre-restore-<time>` once the restored servers have started as they
+should. For a backup run with no scratch archive, still move every `<id>`
+directory out of the scratch root before the Worker starts, and keep
+`worker-id` and `.generation-key` where they are.
 
 ## 11. Server export / import (ZIP)
 
