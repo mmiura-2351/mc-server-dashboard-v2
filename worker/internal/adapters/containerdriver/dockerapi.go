@@ -82,6 +82,7 @@ type dockerAPI interface {
 	// Start starts a created container.
 	Start(ctx context.Context, id string) error
 	// Stop sends SIGTERM and, after timeout, SIGKILL (the `docker stop` semantics).
+	// A container that is already stopped is not an error.
 	Stop(ctx context.Context, id string, timeout time.Duration) error
 	// Terminate sends SIGTERM and returns at once, leaving the wait and any SIGKILL
 	// to the caller: a graceful stop escalates on the world's write progress

@@ -11,7 +11,7 @@ import (
 )
 
 // Ordering of an old instance's status events against the events of whatever
-// takes the id over from it (issue #3597). The API stamps each event on receipt,
+// takes the id over from it. The API stamps each event on receipt,
 // so an old instance's late `stopped` queued after a restart's relaunch, or after
 // a replacement instance's events, leaves the row at `stopped` over a server that
 // is starting or running. Each test delays the old instance's pump on its terminal
@@ -353,8 +353,8 @@ func TestRetiredOrphanReportsTheClassifiedCrashItTookOver(t *testing.T) {
 }
 
 // A failed-stop orphan whose pump has already forwarded its classified crash,
-// with its stream still open, so nothing but the converger retires the record
-// (issue #3616). The retirement must not report a synthesized `stopped` over
+// with its stream still open, so nothing but the converger retires the record.
+// The retirement must not report a synthesized `stopped` over
 // the crash: the stream ends with the crash, Detail and CrashReason intact.
 func TestRetiredOrphanKeepsTheClassifiedCrashItAlreadyForwarded(t *testing.T) {
 	m := newManager(t, &fakeDriver{}, nil)

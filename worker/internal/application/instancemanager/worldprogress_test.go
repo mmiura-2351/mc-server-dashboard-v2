@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// A started server's spec carries the probe a graceful stop's wait polls (issue
-// #3436): it fingerprints the working set's region files, so a chunk write — a
+// A started server's spec carries the probe a graceful stop's wait polls: it
+// fingerprints the working set's region files, so a chunk write — a
 // new region file or a rewrite of one — changes the fingerprint, and nothing else
 // does.
 func TestStartedSpecCarriesTheWorldProgressProbe(t *testing.T) {
@@ -59,8 +59,8 @@ func TestStartedSpecCarriesTheWorldProgressProbe(t *testing.T) {
 }
 
 // The startup Sweep runs before any Manager exists and watches an orphan's world
-// with the same probe (issue #3445): WorldProgress fingerprints the region files
-// under the working set it is given.
+// with the same probe: WorldProgress fingerprints the region files under the
+// working set it is given.
 func TestWorldProgressFingerprintsAWorkingSetWithoutAManager(t *testing.T) {
 	root := t.TempDir()
 	probe := WorldProgress(root)
@@ -104,9 +104,9 @@ func (d *handOffDriver) HandOffStops(ctx context.Context) error {
 	return nil
 }
 
-// Close hands the driver's stops in flight to its backend (issue #3436 review):
-// Close waits for a stop already executing (#3168), but not for one that begins
-// after it, nor past the Worker's grace, so without the hand-off a Worker shutdown
+// Close hands the driver's stops in flight to its backend: Close waits for a stop
+// already executing, but not for one that begins after it, nor past the Worker's
+// grace, so without the hand-off a Worker shutdown
 // mid-stop could take the stop's final SIGKILL down with the process.
 // The hand-off is bounded, so a wedged daemon cannot hold the shutdown.
 func TestCloseHandsStopsInFlightToTheDriver(t *testing.T) {

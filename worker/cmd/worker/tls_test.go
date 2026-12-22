@@ -170,9 +170,9 @@ func TestBuildTLSConfigClientLoadFailure(t *testing.T) {
 	}
 }
 
-// TestBuildTransferClient pins the data-plane HTTP client's TLS posture: it
-// mirrors the control channel — no CA file yields a plaintext transport, a CA
-// file yields a TLS transport, and a CA error propagates.
+// TestBuildTransferClient pins the data-plane HTTP client's TLS settings: with
+// no CA file the transport sets no TLS config, so the transfer URL's scheme
+// decides; a CA file yields a TLS config, and a CA error propagates.
 func TestBuildTransferClient(t *testing.T) {
 	dir := t.TempDir()
 	caPath, _ := writeSelfSignedCertKey(t, dir)

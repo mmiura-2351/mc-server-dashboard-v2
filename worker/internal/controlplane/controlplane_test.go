@@ -1,7 +1,6 @@
 // Package controlplane_test proves the generated control-plane stubs are
 // consumable from the worker module: it imports the generated package and
-// exercises a value from it. If `make proto-gen` is broken or stale, this test
-// stops compiling.
+// exercises a value from it.
 package controlplane_test
 
 import (

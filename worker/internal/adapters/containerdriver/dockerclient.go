@@ -312,11 +312,17 @@ func (c *EngineClient) Start(ctx context.Context, id string) error {
 
 // Stop sends SIGTERM and, after timeout, SIGKILL.
 //
-// A real daemon answers 304 Not Modified when the container is already stopped,
-// which do() reports as an error.
+// The daemon answers 304 Not Modified when the container is already stopped,
+// such as one that exited after the caller listed it. The container is stopped
+// either way, so Stop returns nil for it.
 func (c *EngineClient) Stop(ctx context.Context, id string, timeout time.Duration) error {
 	q := url.Values{"t": {fmt.Sprintf("%d", int(timeout.Seconds()))}}
-	return c.do(ctx, http.MethodPost, "/containers/"+id+"/stop", q, nil, nil)
+	err := c.do(ctx, http.MethodPost, "/containers/"+id+"/stop", q, nil, nil)
+	var status statusError
+	if errors.As(err, &status) && status.code == http.StatusNotModified {
+		return nil
+	}
+	return err
 }
 
 // Terminate sends SIGTERM through the kill endpoint and returns without waiting
