@@ -173,8 +173,16 @@ runs on push of any `v*` tag. To cut a release:
    ```
 
    While no final release exists, the tag's message is the release body
-   (Section 3): write the notes in a file and tag with `-F <file>` in place of
-   `-m "vX.Y.Z"`.
+   (Section 3). Write the notes in a file, and tag with this command in place
+   of the `git tag` line above:
+
+   ```sh
+   git tag -a --cleanup=verbatim vX.Y.Z -F <file> origin/main
+   ```
+
+   `--cleanup=verbatim` keeps the file as written. Without it, git drops every
+   line that starts with `#` as a comment, and with them every Markdown
+   heading in the notes.
 
    The pre-push hook does not run `make check` for a push that updates only
    tags, such as this one or the deletion in step 4: the gate tests the
