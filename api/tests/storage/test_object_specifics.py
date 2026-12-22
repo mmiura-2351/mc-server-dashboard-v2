@@ -968,7 +968,8 @@ async def test_hydrate_skips_poisoned_root_dir_marker() -> None:
     the hydrate tar so already-poisoned snapshots self-heal.
 
     The poisoned key produces a ``/.dir`` tar member (absolute path) that the
-    worker's ``safeJoin`` rejects, blocking the server start permanently. The
+    Worker's hydrate unpack (``safeRel``) rejects, blocking the server start
+    permanently. The
     hydrate stream must silently skip it.
     """
 

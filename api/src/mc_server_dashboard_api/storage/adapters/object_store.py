@@ -650,7 +650,8 @@ class ObjectStorage(Storage):
         return (await self._read_marker(client, server_prefix)).generation
 
     async def _read_publisher(self, client: S3Client, server_prefix: str) -> str | None:
-        """Return the Worker id recorded for the latest publish, or ``None``."""
+        """Return the publisher the marker records for the latest write: a Worker
+        id or an API sentinel, or ``None``."""
 
         return (await self._read_marker(client, server_prefix)).publisher
 
@@ -931,8 +932,9 @@ class ObjectStorage(Storage):
                     "hydrate",
                 )
                 # Scrub the legacy poisoned ``<snapshot>//.dir`` keys
-                # (:func:`_is_poisoned_key_suffix`): the worker's ``safeJoin``
-                # rejects their absolute member, which would block hydrate forever.
+                # (:func:`_is_poisoned_key_suffix`): the Worker's hydrate unpack
+                # (``safeRel``) rejects their absolute member, which would block
+                # hydrate forever.
                 members = [
                     (name, m)
                     for name, m in members
@@ -2021,9 +2023,11 @@ class ObjectStorage(Storage):
         * **Neither read delivered a byte** — the archive is unreadable.
           The store answered ``HEAD`` for this object moments earlier, and a store
           that is down fails there first, so an object it reproducibly serves
-          nothing of is dead rather than an outage. A half-up backend can
-          mislabel an intact archive this way; the
-          verdict is re-derived on every probe, so a later complete read clears it.
+          nothing of is dead rather than an outage. An outage ends the
+          integrity sweep's pass, so calling it one would stop every pass on
+          this object. A half-up backend can mislabel an intact archive this way;
+          the verdict is re-derived on every probe, so a later complete read
+          clears it.
         * **One read ended short after delivering bytes, the other delivered
           none** — an availability failure. The empty read never reached the body
           and says nothing about where this object's bytes end, so it cannot
@@ -2601,7 +2605,7 @@ class ObjectStorage(Storage):
         if not sub:
             # Root path — the root always exists; writing a marker here would
             # produce a ``//.dir`` key whose hydrate tar member ``/.dir`` the
-            # worker's safeJoin rejects as absolute.
+            # Worker's hydrate unpack (``safeRel``) rejects as absolute.
             return
         # Write a zero-byte marker object so the empty directory is visible in
         # listings. The marker is filtered out by ``_entries_at_level``

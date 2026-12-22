@@ -1620,7 +1620,8 @@ class FsStorage(Storage):
         # Spool the incoming tar to a temp file in the staging dir (disk, bounded
         # RAM — never the whole working set in memory), then stream-extract it.
         # Extraction is sandboxed to ``staging`` (``_ingest_member_filter`` refuses
-        # absolute / ``..`` members), so a hostile snapshot cannot escape. A
+        # an absolute member and any member that resolves outside ``staging``), so
+        # a hostile snapshot cannot escape. A
         # file-backed spool is used rather than an os.pipe->thread bridge: it keeps
         # RAM bounded just the same with far simpler code, and the bytes land on the
         # same disk the extraction targets anyway.
@@ -2106,9 +2107,9 @@ class FsStorage(Storage):
         return self._read_marker(server_root).generation
 
     def _read_publisher(self, server_root: Path) -> str | None:
-        # The Worker id recorded for the latest publish. Absent (never published,
-        # or a None publisher) -> no claim, so the stale-generation guard cannot
-        # prove a foreign publisher.
+        # The publisher recorded for the latest write: a Worker id or an API
+        # sentinel. Absent (never published, or a None publisher) -> no claim, so
+        # the stale-generation guard cannot prove a foreign publisher.
         return self._read_marker(server_root).publisher
 
     def _write_marker(
@@ -3556,8 +3557,8 @@ class FsStorage(Storage):
         for name in existing[:excess] if excess > 0 else []:
             # The origin first, so a fault between the two leaves no sidecar
             # without its version (Section 5). Only a regular file is a sidecar:
-            # a directory there is the ring of a file named ``<id>.meta`` from
-            # before such a name took a leading DEL.
+            # a directory there is a ring kept under an ``<id>.meta`` name
+            # without the leading DEL of :func:`_ring_dir_name`.
             sidecar = versions / (name + VERSION_ORIGIN_SUFFIX)
             if sidecar.is_file():
                 sidecar.unlink()
@@ -3755,8 +3756,8 @@ def _ring_dir_name(part: str) -> str:
 def _ring_members(versions_dir: Path) -> list[str]:
     """Return sorted names of direct-child files matching the version-id format.
 
-    Excludes child directories (a ring kept under a version-id name from before
-    such a name took a leading DEL) and dotfiles (temp files), preventing
+    Excludes child directories (a ring kept under a version-id name without the
+    leading DEL of :func:`_ring_dir_name`) and dotfiles (temp files), preventing
     cross-ring pollution.
     """
 
@@ -5264,8 +5265,9 @@ def _make_directories(directory: Path) -> None:
     """``directory.mkdir(parents=True, exist_ok=True)``, one level at a time.
 
     ``Path.mkdir`` and ``os.makedirs`` recurse once for each missing directory,
-    so a member about 1,000 directories deep would raise ``RecursionError``,
-    which the restore walk would report as an archive that does not read.
+    so a member about 1,000 directories deep would raise ``RecursionError``.
+    The restore walk reports that error as an unreadable archive only from
+    ``tarfile``'s header read, so one raised here would escape the walk raw.
     """
 
     pending = [directory]

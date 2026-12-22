@@ -502,8 +502,8 @@ async def test_restore_refuses_a_backup_with_a_contained_link_member(
 async def test_restore_of_a_backup_with_an_escaping_link_is_unreadable_too(
     tmp_path: Path,
 ) -> None:
-    # The same translation covers what the ``data`` filter itself refuses: a
-    # member that is unsafe, not merely a link.
+    # A link whose target leaves the tree is unreadable too: the member rule
+    # refuses every link before the ``data`` filter judges its target.
     storage = FsStorage(tmp_path)
     community, server = new_scope()
     await _publish(storage, community, server, {"keep.txt": b"prior"})

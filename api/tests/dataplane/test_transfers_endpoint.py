@@ -548,10 +548,9 @@ def test_snapshot_matching_base_generation_publishes(tmp_path: Path) -> None:
 def test_snapshot_base_above_current_cannot_move_the_store_generation(
     tmp_path: Path,
 ) -> None:
-    # The API does not trust the base a Worker declares: a base far above
-    # current is not refused, and the generation the publish mints is still
-    # current + 1 — the store's counter is derived server-side and never takes
-    # the declared value.
+    # The base a Worker declares can be any number, and the store's counter
+    # never takes it: a base far above current is not refused, and the
+    # generation the publish mints is still current + 1, derived server-side.
     import asyncio
 
     client, storage = _setup(tmp_path)
@@ -3715,7 +3714,7 @@ def test_snapshot_over_a_header_limit_is_refused_and_not_published(
     # storage walks' header limits: 2 MiB of extended headers
     # before a member, a member of 33 PAX records, and more PAX values than
     # 8 Mi characters plus 16 Ki a member are each a body that does not read.
-    # The Worker writes none of them: its headers carry only a name of at most
+    # The Worker writes none of them: its headers carry only a path of at most
     # 847 bytes (``maxMemberPath``), a type, a mode and a size. The Worker
     # credential keeps the route's own body limit, as above.
     monkeypatch.setattr(dependencies, "get_worker_credential", lambda _r: _CREDENTIAL)
@@ -4195,7 +4194,7 @@ def _pause_mutation_at_its_marker(
 
     ``when`` is ``"before"`` or ``"after"`` that write, so the pause splits the
     mutation: a restore or a commit after its bump and before its flip, an edit
-    after its file write and before its bump.
+    before its bump and its file write.
     The mutation holds the server lock while paused. Returns ``(paused,
     release)``.
     """
@@ -4384,9 +4383,9 @@ def test_a_mutation_completing_after_the_guard_observes_refuses_the_upload(
 def test_a_guard_starting_during_a_mutation_observes_it_whole(
     tmp_path: Path, make_storage: Callable[[Path], Storage], mutation: str
 ) -> None:
-    # The mutation is paused half done while holding the server
-    # lock (a restore or a commit bumped but not flipped, an edit written but
-    # not bumped) when the guard starts. The guard's read
+    # The mutation is paused while holding the server lock (a restore or a
+    # commit bumped but not flipped, an edit neither bumped nor written) when
+    # the guard starts. The guard's read
     # waits for the lock, so it never moves on while the mutation is paused,
     # and it observes the mutation's final generation, never a half of it.
     # The upload is then ordered after the mutation, exactly as one sent once

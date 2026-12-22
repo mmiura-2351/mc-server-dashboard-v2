@@ -590,10 +590,9 @@ def test_a_rerun_after_a_worker_restart_hydrates_the_snapshot_it_waited_for(
 ) -> None:
     # A runs the server at generation 1. Its periodic snapshot's body has reached
     # the API when A's process dies; the API keeps committing. A restarts and
-    # advertises the server at generation 0, as it does a set whose marker it
-    # cannot verify, and the server keeps its assignment. The reconciler re-sends
-    # the start to A, which
-    # holds 0, so A hydrates: after the commit, and so the world it publishes.
+    # advertises the server at generation 0, and the server keeps its
+    # assignment. The reconciler re-sends the start to A, which holds 0, so A
+    # hydrates: after the commit, and so the world it publishes.
     storage = make_storage(tmp_path)
     server = _server(
         desired=DesiredState.RUNNING, observed=ObservedState.UNKNOWN, on_a=True

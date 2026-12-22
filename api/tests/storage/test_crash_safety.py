@@ -989,7 +989,8 @@ async def test_version_capture_fsyncs_before_rename(
     assert dir_fsyncs_after, "no dir fsync after version rename — entry not durable"
 
 
-# 24 fsyncs on the fs backend, at 10 s each plus 30 s.
+# 24 fsyncs on the fs backend. Under heavy IO load a 12-fsync test hit the
+# suite-wide 120 s cap, so the budget is 10 s per fsync plus 30 s.
 @pytest.mark.timeout(24 * 10 + 30)
 async def test_version_litter_does_not_consume_retention_slots(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -177,9 +177,10 @@ async def test_view_file_stream_delete_racing_the_open_is_not_found(
             await drain(stream)
 
 
-# A path that names no readable file. Four open failures are the plain miss: the
-# path is gone (ENOENT), it names a directory (EISDIR), it is reached through a
-# non-directory (ENOTDIR), or it is a symlink that loops (ELOOP). ELOOP has no
+# A path that names no readable file. These open failures are the plain miss:
+# the path is gone (ENOENT), it names a directory (EISDIR), it is reached through
+# a non-directory (ENOTDIR), or it is a symlink that loops (ELOOP); an over-long
+# component (ENAMETOOLONG) is one too, below. ELOOP has no
 # dedicated ``OSError`` subclass, so the open translates by errno rather than by
 # exception type; the servers-side seam translates :class:`NotFoundError` only, so
 # an untranslated ELOOP would be a 500 on a path ``read_file`` answers as a miss.
