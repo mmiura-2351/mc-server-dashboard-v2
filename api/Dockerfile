@@ -96,9 +96,9 @@ RUN mkdir -p /data/storage && chown app:app /data/storage
 USER app
 
 # The version GET /api/version reports. make build, make update and make deploy
-# pass the release tag or `git describe --tags --always`; a build without the
-# arg, a plain `docker compose up -d --build` included, keeps the default. Set
-# after every RUN and COPY, so a new version rebuilds no other layer.
+# pass the release tag or `git describe --tags --always --long`; a build without
+# the arg, a plain `docker compose up -d --build` included, keeps the default.
+# Set after every RUN and COPY, so a new version rebuilds no other layer.
 ARG VERSION=0.0.0-dev
 ENV MCSD_VERSION=${VERSION}
 
