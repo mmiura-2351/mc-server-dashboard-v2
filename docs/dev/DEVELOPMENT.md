@@ -198,7 +198,8 @@ library and other `domain` packages, so `domain` cannot import a shared helper.
 The `application` rule denies `internal/adapters` and the generated stubs in
 `internal/controlplane`, and nothing else: no rule limits `application` to
 `domain` and the shared helpers. The `adapters` rule denies
-`internal/application`. The edge, `cmd/`, has no rule of its own. An existing
+`internal/application`. The edge, `cmd/`, has no rule of its own. One more rule
+denies `internal/testsupport` to every non-test file outside it. An existing
 violation that is not yet behind a Port is a narrowly scoped exception rule
 naming the exact files, with a comment saying what has to move for it to go.
 
