@@ -137,6 +137,7 @@ advance() {
 	git clone -q -b main "$base/origin.git" "$work"
 	git -C "$work" config user.email "test@example.com"
 	git -C "$work" config user.name "Test"
+	mkdir -p "$(dirname "$work/$path")"
 	echo "$content" > "$work/$path"
 	git -C "$work" add -A
 	git -C "$work" commit -q -m "change $path"
@@ -821,6 +822,117 @@ for script in "$UPDATE_SCRIPT" "$DEPLOY_SCRIPT"; do
 		*) ok "$name, then make update REF=v0.1.0: builds nothing" ;;
 	esac
 	assert_output_contains "$name, then make update REF=v0.1.0: re-starts and re-checks" "restarting and re-verifying"
+	rm -rf "$base"
+done
+
+# ---------------------------------------------------------------------------
+echo
+echo "=== a hotfix tag, and a rollback ==="
+
+# Cut a hotfix: a commit on <from-tag>, tagged <tag>. Only the tag is pushed,
+# so origin/main's history does not contain it.
+#   hotfix_release <base> <from-tag> <path> <content> <tag>
+hotfix_release() {
+	local base="$1" from="$2" path="$3" content="$4" tag="$5" work="$base/hotfix"
+	rm -rf "$work"
+	git clone -q "$base/origin.git" "$work"
+	git -C "$work" config user.email "test@example.com"
+	git -C "$work" config user.name "Test"
+	git -C "$work" checkout -q --detach "$from"
+	echo "$content" > "$work/$path"
+	git -C "$work" add -A
+	git -C "$work" commit -q -m "hotfix $path"
+	git -C "$work" tag -a "$tag" -m "$tag"
+	git -C "$work" push -q origin "$tag"
+}
+
+# --- 24. A release tag origin/main does not contain deploys on a detached HEAD
+# A hotfix of v0.1.0, cut after main moved on: `main` cannot move to it. The
+# repository's post-checkout hook is installed, which puts a checkout that
+# leaves `main` back on it unless the deploy overrides it for that checkout.
+{
+	base="$(make_fixture)"
+	mkdir -p "$base/hooks"
+	cp "$SCRIPTS_DIR/../.githooks/post-checkout" "$base/hooks/"
+	git -C "$base/repo" config core.hooksPath "$base/hooks"
+	advance "$base" relay/main.go v2
+	tag_release "$base" v0.1.0
+	seed_stamp "$base" "$(git -C "$base/work" rev-parse HEAD)"
+	advance "$base" api/main.py v3
+	hotfix_release "$base" v0.1.0 worker/main.go fix v0.1.1
+	hotfix_sha="$(git -C "$base/hotfix" rev-parse HEAD)"
+	run_update "$base" REF=v0.1.1
+
+	if [ "$exit_code" -eq 0 ]; then
+		ok "hotfix tag v0.1.1: exit 0"
+	else
+		fail_test "hotfix tag v0.1.1: expected exit 0, got $exit_code -- $output"
+	fi
+	if ! git -C "$base/repo" symbolic-ref --quiet HEAD > /dev/null &&
+		[ "$(head_sha "$base")" = "$hotfix_sha" ]; then
+		ok "hotfix tag v0.1.1: the checkout is on a detached HEAD at the tag's commit"
+	else
+		fail_test "hotfix tag v0.1.1: checkout is '$(git -C "$base/repo" symbolic-ref --quiet --short HEAD || echo detached)' at $(head_sha "$base"), expected detached at $hotfix_sha"
+	fi
+	assert_stamp "$base" "$hotfix_sha" "hotfix tag v0.1.1: stamps the tag's commit"
+	for component in relay worker; do
+		case "$docker_log" in
+			*"--build-arg VERSION=v0.1.1 -t mcsd-${component}:dev"*)
+				ok "hotfix tag v0.1.1: ${component} is built with VERSION=v0.1.1" ;;
+			*)
+				fail_test "hotfix tag v0.1.1: ${component} is not built with VERSION=v0.1.1 -- $docker_log" ;;
+		esac
+	done
+	rm -rf "$base"
+}
+
+# --- 25. A rollback is refused, unless MCSD_ALLOW_ROLLBACK=1 ------------------
+# v0.1.0 adds a migration, v0.1.1 changes the relay only, v0.2.0 adds a second
+# migration, and the hotfix v0.1.2 of v0.1.1 lacks it. Refused before any build,
+# the checkout and the stamp left as they were: v0.1.0 over v0.1.1, an ancestor
+# with the same migrations, and v0.1.2 over v0.2.0, not an ancestor but without
+# 0002_b.py. The override deploys v0.1.2.
+for script in "$UPDATE_SCRIPT" "$DEPLOY_SCRIPT"; do
+	name="$(basename "$script")"
+	base="$(make_fixture)"
+	advance "$base" api/migrations/versions/0001_a.py a
+	tag_release "$base" v0.1.0
+	advance "$base" relay/main.go v2
+	tag_release "$base" v0.1.1
+	advance "$base" api/migrations/versions/0002_b.py b
+	tag_release "$base" v0.2.0
+	hotfix_release "$base" v0.1.1 worker/main.go fix v0.1.2
+	hotfix_sha="$(git -C "$base/hotfix" rev-parse HEAD)"
+	seed="$(head_sha "$base")"
+
+	for rollback in "v0.1.0 v0.1.1" "v0.1.2 v0.2.0"; do
+		ref="${rollback% *}"
+		over="${rollback#* }"
+		stamp="$(git -C "$base/work" rev-parse "${over}^{commit}")"
+		seed_stamp "$base" "$stamp"
+		run_script "$base" "$script" REF="$ref"
+
+		if [ "$exit_code" -ne 0 ] && [ -z "$docker_log" ]; then
+			ok "$name REF=$ref over $over: refused before any docker command"
+		else
+			fail_test "$name REF=$ref over $over: expected a refusal and no docker command, got exit $exit_code -- $docker_log -- $output"
+		fi
+		assert_output_contains "$name REF=$ref over $over: the refusal names the runbook" "DEPLOYMENT.md Section 9, \"Rolling back a release\""
+		assert_output_contains "$name REF=$ref over $over: the refusal names the override" "MCSD_ALLOW_ROLLBACK=1"
+		if [ "$(head_sha "$base")" = "$seed" ] && [ "$(stamp_of "$base")" = "$stamp" ]; then
+			ok "$name REF=$ref over $over: the checkout and the stamp are unchanged"
+		else
+			fail_test "$name REF=$ref over $over: HEAD is $(head_sha "$base") and the stamp '$(stamp_of "$base")', expected $seed and $stamp"
+		fi
+	done
+	assert_output_contains "$name REF=v0.1.2 over v0.2.0: the refusal names the missing migration" "api/migrations/versions/0002_b.py"
+
+	run_script "$base" "$script" REF=v0.1.2 MCSD_ALLOW_ROLLBACK=1
+	if [ "$exit_code" -eq 0 ] && [ "$(stamp_of "$base")" = "$hotfix_sha" ]; then
+		ok "$name REF=v0.1.2 over v0.2.0, MCSD_ALLOW_ROLLBACK=1: deploys it"
+	else
+		fail_test "$name REF=v0.1.2 over v0.2.0, MCSD_ALLOW_ROLLBACK=1: expected exit 0 and the stamp at $hotfix_sha, got $exit_code and '$(stamp_of "$base")' -- $output"
+	fi
 	rm -rf "$base"
 done
 
