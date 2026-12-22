@@ -712,7 +712,7 @@ def graphql_refusal(
     ``gh api`` call to the GraphQL endpoint, or None.
 
     gh sends a call to the endpoint ``graphql`` there, and a path or URL that
-    ends in ``/graphql`` reaches it too. gh puts the query of a GET in the URL,
+    ends in ``/graphql`` may reach it too, as ``/graphql`` does on github.com. gh puts the query of a GET in the URL,
     and the guard reads it whatever the method.
 
     The guard reads the query only in the words of the call. So it refuses, for
