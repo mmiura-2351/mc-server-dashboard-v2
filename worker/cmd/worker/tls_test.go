@@ -1,13 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"os"
@@ -213,11 +216,24 @@ func TestDialGate(t *testing.T) {
 	logger := newLogger(config.LogConfig{})
 
 	t.Run("insecure dial with no CA file", func(t *testing.T) {
+		var buf bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&buf, nil))
 		conn, err := dial(config.APIConfig{GRPCEndpoint: "127.0.0.1:1", TLS: config.TLSConfig{Insecure: true}}, logger)
 		if err != nil {
 			t.Fatalf("dial() error = %v, want nil", err)
 		}
 		_ = conn.Close()
+		// The warning names the posture CONFIGURATION.md gives api.tls.insecure.
+		const want = "dialing the API control plane WITHOUT TLS (api.tls.insecure=true); use only for local " +
+			"development or on a private network whose only members are first-party services, such as the " +
+			"shipped compose stack's; never for a Worker on another host"
+		var rec struct{ Level, Msg string }
+		if err := json.Unmarshal(buf.Bytes(), &rec); err != nil {
+			t.Fatalf("not one json record: %q", buf.String())
+		}
+		if rec.Level != "WARN" || rec.Msg != want {
+			t.Errorf("dial() logged %s %q, want WARN %q", rec.Level, rec.Msg, want)
+		}
 	})
 
 	t.Run("TLS dial with a valid CA file", func(t *testing.T) {
