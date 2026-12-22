@@ -92,9 +92,12 @@ build_worker=0
 head_sha="$(git rev-parse HEAD)"
 
 # The version every component's build stamps. A release's is its tag: `git
-# describe` names the newest tag on the commit, which can be another one.
+# describe` names the newest tag on the commit, which can be another one. Only a
+# release stamps a bare tag, because only a release rebuilds every component.
+# main's is `--long`, <tag>-0-g<sha> on a tagged commit, so an image this
+# selective rebuild makes never reads as a release beside older ones.
 if [ "$ref" = "main" ]; then
-	build_version="$(git describe --tags --always 2>/dev/null || echo 0.0.0-dev)"
+	build_version="$(git describe --tags --always --long 2>/dev/null || echo 0.0.0-dev)"
 else
 	build_version="$ref"
 fi
@@ -264,9 +267,9 @@ fi
 # what change detection needs. The healthcheck verdict is recorded separately
 # in step 7; clearing it here means "started, not yet verified", so a run
 # interrupted mid-healthcheck cannot leave the previous `ok` standing (#2311).
-# The version record goes with the stamp, and holds a release's tag only. On
-# main, `git describe` can name a tag at HEAD while some images were built from
-# an earlier commit, so a main deploy removes the record.
+# The version record goes with the stamp, and holds a release's tag only. A
+# deploy of main rebuilds only what changed, so its images can come from
+# several commits, and it removes the record.
 echo "$head_sha" > "$STAMP_FILE"
 if [ "$ref" = "main" ]; then
 	rm -f "$VERSION_FILE"
