@@ -68,6 +68,9 @@ issues to label. An agent never labels an issue the owner did not name.
   `feature/issue-{N}-{slug}` for everything else. One issue per branch.
 - If no issue exists, omit the `issue-{N}-` segment: `fix/{slug}`,
   `chore/{slug}`, `test/{slug}` or `feature/{slug}`.
+- `hotfix/vX.Y.Z` is not a work branch: it is the base that a hotfix's pull
+  request merges into, in place of `main` ([`RELEASING.md`](RELEASING.md)
+  Section 5). The work branch takes a name above.
 
 Development is **worktree-based**: the root checkout stays on `main`, and each
 branch lives in its own worktree
