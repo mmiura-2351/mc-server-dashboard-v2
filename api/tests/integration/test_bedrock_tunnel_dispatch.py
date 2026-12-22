@@ -17,7 +17,7 @@ Acceptance criteria mapped to tests (epic #1540 sub-issue #1544):
 - a non-Bedrock server, and a Bedrock-enabled server whose only Geyser copy is
   disabled, dispatch neither (PM note on issue #1544).
 
-Issue #5212 adds the relay's ``Register`` to the drivers: after an API restart,
+The relay's ``Register`` is a driver too: after an API restart,
 whichever of the relay's registration and the Worker's resync comes first, the
 running tunnel gets one open carrying a token the new process knows.
 """
@@ -508,8 +508,8 @@ async def test_api_restart_convergence_mints_fresh_and_redispatches(
     # After an API restart the in-memory BedrockTunnelTable is empty, but the
     # reconnecting Worker re-emits running (ResyncStatus), which re-drives the
     # open: the fresh process mints a new token and re-dispatches (acceptance
-    # item d). This is the order of issue #5212 where the relay registers
-    # first; the Worker keeps its live tunnel and takes the new token.
+    # item d). This is the restart order where the relay registers first; the
+    # Worker keeps its live tunnel and takes the new token.
     worker_id = uuid.uuid4()
     server_id = await _create_running_server(
         engine, bedrock_port=_BEDROCK_PORT, worker_id=worker_id
@@ -541,7 +541,7 @@ async def test_api_restart_convergence_mints_fresh_and_redispatches(
 async def test_relay_register_after_resync_reopens_live_tunnel(
     engine: AsyncEngine,
 ) -> None:
-    # Issue #5212, the order where the Worker's resync reaches a restarted API
+    # The restart order where the Worker's resync reaches a restarted API
     # before the relay's Register: the resync opens nothing, since no relay is
     # registered yet, so the Register must send the open, with a token the new
     # process knows. The Worker keeps its live tunnel and takes the token.
@@ -574,7 +574,7 @@ async def test_relay_register_after_resync_reopens_live_tunnel(
 async def test_worker_reconnect_after_reopen_resends_same_token(
     engine: AsyncEngine,
 ) -> None:
-    # Issue #5212: after the Register's reopen, the Worker's next reconnect
+    # After the Register's reopen, the Worker's next reconnect
     # reports running again. That must re-send the reopen's token, so the
     # Worker sees an unchanged spec and leaves its live tunnel alone.
     worker_id = uuid.uuid4()
@@ -600,7 +600,7 @@ async def test_worker_reconnect_after_reopen_resends_same_token(
 async def test_reopen_skips_server_no_longer_running(
     engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Issue #5212: a server whose stop commits between the reopen's listing and
+    # A server whose stop commits between the reopen's listing and
     # its open gets no open. The reopen re-reads the row under the server's
     # lock and sees the stop, so no token is minted after the stop's close.
     worker_id = uuid.uuid4()
@@ -631,3 +631,42 @@ async def test_reopen_skips_server_no_longer_running(
     close = harness.queue.get_nowait()
     assert close.api_command.WhichOneof("command") == "close_bedrock_tunnel"
     assert harness.queue_empty()
+
+
+async def test_reopen_continues_past_a_server_whose_read_fails(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A failure on one server during the Register's reopen does not cost the
+    # other running servers their open.
+    worker_id = uuid.uuid4()
+    server_ids = [
+        await _create_running_server(engine, bedrock_port=port, worker_id=worker_id)
+        for port in (_BEDROCK_PORT, _BEDROCK_PORT + 1)
+    ]
+    for server_id in server_ids:
+        await _add_plugin(engine, _geyser_plugin(server_id, enabled=True))
+    harness = _Harness(engine, worker_id=worker_id)
+    restarted = await harness.restart()
+    for server_id in server_ids:
+        await restarted.record(server_id=server_id, state="running")
+    assert restarted.queue_empty()
+
+    read = SqlAlchemyServerRepository.get_by_id
+    failed: list[ServerId] = []
+
+    async def first_read_fails(
+        self: SqlAlchemyServerRepository, server_id: ServerId
+    ) -> Server | None:
+        if not failed:
+            failed.append(server_id)
+            raise RuntimeError("row read failed")
+        return await read(self, server_id)
+
+    monkeypatch.setattr(SqlAlchemyServerRepository, "get_by_id", first_read_fails)
+
+    await restarted.relay_registers()
+
+    (other,) = [server_id for server_id in server_ids if server_id not in failed]
+    message = restarted.queue.get_nowait()
+    assert message.api_command.open_bedrock_tunnel.server_id == str(other.value)
+    assert restarted.queue_empty()

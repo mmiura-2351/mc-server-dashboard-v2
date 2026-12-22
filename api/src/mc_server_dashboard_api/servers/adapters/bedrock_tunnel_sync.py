@@ -19,8 +19,7 @@ Three entry points:
 
 - :meth:`reopen_running` — the fleet :class:`BedrockTunnelReopener` Port.
   Called by the RelayService servicer when the relay's registration changes, so
-  a tunnel whose open a restarted API process could not send gets one
-  (issue #5212).
+  a tunnel whose open a restarted API process could not send gets one.
 
 One process-wide instance serves all three, so that they share its per-server
 lock: each open or close runs under its server's lock, and the reopen re-reads
@@ -57,6 +56,7 @@ from mc_server_dashboard_api.servers.adapters.repositories import (
     SqlAlchemyServerRepository,
 )
 from mc_server_dashboard_api.servers.domain.bedrock_tunnel import BedrockTunnelSync
+from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.plugin import has_enabled_geyser
 from mc_server_dashboard_api.servers.domain.value_objects import (
     ObservedState,
@@ -146,7 +146,7 @@ class BedrockTunnelSyncer(BedrockTunnelSync, BedrockTunnelReopener):
             running=running,
         )
 
-    # -- Fleet Port method (issue #5212) --------------------------------------
+    # -- Fleet Port method ----------------------------------------------------
 
     async def reopen_running(self) -> None:
         """Re-send the open of every server observed running with a Bedrock port.
@@ -154,7 +154,8 @@ class BedrockTunnelSyncer(BedrockTunnelSync, BedrockTunnelReopener):
         Each server's row is read again under its lock, in a session of its
         own, and the open is sent only when the row still says running on the
         same Worker and port as listed: the write that changed it drives its
-        own open or close.
+        own open or close. A failure on one server is logged and the others
+        still get their open.
         """
 
         async with self._session_factory() as session:
@@ -167,27 +168,38 @@ class BedrockTunnelSyncer(BedrockTunnelSync, BedrockTunnelReopener):
             extra={"servers": len(listed)},
         )
         for server in listed:
-            async with self._lock(server.id), self._session_factory() as session:
-                current = await SqlAlchemyServerRepository(session).get_by_id(server.id)
-                if current is None:
-                    continue
-                worker_id = current.assigned_worker_id
-                bedrock_port = current.bedrock_port
-                if (
-                    current.observed_state is not ObservedState.RUNNING
-                    or worker_id is None
-                    or worker_id != server.assigned_worker_id
-                    or bedrock_port is None
-                    or bedrock_port != server.bedrock_port
-                ):
-                    continue
-                await self._sync_locked(
-                    session=session,
-                    server_id=server.id,
-                    bedrock_port=bedrock_port,
-                    worker_id=worker_id,
-                    running=True,
+            try:
+                await self._reopen_one(server)
+            except Exception:
+                _LOG.error(
+                    "reopening the Bedrock tunnel of server %s failed; it "
+                    "reopens at the server's next running report",
+                    server.id.value,
+                    exc_info=True,
                 )
+
+    async def _reopen_one(self, server: Server) -> None:
+        async with self._lock(server.id), self._session_factory() as session:
+            current = await SqlAlchemyServerRepository(session).get_by_id(server.id)
+            if current is None:
+                return
+            worker_id = current.assigned_worker_id
+            bedrock_port = current.bedrock_port
+            if (
+                current.observed_state is not ObservedState.RUNNING
+                or worker_id is None
+                or worker_id != server.assigned_worker_id
+                or bedrock_port is None
+                or bedrock_port != server.bedrock_port
+            ):
+                return
+            await self._sync_locked(
+                session=session,
+                server_id=server.id,
+                bedrock_port=bedrock_port,
+                worker_id=worker_id,
+                running=True,
+            )
 
     # -- Shared implementation -----------------------------------------------
 

@@ -3913,7 +3913,9 @@ that server's tunnel, which keeps its connection and uses the token the next
 time it reconnects. A tunnel whose connection drops before the new token
 arrives cannot reconnect until it does, and Bedrock players cannot join that
 server until then, up to about 60 s after the API is back
-([`../app/BEDROCK_TUNNEL.md`](../app/BEDROCK_TUNNEL.md) Section 3).
+([`../app/BEDROCK_TUNNEL.md`](../app/BEDROCK_TUNNEL.md) Section 3). If the
+relay's first registration with the new API process fails part way, the token
+can instead wait for the server's next restart or its worker's next reconnect.
 
 The grace is per-action:
 

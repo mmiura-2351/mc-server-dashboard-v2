@@ -144,7 +144,9 @@ with the new token. Any other change (endpoint, port or CA) replaces the
 tunnel. A tunnel whose connection drops between the API's exit and the new
 token's arrival is refused until the token arrives: that is the later of the
 relay's next `Register` (every 60 s) and the Worker's control-plane reconnect
-(a backoff of up to 30 s).
+(a backoff of up to 30 s). If that `Register` fails part way, or the reopen
+fails for one server, the token can instead wait for that server's next
+`running` report.
 
 Two obligations on the Worker's side of the connection (binding for the
 Worker implementation):
