@@ -190,6 +190,8 @@ describe("admin workers page", () => {
     );
     const first = renderApp({ path: "/admin/workers" });
 
+    // The line and the table come from two requests: wait for both.
+    expect(await screen.findByText("w-older")).toBeInTheDocument();
     expect(
       await screen.findByText(
         t("admin.workers.apiVersion", { version: "v0.2.0" }),
@@ -209,6 +211,7 @@ describe("admin workers page", () => {
     );
     renderApp({ path: "/admin/workers" });
 
+    expect(await screen.findByText("w-older")).toBeInTheDocument();
     expect(
       await screen.findByText(
         t("admin.workers.apiVersion", { version: "v0.2.0-0-g5d6e7f8" }),
