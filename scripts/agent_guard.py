@@ -384,8 +384,32 @@ def flag_values(args: list[str], flags: tuple[str, ...]) -> list[str]:
     return values
 
 
+def command_words(args: list[str]) -> list[int]:
+    """Where the words that name a ``gh`` call's command stand in ``args``.
+
+    They are the words before any ``--`` that are neither a flag nor a flag's
+    value, so flags may stand before and between them. gh finds its command
+    before it knows the command's flags, so a ``-x`` or ``--name`` takes the
+    next word as its value, unless it is ``--help`` (or ``--version``, which gh
+    then refuses). Any other word that starts with ``-``, such as ``-Ro/r``,
+    ``-R=o/r`` or ``--repo=o/r``, is a flag alone.
+    """
+    positions = []
+    index = 0
+    while index < len(args) and args[index] != "--":
+        arg = args[index]
+        if not arg.startswith("-"):
+            if arg:
+                positions.append(index)
+        elif "=" not in arg and arg != "--help":
+            if len(arg) == 2 or arg.startswith("--"):
+                index += 1
+        index += 1
+    return positions
+
+
 def adds_approved(args: list[str]) -> bool:
-    words = [arg for arg in args if not arg.startswith("-")]
+    words = [args[index] for index in command_words(args)]
     if words[:1] and words[0] in ("issue", "pr") and words[1:2]:
         if words[1] in ("create", "new", "edit"):
             for value in flag_values(args, LABEL_FLAGS):
@@ -465,14 +489,17 @@ def api_call(args: list[str]) -> tuple[list[str], list[str], list[str]]:
     """The methods, field values and positional arguments of a ``gh api`` call,
     read as gh reads its flags. The first positional argument is the endpoint.
 
-    gh takes a flag's value from the next word (``-X GET``), attached to the
-    flag (``-XGET``, ``-ftitle=x``), after ``=`` (``-X=GET``, ``--method=GET``),
-    or after other shorthands in one word (``-iX GET``, ``-if title=x``). A word
-    that is the value of another flag, as in ``-t --method=POST``, is neither a
-    flag nor an argument, and every word after ``--`` is an argument.
+    gh reads every word of the call but the command word ``api``, so a flag
+    before that word counts too. It takes a flag's value from the next word
+    (``-X GET``), attached to the flag (``-XGET``, ``-ftitle=x``), after ``=``
+    (``-X=GET``, ``--method=GET``), or after other shorthands in one word
+    (``-iX GET``, ``-if title=x``). A word that is the value of another flag, as
+    in ``-t --method=POST``, is neither a flag nor an argument, and every word
+    after ``--`` is an argument.
     """
     methods, fields, positionals = [], [], []
-    rest = iter(args[args.index("api") + 1 :])
+    command = command_words(args)[0]
+    rest = iter(args[:command] + args[command + 1 :])
     for arg in rest:
         if arg == "--":
             positionals += rest
@@ -507,7 +534,7 @@ def api_call(args: list[str]) -> tuple[list[str], list[str], list[str]]:
 
 
 def creates_issue(args: list[str]) -> bool:
-    words = [arg for arg in args if not arg.startswith("-")]
+    words = [args[index] for index in command_words(args)]
     if words[:2] in (["issue", "create"], ["issue", "new"]):
         return True
     if words[:1] == ["api"]:
