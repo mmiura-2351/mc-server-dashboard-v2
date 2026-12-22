@@ -31,6 +31,5 @@ RUN apt-get update \
 COPY --from=builder /out/worker /usr/local/bin/worker
 
 # No USER directive: the worker runs as root so it can read the mounted Docker
-# socket unconditionally. A non-root user with group_add is a possible
-# hardening step.
+# socket unconditionally.
 ENTRYPOINT ["/usr/local/bin/worker"]

@@ -3,7 +3,7 @@
 # (containerdriver.containerCmd); this image provides a `java` shim on PATH that
 # branches on its argv (see worker/test/e2e/stub/java):
 #
-#   - A Forge SUPERVISED INSTALL invocation (`java -jar server.jar --installServer`)
+#   - A Forge SUPERVISED INSTALL invocation (one carrying `--installServer`)
 #     CREATES the launch artifact the driver's post-install re-plan globs for —
 #     libraries/net/minecraftforge/forge/<v>/unix_args.txt — under the bind-mounted
 #     working dir and exits 0, standing in for a real forge installer without a JRE

@@ -3,7 +3,7 @@
 # as the container's PID 1 and branches on its argv:
 #
 #   - A Forge SUPERVISED INSTALL invocation carries `--installServer`
-#     (`java -jar server.jar --installServer`, execution.forgeInstallArgs). It
+#     (execution.forgeInstallArgs). It
 #     CREATES the launch artifact the driver's post-install re-plan globs for —
 #     libraries/net/minecraftforge/forge/<v>/unix_args.txt
 #     (execution.forgeArgsfileGlob) — relative to the working dir (/data, the

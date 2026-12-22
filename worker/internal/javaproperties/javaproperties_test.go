@@ -510,11 +510,12 @@ func TestParseLongContinuedLogicalLine(t *testing.T) {
 }
 
 // TestParseContinuationsAllocateLinearly pins that a logical line of n continued
-// lines is accumulated in one growing buffer, so its allocations stay
-// logarithmic in n. Copying the logical line per continuation allocates at least
-// once per line, which the generous n/10 ceiling catches. Rescanning the logical
-// line's trailing backslash run allocates nothing, so this test cannot see that
-// path; the backslash-runs rows of BenchmarkParseContinuations measure it.
+// lines is accumulated in one growing
+// buffer, so its allocations stay logarithmic in n. Copying the logical line
+// per continuation allocates at least once per line, which the generous n/10
+// ceiling catches. Rescanning the logical line's trailing backslash run
+// allocates nothing, so this test cannot see that path; the backslash-runs
+// rows of BenchmarkParseContinuations measure it.
 func TestParseContinuationsAllocateLinearly(t *testing.T) {
 	const n = 10000
 	for _, input := range []struct {

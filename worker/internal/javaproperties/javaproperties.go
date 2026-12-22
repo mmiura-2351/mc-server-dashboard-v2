@@ -10,10 +10,10 @@
 // Java accepts considerably more than "key=value": a respelled line
 // ("rcon.password:evil", "server-port 25599", an escaped or \uXXXX-spelled key,
 // a backslash continuation) must read here as it does in the server. So the
-// Worker reads a server.properties only through this package: the RCON
-// credentials, the container driver's published ports, and a launch's seed. Its
-// one writer, ReplaceKeys, walks the same grammar, so a launch replaces exactly
-// the lines the server would read as the platform's keys.
+// RCON credentials, the container driver's published ports and a launch's seed
+// are all read through this package. Its one writer, ReplaceKeys, walks the
+// same grammar, so a launch replaces exactly the lines the server would read as
+// the platform's keys.
 //
 // The grammar, following the reference implementation:
 //
@@ -94,7 +94,7 @@ func parse(data []byte) map[string]string {
 //
 // Seed's lines go at both ends because the Java versions a server may run on do
 // not all read data's lines alike, and this package reads them as Java 16 and
-// later do. Java 7 and 8 read the line after a comment that ends
+// later do where data loads. Java 7 and 8 read the line after a comment that ends
 // in a backslash differently, and Java 7, 8 and 11 complete an escape cut off by
 // the end of a key from an earlier line, so a kept line can be one of keys to an
 // old server alone. Properties.load keeps a key's last occurrence, so where data
