@@ -838,6 +838,29 @@ CASES = [
     ("gh -dt --version pr --draft create --label approved --body b", False, True),
     # A command group does not know ``--version``, so there it takes a value.
     ("gh pr -dt --version --draft create --label approved", False, True),
+    # With GH_COBRA set, gh's root does not know ``--version`` either.
+    ("GH_COBRA=1 gh -it --version -i api repos/o/r/issues -f title=x", True, True),
+    (
+        "export GH_COBRA=1; gh -it --version -i api repos/o/r/issues -f title=x",
+        True,
+        True,
+    ),
+    ("env GH_COBRA=1 gh -it --version -i api repos/o/r/issues -f title=x", True, True),
+    ("GH_COBRA=1 gh -wt --version -w issue create -b y --web=false", True, True),
+    (
+        "GH_COBRA=1 gh -it --version -i api repos/o/r/issues/3/labels"
+        " -f 'labels[]=approved'",
+        False,
+        True,
+    ),
+    (
+        "GH_COBRA=1 gh -it --version -i api repos/o/r/issues/3/labels"
+        " -f 'labels[]=approved'",
+        True,
+        True,
+    ),
+    ("GH_COBRA=1 gh -dt --version -d pr create --label approved --body b", False, True),
+    ("GH_COBRA=1 gh -dt --version -d pr create --label approved --body b", True, True),
     (
         'gh api repos/o/r/issues/5/comments -f body="see github.com/o/r/issues"',
         True,
