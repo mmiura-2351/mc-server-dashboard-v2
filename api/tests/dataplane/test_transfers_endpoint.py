@@ -1,4 +1,4 @@
-"""Endpoint tests for the worker-authenticated data plane (issue #106).
+"""Endpoint tests for the worker-authenticated data plane.
 
 Exercised in-process via TestClient against a real :class:`FsStorage` over a
 tmpdir (the storage seam is the genuine adapter, so the round-trip proves the
@@ -166,7 +166,7 @@ def _setup(
 
     app.dependency_overrides[get_assigned_worker_lookup] = lambda: _assigned
     # The Worker credential the data plane authenticates against is injected via
-    # Depends(get_worker_credential) (issue #1753), so the shared app — built with
+    # Depends(get_worker_credential), so the shared app — built with
     # no credential configured — receives the test credential through the override
     # rather than through the environment before build.
     app.dependency_overrides[get_worker_credential] = lambda: _CREDENTIAL
@@ -184,7 +184,7 @@ _ConditionWrite = tuple[uuid.UUID, uuid.UUID, WorkingSetCondition | None]
 
 
 def _record_conditions() -> list[_ConditionWrite]:
-    """Record each working-set condition the snapshot publish writes (#900)."""
+    """Record each working-set condition the snapshot publish writes."""
 
     written: list[_ConditionWrite] = []
 
@@ -261,7 +261,7 @@ def test_snapshot_rejects_missing_credential(tmp_path: Path) -> None:
 def test_non_ascii_credential_is_rejected_as_401(
     tmp_path: Path, method: str, suffix: str
 ) -> None:
-    # Issue #3690: the header arrives as raw bytes the server decodes latin-1, so
+    # The header arrives as raw bytes the server decodes latin-1, so
     # a non-ASCII byte makes a non-ASCII str, which a str compare_digest refuses
     # with TypeError (a 500). It is a wrong credential like any other: 401.
     client, _ = _setup(tmp_path)
@@ -284,7 +284,7 @@ def test_non_ascii_credential_is_rejected_as_401(
 def test_unencodable_configured_credential_is_rejected_as_401(
     tmp_path: Path, method: str, suffix: str
 ) -> None:
-    # Issue #3690: a configured credential with no UTF-8 encoding (a lone
+    # A configured credential with no UTF-8 encoding (a lone
     # surrogate, as an undecodable environment byte becomes) matches nothing, so
     # the request fails closed with the uniform 401 rather than a 500.
     client, _ = _setup(tmp_path)
@@ -335,7 +335,7 @@ def test_hydrate_is_served_only_to_the_assigned_worker(
     status_code: int,
     reason: str | None,
 ) -> None:
-    # Issue #4005 item 2: the hydrate is bound to the Worker the server is
+    # The hydrate is bound to the Worker the server is
     # assigned to. A GET that names no Worker, names one in no UUID form, names
     # another Worker, or reaches a server with no assignment is refused.
     client, storage = _setup(tmp_path, assigned_worker_id=assigned)
@@ -408,7 +408,7 @@ def test_hydrate_resolved_jar_absent_from_pool_sends_working_set_alone(
     import asyncio
 
     # A recorded key whose JAR is not actually in the pool: the endpoint falls back
-    # to sending the working set alone (the prior posture), not an error.
+    # to sending the working set alone, not an error.
     missing = "0" * 64
     client, storage = _setup(tmp_path, assigned_worker_id=_WORKER, resolved_jar=missing)
     community, server = _scope()
@@ -420,9 +420,8 @@ def test_hydrate_resolved_jar_absent_from_pool_sends_working_set_alone(
     assert _read_tar(resp.content) == files
 
 
-# --- Cache-Control on the data-plane transfers (issue #2593) ----------------
 # The hydrate bodies are mutable per-server working sets whose generation
-# advances; the cross-host topology (#2591) admits an operator-configured or
+# advances; a cross-host topology admits an operator-configured or
 # non-conforming intermediary that RFC 9111 Section 3.5 does not bind, so the
 # responses declare ``no-store`` to keep a cache from serving a stale generation
 # (a world rollback). Both header dicts are covered: the streaming branch (a
@@ -479,7 +478,7 @@ def test_snapshot_past_the_anonymous_body_limit_is_published(
 ) -> None:
     import asyncio
 
-    # The Worker credential keeps the route's own limit (issue #3561): the body
+    # The Worker credential keeps the route's own limit: the body
     # limit reads the configured credential, which the shared app has none of.
     monkeypatch.setattr(dependencies, "get_worker_credential", lambda _r: _CREDENTIAL)
     client, storage = _setup(tmp_path)
@@ -506,11 +505,11 @@ def test_snapshot_past_the_anonymous_body_limit_is_published(
 
 
 # 13 real fsyncs on the fs backend. Under heavy IO load a 12-fsync test hit
-# the suite-wide 120 s cap: at least 10 s per fsync on average (issue #3651).
+# the suite-wide 120 s cap: at least 10 s per fsync on average.
 # Budget: 10 s per fsync plus 30 s of other work.
 @pytest.mark.timeout(13 * 10 + 30)
 def test_snapshot_matching_base_generation_publishes(tmp_path: Path) -> None:
-    # Issue #847 publish-time generation guard: a Worker that declares the store's
+    # The publish-time generation guard: a Worker that declares the store's
     # CURRENT generation as its base is publishing on top of the latest state, so
     # the publish is allowed.
     import asyncio
@@ -544,16 +543,15 @@ def test_snapshot_matching_base_generation_publishes(tmp_path: Path) -> None:
     assert _read_tar(asyncio.run(_read())) == {"world/level.dat": b"gen2"}
 
 
-# 13 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 13 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(13 * 10 + 30)
 def test_snapshot_base_above_current_cannot_move_the_store_generation(
     tmp_path: Path,
 ) -> None:
-    # Issue #3336: the base a Worker declares is read from a marker the server's
-    # own code can rewrite, so it can be any number. It is only ever compared
-    # (base < current, the #847 guard): a forged base far above current is not
-    # refused, and the generation the publish mints is still current + 1 — the
-    # store's counter is derived server-side and never takes the declared value.
+    # The API does not trust the base a Worker declares: a base far above
+    # current is not refused, and the generation the publish mints is still
+    # current + 1 — the store's counter is derived server-side and never takes
+    # the declared value.
     import asyncio
 
     client, storage = _setup(tmp_path)
@@ -574,12 +572,12 @@ def test_snapshot_base_above_current_cannot_move_the_store_generation(
     assert asyncio.run(storage.current_generation(*scope)) == current + 1
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 def test_snapshot_stale_base_from_different_publisher_is_refused(
     tmp_path: Path,
 ) -> None:
-    # Issue #847 publish-time generation guard (bug 3): an A->B->A stale-scratch
+    # The publish-time generation guard: an A->B->A stale-scratch
     # publish. Worker B published the current generation; Worker A then returns with
     # a leftover scratch hydrated from the OLDER generation and tries to publish. The
     # store's current was published by a DIFFERENT worker (B), so A's stale publish is
@@ -628,10 +626,10 @@ def test_snapshot_stale_base_from_different_publisher_is_refused(
     assert _read_tar(asyncio.run(_read())) == {"k": b"g2"}
 
 
-# 19 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 19 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(19 * 10 + 30)
 def test_snapshot_stale_base_from_same_publisher_self_heals(tmp_path: Path) -> None:
-    # Issue #847 publish-time generation guard (bug 3): a LOST publish response. The
+    # The publish-time generation guard: a LOST publish response. The
     # worker published gen N+1 (store advanced) but the HTTP response was lost, so its
     # local marker stayed at base N. Its next publish declares base N < current N+1 —
     # but it is the SAME worker that produced current, so refusing would wedge it
@@ -676,12 +674,12 @@ def test_snapshot_stale_base_from_same_publisher_self_heals(tmp_path: Path) -> N
     assert _read_tar(asyncio.run(_read())) == {"world/level.dat": b"republished"}
 
 
-# 20 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 20 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(20 * 10 + 30)
 def test_snapshot_in_flight_stale_publish_refused_after_restore(
     tmp_path: Path,
 ) -> None:
-    # Issue #873 restore-clobber window: a worker published the current generation,
+    # The restore-clobber window: a worker published the current generation,
     # then an API restore replaced ``current/`` (bumping the generation and stamping
     # the RESTORE_PUBLISHER sentinel). A final snapshot from that worker is still in
     # flight, declaring its OLD base generation. Because the restore bumped the
@@ -727,17 +725,16 @@ def test_snapshot_in_flight_stale_publish_refused_after_restore(
     assert _read_tar(asyncio.run(_read())) == {"k": b"g1"}
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 def test_snapshot_in_flight_stale_publish_refused_after_edit(tmp_path: Path) -> None:
-    # Issue #889 edit-clobber window (the issue's direction 2): a worker published the
-    # current generation, then an authoritative API file edit mutated ``current/`` in
-    # place. The SAME worker's final snapshot is still in flight, declaring its OLD base
-    # generation — and crucially the worker WAS the last publisher, so before the fix
-    # the guard (base == current, same publisher) would PASS and clobber the edit. The
-    # edit now bumps the generation AND stamps the API_EDIT_PUBLISHER sentinel, so the
-    # in-flight snapshot sees base < current published by a DIFFERENT publisher and the
-    # guard refuses it (409 stale_generation) — the edit survives.
+    # The edit-clobber window: a worker published the current generation, then an
+    # authoritative API file edit mutated ``current/`` in place. The SAME worker's
+    # final snapshot is still in flight, declaring its OLD base generation, and the
+    # worker WAS the last publisher. The edit bumps the generation AND stamps the
+    # API_EDIT_PUBLISHER sentinel, so the in-flight snapshot sees base < current
+    # published by a DIFFERENT publisher and the guard refuses it (409
+    # stale_generation) — the edit survives.
     import asyncio
 
     worker = str(uuid.uuid4())
@@ -775,12 +772,12 @@ def test_snapshot_in_flight_stale_publish_refused_after_edit(tmp_path: Path) -> 
     assert _read_tar(asyncio.run(_read())) == {"k": b"edited"}
 
 
-# 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(14 * 10 + 30)
 def test_snapshot_refused_when_edit_lands_during_upload_window(
     tmp_path: Path,
 ) -> None:
-    # Issue #899: the pre-stream guard PASSES (the worker declares the store's current
+    # The pre-stream guard PASSES (the worker declares the store's current
     # base), but an at-rest edit lands DURING the upload window — after the guard read
     # current and before commit. The commit-time expected-base re-check catches the
     # advance and refuses (409 stale_generation, the same contract as the pre-stream
@@ -839,16 +836,15 @@ def test_snapshot_refused_when_edit_lands_during_upload_window(
     assert _read_tar(asyncio.run(_read())) == {"k": b"edited-mid-upload"}
 
 
-# 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(14 * 10 + 30)
 def test_snapshot_refused_when_edit_lands_during_upload_window_without_base_header(
     tmp_path: Path,
 ) -> None:
-    # Issue #920 finding 2: a publish that declares NO base generation (older worker /
-    # never hydrated) must STILL get the commit-time re-check — the expected base is
-    # derived server-side from the guard's reading regardless of the header, so the
-    # upload-window clobber is closed on this route too. Previously the no-base path
-    # passed expected_base=None and skipped the re-check, leaving the window open.
+    # A publish that declares NO base generation must STILL get the commit-time
+    # re-check — the expected base is derived server-side from the guard's reading
+    # regardless of the header, so the upload-window clobber is closed on this
+    # route too.
     import asyncio
 
     client, storage = _setup(tmp_path)
@@ -898,15 +894,15 @@ def test_snapshot_refused_when_edit_lands_during_upload_window_without_base_head
     assert _read_tar(asyncio.run(_read())) == {"k": b"edited-mid-upload"}
 
 
-# 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(14 * 10 + 30)
 def test_snapshot_refused_when_delete_prunes_store_during_upload_window(
     tmp_path: Path,
 ) -> None:
-    # Issue #921: a concurrent delete prunes the store DURING the upload window. The
+    # A concurrent delete prunes the store DURING the upload window. The
     # pre-stream guard passes (the worker declares the store's current base), then a
     # delete advances the generation and discards the working set before the
-    # commit's re-check (#3434). The re-check finds the generation moved and no live
+    # commit's re-check. The re-check finds the generation moved and no live
     # snapshot, so the commit raises PrunedStoreError — a distinct 409
     # ``deleted_during_upload``
     # that names the concurrent delete, NOT the misleading ``stale_generation``
@@ -974,7 +970,7 @@ def _object_storage(tmp_path: Path) -> Storage:
 def test_first_upload_refused_when_delete_prunes_never_published_store(
     tmp_path: Path, make_storage: Callable[[Path], Storage]
 ) -> None:
-    # Issue #3439: the never-published twin of the test above. The first upload's
+    # The never-published twin of the test above. The first upload's
     # guard reads generation 0, then a delete prunes the store before the commit. The
     # prune must fence that commit exactly as it does for a published store, or the
     # first publish lands on a server being deleted.
@@ -1082,7 +1078,7 @@ async def _prune(
     await storage.prune_to_final_snapshot(c, s)
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 @pytest.mark.parametrize("published", [True, False], ids=["published", "unpublished"])
 @pytest.mark.parametrize(
@@ -1091,7 +1087,7 @@ async def _prune(
 def test_upload_refused_when_delete_prunes_its_staging(
     tmp_path: Path, make_storage: Callable[[Path], Storage], published: bool
 ) -> None:
-    # Issue #3477: a delete's prune that lands after the body is staged removes the
+    # A delete's prune that lands after the body is staged removes the
     # staging area (incoming/) along with the working set. The commit then finds no
     # staging to publish. That is the concurrent delete, not an empty upload, so it
     # must answer the same 409 ``deleted_during_upload`` as the commit re-check.
@@ -1139,7 +1135,7 @@ def test_upload_with_missing_staging_and_no_prune_stays_empty_snapshot(
     ],
     published: bool,
 ) -> None:
-    # Control for the test above (issue #3477): staging that is gone at commit while
+    # Control for the test above: staging that is gone at commit while
     # the store was NOT pruned is still the empty/incomplete transfer, ``400``.
     storage = make_storage(tmp_path)
 
@@ -1151,8 +1147,8 @@ def test_upload_with_missing_staging_and_no_prune_stays_empty_snapshot(
     assert body["reason"] == "empty_snapshot"
 
 
-# Issue #3481: a delete's prune that lands inside one of the upload's own lock-free
-# I/O steps, rather than between the stream and the commit as in #3477. Each race
+# A delete's prune that lands inside one of the upload's own lock-free I/O
+# steps, rather than between the stream and the commit as above. Each race
 # hook runs its vanish once, the first time the hooked step touches the upload's
 # staging, and then lets the real step run against what is left.
 
@@ -1286,14 +1282,14 @@ _FS_STEP_ERRORS: dict[str, type[BaseException]] = {
 _FS_STEPS = list(_FS_STEP_ERRORS)
 
 
-# 13 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 13 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(13 * 10 + 30)
 @pytest.mark.parametrize("published", [True, False], ids=["published", "unpublished"])
 @pytest.mark.parametrize("step", _FS_STEPS)
 def test_upload_refused_when_delete_prunes_fs_staging_mid_step(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str, published: bool
 ) -> None:
-    # Issue #3481: the prune removes incoming/<id>/ (spool included) while the upload
+    # The prune removes incoming/<id>/ (spool included) while the upload
     # is still using it. That is the concurrent delete, so it answers the same 409
     # ``deleted_during_upload`` as the commit re-check, not a 500.
     storage = FsStorage(tmp_path)
@@ -1318,7 +1314,7 @@ def test_upload_with_fs_staging_gone_mid_step_and_no_prune_keeps_error(
     caplog: pytest.LogCaptureFixture,
     step: str,
 ) -> None:
-    # Control for the test above (issue #3481): staging that vanishes while the
+    # Control for the test above: staging that vanishes while the
     # store was NOT pruned is still an unexpected missing file, a 500.
     storage = FsStorage(tmp_path)
 
@@ -1334,13 +1330,13 @@ def test_upload_with_fs_staging_gone_mid_step_and_no_prune_keeps_error(
     assert _unhandled_error(caplog) is _FS_STEP_ERRORS[step]
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 @pytest.mark.parametrize("published", [True, False], ids=["published", "unpublished"])
 def test_upload_refused_when_delete_prune_empties_staging_before_rmdir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, published: bool
 ) -> None:
-    # Issue #3481: the real prune is paused just before it removes the emptied
+    # The real prune is paused just before it removes the emptied
     # staging directory, so the commit's empty check sees an existing, empty
     # staging rather than a missing one. That is still the concurrent delete, not
     # an empty upload: 409, not 400 ``empty_snapshot``.
@@ -1359,7 +1355,7 @@ def test_upload_refused_when_delete_prune_empties_staging_before_rmdir(
             # Only the prune's own rmdir of this upload's staging is held.
             if threading.current_thread() is prune and Path(path).name == staging_name:
                 paused.set()
-                # No timeout (issue #3606): the ``finally`` in _dir_has_entries
+                # No timeout: the ``finally`` in _dir_has_entries
                 # resumes it on every path once the prune has started.
                 resume.wait()
             real_rmdir(path, dir_fd=dir_fd)
@@ -1396,7 +1392,7 @@ def test_upload_refused_when_delete_prune_empties_staging_before_rmdir(
 def test_genuinely_empty_upload_stays_empty_snapshot(
     tmp_path: Path, published: bool
 ) -> None:
-    # Control for the test above (issue #3481): an empty upload with no prune is
+    # Control for the test above: an empty upload with no prune is
     # still refused as ``400 empty_snapshot``.
     storage = FsStorage(tmp_path)
 
@@ -1454,7 +1450,7 @@ _OBJECT_STEPS = ["get_object", "copy_object"]
 def test_upload_refused_when_delete_prunes_staged_objects_mid_commit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, published: bool
 ) -> None:
-    # Issue #3481: the object twin of the fs test above. The prune deletes the
+    # The object twin of the fs test above. The prune deletes the
     # staged objects while the commit reads or copies them outside the lock.
     storage = ObjectStorage(fake_s3_factory(FakeS3Store()))
 
@@ -1478,7 +1474,7 @@ def test_upload_with_staged_objects_gone_and_no_prune_keeps_error(
     caplog: pytest.LogCaptureFixture,
     method: str,
 ) -> None:
-    # Control for the test above (issue #3481): staged objects that vanish while
+    # Control for the test above: staged objects that vanish while
     # the store was NOT pruned are still an unexpected missing object, a 500.
     storage = ObjectStorage(fake_s3_factory(FakeS3Store()))
 
@@ -1529,7 +1525,7 @@ def _object_storage_failing_pointer_removal(
     return ObjectStorage(fake_s3_factory(FakeS3Store()))
 
 
-# 16 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 16 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(16 * 10 + 30)
 @pytest.mark.parametrize(
     "make_storage",
@@ -1546,7 +1542,7 @@ def test_stale_publisher_refused_after_prune_failed_to_remove_pointer(
     # the row and B's live working set in place. An unassigned A still holding its
     # older scratch must keep getting the different-publisher refusal, or its upload
     # passes the commit re-check against the advanced generation and overwrites B's
-    # working set (PR #3435 review).
+    # working set.
     import asyncio
 
     worker_a, worker_b = str(uuid.uuid4()), str(uuid.uuid4())
@@ -1735,8 +1731,8 @@ _SetOutage = Callable[[bool], None]
 def _fs_storage_with_outage(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[Storage, _SetOutage]:
-    # A device fault while the commit makes the staged tree durable, the fault the
-    # issue measured (issue #4443). The abort's removal still succeeds.
+    # A device fault while the commit makes the staged tree durable. The abort's
+    # removal still succeeds.
     import mc_server_dashboard_api.storage.adapters.fs as fs_mod
 
     down = False
@@ -1782,7 +1778,7 @@ def test_snapshot_storage_fault_in_the_commit_is_503_storage_unavailable(
     caplog: pytest.LogCaptureFixture,
     make_storage: Callable[[Path, pytest.MonkeyPatch], tuple[Storage, _SetOutage]],
 ) -> None:
-    # A store outage that begins as the commit starts (issue #4443) is the
+    # A store outage that begins as the commit starts is the
     # transient 503 the restore route gives the same fault, not an unhandled 500,
     # even when the outage fails the abort too.
     client, _ = _setup(tmp_path)
@@ -1837,7 +1833,7 @@ def test_snapshot_storage_fault_before_the_upload_is_503_storage_unavailable(
     call: str,
 ) -> None:
     # The route's store calls before the upload answer an outage as the commit
-    # does (issue #4443). A base behind ``current`` makes the guard read the
+    # does. A base behind ``current`` makes the guard read the
     # current publisher.
     client, storage = _setup(tmp_path)
     community, server = _scope()
@@ -1871,11 +1867,11 @@ def test_snapshot_corrupt_region_is_refused_with_machine_readable_reason(
     asyncio.run(_publish(storage, community, server, {"keep.txt": b"prior"}))
 
     # A byte-complete upload (clears the length gate) whose ``.mca`` is structurally
-    # corrupt — a location entry past EOF, modelling a crash-during-save tear (#703).
-    # The content-integrity gate (#739) must refuse the publish with a non-2xx and a
+    # corrupt — a location entry past EOF, modelling a crash-during-save tear.
+    # The content-integrity gate must refuse the publish with a non-2xx and a
     # machine-readable reason, and leave the prior snapshot. (A merely non-4096-aligned
-    # size is the normal unpadded tail under the single rule set, no longer corruption
-    # — issue #927 — so the fixture must be a real tear.)
+    # size is the normal unpadded tail, not corruption, so the fixture must be a real
+    # tear.)
     body = _tar_bytes({"world/region/r.0.0.mca": _corrupt_mca()})
     with client:
         resp = client.post(
@@ -1885,8 +1881,7 @@ def test_snapshot_corrupt_region_is_refused_with_machine_readable_reason(
     payload = resp.json()
     assert payload["reason"] == "working_set_corrupt"
     assert payload["corrupt_count"] == 1
-    # The refusal is recorded on the server, as the Worker's own check's is
-    # (issue #900).
+    # The refusal is recorded on the server, as the Worker's own check's is.
     assert written == [
         (
             community,
@@ -1910,10 +1905,10 @@ def test_snapshot_corrupt_region_is_refused_with_machine_readable_reason(
 
 
 def _unaligned_live_mca(tail: int = 459) -> bytes:
-    """A region with the legitimate UNPADDED tail of a 26.x world (#923/#927): an
+    """A region with the legitimate UNPADDED tail of a 26.x world: an
     8 KiB header plus one chunk in sector 2 ending ``tail`` bytes in, so the size is
-    not a 4096 multiple but the trailing chunk fits byte-precisely. The single rule
-    set accepts it at every gate."""
+    not a 4096 multiple but the trailing chunk fits byte-precisely. The region
+    check accepts it at every gate."""
     offset = 2
     size = offset * 4096 + tail
     image = bytearray(size)
@@ -1927,8 +1922,7 @@ def _unaligned_live_mca(tail: int = 459) -> bytes:
 
 def _corrupt_mca() -> bytes:
     """A genuinely torn region: a 3-sector aligned file whose location entry points
-    past EOF (sector_out_of_bounds). The single rule set refuses it at every gate
-    (issue #927)."""
+    past EOF (sector_out_of_bounds). The region check refuses it at every gate."""
     image = bytearray(3 * 4096)
     image[0:4] = (4).to_bytes(3, "big") + bytes([1])  # offset 4, count 1: past EOF.
     return bytes(image)
@@ -1937,10 +1931,9 @@ def _corrupt_mca() -> bytes:
 def test_snapshot_publishes_unaligned_working_set_without_source_header(
     tmp_path: Path,
 ) -> None:
-    # The #927 acceptance case: a working set whose region has the legitimate unpadded
-    # tail of a 26.x world must PUBLISH with NO X-Snapshot-Source header at all (the
-    # mode header is removed end-to-end). This is exactly the stop-leg checkpoint the
-    # old strict rule refused after a sweep-stop timeout / SIGKILL / crash.
+    # A working set whose region has the legitimate unpadded tail of a 26.x world
+    # PUBLISHES; the route reads no snapshot-source header. A stop-leg checkpoint
+    # after a sweep-stop timeout, SIGKILL or crash has this shape.
     client, storage = _setup(tmp_path)
     community, server = _scope()
     body = _tar_bytes({"world/region/r.0.0.mca": _unaligned_live_mca()})
@@ -1968,8 +1961,8 @@ def test_snapshot_publishes_unaligned_working_set_without_source_header(
 
 def test_snapshot_refuses_genuinely_corrupt_working_set(tmp_path: Path) -> None:
     # A genuinely torn region (location entry past EOF) is still refused by the
-    # content-integrity gate (issue #927: the single rule set's byte-precise check
-    # catches realistic tears), and current/ keeps the prior good snapshot.
+    # content-integrity gate (the region check's byte-precise bound catches
+    # realistic tears), and current/ keeps the prior good snapshot.
     client, storage = _setup(tmp_path)
     community, server = _scope()
     asyncio.run(_publish(storage, community, server, {"keep.txt": b"prior"}))
@@ -1996,7 +1989,7 @@ def test_snapshot_refuses_genuinely_corrupt_working_set(tmp_path: Path) -> None:
     assert _read_tar(published) == {"keep.txt": b"prior"}
 
 
-# 13 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 13 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(13 * 10 + 30)
 def test_snapshot_partial_region_loss_is_refused_with_machine_readable_reason(
     tmp_path: Path,
@@ -2020,7 +2013,7 @@ def test_snapshot_partial_region_loss_is_refused_with_machine_readable_reason(
     )
 
     # A byte-complete, structurally-clean upload that DROPS a region file from a
-    # dimension that still exists (issue #854): the missing-region gate must refuse
+    # dimension that still exists: the missing-region gate must refuse
     # the publish with 422 ``working_set_incomplete`` and leave the prior snapshot.
     body = _tar_bytes({"world/region/r.0.0.mca": healthy_mca})
     with client:
@@ -2038,8 +2031,8 @@ def test_snapshot_partial_region_loss_is_refused_with_machine_readable_reason(
         {"directory": "world/region", "missing": ["r.0.1.mca"]}
     ]
     assert payload["truncated"] is False
-    # The refusal is recorded on the server with the same names (issue #900),
-    # for its page to show.
+    # The refusal is recorded on the server with the same names, for its page to
+    # show.
     assert written == [
         (
             community,
@@ -2074,14 +2067,13 @@ def test_snapshot_partial_region_loss_is_refused_with_machine_readable_reason(
     }
 
 
-# 13 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 13 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(13 * 10 + 30)
 def test_a_refusal_naming_a_name_that_is_not_utf8_names_it_escaped(
     tmp_path: Path,
 ) -> None:
     # A name is bytes, and JSON text and the database's json must be UTF-8: the
-    # refusal names it escaped, as the Files tab lists it (issues #4586, #900).
-    # It used to answer 500, and the server's page showed nothing.
+    # refusal names it escaped, as the Files tab lists it.
     client, storage = _setup(tmp_path)
     written = _record_conditions()
     community, server = _scope()
@@ -2129,7 +2121,7 @@ def test_a_refusal_naming_a_name_that_is_not_utf8_names_it_escaped(
 def test_a_committed_snapshot_publish_clears_the_working_set_condition(
     tmp_path: Path,
 ) -> None:
-    # Issue #900: a refused publish records the condition, and the next publish
+    # A refused publish records the condition, and the next publish
     # that commits clears it.
     client, _ = _setup(tmp_path)
     written = _record_conditions()
@@ -2171,7 +2163,7 @@ def test_a_committed_snapshot_publish_clears_the_working_set_condition(
 def test_a_failed_working_set_condition_write_leaves_the_publish_answer(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, refused: bool
 ) -> None:
-    # Issue #900: the write is the server page's, not the publish's. A committed
+    # The write is the server page's, not the publish's. A committed
     # publish answered 500 would have the Worker report a failure for a world
     # the store holds.
     client, _ = _setup(tmp_path)
@@ -2214,7 +2206,7 @@ def test_a_failed_working_set_condition_write_leaves_the_publish_answer(
     assert "working-set condition" in caplog.text
 
 
-# 22 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 22 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(22 * 10 + 30)
 @pytest.mark.parametrize(
     ("first", "second"),
@@ -2224,7 +2216,7 @@ def test_a_failed_working_set_condition_write_leaves_the_publish_answer(
 def test_overlapping_publishes_leave_the_condition_of_the_later_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str, second: str
 ) -> None:
-    # Issue #4639: two publishes of one server overlap. The one that is first
+    # Two publishes of one server overlap. The one that is first
     # under the storage lock is held in its own step after that lock, where
     # production spends the time: a refused one removes its staging, a committed
     # one the snapshot it superseded. The other runs to its answer meanwhile.
@@ -2298,7 +2290,7 @@ def test_overlapping_publishes_leave_the_condition_of_the_later_one(
         assert later.reason is WorkingSetConditionReason.INCOMPLETE
 
 
-# 36 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 36 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(36 * 10 + 30)
 def test_snapshot_partial_region_loss_report_dir_list_over_cap_is_truncated(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2346,7 +2338,7 @@ def test_snapshot_partial_region_loss_report_dir_list_over_cap_is_truncated(
     assert payload["truncated"] is True
 
 
-# 24 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 24 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(24 * 10 + 30)
 def test_snapshot_partial_region_loss_report_name_list_over_cap_is_truncated(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2401,7 +2393,7 @@ def test_snapshot_partial_region_loss_report_name_list_over_cap_is_truncated(
     assert payload["truncated"] is True
 
 
-# 29 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 29 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(29 * 10 + 30)
 def test_snapshot_partial_region_loss_report_exactly_at_cap_not_truncated(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2447,7 +2439,7 @@ def test_snapshot_partial_region_loss_report_exactly_at_cap_not_truncated(
     assert payload["truncated"] is False
 
 
-# 23 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 23 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(23 * 10 + 30)
 def test_snapshot_partial_region_loss_report_name_list_exactly_at_cap_not_truncated(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2471,7 +2463,7 @@ def test_snapshot_partial_region_loss_report_name_list_exactly_at_cap_not_trunca
     # in full and NOT truncated (the builder slices on a strict > against the name
     # cap). dim000 sorts first and carries exactly the cap in lost names; a second
     # dir keeps the report multi-directory while staying under the dir cap, so
-    # only the name boundary is under test. Minimal fsync footprint (issue #2228):
+    # only the name boundary is under test. Minimal fsync footprint:
     # only dim000 stages more than two region files.
     name_cap = transfers._MISSING_REGION_NAME_CAP
     prior: dict[str, bytes] = {}
@@ -2526,9 +2518,6 @@ def test_snapshot_requires_content_length(tmp_path: Path) -> None:
             _url(community, server, "snapshot"), content=_chunks(), headers=_auth()
         )
     assert resp.status_code == 411
-
-
-# --- per-chunk idle timeout (issue #1699) ------------------------------------
 
 
 def test_byte_counter_raises_on_chunk_idle_timeout() -> None:
@@ -2642,12 +2631,12 @@ def test_snapshot_chunk_idle_timeout_aborts_staging_and_returns_408(
     assert _read_tar(published) == {"keep.txt": b"prior"}
 
 
-# 10 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 10 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(10 * 10 + 30)
 def test_hydrate_resolved_jar_supersedes_stale_embedded_jar(tmp_path: Path) -> None:
     """The resolved JAR must overwrite the stale embedded server.jar in the snapshot.
 
-    Regression test for issue #1942: when a working set embeds its own
+    When a working set embeds its own
     ``server.jar`` (from a prior snapshot), a version change must still take
     effect — the hydrate tar must contain exactly ONE ``server.jar`` with the
     resolved content, not the stale embedded one.
@@ -2678,15 +2667,13 @@ def test_hydrate_resolved_jar_supersedes_stale_embedded_jar(tmp_path: Path) -> N
     assert members["world/level.dat"] == b"\x00\x01"
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 def test_hydrate_generation_header_matches_leased_snapshot(tmp_path: Path) -> None:
-    """Issue #1954: the generation header must match the served content.
+    """The generation header must match the served content.
 
-    Previously, a standalone ``current_generation`` read BEFORE the hydrate stream
-    leased the snapshot left a window where a concurrent bump mislabeled the served
-    bytes. After the fix, generation is read atomically with the lease, so the header
-    always matches the content's generation.
+    The generation is read atomically with the snapshot's lease, so a concurrent
+    bump cannot mislabel the served bytes.
     """
     import asyncio
 
@@ -2724,17 +2711,13 @@ def test_hydrate_generation_header_on_204_is_zero(tmp_path: Path) -> None:
     assert resp.headers["X-Working-Set-Generation"] == "0"
 
 
-# --- assignment-aware publisher guard (issue #1703) ----------------------------
-
-
-# 19 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 19 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(19 * 10 + 30)
 def test_snapshot_stale_base_from_assigned_worker_is_allowed(tmp_path: Path) -> None:
-    # Issue #1703 unwedge: worker A published the current generation (a late final
-    # snapshot after being re-placed). Worker B is now the assigned worker and tries
-    # to publish with base < current (because A advanced the store after B hydrated).
-    # The guard sees current_publisher=A != publisher=B, but B IS the assigned worker,
-    # so the publish must be ALLOWED — refusing it would wedge B's entire session.
+    # Worker A published the current generation, and worker B, the assigned worker,
+    # publishes with base < current. The guard sees current_publisher=A !=
+    # publisher=B, but B IS the assigned worker, so the publish must be ALLOWED —
+    # refusing it would wedge B's entire session.
     import asyncio
 
     worker_a = str(uuid.uuid4())
@@ -2775,7 +2758,7 @@ def test_snapshot_stale_base_from_assigned_worker_is_allowed(tmp_path: Path) -> 
     assert _read_tar(asyncio.run(_read())) == {"world/level.dat": b"from-b"}
 
 
-# 19 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 19 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(19 * 10 + 30)
 @pytest.mark.parametrize(
     ("current_by", "declared", "worker_header"),
@@ -2794,12 +2777,12 @@ def test_no_publish_lands_from_an_assigned_worker_not_yet_hydrated(
     declared: str | None,
     worker_header: bool,
 ) -> None:
-    # Issue #3890: a start kept worker B after B refused its hydrate, so B may
+    # A start kept worker B after B refused its hydrate, so B may
     # hold a leftover scratch older than the store. Nothing it publishes before
     # its hydrate lands under this assignment is accepted, whatever the base
-    # header says: a stale base (the #1703 exemption assumed an assigned worker
-    # had hydrated), no base (a scratch whose generation marker reads 0, r2
-    # finding 2), a stale base whose current B published itself (the lost-response
+    # header says: a stale base (the assigned-worker exemption assumes an assigned
+    # worker has hydrated), no base (a scratch whose generation marker reads 0),
+    # a stale base whose current B published itself (the lost-response
     # allowance), or the current one. A late final snapshot of B's previous
     # assignment that starts uploading now is refused the same way. A publish
     # that does not name its worker cannot be told from B's. The store stands.
@@ -2847,17 +2830,17 @@ def test_no_publish_lands_from_an_assigned_worker_not_yet_hydrated(
     assert _read_tar(asyncio.run(_read())) == {"k": b"g2"}
 
 
-# 19 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 19 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(19 * 10 + 30)
 @pytest.mark.parametrize("first", ["unassigned", "another-worker"])
 def test_a_placement_between_the_publish_checks_keeps_a_stale_base_refused(
     tmp_path: Path, first: str
 ) -> None:
-    # Issue #3890, r3 review: the pre-upload check reads the assignment once and
+    # The pre-upload check reads the assignment once and
     # the stale-base check reads it again, after the store's generation and
     # publisher. A placement on worker B that commits between the two reads is
-    # marked, so B's stale base must not get the #1703 exemption at the second
-    # read either. Either read alone refuses this publish; the store stands.
+    # marked, so B's stale base must not get the assigned-worker exemption at the
+    # second read either. Either read alone refuses this publish; the store stands.
     import asyncio
 
     worker_a = str(uuid.uuid4())
@@ -2899,13 +2882,13 @@ def test_a_placement_between_the_publish_checks_keeps_a_stale_base_refused(
     assert _read_tar(_published(storage, community, server)) == {"k": b"g2"}
 
 
-# 19 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 19 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(19 * 10 + 30)
 def test_snapshot_stale_base_from_a_worker_that_is_not_assigned_is_refused_early(
     tmp_path: Path,
 ) -> None:
-    # The A->B->A guard against a worker that is not the assigned one (issue
-    # #1703): worker C's stale base is refused before the upload, as
+    # The A->B->A guard against a worker that is not the assigned one:
+    # worker C's stale base is refused before the upload, as
     # stale_generation, while B holds the assignment. The commit-time fence would
     # refuse it after the upload too, as publisher_not_assigned.
     import asyncio
@@ -2939,10 +2922,11 @@ def test_snapshot_stale_base_from_a_worker_that_is_not_assigned_is_refused_early
 def test_snapshot_commit_fenced_when_assignment_moved_during_upload(
     tmp_path: Path,
 ) -> None:
-    # Issue #1703 fence: worker A's upload starts with base==current (pre-stream guard
-    # passes). During the upload the server is re-placed on B (assignment changed).
-    # At commit time the fence re-reads the assignment: assigned=B != publisher=A, so
-    # the staging is aborted and A's late commit never wedges B's session.
+    # The commit-time fence: worker A's upload starts with base==current
+    # (pre-stream guard passes). During the upload the server is re-placed on B
+    # (assignment changed). At commit time the fence re-reads the assignment:
+    # assigned=B != publisher=A, so the staging is aborted and A's late commit
+    # never wedges B's session.
     import asyncio
 
     worker_a = str(uuid.uuid4())
@@ -2985,7 +2969,7 @@ def test_snapshot_commit_fenced_when_assignment_moved_during_upload(
     assert _read_tar(asyncio.run(_read())) == {"k": b"g1"}
 
 
-# 13 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 13 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(13 * 10 + 30)
 @pytest.mark.parametrize(
     "spell",
@@ -3001,7 +2985,7 @@ def test_snapshot_commit_fenced_when_assignment_moved_during_upload(
 def test_snapshot_non_canonical_publisher_matches_the_assigned_worker(
     tmp_path: Path, spell: Callable[[str], str]
 ) -> None:
-    # Issue #3542: a Worker may register under any spelling of its UUID, while the
+    # A Worker may register under any spelling of its UUID, while the
     # assignment is read back canonically from the uuid column. The header is
     # parsed as registration parses the id, so the commit fence sees the same
     # Worker and the publisher is recorded canonically.
@@ -3038,7 +3022,7 @@ def test_snapshot_non_canonical_publisher_matches_the_assigned_worker(
 def test_snapshot_malformed_publisher_is_422_and_publishes_nothing(
     tmp_path: Path, header: str
 ) -> None:
-    # A value registration would refuse names no Worker (issue #3542): the
+    # A value registration would refuse names no Worker: the
     # publish is refused in the unified validation shape and the store is
     # untouched.
     import asyncio
@@ -3074,7 +3058,7 @@ def test_snapshot_malformed_publisher_is_422_and_publishes_nothing(
     )
 
 
-# 13 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 13 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(13 * 10 + 30)
 def test_snapshot_late_publish_after_clear_with_no_replacement_still_lands(
     tmp_path: Path,
@@ -3083,8 +3067,7 @@ def test_snapshot_late_publish_after_clear_with_no_replacement_still_lands(
     # cleared the assignment, and no new placement happened yet), a publish from the
     # old worker must still land — the fence is permissive when assigned is None,
     # because refusing would discard the final snapshot the held-assignment window
-    # was designed to protect. This case is the normal path for a stop whose final
-    # snapshot completes within the grace window.
+    # was designed to protect.
     import asyncio
 
     worker_a = str(uuid.uuid4())
@@ -3123,7 +3106,6 @@ def test_snapshot_late_publish_after_clear_with_no_replacement_still_lands(
     assert _read_tar(asyncio.run(_read())) == {"world/level.dat": b"final-from-a"}
 
 
-# --- the assignment fence under the publish lock (issue #3544) ----------------
 # The commit's slow step before the publish lock (the fs staging fsync, the
 # object copy) runs after the pre-commit fence passed. Each stall hook runs
 # ``during_stall`` once, inside that step, standing in for the release of the
@@ -3249,7 +3231,7 @@ def test_commit_refused_when_server_is_re_placed_while_it_stalls(
     make_storage: Callable[[Path], Storage],
     stall: _Stall,
 ) -> None:
-    # Issue #3544: A's upload passes the pre-commit fence, then its commit stalls
+    # A's upload passes the pre-commit fence, then its commit stalls
     # before the publish lock. Meanwhile A's hold is released and the server is
     # placed on B, which hydrates generation 1. The base re-check alone would
     # still pass (a hydrate does not move the generation), so the fence under the
@@ -3276,7 +3258,7 @@ def test_commit_refused_when_server_is_re_placed_while_it_stalls(
     assert asyncio.run(_staging_left(storage, c, s)) == []
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 @pytest.mark.parametrize(
     ("make_storage", "stall"),
@@ -3289,7 +3271,7 @@ def test_commit_publishes_when_assignment_holds_while_it_stalls(
     make_storage: Callable[[Path], Storage],
     stall: _Stall,
 ) -> None:
-    # Control for the test above (issue #3544): the same stall with A still the
+    # Control for the test above: the same stall with A still the
     # assigned worker publishes generation 2.
     storage = make_storage(tmp_path)
     worker_a = str(uuid.uuid4())
@@ -3308,9 +3290,6 @@ def test_commit_publishes_when_assignment_holds_while_it_stalls(
     assert asyncio.run(_hydrate(storage, c, s)) == {"k": b"in-flight"}
     assert storage._active_staging == set()  # type: ignore[attr-defined]
     assert asyncio.run(_staging_left(storage, c, s)) == []
-
-
-# --- hydrate send deadline (issue #1822) --------------------------------------
 
 
 def test_hydrate_send_stall_releases_reader_lease(
@@ -3377,9 +3356,8 @@ def _published(storage: FsStorage, community: uuid.UUID, server: uuid.UUID) -> b
 def test_snapshot_that_is_not_a_tar_is_refused_and_not_published(
     tmp_path: Path,
 ) -> None:
-    # A byte-complete body that does not frame as a tar used to escape as a raw
-    # ``tarfile.ReadError`` and answer 500 (issue #3365). It is the client's
-    # body that is wrong: 422 ``invalid_archive``, as for an uploaded backup.
+    # A byte-complete body that does not frame as a tar is the client's body at
+    # fault: 422 ``invalid_archive``, as for an uploaded backup.
     client, storage = _setup(tmp_path)
     community, server = _scope()
     asyncio.run(_publish(storage, community, server, {"keep.txt": b"prior"}))
@@ -3404,7 +3382,7 @@ def test_snapshot_with_a_link_member_is_refused_and_not_published(
     tmp_path: Path, link_type: bytes
 ) -> None:
     # A link member that stays inside the working set is refused like any other
-    # member the extraction does not accept (issue #3371): published, it would
+    # member the extraction does not accept: published, it would
     # come back in every hydrate, which the Worker refuses.
     client, storage = _setup(tmp_path)
     community, server = _scope()
@@ -3536,12 +3514,8 @@ _REFUSED: tuple[int, str, dict[str, bytes], list[str]] = (
 def test_snapshot_that_is_compressed_is_refused_and_not_published(
     tmp_path: Path, make_storage: Callable[[Path], Storage], body: bytes
 ) -> None:
-    # A snapshot body is a plain tar; the Worker never compresses it (issue
-    # #3786). Both backends used to detect a compression and read through it, so
-    # a decompressor's faults reached this edge: a damaged tar.bz2 answered 500 on
-    # the object backend, a gzip header cut short answered 500 on fs, and a tar.gz
-    # whose trailer is damaged was published. A compressed body, sound or not, is
-    # now refused as the plain tar it is not.
+    # A snapshot body is a plain tar; the Worker never compresses it. A compressed
+    # body, sound or not, is refused as the plain tar it is not.
     assert _post_snapshot_over_a_prior(tmp_path, make_storage, body) == _REFUSED
 
 
@@ -3553,8 +3527,7 @@ def test_snapshot_with_an_escaping_or_non_canonical_member_is_refused(
     tmp_path: Path, make_storage: Callable[[Path], Storage], name: str
 ) -> None:
     # Both backends refuse the member at ingest: fs from its extraction filter
-    # (a ``TarError``), the object backend as the storage ``PathTraversalError``,
-    # which used to answer 500 there (issue #3786).
+    # (a ``TarError``), the object backend as the storage ``PathTraversalError``.
     body = _tar_bytes({"world/level.dat": b"new", name: b"x"})
 
     assert _post_snapshot_over_a_prior(tmp_path, make_storage, body) == _REFUSED
@@ -3574,8 +3547,8 @@ def test_snapshot_with_a_non_numeric_sparse_field_is_refused_and_not_published(
     field: str,
 ) -> None:
     # ``tarfile`` converts a GNU sparse field with a bare ``int()``, so a
-    # non-numeric one escaped both backends' readers as a ``ValueError`` and
-    # answered 500 (issue #3790). A bad header after a good member must not be
+    # non-numeric one raises a ``ValueError`` there. A bad header after a good
+    # member must not be
     # taken for the end of the archive, which would publish that member alone.
     body = tar_with_a_bad_sparse_field(field, after=after)
 
@@ -3597,10 +3570,8 @@ def test_snapshot_with_an_invalid_sparse_layout_is_refused_and_not_published(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # ``tarfile`` takes a GNU sparse map's numbers as they are, so a negative
-    # offset or size, an entry past the real size, or entries out of order
-    # reached the ingest: fs answered 500 (its extraction seeks to a negative
-    # offset) or 422, and the object backend published the member (issue #3802).
-    # So did a map of more regions than a member may have (issue #3869), whose
+    # offset or size, an entry past the real size, entries out of order, or a map
+    # of more regions than a member may have reach the ingest. The last one's
     # body is past the anonymous limit: the Worker credential keeps the route's
     # own, as above.
     monkeypatch.setattr(dependencies, "get_worker_credential", lambda _r: _CREDENTIAL)
@@ -3634,8 +3605,7 @@ def test_snapshot_that_ends_in_a_sparse_extension_block_is_refused(
     tmp_path: Path, make_storage: Callable[[Path], Storage], body: bytes
 ) -> None:
     # ``tarfile`` indexes the short extension block of an old GNU sparse header
-    # and raises ``IndexError``, which answered 500 on both backends (issue
-    # #3802).
+    # and raises ``IndexError``.
     assert _post_snapshot_over_a_prior(tmp_path, make_storage, body) == _REFUSED
 
 
@@ -3646,7 +3616,7 @@ def test_snapshot_that_ends_in_a_sparse_extension_block_is_refused(
 def test_snapshot_with_gnu_tar_sparse_members_is_published_expanded(
     tmp_path: Path, make_storage: Callable[[Path], Storage], sparse_format: str
 ) -> None:
-    # The maps GNU tar itself writes stay accepted (issue #3802): a zero-length
+    # The maps GNU tar itself writes stay accepted: a zero-length
     # entry at the real size, and the old header's ``(0, 0)`` padding slots.
     body = tar_with_gnu_tar_sparse_members(sparse_format)
 
@@ -3665,9 +3635,9 @@ def test_snapshot_that_does_not_end_at_its_marker_is_refused(
     tmp_path: Path, make_storage: Callable[[Path], Storage], shape: str
 ) -> None:
     # ``tarfile`` takes a header it cannot read, past the first, or a body that
-    # stops where a header should start, for the end of the archive. Both
-    # backends published the members before it with 204 (issue #3798). Bytes
-    # other than zeros past the marker are refused too.
+    # stops where a header should start, for the end of the archive. The ingest
+    # refuses such a body rather than publish the members before it. Bytes other
+    # than zeros past the marker are refused too.
     body = TARS_NOT_ENDING_AT_THEIR_MARKER[shape]
 
     assert _post_snapshot_over_a_prior(tmp_path, make_storage, body) == _REFUSED
@@ -3682,9 +3652,7 @@ def test_snapshot_whose_member_data_runs_past_it_is_refused(
 ) -> None:
     # A GNU sparse member that takes more data than it stores reads on into the
     # next member, and ``tarfile`` then seeks back to that member's header. The
-    # ingest refuses the seek on both backends (issue #3798); fs refused it in
-    # ``r|`` only by accident, and the object backend published the member
-    # padded with the next member's bytes.
+    # ingest refuses the seek on both backends.
     body = TARS_WHOSE_MEMBER_DATA_RUNS_PAST_IT[shape]
 
     assert _post_snapshot_over_a_prior(tmp_path, make_storage, body) == _REFUSED
@@ -3722,8 +3690,8 @@ def test_snapshot_from_each_producer_is_published(
     files: dict[str, bytes],
 ) -> None:
     # The Worker's Go ``archive/tar`` (no record padding), GNU tar (record
-    # padding, directory members) and Python's ``tarfile`` stay accepted now that
-    # the ingest must end at the end-of-archive marker (issue #3798).
+    # padding, directory members) and Python's ``tarfile`` stay accepted, though
+    # the ingest must end at the end-of-archive marker.
     body = produce(tmp_path_factory.mktemp("producer"))
 
     status, _, hydrated, staging = _post_snapshot_over_a_prior(
@@ -3744,12 +3712,12 @@ def test_snapshot_over_a_header_limit_is_refused_and_not_published(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # The ingest reads a snapshot through restore's reader stack, held to the
-    # storage walks' header limits (issue #3931): 2 MiB of extended headers
+    # storage walks' header limits: 2 MiB of extended headers
     # before a member, a member of 33 PAX records, and more PAX values than
     # 8 Mi characters plus 16 Ki a member are each a body that does not read.
-    # The Worker writes none of them: its largest member header is a PAX
-    # ``path`` and ``size`` record, 5,632 bytes holding 8,209 characters. The
-    # Worker credential keeps the route's own body limit, as above.
+    # The Worker writes none of them: its headers carry only a name of at most
+    # 847 bytes (``maxMemberPath``), a type, a mode and a size. The Worker
+    # credential keeps the route's own body limit, as above.
     monkeypatch.setattr(dependencies, "get_worker_credential", lambda _r: _CREDENTIAL)
     body = over_a_header_limit_tar(limit)
 
@@ -3765,7 +3733,7 @@ def test_snapshot_within_the_storage_header_limits_is_published(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # The ingest has no entry cap, so it takes the 16 Ki characters a member
-    # the storage walks allow on top of the upload doors' 8 Mi (issue #3931).
+    # the storage walks allow on top of the upload doors' 8 Mi.
     monkeypatch.setattr(dependencies, "get_worker_credential", lambda _r: _CREDENTIAL)
     status, _, hydrated, staging = _post_snapshot_over_a_prior(
         tmp_path, make_storage, within_the_storage_header_limits_tar()
@@ -3789,8 +3757,8 @@ def test_snapshot_with_a_chain_of_extended_headers_is_refused_and_not_published(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # ``tarfile`` reads extended headers recursively, so a chain of a few
-    # hundred before one member raised a raw ``RecursionError`` and answered 500
-    # (issue #3931). It is a body that does not read.
+    # hundred before one member raises ``RecursionError``. It is a body that
+    # does not read.
     monkeypatch.setattr(dependencies, "get_worker_credential", lambda _r: _CREDENTIAL)
     body = gzip.decompress(build())
 
@@ -3810,10 +3778,9 @@ def test_snapshot_whose_member_path_the_fs_staging_cannot_hold_is_refused(
 ) -> None:
     # The fs ingest extracts a member by its path joined to the staging
     # directory, so a path a sender may send can join to past Linux's PATH_MAX
-    # there. That raised a raw ``OSError``
-    # (ENAMETOOLONG) and answered 500 (issue #3931); it is a refusal naming the
+    # there, which raises ``OSError`` (ENAMETOOLONG); it is a refusal naming the
     # member. Here the joined path is 4096 bytes, one past what a path may be.
-    # The member-name rule refuses a path past 847 bytes first (issue #3975), so
+    # The member-name rule refuses a path past 847 bytes first, so
     # the member is within it and the storage root is past 3,070 bytes.
     root = tmp_path / "/".join(["r" * 250] * 13)
     root.mkdir(parents=True)
@@ -3827,16 +3794,10 @@ def test_snapshot_whose_member_path_the_fs_staging_cannot_hold_is_refused(
     assert _post_snapshot_over_a_prior(root, _fs_storage, body) == _REFUSED
 
 
-# A member the member-name rule refuses, as the Worker refuses to pack one
-# (issues #4607, #3975).
+# A member the member-name rule refuses, as the Worker refuses to pack one.
 _PAST_THE_MEMBER_NAME_RULE = {
-    # A file 1,100 levels deep sent with no directory members: the fs extraction
-    # created its parents with the recursive ``os.makedirs`` and raised a raw
-    # ``RecursionError``, a 500, and the object backend published it (issue
-    # #4607).
+    # A file 1,100 levels deep sent with no directory members.
     "too-deep": "/".join(["d"] * 1099 + ["f"]),
-    # Both backends published these (issue #3975), but for a component on fs,
-    # which cannot hold it.
     "path-too-long": _path_of_length(MAX_PATH_BYTES + 1),
     "name-too-long": "n" * (MAX_COMPONENT_BYTES + 1),
 }
@@ -3879,9 +3840,7 @@ def test_snapshot_that_names_a_path_both_as_a_file_and_a_directory_is_refused(
     make_storage: Callable[[Path], Storage],
     members: tuple[tuple[str, bytes], ...],
 ) -> None:
-    # No working set holds a file and a directory at one path. The fs extraction
-    # of the later member raised a raw ``OSError``, a 500, and the object backend
-    # published what it staged (issue #4615).
+    # No working set holds a file and a directory at one path.
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as tar:
         for name, kind in members:
@@ -3900,8 +3859,7 @@ def test_snapshot_disconnect_mid_upload_is_a_warning_and_leaves_no_staging(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     # The Worker going away mid-upload is an operational event, not a fault in
-    # the API: it used to escape the route as ``ClientDisconnect`` and be logged
-    # as an ERROR with a traceback (issue #3365).
+    # the API: a WARNING with no traceback.
     _, storage = _setup(tmp_path)
     community, server = _scope()
     asyncio.run(_publish(storage, community, server, {"keep.txt": b"prior"}))
@@ -4028,9 +3986,6 @@ def test_close_propagation_with_jar_member(tmp_path: Path) -> None:
     asyncio.run(_drive())
 
 
-# --- transfer semaphore admission control (issue #1696) ----------------------
-
-
 class _RecordingSemaphore:
     """A semaphore wrapper that records acquire/release calls.
 
@@ -4134,7 +4089,7 @@ def test_semaphore_acquired_and_released_after_snapshot_length_mismatch(
 
 
 def test_releasing_propagates_aclose_to_inner_iterator() -> None:
-    """Closing _releasing propagates aclose to the inner iterator (#1696 bug 2)."""
+    """Closing _releasing propagates aclose to the inner iterator."""
     from mc_server_dashboard_api.dataplane.api.transfers import _releasing
 
     closed = False
@@ -4152,7 +4107,7 @@ def test_releasing_propagates_aclose_to_inner_iterator() -> None:
         sem = asyncio.Semaphore(1)
         gen = _releasing(sem, _source())
         # Pull one chunk then close early (simulates _DeadlineStreamingResponse
-        # aborting on a send stall — issue #1822).
+        # aborting on a send stall).
         chunk = await gen.__anext__()
         assert chunk == b"chunk-1"
         aclose_fn = getattr(gen, "aclose", None)
@@ -4166,8 +4121,6 @@ def test_releasing_propagates_aclose_to_inner_iterator() -> None:
 
     asyncio.run(_drive())
 
-
-# --- the guard observes the store atomically (issue #3564) -------------------
 
 # How long a test waits on a mutation it paused. Generous, because a restore's
 # staging fsync runs before its bump; every wait asserts, so a slow host fails
@@ -4392,7 +4345,7 @@ async def _no_hook() -> None:
     pass
 
 
-# 22 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 22 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(22 * 10 + 30)
 @pytest.mark.parametrize("mutation", list(_MUTATIONS))
 @pytest.mark.parametrize(
@@ -4401,11 +4354,10 @@ async def _no_hook() -> None:
 def test_a_mutation_completing_after_the_guard_observes_refuses_the_upload(
     tmp_path: Path, make_storage: Callable[[Path], Storage], mutation: str
 ) -> None:
-    # Issue #3564: a restore, a commit or an at-rest edit completes right after
+    # A restore, a commit or an at-rest edit completes right after
     # the guard's first store read, while the stale upload is on its way. It
     # advances the generation the guard observed, so the commit is refused and
-    # the mutation's world stays live. (Read as two unlocked reads, snapshot
-    # first, an edit between them was seen whole and overwritten.)
+    # the mutation's world stays live.
     storage = make_storage(tmp_path)
     community, server = _scope()
     c, s = CommunityId(community), ServerId(server)
@@ -4423,7 +4375,7 @@ def test_a_mutation_completing_after_the_guard_observes_refuses_the_upload(
     assert live == world
 
 
-# 26 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 26 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(26 * 10 + 30)
 @pytest.mark.parametrize("mutation", list(_MUTATIONS))
 @pytest.mark.parametrize(
@@ -4432,7 +4384,7 @@ def test_a_mutation_completing_after_the_guard_observes_refuses_the_upload(
 def test_a_guard_starting_during_a_mutation_observes_it_whole(
     tmp_path: Path, make_storage: Callable[[Path], Storage], mutation: str
 ) -> None:
-    # Issue #3564: the mutation is paused half done while holding the server
+    # The mutation is paused half done while holding the server
     # lock (a restore or a commit bumped but not flipped, an edit written but
     # not bumped) when the guard starts. The guard's read
     # waits for the lock, so it never moves on while the mutation is paused,

@@ -1,18 +1,18 @@
 """At-rest writes and the final snapshot of a stop that still holds its Worker.
 
-A stop keeps the server assigned until its final snapshot settles (#869). That
+A stop keeps the server assigned until its final snapshot settles. That
 snapshot declares the base its scratch was hydrated from, and the publish guard
 lets the assigned Worker through even when an API sentinel published ``current``
-since (the #1703 exemption). So an at-rest restore or edit made while the row is
-still assigned is overwritten by the snapshot that follows it (issue #3998). The
-fix is at the doors: every at-rest write refuses a row that is still assigned.
+since (the assigned-Worker exemption). An at-rest restore or edit made while the
+row is still assigned would be overwritten by the snapshot that follows it, so
+every at-rest write refuses, at its door, a row that is still assigned.
 
 These run the doors over the real storage adapters on both backends, then post
 the Worker's final snapshot through the real data plane, and check that the door
 refused, the store did not move, and the Worker's world is the one published.
 
 The exemption itself stays, for its live case: an instance a start adopted
-instead of hydrating (#3865) runs behind the sentinel ``current`` that start's
+instead of hydrating runs behind the sentinel ``current`` that start's
 own EULA or group write stamped, and must still publish.
 """
 
@@ -91,7 +91,7 @@ from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 _CREDENTIAL = "test-worker-credential"
 _NOW = dt.datetime(2026, 11, 22, 12, 0, tzinfo=dt.timezone.utc)
 
-# Every publish, backup and restore on the fs backend fsyncs (issue #3651).
+# Every publish, backup and restore on the fs backend fsyncs.
 pytestmark = pytest.mark.timeout(300)
 
 
@@ -338,8 +338,8 @@ def test_a_server_held_by_a_refused_final_snapshot_keeps_its_world_for_the_retry
     make_storage: Callable[[Path], Storage],
     data_plane: Callable[[Storage, str], TestClient],
 ) -> None:
-    # Issue #3697: the Worker refuses the stop's final snapshot UNAVAILABLE (a
-    # leftover container it could not end may still write the working set). The
+    # The Worker refuses the stop's final snapshot UNAVAILABLE (a leftover
+    # container it could not end may still write the working set). The
     # server stays assigned with the refusal recorded, so an edit cannot advance
     # the store under the snapshot still owed. The retry then publishes, and the
     # stop that drives it releases the server.
@@ -416,7 +416,7 @@ def test_an_adopted_instance_behind_a_start_time_edit_still_publishes(
     make_storage: Callable[[Path], Storage],
     data_plane: Callable[[Storage, str], TestClient],
 ) -> None:
-    # The #1703 exemption's live case (#3865). A start writes eula.txt or an owed
+    # The assigned-Worker exemption's live case. A start writes eula.txt or an owed
     # group file into the store (an ``api-edit`` sentinel publish), then finds
     # its placed Worker already running the server and adopts that instance
     # instead of hydrating it. The instance's scratch lags the sentinel
