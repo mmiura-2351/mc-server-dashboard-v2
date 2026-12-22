@@ -1,4 +1,4 @@
-"""The store's capacity probes read the right figures (issue #4151).
+"""The store's capacity probes read the right figures.
 
 The SeaweedFS probe is driven over an httpx2 ``MockTransport``, with a body
 recorded on 2026-12-08 from ``chrislusf/seaweedfs:4.55``, run on its own
@@ -89,7 +89,7 @@ async def test_seaweedfs_probe_reads_status_and_a_missing_free_is_a_full_disk(
 async def test_a_status_body_nested_past_the_parser_is_a_failed_reading(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # ``json.loads`` raises RecursionError, not ValueError, here (issue #4866).
+    # ``json.loads`` raises RecursionError, not ValueError, here.
     _serve(monkeypatch, b"[" * 200000 + b"]" * 200000)
 
     with pytest.raises(CapacityProbeError):

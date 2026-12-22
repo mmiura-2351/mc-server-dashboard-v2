@@ -171,8 +171,8 @@ async def test_first_key_starts_after_a_given_key(
 async def test_first_key_finds_a_deep_key_behind_deleted_siblings(
     s3: tuple[S3Client, str, StoreClock, bool],
 ) -> None:
-    # The store owner claim reads "no key" as an empty store it may take
-    # (issue #3886). SeaweedFS keeps a deleted key's directories, and 4.33 lists
+    # The store owner claim reads "no key" as an empty store it may take.
+    # SeaweedFS keeps a deleted key's directories, and 4.33 lists
     # only MaxKeys + 2 of them per directory, so a one-key listing behind three
     # emptied siblings reported none. Eight leave a margin.
     client, prefix, _clock, _controlled = s3
@@ -193,7 +193,7 @@ async def test_first_key_finds_a_deep_key_behind_deleted_siblings(
 async def test_put_if_absent_never_replaces_an_existing_object(
     s3: tuple[S3Client, str, StoreClock, bool],
 ) -> None:
-    # The store owner marker is claimed with this write (issue #3870): a second
+    # The store owner marker is claimed with this write: a second
     # writer must be refused, and the first writer's body must stay.
     client, prefix, _, _ = s3
     key = prefix + "claimed"
@@ -208,7 +208,7 @@ async def test_put_if_absent_admits_one_of_many_concurrent_writers(
     s3: tuple[S3Client, str, StoreClock, bool],
 ) -> None:
     # Two APIs starting together on an unmarked bucket race the same create: the
-    # store must let exactly one of them through (issue #3870).
+    # store must let exactly one of them through.
     client, prefix, _, _ = s3
     key = prefix + "raced"
     bodies = [f"writer-{i}".encode() for i in range(8)]
@@ -225,9 +225,9 @@ async def test_a_backslash_is_an_ordinary_key_character(
     s3: tuple[S3Client, str, StoreClock, bool],
 ) -> None:
     # Storage reads `\` in a name as an ordinary character, so the store must
-    # keep it in the key (issues #4499, #4500). SeaweedFS rewrites it to `/`
-    # unless it runs with -s3.allowBackslashInKey: `dir\b` then landed on
-    # `dir/b`, and `\b` on `b`, overwriting each.
+    # keep it in the key. SeaweedFS rewrites it to `/` unless it runs with
+    # -s3.allowBackslashInKey, so `dir\b` would land on `dir/b`, and `\b` on `b`,
+    # overwriting each.
     client, prefix, _, _ = s3
     bodies = {"b": b"1", "\\b": b"2", "dir/b": b"3", "dir\\b": b"4"}
     for name, body in bodies.items():
@@ -244,7 +244,7 @@ async def test_a_key_that_is_not_utf8_is_refused_and_stores_nothing(
 ) -> None:
     # botocore cannot encode a key holding a surrogate escape (a name byte that
     # is not UTF-8), so the fake refuses one as the real client does: a fake
-    # that stored it hid issue #4503 from every adapter test.
+    # that stored it would hide that refusal from every adapter test.
     client, prefix, _, _ = s3
     key = prefix + "a\udcffb.dat"
 

@@ -1,15 +1,15 @@
-"""Crash-injection seam for the fs adapter (testing only).
+"""Crash-injection seam for the fs and object adapters (testing only).
 
 STORAGE.md Section 4.3 requires the atomic-publish invariant to hold across a
 crash at *every* step (stage / move-into-snapshots / symlink-flip / parent-fsync /
-reclaim). To exercise those points deterministically the adapter calls
+reclaim). To exercise those points deterministically each adapter calls
 :meth:`FailureSeam.reach` with a named phase at each boundary; the default seam
 does nothing, and a test seam can be configured to raise at one named phase to
 simulate a process kill there.
 
-This lives in ``adapters`` (not ``domain``): the phase names are filesystem-
-mechanism details of the fs adapter, not part of the backend-neutral Port
-contract. Production wiring uses the no-op seam.
+This lives in ``adapters`` (not ``domain``): the phase names are mechanism
+details of the adapters, not part of the backend-neutral Port contract.
+Production wiring uses the no-op seam.
 """
 
 from __future__ import annotations
@@ -20,8 +20,7 @@ import enum
 class PublishPhase(enum.Enum):
     """Named boundaries in the atomic-publish / single-file-write mechanics.
 
-    The values line up with the STORAGE.md Section 4.3 crash-point table so a test
-    can name exactly where to inject a kill.
+    A test names one to inject a kill exactly there.
     """
 
     # Whole-working-set publish (Section 4.1/4.2).

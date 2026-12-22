@@ -7,7 +7,7 @@ object store. The Section 2 tree is a **key-prefix scheme**, not directories
 
 Atomic publish is a **pointer-object flip** (Section 4.2): a snapshot is staged
 under ``incoming/<transfer>/`` (mirroring the fs layout), then on commit its
-objects are server-side copied under a fresh ``snapshots/<sid>/`` prefix and the
+objects are server-side copied under a fresh ``snapshots/<id>/`` prefix and the
 single ``current.json`` pointer object is atomically overwritten to reference it.
 The pointer PUT is the one atomic step — object stores serve a single-object PUT
 last-writer-wins with read-after-write, so ``current.json`` references either the
@@ -29,7 +29,7 @@ whole object, let alone the whole working set, in RAM); snapshot ingest spools t
 incoming tar to local scratch (bounded disk, like the fs adapter) and uploads each
 member via multipart so no whole member is held in memory. Backup creation
 (:func:`_write_backup_targz`) holds the same per-chunk bound: it writes each
-object's body into the gzip stream a chunk at a time (issue #4816).
+object's body into the gzip stream a chunk at a time.
 
 The S3 calls are confined to the narrow :class:`S3Client` protocol; the concrete
 aioboto3 client factory lives in :mod:`.object_client` so the dependency stays at
@@ -172,19 +172,18 @@ _DEFAULT_VERSION_RETENTION = 10
 # Decompressed-size cap for restore extraction. The compressed archive object is
 # bounded on the way in, but a gzip member can expand ~1000x; the cumulative
 # DECOMPRESSED bytes are counted as members are streamed to staging so a bomb
-# cannot fill the store (#287). 8 GiB bounds the amplification while covering a real
-# Minecraft world; a constant is intentional (no config knob requested). Every byte
-# of the decompressed stream counts, as at the upload gate, whose cap is the same
-# 8 GiB, and the backup writer stays under it (issue #3859).
+# cannot fill the store. 8 GiB bounds the amplification while covering a real
+# Minecraft world. Every byte of the decompressed stream counts, as at the upload
+# gate, whose cap is the same 8 GiB, and the backup writer stays under it.
 _DEFAULT_MAX_RESTORE_BYTES = 8 * 1024 * 1024 * 1024
 # The most members a backup the writer writes may hold, one a snapshot object:
 # the backup upload gate's entry cap, so a backup the platform writes uploads
-# again (issue #3932). Restore has no entry cap.
+# again. Restore has no entry cap.
 _DEFAULT_MAX_BACKUP_ENTRIES = 1_000_000
 # The single pointer object naming the live snapshot prefix (Section 4.2).
 _POINTER = "current.json"
 # The single marker object holding the working-set generation AND the publishing
-# Worker id (issues #763, #847): line 1 is the generation ``commit_snapshot`` bumps
+# Worker id: line 1 is the generation ``commit_snapshot`` bumps
 # (and the hydrate data plane stamps onto a transfer), line 2 (optional) is the
 # Worker id that published ``current``. The publish-time generation guard reads the
 # publisher to allow a same-Worker re-publish (lost-response self-heal) while
@@ -192,29 +191,29 @@ _POINTER = "current.json"
 # single atomic PUT keeps the (generation, publisher) pair consistent — a crash
 # between two separate writes could attribute the previous publisher to the new
 # generation and invert the guard. Line 3 (optional) is the base that publisher
-# declared (issue #4005), in the same object for the same reason.
+# declared, in the same object for the same reason.
 _GENERATION = "generation"
 # Zero-byte marker object placed inside a directory prefix by ``make_dir`` so the
-# otherwise-empty prefix is visible in listings (issue #1125).
+# otherwise-empty prefix is visible in listings.
 _DIR_MARKER = ".dir"
 # Age threshold below which an in-progress multipart upload is left alone by the
-# sweep (issue #903): only uploads initiated more than this long ago are aborted,
+# sweep: only uploads initiated more than this long ago are aborted,
 # so a live ``put_backup``/``upload_multipart`` is never aborted out from under
 # itself. Mirrors the fs adapter's spool-sweep age guard.
 _MULTIPART_SWEEP_MIN_AGE_S = 3600
-# Pause before the backup readability probe re-reads a body that ended early
-# (issue #2371), so a momentary fault has a chance to clear: a blip then reads back
-# complete, and only genuinely persistent damage stops short again (#2381). Short
-# enough to be irrelevant next to the full read it precedes, and only ever paid on
-# the failure path.
+# Pause before the backup readability probe re-reads a body that ended early, so
+# a momentary fault has a chance to clear: a blip then reads back complete, and
+# only genuinely persistent damage stops short again. Short enough to be
+# irrelevant next to the full read it precedes, and only ever paid on the failure
+# path.
 _REPROBE_BACKOFF_S = 1.0
 # The reads that confirm which snapshot the pointer names after a restore's
-# pointer write failed (issue #3564), and the first pause between them (doubled).
+# pointer write failed, and the first pause between them (doubled).
 _FLIP_CONFIRM_ATTEMPTS = 3
 _FLIP_CONFIRM_BACKOFF_S = 0.05
-# The tag of a snapshot prefix minted since issue #4503: the names below it, and
-# below every staging prefix, are escaped (:mod:`.object_key`). A snapshot prefix
-# without it holds its names as they are.
+# The tag of a snapshot prefix whose names are escaped (:mod:`.object_key`), as
+# the names below every staging prefix are. A snapshot prefix without it holds
+# its names as they are.
 _ESCAPED_SNAPSHOT_TAG = "e1-"
 
 if TYPE_CHECKING:
@@ -226,7 +225,7 @@ _LOG = logging.getLogger(__name__)
 
 
 class KeyNamespace(StrEnum):
-    """The top-level key prefixes the API writes objects under (issue #3277).
+    """The top-level key prefixes the API writes objects under.
 
     The one place a namespace is named: every key builder -- this adapter's, the
     resource-pack store's, the plugin-cache store's -- takes its prefix from here,
@@ -245,7 +244,7 @@ class S3Object:
     """One object from a prefix listing: its full key, byte size, and mtime.
 
     ``last_modified`` is the object's store time (S3 ``LastModified``), the input
-    the JAR-pool GC safety window reads (#293); it is timezone-aware UTC.
+    the JAR-pool GC safety window reads; it is timezone-aware UTC.
     """
 
     key: str
@@ -255,7 +254,7 @@ class S3Object:
 
 @dataclass(frozen=True)
 class S3MultipartUpload:
-    """One in-progress multipart upload from a ListMultipartUploads scan (issue #903).
+    """One in-progress multipart upload from a ListMultipartUploads scan.
 
     ``initiated`` is the S3 ``Initiated`` timestamp (timezone-aware UTC); the sweep
     reads it to abort only uploads older than its age threshold, so a live upload is
@@ -268,7 +267,7 @@ class S3MultipartUpload:
 
 
 class MultipartUploadsUnsupportedError(Exception):
-    """The store does not support ListMultipartUploads (issue #903).
+    """The store does not support ListMultipartUploads.
 
     Raised by :meth:`S3Client.list_multipart_uploads` when the backend rejects the
     operation (e.g. a SeaweedFS build without it). The sweep catches this, logs a
@@ -279,7 +278,7 @@ class MultipartUploadsUnsupportedError(Exception):
 
 
 class ConditionalPutUnsupportedError(Exception):
-    """The store rejects a conditional (If-None-Match) PutObject (issue #3870).
+    """The store rejects a conditional (If-None-Match) PutObject.
 
     Raised by :meth:`S3Client.put_object_if_absent` when the backend refuses the
     condition as unsupported. The owner-marker claim falls back to a plain put and
@@ -301,10 +300,10 @@ class S3Client(Protocol):
     ) -> AsyncGenerator[bytes, None]:
         """Stream an object's body in chunks. Raises :class:`NotFoundError`.
 
-        Closing the generator closes the response body (issue #3655).
+        Closing the generator closes the response body.
 
         ``byte_range`` is an inclusive ``(first, last)`` pair sent as the S3
-        ``Range`` parameter, so only those bytes cross the network (issue #2372).
+        ``Range`` parameter, so only those bytes cross the network.
         """
         ...
 
@@ -317,7 +316,7 @@ class S3Client(Protocol):
 
         Returns ``False``, writing nothing, when an object is already there. Raises
         :class:`ConditionalPutUnsupportedError` if the backend rejects the
-        condition (issue #3870).
+        condition.
         """
         ...
 
@@ -349,16 +348,16 @@ class S3Client(Protocol):
 
         It reads listing pages of the store's default size and stops at the first
         key, following a truncated page that holds none. A bucket that does not
-        exist yet holds none (issue #3886).
+        exist yet holds none.
         """
         ...
 
     async def ping(self) -> None:
         """Make one bounded request to the bucket, raising if the store cannot
-        answer it (issue #3949).
+        answer it.
 
-        A bucket that does not exist yet answers (issue #946); an outage is typed,
-        as for ``list_objects``.
+        A bucket that does not exist yet answers; an outage is typed, as for
+        ``list_objects``.
         """
         ...
 
@@ -366,7 +365,7 @@ class S3Client(Protocol):
         """List in-progress multipart uploads whose key starts with ``prefix``.
 
         Raises :class:`MultipartUploadsUnsupportedError` if the backend rejects the
-        operation (issue #903).
+        operation.
         """
         ...
 
@@ -382,7 +381,7 @@ S3ClientFactory = Callable[[], AbstractAsyncContextManager[S3Client]]
 
 
 class shielded_exit(AbstractAsyncContextManager[S3Client]):  # noqa: N801
-    """Enter ``client`` as usual; run its exit shielded from cancellation (#3234).
+    """Enter ``client`` as usual; run its exit shielded from cancellation.
 
     For the read streams a download holds open. When the client disconnects while
     a read is pending, the response's cancel scope throws the cancellation into
@@ -391,8 +390,7 @@ class shielded_exit(AbstractAsyncContextManager[S3Client]):  # noqa: N801
     an S3 client awaits, so unshielded it would be abandoned halfway: the
     connection is never returned. Shielding only the exit keeps the read itself
     cancellable. The shield has a budget: an exit that never completes is
-    abandoned, with a warning, rather than holding the response task for good
-    (issue #3318).
+    abandoned, with a warning, rather than holding the response task for good.
     """
 
     def __init__(self, client: AbstractAsyncContextManager[S3Client]) -> None:
@@ -428,7 +426,7 @@ class _ObjectSnapshotHandle(SnapshotHandle):
 
 @dataclass(frozen=True)
 class _ArchiveProbe:
-    """The outcome of one end-to-end read of a stored backup archive (issue #2371).
+    """The outcome of one end-to-end read of a stored backup archive.
 
     Three outcomes, kept apart because they mean different things: both fields
     ``None`` is a sound archive; ``defect`` is a content verdict that no second
@@ -458,9 +456,9 @@ class ObjectStorage(Storage):
     ``failure_seam`` is the crash-injection hook for the publish-phase tests
     (Section 4.3); production uses the no-op default. ``ownership`` is the
     bucket's owner marker: with one, the sweep runs only while the marker names
-    this installation (Section 4.3, issue #3870). The app always passes it.
+    this installation (Section 4.3). The app always passes it.
 
-    Active-reader leases (Section 4.2) are adapter-local, like the fs adapter: an
+    Active-reader leases (Section 4.3) are adapter-local, like the fs adapter: an
     open hydrate stream pins the snapshot prefix it is reading so a concurrent
     publish/sweep does not GC it out from under the reader.
     """
@@ -485,20 +483,20 @@ class ObjectStorage(Storage):
         # Active-staging handles: the ``incoming/<transfer>/`` prefix of each
         # in-flight transfer is held here for the life of its handle (begin ->
         # commit/abort) so a concurrently scheduled sweep does not GC its staging
-        # objects out from under the active stream (issue #160). Unlike the fs
+        # objects out from under the active stream. Unlike the fs
         # adapter, object staging has no on-store marker, so this in-process set is
         # the pin; a crash leftover has no in-process handle by definition, so a
         # fresh process's sweep still reclaims it. Guarded by ``_lease_lock``
         # alongside the reader leases.
         self._active_staging: set[str] = set()
-        # In-flight publishes (issue #3893): the ``snapshots/<id>/`` prefix a
+        # In-flight publishes: the ``snapshots/<id>/`` prefix a
         # publish copies into is held here from before its first write until its
         # pointer flip, so the sweep keeps it however long the copy runs. In
         # process only, like the staging pins: the API is one process per store
         # (STORAGE.md Section 4.3). Guarded by ``_lease_lock``.
         self._publishing: set[str] = set()
         self._lease_lock = threading.Lock()
-        # Per-server publish/edit serialization (issue #899). Every authoritative
+        # Per-server publish/edit serialization. Every authoritative
         # mutation of ``current/`` and its generation marker — a snapshot commit, a
         # backup restore, and each in-place file edit — takes the server's lock for
         # the mutate+bump critical section, closing the upload-window clobber the
@@ -508,21 +506,20 @@ class ObjectStorage(Storage):
         # is async on one event loop, so an ``asyncio.Lock`` (not a thread lock) is
         # the right primitive. Locks are created lazily and never reclaimed (one per
         # server is negligible; reclaim would re-introduce the race the lock closes).
-        # IN-PROCESS ONLY: this serializes within ONE uvicorn process (today's
-        # single-process deployment, consistent with the in-process staging leases). A
-        # future multi-process / multi-replica deployment would need a shared lock
-        # (e.g. a conditional-write/compare-and-set on the pointer) or it silently
-        # reopens this race.
+        # IN-PROCESS ONLY: this serializes within ONE API process, as the
+        # in-process staging leases do. A multi-process deployment would need a
+        # shared lock (e.g. a conditional-write/compare-and-set on the pointer) or
+        # it silently reopens this race.
         self._server_locks: dict[str, asyncio.Lock] = {}
 
     async def check_reachable(self, *, endpoint: str, bucket: str) -> None:
         """Probe the object store with one bounded request, failing fast.
 
-        Called at API boot (issue #945) before the crash-recovery sweep so a
-        misconfigured or unreachable backend surfaces immediately with a clear
-        diagnostic naming the endpoint and bucket, instead of degrading silently
-        and failing only at the first runtime storage operation. One request,
-        however large the bucket (issue #3949).
+        Called at API boot before the crash-recovery sweep so a misconfigured or
+        unreachable backend surfaces immediately with a clear diagnostic naming
+        the endpoint and bucket, instead of degrading silently and failing only at
+        the first runtime storage operation. One request, however large the
+        bucket.
         """
 
         try:
@@ -543,8 +540,6 @@ class ObjectStorage(Storage):
             lock = asyncio.Lock()
             self._server_locks[prefix] = lock
         return lock
-
-    # --- key-prefix layout helpers (Section 2 as a key scheme) -------------
 
     def _server_prefix(self, community_id: CommunityId, server_id: ServerId) -> str:
         namespace = KeyNamespace.COMMUNITIES
@@ -568,8 +563,8 @@ class ObjectStorage(Storage):
     def _versions_prefix(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
     ) -> str:
-        # Escaped always (issue #4503): a ``RelPath`` holds no DEL, so a key
-        # written before the escaping reads the same either way.
+        # Escaped always: a ``RelPath`` holds no DEL, so a key written before the
+        # escaping reads the same either way.
         sub = escape_key_name("/".join(rel_path.parts))
         return self._server_prefix(community_id, server_id) + f"versions/{sub}/"
 
@@ -582,8 +577,6 @@ class ObjectStorage(Storage):
 
     def _jar_key(self, key: JarKey) -> str:
         return f"{KeyNamespace.JARS}{key.sha256}.jar"
-
-    # --- active-reader leases (Section 4.2 reader safety) ------------------
 
     def _acquire_lease(self, prefix: str) -> None:
         with self._lease_lock:
@@ -601,8 +594,6 @@ class ObjectStorage(Storage):
         with self._lease_lock:
             return self._leases.get(prefix, 0) > 0
 
-    # --- active-staging leases (issue #160) --------------------------------
-
     def _register_staging(self, incoming_prefix: str) -> None:
         with self._lease_lock:
             self._active_staging.add(incoming_prefix)
@@ -615,8 +606,6 @@ class ObjectStorage(Storage):
         with self._lease_lock:
             return incoming_prefix in self._active_staging
 
-    # --- in-flight publishes (issue #3893) ---------------------------------
-
     def _register_publish(self, snapshot_prefix: str) -> None:
         with self._lease_lock:
             self._publishing.add(snapshot_prefix)
@@ -628,8 +617,6 @@ class ObjectStorage(Storage):
     def _is_publishing(self, snapshot_prefix: str) -> bool:
         with self._lease_lock:
             return snapshot_prefix in self._publishing
-
-    # --- pointer object (the publish pointer, Section 4.2) -----------------
 
     async def _read_pointer(self, client: S3Client, server_prefix: str) -> str | None:
         """Return the live snapshot prefix named by ``current.json``, or ``None``."""
@@ -663,11 +650,8 @@ class ObjectStorage(Storage):
         return (await self._read_marker(client, server_prefix)).generation
 
     async def _read_publisher(self, client: S3Client, server_prefix: str) -> str | None:
-        """Return the Worker id recorded for the latest publish (issue #847).
-
-        Absent (never published, an older Worker, or a None publisher) -> no claim,
-        so the guard cannot prove a foreign publisher and stays permissive.
-        """
+        """Return the publisher the marker records for the latest write: a Worker
+        id or an API sentinel, or ``None``."""
 
         return (await self._read_marker(client, server_prefix)).publisher
 
@@ -680,15 +664,13 @@ class ObjectStorage(Storage):
     ) -> int:
         """Bump the generation and record the publisher in ONE marker object.
 
-        A read-modify-write of the single combined marker (issues #763, #847): line 1
-        the bumped generation, line 2 the publishing Worker id (omitted when None),
-        line 3 the base it declared (issue #4005; only a snapshot commit passes one).
-        Writing them as one atomic PUT keeps the three consistent — a crash between two
-        separate writes could attribute the previous publisher to the new generation
-        and invert the publish-time guard. Snapshots for one server are serialized by
-        the scheduler (one in-flight transfer), so the marker is not contended,
-        mirroring the single-pointer flip just above which is likewise not
-        CAS-protected.
+        A read-modify-write of the single combined marker: line 1 the bumped
+        generation, line 2 the publishing Worker id (omitted when None), line 3 the
+        base it declared (only a snapshot commit passes one). Writing them as one
+        atomic PUT keeps the three consistent — a crash between two separate writes
+        could attribute the previous publisher to the new generation and invert the
+        publish-time guard. Every caller holds the per-server lock, so the
+        read-modify-write is not contended.
         """
 
         new_generation = await self._read_generation(client, server_prefix) + 1
@@ -709,7 +691,7 @@ class ObjectStorage(Storage):
     async def _lease_live_snapshot(
         self, client: S3Client, community_id: CommunityId, server_id: ServerId
     ) -> str:
-        """Resolve live snapshot prefix and lease it, verified (#1607).
+        """Resolve live snapshot prefix and lease it, verified.
 
         After leasing, re-read the pointer. If it still matches, the lease was
         acquired before any GC decision. If it changed (concurrent flip),
@@ -729,8 +711,6 @@ class ObjectStorage(Storage):
                 return prefix
             self._release_lease(prefix)
 
-    # --- path-traversal containment (Section 6) ----------------------------
-
     def _safe_subkey(self, rel_path: RelPath) -> str:
         """Derive the name below a snapshot prefix from ``rel_path``, confined to it.
 
@@ -747,8 +727,6 @@ class ObjectStorage(Storage):
             )
         return sub
 
-    # --- crash-recovery sweep (Section 4.3 object column) ------------------
-
     async def sweep(self) -> None:
         """GC orphaned staging + superseded snapshot prefixes, idempotently.
 
@@ -757,9 +735,9 @@ class ObjectStorage(Storage):
         deleted, and every ``incoming/`` object is leftover and is deleted. Safe to
         re-run; never touches the prefix the pointer resolves to. A superseded
         prefix an active hydrate reader still leases is skipped and reclaimed by a
-        later sweep once the reader releases (Section 4.2 reader safety).
+        later sweep once the reader releases (Section 4.3).
 
-        In-flight publish (issues #113, #3893): a snapshot commit, a backup restore
+        In-flight publish: a snapshot commit, a backup restore
         and a first file write copy into a fresh ``snapshots/<id>/`` prefix before
         they flip the pointer onto it, and the copy can take minutes. Until the
         flip no pointer names that prefix. The publish registers it in memory
@@ -767,16 +745,16 @@ class ObjectStorage(Storage):
         decides once per candidate prefix, at that moment rather than from the
         listing. It reads the registration first, then the pointer, so a prefix it
         finds unregistered was either flipped already, which the pointer read then
-        shows, or abandoned. A hydrate reader's lease is read last, as before: it is
+        shows, or abandoned. A hydrate reader's lease is read last: it is
         taken on a live prefix and outlives the flip. A candidate that is
         registered, live or reader-leased is kept. The registration is in process,
         so this holds for the one API process a store has; a crashed process's
         abandoned prefix is reclaimed by the next startup sweep, before the API
         serves. The sweep runs at API startup and then on a periodic loop
-        (``storage_sweep.interval_seconds``, daily by default — issue #2252); a
-        pass that overlaps a publish keeps the prefix that publish is filling.
+        (``storage_sweep.interval_seconds``, daily by default); a pass that
+        overlaps a publish keeps the prefix that publish is filling.
 
-        In-flight staging (issue #160): a transfer staged but not yet committed has
+        In-flight staging: a transfer staged but not yet committed has
         no live pointer to re-read against, so it is pinned instead by an in-process
         active-staging lease taken at ``begin_snapshot`` and released at
         commit/abort. The ``incoming/`` branch below skips any prefix whose lease is
@@ -784,7 +762,7 @@ class ObjectStorage(Storage):
         leaves its staging objects intact. A crash leftover has no in-process handle
         by definition, so a fresh process's sweep still reclaims it.
 
-        Orphan multipart uploads (issue #903): a hard crash mid-``put_backup`` (or
+        Orphan multipart uploads: a hard crash mid-``put_backup`` (or
         mid-snapshot-member upload) leaves in-progress multipart upload parts that
         never complete and are never listed as objects, so the prefix sweep above
         cannot see them. They are reclaimed separately by ``_sweep_multipart`` via
@@ -793,7 +771,7 @@ class ObjectStorage(Storage):
         the sweep degrades to a WARN advising the ``AbortIncompleteMultipartUpload``
         bucket lifecycle rule and continues the rest of the sweep.
 
-        Ownership (issue #3870): leases pin only this process's transfers, so in a
+        Ownership: leases pin only this process's transfers, so in a
         bucket another database's API also uses, the sweep would delete that API's
         staging and abort its uploads. The pass therefore re-reads the owner marker
         first and is refused, with an ERROR, unless the marker names this
@@ -815,11 +793,11 @@ class ObjectStorage(Storage):
         """Abort orphan in-progress multipart uploads older than the age threshold.
 
         A crash mid-``put_backup`` (or mid-snapshot-member upload) leaves multipart
-        parts that the object-listing sweep cannot see (issue #903). List the
+        parts that the object-listing sweep cannot see. List the
         in-progress uploads under every :class:`KeyNamespace` -- ``communities/``
-        (snapshot members, backups), ``jars/`` (``put_jar``, issue #916), and the
+        (snapshot members, backups), ``jars/`` (``put_jar``), and the
         resource-pack and plugin-cache stores' namespaces, which share the bucket
-        and upload via multipart too (issue #3277) -- and abort only those
+        and upload via multipart too -- and abort only those
         initiated more than ``_MULTIPART_SWEEP_MIN_AGE_S`` ago, so a live upload is
         never aborted. A backend that does not support ListMultipartUploads degrades
         to a WARN advising the ``AbortIncompleteMultipartUpload`` bucket lifecycle
@@ -857,8 +835,8 @@ class ObjectStorage(Storage):
             rest = key[len(server_prefix) :]
             if rest.startswith("incoming/"):
                 # Skip an in-flight transfer's staging objects: the prefix is pinned
-                # by an active-staging lease until commit/abort (issue #160). A crash
-                # leftover has no in-process handle, so it is not skipped.
+                # by an active-staging lease until commit/abort. A crash leftover
+                # has no in-process handle, so it is not skipped.
                 incoming_prefix = server_prefix + "/".join(rest.split("/")[:2]) + "/"
                 if not self._is_staging_active(incoming_prefix):
                     await client.delete_object(key)
@@ -866,12 +844,12 @@ class ObjectStorage(Storage):
                 snap_prefix = server_prefix + "/".join(rest.split("/")[:2]) + "/"
                 if snap_prefix not in delete_prefix:
                     # Decide immediately before the first delete under this prefix.
-                    # A prefix a publish still fills is kept (issue #3893), checked
+                    # A prefix a publish still fills is kept, checked
                     # before the pointer because a publish is released only after
                     # its flip. Then re-read the pointer: a concurrent publish may
-                    # have flipped it onto the candidate after the listing was taken
-                    # (issue #113). A superseded prefix a hydrate reader leases is
-                    # kept too (Section 4.2), checked after the pointer because the
+                    # have flipped it onto the candidate after the listing was taken.
+                    # A superseded prefix a hydrate reader leases is
+                    # kept too (Section 4.3), checked after the pointer because the
                     # lease outlives the flip.
                     filling = self._is_publishing(snap_prefix)
                     live = await self._read_pointer(client, server_prefix)
@@ -883,8 +861,6 @@ class ObjectStorage(Storage):
                 if delete_prefix[snap_prefix]:
                     await client.delete_object(key)
 
-    # --- working-set hydrate / snapshot (Section 3.1) ----------------------
-
     def open_hydrate_source(
         self,
         community_id: CommunityId,
@@ -895,10 +871,10 @@ class ObjectStorage(Storage):
         # The live snapshot is resolved and leased on the FIRST iteration (not at
         # open time), mirroring the fs adapter: a stream opened but never iterated
         # never pins a prefix, and the leased prefix is exactly the one streamed
-        # (Section 4.2 reader safety).
+        # (Section 4.3).
         #
         # The generation is read atomically with the lease under the per-server async
-        # lock (issue #1954): a bump between a standalone generation read and the
+        # lock: a bump between a standalone generation read and the
         # deferred lease would mislabel the served bytes, wedging the session's
         # publishes.
         source = HydrateSource.__new__(HydrateSource)
@@ -914,7 +890,7 @@ class ObjectStorage(Storage):
         exclude: frozenset[str] = frozenset(),
     ) -> AsyncIterator[bytes]:
         # The lease is released after the tar, its bodies and the client are
-        # closed, so nothing this stream opened outlives it (issue #3655).
+        # closed, so nothing this stream opened outlives it.
         snapshot_prefix: str | None = None
         try:
             async with self._client_factory() as client:
@@ -922,7 +898,7 @@ class ObjectStorage(Storage):
                 snapshot_prefix = await self._lease_live_snapshot(
                     client, community_id, server_id
                 )
-                # Read the generation under the server lock (issue #1954): the lease
+                # Read the generation under the server lock: the lease
                 # is already verified above (pointer still matches), and the lock
                 # prevents a concurrent publish from bumping the marker between
                 # verification and read. Re-verify the pointer under the lock: if it
@@ -955,15 +931,17 @@ class ObjectStorage(Storage):
                     snapshot_prefix,
                     "hydrate",
                 )
-                # Scrub the #1944 poisoned keys: the worker's ``safeJoin`` rejects
-                # their absolute member, which would block hydrate forever.
+                # Scrub the legacy poisoned ``<snapshot>//.dir`` keys
+                # (:func:`_is_poisoned_key_suffix`): the Worker's hydrate unpack
+                # (``safeRel``) rejects their absolute member, which would block
+                # hydrate forever.
                 members = [
                     (name, m)
                     for name, m in members
                     if not _is_poisoned_key_suffix(name)
                 ]
-                # Filter out excluded top-level members (issue #1942): the
-                # relative name's first path segment is checked against the set.
+                # Filter out excluded top-level members: the relative name's first
+                # path segment is checked against the set.
                 if exclude:
                     members = [
                         (name, m)
@@ -982,7 +960,7 @@ class ObjectStorage(Storage):
     ) -> SnapshotHandle:
         # No prefix to pre-create on object storage; objects appear on first PUT.
         # Register the staging prefix as active so a concurrent sweep skips its
-        # incoming/ objects until commit/abort releases it (issue #160).
+        # incoming/ objects until commit/abort releases it.
         transfer_id = uuid.uuid4().hex
         self._register_staging(
             self._incoming_prefix(community_id, server_id, transfer_id)
@@ -997,7 +975,7 @@ class ObjectStorage(Storage):
         expected_base: int | None = None,
     ) -> None:
         # ``expected_base`` is unused: unlike the fs spool, nothing here reads the
-        # staging back, so a prune mid-stream surfaces at commit (issue #3481).
+        # staging back, so a prune mid-stream surfaces at commit.
         del expected_base
         h = _as_object_handle(handle)
         if h.consumed:
@@ -1038,24 +1016,22 @@ class ObjectStorage(Storage):
             if not staged:
                 # A concurrent delete's prune deletes ``incoming/`` with the rest of
                 # the working set, so an empty staging prefix can be that delete
-                # rather than an empty transfer (issue #3477).
+                # rather than an empty transfer.
                 await self._refuse_if_pruned(client, h, incoming, expected_base)
                 # The "proven complete" gate (Section 4.1): an empty staging area is
-                # not a publishable transfer. The end-of-stream + manifest/size
-                # integrity check is part of the data-plane contract (epic #8); this
-                # is the gate that will host it.
+                # not a publishable transfer.
                 raise IncompleteTransferError("no staged objects to publish")
-            # Content-integrity gate (issue #750): walk the staged ``.mca`` region
+            # Content-integrity gate: walk the staged ``.mca`` region
             # bodies for structural corruption BEFORE the pointer flip, mirroring the
-            # fs adapter's create gate (#749). On corruption, clean the staging prefix
+            # fs adapter's create gate. On corruption, clean the staging prefix
             # (mirroring abort) and raise; the pointer is never flipped, so the prior
-            # snapshot is retained (last-known-good, #703). The object backend has no
+            # snapshot is retained (last-known-good). The object backend has no
             # local working-set tree, so each region is checked from its object body
-            # one at a time (bounded per-member). The single
-            # region rule set (issue #927): a 26.x world's unpadded tail is not a tear,
-            # on any source — the byte-precise check still catches realistic tears.
+            # one at a time (bounded per-member). One region rule set on every
+            # source: a 26.x world's unpadded tail is not a tear, and the
+            # byte-precise check still catches realistic tears.
             # This read and the copy below run outside the server lock, so the same
-            # prune can delete the staged objects under them (issue #3481).
+            # prune can delete the staged objects under them.
             async with self._refusing_pruned_staging(
                 client, h, incoming, expected_base
             ):
@@ -1066,14 +1042,14 @@ class ObjectStorage(Storage):
                 h.consumed = True
                 raise IntegrityCheckError(report)
             # Materialize the staged objects into a fresh snapshot prefix BEFORE the
-            # lock (issue #920): the copy is the publish's long pole (minutes for a
+            # lock: the copy is the publish's long pole (minutes for a
             # big world) and touches nothing live, so it must not hold the per-server
             # lock and block every in-place edit for that long.
             async with self._refusing_pruned_staging(
                 client, h, incoming, expected_base
             ):
                 await self._copy_into_snapshot(client, new_prefix, incoming, staged)
-            # Take the server lock (issue #899) for the stale re-check, the
+            # Take the server lock for the stale re-check, the
             # missing-region prior read, the generation bump, and the pointer flip —
             # the same lock an in-place edit takes for its bump+mutate. Holding it
             # across these steps closes the upload-window clobber: an at-rest edit or a
@@ -1087,8 +1063,8 @@ class ObjectStorage(Storage):
                     if current != expected_base:
                         # The store diverged from the guard's base during the upload
                         # window: an at-rest edit or restore landed after the
-                        # pre-stream guard passed, or a prune advanced the generation
-                        # (issues #1704, #3434). Discard the staging AND the copied
+                        # pre-stream guard passed, or a prune advanced the generation.
+                        # Discard the staging AND the copied
                         # (never-pointed-at) snapshot prefix exactly as the other
                         # refusal paths do (the prior ``current`` keeps the newer
                         # copy, no bump) and raise so the edge maps it to 409.
@@ -1097,16 +1073,16 @@ class ObjectStorage(Storage):
                         self._release_staging(incoming)
                         h.consumed = True
                         # A moved generation with no pointer is the unambiguous
-                        # prune signature (issue #921): every other mover (a publish,
+                        # prune signature: every other mover (a publish,
                         # a restore, an edit) leaves the pointer in place, and only a
                         # concurrent delete/prune advances the generation while
-                        # deleting it (#3434). Raise the distinct subclass so the edge
+                        # deleting it. Raise the distinct subclass so the edge
                         # names the concurrent delete instead of "generation
                         # advanced"; the Worker re-bases on next start either way.
                         if await self._read_pointer(client, server_prefix) is None:
                             raise PrunedStoreError(expected_base, current)
                         raise StaleGenerationError(expected_base, current)
-                # Missing-region gate (issue #854): the structural check above only
+                # Missing-region gate: the structural check above only
                 # sees objects that EXIST — a vanished region object would publish
                 # silently and MC would regenerate the chunks. Compare the staged
                 # region-object names against the prior snapshot's per region-bearing
@@ -1114,7 +1090,7 @@ class ObjectStorage(Storage):
                 # SOME of them (partial loss). A full-dimension delete (all regions
                 # gone) is allowed; first publish (no pointer) has no prior set, so
                 # nothing is flagged. Name-only — no bodies. ``restore_backup`` does
-                # not run this gate (issue #3446): a restore is an operator-chosen
+                # not run this gate: a restore is an operator-chosen
                 # rollback to a complete backup, which legitimately holds fewer
                 # regions than the world it replaces.
                 prior_prefix = await self._read_pointer(client, server_prefix)
@@ -1130,7 +1106,7 @@ class ObjectStorage(Storage):
                         self._release_staging(incoming)
                         h.consumed = True
                         raise MissingRegionsError(missing)
-                # The publisher fence (issue #3544), immediately before the flip:
+                # The publisher fence, immediately before the flip:
                 # the caller's view can change while the copy above stalls.
                 if publisher_fence is not None and not await publisher_fence():
                     await _delete_prefix(client, new_prefix)
@@ -1140,13 +1116,13 @@ class ObjectStorage(Storage):
                     raise PublisherFencedError(
                         "the publisher fence refused the publish"
                     )
-                # Bump the working-set generation (issue #763) and record the
-                # publishing Worker (issue #847) in ONE atomic marker, with the base
-                # it declared (issue #4005). Every authoritative publish that
+                # Bump the working-set generation and record the
+                # publishing Worker in ONE atomic marker, with the base
+                # it declared. Every authoritative publish that
                 # replaces ``current/`` bumps it — a snapshot commit here and a
-                # backup restore (issue #873) — so a same-worker scratch never
+                # backup restore — so a same-worker scratch never
                 # wrongly skips the post-publish hydrate. Bumped BEFORE the flip, as
-                # a restore and an edit are (issue #4495): a flip that lands, its
+                # a restore and an edit are: a flip that lands, its
                 # answer lost included, is then never live at the old generation. A
                 # flip that fails leaves the prior world one generation ahead, and
                 # the copied snapshot to the sweep, as it may be live.
@@ -1157,15 +1133,15 @@ class ObjectStorage(Storage):
                     client, h.community_id, h.server_id, new_prefix
                 )
             # Reclaim the staging prefix and the superseded snapshot prefix AFTER the
-            # lock (issue #920): no edit can observe the old prefix once the flip is
+            # lock: no edit can observe the old prefix once the flip is
             # published (edits re-read the pointer under the lock), so this is safe
             # outside the lock. It MUST stay INSIDE the client context, though, or the
             # GC runs on a closed client and the aioboto3 backend lazily opens a fresh
             # aiohttp ClientSession/connector that nothing closes — one leaked per
-            # publish (issue #948).
+            # publish.
             await self._gc_after_flip(client, incoming, old_prefix, new_prefix)
         # Release the staging lease so a later sweep is not blocked by a now-dead
-        # handle (issue #160).
+        # handle.
         self._release_staging(incoming)
         h.consumed = True
         return generation
@@ -1181,7 +1157,7 @@ class ObjectStorage(Storage):
         """Name a lock-free step's vanished staging as the delete that removed it.
 
         A :class:`NotFoundError` from a step that reads the staged objects becomes
-        :class:`PrunedStoreError` when a prune ran (issue #3481); any other missing
+        :class:`PrunedStoreError` when a prune ran; any other missing
         object propagates unchanged.
         """
 
@@ -1200,7 +1176,7 @@ class ObjectStorage(Storage):
     ) -> None:
         """Raise :class:`PrunedStoreError` if a prune ran since ``expected_base``.
 
-        The prune signature of the commit re-check (issues #921, #3434): the
+        The prune signature of the commit re-check: the
         generation moved and no pointer is left. Read under the server lock the
         prune holds for its whole run, so a prune in flight is observed either
         complete or not at all. The prune already deleted the staged objects, so
@@ -1234,7 +1210,7 @@ class ObjectStorage(Storage):
     async def current_generation(
         self, community_id: CommunityId, server_id: ServerId
     ) -> int:
-        # Read the counter ``commit_snapshot`` bumps (issue #763). No marker (never
+        # Read the counter ``commit_snapshot`` bumps. No marker (never
         # published) -> generation 0.
         server_prefix = self._server_prefix(community_id, server_id)
         async with self._client_factory() as client:
@@ -1257,7 +1233,7 @@ class ObjectStorage(Storage):
     async def current_publisher(
         self, community_id: CommunityId, server_id: ServerId
     ) -> str | None:
-        # Read the Worker id recorded for the latest publish (issue #847 bug 3).
+        # Read the publisher the marker records: a Worker id or an API sentinel.
         server_prefix = self._server_prefix(community_id, server_id)
         async with self._client_factory() as client:
             return await self._read_publisher(client, server_prefix)
@@ -1265,14 +1241,12 @@ class ObjectStorage(Storage):
     async def check_current_health(
         self, community_id: CommunityId, server_id: ServerId
     ) -> WorkingSetReport | None:
-        # The one-shot sweep's snapshot fsck (issue #744) is fs-only: it walks a
-        # local working-set directory (issue #738), which the object backend does
+        # The one-shot sweep's snapshot fsck is fs-only: it walks a
+        # local working-set directory, which the object backend does
         # not materialize. The authoritative-create/restore gates ARE wired on this
-        # adapter (#750), but the read-only sweep fsck stays fs-only, so nothing
-        # here is examined. Return ``None`` — "not examined" (issue #2377) — rather
-        # than the healthy report this used to return: an unconditional verdict the
-        # sweep counted as a scanned, clean snapshot was indistinguishable from a
-        # real one. ``del`` the scope to mark it intentionally unused.
+        # adapter, but the read-only sweep fsck stays fs-only, so nothing
+        # here is examined. Return ``None`` — "not examined" — never a healthy
+        # report, which the sweep would count as a scanned, clean snapshot.
         del community_id, server_id
         return None
 
@@ -1283,14 +1257,14 @@ class ObjectStorage(Storage):
         *,
         fence: ExclusionFence | None = None,
     ) -> None:
-        # The DeleteServer reclaim path (issue #777): pack the live snapshot into a
+        # The DeleteServer reclaim path: pack the live snapshot into a
         # single retained ``final.tar.gz`` object at the server prefix, then drop the
         # working-set objects (snapshots/, incoming/, versions/) plus the pointer,
-        # advancing the generation marker rather than deleting it (issue #3434).
+        # advancing the generation marker rather than deleting it.
         # ``backups/`` is left untouched — the caller prunes archives through its own
         # seam.
         #
-        # Hold the per-server lock for the entire prune (issue #1704): this
+        # Hold the per-server lock for the entire prune: this
         # serializes against ``commit_snapshot`` which takes the same lock, so a
         # late commit cannot land while the prune is removing the working-set
         # objects and advancing the generation marker.
@@ -1308,7 +1282,7 @@ class ObjectStorage(Storage):
                     # object. The upload makes ``final.tar.gz`` appear atomically
                     # BEFORE any working-set object is deleted, so a pack/upload
                     # failure leaves the working set intact and the error propagates
-                    # (fail-closed, #777).
+                    # (fail-closed).
                     spool = await _create_spool(".final.", ".tar.gz")
                     try:
                         await _write_backup_targz(client, snapshot_prefix, objs, spool)
@@ -1317,12 +1291,12 @@ class ObjectStorage(Storage):
                         )
                     finally:
                         await _discard_spool(spool, raise_fault=False)
-                    # The caller's exclusion fence (issue #3927), after the slow
+                    # The caller's exclusion fence, after the slow
                     # pack and before the first write that removes or advances
                     # anything: a refusal leaves a prune that failed after its pack.
                     if fence is not None:
                         await fence()
-                    # Advance the generation BEFORE the pointer goes (issue #3434):
+                    # Advance the generation BEFORE the pointer goes:
                     # this is where the prune guarantees it never lowers the store
                     # generation. DeleteServer commits the row delete only AFTER this
                     # prune, so a failed commit leaves a live row on this store; had
@@ -1331,7 +1305,7 @@ class ObjectStorage(Storage):
                     # would then skip the hydrate and boot that stale scratch.
                     # Advancing it, rather than carrying it forward unchanged, also
                     # keeps a late commit whose guard read the pre-prune generation
-                    # failing its re-check (#921/#1704), since the prune replaced the
+                    # failing its re-check, since the prune replaced the
                     # published world. Bumped before the pointer delete so a crash
                     # between the two re-packs and bumps again on retry (still
                     # monotonic) rather than leaving a pointer-less store at the old
@@ -1343,8 +1317,7 @@ class ObjectStorage(Storage):
                     # only that publisher claim keeps the publish-time guard refusing a
                     # stale different-publisher upload — whose commit re-check would
                     # otherwise pass against the advanced generation and overwrite the
-                    # live set (PR #3435 review). It is dropped once the pointer is
-                    # gone (below).
+                    # live set. It is dropped once the pointer is gone (below).
                     await self._bump_generation(
                         client,
                         server_prefix,
@@ -1356,10 +1329,10 @@ class ObjectStorage(Storage):
                     # so a retried delete reads ``snapshot_prefix is None`` and takes
                     # the GC-only branch below — it never re-lists a half-deleted
                     # prefix and overwrites the good final.tar.gz with an
-                    # empty/partial pack (#777).
+                    # empty/partial pack.
                     await client.delete_object(server_prefix + _POINTER)
                 elif fence is not None:
-                    # Nothing to pack: the fence comes before the GC (issue #3927).
+                    # Nothing to pack: the fence comes before the GC.
                     await fence()
                 # The final archive is durable and the pointer is gone (or nothing was
                 # published); reclaim the remaining working-set objects. The
@@ -1370,7 +1343,7 @@ class ObjectStorage(Storage):
                 await _delete_prefix(client, server_prefix + "incoming/")
                 await _delete_prefix(client, server_prefix + "versions/")
                 if snapshot_prefix is None:
-                    # The GC-only branch ADVANCES the generation too (issue #3439),
+                    # The GC-only branch ADVANCES the generation too,
                     # with no publisher now that the pointer is gone: a server that
                     # never published lands here on its first delete, and an upload
                     # whose guard read its generation must still fail the commit
@@ -1382,7 +1355,7 @@ class ObjectStorage(Storage):
                 # the pruned (empty) store, so a surviving row's next publish — whose
                 # base is the 0 an empty hydrate reports — must not be refused as a
                 # different-publisher stale publish. The generation is rewritten
-                # unchanged, never lowered (#3434); nothing is written when no claim
+                # unchanged, never lowered; nothing is written when no claim
                 # is recorded.
                 stamp = await self._read_marker(client, server_prefix)
                 if stamp.publisher is not None:
@@ -1396,15 +1369,15 @@ class ObjectStorage(Storage):
         staged_prefix: str,
         staged: list[S3Object],
     ) -> WorkingSetReport:
-        """Structurally fsck the staged ``.mca`` region objects (issue #750).
+        """Structurally fsck the staged ``.mca`` region objects.
 
         The object backend has no local working-set tree for
         :func:`check_working_set` to walk, so each ``.mca`` object is fetched and
         checked from its body one at a time — bounded per-member, never the whole
         working set at once. Returns
         a :class:`WorkingSetReport` whose ``corrupt`` list names the staged member
-        of each structurally torn region (paths relative to ``staged_prefix``). The
-        single region rule set (issue #927); see :func:`check_region_bytes`.
+        of each structurally torn region (paths relative to ``staged_prefix``). See
+        :func:`check_region_bytes`.
         """
 
         scanned = 0
@@ -1425,7 +1398,7 @@ class ObjectStorage(Storage):
     ) -> AsyncIterator[str]:
         """Mint a fresh snapshot prefix and keep it registered until exit.
 
-        The sweep keeps a registered prefix (issue #3893), so a publish enters this
+        The sweep keeps a registered prefix, so a publish enters this
         before its first write and holds it across its copy and its pointer flip,
         however long they take. Async only so it can share an ``async with`` with
         the client it is used beside.
@@ -1451,22 +1424,22 @@ class ObjectStorage(Storage):
 
         The bulk copy (minutes for a big world) touches NOTHING live -- it only
         writes a new, not-yet-pointed-at prefix -- so it runs BEFORE the per-server
-        lock (issue #920) to keep the lock's critical section short. ``new_prefix``
+        lock to keep the lock's critical section short. ``new_prefix``
         comes from :meth:`_publishing_snapshot`, which keeps the sweep off it until
-        the flip (issue #3893).
+        the flip.
 
         A failed copy removes what it already copied before the error propagates:
         a concurrent prune can delete ``snapshots/`` before an in-flight copy lands
         and ``incoming/`` before the next one, which would otherwise strand the
-        landed objects for the pruned server (issue #3512). The removal is best
+        landed objects for the pruned server. The removal is best
         effort; if it fails too, the sweep reclaims the never-pointed-at prefix.
         """
 
         self._seam.reach(PublishPhase.AFTER_STAGE)
 
         try:
-            # Staging and the new prefix both escape (issue #4503), so the key
-            # below one is the key below the other.
+            # Staging and the new prefix both escape, so the key below one is the
+            # key below the other.
             for obj in staged:
                 rest = obj.key[len(staged_prefix) :]
                 await client.copy_object(obj.key, new_prefix + rest)
@@ -1493,8 +1466,8 @@ class ObjectStorage(Storage):
     ) -> str | None:
         """Atomically flip the pointer onto ``new_prefix`` (the publish's atomic step).
 
-        MUST run under the per-server lock (issue #920) so the flip is atomic with
-        the commit's stale re-check and so an in-place edit -- which now re-reads the
+        MUST run under the per-server lock so the flip is atomic with
+        the commit's stale re-check and so an in-place edit -- which re-reads the
         pointer under the SAME lock -- observes either the pre- or post-flip prefix,
         never a torn state. Returns the superseded prefix for the post-lock GC.
         """
@@ -1524,7 +1497,7 @@ class ObjectStorage(Storage):
         failure: Exception,
         report: WorkingSetReport,
     ) -> NoReturn:
-        """Raise a restore's failed pointer write as what it did (issue #3564).
+        """Raise a restore's failed pointer write as what it did.
 
         The write may have landed before it failed (a lost response). Re-read the
         pointer, briefly retrying: naming ``new_prefix`` it published, so raise
@@ -1561,17 +1534,17 @@ class ObjectStorage(Storage):
     ) -> None:
         """Reclaim the staging prefix and the superseded snapshot prefix.
 
-        Runs AFTER releasing the per-server lock (issue #920) to keep the lock's
-        critical section short. This is safe against the bug-1 fix: every in-place
-        edit now re-reads the pointer UNDER the lock, after the flip, so once the
+        A commit and a restore run it AFTER releasing the per-server lock to keep
+        the lock's critical section short. This is safe because every in-place
+        edit re-reads the pointer UNDER the lock, after the flip, so once the
         flip is published no edit can still observe ``old_prefix`` -- the only
         readers of ``old_prefix`` left are active hydrate streams, which hold a lease
-        and are skipped here exactly as before (Section 4.2/4.3). A leased old prefix
+        and are skipped here (Section 4.3). A leased old prefix
         is left for the next sweep to reclaim once the reader releases.
 
-        Best-effort (issue #3269): the flip already published ``new_prefix``, so a
-        failure here, a store outage or a refusal the object client lets through
-        (issue #4817), cannot undo or fail that publish. It is logged and the
+        Best-effort: the flip already published ``new_prefix``, so a
+        failure here, a store outage or a refusal the object client lets through,
+        cannot undo or fail that publish. It is logged and the
         leftovers stay for :meth:`sweep`, which reclaims every ``incoming/`` object
         and every snapshot prefix the pointer does not name. Raising instead
         reported a published restore as failed, losing what it had published.
@@ -1591,8 +1564,6 @@ class ObjectStorage(Storage):
                 staged_prefix,
                 exc_info=True,
             )
-
-    # --- JAR store / reuse (Section 3.2) -----------------------------------
 
     async def put_jar(self, stream: ByteStream) -> JarKey:
         # Spool to local scratch, hashing as we go, then PUT under the content key.
@@ -1634,8 +1605,8 @@ class ObjectStorage(Storage):
 
     async def list_jars(self) -> list[JarPoolEntry]:
         # Same ``jars/`` prefix scan as jar_pool_stats; each object's size + mtime
-        # come back with the listing, the GC's reference-diff + safety-window input
-        # (#293). The content key is the basename with the ``.jar`` suffix stripped.
+        # come back with the listing, the GC's reference-diff + safety-window input.
+        # The content key is the basename with the ``.jar`` suffix stripped.
         async with self._client_factory() as client:
             objs = await client.list_objects(KeyNamespace.JARS)
         return [
@@ -1654,8 +1625,6 @@ class ObjectStorage(Storage):
         async with self._client_factory() as client:
             await client.delete_object(self._jar_key(key))
 
-    # --- backup archive create / list / restore / delete (Section 3.3) -----
-
     async def create_backup_from_current(
         self,
         community_id: CommunityId,
@@ -1666,7 +1635,7 @@ class ObjectStorage(Storage):
             key = BackupKey(uuid.uuid4().hex)
         async with self._client_factory() as client:
             # Lease the live snapshot for the duration of the integrity check + pack
-            # so a concurrent publish cannot GC the prefix mid-operation (#1702).
+            # so a concurrent publish cannot GC the prefix mid-operation.
             snapshot_prefix = await self._lease_live_snapshot(
                 client, community_id, server_id
             )
@@ -1674,14 +1643,12 @@ class ObjectStorage(Storage):
                 objs = sorted(
                     await client.list_objects(snapshot_prefix), key=lambda o: o.key
                 )
-                # Content-integrity gate (issue #750): never archive a known-corrupt
-                # world, mirroring the fs adapter (#739). Walk the live snapshot's
+                # Content-integrity gate: never archive a known-corrupt
+                # world, mirroring the fs adapter. Walk the live snapshot's
                 # ``.mca`` region bodies BEFORE writing the archive; any corrupt
                 # region refuses the backup and no ``.tar.gz`` object is uploaded
-                # (fail-closed, #703). The single region rule set (issue #927): a
-                # snapshot may hold a legitimate unpadded set (gated when it
-                # published), so the at-rest backup gate tolerates the unpadded tail,
-                # mirroring the fs adapter.
+                # (fail-closed). The one region rule set tolerates the unpadded
+                # tail a snapshot may legitimately hold.
                 report = await self._check_staged_regions(client, snapshot_prefix, objs)
                 if not report.healthy:
                     raise IntegrityCheckError(report)
@@ -1724,7 +1691,7 @@ class ObjectStorage(Storage):
         self, community_id: CommunityId, server_id: ServerId
     ) -> list[BackupEntry]:
         # The listing ``list_backups`` takes; each object's ``LastModified``
-        # comes back with it (issue #4106).
+        # comes back with it.
         prefix = self._server_prefix(community_id, server_id) + "backups/"
         async with self._client_factory() as client:
             objs = await client.list_objects(prefix)
@@ -1740,14 +1707,14 @@ class ObjectStorage(Storage):
     async def record_kept_backup(
         self, community_id: CommunityId, server_id: ServerId, key: BackupKey | None
     ) -> None:
-        # One PUT replaces the record whole (issue #4165).
+        # One PUT replaces the record whole.
         record = self._server_prefix(community_id, server_id) + KEPT_BACKUP_RECORD
         async with self._client_factory() as client:
             await client.put_object(record, _format_kept_backup(key))
 
     async def list_stored_servers(self) -> list[StoredServer]:
         # The listing the sweep takes, grouped by server prefix; a server's
-        # record is read only when the listing holds one (issue #4165).
+        # record is read only when the listing holds one.
         found: list[StoredServer] = []
         async with self._client_factory() as client:
             objs = await client.list_objects(KeyNamespace.COMMUNITIES)
@@ -1777,7 +1744,7 @@ class ObjectStorage(Storage):
         transfer_id = f"restore-{key.value}-{uuid.uuid4().hex}"
         incoming = self._incoming_prefix(community_id, server_id, transfer_id)
         # A restore stages under incoming/ exactly like a snapshot, so pin it with
-        # the same active-staging lease for the life of the operation (issue #160).
+        # the same active-staging lease for the life of the operation.
         self._register_staging(incoming)
         try:
             async with (
@@ -1793,9 +1760,9 @@ class ObjectStorage(Storage):
                 try:
                     # A body that ended cleanly short of what HEAD declared is one
                     # observation that cannot tell damage from a bad minute — the
-                    # readability probe re-reads to decide (issue #2371). Restore
+                    # readability probe re-reads to decide. Restore
                     # reads once, so it refuses as an outage instead of letting the
-                    # extraction below condemn the archive (issue #3230). Past this
+                    # extraction below condemn the archive. Past this
                     # check every declared byte is in the spool, so an archive that
                     # will not extract is a verdict about its bytes.
                     with _translating_io_faults():
@@ -1805,15 +1772,13 @@ class ObjectStorage(Storage):
                             f"object store delivered {delivered} of the {declared} "
                             f"declared bytes of {backup_key}"
                         )
-                    # Single sequential pass (#1945): open the gzip spool
+                    # Single sequential pass: open the gzip spool
                     # ONCE, read it forward, and upload each member as it is
-                    # encountered. The old per-member approach re-opened the
-                    # archive for every member, re-decompressing the entire
-                    # gzip stream each time — O(n * total_decompressed_bytes).
+                    # encountered, never re-decompressing the stream per member.
                     budget = _RestoreBudget(self._max_restore_bytes)
                     # A backup stored before the generation-marker name was
                     # reserved can carry root members at it; they are left out
-                    # rather than refused, so it stays restorable (issue #3433).
+                    # rather than refused, so it stays restorable.
                     dropped: list[str] = []
                     async with aclosing(
                         _archive_file_member_streams(spool, budget, dropped=dropped)
@@ -1828,54 +1793,52 @@ class ObjectStorage(Storage):
                             len(dropped),
                         )
                     staged = await client.list_objects(incoming)
-                    # Restore-direction integrity gate (issue #750), mirroring the fs
-                    # adapter (#743): walk the staged ``.mca`` region bodies for
+                    # Restore-direction integrity gate, mirroring the fs
+                    # adapter: walk the staged ``.mca`` region bodies for
                     # structural corruption BEFORE publishing into the live snapshot.
                     # By default (``force=False``) a corrupt restore is refused — the
                     # staging is cleaned (the except below) and IntegrityCheckError is
-                    # raised, so the prior snapshot is left untouched (last-known-good,
-                    # #703). With ``force=True`` the operator override publishes anyway
-                    # (better a deliberate corrupt restore than no restore, #703). The
-                    # report is returned either way so the use case can quarantine +
-                    # audit a forced corrupt restore. The single region rule set (issue
-                    # #927): a backup created from an unpadded snapshot is itself
-                    # live-format, so the restore gate tolerates the unpadded tail,
-                    # mirroring the fs adapter.
+                    # raised, so the prior snapshot is left untouched
+                    # (last-known-good). With ``force=True`` the operator override
+                    # publishes anyway (better a deliberate corrupt restore than no
+                    # restore). The report is returned either way so the use case can
+                    # quarantine + audit a forced corrupt restore. The one region rule
+                    # set tolerates the unpadded tail a backup of an unpadded
+                    # snapshot holds.
                     report = await self._check_staged_regions(client, incoming, staged)
                     if not report.healthy and not force:
                         raise IntegrityCheckError(report)
                     if check_properties is not None:
                         # The caller judges the root server.properties it
-                        # rewrites once this publishes, before anything is
-                        # (issue #5115).
+                        # rewrites once this publishes, before anything is.
                         await check_properties(
                             await _staged_properties(client, incoming, staged)
                         )
                     # Materialize the staged objects into a fresh snapshot prefix
-                    # BEFORE the lock (issue #920): the copy touches nothing live, so
+                    # BEFORE the lock: the copy touches nothing live, so
                     # it must not hold the per-server lock and block edits for its
                     # duration.
                     await self._copy_into_snapshot(client, new_prefix, incoming, staged)
-                    # Bump + flip under the server lock (issue #899), serializing with
+                    # Bump + flip under the server lock, serializing with
                     # a concurrent snapshot commit's generation re-check so the restore
                     # cannot interleave with the commit's pointer flip.
                     async with self._server_lock(community_id, server_id):
-                        # The caller's exclusion fence (issue #3927), before the
+                        # The caller's exclusion fence, before the
                         # bump: the copy above ran without this lock. A refusal
                         # leaves the copied snapshot to the sweep, as any failure
                         # before the flip does.
                         if fence is not None:
                             await fence()
-                        # Bump the generation on this authoritative publish (issue
-                        # #873), mirroring the fs adapter: a restore replaces
+                        # Bump the generation on this authoritative publish,
+                        # mirroring the fs adapter: a restore replaces
                         # ``current/`` like a snapshot commit, so it MUST advance the
                         # store generation or a same-worker scratch with held == store
-                        # skips the hydrate (#767) on the next start and boots the
+                        # skips the hydrate on the next start and boots the
                         # PRE-restore world. The sentinel publisher (RESTORE_PUBLISHER)
                         # makes the publish-time guard refuse an in-flight stale
                         # snapshot from a real Worker (different publisher), closing the
-                        # restore-clobber window (#873). Bumped BEFORE the flip (issue
-                        # #3564): no Worker holds the restored world, so a flip without
+                        # restore-clobber window. Bumped BEFORE the flip:
+                        # no Worker holds the restored world, so a flip without
                         # its bump is that same rollback, while a bump whose flip fails
                         # only makes holders hydrate the prior world again.
                         server_prefix = self._server_prefix(community_id, server_id)
@@ -1883,11 +1846,11 @@ class ObjectStorage(Storage):
                             client, server_prefix, RESTORE_PUBLISHER
                         )
                         # Unlike a commit, no generation is re-checked before the
-                        # flip (issue #3904). A server delete's prune, which deletes
+                        # flip. A server delete's prune, which deletes
                         # ``snapshots/`` and ``incoming/``, cannot land after the
                         # copy above: RestoreBackup and DeleteServer hold the
                         # per-server lifecycle lock across their whole storage call,
-                        # and each confirms it in its fence (issue #3927).
+                        # and each confirms it in its fence.
                         old_prefix = await self._read_pointer(client, server_prefix)
                         try:
                             await self._write_pointer(client, server_prefix, new_prefix)
@@ -1898,11 +1861,11 @@ class ObjectStorage(Storage):
                             await self._raise_restore_flip_failure(
                                 client, server_prefix, new_prefix, exc, report
                             )
-                    # Reclaim the staging + superseded prefixes after the lock (#920).
+                    # Reclaim the staging + superseded prefixes after the lock.
                     await self._gc_after_flip(client, incoming, old_prefix, new_prefix)
                     return report
                 except BaseException:
-                    # Best-effort (issue #3564): the error on its way out may be a
+                    # Best-effort: the error on its way out may be a
                     # publication, which a cleanup outage must never replace. The
                     # sweep reclaims whatever staging is left.
                     try:
@@ -1916,7 +1879,7 @@ class ObjectStorage(Storage):
                         )
                     raise
                 finally:
-                    # Never fatal (issue #3269): after the flip the restore has
+                    # Never fatal: after the flip the restore has
                     # published, and before it an error is already on its way
                     # out, so a spool that cannot be removed is logged, not raised.
                     await _discard_spool(spool, raise_fault=False)
@@ -1926,19 +1889,19 @@ class ObjectStorage(Storage):
     async def check_backup_health(
         self, community_id: CommunityId, server_id: ServerId, key: BackupKey
     ) -> WorkingSetReport:
-        # The one-shot sweep's per-backup probe (issue #744). The structural ``.mca``
-        # fsck extracts a local working set and walks it (issue #738), which the
+        # The one-shot sweep's per-backup probe. The structural ``.mca``
+        # fsck extracts a local working set and walks it, which the
         # object backend does not stage — that part stays fs-only. What this adapter
-        # DOES answer is the question a confirmed-exists ``HEAD`` never could
-        # (issue #2371): can the stored archive still be produced end to end? The
+        # DOES answer is the question a confirmed-exists ``HEAD`` never could:
+        # can the stored archive still be produced end to end? The
         # returned ``WorkingSetReport`` is therefore always empty here — a sound
         # archive is "healthy" and an unproducible one raises ArchiveUnreadableError,
         # which is a verdict about the bytes, not about the world inside them.
         #
-        # Bytes the store can produce can still hold nothing a restore can stage
-        # (issue #3237): a member escaping the prefix, members inflating past the
-        # decompressed-size cap, or an archive that does not read to its end
-        # (issue #3798). So the read that proves the archive is spooled, and the
+        # Bytes the store can produce can still hold nothing a restore can stage:
+        # a member escaping the prefix, members inflating past the
+        # decompressed-size cap, or an archive that does not read to its end.
+        # So the read that proves the archive is spooled, and the
         # spool is walked the way restore walks it, discarding the bytes —
         # ArchiveUnreadableError / ArchiveTooLargeError, as restore.
         # The spool is local disk, not the store: a transient fault on it is the
@@ -1973,14 +1936,14 @@ class ObjectStorage(Storage):
     async def _probe_archive(
         self, client: S3Client, backup_key: str, declared: int, spool: Path
     ) -> _ArchiveProbe:
-        """Stream the stored archive once, proving it can be produced (issue #2371).
+        """Stream the stored archive once, proving it can be produced.
 
         Reads the SAME object the download/restore path reads, checking both that
         the store delivers exactly the ``declared`` bytes its ``HEAD`` promised and
         that those bytes decompress to a well-formed gzip end. The decompressed
         output is discarded as it is produced, nothing is buffered whole, and the
         bytes read are written to ``spool`` (replacing what an earlier read left
-        there) for the member walk that follows a sound read (issue #3237). A
+        there) for the member walk that follows a sound read. A
         local fault on the spool raises ``StorageUnavailableError`` — the base, not
         the ``ObjectStoreUnavailableError`` caught below — so it never reaches the
         short-body classification.
@@ -1988,7 +1951,7 @@ class ObjectStorage(Storage):
         The decompressed bytes count toward the restore cap, and a stream past it
         raises ``ArchiveTooLargeError`` as soon as a part takes it there. Each part
         is decompressed on a worker thread: one part of a gzip bomb can inflate to
-        the whole cap (issue #3914).
+        the whole cap.
         """
 
         gzip_probe = GzipReadProbe(self._max_restore_bytes)
@@ -2040,13 +2003,11 @@ class ObjectStorage(Storage):
         first_end: int,
         spool: Path,
     ) -> _ArchiveProbe:
-        """Classify a body that ended short of its declared length (#2371, #2381).
+        """Classify a body that ended short of its declared length.
 
-        This is the delicate distinction. A single short read cannot tell "this
-        object's bytes are damaged" from "the store is having a bad minute" — both
-        end the body early. The reported defect is *persistent*: the transfer runs
-        at full speed to one fixed point and never gets past it, on every attempt,
-        days apart. So the read is repeated once, and the two reads decide:
+        A single short read cannot tell "this object's bytes are damaged" from
+        "the store is having a bad minute" — both end the body early. Damage is
+        persistent, so the read is repeated once, and the two reads decide:
 
         * **The re-read completes** — the archive is healthy (or carries whatever
           content verdict the full read reached). The store just produced every
@@ -2059,13 +2020,14 @@ class ObjectStorage(Storage):
           few MB, so two reads of one damaged body stop at different offsets. An
           RST only ever loses bytes, never invents them, so neither read got past
           the cut and the further one is the better estimate of it.
-        * **Neither read delivered a byte** — the archive is unreadable (#2379).
+        * **Neither read delivered a byte** — the archive is unreadable.
           The store answered ``HEAD`` for this object moments earlier, and a store
           that is down fails there first, so an object it reproducibly serves
-          nothing of is dead rather than an outage. Calling it an outage stopped
-          every sweep pass on this one object, so no other backup was ever checked
-          again. A half-up backend can mislabel an intact archive this way; the
-          verdict is re-derived on every probe, so a later complete read clears it.
+          nothing of is dead rather than an outage. An outage ends the
+          integrity sweep's pass, so calling it one would stop every pass on
+          this object. A half-up backend can mislabel an intact archive this way;
+          the verdict is re-derived on every probe, so a later complete read
+          clears it.
         * **One read ended short after delivering bytes, the other delivered
           none** — an availability failure. The empty read never reached the body
           and says nothing about where this object's bytes end, so it cannot
@@ -2073,11 +2035,7 @@ class ObjectStorage(Storage):
           exactly the ambiguity the re-read exists to resolve. Condemning on it
           would mark a backup unreadable because the store went down mid-read.
 
-        The offsets are byte-exact in practice, not rounded to 8 MiB chunks:
-        ``_iter_body``'s ``read(_PART)`` returns whatever the connection has
-        buffered rather than waiting for a full part, and a gracefully closed body
-        cut off an 8 MiB boundary was measured at its exact byte on every read. The
-        extra read is paid only on the failure path.
+        The extra read is paid only on the failure path.
         """
 
         # Let a momentary fault clear before re-reading, so a blip has the chance to
@@ -2129,21 +2087,17 @@ class ObjectStorage(Storage):
     ) -> AsyncIterator[bytes]:
         backup_key = self._backup_key(community_id, server_id, key)
         # The exit is shielded: a download disconnected while a read is pending
-        # unwinds through it inside a cancelled scope (issue #3318).
+        # unwinds through it inside a cancelled scope.
         async with shielded_exit(self._client_factory()) as client:
             # Stream the stored archive object verbatim (no recompression): the
-            # object is already a self-contained tar.gz (issue #281). A byte_range
+            # object is already a self-contained tar.gz. A byte_range
             # becomes a ranged GET, so the tail of a multi-GB archive never pulls
-            # the head across the network (issue #2372).
+            # the head across the network.
             #
-            # No head_object pre-check (issue #2456): ``get_object`` already
+            # No head_object pre-check: ``get_object`` already
             # translates a missing object into NotFoundError at request initiation
-            # — on this generator's FIRST iteration, the exact point a head
-            # pre-check would have raised and where the seam already expects the
-            # miss (the ``open_backup`` first-iteration contract, issue #2341). The
-            # head was a redundant network round-trip and the check-then-act shape
-            # the fs adapter shed (#2341/#2394); dropping it removes the round-trip
-            # without moving where any caller sees the miss.
+            # — on this generator's FIRST iteration, where the ``open_backup``
+            # first-iteration contract expects the miss.
             async with aclosing(
                 await client.get_object(backup_key, byte_range)
             ) as body:
@@ -2160,7 +2114,7 @@ class ObjectStorage(Storage):
         # Store the uploaded archive bytes verbatim under the provided (or fresh) key
         # (the caller already validated the archive). A single multipart upload makes
         # the new object appear atomically, so a partial upload never lists as a
-        # backup (issue #281).
+        # backup.
         if key is None:
             key = BackupKey(uuid.uuid4().hex)
         async with self._client_factory() as client:
@@ -2179,8 +2133,6 @@ class ObjectStorage(Storage):
             raise NotFoundError(f"backup not found: {key.value}")
         return size
 
-    # --- file read / edit on the authoritative copy (Section 3.4) ----------
-
     async def read_file(
         self,
         community_id: CommunityId,
@@ -2190,7 +2142,7 @@ class ObjectStorage(Storage):
         max_bytes: int | None = None,
     ) -> bytes:
         # Lease the live snapshot so a concurrent publish's post-flip GC cannot
-        # delete the resolved prefix between resolve and get_object (issue #1953),
+        # delete the resolved prefix between resolve and get_object,
         # mirroring open_file_stream's lease discipline.
         sub = self._safe_subkey(rel_path)
         async with self._client_factory() as client:
@@ -2209,13 +2161,13 @@ class ObjectStorage(Storage):
     def open_file_stream(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
     ) -> ByteStream:
-        # The per-file analogue of open_hydrate_source (issue #265): a streamed
+        # The per-file analogue of open_hydrate_source: a streamed
         # GET of one object so a large single-file download never buffers the
         # whole object in RAM. The live snapshot prefix is resolved and the
         # active-reader lease taken on the FIRST iteration, mirroring the hydrate
         # stream: a stream opened but never iterated never pins a prefix, and the
-        # leased prefix is exactly the one the object is read out of (Section 4.2
-        # reader safety).
+        # leased prefix is exactly the one the object is read out of (Section
+        # 4.3).
         sub = self._safe_subkey(rel_path)
         return self._file_stream_gen(community_id, server_id, sub, rel_path)
 
@@ -2227,7 +2179,7 @@ class ObjectStorage(Storage):
         rel_path: RelPath,
     ) -> AsyncIterator[bytes]:
         # The lease is released after the body and the client are closed, so
-        # nothing this stream opened outlives it (issue #3655).
+        # nothing this stream opened outlives it.
         snapshot_prefix: str | None = None
         try:
             async with shielded_exit(self._client_factory()) as client:
@@ -2251,13 +2203,13 @@ class ObjectStorage(Storage):
         dir_suffix = sub + "/" if sub else ""
         async with self._client_factory() as client:
             server_prefix = self._server_prefix(community_id, server_id)
-            # A never-snapshotted server has an empty working set, not a missing one
-            # (issue #205): list it as empty rather than raising, mirroring the data
+            # A never-snapshotted server has an empty working set, not a missing
+            # one: list it as empty rather than raising, mirroring the data
             # plane's JAR-only hydrate posture for the unpublished state.
             if await self._read_pointer(client, server_prefix) is None:
                 return []
             # Lease the live snapshot so a concurrent publish's post-flip GC cannot
-            # delete the resolved prefix between resolve and list (issue #1953),
+            # delete the resolved prefix between resolve and list,
             # mirroring open_file_stream's lease discipline.
             snapshot_prefix = await self._lease_live_snapshot(
                 client, community_id, server_id
@@ -2280,13 +2232,13 @@ class ObjectStorage(Storage):
         *,
         max_depth: int,
     ) -> SubtreeExtent:
-        # One prefix listing of every key below the directory (issue #3973), not
+        # One prefix listing of every key below the directory, not
         # one listing per directory: a key is the whole path of a member, so its
         # own components give the deepest directory and its length the longest
-        # path. A ``.dir`` marker (issue #1125) is no directory level, but it is
+        # path. A ``.dir`` marker is no directory level, but it is
         # a name the move carries, 5 bytes past its directory, which every later
-        # hydrate, snapshot and restore holds as a file, so its length counts
-        # (issue #3979). Measured as the fs walk measures, no further than
+        # hydrate, snapshot and restore holds as a file, so its length counts.
+        # Measured as the fs walk measures, no further than
         # ``max_depth`` components, each path as its key holds it.
         sub = self._safe_subkey(rel_path)
         dir_suffix = sub + "/" if sub else ""
@@ -2317,7 +2269,7 @@ class ObjectStorage(Storage):
         # There are no symlinks in an object store, so the Port's "the dirent
         # itself, not what it points at" rule has nothing to disambiguate here: a
         # name is occupied by an object at that key, or by a directory prefix that
-        # has members (the ``.dir`` marker among them, issue #1125).
+        # has members (the ``.dir`` marker among them).
         sub = self._safe_subkey(rel_path)
         async with self._client_factory() as client:
             server_prefix = self._server_prefix(community_id, server_id)
@@ -2327,7 +2279,7 @@ class ObjectStorage(Storage):
             if not sub:
                 return True
             # Lease the live snapshot so a concurrent publish's post-flip GC
-            # cannot delete the resolved prefix mid-probe (issue #1953).
+            # cannot delete the resolved prefix mid-probe.
             snapshot_prefix = await self._lease_live_snapshot(
                 client, community_id, server_id
             )
@@ -2356,14 +2308,13 @@ class ObjectStorage(Storage):
         sub = self._safe_subkey(rel_path)
         # The working-set root (an empty rel_path, e.g. the file route's default
         # ``path="."``) names a directory, not a file; refuse it rather than
-        # writing a bogus empty-suffix object onto the snapshot prefix (the at-rest
-        # 500 parity with the fs backend, issue #542).
+        # writing a bogus empty-suffix object onto the snapshot prefix.
         if not sub:
             raise PathTraversalError("rel_path must name a file, not the root")
         async with self._client_factory() as client:
             server_prefix = self._server_prefix(community_id, server_id)
             # Read the live pointer and run every precondition that depends on it
-            # INSIDE the server lock (issue #899/#920): the pointed-at prefix is a
+            # INSIDE the server lock: the pointed-at prefix is a
             # concurrent commit's flip + GC target, so reading it outside the lock
             # would let the commit flip the pointer and delete the old prefix, after
             # which this edit would PUT under the GC'd prefix and flip the pointer
@@ -2372,8 +2323,8 @@ class ObjectStorage(Storage):
             async with self._server_lock(community_id, server_id):
                 snapshot_prefix = await self._read_pointer(client, server_prefix)
                 if snapshot_prefix is None:
-                    # A never-snapshotted server has no live prefix to edit in place
-                    # (issue #205). Initialize the first published version containing
+                    # A never-snapshotted server has no live prefix to edit in
+                    # place. Initialize the first published version containing
                     # just this file through the same pointer-flip publish path a
                     # snapshot uses. The caller already holds the lock, so
                     # ``_publish_initial`` does NOT re-acquire it.
@@ -2382,7 +2333,7 @@ class ObjectStorage(Storage):
                     )
                     return
                 key = _key(snapshot_prefix, sub)
-                # Refuse to overwrite a directory with file bytes (issue #542): a
+                # Refuse to overwrite a directory with file bytes: a
                 # ``config`` write where ``config/...`` objects exist would create a
                 # file/prefix collision. The fs backend raises IsADirectoryError here;
                 # match it with the invalid-path refusal.
@@ -2390,7 +2341,7 @@ class ObjectStorage(Storage):
                     raise PathIsADirectoryError(
                         f"rel_path names a directory, not a file: {rel_path.value!r}"
                     )
-                # A file at a parent's name is in the way (issue #4318).
+                # A file at a parent's name is in the way.
                 await _refuse_file_in_the_way(
                     client, snapshot_prefix, sub.rpartition("/")[0], rel_path
                 )
@@ -2401,12 +2352,12 @@ class ObjectStorage(Storage):
                         client, community_id, server_id, rel_path, key, origin
                     )
                 self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
-                # Bump the generation on this authoritative edit (issue #889): an
+                # Bump the generation on this authoritative edit: an
                 # in-place write replaces the published world just like a
                 # snapshot/restore, so it advances the store generation and stamps the
                 # API_EDIT_PUBLISHER sentinel — otherwise a same-worker scratch with
-                # held == store skips the post-edit hydrate (#767) and its stale
-                # snapshot clobbers the edit. Bumped BEFORE the PUT (issue #3279): a
+                # held == store skips the post-edit hydrate and its stale
+                # snapshot clobbers the edit. Bumped BEFORE the PUT: a
                 # failure after the PUT may leave the new bytes live, and they must
                 # never be live at the old generation.
                 await self._bump_generation(client, server_prefix, API_EDIT_PUBLISHER)
@@ -2432,14 +2383,14 @@ class ObjectStorage(Storage):
         sub: str,
         data: bytes | BinaryIO,
     ) -> None:
-        """Publish the first version of a never-snapshotted server (issue #205).
+        """Publish the first version of a never-snapshotted server.
 
         Stage just ``sub`` under a fresh ``incoming/`` prefix, then publish it
         through the copy/flip/GC phases — the same pointer-flip path a snapshot
         commit uses. The staging prefix is pinned with an active-staging lease for
-        the life of the operation so a concurrent sweep does not GC it (issue #160).
+        the life of the operation so a concurrent sweep does not GC it.
 
-        The CALLER (``write_file``) already holds the per-server lock (issue #920)
+        The CALLER (``write_file``) already holds the per-server lock
         — it took the lock before the never-snapshotted pointer read that routes
         here — so this single-file publish runs entirely under that lock and does NOT
         re-acquire it (``asyncio.Lock`` is not reentrant).
@@ -2453,9 +2404,9 @@ class ObjectStorage(Storage):
                 staged = await client.list_objects(incoming)
                 await self._copy_into_snapshot(client, new_prefix, incoming, staged)
                 # The first published version of a never-snapshotted server is still an
-                # authoritative edit (issue #889): bump past generation 0 and stamp the
+                # authoritative edit: bump past generation 0 and stamp the
                 # API_EDIT_PUBLISHER sentinel so the same staleness reasoning applies.
-                # Bumped BEFORE the flip, as every edit is (issue #3279).
+                # Bumped BEFORE the flip, as every edit is.
                 await self._bump_generation(
                     client,
                     self._server_prefix(community_id, server_id),
@@ -2481,8 +2432,8 @@ class ObjectStorage(Storage):
     ) -> None:
         sub = self._safe_subkey(rel_path)
         async with self._client_factory() as client:
-            # Read the live pointer and check the precondition INSIDE the server lock
-            # (issue #899/#920): the pointed-at prefix is a concurrent commit's flip +
+            # Read the live pointer and check the precondition INSIDE the server
+            # lock: the pointed-at prefix is a concurrent commit's flip +
             # GC target, so reading it outside the lock would delete from -- and bump
             # over -- a prefix the commit then flips away and GCs. Same lock the
             # commit's re-check + bump + flip takes.
@@ -2499,8 +2450,8 @@ class ObjectStorage(Storage):
                     client, community_id, server_id, rel_path, key, origin
                 )
                 self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
-                # Authoritative edit -> bump the generation (issue #889), before the
-                # mutation (issue #3279).
+                # Authoritative edit -> bump the generation, before the
+                # mutation.
                 await self._bump_generation(
                     client,
                     self._server_prefix(community_id, server_id),
@@ -2524,8 +2475,8 @@ class ObjectStorage(Storage):
             # No per-file version capture (Port contract): whole-subtree recovery
             # is the backups' job (Section 3.3). Delete every object under the dir
             # prefix, then re-write the pointer to keep the state named explicitly.
-            # Read the live pointer and check the precondition INSIDE the server lock
-            # (issue #899/#920): the pointed-at prefix is a concurrent commit's flip +
+            # Read the live pointer and check the precondition INSIDE the server
+            # lock: the pointed-at prefix is a concurrent commit's flip +
             # GC target, so reading it outside the lock would delete from -- and bump
             # over -- a prefix the commit then flips away and GCs. Same lock the
             # commit's re-check + bump + flip takes.
@@ -2536,14 +2487,14 @@ class ObjectStorage(Storage):
                 objs = await client.list_objects(_key(snapshot_prefix, dir_suffix))
                 if not objs:
                     raise NotFoundError(f"directory not found: {rel_path.value!r}")
-                # Authoritative edit -> bump the generation (issue #889), before the
-                # mutation (issue #3279).
+                # Authoritative edit -> bump the generation, before the
+                # mutation.
                 await self._bump_generation(
                     client,
                     self._server_prefix(community_id, server_id),
                     API_EDIT_PUBLISHER,
                 )
-                # Per-object delete loop — not crash-atomic (#1608).
+                # Per-object delete loop — not crash-atomic.
                 for obj in objs:
                     await client.delete_object(obj.key)
                 await client.put_object(
@@ -2561,9 +2512,9 @@ class ObjectStorage(Storage):
         from_sub = self._safe_subkey(from_path)
         to_sub = self._safe_subkey(to_path)
         async with self._client_factory() as client:
-            # No version capture (Port contract, issue #1164): a rename changes
+            # No version capture (Port contract): a rename changes
             # only the name, not the content. Copy + delete atomically under the
-            # server lock (issue #899/#920).
+            # server lock.
             async with self._server_lock(community_id, server_id):
                 snapshot_prefix = await self._live_snapshot_prefix(
                     client, community_id, server_id
@@ -2572,19 +2523,19 @@ class ObjectStorage(Storage):
                 dst_key = _key(snapshot_prefix, to_sub)
                 if await client.head_object(src_key) is None:
                     raise NotFoundError(f"file not found: {from_path.value!r}")
-                # A directory already at the destination is in the way (issue
-                # #4351): the copy would put a file key beside its prefix, where
+                # A directory already at the destination is in the way: the copy
+                # would put a file key beside its prefix, where
                 # fs refuses the rename with EISDIR. The same 409 as fs.
                 if await client.list_objects(dst_key + "/"):
                     raise PathOccupiedError(
                         f"rel_path {to_path.value!r} is blocked by an existing entry"
                     )
-                # So is a file at a parent's name (issue #4318).
+                # So is a file at a parent's name.
                 await _refuse_file_in_the_way(
                     client, snapshot_prefix, to_sub.rpartition("/")[0], to_path
                 )
-                # Authoritative edit -> bump the generation (issue #889), before the
-                # mutation (issue #3279).
+                # Authoritative edit -> bump the generation, before the
+                # mutation.
                 await self._bump_generation(
                     client,
                     self._server_prefix(community_id, server_id),
@@ -2612,7 +2563,7 @@ class ObjectStorage(Storage):
             # No per-file version capture (Port contract): whole-subtree recovery
             # is the backups' job (Section 3.3). Copy every object to the new
             # prefix, delete the originals, then re-write the pointer.
-            # Read the live pointer INSIDE the server lock (issue #899/#920).
+            # Read the live pointer INSIDE the server lock.
             async with self._server_lock(community_id, server_id):
                 snapshot_prefix = await self._live_snapshot_prefix(
                     client, community_id, server_id
@@ -2622,23 +2573,22 @@ class ObjectStorage(Storage):
                 objs = await client.list_objects(src_dir)
                 if not objs:
                     raise NotFoundError(f"directory not found: {from_path.value!r}")
-                # A file at the destination's name or a parent's is in the way
-                # (issue #4318).
+                # A file at the destination's name or a parent's is in the way.
                 await _refuse_file_in_the_way(client, snapshot_prefix, to_sub, to_path)
-                # So is a directory at the destination, empty or not (issue #3030):
+                # So is a directory at the destination, empty or not:
                 # the copy loop would merge the source into it.
                 if await client.list_objects(dst_dir):
                     raise PathOccupiedError(
                         f"rel_path {to_path.value!r} is blocked by an existing entry"
                     )
-                # Authoritative edit -> bump the generation (issue #889), before the
-                # mutation (issue #3279).
+                # Authoritative edit -> bump the generation, before the
+                # mutation.
                 await self._bump_generation(
                     client,
                     self._server_prefix(community_id, server_id),
                     API_EDIT_PUBLISHER,
                 )
-                # Per-object copy+delete loop — not crash-atomic (#1608).
+                # Per-object copy+delete loop — not crash-atomic.
                 for obj in objs:
                     await client.copy_object(obj.key, dst_dir + obj.key[len(src_dir) :])
                 for obj in objs:
@@ -2655,10 +2605,10 @@ class ObjectStorage(Storage):
         if not sub:
             # Root path — the root always exists; writing a marker here would
             # produce a ``//.dir`` key whose hydrate tar member ``/.dir`` the
-            # worker's safeJoin rejects as absolute (issue #1944).
+            # Worker's hydrate unpack (``safeRel``) rejects as absolute.
             return
         # Write a zero-byte marker object so the empty directory is visible in
-        # listings (issue #1125). The marker is filtered out by ``_entries_at_level``
+        # listings. The marker is filtered out by ``_entries_at_level``
         # so it never appears as a file entry.
         async with self._client_factory() as client:
             server_prefix = self._server_prefix(community_id, server_id)
@@ -2666,14 +2616,12 @@ class ObjectStorage(Storage):
                 snapshot_prefix = await self._live_snapshot_prefix(
                     client, community_id, server_id
                 )
-                # A file at the name or a parent's is in the way (issue #4324).
+                # A file at the name or a parent's is in the way.
                 await _refuse_file_in_the_way(client, snapshot_prefix, sub, rel_path)
-                # Bumped before the marker lands (issue #3279).
+                # Bumped before the marker lands.
                 await self._bump_generation(client, server_prefix, API_EDIT_PUBLISHER)
                 marker_key = _key(snapshot_prefix, sub) + "/" + _DIR_MARKER
                 await client.put_object(marker_key, b"")
-
-    # --- file version retention / rollback (Section 3.5, Section 5) ---------
 
     async def _capture_version(
         self,
@@ -2703,7 +2651,7 @@ class ObjectStorage(Storage):
 
         Child-ring objects (``versions/config/paper.yml/<id>``) share
         the same prefix scan as the parent ring (``versions/config/``)
-        and must be excluded (issue #1952).
+        and must be excluded.
         """
 
         return sorted(
@@ -2730,13 +2678,13 @@ class ObjectStorage(Storage):
         server_id: ServerId,
         rel_path: RelPath,
     ) -> None:
-        """Prune the file's version ring once its edit has landed (issue #4475).
+        """Prune the file's version ring once its edit has landed.
 
         Not inside the capture: an edit that fails before it lands must evict no
         version, since the oldest may be the one a rollback restores, and the
-        repeat must still find it. Best-effort, as the post-publish cleanup is
-        (issue #3269): the edit is already published, so a failure here, an outage
-        or a refusal (issue #4817), is logged rather than raised over it, and the
+        repeat must still find it. Best-effort, as the post-publish cleanup is:
+        the edit is already published, so a failure here, an outage
+        or a refusal, is logged rather than raised over it, and the
         ring stays over its size until a later edit of the file prunes it.
         """
 
@@ -2758,15 +2706,14 @@ class ObjectStorage(Storage):
         rel_path: RelPath,
     ) -> VersionId | None:
         # Retain the current authoritative object as a version unless it already
-        # equals the newest retained version (issue #351): a running edit snapshots
+        # equals the newest retained version: a running edit snapshots
         # the frozen authoritative copy before each edit, and without this dedup
         # repeated edits to one file would push identical copies into the bounded
         # ring and evict distinct at-rest versions.
         #
-        # The pointer read + head + dedup + copy must run under the per-server lock
-        # (issue #1953): without it, a concurrent snapshot commit can flip the
-        # pointer and GC the old prefix between resolve and copy, yielding an
-        # untranslated ClientError → 500 on the edit request.
+        # The pointer read + head + dedup + copy must run under the per-server
+        # lock: without it, a concurrent snapshot commit can flip the pointer and
+        # GC the old prefix between resolve and copy.
         sub = self._safe_subkey(rel_path)
         async with self._client_factory() as client:
             async with self._server_lock(community_id, server_id):
@@ -2899,9 +2846,6 @@ class ObjectStorage(Storage):
         await self.write_file(community_id, server_id, rel_path, old, origin=origin)
 
 
-# --- module-level helpers ---------------------------------------------------
-
-
 def _as_object_handle(handle: SnapshotHandle) -> _ObjectSnapshotHandle:
     if not isinstance(handle, _ObjectSnapshotHandle):
         raise SnapshotHandleError("handle was not issued by this adapter")
@@ -2935,8 +2879,9 @@ def _group_by_server(objs: list[S3Object]) -> dict[str, list[str]]:
 def _region_names_by_dir(prefix: str, objs: list[S3Object]) -> dict[Path, set[str]]:
     """Group the ``.mca`` objects under ``prefix`` by their region-bearing directory.
 
-    Mirrors the fs adapter's :func:`_region_sets_by_dir` for the object backend
-    (issue #854): each ``*.mca`` key relative to ``prefix`` is bucketed by its
+    Mirrors ``_region_sets_by_dir`` (``storage/integrity/region.py``), which
+    groups a local tree, for the object backend: each ``*.mca`` key relative to
+    ``prefix`` is bucketed by its
     parent path, yielding the same dir -> name-set shape
     :func:`compare_region_name_sets` diffs. Non-``.mca`` keys are ignored.
     """
@@ -2952,7 +2897,7 @@ def _region_names_by_dir(prefix: str, objs: list[S3Object]) -> dict[Path, set[st
 async def _read_capped(
     client: S3Client, key: str, size: int, max_bytes: int | None, name: str
 ) -> bytes:
-    """Read ``key`` whole, or refuse it past ``max_bytes`` (issue #5044).
+    """Read ``key`` whole, or refuse it past ``max_bytes``.
 
     Its ``HEAD`` ``size`` refuses it before the ``GET``. The ``GET`` then counts
     the bytes that arrive and stops past the cap, since a write can replace the
@@ -2982,7 +2927,7 @@ async def _staged_properties(
     client: S3Client, incoming: str, staged: list[S3Object]
 ) -> bytes | None:
     """The bytes of the root ``server.properties`` a restore staged under
-    ``incoming``, or ``None`` when it staged none (issue #5115). The member
+    ``incoming``, or ``None`` when it staged none. The member
     rule holds it to 4 MiB."""
 
     key = _key(incoming, "server.properties")
@@ -3023,8 +2968,8 @@ async def _refuse_file_in_the_way(
     """Refuse a mutation that needs ``dir_sub`` as a directory where a file is.
 
     A name is a file or a directory, never both. Object storage has no
-    directories, so a key written below a file's key would leave the name as both
-    (issues #4318, #4324), where fs refuses with ENOTDIR or EEXIST. Each prefix of
+    directories, so a key written below a file's key would leave the name as
+    both, where fs refuses with ENOTDIR or EEXIST. Each prefix of
     ``dir_sub`` that is an object raises :class:`PathOccupiedError`, as fs does.
     """
 
@@ -3039,14 +2984,14 @@ async def _refuse_file_in_the_way(
 
 def _is_poisoned_key_suffix(suffix: str) -> bool:
     """Whether a key's suffix relative to its SNAPSHOT prefix is the legacy poisoned
-    key of issue #1944.
+    ``<snapshot>//.dir`` key.
 
-    A prior root ``make_dir`` bug wrote ``<snapshot>//.dir``: its snapshot-relative
+    An older root ``make_dir`` wrote ``<snapshot>//.dir``: its snapshot-relative
     suffix starts with ``/``, so as a tar member it is the absolute ``/.dir`` and as
     a root listing entry a directory with no name. No current writer produces one,
     but already-poisoned snapshots still hold it, so every reader that turns
     snapshot keys into names skips it: hydrate, the backup and final ``tar.gz``
-    writer, and the directory listing (issue #3574). Only a snapshot-relative
+    writer, and the directory listing. Only a snapshot-relative
     suffix is judged here: below the root, a suffix that starts with ``/`` is a
     non-canonical key (:func:`is_canonical_name`), not this one.
     """
@@ -3055,7 +3000,7 @@ def _is_poisoned_key_suffix(suffix: str) -> bool:
 
 
 def _warn_non_canonical_key(key: str, where: str) -> None:
-    """Say that a legacy non-canonical snapshot key is left out (issue #3574)."""
+    """Say that a legacy non-canonical snapshot key is left out."""
 
     _LOG.warning(
         "snapshot key %r has an empty or '.' path segment (a legacy non-canonical "
@@ -3075,7 +3020,7 @@ _ESCAPED_KEY = re.compile(
 
 
 def _escapes(key: str) -> bool:
-    """Whether the names in ``key`` are escaped (issue #4503, :mod:`.object_key`).
+    """Whether the names in ``key`` are escaped (:mod:`.object_key`).
 
     ``key`` is a key or a prefix at or below a snapshot or staging prefix. Every
     staging prefix escapes, and a snapshot prefix does when it carries the tag. A
@@ -3088,17 +3033,16 @@ def _escapes(key: str) -> bool:
 
 def _key(prefix: str, name: str) -> str:
     """The key of ``name`` below ``prefix``, a snapshot or staging prefix or a key
-    below one (issue #4503)."""
+    below one."""
 
     return prefix + (escape_key_name(name) if _escapes(prefix) else name)
 
 
 def _named(objs: list[S3Object], prefix: str, where: str) -> list[tuple[str, S3Object]]:
-    """Each object below ``prefix`` with the name its key holds (issue #4503).
+    """Each object below ``prefix`` with the name its key holds.
 
     A key whose escapes are not canonical names nothing the adapter wrote, so it
-    is left out of the ``where`` with a warning, as a non-canonical name is
-    (issue #3574).
+    is left out of the ``where`` with a warning, as a non-canonical name is.
     """
 
     named: list[tuple[str, S3Object]] = []
@@ -3125,7 +3069,7 @@ def _entries_at_level(
     ``dir_suffix`` is a name. Keys directly under its key are files; keys with a
     further ``/`` are a subdirectory, reported once with size 0 (object stores have
     no directory size). A key whose entry at this level would have an empty or
-    ``.`` name is left out with a warning (issue #3574): a walk into that entry
+    ``.`` name is left out with a warning: a walk into that entry
     would list this level again, forever.
     """
 
@@ -3136,7 +3080,7 @@ def _entries_at_level(
         if _is_poisoned_key_suffix(obj.key[len(snapshot_prefix) :]):
             continue
         if rest == _DIR_MARKER:
-            # Marker placed by make_dir (issue #1125) — hide it from listings.
+            # Marker placed by make_dir — hide it from listings.
             continue
         if not is_canonical_name(rest.split("/", 1)[0]):
             _warn_non_canonical_key(obj.key, "listing")
@@ -3182,9 +3126,6 @@ async def _spool_object(client: S3Client, key: str, prefix: str, suffix: str) ->
         return await _spool_stream(body, prefix, suffix)
 
 
-# --- tar streaming (bounded memory, one member-chunk at a time) -------------
-
-
 async def _tar_stream_from_objects(
     client: S3Client, members: list[tuple[str, S3Object]]
 ) -> AsyncGenerator[bytes, None]:
@@ -3202,7 +3143,7 @@ async def _tar_stream_from_objects(
         info.size = obj.size
         yield info.tobuf(format=tarfile.GNU_FORMAT)
         written = 0
-        # Closed on every exit, so an early close never leaves it open (#3655).
+        # Closed on every exit, so an early close never leaves it open.
         async with aclosing(await client.get_object(obj.key)) as body:
             async for chunk in body:
                 written += len(chunk)
@@ -3215,7 +3156,7 @@ async def _tar_stream_from_objects(
 
 
 class _EndCheckedTar:
-    """A tar walked through :class:`EndCheckedReader` over ``source`` (#3798).
+    """A tar walked through :class:`EndCheckedReader` over ``source``.
 
     ``source`` is the archive's decompressed bytes: a ``GzipReader`` over the
     spool for a backup, the spool itself for a snapshot. Walk the members with
@@ -3224,9 +3165,9 @@ class _EndCheckedTar:
     file object.
 
     Every byte the walk takes from ``source`` counts toward ``max_bytes``
-    through a ``CappedReader``, and the walk is held to ``header_limits``
-    (issues #3859, #3931): a backup's and a snapshot's walk alike. ``tarfile``
-    is opened not to keep the members it reads (``stream=True``, issue #3931),
+    through a ``CappedReader``, and the walk is held to ``header_limits``:
+    a backup's and a snapshot's walk alike. ``tarfile``
+    is opened not to keep the members it reads (``stream=True``),
     so the walk holds one member at a time, however many.
     """
 
@@ -3287,24 +3228,24 @@ async def _snapshot_file_members(
     member at an absolute or ``..`` name is refused (the tar-side traversal
     defence, matching the fs adapter's ``filter="data"`` posture) so a hostile
     archive cannot place objects outside the server's key prefix, and so is any
-    member at a non-canonical name (issue #3574) or one the member-name rule
-    refuses (:func:`member_name_reason`), as the fs ingest refuses one (issues
-    #4607, #3975): :class:`PathTraversalError`. So is an archive that names one
+    member at a non-canonical name or one the member-name rule
+    refuses (:func:`member_name_reason`), as the fs ingest refuses one:
+    :class:`PathTraversalError`. So is an archive that names one
     path both as a file and as a directory, a file member and another member at
-    its path or below it, in either order (issue #4615): the store would publish
+    its path or below it, in either order: the store would publish
     both keys, or the file alone. The walk keeps the path of every file and
     directory member (``MemberPaths``) and looks once it has passed the last, so
     its memory grows with the member count. A link or other special member is
     left out, its target never looked up.
 
     The walk must end at the end-of-archive marker, with only zeros after it, or
-    it raises ``ReadError`` (issue #3798): ``tarfile`` takes a header it cannot
+    it raises ``ReadError``: ``tarfile`` takes a header it cannot
     read, past the first, for the end of the archive, which would publish the
     members before it alone. Each member is judged as the walk reaches it, so a
     refusal can follow uploads of earlier members; the caller's abort removes
     them with the rest of the staging.
 
-    The spool is read through restore's reader stack (issue #3931), the
+    The spool is read through restore's reader stack, the
     decompressor aside, held to the storage walks' header limits
     (``STORAGE_HEADER_LIMITS``): going past one, or a chain of extended headers
     too long for ``tarfile`` to read, is ``ReadError``. The cap is the spool's
@@ -3333,7 +3274,7 @@ async def _snapshot_file_members(
                         f"tar member escapes the server prefix: {member.name!r}"
                     )
             # Every member, as the fs ingest's filter judges every member: a
-            # non-canonical name would become a key no listing can name (#3574).
+            # non-canonical name would become a key no listing can name.
             if not is_canonical_name(member.name, is_dir=member.isdir()):
                 raise PathTraversalError(
                     f"tar member name is not canonical: {member.name!r}"
@@ -3348,7 +3289,7 @@ async def _snapshot_file_members(
                     _member_parts(archive.tar.extractfile(read), read.size, jobs),
                 )
         # On the loop, as restore's walk sorts: a thread would not spare it, the
-        # sort holds the GIL (issue #3989).
+        # sort holds the GIL.
         if (collision := paths.collision()) is not None:
             path, below = collision
             raise PathTraversalError(
@@ -3366,10 +3307,10 @@ class _RestoreBudget:
 
     The running sum is checked after every chunk, so a single high-ratio member
     aborts mid-stream (:class:`ArchiveTooLargeError`) rather than being uploaded to
-    staging in full first — the gzip-bomb defence (#287). The count is over actual
+    staging in full first — the gzip-bomb defence. The count is over actual
     bytes read, not the forgeable member header. It is what the members hold,
     which for a sparse member includes holes nothing decompresses; the walk counts
-    every byte it decompresses toward :attr:`max_bytes` on its own (issue #3859).
+    every byte it decompresses toward :attr:`max_bytes` on its own.
     """
 
     def __init__(self, max_bytes: int) -> None:
@@ -3392,7 +3333,7 @@ def _retrieve_fault(job: asyncio.Future[Any]) -> None:
 
 
 class _HandleJobs:
-    """The executor jobs using one handle, so its close follows the last (#3602).
+    """The executor jobs using one handle, so its close follows the last.
 
     A cancel during a job's await does not stop the job's thread, and a close
     submitted then is not ordered after the job: it could close the handle under
@@ -3400,15 +3341,15 @@ class _HandleJobs:
     So each job is awaited shielded — a cancelled caller still gets
     ``CancelledError`` at once, while the job's future stays pending until its
     thread is done — and a close while that job is pending is chained from its
-    done-callback, as ``_tar_stream`` does (issue #3582). That cancelled caller no
+    done-callback, as ``_tar_stream`` does. That cancelled caller no
     longer observes the job's fault, so it is marked retrieved once the job
-    finishes, whenever the close comes (issue #3584).
+    finishes, whenever the close comes.
 
     The jobs run one at a time, as a handle's operations must: a job started while
     an earlier one is still running, or after the close, is refused.
 
     The handle is a spool's, so a fault of a job or of the awaited close is
-    translated by the fs errno policy (issue #4226).
+    translated by the fs errno policy.
     """
 
     def __init__(self) -> None:
@@ -3451,10 +3392,9 @@ async def _member_parts(
     """Stream a snapshot's tar member of ``size`` bytes in part-sized chunks
     (bounded memory).
 
-    Each read asks for at most what is left of the member (issue #3989): the
-    member reader allocates the size it is asked for before it reads, so a part
-    asked of a 1-byte member cost 8 MiB. ``jobs`` are its archive's, so the
-    archive's close follows a cancelled read.
+    Each read asks for at most what is left of the member: the
+    member reader allocates the size it is asked for before it reads.
+    ``jobs`` are its archive's, so the archive's close follows a cancelled read.
     """
 
     left = size
@@ -3466,7 +3406,7 @@ async def _member_parts(
 async def _archive_file_member_streams(
     spool: Path, budget: _RestoreBudget, *, dropped: list[str] | None = None
 ) -> AsyncGenerator[tuple[str, AsyncIterator[bytes]], None]:
-    """Single-pass streaming extraction of a backup archive's file members (#1945).
+    """Single-pass streaming extraction of a backup archive's file members.
 
     Opens the spooled ``tar.gz`` ONCE, decompressed by ``GzipReader``, walks its
     members in order, judges each inline, and yields
@@ -3475,26 +3415,26 @@ async def _archive_file_member_streams(
     advancing to the next member (the walk reads sequentially).
 
     An archive whose bytes cannot be read back — truncated, or damaged gzip / tar
-    framing — raises :class:`ArchiveUnreadableError` (issue #3230), from the
+    framing — raises :class:`ArchiveUnreadableError`, from the
     member walk or from a member's chunk stream. So does one holding a member
     :func:`refuse_unrestorable_member` refuses — a link, special, absolute or
-    ``..`` member, by the rule the fs extraction shares (issue #3550): it reads,
+    ``..`` member, by the rule the fs extraction shares: it reads,
     but nothing can be restored from it, override or not. So does one that names
-    one path both as a file and as a directory (issue #3989), which the store
+    one path both as a file and as a directory, which the store
     would hold as two keys or as the later one alone: the walk keeps every
     member's path it yields or passes as a directory (``MemberPaths``) and looks
     once it has passed the last, so its memory grows with the member count.
 
-    The archive is read to its end, as the upload gate reads it (issue #3798):
+    The archive is read to its end, as the upload gate reads it:
     the walk goes through :class:`EndCheckedReader` and must stop at the
     end-of-archive marker, only zeros may follow it, each gzip member's header,
     CRC32 and ISIZE must check, only another gzip member or zero padding may
-    follow one, and there may be at most 10,000 of them (issue #3835).
+    follow one, and there may be at most 10,000 of them.
     ``GzipReader`` reads every gzip member, so a ``tar.gz`` of several restores
     whole.
 
     As at the upload gate, every byte the walk decompresses counts toward the
-    budget's cap through a ``CappedReader`` (issue #3859): headers,
+    budget's cap through a ``CappedReader``: headers,
     extended-header data, skipped data, padding and the zeros past the marker as
     well as member data. Past it is :class:`ArchiveTooLargeError`. The walk is
     held to the storage walks' header limits (``STORAGE_HEADER_LIMITS``): going
@@ -3502,9 +3442,9 @@ async def _archive_file_member_streams(
     is :class:`ArchiveUnreadableError`.
 
     With ``dropped``, a member landing at or under the reserved generation-marker
-    root name is not yielded but its name appended (issue #3433); its data is read
+    root name is not yielded but its name appended; its data is read
     and counted all the same, so data that does not read is refused as any
-    member's is (issue #3798). Every member is judged first, so only a file or
+    member's is. Every member is judged first, so only a file or
     directory at a relative, ``..``-free name reaches that decision.
     """
 
@@ -3525,7 +3465,7 @@ async def _archive_file_member_streams(
                 read = await jobs.run(archive.next_member)
             if read is None:
                 break
-            # Read without the tar root prefix (issue #3574), then judged before
+            # Read without the tar root prefix, then judged before
             # the reserved decision, so an unrestorable member at the reserved
             # name is refused, not dropped.
             member = without_tar_root_prefix(read)
@@ -3546,7 +3486,7 @@ async def _archive_file_member_streams(
             if parts is not None:
                 yield member.name, parts
         # On the loop, which a thread would not spare: the sort holds the GIL.
-        # Every off-loop job of this walk is spool I/O (issue #4226).
+        # Every off-loop job of this walk is spool I/O.
         if (collision := paths.collision()) is not None:
             path, below = collision
             raise ArchiveUnreadableError(
@@ -3562,7 +3502,7 @@ async def _archive_file_member_streams(
 
 
 async def _drain_restorable_members(spool: Path, max_bytes: int) -> None:
-    """Walk the spooled ``tar.gz`` as restore does, discarding the bytes (#3237).
+    """Walk the spooled ``tar.gz`` as restore does, discarding the bytes.
 
     The same member stream and decompressed-size budget as ``restore_backup``, so
     the health check refuses exactly what a restore would: an unsafe or unreadable
@@ -3586,7 +3526,7 @@ async def _fileobj_parts(
     (bounded memory).
 
     Each read asks for at most what is left of the member, as
-    :func:`_member_parts` does (issue #3989). ``jobs`` are its archive's, so the
+    :func:`_member_parts` does. ``jobs`` are its archive's, so the
     archive's close follows a cancelled read.
     """
 
@@ -3604,7 +3544,7 @@ async def _put_file(client: S3Client, key: str, data: bytes | BinaryIO) -> None:
     """Write a file's ``data`` to ``key``: bytes in one PUT, a longer file in parts.
 
     The file is read once, from where it stands to its end, a part at a time and
-    each read off the loop, so it is never all in memory (issue #3365). A file
+    each read off the loop, so it is never all in memory. A file
     that ends within its first part goes out in one PUT too, as its bytes would:
     an extract writes thousands of small members, and a multipart upload costs
     three requests where a PUT costs one.
@@ -3659,15 +3599,16 @@ async def _write_backup_targz(
     """Write a self-contained ``tar.gz`` of the snapshot objects to ``spool``.
 
     Each body is written a chunk at a time as it arrives, so no more than a chunk
-    of it is held in memory, however large the object (issue #4816).
+    of it is held in memory, however large the object.
 
-    A #1944 poisoned key is left out, as hydrate leaves it out: its member would be
-    absolute, which the member rule refuses (issue #3574). So is a legacy
+    A legacy poisoned ``<snapshot>//.dir`` key (:func:`_is_poisoned_key_suffix`)
+    is left out, as hydrate leaves it out: its member would be
+    absolute, which the member rule refuses. So is a legacy
     non-canonical key, with a warning: the member rule refuses its name too.
 
     With ``max_bytes``, a tar longer than that is :class:`ArchiveTooLargeError`
-    (``_CappedTarGz``, issue #3859), and with ``max_entries``, one of more members
-    than that (issue #3932).
+    (``_CappedTarGz``), and with ``max_entries``, one of more members
+    than that.
     """
 
     archive = await _run_spool_writer(
@@ -3691,22 +3632,22 @@ async def _write_backup_targz(
             await jobs.run(archive.tar.addheader, info)
             async with aclosing(await client.get_object(obj.key)) as body:
                 async for chunk in body:
-                    # Past the listed size is left out, as ``addfile`` left it.
+                    # Past the listed size is left out, as ``addfile`` leaves it.
                     if part := chunk[:left]:
                         await jobs.run(archive.tar.fileobj.write, part)
                         left -= len(part)
             if left:
-                # What ``addfile`` raised on a body short of the listed size.
+                # What ``addfile`` raises on a body short of the listed size.
                 raise OSError("unexpected end of data")
             await jobs.run(archive.tar.addpadding, info)
-        # The end-of-archive marker, only once every member is in (issue #3859).
+        # The end-of-archive marker, only once every member is in.
         await jobs.run(archive.tar.close)
     finally:
         await jobs.close(archive)
 
 
 class _ObjectWorkingSetView(WorkingSetView):
-    """Pinned read-only view of a working set for the object adapter (issue #1966).
+    """Pinned read-only view of a working set for the object adapter.
 
     Acquires an active-reader lease on ``__aenter__``, capturing the snapshot prefix.
     All reads resolve against that pinned prefix; a concurrent publish cannot change
@@ -3743,7 +3684,7 @@ class _ObjectWorkingSetView(WorkingSetView):
         except BaseException:
             # The client's exit runs after the lease is taken, and a task cancel
             # still reaches it through the shield. No ``__aexit__`` follows a failed
-            # ``__aenter__``, so release the lease here (issue #3571).
+            # ``__aenter__``, so release the lease here.
             await self.__aexit__(None, None, None)
             raise
         return self
@@ -3781,8 +3722,8 @@ class _ObjectWorkingSetView(WorkingSetView):
         self, prefix: str, sub: str, rel_path: RelPath
     ) -> AsyncIterator[bytes]:
         # The stream takes a lease of its own on its first iteration, as the fs
-        # view's does (issue #3618): a stream left open past the view's exit would
-        # otherwise read a prefix nothing leases (issue #3670). A stream opened
+        # view's does: a stream left open past the view's exit would
+        # otherwise read a prefix nothing leases. A stream opened
         # but never iterated holds none. ``prefix`` is bound when the stream is
         # opened, as fs binds its pinned path. The lease is a bare acquire, taken
         # while the view's lease still pins ``prefix``, so the first iteration has
@@ -3790,7 +3731,7 @@ class _ObjectWorkingSetView(WorkingSetView):
         # be reclaimed and the stream raise ``NotFoundError``. A stream already
         # started may outlive the view and keeps ``prefix`` leased until it
         # finishes or is closed. The lease is released after the body and the
-        # client are closed, so nothing this stream opened outlives it (#3655).
+        # client are closed, so nothing this stream opened outlives it.
         self._storage._acquire_lease(prefix)
         try:
             async with shielded_exit(self._storage._client_factory()) as client:

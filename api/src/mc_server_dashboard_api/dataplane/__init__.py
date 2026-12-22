@@ -1,4 +1,4 @@
-"""The API-terminated HTTP data plane (epic #8, issue #106).
+"""The API-terminated HTTP data plane.
 
 The control plane only *triggers* a transfer; the bulk bytes of a working set
 ride this separate HTTP surface so a multi-GB hydrate/snapshot never blocks
