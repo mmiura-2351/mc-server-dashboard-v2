@@ -6,9 +6,9 @@
 // Authentication: the Worker credential travels as gRPC call metadata
 // ("authorization: Bearer <credential>"), not as a proto field — the Register
 // message carries no credential (CONTROL_PLANE.md Sections 2 and 4.1; the
-// credential is configuration, Section 6.1). Transport security (TLS/mTLS) sits
-// below this contract; the wiring layer builds the gRPC credentials (cmd/worker
-// dial).
+// credential is configuration, CONFIGURATION.md Section 6.1). Transport security
+// (TLS/mTLS) sits below this contract; the wiring layer builds the gRPC
+// credentials (cmd/worker dial).
 package controlplane
 
 import (
@@ -44,9 +44,9 @@ const authMetadataKey = "authorization"
 const MaxMessageBytes = 4*1024*1024 + 64*1024
 
 // MessageSizeDialOption sets MaxMessageBytes as the connection's gRPC send and
-// receive limit. gRPC-Go's defaults are 4 MiB to receive — 4 MiB of file plus
-// its envelope did not fit, and the refused Recv ended the whole Session — and
-// unlimited to send, which left the API's receive limit as the only bound.
+// receive limit. gRPC-Go's defaults are 4 MiB to receive, too small for 4 MiB of
+// file plus its envelope (a refused Recv ends the whole Session), and
+// math.MaxInt32 to send, which leaves the API's receive limit as the only bound.
 func MessageSizeDialOption() grpc.DialOption {
 	return grpc.WithDefaultCallOptions(
 		grpc.MaxCallRecvMsgSize(MaxMessageBytes),
@@ -58,14 +58,10 @@ func MessageSizeDialOption() grpc.DialOption {
 // RegisterAck (CONTROL_PLANE.md Section 4.1). Without it, an API that accepts the
 // stream but never acks would wedge the run loop until process shutdown: the run
 // loop blocks in RecvRegisterAck before it ever reaches the serve/heartbeat loop,
-// so nothing else can notice the stall or tear the stream down (issue #786). The
-// value is generous against a slow-but-live API yet far below any operator's
-// patience for a stuck Worker. There is no transport-timeout config knob today
-// (config.go carries none), and inventing one for an internal failsafe is not
-// warranted; it is a package var rather than a const only so tests can lower it.
-// The API ends a registration its database has not served within a third of it
-// (issue #4050), so it is pinned to proto/contract/control_plane_limits.json by a
-// test on each side.
+// so nothing else can notice the stall or tear the stream down. It is a package
+// var rather than a const only so tests can lower it. The API ends a
+// registration its database has not served within a third of it, so it is
+// pinned to proto/contract/control_plane_limits.json by a test on each side.
 var registerAckTimeout = 30 * time.Second
 
 // sendStallTimeout bounds how long a single stream.Send may block before the
@@ -74,8 +70,7 @@ var registerAckTimeout = 30 * time.Second
 // heartbeats cannot be sent; if the stall outlasts the API's heartbeat timeout
 // the watchdog kills the session. sendBounded wraps every Send with this
 // deadline so a stalled write surfaces as an error and triggers a reconnect
-// instead of a silent session kill (issue #1714). Package var so tests can
-// lower it.
+// instead of a silent session kill. Package var so tests can lower it.
 var sendStallTimeout = 10 * time.Second
 
 // Dialer opens a fresh Session stream per Dial, implementing session.Dialer.
@@ -99,7 +94,7 @@ func (d *Dialer) Dial(ctx context.Context) (session.Transport, error) {
 	// The stream rides a per-stream cancellable context, not the long-lived Run
 	// ctx directly, so Close can cancel it and unblock a Recv that is otherwise
 	// stranded — RecvCommand's stream.Recv ignores the ctx it is passed and waits
-	// only on this stream context (issue #786).
+	// only on this stream context.
 	streamCtx, cancel := context.WithCancel(ctx)
 	authCtx := metadata.AppendToOutgoingContext(streamCtx, authMetadataKey, "Bearer "+d.credential)
 
@@ -113,7 +108,7 @@ func (d *Dialer) Dial(ctx context.Context) (session.Transport, error) {
 
 // transport adapts one open Session stream to session.Transport.
 //
-// The per-call ctx on the Send methods is deliberately unused (issue #1709):
+// The per-call ctx on the Send methods is deliberately unused:
 // in gRPC-Go a stream send's blocking is governed by the stream-lifetime
 // context fixed at Dial, not a per-send deadline, and a small send "succeeds"
 // locally once buffered into the HTTP/2 transport regardless of any deadline —
@@ -126,12 +121,12 @@ func (d *Dialer) Dial(ctx context.Context) (session.Transport, error) {
 // connection is healthy, but the HTTP/2 flow-control window is full so Send
 // blocks indefinitely. sendBounded wraps every Send with an internal stall
 // watchdog (sendStallTimeout) that cancels the stream when a single send
-// exceeds the deadline, surfacing the stall as an error (issue #1714).
+// exceeds the deadline, surfacing the stall as an error.
 type transport struct {
 	stream controlplanev1.WorkerService_SessionClient
 	clock  session.Clock
 	// cancel tears down the per-stream context; Close calls it after CloseSend so
-	// an in-flight Recv returns instead of lingering (issue #786).
+	// an in-flight Recv returns instead of lingering.
 	cancel context.CancelFunc
 }
 
@@ -145,10 +140,10 @@ func (t *transport) SendRegister(_ context.Context, caps session.Capabilities) e
 				WorkerVersion: caps.WorkerVersion,
 				// held_servers advertises the working sets this Worker already holds,
 				// each with its generation, so the API skips a destructive hydrate on a
-				// same-worker restart only when the held generation is fresh (#763).
+				// same-worker restart only when the held generation is fresh.
 				HeldServers: mapHeldServers(caps.HeldServers),
 				// unheld_scratch_server_ids lists the scratch dirs that hold no working
-				// set; the API only checks them for a delete (#3794).
+				// set; the API only checks them for a delete.
 				UnheldScratchServerIds: caps.UnheldScratchServerIDs,
 				Capabilities: &controlplanev1.WorkerCapabilities{
 					Drivers:    mapDrivers(caps.Drivers),
@@ -169,11 +164,11 @@ func (t *transport) SendRegister(_ context.Context, caps session.Capabilities) e
 
 func (t *transport) RecvRegisterAck(_ context.Context) (session.RegisterAck, error) {
 	// Bound the wait: an API that opens the stream but never acks must not wedge
-	// the run loop forever (issue #786). The timer cancels the stream context,
+	// the run loop forever. The timer cancels the stream context,
 	// which unblocks the pending stream.Recv with a context error.
 	//
 	// settled decides which of the two paths owns the outcome when the ack lands
-	// exactly at the deadline (issue #2020): a tick already buffered in the timer
+	// exactly at the deadline: a tick already buffered in the timer
 	// channel cannot be retracted by Stop, and closing done does not stop the
 	// watcher from taking the deadline arm. Whichever path wins this single CAS
 	// wins the race — the watcher cancels only if it wins, and an ack that loses
@@ -230,8 +225,8 @@ func (t *transport) SendHeartbeat(_ context.Context) error {
 
 func (t *transport) SendCommandResult(_ context.Context, result session.CommandResult) error {
 	// held_generation rides alongside the result oneof rather than in it: it is not
-	// a command's OUTPUT but the Worker's declaration about its own local scratch
-	// (issue #2481), and it is carried through verbatim — nil stays absent, so a
+	// a command's OUTPUT but the Worker's declaration about its own local scratch,
+	// and it is carried through verbatim — nil stays absent, so a
 	// snapshot that GC'd the scratch or skipped its marker stamp declares nothing
 	// and the API keeps hydrating.
 	cr := &controlplanev1.CommandResult{Success: result.Success, HeldGeneration: result.HeldGeneration}
@@ -255,17 +250,16 @@ func (t *transport) SendCommandResult(_ context.Context, result session.CommandR
 	} else {
 		cr.Error = &controlplanev1.CommandError{
 			Code: mapErrorCode(result.ErrorCode),
-			// The message can quote a file name or a daemon's text (escapeText,
-			// issue #4604).
+			// The message can quote a file name or a daemon's text (escapeText).
 			Message: escapeText(result.ErrorMessage),
-			// FileAccessReason refines a FILE_ACCESS_DENIED failure (issue #548);
-			// it is UNSPECIFIED for every other code, the proto3 default.
+			// FileAccessReason refines a FILE_ACCESS_DENIED failure; it is
+			// UNSPECIFIED for every other code, the proto3 default.
 			FileAccessReason: mapFileAccessReason(result.FileAccessReason),
-			// SwapBegan is carried through verbatim (issue #4041): nil stays
-			// absent, which the API reads as "may have begun".
+			// SwapBegan is carried through verbatim: nil stays absent, which the
+			// API reads as "may have begun".
 			SwapBegan: result.SwapBegan,
-			// TransferFailureReason refines a TRANSFER_FAILED failure (issue
-			// #3976); it is UNSPECIFIED for every other code.
+			// TransferFailureReason refines a TRANSFER_FAILED failure; it is
+			// UNSPECIFIED for every other code.
 			TransferFailureReason: mapTransferFailureReason(result.TransferFailureReason),
 		}
 	}
@@ -286,7 +280,7 @@ func (t *transport) SendCommandResult(_ context.Context, result session.CommandR
 // it can carry text from outside the Worker, such as a Docker error body cut at
 // a byte limit, and gRPC refuses to marshal a proto string that is not valid
 // UTF-8 and ends the stream. The session sends a change whose send failed again
-// first on the next session (issue #3746), so a send must not fail on content.
+// first on the next session, so a send must not fail on content.
 func (t *transport) SendStatusChange(_ context.Context, event session.StatusEvent) error {
 	msg := &controlplanev1.WorkerMessage{
 		CorrelationId: uuid.New().String(),
@@ -319,7 +313,7 @@ func (t *transport) SendLogLine(_ context.Context, event session.LogEvent) error
 				ServerId: event.ServerID,
 				Event: &controlplanev1.Event_LogLine{
 					LogLine: &controlplanev1.LogLine{
-						// The game server's text (escapeText, issue #4466).
+						// The game server's text (escapeText).
 						Line:   escapeText(event.Line),
 						Stream: mapLogStream(event.Stream),
 					},
@@ -341,7 +335,7 @@ func (t *transport) SendMetrics(_ context.Context, event session.MetricsEvent) e
 	}
 	// Set even when empty: a set, empty list is "nobody online", unset is "not
 	// known". The driver lets no name through that is not valid UTF-8, which gRPC
-	// would refuse to marshal (issue #4985).
+	// would refuse to marshal.
 	if event.PlayerNamesKnown {
 		metrics.PlayerNames = &controlplanev1.PlayerNames{Names: event.PlayerNames}
 	}
@@ -379,8 +373,8 @@ func (t *transport) RecvCommand(_ context.Context) (session.Command, error) {
 
 // Close releases the stream. It half-closes the send direction first (CloseSend)
 // to signal a graceful end, then cancels the per-stream context so any in-flight
-// Recv returns instead of lingering on a half-closed-but-not-torn-down stream
-// (issue #786). The run loop discards the transport and dials a fresh stream on
+// Recv returns instead of lingering on a half-closed-but-not-torn-down stream.
+// The run loop discards the transport and dials a fresh stream on
 // every reconnect, so there is no path that wants the stream to outlive Close;
 // the cancel is therefore unconditional and immediate rather than a separate
 // teardown method.
@@ -409,10 +403,10 @@ func classify(err error) error {
 // sendBounded wraps stream.Send with a stall watchdog: if the send does not
 // complete within sendStallTimeout, the stream context is cancelled so the
 // blocked Send returns with a context error. This prevents a single backpressured
-// send from starving the heartbeat goroutine (issue #1714).
+// send from starving the heartbeat goroutine.
 //
 // settled decides which of the two paths owns the outcome when the send
-// completes exactly at the deadline (issue #2397): a tick already buffered in
+// completes exactly at the deadline: a tick already buffered in
 // the timer channel cannot be retracted by Stop, and closing done does not stop
 // the watchdog from taking the deadline arm. Whichever path wins this single CAS
 // wins the race — the watchdog cancels only if it wins, and a send that loses is
@@ -422,8 +416,7 @@ func classify(err error) error {
 //
 // A message over MaxMessageBytes is refused here, unsent, with
 // session.ErrMessageTooLarge: handing it to gRPC would end the stream — and with
-// it every server's commands on this Worker — on either side's size limit
-// (issue #3360).
+// it every server's commands on this Worker — on either side's size limit.
 func (t *transport) sendBounded(msg *controlplanev1.WorkerMessage) error {
 	if size := proto.Size(msg); size > MaxMessageBytes {
 		return fmt.Errorf("%w: %d bytes encoded, the limit is %d", session.ErrMessageTooLarge, size, MaxMessageBytes)
@@ -477,7 +470,7 @@ func mapDrivers(names []string) []controlplanev1.ExecutionDriverKind {
 }
 
 // mapHeldServers translates the held working sets to the wire HeldServer messages
-// the API reads on Register (issue #763).
+// the API reads on Register.
 func mapHeldServers(held []session.HeldServer) []*controlplanev1.HeldServer {
 	out := make([]*controlplanev1.HeldServer, 0, len(held))
 	for _, h := range held {
@@ -525,9 +518,9 @@ func mapErrorCode(code session.CommandErrorCode) controlplanev1.CommandErrorCode
 	}
 }
 
-// mapFileAccessReason translates the domain file-access reason to the wire enum
-// (issue #548). The zero value (and any unrecognized value) maps to UNSPECIFIED,
-// the generic path denial.
+// mapFileAccessReason translates the domain file-access reason to the wire enum.
+// The zero value (and any unrecognized value) maps to UNSPECIFIED, the generic
+// path denial.
 func mapFileAccessReason(reason session.FileAccessReason) controlplanev1.FileAccessReason {
 	switch reason {
 	case session.FileAccessReasonIsADirectory:
@@ -544,7 +537,7 @@ func mapFileAccessReason(reason session.FileAccessReason) controlplanev1.FileAcc
 }
 
 // mapTransferFailureReason translates the domain transfer-failure reason to the
-// wire enum (issue #3976). The zero value maps to UNSPECIFIED.
+// wire enum. The zero value maps to UNSPECIFIED.
 func mapTransferFailureReason(reason session.TransferFailureReason) controlplanev1.TransferFailureReason {
 	switch reason {
 	case session.TransferFailureReasonMemberNameRefused:
@@ -574,7 +567,7 @@ func mapServerState(state string) controlplanev1.ServerState {
 		return controlplanev1.ServerState_SERVER_STATE_CRASHED
 	case "unknown":
 		// The Worker cannot currently confirm the instance's fate: it neither
-		// observed a clean exit nor can it see the process (issue #2474). Without
+		// observed a clean exit nor can it see the process. Without
 		// this case the name falls through to UNSPECIFIED, which the API ingest
 		// drops — leaving the row asserting a staler state as fact.
 		return controlplanev1.ServerState_SERVER_STATE_UNKNOWN
@@ -667,7 +660,7 @@ func toCommand(cmd *controlplanev1.ApiCommand) session.Command {
 	return out
 }
 
-// toFileEdits maps a launch's wire edits onto the domain ones (issue #3271).
+// toFileEdits maps a launch's wire edits onto the domain ones.
 func toFileEdits(edits []*controlplanev1.EditFile) []session.FileEdit {
 	if len(edits) == 0 {
 		return nil
@@ -681,8 +674,7 @@ func toFileEdits(edits []*controlplanev1.EditFile) []session.FileEdit {
 
 // toFileListing maps the domain listing onto the wire FileListing message. Each
 // name is escaped first (escapeText): a name is bytes, and gRPC refuses to
-// marshal a proto string that is not valid UTF-8 and ends the stream (issue
-// #4586).
+// marshal a proto string that is not valid UTF-8 and ends the stream.
 func toFileListing(listing *session.FileListing) *controlplanev1.FileListing {
 	entries := make([]*controlplanev1.FileEntry, 0, len(listing.Entries))
 	for _, e := range listing.Entries {
@@ -745,9 +737,8 @@ func driverName(kind controlplanev1.ExecutionDriverKind) string {
 }
 
 // launchModeName maps the wire LaunchMode enum to the launch-mode name the
-// instancemanager consumes (issue #305). UNSPECIFIED maps to the empty name,
-// which the manager treats as the historical JAR launch — so a command from an
-// API that does not set the field behaves exactly as before.
+// instancemanager consumes. UNSPECIFIED maps to the empty name, which the
+// manager launches as a JAR.
 func launchModeName(mode controlplanev1.LaunchMode) string {
 	switch mode {
 	case controlplanev1.LaunchMode_LAUNCH_MODE_JAR:
