@@ -73,7 +73,8 @@ make_fixture() {
 	git -C "$dir" config user.name "Test"
 	printf '#!/bin/sh\necho "$*" > "${MOCK_PREFLIGHT_ARGS:-/dev/null}"\n' > "$dir/scripts/deploy_preflight.sh"
 	chmod +x "$dir/scripts/deploy_preflight.sh"
-	cp "$SCRIPTS_DIR/compose_project.sh" "$SCRIPTS_DIR/api_url.sh" "$SCRIPTS_DIR/deploy_ref.sh" "$dir/scripts/"
+	cp "$SCRIPTS_DIR/compose_project.sh" "$SCRIPTS_DIR/api_url.sh" "$SCRIPTS_DIR/deploy_ref.sh" \
+		"$SCRIPTS_DIR/deploy_status.sh" "$dir/scripts/"
 	printf 'name: mcsd\nservices: {}\n' > "$dir/compose.yaml"
 	printf 'API_HTTP_PORT=8000\n' > "$dir/.env"
 	echo v1 > "$dir/api/main.py"
@@ -181,6 +182,18 @@ run_update() {
 	local base="$1"
 	shift
 	run_script "$base" "$UPDATE_SCRIPT" "$@"
+}
+
+# Run `make status` in a fixture, outside the enclosing gate's make so it is not
+# that make's sub-make. Captures stdout+stderr in `output`.
+#   run_status <base>
+run_status() {
+	local base="$1"
+	output="$(
+		cd "$base/repo" || exit 99
+		env -u MAKEFLAGS -u MAKELEVEL PATH="$base/bin:$PATH" MOCK_LOG="$base/docker.log" \
+			make -f "$MAKEFILE" status 2>&1
+	)"
 }
 
 head_sha()  { git -C "$1/repo" rev-parse HEAD; }
@@ -357,6 +370,9 @@ echo "=== deploy stamp semantics (update.sh / deploy.sh) ==="
 		fail_test "failed compose up: health record survived as '$(health_of "$base")'"
 	fi
 	assert_output_contains "failed compose up: says what it cleared" "$STAMP"
+	run_status "$base"
+	assert_output_contains "failed compose up: make status says the deployed revision is unknown" \
+		"Deployed: unknown (no usable $STAMP)"
 
 	# ... and the next run rebuilds everything off that cleared stamp.
 	run_update "$base"
@@ -382,6 +398,11 @@ echo "=== deploy stamp semantics (update.sh / deploy.sh) ==="
 		fail_test "failed build: expected a non-zero exit, got 0 -- $output"
 	fi
 	assert_stamp "$base" "$seed" "failed build: the still-running revision stays stamped"
+	# The update moved the checkout before the build failed: HEAD is the new
+	# commit, and the stack still runs the stamped one.
+	run_status "$base"
+	assert_output_contains "failed build: make status names the stamped revision, not HEAD" \
+		"Deployed: main at ${seed:0:7} (${seed:0:7}), post-deploy healthcheck ok"
 	rm -rf "$base"
 }
 
@@ -719,12 +740,17 @@ done
 # --- 20. A release tag on the stamped commit still rebuilds every component --
 # The stack runs the tag's commit already, deployed from main and verified, so
 # its images carry a bare SHA as their version. Deploying the tag rebuilds all
-# three, the relay and the worker with the tag as their version.
+# three, the relay and the worker with the tag as their version. Until then
+# `make status` reads that stack as main's, not as the release.
 {
 	base="$(make_fixture)"
-	seed_stamp "$base" "$(head_sha "$base")"
+	seed="$(head_sha "$base")"
+	seed_stamp "$base" "$seed"
 	git -C "$base/repo" tag -a v0.1.0 -m v0.1.0
 	git -C "$base/repo" push -q origin v0.1.0
+	run_status "$base"
+	assert_output_contains "tag on the stamped commit: make status reads the stack as main's" \
+		"Deployed: main at v0.1.0 (${seed:0:7}), post-deploy healthcheck ok"
 	run_update "$base" REF=v0.1.0
 
 	if [ "$exit_code" -eq 0 ]; then
@@ -773,9 +799,11 @@ done
 # --- 22. A release builds with its own tag as VERSION, not git describe's -----
 # Two tags on one commit: `git describe` names the newer, v0.1.0, but the deploy
 # is of v0.1.0-rc.1. The tagger dates are pinned so the order is not a race.
+# `make status` names the release deployed too.
 {
 	base="$(make_fixture)"
-	seed_stamp "$base" "$(head_sha "$base")"
+	seed="$(head_sha "$base")"
+	seed_stamp "$base" "$seed"
 	GIT_COMMITTER_DATE="2026-12-01T00:00:00Z" git -C "$base/repo" tag -a v0.1.0-rc.1 -m v0.1.0-rc.1
 	GIT_COMMITTER_DATE="2026-12-02T00:00:00Z" git -C "$base/repo" tag -a v0.1.0 -m v0.1.0
 	git -C "$base/repo" push -q origin v0.1.0-rc.1 v0.1.0
@@ -789,6 +817,9 @@ done
 				fail_test "two tags on one commit: ${component} is not built with VERSION=v0.1.0-rc.1 -- $docker_log" ;;
 		esac
 	done
+	run_status "$base"
+	assert_output_contains "two tags on one commit: make status names v0.1.0-rc.1" \
+		"Deployed: v0.1.0-rc.1 (${seed:0:7}), post-deploy healthcheck ok"
 	rm -rf "$base"
 }
 
@@ -883,6 +914,9 @@ hotfix_release() {
 				fail_test "hotfix tag v0.1.1: ${component} is not built with VERSION=v0.1.1 -- $docker_log" ;;
 		esac
 	done
+	run_status "$base"
+	assert_output_contains "hotfix tag v0.1.1: make status names v0.1.1" \
+		"Deployed: v0.1.1 (${hotfix_sha:0:7}), post-deploy healthcheck ok"
 	rm -rf "$base"
 }
 
