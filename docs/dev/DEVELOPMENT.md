@@ -191,9 +191,10 @@ cd api && uv run lint-imports   # just the import contracts
 Each bounded context with a `domain` and an `application` carries its own
 contracts — a layered contract (`domain ← application ← api`) plus
 forbidden-import contracts that keep `adapters` out of `domain` /
-`application` and keep contexts independent of each other; a new context adds
-its own. The servers contract leaves out `audit`, so the servers `application`
-imports the audit `domain`. `storage` has no `application` and no layered
+`application` and keep that `domain` and `application` from importing another
+context; a new context adds its own. The `api` and `adapters` packages may
+import another context. The servers contract leaves out `audit`, so the
+servers `application` imports the audit `domain`. `storage` has no `application` and no layered
 contract: its contracts keep its `adapters` and the other contexts out of its
 `domain` and `integrity`, and no contract covers imports between those two.
 `dataplane` has only an `api` package and no contract. One more contract keeps
