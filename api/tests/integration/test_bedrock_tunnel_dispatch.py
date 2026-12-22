@@ -43,6 +43,7 @@ from mc_server_dashboard_api.community.domain.value_objects import (
 )
 from mc_server_dashboard_api.community.domain.value_objects import CommunityName
 from mc_server_dashboard_api.core.adapters.database import create_session_factory
+from mc_server_dashboard_api.fleet.adapters import relay_server
 from mc_server_dashboard_api.fleet.adapters.control_plane import (
     ControlPlaneState,
     GrpcControlPlane,
@@ -791,6 +792,36 @@ async def test_register_retries_reopen_after_its_listing_failed(
     )
 
     await restarted.relay_registers()
+    assert restarted.queue_empty()
+    await restarted.relay_registers()
+
+    _assert_reopened_with_fresh_token(restarted, server_id, old_token)
+
+
+async def test_register_returns_when_its_reopen_runs_out_of_time(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The first Register's reopen stalls past the time Register gives it, as
+    # on a slow database. That Register must still answer the relay before
+    # the relay's deadline, and the relay's next Register must send the open.
+    restarted, server_id, old_token = await _restarted_after_resync(engine)
+    read = SqlAlchemyServerRepository.get_by_id
+    stalled = asyncio.Event()
+
+    async def first_read_stalls(
+        self: SqlAlchemyServerRepository, server_id: ServerId
+    ) -> Server | None:
+        if not stalled.is_set():
+            stalled.set()
+            await asyncio.Event().wait()
+        return await read(self, server_id)
+
+    monkeypatch.setattr(SqlAlchemyServerRepository, "get_by_id", first_read_stalls)
+
+    with monkeypatch.context() as budget:
+        budget.setattr(relay_server, "_REOPEN_BUDGET_SECONDS", 0.2)
+        await asyncio.wait_for(restarted.relay_registers(), 5)
+    assert stalled.is_set()
     assert restarted.queue_empty()
     await restarted.relay_registers()
 
