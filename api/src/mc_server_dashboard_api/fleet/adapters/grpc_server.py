@@ -1405,8 +1405,9 @@ def _bind_port(
     ``grpc.ssl_server_credentials`` (no client-cert verification — M1 ships
     server-side TLS only; the Worker credential authenticates the Worker). With
     neither, ``insecure`` must be true and the listener binds plaintext with a
-    loud startup WARNING for local/dev. The required-unless-insecure rule itself
-    is enforced upstream at the edge (app factory), mirroring the Worker.
+    loud startup WARNING, for local development, a TLS-terminating proxy, or a
+    private network of first-party services. The required-unless-insecure rule
+    itself is enforced upstream at the edge (app factory), mirroring the Worker.
     """
 
     if cert_file is not None and key_file is not None:
@@ -1419,7 +1420,11 @@ def _bind_port(
         return
     _LOG.warning(
         "control-plane gRPC server bound WITHOUT TLS (control.tls.insecure=true); "
-        "use only for local development"
+        "use only for local development, behind a TLS-terminating proxy, or on a "
+        "private network whose only members are first-party services with the gRPC "
+        "port unpublished, such as the shipped compose stack's; a Worker on another "
+        "host needs TLS first: on this listener (control.tls.cert_file/key_file) "
+        "or at a proxy it dials"
     )
     server.add_insecure_port(address)
 
