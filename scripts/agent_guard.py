@@ -385,26 +385,39 @@ def flag_values(args: list[str], flags: tuple[str, ...]) -> list[str]:
 
 
 def command_words(args: list[str]) -> list[int]:
-    """Where the words that name a ``gh`` call's command stand in ``args``.
+    """Where the words that name a ``gh`` call's command stand in ``args``: a
+    command or a group such as ``issue``, then a command of that group.
 
-    They are the words before any ``--`` that are neither a flag nor a flag's
-    value, so flags may stand before and between them. gh finds its command
-    before it knows the command's flags, so a ``-x`` or ``--name`` takes the
-    next word as its value, unless it is ``--help``. Any other word that starts
-    with ``-``, such as ``-Ro/r``, ``-R=o/r`` or ``--repo=o/r``, is a flag alone.
+    gh finds each word in turn, as the first word before any ``--`` that is
+    neither a flag nor a flag's value, and it reads all the words again for the
+    second, the first word left out. So flags may stand before and between the
+    words. gh knows only the flags of what it has found so far, so a ``-x`` or
+    ``--name`` takes the next word as its value, unless it is ``--help``, or
+    ``--version`` while gh looks for the first word. gh counts the two characters
+    of ``-x`` in bytes, so ``-é`` is a flag alone, as is any other word that
+    starts with ``-``, such as ``-Ro/r``, ``-R=o/r`` or ``--repo=o/r``.
     """
-    positions = []
-    index = 0
-    while index < len(args) and args[index] != "--":
-        arg = args[index]
-        if not arg.startswith("-"):
-            if arg:
-                positions.append(index)
-        elif "=" not in arg and arg != "--help":
-            if len(arg) == 2 or arg.startswith("--"):
-                index += 1
-        index += 1
-    return positions
+
+    def first(indices: list[int], alone: tuple[str, ...]) -> int | None:
+        rest = iter(indices)
+        for index in rest:
+            arg = args[index]
+            if arg == "--":
+                return None
+            if not arg.startswith("-"):
+                if arg:
+                    return index
+            elif "=" not in arg and arg not in alone:
+                if arg.startswith("--") or (len(arg) == 2 and arg.isascii()):
+                    next(rest, None)
+        return None
+
+    group = first(list(range(len(args))), ("--help", "--version"))
+    if group is None:
+        return []
+    others = [index for index in range(len(args)) if index != group]
+    command = first(others, ("--help",))
+    return [group] if command is None else [group, command]
 
 
 def adds_approved(args: list[str]) -> bool:
