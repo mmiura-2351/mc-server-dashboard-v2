@@ -2810,7 +2810,7 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > up` recreates it. That is what makes the order below safe.
 >
 > **Primary path — `scripts/pg_major_upgrade.sh`.** Three commands, from the repo
-> root, on a clean `main`, with the old stack still up:
+> root, on a clean tree, with the old stack still up:
 >
 > ```sh
 > ./scripts/deploy_ref.sh <REF>    # 1. how you obtain the script and the new image
@@ -2824,7 +2824,9 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > reports `nothing to do` and tells you to take the new revision. It is
 > safe in either order for the *data* — see the paragraph above. That sequence
 > is the same on every upgrade, major or not: step 2 is a no-op when nothing is
-> pending.
+> pending. Step 1 checks out a hotfix tag, which origin/main does not contain,
+> on a detached HEAD ("Deploying a release" above). Step 2 accepts that
+> checkout, as it accepts `main`, and refuses any other.
 >
 > **Already ran step 1, or brought the stack up?** Nothing is lost either
 > way. Step 1 on its own leaves the running stack exactly as it was — pick the
@@ -2846,7 +2848,9 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > `MCSD_ALLOW_PRIMARY_BRANCH=1` is not optional on the first line: this repo's
 > post-checkout hook silently restores the primary checkout to `main`
 > ([`AGENTS.md`](AGENTS.md) Section 1), which would put `postgres:18` straight
-> back and start it on the 17 data.
+> back and start it on the 17 data. After a hotfix tag, go back with
+> `MCSD_ALLOW_PRIMARY_BRANCH=1 git checkout <the tag>` instead of `git checkout
+> main`: step 2 would then run against `main`, not the hotfix.
 >
 > It refuses unless an upgrade is actually pending (so re-running after a
 > successful one is a no-op), refuses unless the running `db` container is still
