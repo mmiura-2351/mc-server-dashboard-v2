@@ -309,11 +309,14 @@ class _Harness:
             bedrock_tunnel_reopener=self.syncer,
         )
 
-    def restart(self) -> _Harness:
+    async def restart(self) -> _Harness:
         """The process after an API restart: the same Worker stream and
-        database, but no relay registered and no token known. Its clock starts
-        later, so its writes are fresher than this one's (the #216 guard)."""
+        database, but no relay registered and no token known. The Worker's
+        servers are left ``unknown``, as the old process leaves them when the
+        Worker's session ends, until its resync reports them again. The new
+        clock starts later, so its writes are fresher (the #216 guard)."""
 
+        await self.sink.mark_worker_servers_unknown(worker_id=str(self.worker_id))
         return _Harness(
             self.engine,
             worker_id=self.worker_id,
@@ -519,9 +522,11 @@ async def test_api_restart_convergence_mints_fresh_and_redispatches(
 
     # A fresh process: same control-plane stream, but a brand-new (empty)
     # token table -- the API forgot what it had minted -- and the relay has
-    # registered with it before the Worker's resync.
-    restarted = harness.restart()
+    # registered with it before the Worker's resync, so it finds no server
+    # observed running to reopen.
+    restarted = await harness.restart()
     await restarted.relay_registers()
+    assert restarted.queue_empty()
     await restarted.record(server_id=server_id, state="running")
 
     message = await harness.queue.get()
@@ -549,7 +554,7 @@ async def test_relay_register_after_resync_reopens_live_tunnel(
     await harness.record(server_id=server_id, state="running")
     first_token = (await harness.queue.get()).api_command.open_bedrock_tunnel.token
 
-    restarted = harness.restart()
+    restarted = await harness.restart()
     await restarted.record(server_id=server_id, state="running")
     assert restarted.queue_empty()
     await restarted.relay_registers()
@@ -581,7 +586,7 @@ async def test_worker_reconnect_after_reopen_resends_same_token(
     await harness.record(server_id=server_id, state="running")
     await harness.queue.get()
 
-    restarted = harness.restart()
+    restarted = await harness.restart()
     await restarted.record(server_id=server_id, state="running")
     await restarted.relay_registers()
     reopened = restarted.queue.get_nowait().api_command.open_bedrock_tunnel.token
