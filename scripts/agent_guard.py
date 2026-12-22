@@ -385,17 +385,18 @@ def flag_values(args: list[str], flags: tuple[str, ...]) -> list[str]:
 
 
 def command_words(args: list[str]) -> list[int]:
-    """Where the words that name a ``gh`` call's command stand in ``args``: a
-    command or a group such as ``issue``, then a command of that group.
+    """Where the first two words of a ``gh`` call that are neither a flag nor a
+    flag's value stand in ``args``. When the first names a group such as
+    ``issue``, the second names a command of that group.
 
-    gh finds each word in turn, as the first word before any ``--`` that is
-    neither a flag nor a flag's value, and it reads all the words again for the
-    second, the first word left out. So flags may stand before and between the
-    words. gh knows only the flags of what it has found so far, so a ``-x`` or
-    ``--name`` takes the next word as its value, unless it is ``--help``, or
-    ``--version`` while gh looks for the first word. gh counts the two characters
-    of ``-x`` in bytes, so ``-é`` is a flag alone, as is any other word that
-    starts with ``-``, such as ``-Ro/r``, ``-R=o/r`` or ``--repo=o/r``.
+    gh finds each word in turn, as the first such word before any ``--``, and it
+    reads all the words again for the second, the first word left out. So flags
+    may stand before and between the words. gh knows only the flags of what it
+    has found so far, so a ``-x`` or ``--name`` takes the next word as its value,
+    unless it is ``--help``, or ``--version`` while gh looks for the first word.
+    gh counts the two characters of ``-x`` in bytes, so ``-é`` is a flag alone,
+    as is any other word that starts with ``-``, such as ``-Ro/r``, ``-R=o/r`` or
+    ``--repo=o/r``.
     """
 
     def first(indices: list[int], alone: tuple[str, ...]) -> int | None:
