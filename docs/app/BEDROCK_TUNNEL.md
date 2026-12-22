@@ -364,11 +364,17 @@ holds relay resources through up to five phases, each bounded by
 handshake stream, reading the `TunnelHello`, the `ValidateBedrockTunnel` RPC,
 writing the ack, and, on a rejection, waiting for the Worker to close its side
 of the stream (Section 4). That is up to about 25 s, and a parseable
-`TunnelHello` drives a `ValidateBedrockTunnel` RPC to the API, so an uncapped
-listener would let one source IP burn relay TLS work and amplify RPCs against
-the API indefinitely.
+`TunnelHello` drives a `ValidateBedrockTunnel` RPC to the API, so the cap
+bounds how many of these windows one source IP can hold at once, and with them
+how many of these RPCs it can have in flight.
 The slot covers only the pre-auth window: it is released once the handshake
 resolves either way, so long-lived accepted tunnels do not count against it.
+The cap does not bound the QUIC/TLS handshake work a source IP costs the relay.
+quic-go's `Accept` returns a connection only once its QUIC/TLS handshake has
+completed, and the relay takes the slot after that, so a connection over the
+cap goes through the full handshake and is only then closed. Here the QUIC
+listener differs from the TCP tunnel listener, which takes the slot before it
+runs the TLS handshake and closes an over-cap connection without one.
 
 ## 9. Configuration
 
