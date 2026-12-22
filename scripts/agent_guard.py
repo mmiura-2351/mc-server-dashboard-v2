@@ -384,19 +384,21 @@ def flag_values(args: list[str], flags: tuple[str, ...]) -> list[str]:
     return values
 
 
-def command_words(args: list[str]) -> list[int]:
+def command_words(args: list[str]) -> list[list[int]]:
     """Where the first two words of a ``gh`` call that are neither a flag nor a
-    flag's value stand in ``args``. When the first names a group such as
-    ``issue``, the second names a command of that group.
+    flag's value stand in ``args``, once for each way gh may read them. When the
+    first names a group such as ``issue``, the second names a command of that
+    group.
 
     gh finds each word in turn, as the first such word before any ``--``, and it
     reads all the words again for the second, the first word left out. So flags
     may stand before and between the words. gh knows only the flags of what it
     has found so far, so a ``-x`` or ``--name`` takes the next word as its value,
-    unless it is ``--help``, or ``--version`` while gh looks for the first word.
-    gh counts the two characters of ``-x`` in bytes, so ``-é`` is a flag alone,
-    as is any other word that starts with ``-``, such as ``-Ro/r``, ``-R=o/r`` or
-    ``--repo=o/r``.
+    unless it is ``--help``, or ``--version`` while gh looks for the first word
+    and the environment variable ``GH_COBRA`` is empty. The guard cannot know
+    that variable, so it reads that ``--version`` both ways. gh counts the two
+    characters of ``-x`` in bytes, so ``-é`` is a flag alone, as is any other
+    word that starts with ``-``, such as ``-Ro/r``, ``-R=o/r`` or ``--repo=o/r``.
     """
 
     def first(indices: list[int], alone: tuple[str, ...]) -> int | None:
@@ -413,23 +415,29 @@ def command_words(args: list[str]) -> list[int]:
                     next(rest, None)
         return None
 
-    group = first(list(range(len(args))), ("--help", "--version"))
-    if group is None:
-        return []
-    others = [index for index in range(len(args)) if index != group]
-    command = first(others, ("--help",))
-    return [group] if command is None else [group, command]
+    readings: list[list[int]] = []
+    for root in (("--help", "--version"), ("--help",)):
+        reading = []
+        group = first(list(range(len(args))), root)
+        if group is not None:
+            others = [index for index in range(len(args)) if index != group]
+            command = first(others, ("--help",))
+            reading = [group] if command is None else [group, command]
+        if reading not in readings:
+            readings.append(reading)
+    return readings
 
 
-def adds_approved(args: list[str]) -> bool:
-    words = [args[index] for index in command_words(args)]
+def adds_approved(args: list[str], command: list[int]) -> bool:
+    """Whether ``args``, its command words at ``command``, adds ``approved``."""
+    words = [args[index] for index in command]
     if words[:1] and words[0] in ("issue", "pr") and words[1:2]:
         if words[1] in ("create", "new", "edit"):
             for value in flag_values(args, LABEL_FLAGS):
                 if APPROVED in (label.strip().lower() for label in value.split(",")):
                     return True
     if words[:1] == ["api"]:
-        for value in api_call(args)[1]:
+        for value in api_call(args, command[0])[1]:
             key, _, label = value.partition("=")
             if key.startswith("labels") and label.strip().lower() == APPROVED:
                 return True
@@ -498,12 +506,13 @@ def label_refusal(
     return None
 
 
-def api_call(args: list[str]) -> tuple[list[str], list[str], list[str]]:
-    """The methods, field values and positional arguments of a ``gh api`` call,
-    read as gh reads its flags. The first positional argument is the endpoint.
+def api_call(args: list[str], api: int) -> tuple[list[str], list[str], list[str]]:
+    """The methods, field values and positional arguments of a ``gh api`` call
+    whose command word is ``args[api]``, read as gh reads its flags. The first
+    positional argument is the endpoint.
 
-    gh reads every word of the call but the command word ``api``, so a flag
-    before that word counts too. It takes a flag's value from the next word
+    gh reads every word of the call but the command word, so a flag before that
+    word counts too. It takes a flag's value from the next word
     (``-X GET``), attached to the flag (``-XGET``, ``-ftitle=x``), after ``=``
     (``-X=GET``, ``--method=GET``), or after other shorthands in one word
     (``-iX GET``, ``-if title=x``). A word that is the value of another flag, as
@@ -511,8 +520,7 @@ def api_call(args: list[str]) -> tuple[list[str], list[str], list[str]]:
     after ``--`` is an argument.
     """
     methods, fields, positionals = [], [], []
-    command = command_words(args)[0]
-    rest = iter(args[:command] + args[command + 1 :])
+    rest = iter(args[:api] + args[api + 1 :])
     for arg in rest:
         if arg == "--":
             positionals += rest
@@ -546,12 +554,13 @@ def api_call(args: list[str]) -> tuple[list[str], list[str], list[str]]:
     return methods, fields, positionals
 
 
-def creates_issue(args: list[str]) -> bool:
-    words = [args[index] for index in command_words(args)]
+def creates_issue(args: list[str], command: list[int]) -> bool:
+    """Whether ``args``, its command words at ``command``, creates an issue."""
+    words = [args[index] for index in command]
     if words[:2] in (["issue", "create"], ["issue", "new"]):
         return True
     if words[:1] == ["api"]:
-        methods, fields, positionals = api_call(args)
+        methods, fields, positionals = api_call(args, command[0])
         methods = [method.upper() for method in methods]
         # gh sends the last method named, and the fields of a GET as query
         # parameters, so a call that names only GET creates nothing.
@@ -598,12 +607,13 @@ def decide(
             except ValueError:
                 pass
     for args in calls:
-        if adds_approved(args):
-            reason = label_refusal(args, is_subagent, named)
-            if reason:
-                return reason
-        if is_subagent and creates_issue(args):
-            return SUBAGENT_REASON
+        for command in command_words(args):
+            if adds_approved(args, command):
+                reason = label_refusal(args, is_subagent, named)
+                if reason:
+                    return reason
+            if is_subagent and creates_issue(args, command):
+                return SUBAGENT_REASON
     return None
 
 
