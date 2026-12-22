@@ -2091,6 +2091,8 @@ export const ja: Record<TranslationKey, string> = {
   "admin.workers.colLoad": "負荷",
   "admin.workers.colResources": "リソース",
   "admin.workers.colHeartbeat": "ハートビート",
+  "admin.workers.apiVersion": "APIのバージョン: {version}",
+  "admin.workers.otherRelease": "APIと別のリリース",
   "admin.workers.cpuCores": "c",
   "admin.workers.drain": "ドレイン",
   "admin.workers.undrain": "ドレイン解除",
