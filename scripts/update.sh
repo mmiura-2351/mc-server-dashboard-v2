@@ -91,7 +91,7 @@ build_worker=0
 
 head_sha="$(git rev-parse HEAD)"
 
-# The version the relay and worker builds stamp. A release's is its tag: `git
+# The version every component's build stamps. A release's is its tag: `git
 # describe` names the newest tag on the commit, which can be another one.
 if [ "$ref" = "main" ]; then
 	build_version="$(git describe --tags --always 2>/dev/null || echo 0.0.0-dev)"
@@ -230,7 +230,7 @@ project="$(scripts/compose_project.sh)"
 
 if [ "$build_api" -eq 1 ]; then
 	echo "update: building api..."
-	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host -t ${project}-api:dev -f api/Dockerfile ."
+	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-api:dev -f api/Dockerfile ."
 fi
 
 if [ "$build_relay" -eq 1 ]; then
