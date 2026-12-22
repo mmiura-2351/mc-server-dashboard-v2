@@ -3705,9 +3705,10 @@ was recreated:
   30 s with jitter, and its first status resync has reported each server it
   runs `running` again
   ([`../app/CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 4.1). And the
-  relay has registered with the new API process, which it does every 60 s.
-  Nothing diverges for a server the worker still runs, so the reconciler sends
-  it nothing.
+  relay has registered with the new API process, which it does every 60 s, or
+  as soon as its connection is back when a registration failed during the
+  outage. The reconciler skips the server while its worker is not connected,
+  and once the resync reports it `running` there is nothing to send it.
 - **`worker`** (any update that recreates it). Its servers go down. Players in
   a game through the relay drop when the old worker stops. When its session
   ends, the API marks its servers `observed=unknown`, and from then until each
@@ -3738,13 +3739,13 @@ The grace is per-action:
   first dispatch and spawning a duplicate live instance on another worker, so
   it is **not** safe to shorten on these paths.
 
-Players can see a server offline while its Minecraft container still runs in two
-cases. While the server's worker is not connected, the relay answers it stopped
-whatever its state, and the reconciler restarts nothing until the worker is
-back. And when the boot sweep failed to stop and remove a server's container,
-the resync sends no report for it, so it keeps the `unknown` the end of the
-worker's session left. The reconciler's start, sent once the grace has passed,
-is refused (`UNAVAILABLE`) for as long as that container runs
+A server whose Minecraft container still runs can read offline in other cases
+too. Whenever the server's worker is not connected, the relay answers it
+stopped whatever its state, and the reconciler restarts nothing until the worker
+is back. And a server whose container the boot sweep could not stop and remove
+gets no report in the resync, so it keeps the `unknown` the end of the worker's
+session left. The reconciler's start, sent once the grace has passed, is refused
+(`UNAVAILABLE`) for as long as that container runs
 ([`../app/CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 7).
 
 The stop side waits too. A server whose stop intent stands but which is still
