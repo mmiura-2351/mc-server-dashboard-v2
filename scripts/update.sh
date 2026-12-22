@@ -60,9 +60,26 @@ fi
 # to the update.sh it checked out, on every run: bash reads a script from the
 # file it opened as it goes, so a run that went on would finish with the steps
 # of the revision it moved away from. The hand-off sets MCSD_DEPLOY_CHECKED_OUT
-# to the commit it moved to, and a run that finds it set starts at step 3, with
-# REF, FORCE and the rest of the environment as they were.
-if [ -z "${MCSD_DEPLOY_CHECKED_OUT:-}" ]; then
+# to <commit>:<pid>, the commit it moved to and its own PID, which exec keeps.
+# The run it starts finds its own PID there and the commit at HEAD, and starts
+# at step 3, with REF, FORCE and the rest of the environment as they were.
+#
+# A value with another PID, such as an export or a make variable, is ignored
+# with a warning, and every check runs. Its own PID with another commit at HEAD
+# stops the run instead, since running step 2 again would hand off again.
+checked_out=""
+if [ -n "${MCSD_DEPLOY_CHECKED_OUT:-}" ]; then
+	if [ "${MCSD_DEPLOY_CHECKED_OUT##*:}" != "$$" ]; then
+		echo "update: WARNING -- ignoring MCSD_DEPLOY_CHECKED_OUT=${MCSD_DEPLOY_CHECKED_OUT}, which only this script's hand-off sets." >&2
+	elif [ "${MCSD_DEPLOY_CHECKED_OUT%:*}" = "$(git rev-parse HEAD 2> /dev/null)" ]; then
+		checked_out=1
+	else
+		echo "update: ERROR -- handed off at ${MCSD_DEPLOY_CHECKED_OUT%:*}, but the checkout is no longer there." >&2
+		exit 1
+	fi
+fi
+
+if [ -z "$checked_out" ]; then
 	# ── 1. Resolve the ref, then preflight ───────────────────────────────────
 	# The rollback guard and the preflight check the commit the ref resolves
 	# to, and step 2 moves the checkout to that same commit.
@@ -90,7 +107,7 @@ if [ -z "${MCSD_DEPLOY_CHECKED_OUT:-}" ]; then
 		echo "update: ${deploy_ref_reason}" >&2
 		exit 1
 	fi
-	MCSD_DEPLOY_CHECKED_OUT="$target_sha" exec "$repo_root/scripts/update.sh" "$@"
+	MCSD_DEPLOY_CHECKED_OUT="${target_sha}:$$" exec "$repo_root/scripts/update.sh" "$@"
 fi
 
 # ── 3. Determine what changed ────────────────────────────────────────────────
