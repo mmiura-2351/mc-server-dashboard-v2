@@ -1,7 +1,7 @@
-"""Object stream leases: the view stream's own lease and the hydrate swap (#3670).
+"""Object stream leases: the view stream's own lease and the hydrate swap.
 
 A working-set view stream takes a lease of its own on its first iteration, as the
-fs one does (issue #3618), so a stream left open past its view's exit still pins
+fs one does, so a stream left open past its view's exit still pins
 its prefix. The hydrate stream re-leases when a publish lands between its first
 lease and its generation read; each prefix is leased and released exactly once.
 """

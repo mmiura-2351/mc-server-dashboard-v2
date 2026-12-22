@@ -1,4 +1,4 @@
-"""Working-set view: snapshot pinning across export/download walks (issue #1966).
+"""Working-set view: snapshot pinning across export/download walks.
 
 The ``WorkingSetView`` pins one snapshot for the life of its context manager via
 an active-reader lease. A concurrent publish cannot change what the view reads,
@@ -23,7 +23,7 @@ def harness(request: pytest.FixtureRequest, tmp_path: Path) -> StorageHarness:
     return build_harness(request.param, tmp_path)
 
 
-# 13 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 13 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(13 * 10 + 30)
 async def test_view_pins_snapshot_across_concurrent_publish(
     harness: StorageHarness,
@@ -33,21 +33,18 @@ async def test_view_pins_snapshot_across_concurrent_publish(
     await harness.publish(community, server, {"a.txt": b"OLD_A", "b.txt": b"OLD_B"})
 
     async with harness.storage.open_working_set_view(community, server) as view:
-        # Publish a DIFFERENT tree while the view is held.
         await harness.publish(community, server, {"c.txt": b"NEW_C"})
 
-        # The view still sees the OLD tree.
         entries = await view.list_dir(RelPath("."))
         names = sorted(e.name for e in entries)
         assert names == ["a.txt", "b.txt"]
 
-        # File reads through the view yield OLD content.
         stream = view.open_file_stream(RelPath("a.txt"))
         content = b"".join([chunk async for chunk in stream])
         assert content == b"OLD_A"
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 async def test_view_lease_survives_publish_and_sweep(
     harness: StorageHarness,
@@ -70,22 +67,21 @@ async def test_view_lease_survives_publish_and_sweep(
 
     # After the view is closed, the next sweep reclaims the old snapshot.
     await harness.sweep()
-    # Verify the new snapshot is the live one.
     entries = await harness.storage.list_dir(community, server, RelPath("."))
     names = [e.name for e in entries]
     assert "g.txt" in names
     assert "f.txt" not in names
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 async def test_a_view_stream_outliving_its_view_keeps_its_snapshot_leased(
     harness: StorageHarness,
 ) -> None:
     """A stream left open past its view's exit pins the snapshot until it closes.
 
-    The stream takes a lease of its own on its first iteration (issues #3618,
-    #3670), so the view's exit does not leave it reading an unleased snapshot.
+    The stream takes a lease of its own on its first iteration, so the view's
+    exit does not leave it reading an unleased snapshot.
     """
     community, server = new_scope()
     await harness.publish(community, server, {"f.txt": b"CONTENT"})
@@ -113,18 +109,15 @@ async def test_view_walks_subdirectory(harness: StorageHarness) -> None:
     )
 
     async with harness.storage.open_working_set_view(community, server) as view:
-        # List root — should see both dir and root.txt.
         root_entries = await view.list_dir(RelPath("."))
         root_names = sorted(e.name for e in root_entries)
         assert "dir" in root_names
         assert "root.txt" in root_names
 
-        # List subdir.
         sub_entries = await view.list_dir(RelPath("dir"))
         assert len(sub_entries) == 1
         assert sub_entries[0].name == "sub.txt"
 
-        # Read file in subdir.
         content = b"".join(
             [chunk async for chunk in view.open_file_stream(RelPath("dir/sub.txt"))]
         )
@@ -163,13 +156,13 @@ async def test_view_unpublished_server_returns_empty(
             await stream.__anext__()
 
 
-# 15 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 15 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(15 * 10 + 30)
 async def test_concurrent_restore_does_not_tear_export_walk(
     harness: StorageHarness,
 ) -> None:
-    """Regression: publish tree with subdir, start export view, restore different tree,
-    drain — assert all members match pre-restore tree."""
+    """A publish during an export walk does not tear it: every member the view
+    reads is the pinned tree's."""
     community, server = new_scope()
     original = {
         "world/region.dat": b"REGION_OLD",
@@ -184,7 +177,6 @@ async def test_concurrent_restore_does_not_tear_export_walk(
             community, server, {"totally_different.txt": b"NEW_CONTENT"}
         )
 
-        # Walk the view — should see the ORIGINAL tree only.
         collected: dict[str, bytes] = {}
         root_entries = await view.list_dir(RelPath("."))
         stack = [("", root_entries)]

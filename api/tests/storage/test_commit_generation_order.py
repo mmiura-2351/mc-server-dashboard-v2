@@ -1,8 +1,8 @@
-"""A snapshot commit bumps the generation before it flips (issue #4495).
+"""A snapshot commit bumps the generation before it flips.
 
 The commit writes the generation marker under the server lock immediately
 before it flips the live pointer (the ``current`` symlink on fs), as a restore
-and an at-rest edit do (issues #3564, #3279). So a commit that fails late never
+and an at-rest edit do. So a commit that fails late never
 leaves its world live at the old generation: whenever that world is live, the
 generation is already past the one a Worker may hold. Each case fails one step
 of a commit on one backend, then reads what a hydrate serves.
@@ -123,7 +123,7 @@ def _fs_fsync_after_the_flip_fails(rig: _Rig, monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(fs_adapter, "_fsync_dir", _fsync_dir)
 
 
-# 13 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 13 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(13 * 10 + 30)
 @pytest.mark.parametrize(
     ("backend", "arm", "live", "advanced"),
@@ -156,7 +156,7 @@ async def test_a_commit_failing_late_never_leaves_its_world_at_the_old_generatio
     live: dict[str, bytes],
     advanced: int,
 ) -> None:
-    """Issue #4495: a commit that failed may have published, and whenever its
+    """A commit that failed may have published, and whenever its
     world is live the generation is past the one a Worker may hold, so that
     Worker hydrates it instead of booting its older scratch, and a scheduled
     backup does not take it for the world it last archived. A bump that never

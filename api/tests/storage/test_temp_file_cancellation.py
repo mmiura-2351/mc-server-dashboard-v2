@@ -1,10 +1,10 @@
-"""Temp files the storage adapters create off the loop, under cancellation (#3553).
+"""Temp files the storage adapters create off the loop, under cancellation.
 
 Every adapter operation that stages bytes through a local temp file creates it on
 an executor worker. Cancelling the caller does not stop that worker, and it does
 not stop a removal already handed to one either. Neither may leave the file, or
 its fd, behind. The object backend's health-check spool was pinned the same way in
-``tests/servers/test_object_backup_health_spool.py`` (issue #3237).
+``tests/servers/test_object_backup_health_spool.py``.
 """
 
 from __future__ import annotations
@@ -108,8 +108,8 @@ _ACQUISITIONS = [
     _Operation("fs", "put_backup", ".backup.", _put_backup, _TARGZ),
 ]
 
-# The operations whose removal of the temp file ran as a plain awaited executor
-# call — restore already discarded its spool through the shielded removal.
+# Restore is left out: it fills its spool from the store, where neither hook the
+# test below installs runs.
 _DISPOSALS = [op for op in _ACQUISITIONS if op.id != "object-restore_backup"]
 
 
@@ -131,7 +131,7 @@ def _pause_creation(monkeypatch: pytest.MonkeyPatch, prefix: str) -> _PausedCrea
             paused.created.append((fd, name))
             paused.allocated.set()
             # No timeout: a hold that let go by itself would let the thread finish
-            # before the cancel it is held for (issue #3600). The caller's
+            # before the cancel it is held for. The caller's
             # ``finally`` and the pytest timeout end a hold it never releases.
             paused.release.wait()
         return fd, name
@@ -163,7 +163,7 @@ def _fd_still_open(fd: int, name: str) -> bool:
 
 async def _until(predicate: Callable[[], bool]) -> None:
     # A bound, not a delay: a removal can wait behind a queued fsync on a loaded
-    # host (issue #3624). Each caller asserts the predicate right after.
+    # host. Each caller asserts the predicate right after.
     loop = asyncio.get_running_loop()
     deadline = loop.time() + 120
     while not predicate() and loop.time() < deadline:
@@ -216,7 +216,7 @@ async def test_a_temp_file_is_removed_through_repeated_cancellation(
     occupied: list[asyncio.Future[bool]] = []
 
     def _occupy_the_worker() -> None:
-        # No timeout, as in _pause_creation (issue #3600): the ``finally`` below
+        # No timeout, as in _pause_creation: the ``finally`` below
         # frees the worker on every path once the operation has started.
         occupied.append(loop.run_in_executor(executor, worker_free.wait))
 
@@ -295,7 +295,7 @@ async def test_a_spool_a_late_writer_recreates_is_removed(
         if str(name) not in created:
             return _REAL_CAPPED_TAR_GZ(name, *args)
         reached.set()
-        release.wait()  # no timeout, as in _pause_creation (issue #3600)
+        release.wait()  # no timeout, as in _pause_creation
         try:
             return _REAL_CAPPED_TAR_GZ(name, *args)
         finally:
@@ -366,7 +366,7 @@ class _FailingWriter:
 
     def __call__(self, spool: Path) -> None:
         self.entered.set()
-        self.resume.wait()  # no timeout, as in _pause_creation (issue #3600)
+        self.resume.wait()  # no timeout, as in _pause_creation
         try:
             spool.touch()
             raise self.fault
@@ -390,7 +390,7 @@ async def test_a_cancelled_spool_writers_fault_is_not_left_unretrieved(
     loop_errors: list[dict[str, Any]], tmp_path: Path
 ) -> None:
     """Cancelled while the writer runs, which then fails: the fault has no caller
-    left to observe it, so it is not reported as never retrieved (issue #3595),
+    left to observe it, so it is not reported as never retrieved,
     and the spool the writer recreated is still removed."""
 
     spool = tmp_path / "spool.tar.gz"

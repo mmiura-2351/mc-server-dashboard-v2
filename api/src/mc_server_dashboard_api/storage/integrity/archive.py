@@ -1,9 +1,8 @@
-"""Streaming readability probe for a stored backup archive (issue #2371).
+"""Streaming readability probe for a stored backup archive.
 
 The sibling of :mod:`.region`, one level up: where that walks a working set's
 ``.mca`` containers for structural corruption, this proves only that an archive's
-bytes can still be *produced* — the precondition every restore depends on and
-that the object backend's health check never tested.
+bytes can still be *produced* — the precondition every restore depends on.
 
 :class:`GzipReadProbe` decompresses a gzip stream incrementally and throws the
 output away as it is produced, so an arbitrarily large archive costs bounded
@@ -20,20 +19,20 @@ has read it.
 
 The paths that extract an archive with ``tarfile`` instead — restore on both
 backends, and both backends' health checks — reach their verdict through
-:func:`archive_read_errors_as_verdicts` (issue #3230). Every member walk of
+:func:`archive_read_errors_as_verdicts`. Every member walk of
 both backends, snapshot ingest included, reads the headers through
-``archive_member.HeaderCheckedTarInfo`` (issue #3790) and must end at the
+``archive_member.HeaderCheckedTarInfo`` and must end at the
 end-of-archive marker, with only zeros after it
-(``archive_member.EndCheckedReader``, issue #3798); restore and health
+(``archive_member.EndCheckedReader``); restore and health
 decompress with ``archive_member.GzipReader`` and read it to its end, which
-checks every gzip member's header, CRC32 and ISIZE (issue #3835). The restore and
+checks every gzip member's header, CRC32 and ISIZE. The restore and
 health paths of both backends judge each member by
-:func:`refuse_unrestorable_member` (issue #3550), and both backends' snapshot
-ingest takes only the canonical names ``is_canonical_name`` admits (issue
-#3574). Every one of those paths first reads a member through
+:func:`refuse_unrestorable_member`, and both backends' snapshot
+ingest takes only the canonical names ``is_canonical_name`` admits. Every one
+of those paths first reads a member through
 ``without_tar_root_prefix``. The member rule itself lives in
 :mod:`mc_server_dashboard_api.archive_member`, so the servers upload gate judges
-an uploaded archive by the same code (issue #3579).
+an uploaded archive by the same code.
 """
 
 from __future__ import annotations
@@ -67,8 +66,7 @@ from mc_server_dashboard_api.storage.domain.errors import (
 
 # Cap the decompressed bytes materialized per ``decompress`` call. The output is
 # discarded immediately, but a gzip member can inflate ~1000x, so an unbounded
-# call would let an uploaded archive (issue #281 admits arbitrary bodies) balloon
-# peak memory before we could drop it.
+# call would let an uploaded archive balloon peak memory before we could drop it.
 _OUT_CHUNK = 8 * 1024 * 1024
 
 
@@ -80,10 +78,9 @@ class GzipReadProbe:
     the bytes stop being a well-formed gzip stream.
 
     **It refuses nothing restore accepts.** A probe that condemns an archive the
-    restore path would happily read is the same class of defect as the false
-    "healthy" this exists to fix — it quarantines a good backup and emits a
-    spurious audit entry. So it reads gzip as restore does, through the same
-    ``archive_member.GzipDecoder`` (issues #3835, #3847): every gzip member, its
+    restore path would read marks a good backup unreadable and emits a spurious
+    audit entry. So it reads gzip as restore does, through the same
+    ``archive_member.GzipDecoder``: every gzip member, its
     header and its trailer checked, zero padding between and after them, and at
     most 10,000 of them. Only :meth:`finish` judges where the stream ended, so a
     body the store cut short is left to the short-body re-read.
@@ -95,7 +92,7 @@ class GzipReadProbe:
     It counts what it decompresses against ``max_bytes``, the cap restore holds
     the archive's decompressed stream to, and refuses a stream past it as
     :class:`ArchiveTooLargeError`, as restore does, having decompressed at most
-    one byte more than the cap (issue #3914). One part a gzip bomb delivers can
+    one byte more than the cap. One part a gzip bomb delivers can
     inflate to the whole cap, so :meth:`feed` belongs off the event loop.
     """
 
@@ -133,10 +130,10 @@ class GzipReadProbe:
             ) from exc
 
 
-# What reading a backup archive raises when its own bytes cannot be read back
-# (issue #3230). Restore and health decompress with ``archive_member.GzipReader``
-# (issue #3835) and walk the tar with ``tarfile`` in ``r:`` through
-# ``EndCheckedReader`` (issue #3798): a stream that does not end at a gzip
+# What reading a backup archive raises when its own bytes cannot be read back.
+# Restore and health decompress with ``archive_member.GzipReader``
+# and walk the tar with ``tarfile`` in ``r:`` through
+# ``EndCheckedReader``: a stream that does not end at a gzip
 # member's end (``EOFError``), damaged deflate data, bytes that are not gzip, a
 # compression method that is not deflate, a header CRC that does not match or a
 # reserved flag bit, a CRC32 or ISIZE that does not match, or bytes after a gzip
@@ -153,9 +150,9 @@ class GzipReadProbe:
 # A plain ``OSError`` (an I/O fault reading the bytes) is not here either: it says
 # nothing about the archive's bytes, reaches the caller as itself, and each
 # backend keeps its own I/O-fault policy for it. Nor is ``ValueError``, though
-# ``tarfile`` raises it for a header with a bad number (issue #3790), nor
-# ``IndexError``, which it raises for an old GNU sparse extension block cut short
-# (issue #3802): the fs restore's wrap spans its own code too.
+# ``tarfile`` raises it for a header with a bad number, nor
+# ``IndexError``, which it raises for an old GNU sparse extension block cut
+# short: the fs restore's wrap spans its own code too.
 # ``archive_member.HeaderCheckedTarInfo`` turns both into a ``ReadError`` where
 # they arise.
 _ARCHIVE_READ_ERRORS = (
@@ -175,7 +172,7 @@ def archive_read_errors_as_verdicts() -> Iterator[None]:
     checks, so a truncated or bit-rotted archive reaches the caller as the
     modelled storage verdict rather than as a raw ``EOFError`` / ``tarfile`` /
     ``gzip`` error. So does one whose decompressed stream goes past the cap: the
-    walk reads it through ``archive_member.CappedReader`` (issue #3859), whose
+    walk reads it through ``archive_member.CappedReader``, whose
     ``CapExceededError`` is no storage type.
     """
 
@@ -188,7 +185,7 @@ def archive_read_errors_as_verdicts() -> Iterator[None]:
 
 
 def refuse_unrestorable_member(member: tarfile.TarInfo) -> None:
-    """Refuse a backup archive member that no restore may take (issue #3550).
+    """Refuse a backup archive member that no restore may take.
 
     The one member rule of both backends, for restore and the health probe alike:
     a member must be a regular file or a directory, at a relative, canonical name
@@ -197,24 +194,24 @@ def refuse_unrestorable_member(member: tarfile.TarInfo) -> None:
     an empty or ``.`` segment raise :class:`ArchiveUnreadableError`: the archive
     reads, but nothing can be restored from it, override or not. The rule is
     :func:`~mc_server_dashboard_api.archive_member.unrestorable_reason`, shared
-    with the servers upload gate (issue #3579). ``member`` is the one
+    with the servers upload gate. ``member`` is the one
     ``without_tar_root_prefix`` returned, so a leading ``./`` is already gone.
     The platform's own producers emit none of these: the Worker's pack and the fs
     writer name members after real directory entries, and the object backend's
     archive writer leaves out the legacy keys a store can still hold — the
-    ``//.dir`` key of issue #1944, and a non-canonical key ingest accepted before
-    issue #3574 (issue #3574).
+    poisoned ``<snapshot>//.dir`` key, and a non-canonical key an older ingest
+    accepted.
 
-    So does a member the member-name rule refuses (:func:`member_name_reason`,
-    issues #4278, #3975): a working set that holds it could not be hydrated or
+    So does a member the member-name rule refuses (:func:`member_name_reason`):
+    a working set that holds it could not be hydrated or
     snapshotted, and no object key holds a path past the rule's cap below a
     restore's staging prefix. The upload gate refuses it by the same rule. A
-    backup stored before the rule or before the cap was lowered (issue #3979),
+    backup stored before the rule or before the cap was lowered,
     or one written of a working set a snapshot ingest took before it held the
     rule, can hold one. The verdict is the same unreadable one; the error says
     which bound the member is past.
 
-    So does a root ``server.properties`` past 4 MiB (issue #5065), which the
+    So does a root ``server.properties`` past 4 MiB, which the
     member rule refuses: the Worker reads no larger one, so the server restored
     would not start. Its error is :class:`ArchivePropertiesTooLargeError`, the
     one refusal here whose cause the restore's answer names.
@@ -245,7 +242,7 @@ def member_name_reason(member: tarfile.TarInfo) -> str | None:
     :func:`~mc_server_dashboard_api.member_name.member_name_refusal`, whose
     numbers are the Worker's pack's own, both pinned to one contract file. So
     restore and the health probe refuse what no hydrate takes, and both
-    backends' snapshot ingest refuses no member the Worker packs (issue #3975).
+    backends' snapshot ingest refuses no member the Worker packs.
     ``member`` is the one ``without_tar_root_prefix`` returned. ``tarfile``
     decodes a name with ``surrogateescape``, as the rule requires.
     """

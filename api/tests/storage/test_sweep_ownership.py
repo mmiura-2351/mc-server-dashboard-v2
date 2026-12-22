@@ -1,4 +1,4 @@
-"""The storage sweep runs only on a store this database owns (issue #3870).
+"""The storage sweep runs only on a store this database owns.
 
 The sweep deletes ``incoming/`` staging no lease in this process holds, superseded
 snapshots, and, on the object backend, multipart uploads older than an hour. On a

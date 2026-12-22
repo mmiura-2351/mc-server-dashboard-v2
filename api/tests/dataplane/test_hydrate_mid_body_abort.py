@@ -1,4 +1,4 @@
-"""A hydrate that fails after its headers ends as an incomplete transfer (#4812).
+"""A hydrate that fails after its headers ends as an incomplete transfer.
 
 Once the ``200`` and the generation header are on the wire, only the framing can
 still tell the Worker that the tar is not the whole working set: the chunked
