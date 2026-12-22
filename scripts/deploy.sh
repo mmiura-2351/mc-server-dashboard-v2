@@ -265,7 +265,7 @@ fi
 project="$(scripts/compose_project.sh)"
 
 echo "deploy: building api..."
-sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host -t ${project}-api:dev -f api/Dockerfile ."
+sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-api:dev -f api/Dockerfile ."
 
 echo "deploy: building relay..."
 sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-relay:dev ./relay"
