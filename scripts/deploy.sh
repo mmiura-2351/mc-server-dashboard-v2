@@ -254,9 +254,10 @@ if ! deploy_ref_checkout "$target_sha"; then
 fi
 
 # ── 3. Build all components (api -> relay -> worker) ─────────────────────────
-# A release's version is its tag; see scripts/update.sh.
+# A release's version is its tag, and main's is never a bare tag; see
+# scripts/update.sh.
 if [ "$ref" = "main" ]; then
-	build_version="$(git describe --tags --always 2>/dev/null || echo 0.0.0-dev)"
+	build_version="$(git describe --tags --always --long 2>/dev/null || echo 0.0.0-dev)"
 else
 	build_version="$ref"
 fi

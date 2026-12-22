@@ -1,10 +1,11 @@
 """GET /version: the version the running API was built from.
 
 ``api/Dockerfile`` sets ``MCSD_VERSION`` from its ``VERSION`` build arg: the
-release tag for a release deploy, ``git describe --tags --always`` for a deploy
-of ``main``, and ``0.0.0-dev`` for a build that passes no arg, the plain
-``docker compose up -d --build`` included. A process run from source, with the
-variable unset, reports ``0.0.0-dev`` too. It is not a setting.
+release tag for a release deploy, ``git describe --tags --always --long`` for a
+deploy of ``main``, which is never a bare tag, and ``0.0.0-dev`` for a build
+that passes no arg, the plain ``docker compose up -d --build`` included. A
+process run from source, with the variable unset, reports ``0.0.0-dev`` too. It
+is not a setting.
 
 Platform admins only: the version tells an outside caller which known defects
 the deployment carries, so it stays out of the public ``/healthz``.
