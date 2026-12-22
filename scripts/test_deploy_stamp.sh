@@ -54,7 +54,8 @@ fail_test() { echo "  FAIL: $1"; fail=$((fail + 1)); }
 #   MOCK_HEALTHZ_URL   a glob: curl answers only a URL that matches it, and
 #                      fails as on a closed port otherwise (default: any URL)
 #   MOCK_PREFLIGHT_ARGS a file the stub preflight writes its arguments to
-# and every docker invocation is appended to $MOCK_LOG. The real
+# and every docker invocation is appended to $MOCK_LOG. update.sh and deploy.sh
+# are committed too: a run carries on from the copy its checkout holds. The real
 # scripts/compose_project.sh, copied in, reads the image tags from the project
 # `docker compose -f - config` resolves for the file on stdin: the stub answers
 # with that file's `name:`. A render of compose.yaml itself checks its required
@@ -74,7 +75,7 @@ make_fixture() {
 	printf '#!/bin/sh\necho "$*" > "${MOCK_PREFLIGHT_ARGS:-/dev/null}"\n' > "$dir/scripts/deploy_preflight.sh"
 	chmod +x "$dir/scripts/deploy_preflight.sh"
 	cp "$SCRIPTS_DIR/compose_project.sh" "$SCRIPTS_DIR/api_url.sh" "$SCRIPTS_DIR/deploy_ref.sh" \
-		"$SCRIPTS_DIR/deploy_status.sh" "$dir/scripts/"
+		"$SCRIPTS_DIR/deploy_status.sh" "$UPDATE_SCRIPT" "$DEPLOY_SCRIPT" "$dir/scripts/"
 	printf 'name: mcsd\nservices: {}\n' > "$dir/compose.yaml"
 	printf 'API_HTTP_PORT=8000\n' > "$dir/.env"
 	echo v1 > "$dir/api/main.py"
@@ -629,7 +630,6 @@ echo "=== deploying a named ref (REF=, scripts/deploy_ref.sh) ==="
 	tag_release "$base" v0.1.0
 	tag_sha="$(git -C "$base/work" rev-parse HEAD)"
 	advance "$base" relay/main.go v2
-	cp "$UPDATE_SCRIPT" "$base/repo/scripts/"
 	: > "$base/docker.log"
 	exit_code=0
 	output="$(
@@ -1015,6 +1015,34 @@ echo "=== the version a build of main stamps ==="
 	done
 	rm -rf "$base"
 }
+
+# ---------------------------------------------------------------------------
+echo
+echo "=== the first run after a merge that changes the script ==="
+
+# --- 27. The steps after the checkout are the merged script's -----------------
+# A merge changes how the script builds, as one adding a build argument does.
+# bash goes on reading the file it opened before the checkout replaced it, so
+# without a hand-off the first run builds the old way, stamps the commit, and
+# the next run finds nothing to do. The merge here touches api/ too, so
+# update.sh rebuilds the api.
+for script in "$UPDATE_SCRIPT" "$DEPLOY_SCRIPT"; do
+	name="$(basename "$script")"
+	base="$(make_fixture)"
+	seed_stamp "$base" "$(head_sha "$base")"
+	advance "$base" api/main.py v2
+	advance "$base" "scripts/$name" \
+		"$(sed 's/--build-arg VERSION=/--build-arg MERGED=1 --build-arg VERSION=/' "$base/repo/scripts/$name")"
+	run_script "$base" "$script"
+
+	case "$docker_log" in
+		*"--build-arg MERGED=1 --build-arg VERSION="*"-t mcsd-api:dev"*)
+			ok "$name, first run after a merge that changes its build: builds the merged way" ;;
+		*)
+			fail_test "$name, first run after a merge that changes its build: built the old way (exit $exit_code) -- $docker_log -- $output" ;;
+	esac
+	rm -rf "$base"
+done
 
 # ---------------------------------------------------------------------------
 echo
