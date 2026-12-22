@@ -496,14 +496,18 @@ def api_methods(args: list[str]) -> list[str]:
                 methods.append(value)
         elif arg.startswith("-"):
             for index, letter in enumerate(arg[1:], start=2):
-                if "-" + letter in API_VALUE_FLAGS:
-                    value = arg[index:]
-                    if len(value) > 1 and value[0] == "=":
-                        value = value[1:]
+                # As in gh, ``=`` and text after any letter, ``-i=t`` too, are
+                # that letter's value and end the word.
+                value = arg[index:]
+                if len(value) > 1 and value[0] == "=":
+                    value = value[1:]
+                elif "-" + letter in API_VALUE_FLAGS:
                     value = value or next(rest, "")
-                    if letter == "X":
-                        methods.append(value)
-                    break
+                else:
+                    continue
+                if letter == "X":
+                    methods.append(value)
+                break
     return methods
 
 
