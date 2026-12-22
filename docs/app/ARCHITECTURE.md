@@ -77,7 +77,7 @@ inside each of `api/` and `worker/`.
 | Layer | May contain / depend on | Must not |
 |---|---|---|
 | `domain` | entities, value objects, domain errors, Port interfaces, pure functions; standard library only | import any framework, driver, HTTP/gRPC client, or other layer |
-| `application` | use cases that depend on `domain` (Ports + types) only | import `adapters`, the edge, or any framework |
+| `application` | use cases that depend on no layer but `domain` (Ports + types); in `worker/`, also the shared helpers `internal/nofollow` and `internal/javaproperties` (Section 2.2) | import `adapters`, the edge, or any framework |
 | `adapters` | concrete implementations of `domain` Ports; any framework/library | be imported by `domain` or `application` |
 | edge (`api` routers, gRPC handlers, `main`) | `application`, and `adapters` **only in the wiring file** | put business logic in routers/handlers |
 
@@ -88,16 +88,20 @@ inside each of `api/` and `worker/`.
 ```
 
 The arrow always points inward to `domain`. `domain` depends on nothing else in
-the project; `application` depends only on `domain`; `adapters` depend on
-`domain` (for the Port interfaces they implement) and on external libraries;
+the project; `application` depends on no layer but `domain`; `adapters` depend
+on `domain` (for the Port interfaces they implement) and on external libraries;
 the edge depends on `application` and binds concrete adapters to Ports in one
 place. Dependency inversion is the mechanism: a use case receives the Ports it
 needs as constructor/struct arguments and never instantiates a concrete adapter
 itself.
 
-These rules are mechanically checkable and are enforced by import-direction
-contracts in CI (import-linter on the Python side, golangci-lint's `depguard` on
-the Go side). The exact tooling and how to run it locally are in
+In `worker/`, `internal/nofollow` and `internal/javaproperties` are shared
+helpers outside the layers. `application` and `adapters` import them; `domain`
+does not.
+
+Import-direction contracts in CI check part of these rules (import-linter on
+the Python side, golangci-lint's `depguard` on the Go side). What each checks,
+and how to run it locally, is in
 [`../dev/DEVELOPMENT.md`](../dev/DEVELOPMENT.md) Section 5.
 
 ### 2.3 Why this applies to both services
