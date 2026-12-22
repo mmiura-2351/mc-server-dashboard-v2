@@ -3309,9 +3309,17 @@ docker compose stop api worker seaweedfs &&
 
 The container keeps running when the session that started it drops, and goes
 on unpacking. Both this block and the move-back below name their container
-`mcsd-store-restore`, so neither starts while that container still runs.
-After a dropped session, wait until `docker ps --filter name=mcsd-store-restore`
-lists no container before you go on.
+`mcsd-store-restore`, so neither starts while a container of that name exists,
+and `--rm` removes it only a few seconds after it stops. After a dropped
+session, wait until `docker ps -a --filter name=mcsd-store-restore` lists no
+container. The container may have moved the contents aside although the screen
+shows no `.pre-restore-<time>` name, so then list the volume:
+`docker run --rm -v "$STORE":/data debian:bookworm-slim ls -A /data`. A
+`.pre-restore-<time>` there is from this run when its `<time>` is later than
+the time you started the block. That `<time>` is UTC, as is the database's
+`mcsd_pre_restore_<time>`, and `date -u` prints the time now in UTC. If there
+is one, put the old contents back with that `<time>` (below). If there is none,
+the block stopped before the name.
 
 When the block stops before it prints the `.pre-restore-<time>` name, it has
 changed nothing in the volume: free space and run it again, or put the old
@@ -3385,10 +3393,17 @@ docker compose stop api worker &&
 
 The container keeps running when the session that started it drops, and goes
 on unpacking. Both this block and the move-back below name their container
-`mcsd-scratch-restore`, so neither starts while that container still runs.
-After a dropped session, wait until
-`docker ps --filter name=mcsd-scratch-restore` lists no container before you
-go on.
+`mcsd-scratch-restore`, so neither starts while a container of that name
+exists, and `--rm` removes it only a few seconds after it stops. After a
+dropped session, wait until `docker ps -a --filter name=mcsd-scratch-restore`
+lists no container. The container may have moved the contents aside although
+the screen shows no `.pre-restore-<time>` name, so then list the scratch root:
+`docker run --rm -v "$SCRATCH":/scratch debian:bookworm-slim ls -A /scratch`.
+A `.pre-restore-<time>` there is from this run when its `<time>` is later than
+the time you started the block. That `<time>` is UTC, as is the database's
+`mcsd_pre_restore_<time>`, and `date -u` prints the time now in UTC. If there
+is one, put the old contents back with that `<time>` (below). If there is none,
+the block stopped before the name.
 
 When the block stops before it prints the `.pre-restore-<time>` name, it has
 changed nothing in the scratch dir: free space and run it again, or put the
