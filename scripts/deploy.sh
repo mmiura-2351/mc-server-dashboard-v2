@@ -43,8 +43,31 @@ fi
 # shellcheck source=scripts/deploy_ref.sh
 . scripts/deploy_ref.sh
 
+# Steps 1 to 2b run from the checkout as it stands. Step 2b ends by handing off
+# to the deploy.sh it checked out, on every run: bash reads a script from the
+# file it opened as it goes, so a run that went on would finish with the steps
+# of the revision it moved away from. The hand-off sets MCSD_DEPLOY_CHECKED_OUT
+# to <commit>:<pid>, the commit it moved to and its own PID, which exec keeps.
+# The run it starts finds its own PID there and the commit at HEAD, and starts
+# at step 3, with REF and the rest of the environment as they were.
+#
+# A value with another PID, such as an export or a make variable, is ignored
+# with a warning, and every check runs. Its own PID with another commit at HEAD
+# stops the run instead, since running step 2b again would hand off again.
+checked_out=""
+if [ -n "${MCSD_DEPLOY_CHECKED_OUT:-}" ]; then
+	if [ "${MCSD_DEPLOY_CHECKED_OUT##*:}" != "$$" ]; then
+		echo "deploy: WARNING -- ignoring MCSD_DEPLOY_CHECKED_OUT=${MCSD_DEPLOY_CHECKED_OUT}, which only this script's hand-off sets." >&2
+	elif [ "${MCSD_DEPLOY_CHECKED_OUT%:*}" = "$(git rev-parse HEAD 2> /dev/null)" ]; then
+		checked_out=1
+	else
+		echo "deploy: ERROR -- handed off at ${MCSD_DEPLOY_CHECKED_OUT%:*}, but the checkout is no longer there." >&2
+		exit 1
+	fi
+fi
+
 # ── 1. Interactive .env setup ────────────────────────────────────────────────
-if [ ! -f .env ]; then
+if [ -z "$checked_out" ] && [ ! -f .env ]; then
 	echo "deploy: .env not found -- starting interactive setup."
 	echo ""
 
@@ -221,36 +244,39 @@ ENVEOF
 
 	echo ""
 	echo "deploy: .env written."
-else
+elif [ -z "$checked_out" ]; then
 	echo "deploy: .env exists -- skipping interactive setup."
 fi
 
-# ── 2. Resolve the ref, then preflight ───────────────────────────────────────
-# The rollback guard and the preflight check the commit the ref resolves to, and
-# step 2b moves the checkout to that same commit.
-echo "deploy: fetching and resolving ${ref}..."
-if ! deploy_ref_resolve "$ref"; then
-	echo "deploy: ${deploy_ref_reason}" >&2
-	exit 1
-fi
-target_sha="$deploy_ref_sha"
-
-if ! deploy_ref_check_rollback "$ref" "$target_sha" "$STAMP_FILE"; then
-	echo "deploy: ${deploy_ref_reason}" >&2
-	if [ "${MCSD_ALLOW_ROLLBACK:-}" != "1" ]; then
-		echo "  To deploy it anyway, set MCSD_ALLOW_ROLLBACK=1." >&2
+if [ -z "$checked_out" ]; then
+	# ── 2. Resolve the ref, then preflight ───────────────────────────────────
+	# The rollback guard and the preflight check the commit the ref resolves
+	# to, and step 2b moves the checkout to that same commit.
+	echo "deploy: fetching and resolving ${ref}..."
+	if ! deploy_ref_resolve "$ref"; then
+		echo "deploy: ${deploy_ref_reason}" >&2
 		exit 1
 	fi
-	echo "deploy: MCSD_ALLOW_ROLLBACK=1 is set -- deploying it anyway." >&2
-fi
+	target_sha="$deploy_ref_sha"
 
-scripts/deploy_preflight.sh "$ref" "$target_sha"
+	if ! deploy_ref_check_rollback "$ref" "$target_sha" "$STAMP_FILE"; then
+		echo "deploy: ${deploy_ref_reason}" >&2
+		if [ "${MCSD_ALLOW_ROLLBACK:-}" != "1" ]; then
+			echo "  To deploy it anyway, set MCSD_ALLOW_ROLLBACK=1." >&2
+			exit 1
+		fi
+		echo "deploy: MCSD_ALLOW_ROLLBACK=1 is set -- deploying it anyway." >&2
+	fi
 
-# ── 2b. Move the checkout to the ref ─────────────────────────────────────────
-echo "deploy: checking out ${ref} (${target_sha:0:7})..."
-if ! deploy_ref_checkout "$target_sha"; then
-	echo "deploy: ${deploy_ref_reason}" >&2
-	exit 1
+	scripts/deploy_preflight.sh "$ref" "$target_sha"
+
+	# ── 2b. Move the checkout to the ref, and hand off ───────────────────────
+	echo "deploy: checking out ${ref} (${target_sha:0:7})..."
+	if ! deploy_ref_checkout "$target_sha"; then
+		echo "deploy: ${deploy_ref_reason}" >&2
+		exit 1
+	fi
+	MCSD_DEPLOY_CHECKED_OUT="${target_sha}:$$" exec "$repo_root/scripts/deploy.sh" "$@"
 fi
 
 # ── 3. Build all components (api -> relay -> worker) ─────────────────────────
