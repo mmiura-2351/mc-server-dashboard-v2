@@ -1659,10 +1659,12 @@ Moved server 'survival' (<id>) from game port 25575, the RCON port, to 25576; it
 ```
 
 The server's game port in the API (`game_port`) is the new port too, and
-without the relay its page in the Web UI shows it. The server's next start or
-restart writes the new port into `server.properties`; until then the file
-still says `server-port=25575`, and a server that was running keeps listening
-there. In relay mode players join by hostname and nothing changes for them.
+without the relay its page in the Web UI shows it. The new port reaches
+`server.properties` at the server's next start or restart, or earlier through
+a write that re-applies the tracked port: a `PATCH` that carries `game_port`
+or `config` while the server is at rest and no Worker holds it, or a restore
+(above). A server that was running keeps listening on 25575 until it is
+restarted. In relay mode players join by hostname and nothing changes for them.
 Without the relay, players must connect to the new port, and the host firewall
 must allow it.
 
