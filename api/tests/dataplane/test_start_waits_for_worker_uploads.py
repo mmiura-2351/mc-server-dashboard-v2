@@ -1,7 +1,7 @@
-"""A start waits for its Worker's uploads before it hydrates it (issue #3950).
+"""A start waits for its Worker's uploads before it hydrates it.
 
-The same-publisher lag allowance (issue #847 bug 3) accepts a publish whose base
-is older than ``current`` when the same Worker published ``current``: its
+The same-publisher lag allowance accepts a publish whose base is older than
+``current`` when the same Worker published ``current``: its
 acknowledgement was lost, so the Worker's marker stayed behind while its working
 set went on from the tree it published.
 
@@ -107,9 +107,9 @@ _NOW = dt.datetime(2026, 11, 21, 12, 0, tzinfo=dt.timezone.utc)
 _WORKER_A = WorkerId(uuid.uuid4())
 _WORKER_B = WorkerId(uuid.uuid4())
 _DEADLINE = CommandOutcome(status=CommandStatus.TRANSFER_FAILED, message="deadline")
-# The hydrate budget a start's wait shares with its hydrate (issue #3950): a
-# commit's fsyncs at the 10 s each this file's timeouts budget (issue #3651), so
-# only a wait that never ends runs it out.
+# The hydrate budget a start's wait shares with its hydrate: a commit's fsyncs
+# at the 10 s each this file's timeouts budget, so only a wait that never ends
+# runs it out.
 _WAIT_SECONDS = 60.0
 
 
@@ -435,7 +435,7 @@ def _kinds(cp: FakeControlPlane) -> list[str]:
     return [kind for kind, _, _ in cp.dispatched]
 
 
-# 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(14 * 10 + 30)
 @_BACKENDS
 def test_a_start_on_the_same_worker_hydrates_the_late_final_snapshot_it_waited_for(
@@ -487,13 +487,13 @@ def test_a_start_on_the_same_worker_hydrates_the_late_final_snapshot_it_waited_f
     assert asyncio.run(_live(storage, server)) == (3, b"packed-by-a")
 
 
-# 21 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 21 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(21 * 10 + 30)
 @_BACKENDS
 def test_a_start_on_the_same_worker_after_a_lost_publish_response_skips_the_hydrate(
     tmp_path: Path, shared_app: FastAPI, make_storage: Callable[[Path], Storage]
 ) -> None:
-    # Issue #4005. A published generation 1, which the API recorded as held
+    # A published generation 1, which the API recorded as held
     # from A's declaration. Then A published 2 from base 1, and the
     # acknowledgement of 2 was lost, so A's marker reads 1 and its working set is
     # the tree it published 2 from, or newer. Its final snapshot declares base 1
@@ -547,15 +547,15 @@ def test_a_start_on_the_same_worker_after_a_lost_publish_response_skips_the_hydr
     )
 
 
-# 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(14 * 10 + 30)
 @_BACKENDS
 def test_a_start_after_the_worker_registers_again_hydrates_over_its_own_publish(
     tmp_path: Path, shared_app: FastAPI, make_storage: Callable[[Path], Storage]
 ) -> None:
-    # Issue #4005, PR #4485 review. A's snapshot of 2 from base 1 commits, and
-    # the host loses power before A syncs the tree it packed and stamps its
-    # marker (#3999). A boots, and its registration advertises the marker it
+    # A's snapshot of 2 from base 1 commits, and the host loses power before A
+    # syncs the tree it packed and stamps its marker. A boots, and its
+    # registration advertises the marker it
     # carries, 1, over a scratch that may be older than what the store
     # committed. The store's stamp says A published 2 from 1, but the held 1
     # came from the registration, not from a record in it, so the start does not
@@ -582,17 +582,17 @@ def test_a_start_after_the_worker_registers_again_hydrates_over_its_own_publish(
     assert cp.served == [2]
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 @_BACKENDS
 def test_a_rerun_after_a_worker_restart_hydrates_the_snapshot_it_waited_for(
     tmp_path: Path, shared_app: FastAPI, make_storage: Callable[[Path], Storage]
 ) -> None:
     # A runs the server at generation 1. Its periodic snapshot's body has reached
-    # the API when A's process dies; the API keeps committing. A restarts, its
-    # boot fsck finds the killed world torn and rewrites the marker to 0, and the
-    # server keeps its assignment. The reconciler re-sends the start to A, which
-    # holds 0, so A hydrates: after the commit, and so the world it publishes.
+    # the API when A's process dies; the API keeps committing. A restarts and
+    # advertises the server at generation 0, and the server keeps its
+    # assignment. The reconciler re-sends the start to A, which holds 0, so A
+    # hydrates: after the commit, and so the world it publishes.
     storage = make_storage(tmp_path)
     server = _server(
         desired=DesiredState.RUNNING, observed=ObservedState.UNKNOWN, on_a=True
@@ -726,7 +726,7 @@ async def _upload_after_the_wait(
         storage.write_snapshot = real_write_snapshot  # type: ignore[method-assign]
 
 
-# 7 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 7 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(7 * 10 + 30)
 @pytest.mark.parametrize("entry", ["start", "redispatch_start"])
 @_BACKENDS
@@ -736,8 +736,8 @@ def test_an_upload_that_arrives_after_the_wait_is_refused_and_the_store_kept(
     make_storage: Callable[[Path], Storage],
     entry: str,
 ) -> None:
-    # Issue #4024. A's upload reaches the data plane only once the start's wait
-    # for A's uploads has passed, as the start sends A its hydrate. Committed
+    # A's upload reaches the data plane only once the start's wait for A's
+    # uploads has passed, as the start sends A its hydrate. Committed
     # after the hydrate's pull, it would publish a world the run on A does not
     # contain. A start that places the server on A has marked the row
     # ``awaiting_hydrate``, and so has a re-sent start that hydrates A, so the
@@ -807,7 +807,7 @@ async def _post_snapshot(
         )
 
 
-# 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(14 * 10 + 30)
 @pytest.mark.parametrize(
     ("hydrate", "status", "live"),
@@ -845,8 +845,8 @@ def test_a_resent_start_whose_hydrate_failed_marks_the_row_by_what_it_left(
     status: int,
     live: tuple[int, bytes],
 ) -> None:
-    # Issue #4024. A re-sent start marked the row before it hydrated A. Refused
-    # before the pull, or failed before its swap as A said (issue #4041), the
+    # A re-sent start marked the row before it hydrated A. Refused
+    # before the pull, or failed before its swap as A said, the
     # hydrate left A's working set as it was, so the start put the mark back, and
     # A's next snapshot lands. A failed transfer that says nothing of its swap may
     # have swapped the new tree in, so the mark stays, and the snapshot is refused
@@ -875,7 +875,7 @@ def test_a_resent_start_whose_hydrate_failed_marks_the_row_by_what_it_left(
     assert (resp.status_code, asyncio.run(_live(storage, server))) == (status, live)
 
 
-# 16 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 16 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(16 * 10 + 30)
 @_BACKENDS
 def test_a_start_that_skips_the_hydrate_does_not_wait_and_the_late_commit_lands(
@@ -931,15 +931,15 @@ def test_a_start_that_skips_the_hydrate_does_not_wait_and_the_late_commit_lands(
     assert asyncio.run(_live(storage, server))[0] == 3
 
 
-# 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(14 * 10 + 30)
 @_BACKENDS
 def test_a_hydrate_that_fails_after_the_wait_leaves_the_late_commit_landed(
     tmp_path: Path, shared_app: FastAPI, make_storage: Callable[[Path], Storage]
 ) -> None:
-    # Review probe A: the first test's start, but A's hydrate fails once the
-    # pull was served, leaving A's tree as it was. The start compensates. The
-    # late commit landed before the hydrate, so the store holds what A packed.
+    # The first test's start, but A's hydrate fails once the pull was served.
+    # The start compensates. The late commit landed before the hydrate, so the
+    # store holds what A packed.
     storage = make_storage(tmp_path)
     server = _server(
         desired=DesiredState.RUNNING, observed=ObservedState.RUNNING, on_a=True
@@ -980,13 +980,13 @@ def test_a_hydrate_that_fails_after_the_wait_leaves_the_late_commit_landed(
     assert asyncio.run(_live(storage, server)) == (3, b"packed-by-a")
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 @_BACKENDS
 def test_a_start_on_another_worker_does_not_wait_and_the_late_commit_lands_after_it(
     tmp_path: Path, shared_app: FastAPI, make_storage: Callable[[Path], Storage]
 ) -> None:
-    # Review probe B: A's final snapshot answers at A's deadline while the API
+    # A's final snapshot answers at A's deadline while the API
     # commits it, and the start is placed on B. B's start does not wait for A's
     # upload: the commit-time fence refuses it while B is assigned. B's hydrate is
     # served and then fails, the start compensates, and A's commit then lands, as
@@ -1034,7 +1034,7 @@ def test_a_start_on_another_worker_does_not_wait_and_the_late_commit_lands_after
     assert asyncio.run(_live(storage, server)) == (2, b"packed-by-a")
 
 
-# 16 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 16 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(16 * 10 + 30)
 @_BACKENDS
 def test_a_start_whose_wait_runs_out_keeps_its_worker_and_is_retried_there(
@@ -1102,7 +1102,7 @@ def test_a_start_whose_wait_runs_out_keeps_its_worker_and_is_retried_there(
     assert cp.reserved == [(_WORKER_A, server.id)]
 
 
-# 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(14 * 10 + 30)
 @_BACKENDS
 def test_a_start_whose_intent_a_stop_withdrew_during_the_wait_sends_no_hydrate(
@@ -1157,7 +1157,7 @@ def test_a_start_whose_intent_a_stop_withdrew_during_the_wait_sends_no_hydrate(
     assert asyncio.run(_live(storage, server)) == (3, b"packed-by-a")
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 @_BACKENDS
 def test_an_upload_that_gives_up_releases_the_start_waiting_for_it(
@@ -1219,7 +1219,7 @@ async def _edit(storage: Storage, server: Server) -> None:
     await storage.write_file(c, s, RelPath("world/level.dat"), b"a-g1")
 
 
-# 24 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 24 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(24 * 10 + 30)
 @pytest.mark.parametrize("bump", [_restore, _edit], ids=["restore", "edit"])
 @_BACKENDS
@@ -1228,7 +1228,7 @@ def test_a_start_after_a_restore_or_edit_hydrates_instead_of_skipping(
     make_storage: Callable[[Path], Storage],
     bump: Callable[[Storage, Server], Coroutine[Any, Any, None]],
 ) -> None:
-    # Issue #3950's restore-then-skip-hydrate sequence. A ran the server and holds
+    # A ran the server and holds
     # the generation it last published, 2. An operator restores generation 1's
     # world, or edits the stopped server back to it. That bump stamps an API
     # publisher, so no publish of A's can be the same-publisher lag, and it moves
@@ -1307,7 +1307,7 @@ async def _a_publish_whose_flip_fails(
     await storage.abort_snapshot(handle)
 
 
-# 13 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 13 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(13 * 10 + 30)
 @_BACKENDS
 def test_a_start_on_the_worker_whose_flip_failed_after_its_bump_skips_the_hydrate(
@@ -1315,7 +1315,7 @@ def test_a_start_on_the_worker_whose_flip_failed_after_its_bump_skips_the_hydrat
     make_storage: Callable[[Path], Storage],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Issue #4495. A published generation 1, which the API recorded as held.
+    # A published generation 1, which the API recorded as held.
     # A's snapshot of 2 from base 1 bumps the generation, and its flip fails:
     # the store keeps generation 1's world under A's stamp of 2 from base 1. A's
     # scratch is the tree it packed, newer than that world, so a start on A in
@@ -1346,7 +1346,7 @@ def test_a_start_on_the_worker_whose_flip_failed_after_its_bump_skips_the_hydrat
     assert _kinds(cp) == ["start"]
 
 
-# 13 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 13 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(13 * 10 + 30)
 @_BACKENDS
 def test_a_start_on_another_worker_after_a_flip_failed_past_its_bump_hydrates(
@@ -1354,7 +1354,7 @@ def test_a_start_on_another_worker_after_a_flip_failed_past_its_bump_hydrates(
     make_storage: Callable[[Path], Storage],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Issue #4495. The same failed publish of A's. B holds generation 1, which
+    # The same failed publish of A's. B holds generation 1, which
     # the store's generation 2 has passed, and A published it, so a start on B
     # hydrates whatever the store holds at 2.
     storage = make_storage(tmp_path)

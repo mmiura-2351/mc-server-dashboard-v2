@@ -1,4 +1,4 @@
-"""An awaited handle close still closes once the executor has shut down (#3611).
+"""An awaited handle close still closes once the executor has shut down.
 
 The storage adapters close a handle off the loop, on an executor worker. Once the
 loop's default executor has shut down it refuses that close, and the handle would
@@ -363,7 +363,7 @@ async def test_a_leased_stream_whose_close_cannot_start_closes_then_releases_inl
 ) -> None:
     """No worker and no thread will take the close: the stream still owns cleanup.
 
-    It closes the handle, then releases its lease, each once (PR #3646 review B1).
+    It closes the handle, then releases its lease, each once.
     """
 
     path = tmp_path / "stored.bin"
@@ -398,7 +398,7 @@ class _CountedFailingClose:
 async def test_an_abandoned_close_that_cannot_start_closes_inline_logging_its_fault(
     close_faults: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No worker and no thread will take an abandoned close (issue #3656): it runs
+    """No worker and no thread will take an abandoned close: it runs
     inline, once, its fault logged and never raised out of the loop callback."""
 
     handle = _CountedFailingClose()

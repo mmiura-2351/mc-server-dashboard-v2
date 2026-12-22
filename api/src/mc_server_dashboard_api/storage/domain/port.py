@@ -14,9 +14,9 @@ needs; the wiring binds one adapter that satisfies the whole contract.
 Every operation is scoped by an explicit ``(community_id, server_id)`` (JARs are
 unscoped), so the adapter resolves the namespace and enforces isolation; no
 operation accepts an absolute path. Reads expose byte streams (``AsyncIterator``)
-and writes accept them, so the data plane (epic #8) streams through without full
+and writes accept them, so the data plane streams through without full
 buffering. The wire transport across the API<->Worker boundary is *not* part of
-this Port (Section 3.1, decision 8.3); Storage only guarantees the
+this Port (Sections 3.1 and 9.3); Storage only guarantees the
 authoritative-side semantics.
 """
 
@@ -47,17 +47,17 @@ from mc_server_dashboard_api.storage.integrity.region import WorkingSetReport
 ByteStream = AsyncIterator[bytes]
 
 # The caller's check, run under the per-server publish lock, that the snapshot's
-# publisher may still publish (issue #3544). ``False`` refuses the commit.
+# publisher may still publish. ``False`` refuses the commit.
 PublisherFence = Callable[[], Awaitable[bool]]
 
 # The caller's check, run under the per-server lock immediately before a restore
 # or a prune first writes to the live working set, that the caller still holds
-# the exclusion it started under (issue #3927). It refuses by raising: the error
+# the exclusion it started under. It refuses by raising: the error
 # propagates unchanged and nothing past the check is written.
 ExclusionFence = Callable[[], Awaitable[None]]
 
 # The caller's check of the root ``server.properties`` a restore staged, given
-# its bytes, or ``None`` when the staging holds no such file (issue #5115). It
+# its bytes, or ``None`` when the staging holds no such file. It
 # refuses by raising: the error propagates unchanged and nothing is published.
 PropertiesCheck = Callable[[bytes | None], Awaitable[None]]
 
@@ -66,13 +66,12 @@ class HydrateSource:
     """AsyncIterator[bytes] over the working-set tar with an atomic generation.
 
     ``generation`` is ``None`` until the first chunk is pulled; after that it
-    carries the marker value read atomically with the snapshot lease (issue #1954).
+    carries the marker value read atomically with the snapshot lease.
     This coupling eliminates the race between a standalone ``current_generation``
     read and the deferred lease acquisition that ``open_hydrate_source`` performs on
     first iteration.
 
-    Structurally satisfies ``ByteStream`` (``AsyncIterator[bytes]``), so existing
-    iteration sites keep working unchanged.
+    Structurally satisfies ``ByteStream`` (``AsyncIterator[bytes]``).
     """
 
     def __init__(self, inner: AsyncIterator[bytes]) -> None:
@@ -96,7 +95,7 @@ class WorkingSetView(abc.ABC):
 
     Used by export/download to ensure the entire walk reads from a single
     consistent snapshot even when a concurrent restore/publish flips
-    ``current/`` mid-stream (issue #1966). The view is an async context
+    ``current/`` mid-stream. The view is an async context
     manager: ``__aenter__`` acquires the lease and ``__aexit__`` releases it.
     """
 
@@ -107,12 +106,12 @@ class WorkingSetView(abc.ABC):
         Returns ``[]`` for the root of an unpublished server. Raises
         :class:`~.errors.NotFoundError` for a missing subdirectory. The pin holds
         the snapshot as a whole, not the subtrees in it, so a ``delete_dir`` of a
-        pinned directory races the listing and must surface as that same miss
-        (issue #2394). Entries are described exactly as :meth:`FileStore.list_dir`
-        describes them: one deleted while the listing is taken is omitted (issue
-        #2414), and every other one describes itself rather than what it points at
-        (issue #2418). The set of paths that miss is the same too, and so is the
-        set it refuses — a symlink at any component (issues #2426, #2432).
+        pinned directory races the listing and must surface as that same miss.
+        Entries are described exactly as :meth:`FileStore.list_dir`
+        describes them: one deleted while the listing is taken is omitted,
+        and every other one describes itself rather than what it points at.
+        The set of paths that miss is the same too, and so is the
+        set it refuses — a symlink at any component.
         """
 
     @abc.abstractmethod
@@ -121,11 +120,11 @@ class WorkingSetView(abc.ABC):
 
         Raises :class:`~.errors.NotFoundError` if the file is absent. The pin
         holds the snapshot as a whole, not the individual files in it, so a delete
-        of one pinned file races the read and must surface as that same miss
-        (issue #2391); because locating the file is part of opening it, that race
+        of one pinned file races the read and must surface as that same miss;
+        because locating the file is part of opening it, that race
         can only be reported on the stream's FIRST iteration. What the view can
         settle without touching the file — an unpinned (unpublished) view, and a
-        path with a symlink at any component (issues #2418, #2432) — is raised when
+        path with a symlink at any component — is raised when
         the stream is constructed instead. Callers therefore have to be ready for
         the outcome at either point; every caller in the tree reaches it through a
         generator, so both arrive at the same place.
@@ -154,21 +153,21 @@ class WorkingSetView(abc.ABC):
     ) -> None: ...
 
 
-# The publisher id recorded for an API-initiated restore (issue #873). A restore is
+# The publisher id recorded for an API-initiated restore. A restore is
 # an authoritative publish with no producing Worker, so it bumps the generation like
 # a snapshot commit and stamps this sentinel as the publisher. Recording a sentinel
 # (rather than ``None``) makes the publish-time guard (Section 8) treat an in-flight
 # stale snapshot from a real Worker as a different-publisher publish and REFUSE it,
-# closing the restore-clobber window (#873): no live Worker can ever legitimately
+# so a restore is not clobbered: no live Worker can ever legitimately
 # claim this id, so the guard never wrongly refuses a same-Worker self-heal.
 RESTORE_PUBLISHER = "api-restore"
 
-# The publisher id recorded for an API-initiated authoritative file edit (issue
-# #889): ``write_file`` / ``delete_file`` / ``delete_dir`` / ``make_dir`` /
+# The publisher id recorded for an API-initiated authoritative file edit:
+# ``write_file`` / ``delete_file`` / ``delete_dir`` / ``make_dir`` /
 # ``rollback_file`` mutate ``current/`` in place on a stopped server. Like a restore
-# (#873) such an edit is an authoritative publish with no producing Worker, so it
+# such an edit is an authoritative publish with no producing Worker, so it
 # bumps the generation and stamps this sentinel: otherwise a same-worker scratch with
-# held == store would skip the post-edit hydrate (#767) and boot the PRE-edit world,
+# held == store would skip the post-edit hydrate and boot the PRE-edit world,
 # and an in-flight stale snapshot from that scratch worker would pass the publish-time
 # guard (same publisher, base == current) and clobber the edits. Stamping the sentinel
 # makes ``base < current`` published by a DIFFERENT publisher, so the guard REFUSES the
@@ -191,7 +190,7 @@ class DirEntry:
 
 @dataclass(frozen=True)
 class SubtreeExtent:
-    """How deep and how long a ``current/`` directory's subtree is (issue #3973).
+    """How deep and how long a ``current/`` directory's subtree is.
 
     ``depth`` is the deepest directory level below the directory, which is level
     0 itself: a child directory is level 1, and a directory holding none is 0.
@@ -208,11 +207,11 @@ class SubtreeExtent:
 
 @dataclass(frozen=True)
 class JarPoolStats:
-    """Aggregate stats for the content-addressed JAR pool (issue #286).
+    """Aggregate stats for the content-addressed JAR pool.
 
     ``count`` is the number of pooled JARs and ``total_bytes`` their combined
     on-store size. Platform-admin operational visibility only — there is no GC
-    here (that is the reference-counted design of #32 / D4).
+    here.
     """
 
     count: int
@@ -221,9 +220,9 @@ class JarPoolStats:
 
 @dataclass(frozen=True)
 class JarPoolEntry:
-    """One pooled JAR's identity, size, and modification time (issue #293).
+    """One pooled JAR's identity, size, and modification time.
 
-    The unit the reference-counted GC scans (D4): ``key`` is the content address,
+    The unit the reference-counted GC scans: ``key`` is the content address,
     ``size_bytes`` the on-store size (the freed-bytes accounting), and
     ``modified_at`` the store/upload time the GC's safety window reads (never
     delete a JAR younger than the window). ``modified_at`` is timezone-aware UTC.
@@ -236,12 +235,12 @@ class JarPoolEntry:
 
 @dataclass(frozen=True)
 class BackupEntry:
-    """One stored backup archive's key and store time (issue #4106).
+    """One stored backup archive's key and store time.
 
     ``modified_at`` is when the store last wrote the archive, timezone-aware UTC:
     the file's mtime on fs, the object's ``LastModified`` on the object backend.
     The row-less archive reclaim ages a deleted server's archives by it; a live
-    server's it ages from when a pass first saw them with no row (issue #4171).
+    server's it ages from when a pass first saw them with no row.
     """
 
     key: BackupKey
@@ -250,7 +249,7 @@ class BackupEntry:
 
 @dataclass(frozen=True)
 class KeptBackup:
-    """The backup archive ``DeleteServer`` kept under a server (issue #4165).
+    """The backup archive ``DeleteServer`` kept under a server.
 
     ``key`` is ``None`` when the server had no backup archive to keep.
     """
@@ -260,7 +259,7 @@ class KeptBackup:
 
 @dataclass(frozen=True)
 class StoredServer:
-    """One server the store holds data for, and its kept-backup record (#4165).
+    """One server the store holds data for, and its kept-backup record.
 
     ``kept`` is ``None`` when the server holds no record that reads: a server
     never deleted, or one deleted before ``DeleteServer`` wrote the record.
@@ -301,14 +300,15 @@ class WorkingSetStore(abc.ABC):
         (hydrate). Reads ``current/``. Raises :class:`~.errors.NotFoundError` if no
         snapshot has been published for the server.
 
-        ``exclude`` names exact top-level member relpaths to omit from the stream
-        (issue #1942). When the resolved JAR is being injected, the caller passes
+        ``exclude`` names exact top-level member relpaths to omit from the stream.
+        When the resolved JAR is being injected, the caller passes
         ``frozenset({"server.jar"})`` so the working set's embedded (stale) copy
-        does not overwrite the freshly injected one on unpack (last-wins).
+        does not reach the Worker beside the freshly injected one: its unpack
+        refuses a name it has already written, so the hydrate would fail.
 
         The returned :class:`HydrateSource` exposes ``generation`` — ``None`` until
         the first chunk is pulled, then the marker value read atomically with the
-        snapshot lease (issue #1954). The endpoint stamps this on the response header
+        snapshot lease. The endpoint stamps this on the response header
         instead of a separate ``current_generation`` call, closing the race where a
         bump between the two mislabels the served bytes.
 
@@ -340,7 +340,7 @@ class WorkingSetStore(abc.ABC):
 
         ``expected_base`` is the base the caller will pass to :meth:`commit_snapshot`.
         Staging that a concurrent delete's prune removed while it was being written
-        is refused with :class:`~.errors.PrunedStoreError` (issue #3481), which
+        is refused with :class:`~.errors.PrunedStoreError`, which
         consumes the handle.
         """
 
@@ -363,33 +363,31 @@ class WorkingSetStore(abc.ABC):
         an un-signalled-complete transfer with
         :class:`~.errors.IncompleteTransferError`, except that staging a concurrent
         delete's prune removed, before the commit or during its lock-free steps, is
-        refused with :class:`~.errors.PrunedStoreError` (issues #3477, #3481).
+        refused with :class:`~.errors.PrunedStoreError`.
 
-        Bumps and returns the per-server working-set GENERATION (issue #763): a
+        Bumps and returns the per-server working-set GENERATION: a
         monotonically increasing counter the adapter persists alongside the server's
         snapshots, incremented on each successful publish. The caller hands it to
         the Worker over the data plane as the ``X-Working-Set-Generation`` response
-        header, so the reconciler can hydrate only when a Worker holds a STALE
-        generation (presence at a fresh-enough generation, generalizing the
-        presence-only skip of issue #698). The reconciler reads the authoritative
-        generation directly from Storage (``Storage.current_generation``), not from
-        a DB column. The bump is written under the publish's lock immediately
-        before the flip (issue #4495), so a publish that fails after it never
+        header, so a start can skip the hydrate of a Worker that already holds the
+        store's generation. That decision reads the generation from Storage
+        (:meth:`settled_stamp`), not from a DB column. The bump is written under the
+        publish's lock immediately
+        before the flip, so a publish that fails after it never
         leaves the new ``current/`` at the old generation; one whose flip fails
         leaves the prior ``current/`` one generation ahead. Refused publishes
         (integrity gate, incomplete transfer) do NOT bump.
 
         ``publisher`` records the id of the Worker producing this snapshot alongside
-        the generation (issue #847 bug 3), read back via :meth:`current_publisher`.
+        the generation, read back via :meth:`current_publisher`.
         The publish-time generation guard uses it to allow a same-Worker re-publish
         whose base lags the store by a lost response (self-heal) while still refusing
-        a DIFFERENT Worker's stale-scratch publish (A->B->A). ``None`` (a Worker that
-        does not declare its id, or an older Worker) records no publisher, so the
-        guard cannot prove a foreign publisher and stays permissive — the structural
-        #847 fix already prevents the genuine stale cross-worker publish.
+        a DIFFERENT Worker's stale-scratch publish (A->B->A). ``None`` (a publish
+        that names no Worker) records no publisher; the guard cannot then prove a
+        later publisher foreign, so it refuses no stale base on that ground.
 
         ``declared_base`` is the base generation the publisher declared, the
-        generation its scratch was at when it packed (issue #4005). It is recorded
+        generation its scratch was at when it packed. It is recorded
         in the same marker, read back via :meth:`settled_stamp`, so a start can
         tell that the Worker it places holds the lineage ``current`` was published
         from even when that Worker never learnt the generation it minted. ``None``
@@ -397,7 +395,7 @@ class WorkingSetStore(abc.ABC):
         edit, a prune) drops it.
 
         ``expected_base`` closes the upload-window clobber the pre-stream guard
-        cannot (issue #899). The data-plane publish guard evaluates the
+        cannot. The data-plane publish guard evaluates the
         base-generation claim ONCE, before the (multi-minute) upload stream; an
         at-rest edit or a backup restore can advance the store AFTER the guard
         passed. ``expected_base`` is the authoritative generation the guard observed
@@ -405,12 +403,12 @@ class WorkingSetStore(abc.ABC):
         under the same per-server serialization the bump uses and raises
         :class:`~.errors.StaleGenerationError` when it advanced past
         ``expected_base`` — the staging is discarded and ``current`` keeps the newer
-        copy (no bump), so the Worker re-bases on its next start. ``None`` (a Worker
-        that never hydrated, or an older Worker that sends no base) skips the
-        re-check, matching the pre-stream guard's backward-compatible posture.
+        copy (no bump), so the Worker re-bases on its next start. The data plane
+        passes it whether or not the Worker declared a base. ``None`` skips the
+        re-check.
 
         ``publisher_fence`` is awaited once under the same per-server lock,
-        immediately before the publish (issue #3544): the caller's pre-commit
+        immediately before the publish: the caller's pre-commit
         fence ran before the commit's slow steps (the staging fsync, the object
         copy), and the caller's view can change while they stall. ``False``
         refuses with :class:`~.errors.PublisherFencedError`; the staging is
@@ -418,13 +416,12 @@ class WorkingSetStore(abc.ABC):
         while the lock is held, so it must not wait on anything that can wait on
         this server's lock. ``None`` skips it.
 
-        The content-integrity gate uses the single region rule set (issue #927): a
+        The content-integrity gate uses the single region rule set: a
         non-4096-aligned tail is the normal on-disk shape of a 26.x world, not a tear,
-        on every source — running OR stopped. The earlier source-keyed strict/live
-        split (issue #923) relied on a ``stopped => 4096-padded`` invariant that does
-        not survive a sweep-stop timeout, SIGKILL, OOM, or crash, so strict would
-        refuse the stop-leg checkpoint exactly when it is the last chance to capture
-        the world. The byte-precise check still catches realistic tears (a referenced
+        on every source — running OR stopped: a sweep-stop timeout, SIGKILL, OOM, or
+        crash leaves a stopped world unpadded too, and refusing it would lose the
+        stop-leg checkpoint, the last chance to capture the world. The byte-precise
+        check still catches realistic tears (a referenced
         chunk overrunning EOF, an entry past EOF, a severed prefix). See the STORAGE.md
         Section 8 region-rule note.
         """
@@ -442,7 +439,7 @@ class WorkingSetStore(abc.ABC):
     async def current_generation(
         self, community_id: CommunityId, server_id: ServerId
     ) -> int:
-        """Return the current authoritative working-set generation (issue #763).
+        """Return the current authoritative working-set generation.
 
         The counter :meth:`commit_snapshot` bumps, read back so the hydrate data
         plane can stamp the generation it serves onto the transfer. A server with no
@@ -456,7 +453,7 @@ class WorkingSetStore(abc.ABC):
     async def settled_generation(
         self, community_id: CommunityId, server_id: ServerId
     ) -> int:
-        """Return the generation once no publish of the server is in progress (#3552).
+        """Return the generation once no publish of the server is in progress.
 
         :meth:`current_generation`, read under the per-server lock that
         :meth:`commit_snapshot` holds from its ``publisher_fence`` to its bump, so
@@ -464,8 +461,8 @@ class WorkingSetStore(abc.ABC):
         committed a state the fence refuses — another Worker assigned — before
         this read sees every publish the fence let through. A publish whose fence
         has not run yet is refused. The skip-hydrate decision reads the
-        generation this way, and so does the snapshot upload guard (issue
-        #3564): every mutation of the published working set runs whole under
+        generation this way, and so does the snapshot upload guard: every
+        mutation of the published working set runs whole under
         this lock, so the read never observes one half done.
         """
 
@@ -475,8 +472,8 @@ class WorkingSetStore(abc.ABC):
     ) -> GenerationStamp:
         """Return the whole generation marker, read as :meth:`settled_generation`.
 
-        The generation, the publisher and the base the publisher declared (issue
-        #4005), from one read of the marker under the per-server lock. A server
+        The generation, the publisher and the base the publisher declared,
+        from one read of the marker under the per-server lock. A server
         with no published snapshot reads generation 0 with neither.
         """
 
@@ -484,39 +481,40 @@ class WorkingSetStore(abc.ABC):
     async def current_publisher(
         self, community_id: CommunityId, server_id: ServerId
     ) -> str | None:
-        """Return the publisher the generation marker records (issue #847 bug 3).
+        """Return the publisher the generation marker records.
 
         The id the latest write of the marker recorded: a :meth:`commit_snapshot`
         records its Worker, and a restore or an at-rest edit an API sentinel. That
-        Worker published ``current`` unless its commit's flip failed after the bump
-        (issue #4495), which leaves the marker naming it while ``current`` still
+        Worker published ``current`` unless its commit's flip failed after the bump,
+        which leaves the marker naming it while ``current`` still
         holds the world from before. Read back by the publish-time generation
         guard so it can distinguish a same-Worker re-publish (lost-response
         self-heal) from a different-Worker stale-scratch publish (A->B->A).
-        ``None`` when nothing is published, or when the last publish recorded no
-        publisher (an older Worker) — in which case the guard cannot prove a
-        foreign publisher and stays permissive.
+        ``None`` when nothing is published, or when the last write recorded no
+        publisher (a publish that named no Worker, or a prune) — in which case the
+        guard cannot prove a foreign publisher and refuses no stale base on that
+        ground.
         """
 
     @abc.abstractmethod
     async def check_current_health(
         self, community_id: CommunityId, server_id: ServerId
     ) -> WorkingSetReport | None:
-        """Structurally fsck the on-disk authoritative snapshot (issue #744).
+        """Structurally fsck the on-disk authoritative snapshot.
 
         The one-shot sweep's per-snapshot probe: walk ``current/`` for corrupt
-        ``.mca`` region files (issue #738). The implementation holds a reader lease
+        ``.mca`` region files. The implementation holds a reader lease
         for the duration of the walk so a concurrent publish in the same process
-        cannot reclaim the snapshot mid-scan (issue #1702). The lease is per
+        cannot reclaim the snapshot mid-scan. The lease is per
         process, so a publish in another process can, as the API's can under the
         integrity-sweep CLI's walk: the walk then re-reads ``current`` and walks
-        it again if a publish moved it (issue #3537). Read-only — it never mutates
+        it again if a publish moved it. Read-only — it never mutates
         ``current``. Raises :class:`~.errors.NotFoundError` if no snapshot has been
         published, or if ``current`` is gone once the walk ends.
 
-        ``None`` means the backend **examined nothing** (issue #2377): it is the
+        ``None`` means the backend **examined nothing**: it is the
         answer of an adapter that has no local working set to walk (the object
-        backend, the #926 limitation), and is deliberately NOT a healthy report —
+        backend, STORAGE.md Section 7.3), and is deliberately NOT a healthy report —
         the sweep must be able to tell "nothing was looked at" from "looked at and
         clean". A backend answering ``None`` answers it for every server, published
         or not, since it reads nothing to tell the two apart; the NotFoundError
@@ -531,7 +529,7 @@ class WorkingSetStore(abc.ABC):
         *,
         fence: ExclusionFence | None = None,
     ) -> None:
-        """Collapse a server's working set to one retained final-state archive (#777).
+        """Collapse a server's working set to one retained final-state archive.
 
         The DeleteServer reclaim path: pack the current authoritative working set
         (``current/``) into a single self-contained ``tar.gz`` retained at the
@@ -542,7 +540,7 @@ class WorkingSetStore(abc.ABC):
         through its own seam. After return, the server's only non-backup artifacts
         are the final tar.gz, which carries no DB row, and the generation marker.
 
-        The generation is ADVANCED, never removed or lowered (issue #3434), and the
+        The generation is ADVANCED, never removed or lowered, and the
         advance is durable before the pointer goes: the caller commits its row delete
         only after this prune, so a failed commit leaves a live row whose next
         publish must mint a generation above anything a Worker may still hold. A
@@ -555,7 +553,7 @@ class WorkingSetStore(abc.ABC):
         Packing is mandatory and fail-closed: if the pack fails the working-set tree
         is left intact and the error propagates, so a failed delete never silently
         loses the latest state. A server with no published snapshot has nothing to
-        pack, but its generation is still advanced (issue #3439), so a racing first
+        pack, but its generation is still advanced, so a racing first
         upload fails its commit re-check like any other; a retry advances it again.
         The retained tar.gz uses the same codec as a backup archive (Section 2), so
         an operator can re-import it.
@@ -565,15 +563,15 @@ class WorkingSetStore(abc.ABC):
         invalidated the instant the final tar.gz is durable, before any other GC. A
         retried delete that finds no pointer treats the working-set prune as already
         done: it finishes the GC but never re-packs, so it cannot overwrite the good
-        final tar.gz with an empty/partial pack from a half-deleted source (#777).
+        final tar.gz with an empty/partial pack from a half-deleted source.
 
         Unlike :meth:`BackupStore.create_backup_from_current`, the final pack does
-        NOT gate on the #764 ``.mca`` integrity check: a corrupt server must still be
+        NOT gate on the ``.mca`` integrity check: a corrupt server must still be
         deletable, so a structurally torn region is packed as-is rather than blocking
         the reclaim.
 
         ``fence`` is awaited once under the per-server lock, after the final tar.gz
-        is durable and before the generation advance (issue #3927); with nothing
+        is durable and before the generation advance; with nothing
         published, before the GC. An error it raises propagates with nothing
         removed or advanced, so the store is left as by a prune that failed after
         its pack. It runs while the lock is held, so it must not wait on anything
@@ -592,7 +590,7 @@ class JarStore(abc.ABC):
 
         Whether a re-put refreshes the entry's ``modified_at`` is adapter-specific
         and consumers must not rely on it; the JAR-pool GC's live-reference
-        re-check immediately before each delete is the defense (issue #2541).
+        re-check immediately before each delete is the defense.
         """
 
     @abc.abstractmethod
@@ -605,24 +603,24 @@ class JarStore(abc.ABC):
 
         The miss surfaces on the stream's FIRST iteration: locating the JAR is
         part of opening it, so a delete racing the open is the same miss as an
-        unknown key and never a backend-native error (issue #2341).
+        unknown key and never a backend-native error.
         """
 
     @abc.abstractmethod
     async def jar_pool_stats(self) -> JarPoolStats:
-        """Count + total bytes of the pooled JARs (issue #286).
+        """Count + total bytes of the pooled JARs.
 
         A bounded scan of the one content-addressed JAR namespace (Section 3.2) —
         no per-server scope. Operational visibility for a platform admin; this is
-        not a GC and does not reference-count (that is #32 / D4).
+        not a GC and does not reference-count.
         """
 
     @abc.abstractmethod
     async def list_jars(self) -> list[JarPoolEntry]:
-        """Enumerate the pooled JARs with key, size, and modification time (#293).
+        """Enumerate the pooled JARs with key, size, and modification time.
 
         A bounded scan of the one content-addressed ``jars/`` namespace, the input
-        the reference-counted GC (D4) diffs against the live reference set. Each
+        the reference-counted GC diffs against the live reference set. Each
         entry's ``modified_at`` feeds the GC safety window. Sibling of
         :meth:`jar_pool_stats`, which only aggregates the same scan.
         """
@@ -631,7 +629,7 @@ class JarStore(abc.ABC):
     async def delete_jar(self, key: JarKey) -> None:
         """Remove a pooled JAR. Idempotent (no error if absent, like delete_backup).
 
-        The reclaim primitive the GC (D4) calls on an unreferenced JAR. Storage
+        The reclaim primitive the GC calls on an unreferenced JAR. Storage
         only deletes the bytes; the reference decision is the GC's.
         """
 
@@ -654,25 +652,25 @@ class BackupStore(abc.ABC):
         The stopped-server path: Storage only ever archives the authoritative copy
         (Section 3.3). When *key* is provided the archive is stored under that key
         (the caller pre-generates it to record the metadata row once the archive
-        exists, issue #4086); when ``None`` a fresh key is minted internally.
+        exists); when ``None`` a fresh key is minted internally.
         Raises :class:`~.errors.NotFoundError` if nothing is published, and
         :class:`~.errors.ArchiveTooLargeError`, with no backup written, if the
         archive's decompressed stream would be past the decompressed-size cap
-        restore holds it to (issue #3859), or the archive would hold more members
-        than the backup upload gate's entry cap (issue #3932).
+        restore holds it to, or the archive would hold more members
+        than the backup upload gate's entry cap.
         """
 
     @abc.abstractmethod
     async def list_backups(
         self, community_id: CommunityId, server_id: ServerId
     ) -> list[BackupKey]:
-        """Enumerate a server's backup keys (metadata lives in the DB, #15)."""
+        """Enumerate a server's backup keys (metadata lives in the DB)."""
 
     @abc.abstractmethod
     async def list_backup_entries(
         self, community_id: CommunityId, server_id: ServerId
     ) -> list[BackupEntry]:
-        """Enumerate a server's backup archives with their store times (#4106).
+        """Enumerate a server's backup archives with their store times.
 
         The archives :meth:`list_backups` lists, each with the time the
         row-less archive reclaim ages a deleted server's archive by.
@@ -682,7 +680,7 @@ class BackupStore(abc.ABC):
     async def record_kept_backup(
         self, community_id: CommunityId, server_id: ServerId, key: BackupKey | None
     ) -> None:
-        """Record which archive ``DeleteServer`` keeps under the server (#4165).
+        """Record which archive ``DeleteServer`` keeps under the server.
 
         Writes the ``kept-backup.json`` record at the server root in one atomic
         step, replacing any earlier one, so a retried delete records its own
@@ -691,7 +689,7 @@ class BackupStore(abc.ABC):
 
     @abc.abstractmethod
     async def list_stored_servers(self) -> list[StoredServer]:
-        """Enumerate every server the store holds data for, with its record (#4165).
+        """Enumerate every server the store holds data for, with its record.
 
         The row-less archive reclaim reads the record of each server with no row
         to tell the archive its delete kept from one that landed after it. A
@@ -710,17 +708,17 @@ class BackupStore(abc.ABC):
         fence: ExclusionFence | None = None,
         check_properties: PropertiesCheck | None = None,
     ) -> WorkingSetReport:
-        """Atomically republish a backup into ``current/`` (FR-BAK-4, issue #743).
+        """Atomically republish a backup into ``current/`` (FR-BAK-4).
 
         Atomic publish (Section 4): stage the extracted archive, run the
-        restore-direction integrity gate over it (issue #738), then flip. A backup
-        predating the create gate (#749) or an uploaded one may carry structurally
+        restore-direction integrity gate over it, then flip. A backup
+        uploaded from elsewhere may carry structurally
         corrupt ``.mca`` region files; by default (``force=False``) a corrupt
         staging is refused with :class:`~.errors.IntegrityCheckError` (carrying the
-        report) and ``current`` is left untouched (last-known-good, #703). With
+        report) and ``current`` is left untouched (last-known-good). With
         ``force=True`` the operator override publishes the corrupt working set
-        anyway (better a deliberate corrupt restore than none, #703). The
-        missing-region gate does not apply (issue #3446): a backup is a complete set
+        anyway (better a deliberate corrupt restore than none). The
+        missing-region gate does not apply: a backup is a complete set
         that legitimately holds fewer regions than the world it replaces.
 
         Returns the :class:`~...integrity.region.WorkingSetReport` of the extracted
@@ -730,14 +728,14 @@ class BackupStore(abc.ABC):
         :class:`~.errors.NotFoundError` for an unknown key, and
         :class:`~.errors.ArchiveUnreadableError` — ``force`` or not, ``current``
         untouched — when the archive's bytes do not read back as a ``tar.gz``
-        (truncated, or damaged gzip / tar framing; issue #3230), and when the
+        (truncated, or damaged gzip / tar framing), and when the
         archive holds a member the extraction refuses: an unsafe path or a root
-        ``server.properties`` past 4 MiB on both backends (issues #3237, #5065),
-        and on the fs backend a link (issue #3371). An
+        ``server.properties`` past 4 MiB, or a link or special member, on both
+        backends. An
         archive inflating past the decompressed-size cap raises
         :class:`~.errors.ArchiveTooLargeError`, ``force`` or not.
 
-        The generation is bumped before the flip (issue #3564), so a failure
+        The generation is bumped before the flip, so a failure
         before the flip leaves the prior working set live at the advanced
         generation. Holders of the old generation then hydrate it again, which
         displaces and loses a stopped Worker's never-published scratch progress
@@ -748,7 +746,7 @@ class BackupStore(abc.ABC):
         :class:`~.errors.RestorePublicationUnknownError`.
 
         ``fence`` is awaited once under the per-server lock, after the lock-free
-        extraction and copy and before the generation bump (issue #3927). An error
+        extraction and copy and before the generation bump. An error
         it raises propagates with nothing bumped or published, and the staged
         copy is left to the cleanup a failed restore gets. It runs while the lock
         is held, so it must not wait on anything that can wait on this server's
@@ -757,7 +755,7 @@ class BackupStore(abc.ABC):
         ``check_properties`` is awaited once, without the lock, after the
         extraction and the integrity gate and before the copy and the fence, with
         the bytes of the staged root ``server.properties`` file, at most 4 MiB by
-        the member rule, or ``None`` when the staging holds none (issue #5115).
+        the member rule, or ``None`` when the staging holds none.
         The caller judges the file it will rewrite once the restore has
         published. An error it raises propagates as ``fence``'s does, with
         nothing bumped or published. ``None`` skips it.
@@ -767,7 +765,7 @@ class BackupStore(abc.ABC):
     async def check_backup_health(
         self, community_id: CommunityId, server_id: ServerId, key: BackupKey
     ) -> WorkingSetReport:
-        """Check a stored backup archive (the one-shot sweep's per-backup probe, #744).
+        """Check a stored backup archive (the one-shot sweep's per-backup probe).
 
         Read-only — it never publishes and never touches ``current`` — so the caller
         persists the verdict (HEALTHY/QUARANTINED) in the DB. Re-running yields the
@@ -778,15 +776,15 @@ class BackupStore(abc.ABC):
 
         - The **fs** adapter extracts the archive into throwaway staging under the
           decompressed-byte cap (the restore extractor), walks it for corrupt
-          ``.mca`` region files (issue #738), discards the staging, and reports the
+          ``.mca`` region files, discards the staging, and reports the
           findings in the returned :class:`~...integrity.region.WorkingSetReport`.
           An archive that does not extract — truncated, damaged gzip / tar
-          framing, or holding a member the extraction refuses (issue #3371) —
-          raises :class:`~.errors.ArchiveUnreadableError` (issue #3230).
+          framing, or holding a member the extraction refuses —
+          raises :class:`~.errors.ArchiveUnreadableError`.
         - The **object** adapter streams the stored object end to end and proves the
-          store can still *produce* the archive (issue #2371) — the precondition
+          store can still *produce* the archive — the precondition
           restore depends on, which a ``HEAD`` alone never tested — then walks its
-          members as restore does, without staging them (issue #3237). It does not
+          members as restore does, without staging them. It does not
           region-fsck, so its report is always empty; an archive the store cannot
           reproduce, or holding a member restore refuses, raises
           :class:`~.errors.ArchiveUnreadableError`, and a backend outage during the
@@ -816,15 +814,15 @@ class BackupStore(abc.ABC):
 
         Streams the archive bytes verbatim (the adapter-internal ``tar.gz`` codec,
         Section 2) with **no** recompression so a download is the exact stored
-        bytes; the edge sets the content-type/disposition (issue #281). Raises
+        bytes; the edge sets the content-type/disposition. Raises
         :class:`~.errors.NotFoundError` for an unknown key, on the stream's FIRST
         iteration: locating the archive is part of opening it, so a delete racing
-        the open is the same miss and never a backend-native error (issue #2341).
+        the open is the same miss and never a backend-native error.
 
         ``byte_range`` is an INCLUSIVE ``(first, last)`` byte-position pair,
         already resolved against :meth:`backup_size` by the caller: the stream
         then yields exactly ``last - first + 1`` bytes, which is what an
-        interrupted download resumes with (issue #2372). It is a real ranged
+        interrupted download resumes with. It is a real ranged
         read on the backend (an object-store ranged GET, a filesystem seek), not
         a prefix discarded off the full stream — a multi-GB archive must not be
         re-read to serve its tail.
@@ -838,11 +836,11 @@ class BackupStore(abc.ABC):
         stream: ByteStream,
         key: BackupKey | None = None,
     ) -> BackupKey:
-        """Store an uploaded backup archive verbatim, returning its key (issue #281).
+        """Store an uploaded backup archive verbatim, returning its key.
 
         The caller (the upload use case) has already VALIDATED the archive opens and
         its entries are traversal-safe; Storage stores the bytes under the provided
-        *key* (when the caller pre-generated it, issue #1707) or a fresh
+        *key* (when the caller pre-generated it) or a fresh
         ``BackupKey`` in the server's ``backups/``, so the new backup is restorable
         through :meth:`restore_backup` exactly like a created one.
         """
@@ -851,12 +849,12 @@ class BackupStore(abc.ABC):
     async def backup_size(
         self, community_id: CommunityId, server_id: ServerId, key: BackupKey
     ) -> int:
-        """Return a stored backup archive's size in bytes (issue #281).
+        """Return a stored backup archive's size in bytes.
 
         The on-disk archive byte count, recorded as ``size_bytes`` at create/upload.
         Raises :class:`~.errors.NotFoundError` for an unknown key — and for a key
         deleted while the size was being taken, since locating the archive is part
-        of measuring it (issue #2394).
+        of measuring it.
         """
 
 
@@ -865,7 +863,7 @@ class FileStore(abc.ABC):
 
     See Section 3.4.
 
-    **One resolve rule for every operation here** (Section 6, issue #2432):
+    **One resolve rule for every operation here** (Section 6):
     containment is decided first — a ``rel_path`` that leaves the server root is
     :class:`~.errors.PathTraversalError` — and then a path that resolves through a
     SYMLINK at any component is :class:`~.errors.SymlinkRefusedError` rather than
@@ -878,7 +876,7 @@ class FileStore(abc.ABC):
     The MUTATIONS apply the rule to their parent chain, and a symlink DIRENT (a
     leaf link) supports exactly two operations — being listed (as the link,
     :meth:`list_dir`) and being deleted (:meth:`delete_file` unlinks the dirent).
-    Every other operation on a leaf link refuses (issue #2429): :meth:`write_file`,
+    Every other operation on a leaf link refuses: :meth:`write_file`,
     :meth:`rename_file` / :meth:`rename_dir` with the link as source, and
     :meth:`make_dir` raise :class:`~.errors.SymlinkRefusedError`; :meth:`delete_dir`
     reports :class:`~.errors.NotFoundError` (a link is never a directory dirent
@@ -887,7 +885,7 @@ class FileStore(abc.ABC):
     surface match the listing — the delete button acts on the dirent the browser
     shows, and nothing writes through, moves, or destroys a link's target.
 
-    **One mutation errno vocabulary too** (issue #2433). ``RelPath`` bounds neither
+    **One mutation errno vocabulary too**. ``RelPath`` bounds neither
     component nor total length, so a name the backend cannot hold reaches every
     mutation from an ordinary client request. Each mutation answers such a name the
     same way as its siblings, so the file browser gets one answer whichever mutation
@@ -895,8 +893,7 @@ class FileStore(abc.ABC):
 
     - an over-long **source** (:meth:`delete_file`, :meth:`delete_dir`, and the
       ``from_path`` of a rename) is a **miss** — :class:`~.errors.NotFoundError`,
-      exactly as a read of the same name is (a name that long can hold nothing,
-      issue #2394);
+      exactly as a read of the same name is (a name that long can hold nothing);
     - an over-long **destination** or intermediate component (:meth:`write_file`,
       :meth:`make_dir`, and the ``to_path`` of a rename) is a client error, not a
       miss — the name the caller GAVE cannot be created — surfaced as
@@ -905,8 +902,8 @@ class FileStore(abc.ABC):
       descend through as a directory, is :class:`~.errors.PathOccupiedError` (the
       seam's 409), the same never-clobber conflict a rename onto an existing
       destination returns. So is a directory at the ``to_path`` of
-      :meth:`rename_file` (issue #4351), and any entry at the ``to_path`` of
-      :meth:`rename_dir` (issue #3030).
+      :meth:`rename_file`, and any entry at the ``to_path`` of
+      :meth:`rename_dir`.
 
     The over-long name is an **fs / remote-fs realization** (Section 7.3): object
     storage keys carry no ``NAME_MAX``, so the object backend never raises
@@ -915,10 +912,10 @@ class FileStore(abc.ABC):
     a file or a directory, never both. Object storage has no real directories (a
     directory is only the shared key-prefix of its files), so the object backend
     checks for itself what fs gets from the kernel: a file key at a component the
-    mutation needs as a directory (issues #4318, #4324), and a prefix at a
-    :meth:`rename_file` or :meth:`rename_dir` destination (issues #4351, #3030).
+    mutation needs as a directory, and a prefix at a
+    :meth:`rename_file` or :meth:`rename_dir` destination.
 
-    **Every mutation bumps the generation first** (issue #3279): once its
+    **Every mutation bumps the generation first**: once its
     refusals have passed, and before it changes ``current/``. A refusal leaves the
     store as it was. A failure after the bump may have applied the mutation, in
     part or in whole, and whatever it left live is live at the advanced
@@ -942,17 +939,17 @@ class FileStore(abc.ABC):
         plain ``GET ?path=`` base64 route, where the bytes *are* the JSON
         payload). A large single-file *download* must use
         :meth:`open_file_stream` instead so it does not buffer the whole file in
-        RAM (issue #265).
+        RAM.
 
         With ``max_bytes``, a file larger than that is
         :class:`~.errors.FileTooLargeToReadError`, judged from the size the
-        backend reports for it before any byte of it is read (issue #5044). A
+        backend reports for it before any byte of it is read. A
         backend that learns the size apart from the bytes also counts the bytes,
         so no read returns more than ``max_bytes``. A missing file is still the
         miss.
 
         The miss is exactly :meth:`open_file_stream`'s, including a delete racing
-        the read (issue #2394): the two must answer the same path the same way or
+        the read: the two must answer the same path the same way or
         the ``?path=`` read and the download of the same file disagree.
         """
 
@@ -960,7 +957,7 @@ class FileStore(abc.ABC):
     def open_file_stream(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
     ) -> ByteStream:
-        """Open a chunked read stream over one file in ``current/`` (issue #265).
+        """Open a chunked read stream over one file in ``current/``.
 
         The per-file analogue of :meth:`open_hydrate_source`: a large single-file
         download streams through without buffering the whole file in memory. The
@@ -968,29 +965,28 @@ class FileStore(abc.ABC):
         resolved and the active-reader lease taken on the FIRST iteration (so a
         stream that is opened but never consumed never pins a snapshot), and the
         lease is released exactly once when the stream finishes, is closed early,
-        or raises (Section 4.2 reader safety). Raises
+        or raises (Section 4.3). Raises
         :class:`~.errors.NotFoundError` if the file (or any published snapshot) is
         absent, on the stream's FIRST iteration.
 
         The miss covers every path that names no readable file — gone, a
-        directory, reached through one, a symlink that loops (issue #2393), or a
-        component longer than the backend can name (issue #2394) — and locating
+        directory, reached through one, a symlink that loops, or a
+        component longer than the backend can name — and locating
         the file is part of opening it, so a delete racing the open is the same
-        miss as an unknown path and never a backend-native error (issue #2391).
+        miss as an unknown path and never a backend-native error.
         The lease holds the snapshot DIRECTORY, not the files in it, so that race
         is real. A path that names a file the backend cannot read — no
         permission, an I/O error — is NOT a miss and surfaces as itself.
 
         A path with a symlink at ANY component is not part of that miss: it is
-        :class:`~.errors.SymlinkRefusedError` (issues #2418, #2432). A read never
+        :class:`~.errors.SymlinkRefusedError`. A read never
         follows a link, because :meth:`list_dir` describes that entry as the link
         and a following read would return bytes the listed size does not account
         for — the size a caller has already put on the wire as a
         ``Content-Length``, and the size a content search gates its per-file
-        memory cap on. The rule is per COMPONENT, not per leaf: while an
-        intermediate one resolved, the same ``?path=alias/inner`` answered with the
-        real bytes at rest and 422 ``symlink_refused`` while running, since the
-        Worker refuses at every component. A working set has no legitimate symlink
+        memory cap on. The rule is per COMPONENT, not per leaf, as the Worker's
+        is, so ``?path=alias/inner`` answers the same at rest and while running.
+        A working set has no legitimate symlink
         in it anyway (uploads refuse symlink members, the Worker's snapshot tar
         skips them, hydrate rejects them), so symlinks in a working set are
         unsupported outright, at rest included.
@@ -1010,40 +1006,42 @@ class FileStore(abc.ABC):
         Pass ``RelPath(".")`` to list the working-set root itself.
 
         One miss covers every path that lists nothing: gone, a plain file, reached
-        through one, or over-long (issue #2394). Listing the directory is what
+        through one, or over-long. Listing the directory is what
         locates it, so a ``delete_dir`` racing the listing is that same miss rather
         than a backend-native error — the lease holds the snapshot directory, not
         the subtrees inside it.
 
         A listing describes the directory as of a moment, so an ENTRY that is GONE
         when the backend describes it is simply OMITTED — never an error, and never
-        a row with a made-up size (issue #2414). An entry that is still there and
+        a row with a made-up size. An entry that is still there and
         that the backend then fails to describe — no permission, an I/O error — is
         not omitted and surfaces as itself. The directory going away is still the
         miss above, not an empty listing.
 
-        Every entry describes ITSELF, never what it points at (issue #2418). On a
+        Every entry describes ITSELF, never what it points at. On a
         backend with symlinks that means the link, not its target: a link is always
-        ``is_dir=False`` and carries the link's own size, and READING that entry is
-        a miss (see :meth:`read_file`) — so the size a listing publishes is never
-        contradicted by what reading it yields. A dangling link and a link loop are
-        therefore ordinary entries, not failures and not omissions: neither
-        vanished, so neither is the case above. This is the contract the Worker's
-        running-server listing already ships, so a running and an at-rest listing
-        describe the same entry the same way.
+        ``is_dir=False`` and carries the link's own size, and READING that entry
+        never yields the target: a read refuses a path through a link
+        (:class:`~.errors.SymlinkRefusedError`), or misses when the link loops — so
+        the size a listing publishes is never contradicted by what reading it
+        yields. A dangling link and a link loop
+        are therefore ordinary entries, not failures and not omissions: neither
+        vanished, so neither is the case above. The Worker's running-server listing
+        does not follow a link either and gives the link's own size, but it reports
+        the entry as a symlink, where the at-rest file browser shows a file.
 
         Passing a link's own path back to THIS method is the same question and
         gets the same answer: the leaf is not followed, so listing a link to a
         directory raises :class:`~.errors.SymlinkRefusedError` rather than
-        returning the target's children (issues #2426, #2432). It has to be,
+        returning the target's children. It has to be,
         because both answers are taken inside one request — a download picks its
         single-file / directory-zip branch by probing exactly this method on the
-        entry's own path, and a probe that followed the link zipped a subtree for
+        entry's own path, and a probe that followed the link would zip a subtree for
         an entry the same listing draws as a file. A link to a directory is
         therefore a visible entry that is not navigable and not downloadable,
         which is what the running-server browser already does with it.
 
-        The refusal is per COMPONENT, not per leaf (issue #2432): listing
+        The refusal is per COMPONENT, not per leaf: listing
         ``alias/inner`` is refused too, so a browser gets one answer for a
         link-bearing path whether the server is at rest or running. A link that
         escapes the server root is still the traversal refusal, never this one:
@@ -1054,7 +1052,7 @@ class FileStore(abc.ABC):
     async def path_exists(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
     ) -> bool:
-        """True if anything already occupies ``rel_path`` in ``current/`` (#2426).
+        """True if anything already occupies ``rel_path`` in ``current/``.
 
         The question a never-clobber pre-check asks before a rename/move: is this
         NAME taken? Not "can I read it", not "can I list it" — a name is taken by
@@ -1074,20 +1072,20 @@ class FileStore(abc.ABC):
 
         Resolution therefore matches a READ exactly, including its per-component
         symlink rule: a symlink ABOVE the leaf raises
-        :class:`~.errors.SymlinkRefusedError` (issue #2432), because no read can
+        :class:`~.errors.SymlinkRefusedError`, because no read can
         reach such a path any more and so nothing there needs protecting from a
         clobber. Only the LEAF is described as itself. Containment runs first, so a
         path escaping the server root raises
         :class:`~.errors.PathTraversalError` rather than answering. Never raises
         for a path that simply is not there, including one no backend can name
-        (over-long, issue #2394): absent is ``False``, not an error.
+        (over-long): absent is ``False``, not an error.
 
         A server with no published working set holds nothing, so every path but
         the (empty) root answers ``False``.
 
         A rename whose DESTINATION names a leaf link is therefore refused here (the
         name is occupied), never landing on the link's target — the never-clobber
-        counterpart to :meth:`delete_file` acting on the link dirent (issue #2429).
+        counterpart to :meth:`delete_file` acting on the link dirent.
         """
 
     @abc.abstractmethod
@@ -1108,11 +1106,11 @@ class FileStore(abc.ABC):
         target's. A captured version records ``origin`` when one is given.
 
         ``data`` is the file's bytes, or a binary file read once, from where it
-        stands to its end, a chunk at a time (issue #3365): an upload hands over
+        stands to its end, a chunk at a time: an upload hands over
         the part its request spooled, so the file is never all in memory.
 
         Raises :class:`~.errors.PathIsADirectoryError` when ``rel_path`` names a
-        directory (issues #542, #4608).
+        directory.
         """
 
     @abc.abstractmethod
@@ -1133,7 +1131,7 @@ class FileStore(abc.ABC):
         :class:`~.errors.NotFoundError` for a missing path so a no-op delete is
         not silently reported as a success.
 
-        A leaf SYMLINK is the exception (issue #2429): the dirent is unlinked
+        A leaf SYMLINK is the exception: the dirent is unlinked
         directly — working, dangling and looping links alike — never the target it
         points at, and NO version is captured, because a link has no Port-readable
         content to retain (:meth:`read_file` refuses it). Rollback is therefore
@@ -1146,7 +1144,7 @@ class FileStore(abc.ABC):
     async def delete_dir(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
     ) -> None:
-        """Recursively delete a directory subtree from ``current/`` (issue #259).
+        """Recursively delete a directory subtree from ``current/``.
 
         Unlike :meth:`delete_file`, a directory delete does **not** capture
         per-file versions: file versioning is the fine-grained single-file-edit
@@ -1156,10 +1154,10 @@ class FileStore(abc.ABC):
         Raises :class:`~.errors.NotFoundError` for a missing directory — and for a
         leaf SYMLINK to a directory, which is never a directory dirent under lstat
         (matching the listing's ``is_dir=False``), so this misses rather than
-        deleting the subtree it points at (issue #2429). A leaf link is deleted
+        deleting the subtree it points at. A leaf link is deleted
         through :meth:`delete_file` instead.
 
-        **Crash-atomicity (issue #1608):** the deletion is not crash-atomic
+        **Crash-atomicity:** the deletion is not crash-atomic
         across the subtree. fs uses ``shutil.rmtree`` (per-member unlinks);
         object uses a per-object delete loop. A crash mid-op leaves a
         partially deleted subtree at the advanced generation. Recovery: re-run the
@@ -1174,7 +1172,7 @@ class FileStore(abc.ABC):
         from_path: RelPath,
         to_path: RelPath,
     ) -> None:
-        """Rename/move a single file within ``current/`` (issue #1164).
+        """Rename/move a single file within ``current/``.
 
         No version capture on either side: this is a pure rename with no content
         change, so retaining versions would waste storage (the bytes are
@@ -1184,7 +1182,7 @@ class FileStore(abc.ABC):
         raises :class:`~.errors.PathOccupiedError`.
 
         Atomic on fs (``rename(2)``); on object backends it is a copy+delete
-        pair — not crash-atomic (issue #1608).
+        pair — not crash-atomic.
         """
 
     @abc.abstractmethod
@@ -1195,17 +1193,17 @@ class FileStore(abc.ABC):
         from_path: RelPath,
         to_path: RelPath,
     ) -> None:
-        """Rename/move a directory within ``current/`` (issue #1191).
+        """Rename/move a directory within ``current/``.
 
         Like :meth:`delete_dir`, no per-file version capture: whole-subtree
         recovery is the backups' job (Section 3.3). Raises
         :class:`~.errors.NotFoundError` for a missing source directory. Unlike
         :meth:`rename_file`, it never replaces: any entry already at ``to_path``
         — a file, or a directory, empty or not — raises
-        :class:`~.errors.PathOccupiedError` with nothing moved (issue #3030).
+        :class:`~.errors.PathOccupiedError` with nothing moved.
 
         Atomic on fs (``rename(2)``); on object backends it is a per-object
-        copy+delete loop — not crash-atomic (issue #1608).
+        copy+delete loop — not crash-atomic.
         """
 
     @abc.abstractmethod
@@ -1217,7 +1215,7 @@ class FileStore(abc.ABC):
         *,
         max_depth: int,
     ) -> SubtreeExtent:
-        """Measure the subtree of the directory ``rel_path`` in ``current/`` (#3973).
+        """Measure the subtree of the directory ``rel_path`` in ``current/``.
 
         A directory rename judges the names it creates by it: every name below
         the destination is the destination plus a path below the source. Only
@@ -1225,7 +1223,7 @@ class FileStore(abc.ABC):
         below is measured as stored, without a resolve per name, so a name no
         ``RelPath`` can spell (a C0 or DEL character) counts like any other, and
         on object so does the ``.dir`` marker :meth:`make_dir` writes, which a
-        move carries (issue #3979). A path's bytes are its object key's
+        move carries. A path's bytes are its object key's
         (``member_name.key_bytes``). A symlink below is a name and is not
         followed.
 
@@ -1245,13 +1243,13 @@ class FileStore(abc.ABC):
     async def make_dir(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
     ) -> None:
-        """Create an (empty) directory in ``current/`` (issue #259).
+        """Create an (empty) directory in ``current/``.
 
         fs / remote-fs materialize a real empty directory. **Object storage has no
         real directories** — a directory exists only as the shared key-prefix of
         its files (Section 7.3), so an *empty* directory has no key to make it
         visible; ``make_dir`` writes a zero-byte ``.dir`` marker object under the
-        prefix so the directory shows up in listings (issue #1125). ``list_dir``
+        prefix so the directory shows up in listings. ``list_dir``
         filters the marker out of its entries, but the marker is a real object: it
         rides the hydrate tar to the Worker (a literal ``foo/.dir`` file appears in
         the live working directory), is re-packed into the next snapshot, and is
@@ -1263,7 +1261,7 @@ class FileStore(abc.ABC):
     def open_working_set_view(
         self, community_id: CommunityId, server_id: ServerId
     ) -> contextlib.AbstractAsyncContextManager[WorkingSetView]:
-        """Open a pinned read-only view of the current working set (issue #1966).
+        """Open a pinned read-only view of the current working set.
 
         The returned async context manager acquires an active-reader lease on
         ``__aenter__`` and releases it on ``__aexit__``. All ``list_dir`` and
@@ -1303,13 +1301,13 @@ class FileVersionStore(abc.ABC):
         but **skip the capture when those bytes equal the newest retained
         version** (compared by size, then content hash, so two large identical
         blobs are not held in memory at once). This is the retain-only-if-changed
-        primitive a running-server edit's authoritative snapshot uses (issue #351)
+        primitive a running-server edit's authoritative snapshot uses
         so repeated identical snapshots do not churn the bounded version ring and
         evict genuinely distinct at-rest versions.
 
         A missing file (no authoritative copy yet) is a no-op (there is nothing to
         retain), mirroring how a running edit of a not-yet-published file proceeds
-        unversioned. A leaf SYMLINK is likewise a no-op (issue #2429): a link has no
+        unversioned. A leaf SYMLINK is likewise a no-op: a link has no
         Port-readable content to retain, matching the read refusal, so the link's
         target is never captured. Unlike :meth:`FileStore.write_file`, this never
         mutates ``current/`` — it only manages the version ring.
@@ -1317,7 +1315,7 @@ class FileVersionStore(abc.ABC):
         Returns the id of the version it captured, ``None`` when it captured
         none. The capture records no origin: the running edit it is for has not
         happened yet, so :meth:`record_file_version_origin` records one once it
-        has (issue #4989).
+        has.
         """
 
     @abc.abstractmethod
@@ -1333,7 +1331,7 @@ class FileVersionStore(abc.ABC):
 
         A running edit records who changed the file away from the version only
         once the Worker has accepted the edit, so a refused one names no user
-        (issue #4989, Section 5). A version no longer in the file's ring, as one
+        (Section 5). A version no longer in the file's ring, as one
         the retain's own prune removed at retention 0, or never in it, gets none:
         no sidecar outlives its version.
         """
@@ -1352,7 +1350,7 @@ class FileVersionStore(abc.ABC):
 
         With ``max_bytes``, a version larger than that is
         :class:`~.errors.FileTooLargeToReadError`, as :meth:`FileStore.read_file`
-        refuses a file (issue #5044).
+        refuses a file.
         """
 
     @abc.abstractmethod
@@ -1383,9 +1381,9 @@ class Storage(
 ):
     """The full ``Storage`` Port: the composition of all five slices (Section 3).
 
-    A concrete adapter (``FsStorage``, and later ``ObjectStorage``) implements
-    every operation; a use case may depend on one slice. The crash-recovery sweep
+    A concrete adapter (``FsStorage`` or ``ObjectStorage``) implements every
+    operation; a use case may depend on one slice. The crash-recovery sweep
     (Section 4.3) is an adapter operation, not part of the abstract contract — it
     is keyed off the live ``current`` target and exposed on the concrete adapter
-    for the startup lifespan hook and manual invocation.
+    for the startup lifespan hook and the periodic sweep loop.
     """

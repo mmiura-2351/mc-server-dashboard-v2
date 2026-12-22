@@ -2,7 +2,7 @@
 
 One read-only measurement, separate from the :class:`~.port.Storage` Port: the
 data operations never depend on it, and a backend that cannot measure has no
-probe at all rather than a probe that guesses (issue #4151).
+probe at all rather than a probe that guesses.
 """
 
 from __future__ import annotations
