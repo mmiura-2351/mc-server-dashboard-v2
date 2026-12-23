@@ -1273,14 +1273,23 @@ security model, and the following remain true:
     working set (the replaced tree is parked aside,
     [`STORAGE.md`](STORAGE.md) Section 4.6). The comparison is `>=`, so 0 is
     below only a store that has published: `held == store == 0` skips too.
-  - as the base generation of a snapshot. Before staging, the publish is
-    refused only when all of these hold: a base is declared (the worker sends
-    none for 0), it is *below* the store's current generation, both the
-    publishing worker and the worker that published current are known and
-    differ, and the publishing worker is not the one currently assigned to the
-    server. A forged high base is never below, so that guard cannot fire; a
-    forged low one can at most get the server's own publish refused, and not
-    even that while its worker is the assigned one.
+  - as the base generation of a snapshot. Two checks before staging read the
+    server's assignment or the store's generation, and only the second reads
+    the base. The first (`publisher_awaiting_hydrate`) refuses every publish
+    that names the server's assigned worker, or names none, while that worker
+    awaits a hydrate ([`STORAGE.md`](STORAGE.md) Section 8), and no other.
+    The second (`stale_generation`) refuses a publish the first let through
+    when, and only when, all of these hold: a base is declared (the worker
+    sends none for 0), it is *below* the store's current generation, the
+    publish names its worker, the store records a different publisher for that
+    generation (a worker, or the API itself after a restore or an at-rest
+    edit), and the publishing worker is not assigned to the server or, if it
+    is, awaits a hydrate. The second check reads the assignment again, so it
+    sees a worker that came to await a hydrate after the first check's read. A
+    forged base cannot change the first check. A forged high base is never
+    below, so the second cannot fire; a forged low one can at most get the
+    server's own publish refused, and not even that while its worker is the
+    assigned one and does not await a hydrate.
 
   None of this reaches another server or the store's bookkeeping: both
   comparisons are scoped to the one server, and the generation a publish
