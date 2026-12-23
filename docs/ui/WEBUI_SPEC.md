@@ -1508,7 +1508,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   unsaved changes, as other navigation does: the context menu's delete,
   rename and "Move to…", the viewer's Delete, the Delete and F2 keys, a drag
   move, and the bulk delete and move. A change to another file leaves the
-  open file and its draft alone (#4490, #4492).
+  open file and its draft alone (#4490, #4492). What each of them took also
+  leaves the selection, so the toolbar stops counting it (#5308).
 - File-API failure reasons (see `CONTROL_PLANE.md` Section 7.2 for the
   authoritative catalog). The client switches on the `reason` field; the set is
   additive — handle unknown reasons gracefully.
