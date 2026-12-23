@@ -92,7 +92,7 @@ async def test_grant_only_member_sees_grant() -> None:
     community = CommunityId.new()
     server_id = uuid.uuid4()
     uow = FakeAuthzUnitOfWork()
-    # Member with no role, only a resource grant.
+    # The member's role grants nothing; the resource grant does.
     uow.add_role(user.user_id, community, set())
     uow.add_grant(
         user.user_id, community, "server", server_id, {Permission("server:start")}
