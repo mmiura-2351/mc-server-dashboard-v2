@@ -1,4 +1,4 @@
-"""Adapter tests for :class:`MojangPlayerDirectory` (issue #4984).
+"""Adapter tests for :class:`MojangPlayerDirectory`.
 
 The real adapter is driven over an httpx2 ``MockTransport``, with the SSRF
 guard's resolver stubbed to a public address: no test touches Mojang or DNS.

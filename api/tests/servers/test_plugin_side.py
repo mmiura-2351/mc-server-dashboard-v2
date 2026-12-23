@@ -1,4 +1,4 @@
-"""Use-case tests for plugin side + client modpack (issue #1308).
+"""Use-case tests for plugin side + client modpack.
 
 Covers side auto-detect on install, side-aware working-set materialization
 (client jars are tracked + cached but never deployed; a side override
@@ -132,9 +132,6 @@ def _plugin(
     )
 
 
-# -- Side auto-detect on install --
-
-
 async def test_install_client_mod_is_not_deployed() -> None:
     uow = FakeUnitOfWork()
     server = _server()
@@ -199,9 +196,6 @@ async def test_install_both_mod_is_deployed() -> None:
 
     assert plugin.side == "both"
     assert "mods/both.jar" in fs.files
-
-
-# -- Catalog install side --
 
 
 def _seed_catalog(
@@ -300,9 +294,6 @@ async def test_catalog_install_both_side_deployed() -> None:
 
     assert plugin.side == "both"
     assert "mods/sodium.jar" in fs.files
-
-
-# -- SetPluginSide override --
 
 
 async def test_set_side_client_to_both_materializes_working_set() -> None:
@@ -457,11 +448,11 @@ async def test_set_side_plugin_not_found() -> None:
 
 
 async def test_set_side_blocks_cross_plugin_collision() -> None:
-    # Defense-in-depth for #1316: a side change must not materialize a jar over a
-    # path already occupied by a *different* plugin. Construct the two-same-base
-    # state (occupant disabled at the .disabled path) and switch the other plugin
-    # client -> both while disabled, whose desired path is that same .disabled
-    # path. SetPluginSide must reject it instead of overwriting the occupant.
+    # A side change must not materialize a jar over a path already occupied by a
+    # *different* plugin. Construct the two-same-base state (occupant disabled at the
+    # .disabled path) and switch the other plugin client -> both while disabled, whose
+    # desired path is that same .disabled path. SetPluginSide must reject it instead of
+    # overwriting the occupant.
     uow = FakeUnitOfWork()
     server = _server()
     uow.servers.seed(server)
@@ -507,9 +498,6 @@ async def test_set_side_blocks_cross_plugin_collision() -> None:
     assert fs.files["mods/foo.jar.disabled"] == b"occupant-bytes"
 
 
-# -- Toggle interaction with client-only plugins --
-
-
 async def test_disable_client_plugin_does_not_touch_working_set() -> None:
     uow = FakeUnitOfWork()
     server = _server()
@@ -537,14 +525,10 @@ async def test_disable_client_plugin_does_not_touch_working_set() -> None:
     assert "mods/c.jar.disabled" not in fs.files
 
 
-# -- Reconcile: cross-axis transitions around the .disabled invariant (#1308) --
-
-
 async def test_disabled_client_to_both_then_enable_materializes_from_cache() -> None:
-    """Regression for the state-machine bug: a client jar disabled (no rename,
-    rel_path stays suffix-less) then switched client -> both while disabled
-    (materialized at the .disabled path) must, on enable, end up at the clean path
-    with the cached bytes -- not take the old rename branch and self-collide."""
+    """A client jar disabled (no rename, rel_path stays suffix-less) then switched
+    client -> both while disabled (materialized at the .disabled path) must, on enable,
+    end up at the clean path with the cached bytes."""
 
     uow = FakeUnitOfWork()
     server = _server()
@@ -564,9 +548,9 @@ async def test_disabled_client_to_both_then_enable_materializes_from_cache() -> 
     fs = FakeFileStore()  # client plugin has no working-set file
 
     def stored() -> ServerPlugin:
-        # The PERSISTED row, not the seeded object: the repository keeps a
-        # detached copy (#2505/#2516), as the adapter's INSERT does, so the
-        # local ``plugin`` stops moving the moment it is seeded.
+        # The PERSISTED row, not the seeded object: the repository keeps a detached
+        # copy, as the adapter's INSERT does, so the local ``plugin`` stops moving the
+        # moment it is seeded.
         return uow.plugins.by_id[plugin.id]
 
     toggle = TogglePlugin(uow=uow, file_store=fs, cache=cache, clock=FakeClock(_NOW))
@@ -591,8 +575,8 @@ async def test_disabled_client_to_both_then_enable_materializes_from_cache() -> 
     assert fs.files["mods/c.jar.disabled"] == content
     assert "mods/c.jar" not in fs.files
 
-    # 3. Enable: this is the formerly-broken path. Must succeed and place the
-    # working-set file at the clean path (rename from .disabled).
+    # 3. Enable: must place the working-set file at the clean path (rename from
+    # .disabled).
     enabled = await toggle(
         community_id=_COMMUNITY, server_id=server.id, plugin_id=plugin.id, enable=True
     )
@@ -641,7 +625,7 @@ async def test_disabled_both_to_client_removes_file_then_back_then_enable() -> N
     fs.files["mods/b.jar"] = content  # deployed
 
     def stored() -> ServerPlugin:
-        # The PERSISTED row, not the seeded object (#2505/#2516).
+        # The PERSISTED row, not the seeded object.
         return uow.plugins.by_id[plugin.id]
 
     toggle = TogglePlugin(uow=uow, file_store=fs, cache=cache, clock=FakeClock(_NOW))
@@ -685,8 +669,8 @@ async def test_disabled_both_to_client_removes_file_then_back_then_enable() -> N
 
 
 async def test_set_side_takes_a_disabled_suffix_in_any_case() -> None:
-    # A restore admits ``.jar.disabled`` in any case; a side change reads the
-    # suffix in any case and writes it in lowercase (issue #4566).
+    # A restore admits ``.jar.disabled`` in any case; a side change reads the suffix in
+    # any case and writes it in lowercase.
     uow = FakeUnitOfWork()
     server = _server()
     uow.servers.seed(server)
@@ -719,9 +703,6 @@ async def test_set_side_takes_a_disabled_suffix_in_any_case() -> None:
     assert fs.files == {"mods/Mixed.Jar.disabled": content}
     with pytest.raises(ContentDirProtectedError):
         _guard_content_dir(ServerType.FABRIC, to_server.rel_path)
-
-
-# -- Client modpack list + zip --
 
 
 async def test_list_client_mods_returns_client_and_both_enabled() -> None:
@@ -801,9 +782,6 @@ async def test_download_client_modpack_streams_zip_from_cache() -> None:
         assert names == {"mods/c.jar", "mods/b.jar"}
         assert zf.read("mods/c.jar") == c_bytes
         assert zf.read("mods/b.jar") == b_bytes
-
-
-# -- Paper: plugins are always server-side only (issue #1342) --
 
 
 async def test_paper_install_forces_side_server() -> None:

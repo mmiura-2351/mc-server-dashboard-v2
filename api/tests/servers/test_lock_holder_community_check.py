@@ -1,11 +1,11 @@
 """Another community's server is not found while its lifecycle lock is held.
 
 Every route whose use case takes the server's lifecycle lock checks the server's
-community before it takes the lock (issue #4220). Checked after it, another
-community's id answered 409 ``server_busy`` and a DENIED audit row while another
-operation held the lock, and 404 when the lock was free: the 409 said that the id
-exists and is busy. ``test_lifecycle_endpoints.py`` pins the start. A PATCH
-checks ``server:update`` before the lock too (issue #4510).
+community before it takes the lock. Checked after it, another community's id would
+answer 409 ``server_busy`` and a DENIED audit row while another operation held the lock,
+and 404 when the lock was free: the 409 would say that the id exists and is busy.
+``test_lifecycle_endpoints.py`` pins the start. A PATCH checks ``server:update`` before
+the lock too.
 """
 
 from __future__ import annotations
@@ -142,7 +142,7 @@ class _Deny(PermissionChecker):
 
 
 class _HeldLifecycleLock(LifecycleLock):
-    """A lock another operation holds past the acquire budget (issue #876)."""
+    """A lock another operation holds past the acquire budget."""
 
     def hold(
         self, server_id: ServerId
@@ -398,11 +398,11 @@ def test_another_communitys_server_is_404_unaudited_while_its_lock_is_held(
 def test_a_patch_without_server_update_is_403_while_the_lock_is_held(
     shared_app: FastAPI,
 ) -> None:
-    """A PATCH checks ``server:update`` before it takes the lock (issue #4510).
+    """A PATCH checks ``server:update`` before it takes the lock.
 
-    Checked inside it, a member without the permission waited out the acquire
-    budget and got 409 ``server_busy`` while another operation held the lock,
-    and 403 when the lock was free: the 409 said that the server is busy.
+    Checked inside it, a member without the permission would wait out the acquire budget
+    and get 409 ``server_busy`` while another operation held the lock, and 403 when the
+    lock was free: the 409 would say that the server is busy.
     """
     community_id = uuid.uuid4()
     server = _server(community_id)
