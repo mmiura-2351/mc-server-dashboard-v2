@@ -32,7 +32,7 @@ import { ToastProvider } from "../components/Toast.tsx";
 import { _resetForTesting as resetUploadProgress } from "../components/useUploadProgress.ts";
 import { humanizeBytes } from "../format.ts";
 import { en } from "../i18n/en.ts";
-import { t } from "../i18n/index.ts";
+import { setLanguage, t } from "../i18n/index.ts";
 import { ja } from "../i18n/ja.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { createQueryClient } from "../queryClient.ts";
@@ -1074,6 +1074,40 @@ describe("ServerFilesTab operations", () => {
       ),
     );
   });
+
+  // The delete confirm has no field, so its text asks for nothing to type.
+  it.each([
+    ["en", "This permanently deletes the selected file or directory."],
+    ["ja", "選択したファイルまたはディレクトリを完全に削除します。"],
+  ] as const)(
+    "asks for nothing the delete confirm does not collect (%s)",
+    async (language, body) => {
+      routeGet({
+        detail: server(),
+        list: listing([{ name: "junk.txt", kind: "file" }]),
+      });
+      setLanguage(language);
+      try {
+        renderPage();
+        await openFiles();
+        const row = (await screen.findByText(/junk\.txt/)).closest(
+          "li",
+        ) as HTMLElement;
+        fireEvent.contextMenu(row, { clientX: 100, clientY: 200 });
+        fireEvent.click(
+          screen.getByRole("menuitem", { name: t("files.contextMenu.delete") }),
+        );
+
+        expect(
+          within(screen.getByRole("dialog")).getByText(body),
+        ).toBeInTheDocument();
+      } finally {
+        act(() => {
+          setLanguage("en");
+        });
+      }
+    },
+  );
 
   // Open a.txt, type a draft into it, then delete `name` from its context menu
   // with the API answering `answer`.
