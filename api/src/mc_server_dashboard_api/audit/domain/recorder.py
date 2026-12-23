@@ -14,7 +14,7 @@ from mc_server_dashboard_api.audit.domain.events import AuditEvent
 
 
 class AuditRecorder(Protocol):
-    """Records an :class:`AuditEvent` fire-after-commit, must-not-raise."""
+    """Records an :class:`AuditEvent` once its outcome is decided; never raises."""
 
     async def record(self, event: AuditEvent) -> None:
         """Append ``event`` to the trail; never raise on a write failure."""

@@ -117,8 +117,8 @@ def require_community_permission(permission: Permission) -> Permission:
 
 
 # The community-scoped permission families a grant on each ``resource_type`` may
-# carry. A server grant is a per-server scope, so it carries no community-wide code
-# (member, role, grant, community, ...).
+# carry. A server grant admits every code of its families, ``server:create``
+# included, though creation is checked at community level, where no grant counts.
 GRANT_PERMISSIONS_BY_RESOURCE_TYPE: dict[str, frozenset[Permission]] = {
     "server": frozenset(
         permission

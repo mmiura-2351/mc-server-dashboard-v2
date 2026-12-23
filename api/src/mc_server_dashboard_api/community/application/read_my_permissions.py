@@ -7,8 +7,9 @@ The UI scopes its controls with it; server-side enforcement stays authoritative
 check has admitted the caller, so it assumes a member. It reads the same stores
 the ``PermissionChecker`` reads: the member's role permission sets and the
 caller's own resource grants (FR-AUTHZ-2). An admin member is computed exactly
-like any other member: enforcement gives the platform-admin flag no bypass on a
-community-scoped code.
+like any other member: ``RoleGrantPermissionChecker.can`` reads the platform-admin
+flag only for a platform-admin code. The community-deletion route admits any
+platform admin before that check, which this set does not show.
 """
 
 from __future__ import annotations

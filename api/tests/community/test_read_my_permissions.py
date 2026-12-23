@@ -107,9 +107,9 @@ async def test_grant_only_member_sees_grant() -> None:
 
 
 async def test_platform_admin_gets_plain_role_union_not_catalog() -> None:
-    # Enforcement gives the platform-admin flag no bypass on a community-scoped
-    # code, so an admin member gets the union of their role permission sets, never
-    # the full catalog.
+    # ``RoleGrantPermissionChecker.can`` reads the platform-admin flag only for a
+    # platform-admin code, so an admin member gets the union of their role
+    # permission sets, never the full catalog.
     admin = _member(admin=True)
     community = CommunityId.new()
     uow = FakeAuthzUnitOfWork()

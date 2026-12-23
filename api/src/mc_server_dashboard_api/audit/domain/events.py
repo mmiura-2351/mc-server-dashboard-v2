@@ -7,9 +7,9 @@ writer stamps an id and the event time and persists it, and an
 ``target_id`` are plain UUID values, not typed ids from other contexts: the row
 outlives the entities it describes (no foreign keys).
 
-The other contexts' HTTP edges import this module, and so does the servers
-context's ``application``; the import contracts bar the other contexts' inward
-layers from it.
+The HTTP edges that record events import this module, and so do the servers
+context's ``application`` and ``adapters``; the import contracts bar the
+other contexts' inward layers from it.
 """
 
 from __future__ import annotations

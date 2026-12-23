@@ -68,8 +68,9 @@ SERVER_START: Final = "server:start"
 SERVER_STOP: Final = "server:stop"
 SERVER_RESTART: Final = "server:restart"
 SERVER_COMMAND: Final = "server:command"
-# An operator releasing a server its Worker holds because the final snapshot was
-# refused or keeps failing, without that snapshot. A separate code so the
+# An operator releasing a server its Worker holds, without its final snapshot: one
+# whose final snapshot was refused or keeps meeting the end of the Worker's
+# session, or one awaiting its hydrate that a refused stop holds. A separate code so the
 # deliberate loss of the progression since the last snapshot is queryable apart
 # from a stop; gated by server:stop.
 SERVER_RELEASE_WITHOUT_SNAPSHOT: Final = "server:release_without_snapshot"
@@ -162,7 +163,7 @@ WORKER_DRAIN_CLEAR: Final = "worker:drain_clear"
 
 # The scheduler firing a due schedule's action, recorded by the runner itself with
 # actor ``None``. A success is audited as SUCCESS, a failure or an unknown outcome
-# as ERROR; a precondition skip appears only in the run history.
+# as ERROR; a precondition skip is recorded in the run history, not audited.
 SCHEDULE_RUN: Final = "schedule:run"
 
 # Player groups, gated by group:manage.
