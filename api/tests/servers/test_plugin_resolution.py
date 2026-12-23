@@ -1,7 +1,8 @@
 """Unit tests for plugin dependency auto-resolution.
 
 A required dependency is ``already_satisfied`` by the server's installed set, needs a
-disabled plugin enabled, or ``needs_import`` from Modrinth. Tests cover the pure
+disabled plugin enabled (``needs_enable``), is a ``needs_import`` from Modrinth, or
+cannot be resolved (``unresolvable``, ``depth_exceeded``). Tests cover the pure
 classifier, the Modrinth catalog enrichment, the transitive closure walk with conflict
 blocking, and the plan/apply use cases.
 """

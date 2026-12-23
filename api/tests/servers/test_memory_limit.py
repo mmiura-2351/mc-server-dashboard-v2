@@ -20,7 +20,7 @@ from mc_server_dashboard_api.servers.domain.memory_limit import (
 
 
 def test_absent_limit_returns_none() -> None:
-    # Default-unset: no limit.
+    # Default-unset: no limit of the server's own.
     assert memory_limit_from_config({}) is None
 
 
