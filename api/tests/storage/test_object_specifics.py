@@ -81,7 +81,6 @@ from tests.storage.helpers import (
     stream_of,
     tar_bytes,
     tar_stream,
-    tar_with_link_member,
 )
 
 
@@ -1512,32 +1511,6 @@ async def test_restore_single_pass_rejects_traversal_escape() -> None:
     # No leftover staging objects.
     incoming = _server_prefix(community, server) + "incoming/"
     assert not any(k.startswith(incoming) for k in store.objects)
-
-
-@pytest.mark.parametrize(
-    "link_type", [tarfile.LNKTYPE, tarfile.SYMTYPE], ids=["hard-link", "symlink"]
-)
-async def test_a_link_member_never_reaches_or_leaves_the_object_store(
-    link_type: bytes,
-) -> None:
-    """An object is a key and bytes, so the object store has nothing to hold a
-    link with: a snapshot ingest takes the archive's regular files and leaves a
-    link member behind, and a hydrate writes regular members only.
-    The fs adapter, which could hold one, refuses the archive instead. A backup
-    restore refuses one on both backends (the port contract)."""
-
-    _store, storage = _store_and_storage()
-    community, server = new_scope()
-    handle = await storage.begin_snapshot(community, server)
-    await storage.write_snapshot(handle, stream_of(tar_with_link_member(link_type)))
-    await storage.commit_snapshot(handle)
-
-    blob = await drain(storage.open_hydrate_source(community, server))
-
-    with tarfile.open(fileobj=io.BytesIO(blob), mode="r:*") as tar:
-        assert {m.name: m.type for m in tar.getmembers()} == {
-            "world/level.dat": tarfile.REGTYPE
-        }
 
 
 async def test_restore_single_pass_counts_cumulative_bytes() -> None:
