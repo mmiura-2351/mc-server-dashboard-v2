@@ -493,19 +493,26 @@ upload route's multipart form is read, and its file parts spooled to disk, by
 the API's route class before FastAPI's handler runs
 (`api/src/mc_server_dashboard_api/http_upload.py`, issue #5056), so before
 those dependencies too. So on a route that declares a JSON body, and on an
-upload route sent a multipart form, the 401 comes after the body has been read.
+upload route sent a `multipart/form-data` request, the 401 comes after the body
+has been read.
 
-Everywhere else the credential is checked before any body is read, so the 401
-comes first and none of the body is read for the route:
+Everywhere else a route's dependencies run before any of its body is read:
 
 - the data-plane snapshot route
   (`POST /api/data-plane/communities/{c}/servers/{s}/snapshot`), which reads its
   body itself, after its Worker-credential dependency has passed;
-- every route that declares no body: every `GET`, `HEAD` and `OPTIONS` route,
-  the data-plane hydrate among them, and the writes that take none, such as a
+- every route that declares no body: every `GET` and `HEAD` route, the
+  data-plane hydrate among them, and the writes that take none, such as a
   server's start and stop;
-- an upload route sent a body that is not a multipart form, which the route
-  class leaves unread.
+- an upload route sent a request whose `Content-Type` is not
+  `multipart/form-data`: the route class leaves its body unread.
+
+There, on a route that requires a credential, a request without a valid one
+gets the 401 before any of its body is read for the route, whatever length it
+declares or sends, and never the 413 `credential_required_for_body` below. The
+snapshot route answers `401 worker_credential_rejected` even to a length past
+its own 50 GiB cap. The unread body is then read and dropped, or the connection
+closes, as after any early answer (the last item below).
 
 On a route that reads the body first, the API bounds how much a caller without
 a credential can make it read (issues #3365, #3561):
@@ -536,13 +543,6 @@ a credential can make it read (issues #3365, #3561):
   dropped, never buffered, so the client receives the answer on a usable
   connection. A longer rest is not read, and the connection closes
   (`http_body_limit.py`, `EARLY_ANSWER_DISCARD_BYTES`).
-
-On a route that checks the credential first, a request without a valid
-credential gets the route's 401 whatever length it declares or sends, and never
-the 413 `credential_required_for_body`. The snapshot route answers
-`401 worker_credential_rejected` even to a length past its own 50 GiB cap. The
-unread body is then read and dropped, or the connection closes, as the last item
-above says.
 
 So a request without a valid credential cannot make the API read more than the
 anonymous limit, plus at most one chunk as the server received it, before its

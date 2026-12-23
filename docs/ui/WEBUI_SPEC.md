@@ -255,9 +255,10 @@ and by streamed size otherwise. That reason is distinct from the route's own cap
 (`request_too_large` and the reasons in the table above). Within the limit the
 body is read and the route answers as usual, with its `401`, after the read. A
 route that checks the caller before it reads any body answers its `401` first
-instead, whatever the body's size, and reads none of it: the snapshot route
-above, an upload route sent a body that is not a multipart form, and every route
-that takes no body, such as a server's start. The
+instead, whatever the body's size, and the route reads none of it: the snapshot
+route above, an upload route sent a request whose `Content-Type` is not
+`multipart/form-data`, and every route that requires a credential and takes no
+body, such as a server's start. The
 routes that take a body without a credential are `POST /users`, `POST
 /auth/login`, `/auth/refresh` and `/auth/logout`, and their bodies are far below
 the limit. A caller with a valid credential whom the route refuses gets its
