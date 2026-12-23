@@ -1,4 +1,4 @@
-"""Lifespan driver for the general-scheduler runner (epic #649, issue #1838).
+"""Lifespan driver for the general-scheduler runner.
 
 Runs :meth:`RunScheduleTick.tick` on a fixed cadence as an asyncio task on the
 FastAPI event loop, mirroring the snapshot loop. Kept out of the application layer
@@ -9,20 +9,18 @@ runner decide which schedules are due. A failure inside one tick is logged and
 the loop continues — one bad tick must not stop the scheduler for the whole
 fleet.
 
-The player warnings (:meth:`RunScheduleTick.send_warnings`) run on the same
-cadence in a task of their own (issue #4531). A tick awaits its actions, and a
-scheduled backup, stop or start can take minutes, so a warning pass after them
-would broadcast another server's warning late, or let its send window pass.
-The task stops with the loop: it takes no pass once ``stopping`` is set, and is
-cancelled when the loop ends.
+The player warnings (:meth:`RunScheduleTick.send_warnings`) run on the same cadence in a
+task of their own. A tick awaits its actions, and a scheduled backup, stop or start can
+take minutes, so a warning pass after them would broadcast another server's warning
+late, or let its send window pass. The task stops with the loop: it takes no pass once
+``stopping`` is set, and is cancelled when the loop ends.
 
-Shutdown drains the loop (issue #4109): :func:`drain_schedule_loop` sets
-``stopping``, after which the loop takes no further tick, and waits up to
-``drain_seconds`` for the tick in flight, so a scheduled backup that finishes in
-time leaves its archive, its row and its run record. A tick still running after
-the drain is cancelled, with one WARNING line. The backup it cancels deletes
-the archive it wrote unless its row's COMMIT was sent (``CreateBackup``), and
-its occurrence, unrecorded, runs again on the next boot.
+Shutdown drains the loop: :func:`drain_schedule_loop` sets ``stopping``, after which the
+loop takes no further tick, and waits up to ``drain_seconds`` for the tick in flight, so
+a scheduled backup that finishes in time leaves its archive, its row and its run record.
+A tick still running after the drain is cancelled, with one WARNING line. The backup it
+cancels deletes the archive it wrote unless its row's COMMIT was sent
+(``CreateBackup``), and its occurrence, unrecorded, runs again on the next boot.
 """
 
 from __future__ import annotations
@@ -63,9 +61,9 @@ async def _every(
     stopping: asyncio.Event,
 ) -> None:
     while True:
-        # Sleep first so the initial tick is deferred by one full cadence, sparing
-        # a boot-time DB/worker hiccup a first-tick traceback (the backup-loop
-        # #1760 precedent). The sleep ends early once ``stopping`` is set.
+        # Sleep first so the initial tick is deferred by one full cadence, sparing a
+        # boot-time DB/worker hiccup a first-tick traceback. The sleep ends early once
+        # ``stopping`` is set.
         with suppress(TimeoutError):
             async with asyncio.timeout(tick_seconds):
                 await stopping.wait()
