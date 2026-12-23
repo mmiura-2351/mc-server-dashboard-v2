@@ -1,8 +1,4 @@
-"""Unit tests for the CheckHealth use case, with the DatabasePing Port faked.
-
-Per NFR-TEST-1 the application layer is exercised against a fake Port, no real
-database. The use case reports overall health from the database's reachability.
-"""
+"""Unit tests for the CheckHealth use case, with the DatabasePing Port faked."""
 
 from mc_server_dashboard_api.core.application.check_health import CheckHealth
 from mc_server_dashboard_api.core.domain.health import DatabasePing, HealthReport

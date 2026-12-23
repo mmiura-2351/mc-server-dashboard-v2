@@ -1,19 +1,19 @@
-"""A release that a cancellation cannot abandon, and that cannot hang (#3318).
+"""A release that a cancellation cannot abandon, and that cannot hang.
 
 A begun download stream holds what it opened, such as a snapshot's reader lease,
 an S3 client or a descriptor, and releases it on the way out of the response.
 That way out may be a response being cancelled: a client that disconnects while
 a read is pending. Inside an already-cancelled scope every further ``await`` is
 cancelled again, so a release that awaits is shielded from the enclosing
-cancellation, or it is abandoned halfway (issue #3234).
+cancellation, or it is abandoned halfway.
 
 A shield without a deadline has the opposite fault. A release that never
 completes keeps the response task waiting for good, and no outer timeout can
 reach through the shield to end it. So the shield here carries a budget of
 :data:`CLEANUP_BUDGET_S`. A release that has not finished by then is cancelled
-and abandoned, a WARNING names it, and the way out goes on as before: an
+and abandoned, a WARNING names it, and the way out goes on: an
 exception or cancellation in flight still propagates. What the release still
-held is left to the garbage collector, as it was before #3234.
+held is left to the garbage collector.
 
 A release is a local operation (closing a body, returning a connection, dropping
 a lease), so the budget is far above what one takes, and it bounds only a

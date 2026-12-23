@@ -5,7 +5,7 @@ notifications (``EventStream.NOTIFICATION``, issue #1836): a scheduled action
 that fails is surfaced as a live, best-effort notice. The canonical payload and
 the WebSocket transport live in the fleet context (``RealTimeEvents``,
 ``notification_event``), which the servers application layer may not import
-(ARCHITECTURE.md Section 2.2, the import-linter contract); so this Port is the
+(DEVELOPMENT.md Section 5, the import-linter contract); so this Port is the
 servers-side seam and a servers adapter binds it to the fleet bus at the edge,
 mirroring the :class:`ControlPlane` / ``FleetControlPlaneAdapter`` precedent.
 

@@ -6,7 +6,7 @@ from placement, which this context owns, and marking every server assigned to it
 name for that second half, so ``SetWorkerDrain`` states the intent in fleet terms
 and the servers procedure is bound to it at the adapter layer
 (``fleet/adapters/assigned_server_stopper.py``) rather than imported inward
-(ARCHITECTURE.md Section 2.2, issue #2578).
+(DEVELOPMENT.md Section 5).
 
 The Port carries no unit of work and no clock: the transaction belongs entirely to
 the side that owns the server records.
