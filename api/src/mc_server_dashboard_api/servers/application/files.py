@@ -1962,9 +1962,9 @@ class DownloadFile:
     ) -> bool:
         """Resolve whether ``rel_path`` names a directory (file vs. dir dispatch).
 
-        Reads the parent listing rather than trusting the caller, so the edge can
-        pick the file/zip branch. A path that resolves to neither raises
-        :class:`ServerFileNotFoundError`.
+        Asks the store about the path itself (:func:`_path_is_dir`) rather than trusting
+        the caller, so the edge can pick the file/zip branch. A path that resolves to
+        neither raises :class:`ServerFileNotFoundError`.
         """
 
         await self._require_at_rest(community_id, server_id)

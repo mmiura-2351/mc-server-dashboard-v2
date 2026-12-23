@@ -78,7 +78,8 @@ that comes due in a later tick, while the server is still starting, is skipped `
 transitional``.
 
 Backup retry: a failed ``backup`` occurrence arms one in-memory retry
-:data:`_BACKUP_RETRY_DELAY` later, unless the failure is one a retry would meet again
+:data:`_BACKUP_RETRY_DELAY` later, unless it failed with :class:`BackupCorruptError` or
+:class:`BackupTooLargeError`, which a retry is expected to meet again
 (``ActionResult.retryable``). The retry is recorded, but never moves ``next_run_at``
 and never arms another. An unknown outcome arms none, since a retry could
 repeat the action. The retry is spent once it has run, or once its claim finds the
@@ -281,10 +282,11 @@ def _precondition_skip(
     """Return a skip reason if ``action``'s precondition is unmet, else ``None``.
 
     ``command`` / ``stop`` / ``restart`` need a settled-running server; ``start``
-    needs an at-rest one; ``backup`` needs either, matching :class:`CreateBackup`'s own
-    gate, or only a settled-running one when ``only_when_running`` is set. So no action
-    lands on a server that is starting, stopping or restarting, or that crashed while
-    it was meant to run.
+    needs an at-rest one; ``backup`` needs either, or only a settled-running one when
+    ``only_when_running`` is set. So no action lands on a server that is starting,
+    stopping or restarting, or that crashed while it was meant to run.
+    :class:`CreateBackup`'s own gate is stricter at rest: it also refuses a server that
+    a Worker still holds, or whose delete did not finish.
     """
 
     if action is ScheduleAction.START:

@@ -278,7 +278,9 @@ class FileStore(abc.ABC):
         from_path: str,
         to_path: str,
     ) -> None:
-        """Rename/move a single file atomically within ``current/``.
+        """Rename/move a single file within ``current/``.
+
+        Atomic on fs; a copy then a delete on object storage, which is not.
 
         No version capture on either side: the bytes are unchanged by a rename,
         so retaining versions would waste storage. The caller's content-addressed
@@ -297,7 +299,10 @@ class FileStore(abc.ABC):
         from_path: str,
         to_path: str,
     ) -> None:
-        """Rename/move a directory atomically within ``current/``.
+        """Rename/move a directory within ``current/``.
+
+        Atomic on fs. Not atomic on object storage, which copies every object and
+        then deletes the originals.
 
         No per-file version capture (the Storage Port contract); whole-subtree
         recovery is the backups' job. Raises :class:`ServerFileNotFoundError`
