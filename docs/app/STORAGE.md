@@ -947,8 +947,9 @@ listing leaves a `.dir` file out, running and at rest, on either backend
 object-store backup, an import or the server's own code left; the listing
 leaves it out too, so it lists neither stopped nor running, as on object. A
 read or download by its path still returns it, and on fs a search by name
-still finds it and a folder's zip still holds it. The marker is re-packed into
-the next snapshot, and is carried into
+still finds it and a folder's zip still holds it. On fs the web UI deletes it
+from the viewer, which that search hit opens, or with its folder. The marker
+is re-packed into the next snapshot, and is carried into
 `create_backup_from_current`/restore — so on object backends the
 empty directory persists as a `.dir` marker throughout the working-set lifecycle
 rather than as a true directory entry. On both backends `make_dir` bumps the
