@@ -492,8 +492,23 @@ route's dependencies, and its authentication is one of those dependencies. An
 upload route's multipart form is read, and its file parts spooled to disk, by
 the API's route class before FastAPI's handler runs
 (`api/src/mc_server_dashboard_api/http_upload.py`, issue #5056), so before
-those dependencies too. So a route's 401 comes after its body has been read. The API bounds how much a caller without a credential can
-make it read (issues #3365, #3561):
+those dependencies too. So on a route that declares a JSON body, and on an
+upload route sent a multipart form, the 401 comes after the body has been read.
+
+Everywhere else the credential is checked before any body is read, so the 401
+comes first and none of the body is read for the route:
+
+- the data-plane snapshot route
+  (`POST /api/data-plane/communities/{c}/servers/{s}/snapshot`), which reads its
+  body itself, after its Worker-credential dependency has passed;
+- every route that declares no body: every `GET`, `HEAD` and `OPTIONS` route,
+  the data-plane hydrate among them, and the writes that take none, such as a
+  server's start and stop;
+- an upload route sent a body that is not a multipart form, which the route
+  class leaves unread.
+
+On a route that reads the body first, the API bounds how much a caller without
+a credential can make it read (issues #3365, #3561):
 
 - At a request's first body read, the body-limit middleware
   (`api/src/mc_server_dashboard_api/http_body_limit.py`) checks the request's
@@ -522,6 +537,13 @@ make it read (issues #3365, #3561):
   connection. A longer rest is not read, and the connection closes
   (`http_body_limit.py`, `EARLY_ANSWER_DISCARD_BYTES`).
 
+On a route that checks the credential first, a request without a valid
+credential gets the route's 401 whatever length it declares or sends, and never
+the 413 `credential_required_for_body`. The snapshot route answers
+`401 worker_credential_rejected` even to a length past its own 50 GiB cap. The
+unread body is then read and dropped, or the connection closes, as the last item
+above says.
+
 So a request without a valid credential cannot make the API read more than the
 anonymous limit, plus at most one chunk as the server received it, before its
 401. No route keeps a list of public routes, and no route changes how it
@@ -536,13 +558,14 @@ request, so a caller can make this one no more often than that one.
 
 The accepted costs (#3560):
 
-- A request without a valid credential that declares more than the limit gets
-  413, not 401. That includes an upload sent with an expired token. The Web UI
-  client refreshes an expired or expiring token before it sends a body past the
-  limit, and treats `credential_required_for_body` as a 401: it refreshes once
-  and retries once (WEBUI_SPEC.md Section 7.1).
-- A route decides 403 and 404 after it has read the body, within its own limit.
-  This affects only callers with a valid credential.
+- On a route that reads the body first, a request without a valid credential
+  that declares more than the limit gets 413, not 401. That includes an upload
+  sent with an expired token. The Web UI client refreshes an expired or expiring
+  token before it sends a body past the limit, and treats
+  `credential_required_for_body` as a 401: it refreshes once and retries once
+  (WEBUI_SPEC.md Section 7.1).
+- Such a route decides 403 and 404 after it has read the body, within its own
+  limit. This affects only callers with a valid credential.
 - The account and the token's expiry are checked once, when the body starts.
   The user verified then is the one the route receives (`get_current_user`
   takes it from the request's state), so a token that expires, or an account
