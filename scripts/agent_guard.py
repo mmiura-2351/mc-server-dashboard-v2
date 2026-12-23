@@ -622,7 +622,8 @@ def approved_targets(args: list[str]) -> list[str] | None:
             if rest[start : start + len(pair)] == pair:
                 numbers = rest[:start] + rest[start + len(pair) :]
                 if numbers and all(n.isascii() and n.isdigit() for n in numbers):
-                    return [str(int(number)) for number in numbers]
+                    # By value, as gh reads them. int() refuses over 4300 digits.
+                    return [number.lstrip("0") or "0" for number in numbers]
     return None
 
 
