@@ -1,15 +1,13 @@
 """Storage-backed adapter for the servers :class:`StoreGenerationReader` seam.
 
-Binds the skip-hydrate threshold (issue #763) to Storage's authoritative
-generation — the single source of truth that advances atomically with the
-published working set — and the publisher and declared base stamped with it
-(issue #4005), read as ``settled_stamp``, so it waits for a publish in progress
-(issue #3552). It maps the servers value objects onto
-the storage value objects at the bounded-context boundary (the lifecycle layer
-never imports the storage domain).
+Binds the skip-hydrate threshold to Storage's authoritative generation — the single
+source of truth that advances atomically with the published working set — and the
+publisher and declared base stamped with it, read as ``settled_stamp``, so it waits for
+a publish in progress. It maps the servers value objects onto the storage value objects
+at the bounded-context boundary (the lifecycle layer never imports the storage domain).
 
-The wait for a Worker's snapshot uploads before a hydrate (issue #3950) waits in
-the data plane's count of the uploads in flight.
+The wait for a Worker's snapshot uploads before a hydrate waits in the data plane's
+count of the uploads in flight.
 """
 
 from __future__ import annotations
@@ -37,7 +35,7 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
 
 @dataclass(frozen=True)
 class StorageGenerationReader(StoreGenerationReader):
-    """Read Storage's authoritative working-set stamp (issues #763, #4005)."""
+    """Read Storage's authoritative working-set stamp."""
 
     storage: Storage
     uploads: SnapshotUploads
