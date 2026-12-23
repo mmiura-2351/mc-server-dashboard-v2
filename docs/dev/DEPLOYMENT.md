@@ -3135,35 +3135,47 @@ The preflight that `make deploy` and `make update` run refuses a checkout with
 an untracked file (Sections 4 and 9), so a backup left in the checkout blocks
 the next update. A backup on the disk it protects is lost with that disk.
 `BACKUP_DIR` below names that directory. Give it as an absolute path:
-`docker run -v` reads a bare name as the name of a volume. `STORE` names the
-storage volume: `mcsd_seaweedfs-data` for the default object backend, or
-`mcsd_api-storage` for the `fs` backend. `SCRATCH` is your `MCSD_SCRATCH_DIR`,
-and `KEEP` lists the scratch directories to keep (below). The steps are chained
-with `&&`, so the first one that fails stops the rest, and the last line starts
-SeaweedFS and the API again either way. For the `fs` backend, drop `seaweedfs`
-from the `docker compose stop` line and from the last line. The backup is whole
-only when it ends with `backup complete`:
+`docker run -v` reads a bare name as the name of a volume. Each run of the
+block writes into a new directory of its own there, `RUN`, named for the UTC
+time it started, and stops if that directory exists already. So a run that
+stops part way leaves its files apart from every other run's, and the restores
+below, which read one run's directory, never take its dump with another run's
+archives. `STORE` names the storage volume: `mcsd_seaweedfs-data` for the
+default object backend, or `mcsd_api-storage` for the `fs` backend. `SCRATCH`
+is your `MCSD_SCRATCH_DIR`, and `KEEP` lists the scratch directories to keep
+(below). The steps are chained with `&&`, so the first one that fails stops the
+rest, and the last line starts SeaweedFS and the API again either way. For the
+`fs` backend, drop `seaweedfs` from the `docker compose stop` line and from the
+last line. The backup is whole only when it ends with `backup complete`, which
+names the run's directory:
 
 ```sh
 BACKUP_DIR=/mnt/backup/mcsd    # absolute, outside the checkout
 STORE=mcsd_seaweedfs-data      # mcsd_api-storage for the fs backend
 SCRATCH=/opt/mcsd/scratch      # your MCSD_SCRATCH_DIR
 KEEP=""                        # scratch directories to keep (below)
-mkdir -p "$BACKUP_DIR" &&
+RUN=$BACKUP_DIR/$(date -u +%Y%m%dT%H%M%SZ)
+mkdir -p "$BACKUP_DIR" && mkdir "$RUN" &&
   docker compose stop api seaweedfs &&
-  docker compose exec -T db pg_dump -U mcsd -d mcsd > "$BACKUP_DIR/backup-db.sql" &&
-  docker run --rm -v "$STORE":/data -v "$BACKUP_DIR":/backup \
+  docker compose exec -T db pg_dump -U mcsd -d mcsd > "$RUN/backup-db.sql" &&
+  docker run --rm -v "$STORE":/data -v "$RUN":/backup \
     debian:bookworm-slim tar czf /backup/backup-storage.tar.gz -C /data . &&
-  docker run --rm -v "$SCRATCH":/scratch:ro -v "$BACKUP_DIR":/backup \
+  docker run --rm -v "$SCRATCH":/scratch:ro -v "$RUN":/backup \
     debian:bookworm-slim tar --numeric-owner -czf /backup/backup-scratch.tar.gz \
     -C /scratch worker-id .generation-key $KEEP &&
-  echo "backup complete: $BACKUP_DIR"
+  echo "backup complete: $RUN"
 docker compose start seaweedfs api
 ```
 
 (The volume names are `<project>_seaweedfs-data` and `<project>_api-storage`,
 where `<project>` is the project name `compose.yaml` pins — `mcsd` — unless you
 override it; `docker volume ls` shows the exact names.)
+
+Restore only a run that printed `backup complete`. A run that stopped part way
+can lack an archive or hold a cut one, and the storage and scratch restores
+below then stop before they change anything. Remove the directory of such a
+run, and the directory of each run you no longer need: no run replaces an
+earlier one.
 
 **The worker scratch dir.** The Worker rebuilds most of it from the store, but
 these entries in its root hold what the store does not:
@@ -3239,20 +3251,21 @@ for example when the session drops or the backup disk fails a read, leaves
 password belong to the cluster, which the restore leaves alone, and the dump
 sets the owner and the grants of everything it creates. Restoring into a fresh
 `db-data` volume instead would delete the current database before the load has
-run. Set `BACKUP_DIR` as for the backup. Before you run the block, run
+run. Set `RUN` to the directory of the backup run to restore, the one its
+`backup complete` line names. Before you run the block, run
 `date -u +%Y%m%d%H%M%S` and note down, outside the session, the time it prints:
 after a drop, it tells this run's `mcsd_pre_restore_<time>` from an older one
 (below):
 
 ```sh
 docker compose stop api worker
-grep -q '^-- PostgreSQL database dump complete' "$BACKUP_DIR/backup-db.sql" &&
+grep -q '^-- PostgreSQL database dump complete' "$RUN/backup-db.sql" &&
   OLD_DB=mcsd_pre_restore_$(date -u +%Y%m%d%H%M%S) &&
   docker compose exec -T db psql -U mcsd -d postgres -v ON_ERROR_STOP=1 \
     -c "ALTER DATABASE mcsd RENAME TO $OLD_DB" &&
   echo "the current database is now $OLD_DB" &&
   docker compose exec -T db psql -U mcsd -d postgres -c 'CREATE DATABASE mcsd' &&
-  { echo 'BEGIN;'; cat "$BACKUP_DIR/backup-db.sql" && echo 'COMMIT;'; } |
+  { echo 'BEGIN;'; cat "$RUN/backup-db.sql" && echo 'COMMIT;'; } |
     docker compose exec -T db psql -U mcsd -d mcsd -v ON_ERROR_STOP=1 -q &&
   docker compose exec -T db psql -U mcsd -d mcsd -tA \
     -c 'SELECT version_num FROM alembic_version' | grep . &&
@@ -3295,16 +3308,16 @@ then fails, and the block stops as below. Then it moves everything in the volume
 into `.pre-restore-<time>`, which neither SeaweedFS nor the API reads, prints
 that name, and unpacks the archive as root with the owners it recorded. It
 starts SeaweedFS again and prints `storage restored` only when the unpack
-succeeded. Set `BACKUP_DIR` and `STORE` as for the backup. Before you run the
-block, run `date -u +%Y%m%dT%H%M%SZ` and note down, outside the session, the
-time it prints: after a drop, it tells this run's `.pre-restore-<time>` from an
-older one (below). For the `fs` backend, drop `seaweedfs` from the first line
-and leave out the line that starts it:
+succeeded. Set `RUN` as for the database restore, and `STORE` as for the
+backup. Before you run the block, run `date -u +%Y%m%dT%H%M%SZ` and note
+down, outside the session, the time it prints: after a drop, it tells this
+run's `.pre-restore-<time>` from an older one (below). For the `fs` backend,
+drop `seaweedfs` from the first line and leave out the line that starts it:
 
 ```sh
 docker compose stop api worker seaweedfs &&
   docker run --rm --name mcsd-store-restore \
-    -v "$STORE":/data -v "$BACKUP_DIR":/backup:ro debian:bookworm-slim sh -ec '
+    -v "$STORE":/data -v "$RUN":/backup:ro debian:bookworm-slim sh -ec '
       tar -tvzf /backup/backup-storage.tar.gz > /tmp/list
       need=0
       while read -r _ _ size _; do need=$((need + size + 4096)); done < /tmp/list
@@ -3381,16 +3394,16 @@ dir of many small files it can fall short; the unpack then fails, and the block
 stops as below. Then it moves everything in the scratch root into
 `.pre-restore-<time>`, which the Worker leaves alone, prints that name, and
 unpacks the archive as root with the owners it recorded. It prints
-`scratch restored` only when the unpack succeeded. Set `BACKUP_DIR` and
-`SCRATCH` as for the backup. Before you run the block, run
-`date -u +%Y%m%dT%H%M%SZ` and note down, outside the session, the time it
+`scratch restored` only when the unpack succeeded. Set `RUN` as for the
+database restore, and `SCRATCH` as for the backup. Before you run the block,
+run `date -u +%Y%m%dT%H%M%SZ` and note down, outside the session, the time it
 prints: after a drop, it tells this run's `.pre-restore-<time>` from an older
 one (below):
 
 ```sh
 docker compose stop api worker &&
   docker run --rm --name mcsd-scratch-restore \
-    -v "$SCRATCH":/scratch -v "$BACKUP_DIR":/backup:ro \
+    -v "$SCRATCH":/scratch -v "$RUN":/backup:ro \
     debian:bookworm-slim sh -ec '
       tar -tvzf /backup/backup-scratch.tar.gz > /tmp/list
       need=0
