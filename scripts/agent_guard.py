@@ -159,13 +159,15 @@ GRAPHQL_LABEL_REASON = (
 )
 
 # Names in a GraphQL request: the mutations that create an issue, from nothing or
-# from a project's draft item or card, and the mutation and the input field that
-# add labels. A GraphQL name cannot be escaped or split.
+# from a project's draft item or card, and the mutation and the input fields that
+# name labels by ID (``labelIds``, and ``labelId`` in ``updateIssue``'s
+# ``labels`` and in ``applyPendingIssueSuggestions``). A GraphQL name cannot be
+# escaped or split.
 GRAPHQL_CREATE = re.compile(
     r"\b(?:createIssue|convertProjectV2DraftIssueItemToIssue"
     r"|convertProjectCardNoteToIssue)\b"
 )
-GRAPHQL_LABELS = re.compile(r"\b(?:addLabelsToLabelable|labelIds)\b")
+GRAPHQL_LABELS = re.compile(r"\b(?:addLabelsToLabelable|labelIds?)\b")
 
 # A here-document body is text, not commands: ``cat > body.md <<EOF ... EOF``.
 # When its delimiter is unquoted, a shell runs the ``$(...)`` and backtick
@@ -726,12 +728,12 @@ def graphql_refusal(
     outside double quotes, and a body that ``--input`` reads: each may hold any
     mutation. No query starts with ``@`` or ``$``. A variable later in the
     value, as in ``-f query="mutation $rest"``, passes. Then a word of the call
-    that holds a name in GRAPHQL_CREATE creates an issue, and one that holds
-    ``addLabelsToLabelable`` or ``labelIds`` may add labels, wherever the name
-    stands, a string in a read-only query included. A mutation names a label by
-    its node ID, and the hook makes no network call to learn the name, so it
-    refuses, for both roles, every mutation that names labels by ID, one that
-    removes or sets them included.
+    that holds a name in GRAPHQL_CREATE creates an issue, and one that holds a
+    name in GRAPHQL_LABELS may add labels, wherever the name stands, a string in
+    a read-only query included. A mutation names a label by its node ID, and the
+    hook makes no network call to learn the name, so it refuses, for both roles,
+    every mutation that names labels by ID, one that removes or sets them
+    included.
     """
     if [args[index] for index in command][:1] != ["api"]:
         return None
