@@ -1,12 +1,9 @@
 """The :class:`AuditRecorder` Port: the must-not-raise recording seam (FR-AUD-2).
 
-This is the *one* explicit mechanism callers use to record an event. Routes (and
-use cases, where they own the post-commit point) depend on this Port and call it
-**after** their business transaction has committed, with a typed
-:class:`AuditEvent`. The guarantee is in the name: :meth:`record` must never raise
--- a failed audit write is logged and swallowed by the adapter, so a broken trail
-can neither roll back nor fail the operation it describes. No middleware magic;
-the call is explicit at each recording point.
+Callers record an event through this Port, explicitly at each recording point,
+**after** their operation has committed, been refused or failed.
+:meth:`record` never raises: the adapter logs and swallows a failed write, so a
+broken trail can neither roll back nor fail the operation it describes.
 """
 
 from __future__ import annotations

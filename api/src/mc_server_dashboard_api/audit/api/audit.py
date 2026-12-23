@@ -7,9 +7,8 @@ Two read endpoints over the :class:`ListAuditLog` use case:
   ``operation``, ``actor``, and a ``since``/``until`` time range.
 - ``GET /communities/{community_id}/audit`` -- the Community-scoped view, gated by
   ``audit:read`` through the two-layer check (non-member -> 404 with no existence
-  signal, Layer-1 posture; member without the permission -> 403). The query is
   forced to the path Community, so a member can never read another Community's
-  trail regardless of the ``operation``/``actor`` filters they pass.
+  trail whatever filters they pass.
 
 Both support simple ``limit``/``offset`` pagination. Results are newest-first.
 """
@@ -41,23 +40,21 @@ from mc_server_dashboard_api.http_offset import QueryOffset
 
 router = APIRouter(route_class=RequestBodyLimitRoute)
 
-# Pagination bounds: a sane page size, capped so a single query cannot scan the
-# whole append-only trail (proportionate to NFR-SCALE-1).
+# Capped so one request cannot return the whole append-only trail.
 _MAX_LIMIT = 200
 _DEFAULT_LIMIT = 50
 
 
 def _utc_instant(value: dt.datetime) -> dt.datetime:
-    """Refuse an instant that has no UTC equivalent (issue #4521).
+    """Refuse an instant that has no UTC equivalent, as a 422 ``validation_error``.
 
     The query compares it with ``created_at`` in UTC, and the driver converts it
     with ``astimezone``, reading a value with no offset as local time. An offset
     that moves it before year 1 or past year 9999, such as
     ``0001-01-01T00:00:00+14:00``, overflows there, and so does a value with no
     offset on the first or the last day of that range, such as
-    ``9999-12-31T23:59:59``, whose local time Python cannot resolve. Either used
-    to answer 500. Running the same conversion here makes it a 422
-    ``validation_error`` instead.
+    ``9999-12-31T23:59:59``, whose local time Python cannot resolve. The same
+    conversion runs here so it fails before the driver, not as a 500.
     """
 
     try:
@@ -71,8 +68,7 @@ _AuditInstant = Annotated[dt.datetime, AfterValidator(_utc_instant)]
 
 
 # Target types whose ``target_id`` is a server UUID and so resolves to a server
-# name. ``file`` targets carry the owning server's id (the audit convention), so
-# they resolve the same way (issue #682).
+# name. A ``file`` target carries its server's id.
 _SERVER_TARGET_TYPES = frozenset({ops.TARGET_SERVER, ops.TARGET_FILE})
 
 
@@ -151,12 +147,7 @@ def _target_name(
 async def _enriched_responses(
     records: list[AuditRecord], resolver: NameResolver
 ) -> list[AuditRecordResponse]:
-    """Resolve the page's ids to names in batched lookups, then build responses.
-
-    Collects the distinct user/server/community ids across the page and resolves
-    each kind in one call (``WHERE id IN (...)``) — not per row — then maps the
-    results back onto each record (issue #682).
-    """
+    """Resolve the page's ids to names, one lookup per kind, then build responses."""
     user_ids: set[uuid.UUID] = set()
     server_ids: set[uuid.UUID] = set()
     community_ids: set[uuid.UUID] = set()
