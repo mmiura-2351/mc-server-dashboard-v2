@@ -233,6 +233,12 @@ FALLBACK_LABEL = re.compile(
     re.IGNORECASE,
 )
 
+# A backslash and the character after it. Before FALLBACK_LABEL searches a
+# command, a backslash-newline is removed, which joins two lines into one
+# command as in bash; a backslash before another character escapes it, so
+# ``\\`` before a line break joins nothing.
+ESCAPE = re.compile(r"\\(?:(\n)|.)")
+
 
 def plain_text(command: str) -> str | None:
     """``command`` with each here-document operator and body removed, or None.
@@ -817,7 +823,8 @@ def decide(
         try:
             calls += gh_invocations(text, backticks=False)
         except ValueError:
-            if FALLBACK_LABEL.search(text):
+            joined = ESCAPE.sub(lambda escape: "" if escape[1] else escape[0], text)
+            if FALLBACK_LABEL.search(joined):
                 return LABEL_FORM_REASON
         try:
             calls += gh_invocations(text, backticks=True)
