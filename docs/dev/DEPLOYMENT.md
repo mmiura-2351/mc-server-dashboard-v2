@@ -3172,10 +3172,11 @@ where `<project>` is the project name `compose.yaml` pins — `mcsd` — unless 
 override it; `docker volume ls` shows the exact names.)
 
 Restore only a run that printed `backup complete`. A run that stopped part way
-can lack an archive or hold a cut one, and the storage and scratch restores
-below then stop before they change anything. Remove the directory of such a
-run, and the directory of each run you no longer need: no run replaces an
-earlier one.
+can hold some files whole and others missing or cut. Each restore below checks
+only its own file, and stops before it changes anything only when that file is
+missing or cut, so naming such a run can restore some pieces and not the rest.
+Remove the directory of such a run, and the directory of each run you no longer
+need: no run replaces an earlier one.
 
 **The worker scratch dir.** The Worker rebuilds most of it from the store, but
 these entries in its root hold what the store does not:
@@ -3254,8 +3255,8 @@ sets the owner and the grants of everything it creates. Restoring into a fresh
 run. Set `RUN` to the directory of the backup run to restore, the one its
 `backup complete` line names. Before you run the block, run
 `date -u +%Y%m%d%H%M%S` and note down, outside the session, the time it prints:
-after a drop, it tells this run's `mcsd_pre_restore_<time>` from an older one
-(below):
+after a drop, it tells this restore's `mcsd_pre_restore_<time>` from an older
+one (below):
 
 ```sh
 docker compose stop api worker
@@ -3311,7 +3312,7 @@ starts SeaweedFS again and prints `storage restored` only when the unpack
 succeeded. Set `RUN` as for the database restore, and `STORE` as for the
 backup. Before you run the block, run `date -u +%Y%m%dT%H%M%SZ` and note
 down, outside the session, the time it prints: after a drop, it tells this
-run's `.pre-restore-<time>` from an older one (below). For the `fs` backend,
+restore's `.pre-restore-<time>` from an older one (below). For the `fs` backend,
 drop `seaweedfs` from the first line and leave out the line that starts it:
 
 ```sh
@@ -3397,8 +3398,8 @@ unpacks the archive as root with the owners it recorded. It prints
 `scratch restored` only when the unpack succeeded. Set `RUN` as for the
 database restore, and `SCRATCH` as for the backup. Before you run the block,
 run `date -u +%Y%m%dT%H%M%SZ` and note down, outside the session, the time it
-prints: after a drop, it tells this run's `.pre-restore-<time>` from an older
-one (below):
+prints: after a drop, it tells this restore's `.pre-restore-<time>` from an
+older one (below):
 
 ```sh
 docker compose stop api worker &&
