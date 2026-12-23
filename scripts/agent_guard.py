@@ -1057,6 +1057,9 @@ CASES = [
     ("gh api -X POST repos/o/r/issues -f title=t", False, False),
     ("gh api -X GET repos/o/r/issues", True, False),
     ("gh api -X GET search/issues -f q='repo:o/r is:issue x'", True, False),
+    # Only a POST files an issue, whatever stands in the endpoint.
+    ('gh api -X PATCH "repos/o/r/issues/$(cat n.txt)" -f state=closed', True, False),
+    ('gh api -X POST "repos/o/r/issues/$(cat n.txt)" -f title=t', True, True),
     ("gh api -t --method=POST repos/o/r/issues -ftitle=x", True, True),
     ("gh api repos/o/r/issues -f title=x\r-X\rGET", True, True),
     # gh's flags may stand before and between its command words.
