@@ -1,4 +1,4 @@
-"""SQLAlchemy ORM models for player groups (issue #276; DATABASE.md Section 7).
+"""SQLAlchemy ORM models for player groups (DATABASE.md Section 7).
 
 Four tables, normalized to match the existing relational model (DATABASE.md
 Section 2):
@@ -9,9 +9,8 @@ Section 2):
   (the upsert key); deleted with its group (``ON DELETE CASCADE``).
 - ``server_group`` — the many-to-many attachment join (group <-> server), a
   composite PK; rows cascade when either side is deleted.
-- ``server_group_sync_pending`` — one row per ``(server, kind)`` whose file is
-  owed a regeneration at the server's next start (issue #3223); deleted with its
-  server.
+- ``server_group_sync_pending`` — one row per ``(server, kind)`` whose file is owed a
+  regeneration at the server's next start; deleted with its server.
 
 The framework-free domain entity is translated to/from these models in the
 repository. The ``community_id`` / ``server_id`` FKs cascade so deleting a
@@ -38,7 +37,7 @@ _GROUP_KINDS = ("op", "whitelist")
 
 
 class PlayerGroupModel(Base):
-    """Row of the ``player_group`` table (DATABASE.md Section 7, issue #276)."""
+    """Row of the ``player_group`` table (DATABASE.md Section 7)."""
 
     __tablename__ = "player_group"
     __table_args__ = (
@@ -62,7 +61,7 @@ class PlayerGroupModel(Base):
 
 
 class GroupPlayerModel(Base):
-    """Row of the ``group_player`` table (a player under a group, issue #276)."""
+    """Row of the ``group_player`` table (a player under a group)."""
 
     __tablename__ = "group_player"
     __table_args__ = (
@@ -80,7 +79,7 @@ class GroupPlayerModel(Base):
 
 
 class ServerGroupModel(Base):
-    """Row of the ``server_group`` attachment join (issue #276)."""
+    """Row of the ``server_group`` attachment join."""
 
     __tablename__ = "server_group"
     __table_args__ = (Index("ix_server_group_server_id", "server_id"),)
@@ -98,7 +97,7 @@ class ServerGroupModel(Base):
 
 
 class ServerGroupSyncPendingModel(Base):
-    """Row of ``server_group_sync_pending``: a file owed a regeneration (#3223)."""
+    """Row of ``server_group_sync_pending``: a file owed a regeneration."""
 
     __tablename__ = "server_group_sync_pending"
     __table_args__ = (

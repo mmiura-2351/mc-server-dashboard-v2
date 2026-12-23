@@ -1,9 +1,8 @@
 """Bind the :class:`LivePluginCacheReferences` seam to the plugin DB rows.
 
-Reads every distinct non-null ``sha256`` from the ``server_plugin`` table --
-the set of cached blobs that are still referenced by at least one installed
-plugin. The plugin cache GC (issue #1332) diffs the cache contents against
-this set to find orphaned blobs.
+Reads every distinct non-null ``sha256`` from the ``server_plugin`` table -- the set of
+cached blobs that are still referenced by at least one installed plugin. The plugin
+cache GC diffs the cache contents against this set to find orphaned blobs.
 
 A bounded scan of all plugin rows. The GC runs periodically (daily default),
 so loading through the servers ``UnitOfWork`` is acceptable -- same posture

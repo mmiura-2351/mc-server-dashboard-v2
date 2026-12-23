@@ -40,9 +40,9 @@ class CatalogJarProvisioner(JarProvisioner):
         try:
             catalog_type = ServerType(server_type)
         except ValueError as exc:
-            # forge (or any non-catalogued type) cannot be provisioned at M1. Create
-            # validation should already have rejected it, so reaching here means a
-            # row predating validation; fail the start cleanly.
+            # A type outside the catalog has nothing to provision. Create validation
+            # refuses one, so reaching here means a row that never passed it; fail the
+            # start cleanly.
             raise JarProvisioningError(
                 f"{server_type} is not provisionable at M1"
             ) from exc
@@ -54,8 +54,7 @@ class CatalogJarProvisioner(JarProvisioner):
                 known_source=known_source,
             )
         except (VersionError, StorageUnavailableError) as exc:
-            # The pool's store failing as the JAR is looked up or stored is a JAR
-            # that could not be stored, so it fails the start the same way
-            # (issue #4354).
+            # The pool's store failing as the JAR is looked up or stored is a JAR that
+            # could not be stored, so it fails the start the same way.
             raise JarProvisioningError(str(exc)) from exc
         return ProvisionedJar(key=result.key, source=result.source_fingerprint)
