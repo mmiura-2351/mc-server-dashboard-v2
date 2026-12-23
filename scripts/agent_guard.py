@@ -10,6 +10,8 @@ Before a shell command (``{"tool_name": "Bash", "tool_input": {"command":
 1. Adding the ``approved`` label to an issue the owner did not name. The one
    form it lets through is ``gh issue edit <numbers> --add-label approved``,
    from the main session, when the owner typed every number in this session.
+   A ``GH_REPO`` that the command sets counts as ``--repo``, which that form
+   does not take.
 2. Creating an issue from a subagent. A subagent reports, and the lead files.
    Claude Code adds ``agent_id`` when the caller is a subagent; Codex does not
    say.
@@ -218,10 +220,16 @@ ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 # comma, a line break or the end of the text follows it.
 CSV_FIELD = re.compile(r'"((?:[^"]|"")*)"(?=[,\n]|\Z)|([^,"\n]*)(?=[,\n]|\Z)')
 
-# Used only when the command cannot be tokenised (unbalanced quotes).
+# Used only when the command cannot be tokenised (unbalanced quotes): a word
+# ``gh``, then ``issue`` or ``pr``, then a verb, with any words before or between
+# them, and a label flag with ``approved`` anywhere after the ``gh``, all before
+# the next line break, ``;``, ``|`` or ``&``. Only the first ``gh`` of a command
+# and the first ``issue`` or ``pr`` after it need be tried, so atomic groups keep
+# those and the search stays linear in the command's length.
 FALLBACK_LABEL = re.compile(
-    r"\bgh\s+(?:issue|pr)\s+(?:create|new|edit)\b[^\n;|&]*?"
-    r"(?:--add-label|--label|-l)[=\s]+[\"']?[\w,-]*\bapproved\b",
+    r"(?:^|[\n;|&])(?>[^\n;|&]*?\bgh\s)"
+    r"(?=[^\n;|&]*?(?:--add-label|--label|-l)[=\s]+[\"']?[\w,-]*\bapproved\b)"
+    r"(?>[^\n;|&]*?\b(?:issue|pr)\s)[^\n;|&]*?\b(?:create|new|edit)\b",
     re.IGNORECASE,
 )
 
@@ -296,7 +304,9 @@ def with_unquoted_bodies(command: str) -> list[str]:
     return [text for text in dict.fromkeys(texts) if BODY_QUOTE in text]
 
 
-def shell_tokens(command: str, backticks: bool) -> list[tuple[str, bool]]:
+def shell_tokens(
+    command: str, backticks: bool, empty: bool = False
+) -> list[tuple[str, bool]]:
     """Split ``command`` into words and operators, as a shell reads it.
 
     Returns ``(text, is_operator)`` pairs. The operators are ``;``, ``&``,
@@ -312,6 +322,10 @@ def shell_tokens(command: str, backticks: bool) -> list[tuple[str, bool]]:
     With ``backticks``, a backtick substitution in double quotes is read as a
     ``$(...)`` is, except that its commands come last, each after a line break.
     Without it, and outside double quotes, a backtick is text.
+
+    With ``empty``, every substitution's output is read as empty, as a shell
+    reads it: SUBSTITUTION leaves the word, and a word that holds nothing but
+    substitutions outside quotes is dropped.
     """
     tokens: list[tuple[list[str], bool]] = []
     inner: list[tuple[str, bool]] = []  # the tokens in backtick substitutions
@@ -353,7 +367,7 @@ def shell_tokens(command: str, backticks: bool) -> list[tuple[str, bool]]:
             ):
                 extend(SUBSTITUTION)
                 body = BACKTICKS_ESCAPE.sub(r"\1", substitution[1])
-                inner += [("\n", True), *shell_tokens(body, backticks)]
+                inner += [("\n", True), *shell_tokens(body, backticks, empty)]
                 index = substitution.end() - 1
             else:
                 extend(char)
@@ -390,6 +404,12 @@ def shell_tokens(command: str, backticks: bool) -> list[tuple[str, bool]]:
         index += 1
     if quote or any(outer_quote for _, outer_quote in outer):
         raise ValueError("unclosed quote")
+    if empty:
+        tokens = [
+            ([part for part in parts if part != SUBSTITUTION], is_operator)
+            for parts, is_operator in tokens
+            if is_operator or set(parts) != {SUBSTITUTION}
+        ]
     return [("".join(parts), is_operator) for parts, is_operator in tokens] + inner
 
 
@@ -403,10 +423,16 @@ def gh_invocations(command: str, backticks: bool) -> list[list[str]]:
     SUBSTITUTION in its place in the argument. The ``gh`` calls inside the
     parentheses are returned as well.
 
-    The output of a ``$(...)`` is not known. It may be empty or end in a space,
-    which makes the text after it a word of its own, so the command is read both
-    ways and the calls of both readings are returned. ``backticks`` is as in
-    ``shell_tokens``.
+    gh reads the environment variable ``GH_REPO`` as it reads ``--repo``. So a
+    word ``GH_REPO=<value>`` that is not an argument of a ``gh`` call, such as
+    an assignment before a call or after ``export``, puts ``--repo=<value>``
+    first in the argument list of every call after it.
+
+    The output of a ``$(...)`` is not known. It may end in a space, which makes
+    the text after it a word of its own, or be empty, which drops a word that
+    holds nothing but substitutions outside quotes. So the command is read each
+    of these ways too, and the calls of every reading are returned.
+    ``backticks`` is as in ``shell_tokens``.
     """
     whole = shell_tokens(command, backticks)
     split = [
@@ -414,10 +440,12 @@ def gh_invocations(command: str, backticks: bool) -> list[list[str]]:
         for text, is_operator in whole
         for part in AFTER_SUBSTITUTION.split(text)
     ]
+    empty = shell_tokens(command, backticks, empty=True)
     calls: list[list[str]] = []
-    for tokens in (whole, split):
+    for tokens in (whole, split, empty):
         current: list[str] | None = None
         outer: list[list[str] | None] = []
+        repo: list[str] = []
         for text, is_operator in tokens:
             if not is_operator:
                 if current is not None:
@@ -425,8 +453,10 @@ def gh_invocations(command: str, backticks: bool) -> list[list[str]]:
                 elif (text == "gh" or text.endswith("/gh")) and not ASSIGNMENT.match(
                     text
                 ):
-                    current = []
+                    current = list(repo)
                     calls.append(current)
+                elif text.startswith("GH_REPO="):
+                    repo = ["--repo=" + text.removeprefix("GH_REPO=")]
             elif text == "(":
                 outer.append(current)
                 current = None
@@ -563,10 +593,12 @@ def adds_approved(args: list[str], command: list[int]) -> bool:
         if words[1] in ("create", "new", "edit"):
             rest = [arg for index, arg in enumerate(args) if index not in command]
             labels = added_labels(rest)
-            # The shell drops an empty unquoted ``$(...)`` or ``$VAR``, which the
-            # guard reads as a word, so gh may pair a flag with the word after
-            # the one the guard pairs it with. So a label flag paired with the
-            # next word as written counts too, whatever stands before it.
+            # The shell drops an empty unquoted ``$VAR``, which the guard reads
+            # as a word, and it may drop one ``$(...)`` and keep another, which
+            # no reading of ``gh_invocations`` does. So gh may pair a flag with
+            # the word after the one the guard pairs it with, and a label flag
+            # paired with the next word as written counts too, whatever stands
+            # before it.
             for value in flag_values(args, LABEL_FLAGS):
                 labels += value.split(",")
             if APPROVED in (label.strip().lower() for label in labels):
@@ -854,6 +886,8 @@ CASES = [
     ),
     ("GH_CONFIG_DIR=/home/x/.config/gh gh issue create --title t --body b", True, True),
     ("gh issue edit 12 --add-label 'approved", False, True),
+    # The fallback for a quote left open finds the label wherever flags stand.
+    ("gh -R o/r issue edit 3 --add-label approved\necho 'x", False, True),
     ("gh issue create --title t --label bug,low-priority", True, True),
     ("gh api repos/o/r/issues -f title=t -f body=b", True, True),
     # gh sends the endpoint without its ``#`` fragment.
@@ -1086,6 +1120,14 @@ CASES = [
     # The shell drops an empty ``$(...)``: gh reads ``-b -t --label approved``.
     ("gh issue create -t x -b $(true) -t --label approved", False, True),
     ("gh pr create -t x -b $(true) -t --label approved", True, True),
+    # It drops a word made only of one too, wherever the word stands.
+    ("gh issue edit 3 --add-label $(true) approved", True, True),
+    ("gh issue edit 3 -b $(true) -t --add-label '\"approved\"'", True, True),
+    ("gh $(true) issue create -t x -b y", True, True),
+    ("gh issue $(true) create -t x -b y", True, True),
+    ("gh api -X $(true) POST repos/o/r/issues -f title=x", True, True),
+    ("gh issue create -t x -b y --label $(true) approved", False, True),
+    ("gh issue create -t x -b $(true) -t -lapproved", False, True),
     (
         'gh api repos/o/r/issues/5/comments -f body="see github.com/o/r/issues"',
         True,
@@ -1135,6 +1177,8 @@ NAMED_CASES = [
     ("gh issue edit 12 15 --add-label approved", False, {"12"}, True),
     ("gh issue edit 12 --add-label approved", True, {"12"}, True),
     ("gh issue edit 12 --add-label approved --repo o/r", False, {"12"}, True),
+    ("GH_REPO=o/r gh issue edit 12 --add-label approved", False, {"12"}, True),
+    ("export GH_REPO=o/r; gh issue edit 12 --add-label approved", False, {"12"}, True),
     ("gh issue edit 12 --add-label approved,bug", False, {"12"}, True),
     (
         "gh issue edit https://github.com/o/r/issues/12 --add-label approved",

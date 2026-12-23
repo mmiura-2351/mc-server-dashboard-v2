@@ -15,7 +15,8 @@
  * On top of that it carries the session plumbing (WEBUI_SPEC.md 7.1): it
  * attaches the in-memory access token as a Bearer credential and, on a 401 from
  * a non-auth endpoint -- or the 413 `credential_required_for_body` the API
- * answers a large body sent without a valid credential -- transparently
+ * answers a large body sent without a valid credential to a route that reads
+ * the body before it checks the caller -- transparently
  * performs a single-flight refresh and retries the request once. Before it
  * sends a body past the API's anonymous limit with an access token that has
  * expired or is about to, it refreshes first. The refresh itself is owned by

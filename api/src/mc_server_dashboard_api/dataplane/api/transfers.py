@@ -162,7 +162,8 @@ _MAX_SNAPSHOT_BYTES = 50 * 1024 * 1024 * 1024  # 50 GiB
 # header, headers past the storage walks' limits or a chain of extended headers
 # too long to read, a member the fs extraction refuses), or the
 # ``PathTraversalError`` the object backend's member listing raises for an
-# escaping, non-canonical or too deep member name, or for a path
+# escaping, non-canonical or too deep member name, a member that is not a
+# regular file or directory, or a path
 # named both as a file and as a directory, its only source inside
 # the handler.
 # Both backends read the body as a plain tar, never through a decompressor, so
