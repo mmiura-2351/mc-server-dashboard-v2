@@ -693,6 +693,13 @@ def api_call(
     return methods, fields, positionals, inputs
 
 
+def api_path(positionals: list[str]) -> str:
+    """The path of a ``gh api`` call's endpoint, the first of ``positionals``: the
+    text before any ``?`` query or ``#`` fragment, which gh does not send, less a
+    trailing slash."""
+    return re.split("[?#]", (positionals or [""])[0])[0].rstrip("/")
+
+
 def creates_issue(args: list[str], command: list[int]) -> bool:
     """Whether ``args``, its command words at ``command``, creates an issue."""
     words = [args[index] for index in command]
@@ -705,7 +712,7 @@ def creates_issue(args: list[str], command: list[int]) -> bool:
         # parameters, so a call that names only GET creates nothing.
         if methods and all(method == "GET" for method in methods):
             return False
-        endpoint = (positionals or [""])[0].split("?")[0].rstrip("/")
+        endpoint = api_path(positionals)
         return endpoint.endswith("/issues") and (bool(fields) or "POST" in methods)
     return False
 
@@ -738,7 +745,7 @@ def graphql_refusal(
     if [args[index] for index in command][:1] != ["api"]:
         return None
     _, fields, positionals, inputs = api_call(args, command[0])
-    endpoint = (positionals or [""])[0].split("?")[0].rstrip("/")
+    endpoint = api_path(positionals)
     if endpoint != "graphql" and not endpoint.endswith("/graphql"):
         return None
     queries = [field[len("query=") :] for field in fields if field.startswith("query=")]
@@ -848,6 +855,8 @@ CASES = [
     ("gh issue edit 12 --add-label 'approved", False, True),
     ("gh issue create --title t --label bug,low-priority", True, True),
     ("gh api repos/o/r/issues -f title=t -f body=b", True, True),
+    # gh sends the endpoint without its ``#`` fragment.
+    ("gh api repos/o/r/issues#x -f title=x", True, True),
     ("gh issue list --state open --label approved --json number,title", False, False),
     ("gh issue list --label approved", True, False),
     ("gh issue create --title t --label bug,low-priority --body b", False, False),
@@ -1084,6 +1093,12 @@ CASES = [
     # A GraphQL mutation that creates an issue, and one that names labels by ID.
     (
         "gh api graphql -f query='mutation { createIssue(input: "
+        '{repositoryId: "R_1", title: "t"}) { issue { number } } }\'',
+        True,
+        True,
+    ),
+    (
+        "gh api graphql#x -f query='mutation { createIssue(input: "
         '{repositoryId: "R_1", title: "t"}) { issue { number } } }\'',
         True,
         True,
