@@ -16,9 +16,9 @@ It is also where a report drives the Bedrock relay tunnel — ``OpenBedrockTunne
 Bedrock-enabled server's freshest known state is ``running``, ``CloseBedrockTunnel`` for
 every other state a Worker reports
 (starting/stopping/stopped/restarting/crashed/unknown). The lifecycle use cases drive it
-through :class:`BedrockTunnelSyncer` for the states they write themselves. Gating on
-"freshest known" (the repository's monotonic write guard) matters here: an
-out-of-order/stale report must not flip the tunnel the wrong way.
+through :class:`BedrockTunnelSyncer` for the ``running`` and ``stopped`` they write
+themselves. Gating on "freshest known" (the repository's monotonic write guard) matters
+here: an out-of-order/stale report must not flip the tunnel the wrong way.
 
 The writes here also relay the change to live subscribers (FR-MON-1): the repository
 stages a status event per changed row and this adapter publishes them right after its

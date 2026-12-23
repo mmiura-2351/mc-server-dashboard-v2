@@ -1421,12 +1421,13 @@ class SqlAlchemyServerRepository(ServerRepository):
                 # desired=stopped, observed=crashed, still assigned: the process died on
                 # its own under a stop intent (typically a stop whose dispatch failed,
                 # leaving (stopped, running, assigned), with the process then exiting
-                # before the reconciler's grace lapsed). Without this arm the row is
-                # wedged: crashed is terminal, so the worker sends no further
-                # StatusChange, reset_unverifiable_observed_states (API restart)
-                # deliberately leaves it alone as still-truthful, and a disconnect keeps
-                # a crashed row crashed. is_at_rest() reads true, but the assignment
-                # stands and every later start 409s.
+                # before the reconciler's grace lapsed). Without this arm the row stays
+                # held until an operator stops the server again: crashed is terminal, so
+                # the worker sends no further StatusChange,
+                # reset_unverifiable_observed_states (API restart) deliberately leaves
+                # it alone as still-truthful, and a disconnect keeps a crashed row
+                # crashed. is_at_rest() reads true, but while the assignment stands
+                # every start 409s.
                 and_(
                     ServerModel.desired_state == stopped,
                     ServerModel.observed_state == ObservedState.CRASHED.value,
@@ -1435,12 +1436,12 @@ class SqlAlchemyServerRepository(ServerRepository):
                 # desired=stopped, observed=stopping, still assigned: a stop whose
                 # dispatch failed AFTER the worker emitted stopping on entry to its
                 # Stop. The worker keeps retrying a stop it could not confirm and
-                # reports how it ends; until such a report lands the row is wedged:
-                # is_at_rest() is false, so file/backup/restore/delete all 409
-                # "unsettled", RestartServer raises InvalidLifecycleTransitionError
-                # (desired is already stopped) and StartServer 409s. The reconciler
-                # routes this to redispatch_stop (connected worker) or
-                # clear_stale_assignment (disconnected worker).
+                # reports how it ends. Until such a report lands or an operator stops
+                # the server again, is_at_rest() is false, so file/backup/restore/delete
+                # all 409 "unsettled", RestartServer raises
+                # InvalidLifecycleTransitionError (desired is already stopped) and
+                # StartServer 409s. The reconciler routes this to redispatch_stop
+                # (connected worker) or clear_stale_assignment (disconnected worker).
                 and_(
                     ServerModel.desired_state == stopped,
                     ServerModel.observed_state == ObservedState.STOPPING.value,
