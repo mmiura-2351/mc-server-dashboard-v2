@@ -848,6 +848,8 @@ CASES = [
     ("gh issue edit 12 --add-label 'approved", False, True),
     ("gh issue create --title t --label bug,low-priority", True, True),
     ("gh api repos/o/r/issues -f title=t -f body=b", True, True),
+    # gh sends the endpoint without its ``#`` fragment.
+    ("gh api repos/o/r/issues#x -f title=x", True, True),
     ("gh issue list --state open --label approved --json number,title", False, False),
     ("gh issue list --label approved", True, False),
     ("gh issue create --title t --label bug,low-priority --body b", False, False),
@@ -1084,6 +1086,12 @@ CASES = [
     # A GraphQL mutation that creates an issue, and one that names labels by ID.
     (
         "gh api graphql -f query='mutation { createIssue(input: "
+        '{repositoryId: "R_1", title: "t"}) { issue { number } } }\'',
+        True,
+        True,
+    ),
+    (
+        "gh api graphql#x -f query='mutation { createIssue(input: "
         '{repositoryId: "R_1", title: "t"}) { issue { number } } }\'',
         True,
         True,
