@@ -3375,8 +3375,12 @@ docker compose stop api worker seaweedfs &&
 ```
 
 Otherwise remove `.pre-restore-<time>` once the restored servers have started
-as they should: `docker run --rm -v "$STORE":/data debian:bookworm-slim rm -rf
-/data/.pre-restore-<time>`.
+as they should. The command stops with `No such file or directory`, and removes
+nothing, when no `.pre-restore-<time>` is there:
+
+```sh
+docker run --rm -v "$STORE":/data debian:bookworm-slim rm -r /data/.pre-restore-<time>
+```
 
 **Restoring the scratch dir.** Restore it from the same backup run as the
 database, with the API and the Worker stopped, before either starts again. A
@@ -3462,10 +3466,16 @@ docker compose stop api worker &&
 ```
 
 Otherwise remove `.pre-restore-<time>` once the restored servers have started
-as they should: `docker run --rm -v "$SCRATCH":/scratch debian:bookworm-slim
-rm -rf /scratch/.pre-restore-<time>`. For a backup run with no scratch archive,
-still move every `<id>` directory out of the scratch root before the Worker
-starts, and keep `worker-id` and `.generation-key` where they are.
+as they should. As for the store, the command stops with `No such file or
+directory` when no `.pre-restore-<time>` is there:
+
+```sh
+docker run --rm -v "$SCRATCH":/scratch debian:bookworm-slim rm -r /scratch/.pre-restore-<time>
+```
+
+For a backup run with no scratch archive, still move every `<id>` directory out
+of the scratch root before the Worker starts, and keep `worker-id` and
+`.generation-key` where they are.
 
 ## 11. Server export / import (ZIP)
 
