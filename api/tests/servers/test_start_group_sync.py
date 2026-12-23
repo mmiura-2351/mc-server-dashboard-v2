@@ -1,4 +1,4 @@
-"""Every launch applies the player-group file changes a server is owed (#3223).
+"""Every launch applies the player-group file changes a server is owed.
 
 A group change made while a server runs cannot be written to its authoritative
 ``ops.json`` / ``whitelist.json``, so it is recorded as owed and the next start
@@ -7,7 +7,7 @@ decides whether to hydrate, that a same-worker start therefore cannot boot the
 stale scratch, and that a start which cannot make the write does not launch. A
 relaunch on the working set the Worker holds (a restart, the reconciler's
 re-dispatch) carries the files to the Worker instead, and writes nothing to the
-store (issue #3271).
+store.
 """
 
 from __future__ import annotations
@@ -90,7 +90,7 @@ _STALE_OPS = json.dumps([{"uuid": str(_REMOVED), "name": "removed", "level": 4}]
 
 
 class _VersionedFileStore(FakeFileStore, StoreGenerationReader):
-    """A file store whose writes advance the generation, as Storage's do (#889)."""
+    """A file store whose writes advance the generation, as Storage's do."""
 
     def __init__(self, *, fail_write: bool = False) -> None:
         super().__init__(fail_write=fail_write, seed_eula=True)
@@ -155,7 +155,7 @@ async def _operator_removed_while_running(
     """Remove the only operator while ``server`` runs, then stop it again.
 
     ``by`` says how: the player leaves the op group, or the group itself, the
-    server's only op group, is detached or deleted (issue #3865).
+    server's only op group, is detached or deleted.
     """
 
     group = PlayerGroup(
@@ -208,7 +208,7 @@ class _ReleasingJarProvisioner(FakeJarProvisioner):
     """Lets the final snapshot settle while the JAR is being provisioned.
 
     The stop's deferred clear takes no lifecycle lock, so it can land between a
-    start's first read of the row and its compare-and-set (issue #3223 review).
+    start's first read of the row and its compare-and-set.
     """
 
     def __init__(self, uow: FakeUnitOfWork, server_id: ServerId) -> None:
@@ -253,7 +253,7 @@ async def test_start_removes_an_operator_removed_while_the_server_ran() -> None:
         ("start", _WORKER, server.id),
     ]
     # The store write applied it, and the hydrate delivers it: the start carries
-    # nothing for the Worker to write (issue #3271).
+    # nothing for the Worker to write.
     assert cp.start_edits == [()]
     assert await uow.groups.list_sync_pending(server.id) == []
 
@@ -342,7 +342,7 @@ async def test_start_is_refused_when_the_snapshot_hold_is_released_mid_start() -
 
 async def test_a_group_edit_during_the_final_snapshot_is_left_to_the_start() -> None:
     # The group fan-out skips a server at rest that a Worker still holds, as it
-    # skips a running one (issue #3998): the final snapshot publishes over the
+    # skips a running one: the final snapshot publishes over the
     # store and would overwrite the write. The change stays owed, and the start
     # that follows the release makes it.
     uow = FakeUnitOfWork()
@@ -379,9 +379,6 @@ async def test_a_group_edit_during_the_final_snapshot_is_left_to_the_start() -> 
         ("hydrate", _WORKER, server.id),
         ("start", _WORKER, server.id),
     ]
-
-
-# --- the reconciler's placement of an unassigned server ----------------------
 
 
 async def _orphaned_running_server(uow: FakeUnitOfWork) -> Server:
@@ -430,9 +427,6 @@ async def test_place_and_start_does_not_place_when_the_owed_write_fails() -> Non
     ]
 
 
-# --- a relaunch on the working set the Worker holds (issue #3271) ------------
-
-
 def _owed_ops(edits: tuple[FileEdit, ...]) -> list[object]:
     """The operators of the one edit a launch carried: the regenerated ops.json."""
 
@@ -474,9 +468,9 @@ async def test_redispatch_on_the_held_scratch_has_the_worker_write_the_files() -
 
 
 async def test_redispatch_that_hydrates_has_the_worker_write_the_files() -> None:
-    # The Worker does not hold the store's working set, so the re-dispatch
-    # hydrates it first, as it always has. The row is assigned, so the files are
-    # not written to the store: the Worker writes them into the hydrated set.
+    # The Worker does not hold the store's working set, so the re-dispatch hydrates it
+    # first. The row is assigned, so the files are not written to the store: the Worker
+    # writes them into the hydrated set.
     uow = FakeUnitOfWork()
     server = await _crashed_on_the_worker(uow)
     store = _VersionedFileStore()
@@ -613,9 +607,6 @@ async def test_a_restart_whose_write_fails_leaves_the_files_owed() -> None:
     assert [p.kind for p in await uow.groups.list_sync_pending(server.id)] == [
         GroupKind.OP
     ]
-
-
-# --- a start whose hydrate finds the server already live (issue #3865) -------
 
 
 class _WorkerAlreadyRunningIt(FakeControlPlane):
@@ -770,7 +761,7 @@ async def test_an_adopted_instance_owes_every_group_managed_file(
 
 
 class _LaunchInFlightThenLive(_WorkerAlreadyRunningIt):
-    """Worker A is still launching the server for an earlier command (issue #3890).
+    """Worker A is still launching the server for an earlier command.
 
     It refuses the first hydrate ``BUSY``, on that launch's reservation, and then
     runs the instance the launch started, on its own working set, as
@@ -808,13 +799,12 @@ class _LaunchInFlightThenLive(_WorkerAlreadyRunningIt):
 async def test_a_start_kept_on_a_busy_worker_leaves_the_owed_player_files_owed(
     entry: str, by: str
 ) -> None:
-    # Issue #3890. The start regenerated the owed ops.json into the store. Then
-    # Worker A refused the hydrate BUSY: an earlier launch of the server holds the
-    # id there. The start keeps A and
-    # launches nothing, so the regeneration is owed again. That launch then runs
-    # on A's own working set, with the stale file. The reconciler's re-sent start
-    # finds it live and keeps it, and its snapshots put the stale file back in the
-    # store. So the next start, after a stop, must make the change again.
+    # The start regenerated the owed ops.json into the store. Then Worker A refused the
+    # hydrate BUSY: an earlier launch of the server holds the id there. The start keeps
+    # A and launches nothing, so the regeneration is owed again. That launch then runs
+    # on A's own working set, with the stale file. The reconciler's re-sent start finds
+    # it live and keeps it, and its snapshots put the stale file back in the store. So
+    # the next start, after a stop, must make the change again.
     uow = FakeUnitOfWork()
     server = _server()
     await _operator_removed_while_running(uow, server, by=by)
@@ -856,11 +846,10 @@ async def test_a_start_kept_on_a_busy_worker_leaves_the_owed_player_files_owed(
 async def test_a_start_kept_on_a_busy_worker_owes_every_group_managed_file(
     entry: str, attached: bool, owed: list[GroupKind]
 ) -> None:
-    # Issue #3890, review r1 finding 2. Nothing is owed when this start runs, yet
-    # the instance a BUSY Worker may turn out to run is the one #3888's adoption
-    # owes every group-managed file for: the launch of another instance may have
-    # cleared a mark this one never applied. The keep owes them as the adoption
-    # does. A file no group manages stays as the game left it.
+    # Nothing is owed when this start runs, yet the instance a BUSY Worker may turn out
+    # to run may lack a change whose mark the launch of another instance cleared. The
+    # keep owes every group-managed file, as an adoption does. A file no group manages
+    # stays as the game left it.
     uow = FakeUnitOfWork()
     server = _server()
     if entry == "place_and_start":
@@ -922,10 +911,9 @@ class _FailsThenInFlightThenLive(_LaunchInFlightThenLive):
 
 
 async def test_a_kept_start_after_an_undone_one_leaves_no_stale_operator() -> None:
-    # Issue #3890, review r1 finding 2, the reviewer's probe. The operator is
-    # removed while the server runs, and the op group stays attached.
+    # The operator is removed while the server runs, and the op group stays attached.
     # 1. A start regenerates ops.json; its hydrate transfer fails and the start
-    #    is undone. The mark stays owed (issue #3901).
+    #    is undone. The mark stays owed.
     # 2. The next start finds the file current, and Worker A refuses its hydrate
     #    BUSY: an earlier launch holds the id. The start keeps A.
     # 3. That launch turns out live with the stale file. The re-sent start adopts
@@ -963,9 +951,6 @@ async def test_a_kept_start_after_an_undone_one_leaves_no_stale_operator() -> No
 
     assert json.loads(store.files["ops.json"]) == []
     assert await uow.groups.list_sync_pending(server.id) == []
-
-
-# --- a start interrupted before it launches (issue #3901) --------------------
 
 
 class _HydrateCancelledThenLive(_WorkerAlreadyRunningIt):

@@ -1,4 +1,4 @@
-"""Reusable contracts for the four community persistence Ports (#3135).
+"""Reusable contracts for the four community persistence Ports.
 
 Every case uses only the public repository interface and runs unchanged against
 the in-memory fake and PostgreSQL adapter.  The surrounding test modules choose
@@ -79,9 +79,8 @@ class ResourceGrantRepositoryHarness(RepositoryHarness[ResourceGrantRepository])
 
     ``user_id`` is a member of both communities and ``other_user_id`` of
     ``other_community_id``, with ``membership_ids`` naming each of those three
-    memberships by ``(user, community)``; ``resource_id`` / ``other_resource_id``
-    are servers in ``community_id`` / ``other_community_id`` (the PostgreSQL
-    FKs, issue #3216).
+    memberships by ``(user, community)``; ``resource_id`` / ``other_resource_id`` are
+    servers in ``community_id`` / ``other_community_id`` (the PostgreSQL FKs).
     """
 
     user_id: UserId
@@ -160,8 +159,8 @@ class CommunityRepositoryContract:
     async def test_reads_back_a_name_the_rule_refuses(
         self, community_repository_harness: RepositoryHarness[CommunityRepository]
     ) -> None:
-        # A row stored before the community-name rule (issue #3988) may hold a
-        # control character; no reader refuses the name.
+        # A row stored before the community-name rule may hold a control character; no
+        # reader refuses the name.
         community = _community()
         community.name = CommunityName.stored("legacy\nname")
         async with community_repository_harness.open() as transaction:
@@ -462,8 +461,8 @@ class RoleRepositoryContract:
     async def test_reads_back_a_name_the_rule_refuses(
         self, role_repository_harness: RoleRepositoryHarness
     ) -> None:
-        # A row stored before the role-name rule (issue #3988) may hold a
-        # control character; reading it never refuses the name.
+        # A row stored before the role-name rule may hold a control character; reading
+        # it never refuses the name.
         role = _role(role_repository_harness)
         role.name = RoleName.stored("legacy\nname")
         async with role_repository_harness.open() as transaction:
@@ -635,8 +634,8 @@ class RoleRepositoryContract:
     async def test_renaming_a_role_does_not_move_it_in_the_list(
         self, role_repository_harness: RoleRepositoryHarness
     ) -> None:
-        # The list had no ORDER BY, so PostgreSQL returned the rows in storage
-        # order and a renamed role's new row version came last (issue #4755).
+        # Without an ORDER BY, PostgreSQL may return the rows in storage order, where a
+        # renamed role's new row version can come last.
         roles = [
             _role(role_repository_harness, name)
             for name in ("Alpha", "Bravo", "Charlie")
