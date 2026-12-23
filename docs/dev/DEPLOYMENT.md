@@ -3379,7 +3379,7 @@ as they should. The command stops with `No such file or directory`, and removes
 nothing, when no `.pre-restore-<time>` is there:
 
 ```sh
-docker run --rm -v "$STORE":/data debian:bookworm-slim rm -r /data/.pre-restore-<time>
+docker run --rm -v "$STORE":/data debian:bookworm-slim rm -r "/data/.pre-restore-<time>"
 ```
 
 **Restoring the scratch dir.** Restore it from the same backup run as the
@@ -3470,7 +3470,7 @@ as they should. As for the store, the command stops with `No such file or
 directory` when no `.pre-restore-<time>` is there:
 
 ```sh
-docker run --rm -v "$SCRATCH":/scratch debian:bookworm-slim rm -r /scratch/.pre-restore-<time>
+docker run --rm -v "$SCRATCH":/scratch debian:bookworm-slim rm -r "/scratch/.pre-restore-<time>"
 ```
 
 For a backup run with no scratch archive, still move every `<id>` directory out
