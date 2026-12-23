@@ -3136,7 +3136,7 @@ async def test_stop_sets_stopped_dispatches_and_decrements() -> None:
 
 
 async def test_stop_force_forwards_force_to_control_plane() -> None:
-    # With force, the Worker takes the immediate-kill path.
+    # With force, the Worker skips the flush and the RCON stop.
     community, server_id, worker = _ids()
     uow = FakeUnitOfWork()
     uow.servers.seed(
