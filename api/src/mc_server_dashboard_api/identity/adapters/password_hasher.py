@@ -1,17 +1,12 @@
 """PasswordHasher adapters: argon2 (primary) and bcrypt (alternative).
 
-Concrete implementations of the :class:`PasswordHasher` Port (FR-AUTH-3),
-selected at the edge by ``auth.password.hash`` (CONFIGURATION.md Section 5.3).
-Each algorithm generates and embeds its own per-user salt, so the Port surface
-stays a single ``hash`` call. Both libraries use their own secure defaults.
+``auth.password.hash`` selects one (CONFIGURATION.md Section 5.3). Both use their
+library's default cost and embed a per-user salt in the hash (FR-AUTH-3).
 
-The KDF work is CPU-bound and blocks for tens of milliseconds, so each method
-offloads it to a dedicated :data:`_KDF_EXECUTOR` thread pool rather than running
-it inline on the event loop (issue #938). A dedicated pool isolates the KDF work
-from asyncio's shared default ``ThreadPoolExecutor``, so data-plane transfer
-storms cannot starve password hashing (issue #1696). The offloaded callables keep
-the exact synchronous logic — same return values and same raised exceptions (e.g.
-bcrypt's >72-byte ``ValueError``, which propagates out of the executor unchanged).
+The KDF is CPU-bound and slow, so each method offloads it to
+:data:`_KDF_EXECUTOR` rather than running it inline on the event loop. The pool is
+dedicated, not asyncio's shared default one, so data-plane transfer storms cannot
+starve password hashing.
 """
 
 from __future__ import annotations
@@ -39,16 +34,16 @@ _T = TypeVar("_T")
 
 
 async def _run_kdf(func: Callable[..., _T], *args: object) -> _T:
-    """Run a blocking KDF call on the dedicated password-hashing pool (#1696)."""
+    """Run a blocking KDF call on the dedicated password-hashing pool."""
     return await asyncio.get_running_loop().run_in_executor(
         _KDF_EXECUTOR, functools.partial(func, *args)
     )
 
 
 # bcrypt ignores bytes past 72, so two passwords sharing a 72-byte prefix would
-# verify identically. The password policy rejects >72-byte input when bcrypt is
-# configured, so longer input never reaches this adapter; the guard below is
-# defensive — it raises rather than silently truncating, never masking a bug.
+# verify identically. The password policy rejects a longer new password when
+# bcrypt is configured, so the guard in ``_encode`` is defensive: it raises rather
+# than silently truncating.
 _BCRYPT_MAX_BYTES = 72
 
 
@@ -57,9 +52,9 @@ _BCRYPT_MAX_BYTES = 72
 # refused like a wrong password (a uniform 401) with a WARNING. argon2-cffi
 # raises the same VerificationError for every other failure, such as running out
 # of memory or threads, so the message is the only thing that tells them apart.
-# A message missing here is treated as a server failure (#3749).
+# A message missing here is treated as a server failure.
 #
-# A known limit (#3762): a corrupt hash whose cost parameters are in range but
+# A known limit: a corrupt hash whose cost parameters are in range but
 # too large to allocate (e.g. m=4194304, 4 GiB) fails with "Memory allocation
 # error", exactly as a host out of memory does, so that account answers 503 with
 # an ERROR rather than 401 with a WARNING. That is the safe direction: a
@@ -101,7 +96,7 @@ class Argon2PasswordHasher(PasswordHasher):
             return self._hasher.hash(plaintext)
         except argon2.exceptions.HashingError as exc:
             # libargon2 ran out of memory or threads: the same server failure as
-            # on verify, so it gets the same error (and the same 503, #3762).
+            # on verify, so it gets the same error (and the same 503).
             _LOG.error("argon2 hash failed: %s", exc)
             raise PasswordVerificationUnavailableError from exc
 
@@ -144,13 +139,10 @@ class BcryptPasswordHasher(PasswordHasher):
     def _verify(self, plaintext: str, password_hash: str) -> bool:
         encoded = plaintext.encode("utf-8")
         if len(encoded) > _BCRYPT_MAX_BYTES:
-            # Login input is attacker-controlled, so unlike hash() this path is
-            # reachable. It must NOT raise: a ValueError would 500 the auth
-            # route, breaking the uniform-401 + artificial-delay posture and
-            # turning the length into an oracle. Returning False leaks nothing —
-            # in this greenfield system no stored hash was ever created from
-            # truncated input, so a >72-byte presentation can never match a
-            # legitimate hash; False is the correct, non-oracle answer.
+            # Login input is attacker-controlled, so unlike in _hash() this path
+            # is reachable. It must NOT raise: a ValueError would answer 500
+            # instead of the uniform 401 and turn the length into an oracle. False
+            # is correct: _hash() refuses such input, so no stored hash matches.
             return False
         try:
             return bcrypt.checkpw(encoded, password_hash.encode("utf-8"))

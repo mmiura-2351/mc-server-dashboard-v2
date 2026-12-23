@@ -1,13 +1,8 @@
-"""Lifespan driver for the periodic ``refresh_token`` expiry sweep (#4829).
+"""Lifespan driver for the periodic ``refresh_token`` expiry sweep.
 
-Runs :meth:`SweepRefreshTokens.tick` on a fixed cadence as an asyncio task on
-the FastAPI event loop, mirroring the ``login_attempt`` prune loop. Kept out of
-the application layer (pure orchestration / timing, no use-case logic, no HTTP
-type).
-
-Like that loop it is **not** gated on the control plane: it needs only the
-database, so it runs on every API process. A failure inside one tick is logged
-and the loop continues. Cancelling the task (on shutdown) ends the loop cleanly.
+Not gated on the control plane: it needs only the database. A failure inside one
+tick is logged and the loop continues. Cancelling the task (on shutdown) ends the
+loop.
 """
 
 from __future__ import annotations

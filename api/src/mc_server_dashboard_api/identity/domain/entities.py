@@ -25,13 +25,11 @@ class User:
     """A global user account (DATABASE.md ``user``).
 
     ``is_platform_admin`` is the admin axis (FR-AUTH-6), not a separate table.
-    The password is held only as its hash (FR-AUTH-3); hashing itself is an
-    adapter concern and out of scope for the domain.
+    The password is held only as its hash (FR-AUTH-3).
 
-    ``active`` is the account lifecycle flag (issue #278): a deactivated account
-    keeps its row (so audit history and uniqueness survive) but cannot
-    authenticate — login refuses it with the uniform 401 and every request
-    carrying its access token is rejected by ``AuthenticateRequest``.
+    ``active`` is the account lifecycle flag: a deactivated account keeps its
+    row, and with it its username and email, but login refuses it with the
+    uniform 401 and ``AuthenticateRequest`` rejects its access tokens.
     """
 
     id: UserId
@@ -44,32 +42,28 @@ class User:
     active: bool = True
 
 
-# Why a refresh token was revoked (``refresh_token.revoked_reason``). Only a
-# ``ROTATED`` predecessor is eligible for the reuse grace window (issue #369): a
-# re-presented rotated token is a legitimate concurrent refresh / lost-response
-# retry. A ``FAMILY``-revoked token (theft response, password change, deactivate,
-# delete) or a ``LOGOUT``-revoked token must never be graced -- re-presenting it
-# stays on the theft path -- so an attacker cannot escape a family revoke by
-# re-presenting a just-revoked successor within the window. ``revoke_all_for_user``
-# re-stamps ``ROTATED`` predecessors to ``FAMILY`` so the grace cannot be used to
-# escape a later family revoke (issue #1960).
+# Why a refresh token was revoked (``refresh_token.revoked_reason``).
+#
+# Only a ``ROTATED`` predecessor is eligible for the reuse grace window: a
+# re-presented rotated token can be a concurrent refresh or a retry after a lost
+# response. A ``FAMILY`` token (theft response, password change, deactivation,
+# deletion), a ``LOGOUT`` or a ``USER`` one is never graced, so re-presenting it
+# stays on the theft path and an attacker cannot escape a family revoke by
+# re-presenting a just-revoked successor within the window. For the same reason
+# ``revoke_all_for_user`` re-stamps ``ROTATED`` predecessors to ``FAMILY``.
 REVOKED_ROTATED = "rotated"
 REVOKED_FAMILY = "family"
 REVOKED_LOGOUT = "logout"
-# A session the user explicitly revoked through the session-management API
-# (``DELETE /users/me/sessions[/{id}]``, issue #387). Like ``LOGOUT`` and
-# ``FAMILY`` it is never graced in the reuse window: re-presenting a user-revoked
-# token stays on the theft path (the grace covers only ``ROTATED`` predecessors).
+# A session the user ended through the session-management API
+# (``DELETE /users/me/sessions[/{id}]``).
 REVOKED_USER = "user_revoked"
-# The cookie-carried token of a both-transports refresh/logout, revoked because
-# the body token won precedence (issue #384). The browser jar overwrote it with
-# the body token's successor, so no client holds it any more -- revoking it closes
-# the dangling-valid-token gap. It is a *single-token* revoke (never a family
-# revoke), so the just-issued successor in the same family is untouched. It is
-# never graced (the grace covers only ``ROTATED`` predecessors); unlike ``FAMILY``
-# / ``LOGOUT``, however, re-presenting a superseded token is NOT theft -- no client
-# holds it and it lost precedence benignly -- so it is treated as a plain invalid
-# token (``InvalidRefreshTokenError``) rather than tripping reuse/family revocation.
+# The cookie's session on a refresh or logout that also carried a body token, which
+# takes precedence (the cookie's token alone when a refresh finds both in one
+# session). The response overwrites or clears the cookie, so no client holds the
+# token any more; revoking it keeps it from staying valid unheld. It is never
+# graced, but re-presenting it to a refresh is not theft either: the refresh is
+# refused as a plain invalid token (``InvalidRefreshTokenError``) and revokes
+# nothing.
 REVOKED_SUPERSEDED = "superseded"
 
 
@@ -83,7 +77,7 @@ class RefreshToken:
     ``REVOKED_*`` codes); it is ``None`` exactly when ``revoked_at`` is ``None``.
     ``chain_id`` names the sign-in session the token belongs to: login starts a
     chain and every rotation's successor inherits it, so logout can end the whole
-    session, successors included (#3249).
+    session, successors included.
     """
 
     id: RefreshTokenId
