@@ -3159,19 +3159,27 @@ last line. The backup is whole only when it ends with `backup complete`, which
 names the run's directory:
 
 ```sh
-BACKUP_DIR=/mnt/backup/mcsd    # absolute, outside the checkout
-STORE=mcsd_seaweedfs-data      # mcsd_api-storage for the fs backend
-SCRATCH=/opt/mcsd/scratch      # your MCSD_SCRATCH_DIR
-KEEP=""                        # scratch directories to keep (below)
+BACKUP_DIR=/mnt/backup/mcsd # absolute path
+STORE=mcsd_seaweedfs-data   # or mcsd_api-storage
+SCRATCH=/opt/mcsd/scratch   # MCSD_SCRATCH_DIR
+KEEP=""                     # directories to keep
 RUN=$BACKUP_DIR/$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -p "$BACKUP_DIR" && mkdir "$RUN" &&
   docker compose stop api seaweedfs &&
-  docker compose exec -T db pg_dump -U mcsd -d mcsd > "$RUN/backup-db.sql" &&
-  docker run --rm -v "$STORE":/data -v "$RUN":/backup \
-    debian:bookworm-slim tar czf /backup/backup-storage.tar.gz -C /data . &&
-  docker run --rm -v "$SCRATCH":/scratch:ro -v "$RUN":/backup \
-    debian:bookworm-slim tar --numeric-owner -czf /backup/backup-scratch.tar.gz \
-    -C /scratch worker-id .generation-key $KEEP &&
+  docker compose exec -T db \
+    pg_dump -U mcsd -d mcsd \
+    > "$RUN/backup-db.sql" &&
+  docker run --rm \
+    -v "$STORE":/data -v "$RUN":/backup \
+    debian:bookworm-slim \
+    tar czf /backup/backup-storage.tar.gz \
+    -C /data . &&
+  docker run --rm \
+    -v "$SCRATCH":/scratch:ro -v "$RUN":/backup \
+    debian:bookworm-slim tar --numeric-owner \
+    -czf /backup/backup-scratch.tar.gz \
+    -C /scratch worker-id .generation-key \
+    $KEEP &&
   echo "backup complete: $RUN"
 docker compose start seaweedfs api
 ```
@@ -3269,16 +3277,24 @@ one (below):
 
 ```sh
 docker compose stop api worker
-grep -q '^-- PostgreSQL database dump complete' "$RUN/backup-db.sql" &&
-  OLD_DB=mcsd_pre_restore_$(date -u +%Y%m%d%H%M%S) &&
-  docker compose exec -T db psql -U mcsd -d postgres -v ON_ERROR_STOP=1 \
+grep -q '^-- PostgreSQL database dump complete' \
+  "$RUN/backup-db.sql" &&
+  NOW=$(date -u +%Y%m%d%H%M%S) &&
+  OLD_DB=mcsd_pre_restore_$NOW &&
+  docker compose exec -T db psql -U mcsd \
+    -d postgres -v ON_ERROR_STOP=1 \
     -c "ALTER DATABASE mcsd RENAME TO $OLD_DB" &&
   echo "the current database is now $OLD_DB" &&
-  docker compose exec -T db psql -U mcsd -d postgres -c 'CREATE DATABASE mcsd' &&
-  { echo 'BEGIN;'; cat "$RUN/backup-db.sql" && echo 'COMMIT;'; } |
-    docker compose exec -T db psql -U mcsd -d mcsd -v ON_ERROR_STOP=1 -q &&
-  docker compose exec -T db psql -U mcsd -d mcsd -tA \
-    -c 'SELECT version_num FROM alembic_version' | grep . &&
+  docker compose exec -T db psql -U mcsd \
+    -d postgres -c 'CREATE DATABASE mcsd' &&
+  { echo 'BEGIN;'; cat "$RUN/backup-db.sql" &&
+      echo 'COMMIT;'; } |
+    docker compose exec -T db psql -U mcsd \
+      -d mcsd -v ON_ERROR_STOP=1 -q &&
+  docker compose exec -T db psql -U mcsd \
+    -d mcsd -tA -c \
+    'SELECT version_num FROM alembic_version' |
+    grep . &&
   echo "database restored"
 ```
 
@@ -3330,18 +3346,31 @@ drop `seaweedfs` from the first line and leave out the line that starts it:
 ```sh
 docker compose stop api worker seaweedfs &&
   docker run --rm --name mcsd-store-restore \
-    -v "$STORE":/data -v "$RUN":/backup:ro debian:bookworm-slim sh -ec '
-      tar -tvzf /backup/backup-storage.tar.gz > /tmp/list
+    -v "$STORE":/data -v "$RUN":/backup:ro \
+    debian:bookworm-slim sh -ec '
+      tar -tvzf /backup/backup-storage.tar.gz \
+        > /tmp/list
       need=0
-      while read -r _ _ size _; do need=$((need + size + 4096)); done < /tmp/list
-      free=$(df -B1 --output=avail /data | tail -n 1)
-      [ "$need" -le "$free" ] || { echo "needs $need bytes, $free free" >&2; exit 1; }
+      while read -r _ _ size _; do
+        need=$((need + size + 4096))
+      done < /tmp/list
+      free=$(df -B1 --output=avail /data |
+        tail -n 1)
+      [ "$need" -le "$free" ] || {
+        echo "needs $need bytes, $free free" >&2
+        exit 1
+      }
       cd /data
-      aside=.pre-restore-$(date -u +%Y%m%dT%H%M%SZ)
+      now=$(date -u +%Y%m%dT%H%M%SZ)
+      aside=.pre-restore-$now
       mkdir "$aside"
-      echo "moving the current contents to $aside"
-      find . -mindepth 1 -maxdepth 1 ! -name "$aside" -exec mv -t "$aside" {} +
-      tar --numeric-owner -xzpf /backup/backup-storage.tar.gz' &&
+      echo "moving the current contents to" \
+        "$aside"
+      find . -mindepth 1 -maxdepth 1 \
+        -not -name "$aside" \
+        -exec mv -t "$aside" {} +
+      tar --numeric-owner -xzpf \
+        /backup/backup-storage.tar.gz' &&
   docker compose start seaweedfs &&
   echo "storage restored"
 ```
@@ -3432,18 +3461,30 @@ docker compose stop api worker &&
   docker run --rm --name mcsd-scratch-restore \
     -v "$SCRATCH":/scratch -v "$RUN":/backup:ro \
     debian:bookworm-slim sh -ec '
-      tar -tvzf /backup/backup-scratch.tar.gz > /tmp/list
+      tar -tvzf /backup/backup-scratch.tar.gz \
+        > /tmp/list
       need=0
-      while read -r _ _ size _; do need=$((need + size + 4096)); done < /tmp/list
-      free=$(df -B1 --output=avail /scratch | tail -n 1)
-      [ "$need" -le "$free" ] || { echo "needs $need bytes, $free free" >&2; exit 1; }
+      while read -r _ _ size _; do
+        need=$((need + size + 4096))
+      done < /tmp/list
+      free=$(df -B1 --output=avail /scratch |
+        tail -n 1)
+      [ "$need" -le "$free" ] || {
+        echo "needs $need bytes, $free free" >&2
+        exit 1
+      }
       cd /scratch
-      aside=.pre-restore-$(date -u +%Y%m%dT%H%M%SZ)
+      now=$(date -u +%Y%m%dT%H%M%SZ)
+      aside=.pre-restore-$now
       mkdir "$aside"
-      echo "moving the current contents to $aside"
-      find . -mindepth 1 -maxdepth 1 ! -name "$aside" ! -name lost+found \
+      echo "moving the current contents to" \
+        "$aside"
+      find . -mindepth 1 -maxdepth 1 \
+        -not -name "$aside" \
+        -not -name lost+found \
         -exec mv -t "$aside" {} +
-      tar --numeric-owner -xzpf /backup/backup-scratch.tar.gz' &&
+      tar --numeric-owner -xzpf \
+        /backup/backup-scratch.tar.gz' &&
   echo "scratch restored"
 ```
 
@@ -3505,13 +3546,18 @@ which the Worker leaves alone, prints that name, and changes nothing else:
 
 ```sh
 docker compose stop api worker &&
-  docker run --rm -v "$SCRATCH":/scratch debian:bookworm-slim sh -ec '
+  docker run --rm -v "$SCRATCH":/scratch \
+    debian:bookworm-slim sh -ec '
       cd /scratch
-      aside=.moved-$(date -u +%Y%m%dT%H%M%SZ)
+      now=$(date -u +%Y%m%dT%H%M%SZ)
+      aside=.moved-$now
       mkdir "$aside"
-      echo "moving the <id> directories to $aside"
-      find . -mindepth 1 -maxdepth 1 -regextype posix-extended -type d \
-        -regex "\./[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}" \
+      echo "moving the <id> directories to" \
+        "$aside"
+      x="[0-9a-f]"
+      find . -mindepth 1 -maxdepth 1 \
+        -regextype posix-extended -type d \
+        -regex "\./$x{8}(-$x{4}){3}-$x{12}" \
         -exec mv -t "$aside" {} +' &&
   echo "working sets moved"
 ```
