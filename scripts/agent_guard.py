@@ -315,8 +315,9 @@ def shell_tokens(
     part of the word it stands in. Its commands start a new quoting context, and
     the word and any quote around it go on after the ``)``. The word comes before
     the tokens of those commands and holds SUBSTITUTION in their place. Quotes
-    and escaping backslashes are removed from words. A ``#`` comment and a
-    backslash-newline are dropped. Raises ValueError when a quote is left open.
+    and escaping backslashes are removed from words. A ``#`` comment is dropped,
+    and so is a backslash-newline outside single quotes, as in bash. Raises
+    ValueError when a quote is left open.
     BODY_QUOTE quotes as a double quote does, and a ``"`` in it is text.
 
     With ``backticks``, a backtick substitution in double quotes is read as a
@@ -357,8 +358,13 @@ def shell_tokens(
         elif quote:
             if char == quote:
                 quote = ""
-            elif char == "\\" and quote != "'" and following in ('"', "\\", "$", "`"):
-                extend(following)
+            elif (
+                char == "\\"
+                and quote != "'"
+                and following in ('"', "\\", "$", "`", "\n")
+            ):
+                if following != "\n":
+                    extend(following)
                 index += 1
             elif (
                 backticks
