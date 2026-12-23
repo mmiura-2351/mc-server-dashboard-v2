@@ -258,8 +258,9 @@ def _server_options(heartbeat_timeout: dt.timedelta) -> list[tuple[str, int]]:
 
     The size limit is :data:`MAX_MESSAGE_BYTES` in both directions. gRPC's defaults are
     4 MiB to receive, which a ReadFile result of 4 MiB of file plus its envelope
-    exceeds, and refusing it ends the whole Session, and unlimited to send, which would
-    leave the Worker's receive limit as the only bound.
+    exceeds, and refusing it ends the whole Session, and unlimited to send. A command
+    over the limit is refused at dispatch, but any other message, such as a
+    ``RegisterAck``, would have only the Worker's receive limit as a bound.
     """
 
     return [

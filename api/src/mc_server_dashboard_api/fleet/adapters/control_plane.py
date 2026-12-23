@@ -197,9 +197,9 @@ class ControlPlaneState:
     asyncio event loop, so no lock is needed under cooperative scheduling.
 
     ``late_snapshot_sink`` is the optional write-back for a final-snapshot result
-    that arrives after its dispatch timed out or was cancelled and discarded the
-    pending future: the held assignment is released immediately rather
-    than waiting out the reconciler grace. Left ``None`` in tests that only
+    that arrives after its dispatch timed out or was cancelled and discarded the pending
+    future: the sink can release the held assignment immediately rather than waiting out
+    the reconciler grace. Left ``None`` in tests that only
     exercise dispatch.
 
     ``late_stop_sink`` is the optional write-back for an ``EXPIRED`` answer to a
@@ -240,9 +240,9 @@ class ControlPlaneState:
         # command_id -> (dispatched worker, server id, hold) for a SNAPSHOT whose
         # pending future was discarded on a dispatch timeout or cancellation.
         # A late CommandResult for it arrives unmatched (the future is
-        # gone); this record lets :meth:`resolve` recognise it as a held
-        # final-snapshot result and release the assignment via
-        # ``late_snapshot_sink`` instead of dropping it. Bounded: only
+        # gone); this record lets :meth:`resolve` recognise it as a held final-snapshot
+        # result and hand it to ``late_snapshot_sink``, which can release the
+        # assignment, instead of dropping it. Bounded: only
         # timed-out/cancelled snapshots land here, and each entry is popped when its
         # late result arrives (a fresh uuid4 command_id never collides).
         self._late_snapshots: dict[str, _SnapshotRecord] = {}
@@ -392,8 +392,9 @@ class ControlPlaneState:
         late ``CommandResult`` — a failure, canonically a ``TRANSFER_FAILED`` once
         the worker's transfer bound aborts a final-snapshot upload after the API
         abandoned the future, but potentially any failure, or a late
-        SUCCESS — is recognised in :meth:`resolve` and used to release the held
-        assignment immediately. A STOP command keeps a (worker, server) record the
+        SUCCESS — is recognised in :meth:`resolve` and handed to the late-snapshot sink,
+        which decides whether to release the held assignment. A STOP command keeps a
+        (worker, server) record the
         same way, so a late ``EXPIRED`` answer is credited to it. Other commands are
         simply forgotten.
         """
@@ -423,8 +424,8 @@ class ControlPlaneState:
 
         A result for an unknown/already-resolved command is ignored, so a late
         or duplicate ``CommandResult`` never crashes the inbound loop — except a
-        late final-snapshot result, which :meth:`_clear_on_late_snapshot` uses to
-        release the held assignment immediately, and a late
+        late final-snapshot result, which :meth:`_clear_on_late_snapshot` hands to the
+        sink that can release the held assignment, and a late
         ``EXPIRED`` answer to a stop, which :meth:`_credit_late_stop` records as
         the stop's refusal. Async only for that
         late-snapshot seam (the sink write is awaited like the status sink); the
@@ -998,8 +999,8 @@ class GrpcControlPlane(ControlPlane):
         )
         # Every other command is sent with what is left of this budget as its
         # expiry (``stamp_expiry``). A final snapshot never expires:
-        # it is the stop's last capture and nothing retries it once it settles, so
-        # it runs however late, and its late result releases the hold. The stamp
+        # it is the stop's last capture and nothing retries it once it settles, so it
+        # runs however late, and its late result can release the hold. The stamp
         # is not known yet, so the size gate counts the widest one the budget
         # allows, which ``stamp_expiry`` overwrites.
         expiry_budget = None if snapshot_server_id is not None else timeout
@@ -1038,8 +1039,8 @@ class GrpcControlPlane(ControlPlane):
             # await, e.g. the reconciler's at API shutdown during a stop's final
             # snapshot) abandons the future exactly like a timeout: the worker
             # keeps working and may report late. Discard the pending entry so a
-            # final snapshot's record is promoted and its late result clears the
-            # held assignment, and so a cancelled future never lingers in _pending.
+            # final snapshot's record is promoted and its late result can clear the held
+            # assignment, and so a cancelled future never lingers in _pending.
             # A client disconnect does not cancel an HTTP request's task here: on
             # the shipped uvicorn (h11) and Starlette ``BaseHTTPMiddleware``
             # stack, a disconnect reaches only a handler that reads the request

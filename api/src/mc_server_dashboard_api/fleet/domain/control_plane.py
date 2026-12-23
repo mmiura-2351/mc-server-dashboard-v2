@@ -311,8 +311,8 @@ class SnapshotCommand:
     ``final`` marks a stop's final snapshot. On the wire it has the Worker first
     end the containers its failed starts left running for a stopped server, then
     pack what their shutdown saves left. The dispatcher also keys on
-    it: only a final snapshot holds a stopped server's assignment, so only its timeout
-    may promote a late-result record. Periodic and
+    it: only a final snapshot holds a stopped server's assignment, so only its dispatch,
+    once timed out or cancelled, may promote a late-result record. Periodic and
     on-demand snapshots leave it ``False``: they end nothing, and a stale late
     result of theirs must never clear a later final snapshot's hold.
 
@@ -403,9 +403,10 @@ class OpenBedrockTunnelCommand:
 class CloseBedrockTunnelCommand:
     """Tell the Worker to close a server's Bedrock relay tunnel.
 
-    Dispatched fire-and-forget when a Worker's report or a converged stop takes the
-    server out of running -- the mirror image of :class:`OpenBedrockTunnelCommand`. A
-    Worker disconnect sends none.
+    Dispatched fire-and-forget, for a server with a Bedrock port and an enabled Geyser
+    plugin, when a Worker's report of any state but running is applied, whatever the
+    server's state was before, or when a stop converges -- the mirror image of
+    :class:`OpenBedrockTunnelCommand`. A Worker disconnect sends none.
     """
 
 

@@ -8,7 +8,7 @@ the worker's transfer bound aborts the upload but potentially any
 failure, or a late SUCCESS when the publish landed but the response was slow —
 that ``CommandResult`` arrives unmatched (no pending future). Rather than drop it
 and wait out grace, the control-plane state hands it — the Worker's failure detail
-included — to this Port so the held assignment is released minutes earlier.
+included — to this Port, which can release the held assignment minutes earlier.
 
 The servicer is a fleet adapter and must not reach into the servers domain, so it
 depends on this fleet-domain Port (mirroring :class:`ServerStateSink`); the wiring
@@ -31,7 +31,7 @@ from mc_server_dashboard_api.fleet.domain.control_plane import (
 
 
 class LateSnapshotResultSink(abc.ABC):
-    """Port: release a held assignment on a late final-snapshot result."""
+    """Port: settle a held assignment on a late final-snapshot result."""
 
     @abc.abstractmethod
     async def clear_held_assignment_on_late_snapshot(
@@ -46,7 +46,7 @@ class LateSnapshotResultSink(abc.ABC):
         retry: bool = False,
         hold: dt.datetime | None = None,
     ) -> None:
-        """Release ``server_id``'s held assignment on a late snapshot result.
+        """Settle ``server_id``'s held assignment on a late snapshot result.
 
         Invoked only for an unmatched ``CommandResult`` that the control-plane
         state recognises as a snapshot it dispatched to ``worker_id`` whose future was
