@@ -146,7 +146,7 @@ def _forge_ensure() -> tuple[EnsureJar, FakeJarPool]:
 @pytest.mark.asyncio
 async def test_forge_pools_installer_verified_by_upstream_sha1() -> None:
     # Forge pools the INSTALLER jar; the upstream .sha1 is verified through the
-    # existing SHA-1 seam (like vanilla) before the bytes are stored (issue #307).
+    # existing SHA-1 seam (like vanilla) before the bytes are stored.
     ensure, pool = _forge_ensure()
     result = await ensure(server_type=ServerType.FORGE, version="1.21.8")
     assert result.key == hashlib.sha256(_FORGE_INSTALLER).hexdigest()
@@ -173,11 +173,11 @@ async def test_known_key_present_skips_download_when_fingerprint_matches() -> No
 
 @pytest.mark.asyncio
 async def test_migration_vanilla_re_downloads_once_without_known_source() -> None:
-    """Pre-#1676 vanilla server: pooled key + no known_source + SHA-1 source.
+    """Vanilla server with a pooled key but no recorded fingerprint (SHA-1 source).
 
-    The SHA-256 shortcut does not apply (source is SHA-1), and known_source is
-    None so the fingerprint comparison fails.  The JAR is re-downloaded once,
-    returning the same key and the new fingerprint for future starts.
+    The SHA-256 shortcut does not apply (source is SHA-1), and known_source is None so
+    the fingerprint comparison fails. The JAR is re-downloaded once, returning the same
+    key and the new fingerprint for future starts.
     """
     good_sha1 = hashlib.sha1(_JAR).hexdigest()
     ensure, pool, jar_fetcher = _ensure(good_sha1)
@@ -188,7 +188,6 @@ async def test_migration_vanilla_re_downloads_once_without_known_source() -> Non
         server_type=ServerType.VANILLA,
         version="1.21.1",
         known_key=key,
-        # No known_source: pre-#1676 server
     )
 
     assert result.key == key
@@ -201,7 +200,7 @@ async def test_migration_vanilla_re_downloads_once_without_known_source() -> Non
 async def test_ensure_after_gc_re_downloads_cleanly() -> None:
     # After the GC reclaims an orphaned JAR, a later start that needs the same
     # version finds it gone (known_key present but not pooled) and re-downloads,
-    # leaving the pool restored (#293).
+    # leaving the pool restored.
     import datetime as dt
 
     from mc_server_dashboard_api.gc_pass import ResumePoint
@@ -248,8 +247,6 @@ async def test_ensure_after_gc_re_downloads_cleanly() -> None:
     assert jar_fetcher.calls == [_JAR_URL]
 
 
-# --- issue #1676: auto-update detection ------------------------------------
-
 _NEW_JAR = b"PK\x03\x04 updated jar bytes"
 _NEW_JAR_URL = "https://example.test/server-v2.jar"
 
@@ -292,8 +289,9 @@ async def test_fingerprint_mismatch_downloads_new_jar() -> None:
 
 @pytest.mark.asyncio
 async def test_paper_sha256_shortcut_skips_download_without_known_source() -> None:
-    """Paper uses SHA-256: when pooled key == published hash, skip download even
-    without a recorded fingerprint (back-compat for pre-#1676 servers)."""
+    """Paper uses SHA-256: when pooled key == published hash, skip the download even
+    without a recorded fingerprint.
+    """
     from mc_server_dashboard_api.versions.adapters.paper import (
         _BASE,
         PaperCatalog,
@@ -326,7 +324,6 @@ async def test_paper_sha256_shortcut_skips_download_without_known_source() -> No
         server_type=ServerType.PAPER,
         version="1.21.1",
         known_key=jar_sha256,
-        # No known_source: pre-#1676 server
     )
 
     assert result.key == jar_sha256
@@ -336,7 +333,7 @@ async def test_paper_sha256_shortcut_skips_download_without_known_source() -> No
 
 @pytest.mark.asyncio
 async def test_fingerprint_match_rejects_mismatched_sha256_key() -> None:
-    """Defense-in-depth (#1965): when the source publishes a SHA-256 digest and
+    """Defense-in-depth: when the source publishes a SHA-256 digest and
     known_source matches the fingerprint, but known_key does NOT equal the
     expected hash, the fast path must be skipped and the JAR re-downloaded."""
     from mc_server_dashboard_api.versions.adapters.paper import (

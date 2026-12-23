@@ -1,22 +1,19 @@
-"""Reference-counted garbage collection of the content-addressed JAR pool (D4, #293).
+"""Reference-counted garbage collection of the content-addressed JAR pool.
 
 Reclaim pooled JARs no longer referenced by any live server row.
 
 **Reference model.** A pooled JAR (content-addressed by its SHA-256) is LIVE iff
 some server row's config records it as its resolved JAR
 (``resolved_jar_sha256``) — the bounded scan the :class:`LiveJarReferences` seam
-returns. The model rests on three facts read from the code:
+returns. The model rests on three facts:
 
 - The hydrate endpoint splices that exact pooled JAR into the working-set tar at
-  transfer time (dataplane/api/transfers.py), keyed off the row's resolved key,
-  so a server with a live row NEEDS its pooled JAR to start.
-- Published snapshots and backups EMBED ``server.jar`` inside their own tars: the
-  Worker's snapshot packs the whole working dir and excludes nothing at M1
-  (worker datatransfer ``packTar``), and the JAR was unpacked there by a prior
-  hydrate. So a restore needs no pool copy — snapshots/backups do NOT pin pool
-  JARs.
-- Deleting a server removes its rows, working set, and backups together, so it
-  drops the only reference (the config key) pinning its JAR.
+  transfer time (dataplane/api/transfers.py), keyed off the row's resolved key.
+- Snapshots and backups do NOT pin pool JARs: the Worker's snapshot packs the
+  ``server.jar`` a prior hydrate unpacked into the working dir (worker datatransfer
+  ``packTar``), and a start after a restore pools the JAR again if it is gone.
+- Deleting a server removes its row, and with it that server's reference (the
+  config key).
 
 Everything else in the pool — a JAR present but referenced by no row — is an
 orphan to reclaim.
@@ -36,22 +33,22 @@ beyond it while keeping reclaim timely.
 database: on a store another database also uses, that database's JARs are
 referenced by no row here. Each pass therefore asks the store's owner marker first
 and raises :class:`StoreNotOwnedError` unless it names this installation (STORAGE.md
-Section 4.3, issue #3870).
+Section 4.3).
 
 **Record and failures.** Each reclaimed JAR is logged at INFO with its key, size and
 age, and each pass ends with one summary line, at DEBUG when the pass neither
 reclaimed nor failed anything. A JAR whose delete fails is logged at WARNING and
 skipped, and the pass goes on: one JAR that keeps failing must not starve every JAR
-after it (issue #3871). Five failed deletes in a row end the pass, and its summary
-is then at WARNING with the reason (``gc_pass``, issue #3906). A store that gives
+after it. Five failed deletes in a row end the pass, and its summary
+is then at WARNING with the reason (``gc_pass``). A store that gives
 no answer at all (:class:`JarPoolUnreachableError`) ends the pass at once, as does a
 cancellation; neither logs a summary. A pass that ends early, on a delete that got
 no answer or at the fifth failed delete in a row, leaves the JAR it ended at in the
 GC's :class:`ResumePoint`. The next pass walks the JARs in key order starting after
-it, so failures tied in fact to those JARs cannot starve the JARs after them
-(issue #3934). A pass that walks every JAR without ending early clears it, and a
+it, so failures tied in fact to those JARs cannot starve the JARs after them.
+A pass that walks every JAR without ending early clears it, and a
 pass without one starts at a random place in key order and walks up or down from
-it at random (issue #3965).
+it at random.
 """
 
 from __future__ import annotations
@@ -86,11 +83,11 @@ GC_SAFETY_WINDOW = dt.timedelta(hours=1)
 
 @dataclass(frozen=True)
 class JarGcResult:
-    """What a GC pass scanned and reclaimed (the manual endpoint's response, #293).
+    """What a GC pass scanned and reclaimed (the manual endpoint's response).
 
     ``scanned`` is the number of JARs listed, ``deleted`` the orphans reclaimed,
     ``freed_bytes`` their combined on-store size, and ``failed`` the orphans whose
-    delete failed and were skipped (issue #3871).
+    delete failed and were skipped.
     """
 
     scanned: int
@@ -101,7 +98,7 @@ class JarGcResult:
 
 @dataclass(frozen=True)
 class RunJarPoolGc:
-    """Sweep the JAR pool: delete unreferenced, old-enough JARs (D4)."""
+    """Sweep the JAR pool: delete unreferenced, old-enough JARs."""
 
     pool: JarPool
     references: LiveJarReferences
@@ -135,23 +132,23 @@ class RunJarPoolGc:
                 # Inside the safety window: may be an in-flight start's just-pooled
                 # JAR whose server row has not committed yet. Spare it.
                 continue
-            # Re-check live references immediately before delete (issue #2541):
+            # Re-check live references immediately before delete:
             # on the object backend a re-put of an already-pooled JAR skips the
             # upload, so ``ensure_jar`` re-pooling a JAR does not refresh its
             # store time and the safety window alone cannot protect it. Between
             # the snapshot above and this point, a start may have committed the
             # row referencing it — re-checking avoids reclaiming a live JAR. It
             # stays outside the ``try`` below: a re-read that fails is not a
-            # failed delete, and it ends the pass (issue #3906).
+            # failed delete, and it ends the pass.
             fresh_live = await self.references.live()
             if entry.sha256 in fresh_live:
                 continue
             try:
                 await self.pool.delete(entry.sha256)
             except JarPoolUnreachableError:
-                # Not this JAR but the store: every later delete would fail the
-                # same way, so the pass ends here. If it is this JAR after all,
-                # the next pass starts after it (issue #3934).
+                # Likely not this JAR but the store: every later delete would fail the
+                # same way, so the pass ends here. If it is this JAR after all, the next
+                # pass starts after it.
                 self.resume_point.key = entry.sha256
                 raise
             except Exception as exc:  # noqa: BLE001 - one JAR must not end the pass
@@ -166,9 +163,9 @@ class RunJarPoolGc:
                 )
                 if failed_in_a_row >= MAX_CONSECUTIVE_FAILED_DELETES:
                     # Likely the store rather than these JARs: stop paying each
-                    # later one its retries and a WARNING (issue #3906). The next
+                    # later one its retries and a WARNING. The next
                     # pass starts after this one, in case they are these JARs
-                    # after all (issue #3934).
+                    # after all.
                     self.resume_point.key = entry.sha256
                     stopped = True
                     break
@@ -184,7 +181,7 @@ class RunJarPoolGc:
                 now - entry.modified_at,
             )
         if not stopped:
-            # The pass came round without ending early (issue #3934).
+            # The pass came round without ending early.
             self.resume_point.key = None
         level = logging.INFO if deleted or failed else logging.DEBUG
         _LOG.log(
