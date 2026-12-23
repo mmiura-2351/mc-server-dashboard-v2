@@ -235,6 +235,23 @@ def is_canonical_name(name: str, *, is_dir: bool = False) -> bool:
     return all(part not in ("", ".") for part in name.split("/"))
 
 
+def traversal_reason(member: tarfile.TarInfo) -> str | None:
+    """Why ``member``'s name is not relative and ``..``-free, or ``None`` when it is.
+
+    An absolute name and any ``..`` component, even one that stays inside the
+    tree, return the reason, a phrase that follows the member's name. Restore,
+    the servers upload gate and both backends' snapshot ingest refuse every
+    member it refuses, of any type, so no backend writes a member under a name
+    other than the one the archive gives it. ``member`` is the one
+    :func:`without_tar_root_prefix` returned.
+    """
+
+    name = PurePosixPath(member.name)
+    if name.is_absolute() or ".." in name.parts:
+        return "is absolute or has a '..' component"
+    return None
+
+
 def unrestorable_reason(member: tarfile.TarInfo) -> str | None:
     """Why no restore may take ``member``, or ``None`` when one may (issue #3550).
 
@@ -255,9 +272,8 @@ def unrestorable_reason(member: tarfile.TarInfo) -> str | None:
 
     if not (member.isfile() or member.isdir()):
         return "is not a regular file or directory"
-    name = PurePosixPath(member.name)
-    if name.is_absolute() or ".." in name.parts:
-        return "is absolute or has a '..' component"
+    if (reason := traversal_reason(member)) is not None:
+        return reason
     if not is_canonical_name(member.name, is_dir=member.isdir()):
         return "has an empty or '.' segment"
     if "\0" in member.name:
