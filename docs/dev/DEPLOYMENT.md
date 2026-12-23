@@ -3442,9 +3442,10 @@ docker compose stop api worker &&
 ```
 
 Otherwise remove `.pre-restore-<time>` once the restored servers have started
-as they should. For a backup run with no scratch archive, still move every
-`<id>` directory out of the scratch root before the Worker starts, and keep
-`worker-id` and `.generation-key` where they are.
+as they should: `docker run --rm -v "$SCRATCH":/scratch debian:bookworm-slim
+rm -rf /scratch/.pre-restore-<time>`. For a backup run with no scratch archive,
+still move every `<id>` directory out of the scratch root before the Worker
+starts, and keep `worker-id` and `.generation-key` where they are.
 
 ## 11. Server export / import (ZIP)
 
