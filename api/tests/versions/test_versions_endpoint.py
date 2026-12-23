@@ -122,7 +122,7 @@ def test_source_down_is_503() -> None:
 
 
 def test_malformed_listing_is_503() -> None:
-    """UnknownVersionError from a listing is an unusable source: 503 (#4509)."""
+    """UnknownVersionError from a listing is an unusable source: 503."""
 
     client = _client(_FakeCatalog(unknown_version=True))
     with client:

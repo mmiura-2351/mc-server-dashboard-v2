@@ -28,7 +28,7 @@ class ListVersions:
 
 @dataclass(frozen=True)
 class ListServerTypes:
-    """List the server types the catalog can resolve at M1."""
+    """List the server types the catalog can resolve."""
 
     async def __call__(self) -> list[ServerType]:
         return list(ServerType)

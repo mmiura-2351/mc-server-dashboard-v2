@@ -1,11 +1,9 @@
 """Fabric catalog adapter against recorded meta.fabricmc.net fixtures (offline).
 
-The fabric server launcher JAR is generated dynamically by the meta API at
-``/v2/versions/loader/{game}/{loader}/{installer}/server/jar`` (verified
-empirically: 200, ``content-type: application/java-archive``). The meta API does
-*not* publish a checksum for that generated JAR, so the resolved
-:class:`JarSource` carries no expected hash — distinct from vanilla/paper, which
-both publish one.
+The meta API generates the server launcher JAR on request at
+``/v2/versions/loader/{game}/{loader}/{installer}/server/jar`` and publishes *no*
+checksum for it, so the resolved :class:`JarSource` carries no expected hash — distinct
+from the other sources, which each publish one.
 """
 
 from __future__ import annotations
@@ -80,7 +78,7 @@ async def test_resolves_server_jar_with_newest_stable_loader_and_installer() -> 
 
 @pytest.mark.asyncio
 async def test_resolve_skips_a_stable_loader_whose_version_is_not_a_string() -> None:
-    """A ``null`` version is skipped, as the listings skip it (#4880, #4863)."""
+    """A ``null`` version is skipped, as the listings skip it."""
     catalog, fetcher = _catalog()
     fetcher._payloads[_LOADER_URL] = [
         {"version": None, "stable": True},
@@ -100,7 +98,7 @@ async def test_resolve_unknown_game_version_raises() -> None:
 
 @pytest.mark.asyncio
 async def test_resolve_raises_unknown_when_loader_for_game_404s() -> None:
-    """FetchNotFoundError should surface as UnknownVersionError (#1941)."""
+    """FetchNotFoundError should surface as UnknownVersionError."""
     fetcher = FakeJsonFetcher(
         {
             _GAME_URL: _GAME,
