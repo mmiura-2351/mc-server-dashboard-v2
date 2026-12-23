@@ -74,7 +74,7 @@ _HELD_CHARACTERS = 8 * 1024 * 1024
 # hands out in all. tarfile builds a map a region at a time, and
 # the 1 MiB budget lets one member's map have about 260,000 regions, which cost
 # CPU and memory again for each such member. GNU tar
-# writes tens of regions for a disk image, and with ``--hole-detection=raw``,
+# writes under twenty regions for a disk image, and with ``--hole-detection=raw``,
 # which maps every zero block, hundreds for a region file.
 # The map slots tarfile parses and drops,
 # an old-GNU slot of zeros or a 0.0 offset with no length, are not counted: they

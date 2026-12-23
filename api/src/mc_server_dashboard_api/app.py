@@ -760,6 +760,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Both warnings matter only with the control plane enabled: it gates the
         # reconciler, and with no Worker channel the data-plane URL is never
         # advertised to anyone.
+        _warn_reconciler_grace_floor(settings)
         _warn_data_plane_base_url_fallback(settings)
 
     # Bind the Storage Port to the config-selected backend now, so a missing object
