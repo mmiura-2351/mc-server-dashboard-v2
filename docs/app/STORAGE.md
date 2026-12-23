@@ -3188,7 +3188,7 @@ credential as their `transfer_token` and the full endpoint URL as
 
 **Archive format.** A plain, uncompressed stdlib **tar stream** of the
 working-set root (the same format `open_hydrate_source` / `write_snapshot`
-produce/consume, Section 7.1). No compression: the snapshot read takes the body
+produce/consume). No compression: the snapshot read takes the body
 as a plain tar only, so a gzip, bzip2 or xz body, sound or not, is refused as
 `422 invalid_archive` (issue #3786). The Worker's pack writes plain tar. It
 refuses a member whose path below the working-set root is longer than the
