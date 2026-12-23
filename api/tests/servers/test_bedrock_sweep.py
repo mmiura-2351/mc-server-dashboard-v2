@@ -231,7 +231,7 @@ async def test_sweep_handles_exhausted_range_gracefully() -> None:
     # Fill the single-port range with an existing server
     existing = _server(bedrock_port=19132)
     uow.servers.seed(existing)
-    # Two servers need ports, and none are left.
+    # A server needs a port, and none are left.
     s1 = _server()
     uow.servers.seed(s1)
     uow.plugins.seed(_geyser_plugin(server_id=s1.id))
