@@ -1396,9 +1396,13 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - Text files open in an editor (save = versioned write); binary → no editor.
   The viewer's head downloads and deletes the open file. Its Delete reaches a
   file the listing leaves out, such as a `.dir` file on the fs backend that a
-  search finds (`STORAGE.md` Section 3.4), and drops the file from the search
-  results until the next search. Path breadcrumbs; upload, mkdir,
-  rename, delete; search box (`files/search`). An upload is never extracted:
+  search finds (`STORAGE.md` Section 3.4). Path breadcrumbs; upload, mkdir,
+  rename, delete; search box (`files/search`). Every delete, rename or move
+  of the tab, one that may have landed included, drops what it took, and the
+  hits under a folder it took, from the search results until the next
+  search. A hit can still outlive its file, which another user or the server
+  removed: a read that fails, its 404 included, keeps the viewer's head with
+  the path and close above the message (#5309). An upload is never extracted:
   the context menu of a file whose name ends in `.zip` has an "Extract here"
   item, which extracts it into the current folder
   (`…/files/upload?extract=true`).
@@ -1511,7 +1515,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   unsaved changes, as other navigation does: the context menu's delete,
   rename and "Move to…", the viewer's Delete, the Delete and F2 keys, a drag
   move, and the bulk delete and move. A change to another file leaves the
-  open file and its draft alone (#4490, #4492).
+  open file and its draft alone (#4490, #4492). What each of them took also
+  leaves the selection, so the toolbar stops counting it (#5308).
 - File-API failure reasons (see `CONTROL_PLANE.md` Section 7.2 for the
   authoritative catalog). The client switches on the `reason` field; the set is
   additive — handle unknown reasons gracefully.
