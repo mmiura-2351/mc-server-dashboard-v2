@@ -615,14 +615,23 @@ async def test_write_snapshot_sandboxes_malicious_members(
 
 @pytest.mark.parametrize(
     "name",
-    ["world//level.dat", "world/./level.dat", "././level.dat", "world//plugins/"],
+    [
+        "world//level.dat",
+        "world/./level.dat",
+        "././level.dat",
+        "world//plugins/",
+        "world/../level.dat",
+        "world/../plugins/",
+    ],
 )
-async def test_write_snapshot_refuses_a_non_canonical_member_name(
+async def test_write_snapshot_refuses_a_non_canonical_or_dotdot_member_name(
     harness: StorageHarness, name: str
 ) -> None:
-    """A member name with an empty or interior ``.`` segment is refused at ingest
-    on both backends, so the store never holds a key the listing cannot
-    name; the published snapshot is left as it was."""
+    """A member name with an empty or interior ``.`` segment, or a ``..``
+    component even where it stays inside the tree, is refused at ingest on both
+    backends, so the store never holds a key the listing cannot name, nor a
+    member at a name the archive did not give it; the published snapshot is left
+    as it was."""
 
     community, server = new_scope()
     live = {"server.properties": b"k=v"}

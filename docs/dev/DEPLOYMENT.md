@@ -3239,7 +3239,10 @@ for example when the session drops or the backup disk fails a read, leaves
 password belong to the cluster, which the restore leaves alone, and the dump
 sets the owner and the grants of everything it creates. Restoring into a fresh
 `db-data` volume instead would delete the current database before the load has
-run. Set `BACKUP_DIR` as for the backup:
+run. Set `BACKUP_DIR` as for the backup. Before you run the block, run
+`date -u +%Y%m%d%H%M%S` and note down, outside the session, the time it prints:
+after a drop, it tells this run's `mcsd_pre_restore_<time>` from an older one
+(below):
 
 ```sh
 docker compose stop api worker
@@ -3262,8 +3265,11 @@ before anything starts, with the `<time>` it printed. The first line stops
 unless that database is there, so a mistyped name drops nothing. It does not
 check that this run renamed it, and a `mcsd_pre_restore_<time>` left from an
 earlier restore passes it too, so take `<time>` from this run's output. If that
-is lost, `docker compose exec db psql -U mcsd -l` lists the renamed databases;
-only one whose `<time>` falls in this run is yours:
+is lost, `docker compose exec db psql -U mcsd -l` lists the renamed databases.
+One there is from this run when its `<time>` is the same as or later than the
+time you noted before the block. If there is none, the block stopped before
+the rename and left `mcsd` as it was. If there is one, put it back with that
+`<time>`:
 
 ```sh
 docker compose exec -T db psql -U mcsd -d postgres -tA \
@@ -3442,9 +3448,10 @@ docker compose stop api worker &&
 ```
 
 Otherwise remove `.pre-restore-<time>` once the restored servers have started
-as they should. For a backup run with no scratch archive, still move every
-`<id>` directory out of the scratch root before the Worker starts, and keep
-`worker-id` and `.generation-key` where they are.
+as they should: `docker run --rm -v "$SCRATCH":/scratch debian:bookworm-slim
+rm -rf /scratch/.pre-restore-<time>`. For a backup run with no scratch archive,
+still move every `<id>` directory out of the scratch root before the Worker
+starts, and keep `worker-id` and `.generation-key` where they are.
 
 ## 11. Server export / import (ZIP)
 

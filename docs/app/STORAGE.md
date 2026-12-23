@@ -3193,7 +3193,7 @@ credential as their `transfer_token` and the full endpoint URL as
 
 **Archive format.** A plain, uncompressed stdlib **tar stream** of the
 working-set root (the same format `open_hydrate_source` / `write_snapshot`
-produce/consume, Section 7.1). No compression: the snapshot read takes the body
+produce/consume). No compression: the snapshot read takes the body
 as a plain tar only, so a gzip, bzip2 or xz body, sound or not, is refused as
 `422 invalid_archive` (issue #3786). The Worker's pack writes plain tar. It
 refuses a member whose path below the working-set root is longer than the
@@ -3308,8 +3308,13 @@ older generation replaced the scratch since. The lags that reach the allowance:
   whose own hydrate is refused records that as a `server:adopt_instance` audit
   row (issue #4004, [`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5).
 
-An unknown publisher on either side (a publish or a `current` that names no
-Worker) leaves the guard nothing to compare, so it lets the publish through.
+An unknown publisher on either side, a publish that names no Worker or a store
+marker that records no publisher (`current_publisher`, Section 3.1), leaves the
+stale-base refusal nothing to compare, so that refusal lets the publish through.
+A publish that names no Worker, whatever base it declares, is still refused
+before the upload while the server's assigned Worker awaits a hydrate
+(`409 publisher_awaiting_hydrate`), and the guard lets it through at any other
+time. The commit's re-check of the generation applies to it all the same.
 CONTROL_PLANE.md Section 5 lists what the start's wait does not cover.
 
 **JAR posture.** The resolved server JAR reaches the Worker as part of hydrate
