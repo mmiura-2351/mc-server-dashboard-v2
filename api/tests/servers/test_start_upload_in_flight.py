@@ -1,4 +1,4 @@
-"""A start's wait for its Worker's uploads and the hydrate budget (issue #3950).
+"""A start's wait for its Worker's uploads and the hydrate budget.
 
 Before a start hydrates a Worker, it waits for that Worker's snapshot uploads of
 the server still in flight. The wait and the hydrate share one deadline, the
@@ -290,10 +290,10 @@ async def test_a_redispatch_changes_nothing_when_the_wait_runs_out() -> None:
 async def test_a_replayed_start_keeps_its_worker_as_it_was_when_the_wait_runs_out() -> (
     None
 ):
-    # Issue #2499's replay: the start skipped the hydrate, the Worker refused it
-    # for a working set it does not hold, and the replay's wait runs out. A start
-    # was sent, so the server is kept as after any start sent: nothing is undone,
-    # and no observed state is written over what the Worker may report.
+    # The start skipped the hydrate, the Worker refused it for a working set it does not
+    # hold, and the replay's wait runs out. A start was sent, so the server is kept as
+    # after any start sent: nothing is undone, and no observed state is written over
+    # what the Worker may report.
     server = _server(desired=DesiredState.STOPPED, on_worker=False)
     uow = FakeUnitOfWork()
     uow.servers.seed(server)
@@ -393,8 +393,7 @@ def _hydrate_answers(precondition: str) -> CommandOutcome:
 
 
 def _transfer_failed(*, swap_began: bool | None) -> CommandOutcome:
-    # What the Worker said of its swap (issue #4041); ``None`` is an older Worker's
-    # answer, which says nothing.
+    # What the Worker said of its swap; ``None`` is an answer that says nothing.
     return CommandOutcome(
         status=CommandStatus.TRANSFER_FAILED, message="unpack", swap_began=swap_began
     )
@@ -523,19 +522,18 @@ async def test_a_resent_start_keeps_the_mark_only_if_its_hydrate_may_have_swappe
     stopped: bool,
     marked: bool | None,
 ) -> None:
-    # Issue #4024. A re-sent start that hydrates marks the row
-    # ``awaiting_hydrate`` before its wait. Then:
+    # A re-sent start that hydrates marks the row ``awaiting_hydrate`` before its wait.
+    # Then:
     # - a hydrate that landed clears the mark, as does an instance the Worker
     #   proved there, whose working set is the server's from then on;
     # - a hydrate that may have replaced the Worker's working set keeps it: a
-    #   failed transfer whose swap began, or whose Worker did not say (issue
-    #   #4041), one that timed out, and one whose session ended while it awaited
-    #   its answer;
+    #   failed transfer whose swap began, or whose Worker did not say, one that
+    #   timed out, and one whose session ended while it awaited its answer;
     # - one that left the working set as it was puts back the mark the start
     #   found: a refusal before the pull, a failed transfer whose Worker said its
-    #   swap did not begin (issue #4041), a hydrate never sent because the
-    #   Worker had no session, a wait that ran out before the hydrate was sent,
-    #   and a stop that withdrew the start during the wait.
+    #   swap did not begin, a hydrate never sent because the Worker had no
+    #   session, a wait that ran out before the hydrate was sent, and a stop that
+    #   withdrew the start during the wait.
     server = _server(desired=DesiredState.RUNNING, on_worker=True)
     server.awaiting_hydrate = prior
     uow = FakeUnitOfWork()
@@ -573,7 +571,7 @@ async def test_a_resent_start_keeps_the_mark_only_if_its_hydrate_may_have_swappe
 async def test_a_resent_start_puts_the_mark_back_when_its_adoption_is_not_written() -> (
     None
 ):
-    # Issue #4024. The Worker refused the hydrate INVALID_STATE, so an instance of
+    # The Worker refused the hydrate INVALID_STATE, so an instance of
     # the server runs there and its working set is the server's. Recording it
     # running clears the mark, but the monotonic guard drops that write when the
     # row was observed at or after its stamp: a Worker report the sink stamped on
@@ -599,7 +597,7 @@ async def test_a_resent_start_puts_the_mark_back_when_its_adoption_is_not_writte
     "newer", ["placed", "placed-and-stopped", "placed-and-being-stopped"]
 )
 async def test_a_resent_start_leaves_the_mark_of_a_newer_placement(newer: str) -> None:
-    # Issue #4024. While the re-sent start waited, a stop withdrew its intent and
+    # While the re-sent start waited, a stop withdrew its intent and
     # released the row, and a newer start placed the server on the same Worker,
     # whose hydrate has not landed. A second stop, of that newer start, may hold
     # the row too, its flip visible before it has bumped. The mark is the newer
