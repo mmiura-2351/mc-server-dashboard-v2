@@ -3482,9 +3482,32 @@ directory` when no `.pre-restore-<time>` is there:
 docker run --rm -v "$SCRATCH":/scratch debian:bookworm-slim rm -r "/scratch/.pre-restore-<time>"
 ```
 
-For a backup run with no scratch archive, still move every `<id>` directory out
-of the scratch root before the Worker starts, and keep `worker-id` and
-`.generation-key` where they are.
+A backup run taken before the backup block copied the scratch dir has no
+`backup-scratch.tar.gz`, and the scratch restore stops at `Cannot open`. For
+such a run, still move every `<id>` directory out of the scratch root before
+the Worker starts, and keep `worker-id` and `.generation-key` where they are.
+The working sets belong to the containers' user, so the move runs in a root
+container. It moves each directory named as a server id into `.moved-<time>`,
+which the Worker leaves alone, prints that name, and changes nothing else:
+
+```sh
+docker compose stop api worker &&
+  docker run --rm -v "$SCRATCH":/scratch debian:bookworm-slim sh -ec '
+      cd /scratch
+      aside=.moved-$(date -u +%Y%m%dT%H%M%SZ)
+      mkdir "$aside"
+      echo "moving the <id> directories to $aside"
+      find . -mindepth 1 -maxdepth 1 -regextype posix-extended -type d \
+        -regex "\./[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}" \
+        -exec mv -t "$aside" {} +' &&
+  echo "working sets moved"
+```
+
+Remove `.moved-<time>` once the restored servers have started as they should:
+
+```sh
+docker run --rm -v "$SCRATCH":/scratch debian:bookworm-slim rm -r "/scratch/.moved-<time>"
+```
 
 ## 11. Server export / import (ZIP)
 
