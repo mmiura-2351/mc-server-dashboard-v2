@@ -1,10 +1,8 @@
-"""Control-plane readiness adapter (issue #282).
+"""Control-plane readiness adapter.
 
 Binds the :class:`ControlPlaneReadiness` Port to the wiring layer's two facts:
 whether the control plane is *enabled* (config) and whether its gRPC server has
-*started* (set on app state once ``grpc_server.start()`` returns). When disabled
-the component is trivially ready (nothing to start); when enabled it is ready only
-once the server has started.
+*started* (set on app state once ``grpc_server.start()`` returns).
 """
 
 from __future__ import annotations

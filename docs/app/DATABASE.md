@@ -260,7 +260,8 @@ Constraints: `UNIQUE(token_hash)`. Index on `(user_id)` for "revoke all sessions
 and an index on `(chain_id)` for logout and the session endpoints. A token is
 valid iff `revoked_at IS NULL AND expires_at > now()`.
 
-**Expiry sweep.** A lifespan task on every API process deletes the rows whose
+**Expiry sweep.** A lifespan task of the API, run with the control plane
+disabled too, deletes the rows whose
 `expires_at` has passed, revoked or not, once an hour (the first pass within ten
 minutes of start), in batches of 10,000 rows, each in its own transaction. No
 endpoint's answer depends on it: a token past its `expires_at` is an unknown
@@ -1388,7 +1389,7 @@ failed audit write never rolls back or raises into the operation. Append-only.
 | `id` | uuid PK | |
 | `actor_id` | uuid nullable | the acting user; **soft reference** (no FK) so the row survives the actor's deletion |
 | `community_id` | uuid nullable | the scope, for member-scoped queries (FR-AUD-3); soft reference |
-| `operation` | text | the `<resource>:<action>` code (Appendix A) |
+| `operation` | text | the `<resource>:<action>` code of the operation (`audit/domain/operations.py`), not always an Appendix A permission code |
 | `target_type` | text nullable | e.g. `server` |
 | `target_id` | uuid nullable | the affected resource id; soft reference |
 | `outcome` | text | `success` / `denied` / `error` (CHECK enum) |

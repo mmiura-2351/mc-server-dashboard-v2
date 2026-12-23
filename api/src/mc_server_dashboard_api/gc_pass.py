@@ -1,7 +1,7 @@
-"""How a storage GC pass ends and where the next one starts (issues #3906, #3934).
+"""How a storage GC pass ends and where the next one starts.
 
 The JAR-pool GC (versions) and the plugin-cache and resource-pack GCs (servers)
-skip an object whose delete failed and go on (issue #3871). A store that fails
+skip an object whose delete failed and go on. A store that fails
 every delete would then cost each orphan its retries and a WARNING with a
 traceback, so each pass ends after :data:`MAX_CONSECUTIVE_FAILED_DELETES` failed
 deletes in a row, and its summary line names :data:`STOPPED_AFTER_CONSECUTIVE_FAILURES`
@@ -14,8 +14,8 @@ would end there and never reach the objects after them. Each GC therefore keeps 
 one ended early.
 
 It is a neutral root-level module that imports only the standard library, so both
-contexts' inward layers may import it. That is the ``rfc3339`` precedent in the
-root-level import contract.
+contexts' inward layers may import it (the root-level import contract in
+``pyproject.toml``).
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ def _coin_flip() -> bool:
 
 
 class ResumePoint:
-    """Where a GC's next pass starts (issues #3934, #3965).
+    """Where a GC's next pass starts.
 
     ``key`` is the listing key of the object whose failed delete ended the last
     pass early, or ``None``. That is a delete the store gave no answer to, or the
