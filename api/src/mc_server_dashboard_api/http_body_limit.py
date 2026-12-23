@@ -42,8 +42,9 @@ the headers every response carries.
 
 **A body without a credential is held to a small limit** (issues #3365, #3561).
 Routes check their caller in their own dependencies, and FastAPI solves those
-only after it has read the declared body; an upload route's body is read before
-FastAPI's handler runs. So, at a request's first body read,
+only after it has read a declared JSON body; an upload route's
+``multipart/form-data`` body is read before FastAPI's handler runs. So, at a
+request's first body read,
 the middleware asks the ``credentialled`` check it is given whether the request
 carries a valid credential, from its headers alone (in the app,
 :func:`mc_server_dashboard_api.dependencies.has_body_credential`: a valid user
@@ -53,7 +54,11 @@ the route's limit if that is smaller, and refused past it with a 413 whose
 ``reason`` is :data:`ANONYMOUS_REASON` (by ``Content-Length`` before a byte is
 read, or by running count). Within that, its
 body is read and the route answers it as it always has -- the 401, and any 403
-or 404, come from the route's dependencies after the read. So a caller without
+or 404, come from the route's dependencies after the read. Where no body is read
+before the dependencies -- the data-plane snapshot route, which reads its own
+after them, a route that declares none, and an upload route sent another
+content type -- a route that requires a credential answers its 401 before any of
+the body is read, and never this 413. So a caller without
 a credential cannot make the API read more than the anonymous limit, and no
 route changes how it receives its request or keeps a list of public routes.
 
