@@ -1,21 +1,17 @@
-"""A body that dies mid-transfer, followed through every servers seam (issue #2380).
+"""A body that dies mid-transfer, followed through every servers seam.
 
 The object client translates ANY failure while reading a response body into
-``ObjectStoreUnavailableError`` (``_iter_body``, issue #2375) — the same type a
-store outage at request initiation already raised (#2376). Every object read
-therefore surfaces a mid-body failure as that type, not only the backup
-readability probe it was written for. These tests drive the real
-:class:`ObjectStorage` over the in-memory S3 stub, tear one object's body down
-partway (``FakeS3Store.read_aborts``), and pin what each servers seam that reads
-it hands back — the type the route above it maps to its edge status.
+``ObjectStoreUnavailableError`` (``_iter_body``) — the type a store outage at request
+initiation raises. These tests drive the real :class:`ObjectStorage` over the in-memory
+S3 stub, tear one object's body down partway (``FakeS3Store.read_aborts``), and pin what
+each servers seam that reads it hands back — the type the route above it maps to its
+edge status.
 
-The property each test guards is that the failure is reported as a store outage
-and nothing else: not a miss (a 404 / a silently skipped member), not a corrupt
-world, and not a short body passed off as a complete one. Every seam has a
-modelled outage type and the failure must arrive as that type: backups and
-resource packs since #2378 / #2455, files and the plugin cache since #3233. The
-read routes above them answer it 503 ``storage_unavailable`` when it strikes
-before the headers; a body already flowing has no status left and aborts.
+The property each test guards is that the failure is reported as a store outage and
+nothing else: not a miss (a 404 / a silently skipped member), not a corrupt world, and
+not a short body passed off as a complete one. The read routes above the seams answer it
+503 ``storage_unavailable`` when it strikes before the headers; a body already flowing
+has no status left and aborts.
 """
 
 from __future__ import annotations
@@ -112,9 +108,6 @@ async def _delivered_before(
         async for chunk in stream:
             got += chunk
     return bytes(got)
-
-
-# --- files: the modelled outage, which the read routes answer 503 -----------
 
 
 async def test_file_read_mid_body_failure_is_an_outage_not_a_miss() -> None:
@@ -217,9 +210,6 @@ async def test_file_version_read_mid_body_failure_is_an_outage_not_a_miss() -> N
         )
 
 
-# --- backups: the modelled outage, which every backup route answers 503 -----
-
-
 async def _backup(
     storage: ObjectStorage, community: CommunityId, server: ServerId
 ) -> tuple[StorageBackupStoreAdapter, str]:
@@ -301,9 +291,9 @@ async def test_backup_create_mid_body_failure_is_unavailable_and_writes_nothing(
 
 
 async def test_backup_download_failure_at_the_first_byte_is_unavailable() -> None:
-    """The download route pulls the first chunk before it writes its headers
-    (issue #2415), so a body that dies before its first byte still reaches the
-    route as the type it answers 503 for."""
+    """The download route pulls the first chunk before it writes its headers, so a body
+    that dies before its first byte still reaches the route as the type it answers 503
+    for."""
 
     storage, backing = _object_storage()
     community, server = _scope()
@@ -319,9 +309,9 @@ async def test_backup_download_failure_at_the_first_byte_is_unavailable() -> Non
 async def test_backup_download_mid_body_failure_raises_after_the_delivered_bytes() -> (
     None
 ):
-    """Past the first chunk the status is committed: the stream must still end in
-    an error (the route's byte count then aborts the response, #2318), never a
-    clean end that passes a truncated archive off as complete."""
+    """Past the first chunk the status is committed: the stream must still end in an
+    error (the route's byte count then aborts the response), never a clean end that
+    passes a truncated archive off as complete."""
 
     storage, backing = _object_storage()
     community, server = _scope()
@@ -361,17 +351,14 @@ async def test_server_delete_pack_mid_body_failure_is_unavailable_and_keeps_data
     assert prefix + "final.tar.gz" not in backing.objects
 
 
-# --- resource packs: the modelled outage, answered 503 before the body ------
-
-
 async def test_resource_pack_mid_body_failure_raises_after_the_delivered_bytes() -> (
     None
 ):
-    """Both pack download routes begin the stream before their headers, so a body
-    that dies at its first byte is their 503 (pinned with the store's contract).
-    Past that point the stream must end in the same servers error — the routes'
-    byte count turns it into an aborted response (#2337) — and not a clean end a
-    game client would record as a complete pack."""
+    """Both pack download routes begin the stream before their headers, so a body that
+    dies at its first byte is their 503 (pinned with the store's contract). Past that
+    point the stream must end in the same servers error — the routes' byte count turns
+    it into an aborted response — and not a clean end a game client would record as a
+    complete pack."""
 
     backing = FakeS3Store()
     store = ObjectResourcePackStore(close_tracking_factory(fake_s3_factory(backing)))
@@ -390,15 +377,11 @@ async def test_resource_pack_mid_body_failure_raises_after_the_delivered_bytes()
     assert delivered == _CONTENT[:_ABORT_AT]
 
 
-# --- plugin cache: the modelled outage --------------------------------------
-
-
 async def test_plugin_cache_mid_body_failure_is_an_outage_not_a_cache_miss() -> None:
-    """A missing blob is ``PluginCacheBlobNotFoundError``, which the catalog
-    resolver treats as a miss and downloads instead. A blob whose body dies
-    partway is not missing: it surfaces as the cache's outage type, and the
-    callers buffer the whole blob before using it, so no truncated jar is ever
-    written."""
+    """A missing blob is ``PluginCacheBlobNotFoundError``, which the catalog resolver
+    treats as a miss and downloads instead. A blob whose body dies partway is not
+    missing: it surfaces as the cache's outage type. The callers that write a jar into
+    the working set buffer the whole blob first, so they write no truncated jar."""
 
     backing = FakeS3Store()
     cache = ObjectPluginCacheStore(close_tracking_factory(fake_s3_factory(backing)))

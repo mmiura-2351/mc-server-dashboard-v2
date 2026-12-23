@@ -172,7 +172,7 @@ class _FakeUseCase:
         self._result = result
         self._error = error
         # The keyword args of the last call, so a test can assert what the route
-        # forwarded (e.g. the ?force flag for stop; issue #270).
+        # forwarded (e.g. the ?force flag for stop).
         self.kwargs: dict[str, object] = {}
 
     async def __call__(self, **kwargs: object) -> object:
@@ -249,9 +249,6 @@ def _url(community: uuid.UUID, server: uuid.UUID, action: str) -> str:
     return f"/api/communities/{community}/servers/{server}/{action}"
 
 
-# --- two-layer gate --------------------------------------------------------
-
-
 def test_non_member_gets_404_on_start() -> None:
     app = _app(member=False, allow=True, start=_FakeUseCase())
     client = _client(app)
@@ -273,9 +270,6 @@ def test_member_without_permission_gets_403_on_command() -> None:
         _url(uuid.uuid4(), uuid.uuid4(), "command"), json={"line": "list"}
     )
     assert resp.status_code == 403
-
-
-# --- success ---------------------------------------------------------------
 
 
 def test_start_success_returns_server() -> None:
@@ -300,9 +294,6 @@ def test_command_success_returns_output() -> None:
     )
     assert resp.status_code == 200
     assert resp.json()["output"] == "players: 3"
-
-
-# --- error mapping ---------------------------------------------------------
 
 
 def test_start_invalid_transition_is_409() -> None:
@@ -330,9 +321,9 @@ def test_start_transition_conflict_is_409() -> None:
 
 
 def test_start_with_its_workers_upload_in_flight_is_409_upload_in_flight() -> None:
-    # The start did not hydrate its Worker while that Worker's upload of the
-    # server was in flight, and kept both for the reconciler (issue #3950); the
-    # web UI reads the reason as a pending start.
+    # The start did not hydrate its Worker while that Worker's upload of the server was
+    # in flight, and kept both for the reconciler; the web UI reads the reason as a
+    # pending start.
     app = _app(
         member=True,
         allow=True,
@@ -355,9 +346,8 @@ def test_start_no_eligible_worker_is_503() -> None:
 
 
 def test_a_start_its_pinned_worker_refuses_is_409_naming_the_worker_state() -> None:
-    # Issue #4096: a pinned server is placed only on its Worker. The fake places
-    # any other request on ``elsewhere``, so a start that dropped the pin would
-    # succeed there.
+    # A pinned server is placed only on its Worker. The fake places any other request on
+    # ``elsewhere``, so a start that dropped the pin would succeed there.
     community = uuid.uuid4()
     pinned = WorkerId(uuid.uuid4())
     server = dataclasses.replace(
@@ -402,11 +392,11 @@ def test_a_start_its_pinned_worker_refuses_is_409_naming_the_worker_state() -> N
 
 
 def test_a_start_that_adopts_a_live_instance_audits_it_as_its_user() -> None:
-    # Issue #4004. The placed Worker refused the hydrate because it already runs
-    # an instance of the server, and the start kept it (#3865). That instance's
-    # snapshots publish its own working set over the store, so a restore or file
-    # edit made before the start may be lost: the trail names the adoption, with
-    # the user whose start it was. The start's own refused row stays as it was.
+    # The placed Worker refused the hydrate because it already runs an instance of the
+    # server, and the start kept it. That instance's snapshots publish its own working
+    # set over the store, so a restore or file edit made before the start may be lost:
+    # the trail names the adoption, with the user whose start it was. The start's own
+    # refused row stays as it was.
     from tests.identity.fakes import make_user
 
     community = uuid.uuid4()
@@ -481,10 +471,9 @@ class _ReportsStartingAsItStarts(FakeControlPlane):
 
 
 def test_a_start_answers_with_the_row_as_its_launch_left_it() -> None:
-    # Issue #3740. The launch writes the row after the start read it: it records
-    # the JAR its hydrate delivered, and the Worker's report of the start lands.
-    # The 200 is the row as a read after the start returns it, not the entity
-    # the start read before its launch.
+    # The launch writes the row after the start read it: it records the JAR its hydrate
+    # delivered, and the Worker's report of the start lands. The 200 is the row as a
+    # read after the start returns it, not the entity the start read before its launch.
     community = uuid.uuid4()
     server = dataclasses.replace(
         _server(community),
@@ -519,8 +508,8 @@ def test_a_start_answers_with_the_row_as_its_launch_left_it() -> None:
 
 
 def test_start_owed_player_file_write_failure_is_503() -> None:
-    # StartServer could not regenerate an ops.json / whitelist.json a group change
-    # left stale (issue #3223); nothing was started, so the caller retries.
+    # StartServer could not regenerate an ops.json / whitelist.json a group change left
+    # stale; nothing was started, so the caller retries.
     app = _app(
         member=True,
         allow=True,
@@ -533,8 +522,8 @@ def test_start_owed_player_file_write_failure_is_503() -> None:
 
 
 def test_start_store_outage_is_503() -> None:
-    # The EULA read, or the ``accept_eula`` write, hit a store outage (issue
-    # #3233). Both run before the desired-state flip, so nothing started.
+    # The EULA read, or the ``accept_eula`` write, hit a store outage. Both run before
+    # the desired-state flip, so nothing started.
     app = _app(
         member=True,
         allow=True,
@@ -604,8 +593,8 @@ def _eio(*_: object, **__: object) -> None:
 def test_start_whose_jar_pooling_hits_a_store_outage_is_503_jar_unavailable(
     backend: str, fault: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The store fails only as the start pools its JAR (issue #4354). That runs
-    # before placement, so nothing started and the caller retries.
+    # The store fails only as the start pools its JAR. That runs before placement, so
+    # nothing started and the caller retries.
     faults = Faults()
     storage: Storage = (
         ObjectStorage(faulty_s3_factory(FakeS3Store(), faults))
@@ -653,8 +642,8 @@ def test_start_command_failure_is_409() -> None:
 
 
 def test_start_port_conflict_is_409_with_reason() -> None:
-    # A sanitized port_conflict category (issue #225) renders as a 409 whose
-    # reason names the category instead of the generic command_failed.
+    # A sanitized port_conflict category renders as a 409 whose reason names the
+    # category instead of the generic command_failed.
     app = _app(
         member=True,
         allow=True,
@@ -679,9 +668,8 @@ def test_start_image_missing_is_409_with_reason() -> None:
 
 
 def test_start_worker_busy_is_409_with_reason() -> None:
-    # A BUSY Worker rejection (issue #867) surfaces as worker_busy, not the
-    # generic command_failed, so clients can distinguish a retryable in-flight
-    # race from a settled failure.
+    # A BUSY Worker rejection surfaces as worker_busy, not the generic command_failed,
+    # so clients can distinguish a retryable in-flight race from a settled failure.
     app = _app(
         member=True,
         allow=True,
@@ -747,7 +735,7 @@ def test_stop_missing_server_is_404() -> None:
 
 
 def test_stop_defaults_to_graceful_force_false() -> None:
-    # No ?force query param: the route forwards force=False (today's behavior).
+    # No ?force query param: the route forwards force=False.
     community = uuid.uuid4()
     stop = _FakeUseCase(result=_server(community))
     app = _app(member=True, allow=True, stop=stop)
@@ -758,7 +746,7 @@ def test_stop_defaults_to_graceful_force_false() -> None:
 
 
 def test_stop_force_true_forwards_to_use_case() -> None:
-    # ?force=true threads force=True into the StopServer use case (issue #270).
+    # ?force=true threads force=True into the StopServer use case.
     community = uuid.uuid4()
     stop = _FakeUseCase(result=_server(community))
     app = _app(member=True, allow=True, stop=stop)
@@ -766,9 +754,6 @@ def test_stop_force_true_forwards_to_use_case() -> None:
     resp = client.post(_url(community, uuid.uuid4(), "stop"), params={"force": "true"})
     assert resp.status_code == 200
     assert stop.kwargs["force"] is True
-
-
-# --- stop of a row already desired=stopped (issue #3491) ---------------------
 
 
 _GRACE_SECONDS = 660
@@ -811,8 +796,8 @@ def _post_real_stop(
 
 
 def test_stop_on_a_drained_still_running_server_stops_it_now() -> None:
-    # A drain left (stopped, running, assigned) for the reconciler; the operator's
-    # stop no longer 409s but dispatches the stop immediately.
+    # A drain left (stopped, running, assigned) for the reconciler; the operator's stop
+    # dispatches the stop immediately.
     server = _desired_stopped(uuid.uuid4(), ObservedState.RUNNING, assigned=True)
     cp = FakeControlPlane()
 
@@ -846,9 +831,8 @@ def test_stop_on_stopped_unknown_assigned_converges_like_the_reconciler() -> Non
 def test_a_stop_whose_final_snapshot_is_refused_answers_the_server_held(
     code: CommandStatus,
 ) -> None:
-    # Issue #3697: the stop the operator asked for is done, so it answers. The
-    # server stays assigned to its Worker, which still owes the snapshot, and
-    # the response says why.
+    # The stop the operator asked for is done, so it answers. The server stays assigned
+    # to its Worker, which still owes the snapshot, and the response says why.
     worker = WorkerId(uuid.uuid4())
     server = dataclasses.replace(_server(uuid.uuid4()), assigned_worker_id=worker)
     cp = FakeControlPlane(outcomes={"snapshot": CommandOutcome(status=code)})
@@ -864,8 +848,8 @@ def test_a_stop_whose_final_snapshot_is_refused_answers_the_server_held(
 
 
 def test_a_stop_of_a_held_server_refused_again_is_409_and_audited_denied() -> None:
-    # Issue #3697: an operator's stop of a held server retries the snapshot at
-    # once; a refusal again says so rather than a generic worker failure.
+    # An operator's stop of a held server retries the snapshot at once; a refusal again
+    # says so rather than a generic worker failure.
     server = _desired_stopped(uuid.uuid4(), ObservedState.STOPPED, assigned=True)
     cp = FakeControlPlane(
         outcomes={"snapshot": CommandOutcome(status=CommandStatus.UNAVAILABLE)}
@@ -883,8 +867,8 @@ def test_a_stop_of_a_held_server_refused_again_is_409_and_audited_denied() -> No
 
 
 def test_a_refused_re_stop_whose_refusal_write_fails_is_still_409() -> None:
-    # Issue #4103: the failed write of the refusal is logged, and the refusal
-    # still answers the stop, rather than a 500 for the database error.
+    # The failed write of the refusal is logged, and the refusal still answers the stop,
+    # rather than a 500 for the database error.
     server = _desired_stopped(uuid.uuid4(), ObservedState.STOPPED, assigned=True)
     cp = FakeControlPlane(
         outcomes={"snapshot": CommandOutcome(status=CommandStatus.BUSY)}
@@ -901,8 +885,8 @@ def test_a_refused_re_stop_whose_refusal_write_fails_is_still_409() -> None:
 def test_a_stop_of_a_held_server_whose_worker_is_gone_is_503_and_names_the_exits() -> (
     None
 ):
-    # Issue #4111: the stop releases nothing, so it answers the stop route's
-    # 503 for a Worker that is not connected, and says what does release it.
+    # The stop releases nothing, so it answers the stop route's 503 for a Worker that is
+    # not connected, and says what does release it.
     server = dataclasses.replace(
         _desired_stopped(uuid.uuid4(), ObservedState.UNKNOWN, assigned=True),
         final_snapshot_refusal=FinalSnapshotRefusal.UNAVAILABLE,
@@ -931,10 +915,10 @@ def test_a_stop_of_a_held_server_whose_worker_is_gone_is_503_and_names_the_exits
 
 
 def test_a_second_stop_before_the_worker_re_registers_is_503_and_keeps_it() -> None:
-    # Issue #3966: right after an API start, the first stop of a server whose
-    # Worker has not registered with this process yet answers 503 and leaves it
-    # (stopped, unknown, assigned). The second stop does not release it without
-    # the final snapshot while the Worker may still be on its way back.
+    # Right after an API start, the first stop of a server whose Worker has not
+    # registered with this process yet answers 503 and leaves it (stopped, unknown,
+    # assigned). The second stop does not release it without the final snapshot while
+    # the Worker may still be on its way back.
     server = _desired_stopped(uuid.uuid4(), ObservedState.UNKNOWN, assigned=True)
     worker = server.assigned_worker_id
     assert worker is not None
@@ -967,8 +951,8 @@ def test_stop_on_an_unassigned_desired_stopped_server_is_still_409() -> None:
 
 
 def test_stop_on_an_unplaced_running_intent_withdraws_it() -> None:
-    # Issue #3815: no Worker holds the start intent yet, so the stop commits
-    # desired=stopped and answers it as any stop, with nothing dispatched.
+    # No Worker holds the start intent yet, so the stop commits desired=stopped and
+    # answers it as any stop, with nothing dispatched.
     server = dataclasses.replace(
         _server(uuid.uuid4()), observed_state=ObservedState.STOPPED
     )
@@ -983,8 +967,8 @@ def test_stop_on_an_unplaced_running_intent_withdraws_it() -> None:
 
 
 def test_restart_not_running_is_409_with_reason() -> None:
-    # Issue #2441: a restart the Worker refused because it holds no live instance
-    # names server_not_running, not the unclassified command_failed catch-all.
+    # A restart the Worker refused because it holds no live instance names
+    # server_not_running, not the unclassified command_failed catch-all.
     app = _app(
         member=True,
         allow=True,
@@ -1010,16 +994,14 @@ def test_command_not_running_is_409() -> None:
     assert resp.json()["reason"] == "server_not_running"
 
 
-# --- a refused server.properties (issue #3347) -------------------------------
-
 # The planted file's content and where the Worker found it. The Worker's message
 # names the path (never the content); neither may reach the HTTP response.
 _SCRATCH_PATH = "/var/lib/mcsd/scratch/s1/server.properties"
 _PLANTED_CONTENT = "rcon.password=the-other-servers-password"
 
-# The Worker's reader message for the two refusals the issue names. A message
-# that carried file content would be a Worker bug; the API must not echo even
-# that, so one case embeds the content to prove the response drops it.
+# The Worker's reader message for two refusals. A message that carried file content
+# would be a Worker bug; the API must not echo even that, so one case embeds the content
+# to prove the response drops it.
 _REFUSED_PROPERTIES = {
     "symlink": f"serverproperties: {_SCRATCH_PATH} is a symbolic link; "
     "refusing to follow it",
@@ -1108,9 +1090,6 @@ def test_command_with_a_refused_server_properties_is_409_naming_it(
     _assert_names_the_refusal_only(resp)
 
 
-# --- an expired command (issue #3305) ---------------------------------------
-
-
 def _assert_names_the_expiry_only(resp: httpx2.Response) -> None:
     assert resp.status_code == 409
     body = resp.json()
@@ -1184,9 +1163,6 @@ def test_an_expired_command_is_409_naming_it() -> None:
     _assert_names_the_expiry_only(resp)
 
 
-# --- a start whose hydrate finds the server live (issue #3865) --------------
-
-
 def test_a_start_whose_hydrate_finds_the_server_live_is_409_invalid_transition() -> (
     None
 ):
@@ -1225,9 +1201,6 @@ def test_a_start_whose_hydrate_finds_the_server_live_is_409_invalid_transition()
 
     assert resp.status_code == 409
     assert resp.json()["reason"] == "invalid_transition"
-
-
-# --- a start whose hydrate refuses the stored files (issue #3976) -----------
 
 
 def test_a_start_whose_hydrate_refuses_the_stored_files_is_409_naming_it() -> None:
@@ -1273,11 +1246,11 @@ def test_a_start_whose_hydrate_refuses_the_stored_files_is_409_naming_it() -> No
 
 
 def test_a_restart_whose_launch_file_is_a_directory_is_409_naming_it() -> None:
-    # Issue #3299. The restart stopped the server, and the relaunch could not write
-    # the player-group file it carried: the server's own code had put a directory
-    # at the name. The Worker says so (FILE_ACCESS_DENIED / IS_A_DIRECTORY), and
-    # the restart answers with its own reason instead of the generic
-    # command_failed, without echoing the Worker's message.
+    # The restart stopped the server, and the relaunch could not write the player-group
+    # file it carried: the server's own code had put a directory at the name. The Worker
+    # says so (FILE_ACCESS_DENIED / IS_A_DIRECTORY), and the restart answers with its
+    # own reason instead of the generic command_failed, without echoing the Worker's
+    # message.
     community = uuid.uuid4()
     server = dataclasses.replace(
         _server(community), assigned_worker_id=WorkerId(uuid.uuid4())
@@ -1308,11 +1281,10 @@ def test_a_restart_whose_launch_file_is_a_directory_is_409_naming_it() -> None:
 def test_a_start_whose_owed_player_file_is_a_directory_is_409_naming_it(
     tmp_path: Path,
 ) -> None:
-    # Issue #4608. A stopped server owes its ops.json a group change, and a
-    # directory is at that name in the stored files. The start's regeneration
-    # cannot write it, and no retry clears it, so the start answers the same
-    # reason the Worker's refusal of the launch write does (issue #3299), not the
-    # retryable 503 seed_failed.
+    # A stopped server owes its ops.json a group change, and a directory is at that name
+    # in the stored files. The start's regeneration cannot write it, and no retry clears
+    # it, so the start answers the same reason the Worker's refusal of the launch write
+    # does, not the retryable 503 seed_failed.
     community = uuid.uuid4()
     server = dataclasses.replace(
         _server(community),
@@ -1352,8 +1324,6 @@ def test_a_start_whose_owed_player_file_is_a_directory_is_409_naming_it(
     assert resp.status_code == 409
     assert resp.json()["reason"] == "launch_file_is_a_directory"
 
-
-# --- the start guard the Web UI gates Start on (issue #3860) ----------------
 
 # The answer to a start in every (desired, observed, assigned) row, which the
 # Web UI's ``startRefusal`` (serverState.ts) is tested against too: a guard that
@@ -1423,9 +1393,6 @@ def test_start_answers_each_row_as_the_web_ui_expects(row: dict[str, Any]) -> No
         assert cp.dispatched == []
 
 
-# --- a start whose hydrate may meet an instance (issue #3890) ---------------
-
-
 @pytest.mark.parametrize(
     ("precondition", "status_code", "reason"),
     [
@@ -1438,9 +1405,9 @@ def test_start_answers_each_row_as_the_web_ui_expects(row: dict[str, Any]) -> No
 def test_a_start_whose_hydrate_may_meet_an_instance_keeps_its_worker(
     precondition: str, status_code: int, reason: str
 ) -> None:
-    # The placed Worker refused the hydrate with an answer that leaves an instance
-    # of the server there possible. The route answers that refusal as before, and
-    # the server stays desired-running on that Worker for the reconciler.
+    # The placed Worker refused the hydrate with an answer that leaves an instance of
+    # the server there possible. The route answers that refusal, and the server stays
+    # desired-running on that Worker for the reconciler.
     community = uuid.uuid4()
     worker = WorkerId(uuid.uuid4())
     server = dataclasses.replace(
@@ -1478,9 +1445,6 @@ def test_a_start_whose_hydrate_may_meet_an_instance_keeps_its_worker(
         DesiredState.RUNNING,
         worker,
     )
-
-
-# --- a Worker whose backend is unavailable (issues #3673, #3678) ------------
 
 
 def test_an_unavailable_start_is_503_worker_unavailable() -> None:
@@ -1537,8 +1501,6 @@ def test_an_unavailable_restart_is_503_worker_unavailable() -> None:
     assert resp.json()["reason"] == "worker_unavailable"
 
 
-# --- the Worker state a lifecycle 503 names (issue #3820) -------------------
-
 _LIFECYCLE_USE_CASE: dict[str, Callable[..., object]] = {
     "start": get_start_server,
     "stop": get_stop_server,
@@ -1557,10 +1519,10 @@ _LIFECYCLE_USE_CASE: dict[str, Callable[..., object]] = {
 def test_a_lifecycle_503_names_the_worker_state(
     action: str, worker_state: UnavailableWorkerState, member: str
 ) -> None:
-    # A Worker that is not connected gets no automatic recovery, while one that
-    # did not answer in time may still finish the command, so the WebUI words
-    # the two apart from this member. The reason stays worker_unavailable. Only
-    # a held stop's 503 carries a detail, which the WebUI words it by (#4160).
+    # A Worker that is not connected gets no automatic recovery, while one that did not
+    # answer in time may still finish the command, so the WebUI words the two apart from
+    # this member. The reason stays worker_unavailable. Only a held stop's 503 carries a
+    # detail, which the WebUI words it by.
     use_case = _FakeUseCase(
         error=WorkerUnavailableError("x", worker_state=worker_state)
     )
@@ -1618,9 +1580,6 @@ def test_the_console_503_names_no_worker_state() -> None:
     assert resp.status_code == 503
     assert resp.json()["reason"] == "worker_unavailable"
     assert "worker_state" not in resp.json()
-
-
-# --- console line bound (issue #3363) ---------------------------------------
 
 
 def test_the_console_line_limit_is_the_one_the_worker_holds() -> None:
@@ -1693,8 +1652,6 @@ def test_command_line_past_the_limit_is_422(line: str, message: str) -> None:
     }
     assert command.kwargs == {}
 
-
-# --- the release of a held server without its final snapshot (issue #4055) --
 
 _RELEASE = "release-without-snapshot"
 
@@ -1821,9 +1778,6 @@ def test_only_server_stop_grants_the_release_without_snapshot(granted: str) -> N
     assert use_case.kwargs == {}
 
 
-# --- a server of another community, while it converges (issue #4077) --------
-
-
 def _held_in_flight() -> tuple[Server, FakeUnitOfWork, StopConvergenceGuard]:
     """A held server, seeded, with the guard its convergence is in flight on."""
 
@@ -1877,9 +1831,6 @@ def test_a_release_of_another_communitys_converging_server_is_404_unaudited() ->
     assert resp.status_code == 404
     assert resp.json()["reason"] == "not_found"
     assert recorder.events == []
-
-
-# --- a start while the server's lifecycle lock is held (issue #4220) ---------
 
 
 class _BusyLifecycleLock(LifecycleLock):

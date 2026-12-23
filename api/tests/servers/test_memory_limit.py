@@ -1,4 +1,4 @@
-"""Unit tests for the pure per-server memory-limit validation (#705).
+"""Unit tests for the pure per-server memory-limit validation.
 
 Standard-library-only domain validation: read/validate the per-server memory
 limit (MiB) from the config blob, with a sane floor and an absurd-value ceiling.
@@ -20,8 +20,7 @@ from mc_server_dashboard_api.servers.domain.memory_limit import (
 
 
 def test_absent_limit_returns_none() -> None:
-    # Default-unset: no key written, behavior unchanged (the worker picks a
-    # proportionate default via the MemoryLimitMB == 0 path, #706).
+    # Default-unset: no limit.
     assert memory_limit_from_config({}) is None
 
 
@@ -61,14 +60,10 @@ def test_invalid_limit_rejected(bad: object) -> None:
 
 
 def test_round_trip_through_config_blob() -> None:
-    # The value survives a write/read round trip through the config blob unchanged
-    # (no transformation, unlike the hours->seconds backup schedule).
+    # The value survives a write/read round trip through the config blob unchanged.
     config = {"motd": "hi", MEMORY_LIMIT_CONFIG_KEY: 4096}
     assert memory_limit_from_config(config) == 4096
     assert config[MEMORY_LIMIT_CONFIG_KEY] == 4096
-
-
-# --- Configurable ceiling (issue #1069) ---
 
 
 def test_custom_ceiling_accepts_value_at_ceiling() -> None:

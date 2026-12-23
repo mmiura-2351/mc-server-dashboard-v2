@@ -1,4 +1,4 @@
-"""Endpoint tests for the dependency auto-resolution routes (issue #1309).
+"""Endpoint tests for the dependency auto-resolution routes.
 
 The HTTP boundary is exercised in-process via FastAPI's TestClient with the use
 cases and authorization Ports faked (NFR-TEST-1, no database). Verifies the
@@ -167,9 +167,6 @@ def _plugin() -> ServerPlugin:
     )
 
 
-# --- two-layer gate --------------------------------------------------------
-
-
 def test_non_member_gets_404_on_plan() -> None:
     app = _app(member=False, allow=True, resolve=_FakeUseCase(result=_plan()))
     client = _client(app)
@@ -182,9 +179,6 @@ def test_member_without_permission_gets_403_on_apply() -> None:
     client = _client(app)
     resp = client.post(_url(uuid.uuid4(), uuid.uuid4(), "/resolve/apply"))
     assert resp.status_code == 403
-
-
-# --- plan ------------------------------------------------------------------
 
 
 def test_plan_returns_200() -> None:
@@ -212,8 +206,8 @@ def test_plan_catalog_upstream_failure_is_502() -> None:
 
 
 def test_openapi_describes_every_resolution_status() -> None:
-    # ``status`` is a plain string in the schema, so the description is the only
-    # list a client gets; it named three of the five values (#5038).
+    # ``status`` is a plain string in the schema, so the description is the only list a
+    # client gets.
     description = _shared_app.openapi()["paths"][
         "/api/communities/{community_id}/servers/{server_id}/plugins/resolve"
     ]["post"]["description"]
@@ -222,9 +216,6 @@ def test_openapi_describes_every_resolution_status() -> None:
         for status in typing.get_args(ResolutionStatus)
         if f"``{status}``" not in description
     ] == []
-
-
-# --- apply -----------------------------------------------------------------
 
 
 def test_apply_returns_200() -> None:
