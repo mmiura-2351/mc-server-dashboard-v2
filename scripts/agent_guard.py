@@ -296,7 +296,9 @@ def with_unquoted_bodies(command: str) -> list[str]:
     return [text for text in dict.fromkeys(texts) if BODY_QUOTE in text]
 
 
-def shell_tokens(command: str, backticks: bool) -> list[tuple[str, bool]]:
+def shell_tokens(
+    command: str, backticks: bool, empty: bool = False
+) -> list[tuple[str, bool]]:
     """Split ``command`` into words and operators, as a shell reads it.
 
     Returns ``(text, is_operator)`` pairs. The operators are ``;``, ``&``,
@@ -312,6 +314,10 @@ def shell_tokens(command: str, backticks: bool) -> list[tuple[str, bool]]:
     With ``backticks``, a backtick substitution in double quotes is read as a
     ``$(...)`` is, except that its commands come last, each after a line break.
     Without it, and outside double quotes, a backtick is text.
+
+    With ``empty``, every substitution's output is read as empty, as a shell
+    reads it: SUBSTITUTION leaves the word, and a word that holds nothing but
+    substitutions outside quotes is dropped.
     """
     tokens: list[tuple[list[str], bool]] = []
     inner: list[tuple[str, bool]] = []  # the tokens in backtick substitutions
@@ -353,7 +359,7 @@ def shell_tokens(command: str, backticks: bool) -> list[tuple[str, bool]]:
             ):
                 extend(SUBSTITUTION)
                 body = BACKTICKS_ESCAPE.sub(r"\1", substitution[1])
-                inner += [("\n", True), *shell_tokens(body, backticks)]
+                inner += [("\n", True), *shell_tokens(body, backticks, empty)]
                 index = substitution.end() - 1
             else:
                 extend(char)
@@ -390,6 +396,12 @@ def shell_tokens(command: str, backticks: bool) -> list[tuple[str, bool]]:
         index += 1
     if quote or any(outer_quote for _, outer_quote in outer):
         raise ValueError("unclosed quote")
+    if empty:
+        tokens = [
+            ([part for part in parts if part != SUBSTITUTION], is_operator)
+            for parts, is_operator in tokens
+            if is_operator or set(parts) != {SUBSTITUTION}
+        ]
     return [("".join(parts), is_operator) for parts, is_operator in tokens] + inner
 
 
@@ -403,10 +415,11 @@ def gh_invocations(command: str, backticks: bool) -> list[list[str]]:
     SUBSTITUTION in its place in the argument. The ``gh`` calls inside the
     parentheses are returned as well.
 
-    The output of a ``$(...)`` is not known. It may be empty or end in a space,
-    which makes the text after it a word of its own, so the command is read both
-    ways and the calls of both readings are returned. ``backticks`` is as in
-    ``shell_tokens``.
+    The output of a ``$(...)`` is not known. It may end in a space, which makes
+    the text after it a word of its own, or be empty, which drops a word that
+    holds nothing but substitutions outside quotes. So the command is read each
+    of these ways too, and the calls of every reading are returned.
+    ``backticks`` is as in ``shell_tokens``.
     """
     whole = shell_tokens(command, backticks)
     split = [
@@ -414,8 +427,9 @@ def gh_invocations(command: str, backticks: bool) -> list[list[str]]:
         for text, is_operator in whole
         for part in AFTER_SUBSTITUTION.split(text)
     ]
+    empty = shell_tokens(command, backticks, empty=True)
     calls: list[list[str]] = []
-    for tokens in (whole, split):
+    for tokens in (whole, split, empty):
         current: list[str] | None = None
         outer: list[list[str] | None] = []
         for text, is_operator in tokens:
@@ -563,10 +577,12 @@ def adds_approved(args: list[str], command: list[int]) -> bool:
         if words[1] in ("create", "new", "edit"):
             rest = [arg for index, arg in enumerate(args) if index not in command]
             labels = added_labels(rest)
-            # The shell drops an empty unquoted ``$(...)`` or ``$VAR``, which the
-            # guard reads as a word, so gh may pair a flag with the word after
-            # the one the guard pairs it with. So a label flag paired with the
-            # next word as written counts too, whatever stands before it.
+            # The shell drops an empty unquoted ``$VAR``, which the guard reads
+            # as a word, and it may drop one ``$(...)`` and keep another, which
+            # no reading of ``gh_invocations`` does. So gh may pair a flag with
+            # the word after the one the guard pairs it with, and a label flag
+            # paired with the next word as written counts too, whatever stands
+            # before it.
             for value in flag_values(args, LABEL_FLAGS):
                 labels += value.split(",")
             if APPROVED in (label.strip().lower() for label in labels):
