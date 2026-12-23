@@ -1,4 +1,4 @@
-"""Endpoint tests for the platform-admin server cleanup routes (issue #3275).
+"""Endpoint tests for the platform-admin server cleanup routes.
 
 A platform admin who is not a member of a community may list its servers with
 the fields a stop and a delete need, stop one and delete one, under
@@ -177,8 +177,8 @@ def test_non_member_admin_lists_a_community_s_servers_with_cleanup_fields_only()
 ):
     community = uuid.uuid4()
     running = _server(community, name="survival", worker=WorkerId(uuid.uuid4()))
-    # Held by its Worker's refused final snapshot (#4344), which also holds
-    # its working set torn (#3204).
+    # Held by its Worker's refused final snapshot, which also holds its working set
+    # torn.
     holder = WorkerId(uuid.uuid4())
     held = _server(
         community,
@@ -289,7 +289,7 @@ def test_non_member_admin_deletes_a_server_through_delete_server_and_is_audited(
 
 
 def test_non_member_admin_clears_a_torn_working_set_mark_and_is_audited() -> None:
-    # Issue #3204: the mark that holds a server whose working set a Worker
+    # The mark that holds a server whose working set a Worker
     # found torn, cleared once the set is recovered.
     admin = _admin()
     community = uuid.uuid4()
@@ -323,7 +323,7 @@ def test_non_member_admin_clears_a_torn_working_set_mark_and_is_audited() -> Non
 
 
 def test_admin_server_statistics_count_the_servers_observed_running() -> None:
-    # Issue #4805: the Overview's figure is the observed state, in every
+    # The Overview's figure is the observed state, in every
     # community, not the placement load. A drained server still running counts;
     # a server in any other observed state does not, whatever its intent.
     worker = WorkerId(uuid.uuid4())

@@ -1,10 +1,11 @@
 """Tests that a request without a valid credential cannot make the API read more
-than the anonymous body limit (issues #3365, #3561).
+than the anonymous body limit.
 
-FastAPI parses a declared body -- buffers the JSON, spools the multipart form to
-disk -- before it solves the route's dependencies, the authentication among
-them. So the body-limit middleware judges, at a request's first body read and
-from its headers alone, whether the request carries a valid credential: one that
+A route's declared body is read -- the JSON buffered, the multipart form spooled
+to disk -- before FastAPI solves the route's dependencies,
+the authentication among them. So the body-limit middleware judges, at a request's
+first body read and from its headers alone, whether the request carries a valid
+credential: one that
 does keeps its route's limit, one that does not is held to
 ``ANONYMOUS_MAX_REQUEST_BODY_BYTES``. These tests pin
 
@@ -94,6 +95,7 @@ from tests.identity.fakes import (
     make_user,
 )
 from tests.test_http_body_limit import (
+    _CHUNK,
     _endless,
     _exactly,
     _exchange,
@@ -1244,11 +1246,13 @@ async def test_a_caller_the_route_allows_has_the_body_read(
 @pytest.mark.parametrize(
     ("method", "path", "status"),
     [
-        # An authenticated route, a public one, and a path nothing matches.
-        ("GET", "/api/users/me", 401),
-        ("GET", "/api/healthz", 200),
-        ("OPTIONS", "/api/users/me", 405),
-        ("GET", "/api/no-such-route", 404),
+        # An authenticated route, a public one, and a path nothing matches. A
+        # body on a GET, HEAD or OPTIONS is refused before any route runs, a
+        # chunked one at its first bytes.
+        ("GET", "/api/users/me", 413),
+        ("GET", "/api/healthz", 413),
+        ("OPTIONS", "/api/users/me", 413),
+        ("GET", "/api/no-such-route", 413),
         ("POST", "/api/no-such-route", 404),
         ("DELETE", "/api/no-such-route", 404),
     ],
@@ -1263,7 +1267,8 @@ async def test_an_unread_body_on_any_request_closes_the_connection(
     result = await _request(live_app, method, path, _endless(), headers=framing)
 
     assert result.status == status
-    assert result.consumed == 0
+    first_bytes_read = status == 413 and "transfer-encoding" in framing
+    assert result.consumed == (_CHUNK if first_bytes_read else 0)
     assert result.headers["connection"] == "close"
 
 

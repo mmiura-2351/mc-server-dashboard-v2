@@ -1,4 +1,4 @@
-"""Shared SSRF helpers for catalog download adapters (issue #2155).
+"""Shared SSRF helpers for catalog download adapters.
 
 Wraps the :mod:`versions.adapters.ssrf_guard` pinning primitives with
 catalog-specific policy: host-allowlist enforcement and redirect-location

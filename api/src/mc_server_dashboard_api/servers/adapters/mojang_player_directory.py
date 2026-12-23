@@ -1,4 +1,4 @@
-"""Mojang's profile lookup as the :class:`PlayerDirectory` (issue #4984).
+"""Mojang's profile lookup as the :class:`PlayerDirectory`.
 
 ``GET https://api.minecraftservices.com/minecraft/profile/lookup/name/{name}``
 needs no authentication and ignores case. A 200 carries the account's uuid

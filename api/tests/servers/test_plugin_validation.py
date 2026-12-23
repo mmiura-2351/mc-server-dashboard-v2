@@ -1,4 +1,4 @@
-"""Unit tests for the phase-B plugin-set validator (issue #1307).
+"""Unit tests for the plugin-set validator.
 
 The validator is a pure function over (server loader + MC version, the server's
 installed plugins) returning a checklist of findings. These tests cover each
@@ -6,9 +6,8 @@ finding kind in isolation -- the canonical missing-Fabric-API case, a
 data-supported conflict, a present-but-out-of-range dep, and MC mismatch -- plus
 a fully-valid set that yields nothing.
 
-Per-server adaptation: there is no per-plugin loader-mismatch finding (every
-plugin in a server shares the server's loader, so a mismatch is structurally
-impossible), unlike the global-library variant this was ported from.
+There is no per-plugin loader-mismatch finding: every plugin in a server shares the
+server's loader, so a mismatch is structurally impossible.
 """
 
 from __future__ import annotations
@@ -90,7 +89,7 @@ def _plugin(
         updated_at=_NOW,
         mod_identifier=mod_identifier,
         provides=provides or [],
-        # The jar's declared version, for its own id and each alias (#4743).
+        # The jar's declared version, for its own id and each alias.
         provided_versions=(
             {pid: [version] for pid in [mod_identifier, *(provides or [])]}
             if mod_identifier and version is not None
@@ -237,8 +236,8 @@ class TestVersionUnsatisfied:
         assert result.version_unsatisfied == []
 
     def test_a_nested_mod_is_compared_at_its_own_version(self) -> None:
-        # Fabric API 0.97.3 nests fabric-networking-api-v1 3.1.9 (issue #4745):
-        # a range on the nested id is compared with 3.1.9, not with 0.97.3.
+        # Fabric API 0.97.3 nests fabric-networking-api-v1 3.1.9: a range on the nested
+        # id is compared with 3.1.9, not with 0.97.3.
         nested = _jar(
             {
                 "fabric.mod.json": json.dumps(
@@ -309,9 +308,9 @@ class TestVersionUnsatisfied:
         assert result.version_unsatisfied[0].version_range == "[2.0,)"
 
     def test_an_unknown_version_is_not_a_finding(self) -> None:
-        # No version is recorded for these jars (issue #4743): they declared
-        # none, or their rows predate the record. A range on them cannot be
-        # evaluated, which errs toward not-a-finding.
+        # No version is recorded for these jars: they declared none, or their rows
+        # predate the record. A range on them cannot be evaluated, which errs toward
+        # not-a-finding.
         mod = _plugin(
             mod_identifier="mod-a",
             dependencies=[
@@ -370,7 +369,7 @@ def _breaks(mod_id: str, version_range: str) -> dict[str, object]:
 
 
 class TestCopiesOfOneId:
-    """An id several jars, or a jar and its nested mods, provide (issue #4745).
+    """An id several jars, or a jar and its nested mods, provide.
 
     Fabric Loader loads one copy of the id, any one the requirements on it
     accept, so every copy's version counts.
@@ -498,8 +497,8 @@ class TestCopiesOfOneId:
         assert result.conflicts == []
 
     def test_a_range_too_long_to_compare_is_not_a_finding(self) -> None:
-        # Each range parses and decides 1.0.0 (or the server's 1.21), but is
-        # longer than the cap, so it is unknown and not compared (issue #4902).
+        # Each range parses and decides 1.0.0 (or the server's 1.21), but is longer than
+        # the cap, so it is unknown and not compared.
         pad = " >=0.0.0" * (MAX_RANGE_CHARS // 8)
         lib = _plugin(mod_identifier="lib", version="1.0.0")
         dependant = _plugin(
@@ -521,9 +520,9 @@ class TestCopiesOfOneId:
     def test_one_jar_has_at_most_128_entries_evaluated(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # The jar of issue #4994: 6 KB declaring 3,189 requirements on its own
-        # id, each a 508-character range no version meets. With the id at 8
-        # versions of 127 characters, validating them took 25.8 s.
+        # A 6 KB jar declaring 3,189 requirements on its own id, each a 508-character
+        # range no version meets. With the id at 8 versions of 127 characters,
+        # validating them all took 25.8 s.
         version = ".".join(["1"] * 64)
         unmet = "||".join([">9.9"] * 85)
         depends = [{"id": "evil", "versions": unmet}] * 3189
@@ -619,8 +618,8 @@ class TestConflicts:
         assert result.conflicts[0].conflicts_with == "sodium"
 
     def test_break_range_out_of_range_is_not_flagged(self) -> None:
-        # REI breaks cloth-config2 only below 6.2; Cloth Config v15.0.140
-        # provides cloth-config2 -- well above the range, so no conflict (#1324).
+        # REI breaks cloth-config2 only below 6.2; Cloth Config v15.0.140 provides
+        # cloth-config2 -- well above the range, so no conflict.
         rei = _plugin(
             mod_identifier="roughlyenoughitems",
             dependencies=parse_manifest(
@@ -650,8 +649,8 @@ class TestConflicts:
         assert result.conflicts == []
 
     def test_break_range_in_range_is_flagged(self) -> None:
-        # The same break edge fires when the present cloth-config2 (v6.1) falls
-        # inside the declared ``<6.2`` break range (#1324).
+        # The same break edge fires when the present cloth-config2 (v6.1) falls inside
+        # the declared ``<6.2`` break range.
         rei = _plugin(
             mod_identifier="roughlyenoughitems",
             dependencies=parse_manifest(
@@ -683,7 +682,7 @@ class TestConflicts:
         assert result.conflicts[0].conflicts_with == "cloth-config2"
 
     def test_break_empty_range_is_flagged_regardless_of_version(self) -> None:
-        # An empty break range means "any version" -- still a conflict (#1324).
+        # An empty break range means "any version" -- still a conflict.
         breaking = _plugin(
             mod_identifier="optifabric",
             dependencies=[
@@ -704,9 +703,9 @@ class TestConflicts:
         assert result.conflicts[0].conflicts_with == "sodium"
 
     def test_catalog_incompatible_against_installed_project_is_flagged(self) -> None:
-        # A Modrinth catalog ``incompatible`` edge (issue #1318), keyed by
-        # project_id, is flagged when an installed plugin has that
-        # source_project_id; the finding reports that plugin's mod_identifier.
+        # A Modrinth catalog ``incompatible`` edge, keyed by project_id, is flagged when
+        # an installed plugin has that source_project_id; the finding reports that
+        # plugin's mod_identifier.
         mod = _plugin(
             mod_identifier="mod-a",
             source=PluginSource.MODRINTH,
@@ -765,8 +764,8 @@ class TestConflicts:
     def test_catalog_incompatible_between_plugins_without_a_mod_id_is_flagged(
         self, mod_id: str | None, rival_id: str | None, expected: Conflict
     ) -> None:
-        # A catalog install whose jar gave no mod id (issue #4995) is still an
-        # end of a catalog incompatible edge, named by its display name.
+        # A catalog install whose jar gave no mod id is still an end of a catalog
+        # incompatible edge, named by its display name.
         mod = replace(
             _plugin(
                 mod_identifier=mod_id,
@@ -840,9 +839,9 @@ class TestMcMismatch:
 
 
 class TestPaperMcMismatch:
-    # A Bukkit/Paper ``api-version`` is a major.minor *minimum floor*, not an
-    # exact version: a server at any ``1.21.x`` (or newer) satisfies
-    # ``api-version: 1.21``; an older minor does not. (Bug 1.)
+    # A Bukkit/Paper ``api-version`` is a major.minor *minimum floor*, not an exact
+    # version: a server at any ``1.21.x`` (or newer) satisfies ``api-version: 1.21``; an
+    # older minor does not.
 
     def test_patch_level_server_satisfies_api_version(self) -> None:
         plugin = _plugin(mod_identifier="EssentialsX", mc_versions=["1.21"])
@@ -950,7 +949,7 @@ class TestMissingCatalogDeps:
         self,
     ) -> None:
         # A jar uploaded by hand has no project id; its manifest id equals the
-        # dependency's slug, so the dependency is present (issue #4742).
+        # dependency's slug, so the dependency is present.
         chunky = _plugin(
             mod_identifier="chunky",
             source=PluginSource.MODRINTH,
@@ -999,10 +998,10 @@ class TestDisabledProviders:
     def test_an_enabled_plugins_dependency_only_a_disabled_plugin_provides(
         self,
     ) -> None:
-        # A disabled plugin's jar is <name>.jar.disabled, which the loader does
-        # not load (issue #4744): it meets no enabled plugin's requirement, by
-        # mod id or by catalog project. A disabled plugin's own requirement is
-        # judged against every row, as before, so mod-b reads no finding.
+        # A disabled plugin's jar is <name>.jar.disabled, which the loader does not
+        # load: it meets no enabled plugin's requirement, by mod id or by catalog
+        # project. A disabled plugin's own requirement is judged against every row, so
+        # mod-b reads no finding.
         mod_a = _plugin(
             mod_identifier="mod-a", dependencies=[_dep("fabric-api", required=True)]
         )
@@ -1050,10 +1049,10 @@ class TestDisabledProviders:
     async def test_a_catalog_dependency_is_found_by_a_slug_another_plugin_stored(
         self,
     ) -> None:
-        # Only Chunky stored the project's slug, the mod id of the disabled jar
-        # uploaded by hand; the other mod stored none (issue #4915). Both
-        # findings read disabled, as Resolve plans needs_enable: both match a
-        # project by every slug any plugin stored for it.
+        # Only Chunky stored the project's slug, the mod id of the disabled jar uploaded
+        # by hand; the other mod stored none. Both findings read disabled, as Resolve
+        # plans needs_enable: both match a project by every slug any plugin stored for
+        # it.
         chunky = _plugin(
             mod_identifier="chunky",
             source=PluginSource.MODRINTH,
@@ -1100,9 +1099,9 @@ class TestDisabledProviders:
         findings: list[tuple[str, bool]],
         status: str,
     ) -> None:
-        # The requirer stored no slug, and a jar uploaded by hand declares the
-        # project id as its mod id. The checklist finds the project there, as
-        # Resolve does without the catalog (issue #4915).
+        # The requirer stored no slug, and a jar uploaded by hand declares the project
+        # id as its mod id. The checklist finds the project there, as Resolve does
+        # without the catalog.
         other = _plugin(
             mod_identifier="other",
             source=PluginSource.MODRINTH,
@@ -1131,10 +1130,10 @@ class TestDisabledProviders:
     async def test_a_manifest_dependency_is_not_found_by_a_project_id(
         self, provider_enabled: bool
     ) -> None:
-        # A jar declares a project id as a manifest dependency. The plugin that
-        # is that catalog project provides another mod id, so it does not meet
-        # the dependency, enabled or not: the checklist lists it missing, and
-        # Resolve plans neither already_satisfied nor needs_enable (issue #5014).
+        # A jar declares a project id as a manifest dependency. The plugin that is that
+        # catalog project provides another mod id, so it does not meet the dependency,
+        # enabled or not: the checklist lists it missing, and Resolve plans neither
+        # already_satisfied nor needs_enable.
         requirer = _plugin(
             mod_identifier="requirer",
             dependencies=[_dep("P7dR8mSH", required=True)],
@@ -1172,10 +1171,10 @@ class TestDisabledProviders:
     async def test_a_manifest_and_a_catalog_dependency_with_one_id_are_planned_apart(
         self,
     ) -> None:
-        # One jar declares project P7dR8mSH's id as a manifest dependency, and
-        # another plugin has a catalog dependency on that project, which only a
-        # disabled plugin is. Each is planned by its own namespace's rule, as
-        # when it is alone, and says which kind it is (issue #5019).
+        # One jar declares project P7dR8mSH's id as a manifest dependency, and another
+        # plugin has a catalog dependency on that project, which only a disabled plugin
+        # is. Each is planned by its own namespace's rule, as when it is alone, and says
+        # which kind it is.
         m_requirer = _plugin(
             mod_identifier="m-requirer",
             dependencies=[_dep("P7dR8mSH", required=True)],
@@ -1210,9 +1209,8 @@ class TestDisabledProviders:
 
     async def test_a_catalog_dependency_of_a_plugin_without_a_mod_id(self) -> None:
         # A catalog install whose jar gave no mod id still stores its catalog
-        # dependencies (issue #4995). The finding names it by its display name
-        # ("plugin", not the file name "plugin.jar"), and reads disabled, as
-        # Resolve plans needs_enable.
+        # dependencies. The finding names it by its display name ("plugin", not the file
+        # name "plugin.jar"), and reads disabled, as Resolve plans needs_enable.
         requirer = _plugin(
             mod_identifier=None,
             source=PluginSource.MODRINTH,

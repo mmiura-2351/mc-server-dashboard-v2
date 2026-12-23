@@ -1,16 +1,9 @@
-"""HTTP edge for community resource-grant management (Section 6.4).
+"""HTTP edge for community resource-grant management (REQUIREMENTS.md Section 6.4).
 
 Routes live flat under ``/communities/{community_id}/grants`` rather than nested
-under a member. A grant is a community-scoped entity keyed by
-``(user, community, resource_type, resource_id)`` and gated by the *community-level*
-``grant:read`` / ``grant:manage`` permissions, not by a per-member permission, so
-nesting it under ``/members/{user_id}`` would put a non-key segment in the path and
-diverge from the gate's scope. Flat ``/grants`` mirrors the ``/members`` sibling
-shape and keeps ``community_id`` as the path param ``require_permission`` reads. The
-list route accepts an optional ``?user_id=`` filter for the per-member view.
-
-The router is thin: it resolves use cases via dependency injection, runs them, and
-serialises the result. Domain errors are translated to HTTP codes here.
+under a member: a grant is gated by the *community-level* ``grant:read`` /
+``grant:manage`` permissions, not by a per-member permission. The list route
+accepts an optional ``?user_id=`` filter for the per-member view.
 """
 
 from __future__ import annotations
@@ -128,15 +121,13 @@ async def create_grant(
             permissions=_parse_permissions(body.permissions),
         )
     except GrantTargetNotMemberError as exc:
-        # No existence signal about who is or is not a member (Section 6.4): a
+        # No existence signal about who is or is not a member: a
         # non-member target is reported as a 404, not a distinct 422.
         raise _not_found() from exc
     except GrantResourceNotFoundError as exc:
-        # A grant on a resource that does not exist in the community is rejected as
-        # not-found (issue #361), the same no-existence-signal posture.
         raise _not_found() from exc
     except CommunityNotFoundError as exc:
-        # The community was deleted after the gate admitted the caller (#2967):
+        # The community was deleted after the gate admitted the caller:
         # the gate's own non-member answer.
         raise _not_found() from exc
     except InvalidGrantResourceTypeError as exc:
@@ -230,7 +221,7 @@ def _permission_ceiling(exc: PermissionCeilingExceededError) -> ProblemException
 
 
 def _gate_forbidden(exc: GatePermissionMissingError) -> ProblemException:
-    # The gate was revoked after it admitted the caller (#3245): the gate's own
+    # The gate was revoked after it admitted the caller: the gate's own
     # refusal, as it now answers.
     return problem(
         status.HTTP_403_FORBIDDEN,
@@ -244,6 +235,6 @@ def _invalid_permission() -> ProblemException:
 
 
 def _not_found() -> ProblemException:
-    # Keep the no-existence-signal posture (Section 6.4): a grant outside this
-    # community or a non-member target both 404.
+    # Keep the no-existence-signal posture (REQUIREMENTS.md Section 6.4): a grant
+    # or a server outside this community and a non-member target all 404.
     return problem(status.HTTP_404_NOT_FOUND, "not_found")

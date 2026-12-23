@@ -1,4 +1,4 @@
-"""Tests for the jar manifest parser (issue #1307).
+"""Tests for the jar manifest parser.
 
 Builds tiny synthetic jars (zips) carrying one loader manifest each and asserts
 the structured metadata extracted from them: mod identifier, provides, MC-version
@@ -240,7 +240,7 @@ class TestFabric:
 
 
 class TestSide:
-    """Side auto-detection from the Fabric ``environment`` field (issue #1308)."""
+    """Side auto-detection from the Fabric ``environment`` field."""
 
     def test_environment_client_maps_to_client(self) -> None:
         manifest = {"id": "m", "version": "1.0.0", "environment": "client"}
@@ -452,7 +452,7 @@ version = "${file.jarVersion}"
 
 
 class TestProvidedVersions:
-    """The version the jar declares, for each id it provides (issue #4743)."""
+    """The version the jar declares, for each id it provides."""
 
     @pytest.mark.parametrize(
         ("server_type", "entries", "expected"),
@@ -512,8 +512,8 @@ class TestProvidedVersions:
         assert meta.provided_versions == expected
 
     def test_provided_versions_stay_within_the_budget(self) -> None:
-        # The jar's version is listed for each id it provides, so a crafted
-        # 0.68 MB jar stored 83 MB (issue #4901).
+        # The jar's version is listed for each id it provides, so without a budget a
+        # crafted 0.68 MB jar would store 83 MB.
         version = "1" + ".1" * 63
         ids = [f"alias-{i}" for i in range(1000)]
         jar = _make_jar(
@@ -534,7 +534,7 @@ class TestProvidedVersions:
 
 def _quilt_jar_depending_on(count: int) -> bytes:
     """A Quilt jar ``evil`` declaring ``count`` dependencies, each a 508-character
-    range: the shape of the 6 KB jar issue #4994 measured, one id per entry."""
+    range, one id per entry."""
 
     unmet = "||".join([">9.9"] * 85)
     depends = [{"id": f"dep-{i}", "versions": unmet} for i in range(count)]
@@ -543,7 +543,7 @@ def _quilt_jar_depending_on(count: int) -> bytes:
 
 
 class TestDependencyCap:
-    """The dependency entries a jar keeps (issue #4994)."""
+    """The dependency entries a jar keeps."""
 
     def test_a_manifest_past_the_cap_keeps_its_first_128_entries(
         self, caplog: pytest.LogCaptureFixture
@@ -568,8 +568,8 @@ class TestDependencyCap:
 
 
 def _fabric_jar_filled_by_its_id(dependencies: int) -> bytes:
-    """The jar of issue #5010: a 2 MiB ``fabric.mod.json`` whose ``id`` fills what
-    its ``dependencies`` missing dependencies leave."""
+    """A jar with a 2 MiB ``fabric.mod.json`` whose ``id`` fills what its
+    ``dependencies`` missing dependencies leave."""
 
     def manifest(mod_id: str) -> str:
         depends = {f"missing-{i}": "*" for i in range(dependencies)}
@@ -582,7 +582,7 @@ def _fabric_jar_filled_by_its_id(dependencies: int) -> bytes:
 
 
 class TestModIdCap:
-    """The longest own mod id a jar keeps (issue #5010)."""
+    """The longest own mod id a jar keeps."""
 
     def test_an_id_past_the_cap_is_neither_kept_nor_logged_whole(
         self, caplog: pytest.LogCaptureFixture
@@ -604,8 +604,8 @@ def _filled_manifest(build: Callable[[str], dict[str, object]], letter: str) -> 
     return json.dumps(build(letter * room))
 
 
-# The servers of issue #5020: one per crafted jar, the baseline, and one with
-# 20 jars whose fields are each within any per-field cap.
+# One server per crafted jar, the baseline, and one with 20 jars whose fields are each
+# within any per-field cap.
 _ISSUE_5020_SERVERS = (
     "baseline",
     "a-long-alias",
@@ -619,7 +619,7 @@ _ISSUE_5020_SERVERS = (
 
 
 def _issue_5020_jars(server: str) -> list[bytes]:
-    """The jars the issue #5020 server ``server`` holds, as its report built them."""
+    """The jars the server ``server`` holds."""
 
     head = {"schemaVersion": 1, "version": "1.0.0"}
 
@@ -693,7 +693,7 @@ def _issue_5020_jars(server: str) -> list[bytes]:
 
 
 class TestManifestFieldCaps:
-    """The ids, ranges and Minecraft versions a jar keeps (issue #5020)."""
+    """The ids, ranges and Minecraft versions a jar keeps."""
 
     @pytest.mark.parametrize("server", _ISSUE_5020_SERVERS[1:-1])
     def test_a_crafted_jar_keeps_its_fields_within_their_caps(
@@ -714,7 +714,7 @@ class TestManifestFieldCaps:
 
 
 class TestNestedJars:
-    """The mods nested in a Fabric jar (issue #4745)."""
+    """The mods nested in a Fabric jar."""
 
     def test_a_nested_jar_over_the_cap_is_skipped(
         self, monkeypatch: pytest.MonkeyPatch
@@ -761,9 +761,8 @@ class TestNestedJars:
     @pytest.mark.parametrize(
         ("long_version", "listed"),
         [
-            # The review of #4888: a copy at a 20,001-character version beside
-            # a copy listed 511 times took a second to parse, and a minute with
-            # aliases.
+            # A copy at a 20,001-character version beside a copy listed 511 times:
+            # comparing them all would take a second, and a minute with aliases.
             pytest.param("1" + ".1" * 10_000, 511, id="listed-511-times"),
             # int() refuses a component of more than 4,300 digits.
             pytest.param("1." + "9" * 5000, 1, id="5000-digits"),
@@ -835,8 +834,8 @@ softdepend:
         assert deps["PlaceholderAPI"]["required"] is False
 
     def test_plugin_yml_trailing_comments_stripped(self) -> None:
-        # Trailing inline comments are common in real descriptors; they must not
-        # pollute the scalar value (Bug 2).
+        # Trailing inline comments are common in real descriptors; they must not pollute
+        # the scalar value.
         yml = """
 name: ExamplePlugin # the plugin name
 version: 4.2.0   # release
@@ -847,10 +846,8 @@ api-version: '1.20' # min server
         assert meta.mc_versions == ["1.20"]
 
     def test_plugin_yml_inline_list_dep_with_trailing_comment(self) -> None:
-        # `depend: [Vault] # comment` must keep the dependency: the unquoted
-        # trailing comment is stripped before the `]`-terminated list is parsed
-        # (without the fix the value no longer ends in `]` and is silently
-        # dropped). (Bug 2.)
+        # `depend: [Vault] # comment` must keep the dependency: the unquoted trailing
+        # comment is stripped before the `]`-terminated list is parsed.
         yml = """
 name: P
 version: 1.0.0
@@ -887,7 +884,7 @@ depend:
         assert meta.mod_identifier == "Foo#Bar"
 
     def test_paper_manifest_side_is_server(self) -> None:
-        """Paper plugins are always server-side only (issue #1342)."""
+        """Paper plugins are always server-side only."""
         yml = "name: P\nversion: 1.0.0\n"
         meta = parse_manifest(_make_jar({"plugin.yml": yml}), server_type="paper")
         assert meta.side == "server"
@@ -942,8 +939,8 @@ class TestUnknownAndGarbled:
         meta = parse_manifest(jar, server_type="fabric")
         assert meta.mod_identifier == ""
 
-    # A huge integer raises ``ValueError`` and deep nesting ``RecursionError``
-    # from the JSON and TOML parsers, not their decode errors (issue #4502).
+    # A huge integer raises ``ValueError`` and deep nesting ``RecursionError`` from the
+    # JSON and TOML parsers, not their decode errors.
     @pytest.mark.parametrize(
         ("server_type", "member", "body"),
         [
@@ -996,9 +993,8 @@ class TestInvalidJar:
         with pytest.raises(InvalidModJarError):
             parse_manifest(b"", server_type="fabric")
 
-    # Each jar passes ``is_zipfile`` but does not read back (issue #3779): the
-    # class ``zipfile`` raises for it is in its id. All but ``BadZipFile`` used
-    # to escape.
+    # Each jar passes ``is_zipfile`` but does not read back: the class ``zipfile``
+    # raises for it is in its id.
     @pytest.mark.parametrize(
         "jar",
         [
@@ -1033,11 +1029,10 @@ class TestZipSafety:
     def test_too_many_entries_are_refused_before_the_directory_is_parsed(
         self, declared: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # Opening a zip builds an entry for every record in its central directory,
-        # about 2.7 us each, so seconds for a crafted jar near the cap (issue
-        # #3936). ``ZipFile`` reads the directory's bytes and ignores the count the
-        # end record declares, so a jar whose end record declares one entry is
-        # refused as well.
+        # Opening a zip builds an entry for every record in its central directory, about
+        # 2.7 us each, so seconds for a crafted jar near the cap. ``ZipFile`` reads the
+        # directory's bytes and ignores the count the end record declares, so a jar
+        # whose end record declares one entry is refused as well.
         from mc_server_dashboard_api.servers.application import plugin_manifest
 
         monkeypatch.setattr(plugin_manifest, "_MAX_ENTRY_COUNT", 2)
@@ -1063,10 +1058,10 @@ class TestZipSafety:
         with pytest.raises(InvalidModJarError):
             parse_manifest(_make_jar(entries), server_type="fabric")
 
-    # ``zipfile`` inflates a bzip2 or LZMA member with no limit per read, so one
-    # read could pass the size cap many times over (issue #4893). A JVM reads
-    # only stored and deflated members, so one in another method is refused
-    # before it is opened, as one past the cap is.
+    # ``zipfile`` inflates a bzip2 or LZMA member with no limit per read, so one read
+    # could pass the size cap many times over. A JVM reads only stored and deflated
+    # members, so one in another method is refused before it is opened, as one past the
+    # cap is.
     @pytest.mark.parametrize(
         "method",
         [

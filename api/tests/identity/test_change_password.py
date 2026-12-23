@@ -1,11 +1,4 @@
-"""Unit tests for the ChangePassword use case (self-service, FR-AUTH-4).
-
-Drives the use case against in-memory fakes (no DB, no JWT lib; TESTING.md
-Section 4). Verifies: the current password is verified (uniform failure on a
-mismatch), the new password passes the full registration policy with the same
-reason codes, the stored hash is replaced, all of the user's refresh tokens are
-revoked, and the change commits atomically.
-"""
+"""Unit tests for the ChangePassword use case."""
 
 from __future__ import annotations
 
@@ -146,7 +139,7 @@ class _PasswordChangedDuringHash(StubHasher):
 
 
 async def test_change_password_refuses_when_the_hash_changed_after_the_verify() -> None:
-    # The verify depends on the hash read before the write (#3214): if another
+    # The verify depends on the hash read before the write: if another
     # change replaced it meanwhile, the caller's current password is stale and
     # the newer password must survive.
     user = make_user(password=_CURRENT, now=_NOW)
@@ -167,7 +160,7 @@ async def test_change_password_refuses_when_the_hash_changed_after_the_verify() 
 
 
 class _HashingFails(StubHasher):
-    """Verifies as usual, then fails to hash the new password (#3762)."""
+    """Verifies as usual, then fails to hash the new password."""
 
     async def hash(self, plaintext: str) -> str:
         raise PasswordVerificationUnavailableError

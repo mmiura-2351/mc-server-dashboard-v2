@@ -1,10 +1,9 @@
 """Fleet-backed adapter for the servers :class:`BedrockTunnelCredentials` seam.
 
 Binds the delete-time credential eviction to the process-local fleet
-``BedrockTunnelTable`` (issue #1544). This is an adapter-layer composition
-across contexts (mirroring :mod:`server_state_sink`, which drives the same
-table on the other side); the servers *domain*/*application* never import fleet
-(import-linter).
+``BedrockTunnelTable``. This is an adapter-layer composition across contexts (mirroring
+:mod:`server_state_sink`, which drives the same table on the other side); the servers
+*domain*/*application* never import fleet (import-linter).
 """
 
 from __future__ import annotations

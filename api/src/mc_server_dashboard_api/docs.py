@@ -1,4 +1,4 @@
-"""Self-hosted API docs (issue #1990).
+"""Self-hosted API docs.
 
 Serves the Swagger UI and ReDoc pages from same-origin static assets instead
 of the default CDN, so they comply with the ``script-src 'self'`` CSP without
@@ -24,13 +24,11 @@ _ASSETS_PATH = "/api/docs-assets"
 # The openapi URL the docs pages load. Matches the ``FastAPI(openapi_url=...)``
 # set in ``app.create_app`` (which the routes below read via ``app.openapi_url``);
 # the init-script CSP hash is computed from it, and a test asserts the hash
-# matches the actually-rendered page so any drift fails CI (issue #2154).
+# matches the actually-rendered page so any drift fails CI.
 _OPENAPI_URL = "/api/openapi.json"
 
-# Self-authored favicon as an inline SVG ``data:`` URI, replacing FastAPI's
-# default ``https://fastapi.tiangolo.com/img/favicon.png`` which the docs
-# ``img-src 'self' data:`` CSP blocks (issue #2154). A data: URI avoids adding a
-# binary asset (and its provenance burden) while img-src's ``data:`` permits it.
+# Self-authored favicon as an inline SVG ``data:`` URI: the docs
+# ``img-src 'self' data:`` CSP blocks FastAPI's default, an external URL.
 _FAVICON_URL = (
     "data:image/svg+xml;base64,"
     "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiA"
@@ -72,13 +70,13 @@ def _swagger_init_script_csp_hash() -> str:
 
 
 # Computed once at import; consumed by the security-headers middleware to build
-# the docs-path CSP (issue #2154).
+# the docs-path CSP.
 SWAGGER_INIT_SCRIPT_CSP_HASH = _swagger_init_script_csp_hash()
 
 
 # The page handlers read the app from the request instead of closing over it:
 # FastAPI caches endpoint callables in process-wide ``lru_cache``s, so a closure
-# would keep every docs-enabled app alive for the life of the process (#3789).
+# would keep every docs-enabled app alive for the life of the process.
 async def swagger_ui_html(request: Request) -> HTMLResponse:
     app = request.app
     return _swagger_ui_response(
@@ -94,7 +92,7 @@ async def redoc_html(request: Request) -> HTMLResponse:
     redoc_js_url = f"{_ASSETS_PATH}/redoc.standalone.js"
     # Render manually instead of ``get_redoc_html`` so we can pass
     # ``hide-logo`` — ReDoc's default logo points at cdn.redoc.ly,
-    # which ``img-src 'self' data:`` correctly blocks (issue #2234).
+    # which ``img-src 'self' data:`` correctly blocks.
     html = f"""
     <!DOCTYPE html>
     <html>

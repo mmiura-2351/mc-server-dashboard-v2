@@ -224,8 +224,8 @@ class ServerRepositoryContract:
         server_repository_harness: RepositoryHarness[ServerRepository],
         contract_community_id: CommunityId,
     ) -> None:
-        # A row stored before the server-name rule (issue #3957) may hold a
-        # control character; reading it never refuses the name.
+        # A row stored before the server-name rule may hold a control character; reading
+        # it never refuses the name.
         item = server(contract_community_id)
         item.name = ServerName.stored("legacy\nname")
         async with server_repository_harness.open() as tx:
@@ -325,8 +325,8 @@ class ServerRepositoryContract:
         server_repository_harness: RepositoryHarness[ServerRepository],
         contract_community_id: CommunityId,
     ) -> None:
-        # Issue #4801: an edit reads the row, a start's launch then records the
-        # JAR it delivered, and the edit's write must not put back what it read.
+        # An edit reads the row, a start's launch then records the JAR it delivered, and
+        # the edit's write must not put back what it read.
         item = server(contract_community_id)
         item.config = {
             JAR_KEY_CONFIG_FIELD: "a" * 64,
@@ -407,8 +407,8 @@ class ServerRepositoryContract:
         assert stored.backup_retention == {"nested": {"keep": 2}}
         assert stored.awaiting_hydrate is False
         assert stored.final_snapshot_refusal is None
-        # Only the end of the creation clears it (issue #4065): an edit keeps
-        # what the row holds, whatever the entity it was built from says.
+        # Only the end of the creation clears it: an edit keeps what the row holds,
+        # whatever the entity it was built from says.
         assert stored.creation_incomplete is True
 
     async def test_a_creation_reads_unfinished_until_its_end_is_written(
@@ -416,8 +416,8 @@ class ServerRepositoryContract:
         server_repository_harness: RepositoryHarness[ServerRepository],
         contract_community_id: CommunityId,
     ) -> None:
-        # Issue #4065: a server is added saying its creation has not finished,
-        # and the write that ends the creation changes that and nothing else.
+        # A server is added saying its creation has not finished, and the write that
+        # ends the creation changes that and nothing else.
         item = server(contract_community_id)
         item.creation_incomplete = True
         async with server_repository_harness.open() as tx:
@@ -442,8 +442,8 @@ class ServerRepositoryContract:
         server_repository_harness: RepositoryHarness[ServerRepository],
         contract_community_id: CommunityId,
     ) -> None:
-        # Issue #4065: a creation that finishes ends its own row's creation
-        # only. Another server whose import failed stays unstartable.
+        # A creation that finishes ends its own row's creation only. Another server
+        # whose import failed stays unstartable.
         ended = server(contract_community_id)
         ended.creation_incomplete = True
         unfinished = server(contract_community_id, name="other")
@@ -529,8 +529,8 @@ class ServerRepositoryContract:
         expected: str | None,
         applies: bool,
     ) -> None:
-        # Issue #3792: a write whose read is stale on the assignment alone loses
-        # as one stale on the desired state does, and leaves the row untouched.
+        # A write whose read is stale on the assignment alone loses as one stale on the
+        # desired state does, and leaves the row untouched.
         workers = {"w1": WorkerId(uuid.uuid4()), "w2": WorkerId(uuid.uuid4())}
         item = server(contract_community_id)
         item.assigned_worker_id = None if stored is None else workers[stored]
@@ -564,9 +564,9 @@ class ServerRepositoryContract:
         server_repository_harness: RepositoryHarness[ServerRepository],
         contract_community_id: CommunityId,
     ) -> None:
-        # Only a start writes the config, to record the JAR it resolved (issue
-        # #118). Every other transition keeps the row's config, so an edit that
-        # committed after the caller read the row survives (issue #3792).
+        # Of the lifecycle transitions, only a start writes the config, to record the
+        # JAR it resolved. The others keep the row's config, so an edit that committed
+        # after the caller read the row survives.
         item = server(contract_community_id)
         async with server_repository_harness.open() as tx:
             await tx.repository.add(item)
@@ -590,7 +590,7 @@ class ServerRepositoryContract:
     async def test_lifecycle_update_has_no_default_for_the_expected_assignment(
         self, server_repository_harness: RepositoryHarness[ServerRepository]
     ) -> None:
-        # Issue #3792: a caller cannot leave the assignment out of the compare.
+        # A caller cannot leave the assignment out of the compare.
         async with server_repository_harness.open() as tx:
             adapter = inspect.signature(tx.repository.update_lifecycle)
         port = inspect.signature(ServerRepository.update_lifecycle)
@@ -632,10 +632,10 @@ class ServerRepositoryContract:
         applies: bool,
         as_unknown: bool,
     ) -> None:
-        # Issue #3766: the release a stop convergence owes a wedged row matches only
-        # while the row is still desired=stopped on the Worker it read, and no
-        # Worker report has landed since the read, a first report included. Issue
-        # #3850: so does the release of a row read stopping, which writes unknown.
+        # The release a stop convergence owes a wedged row matches only while the row is
+        # still desired=stopped on the Worker it read, and no Worker report has landed
+        # since the read, a first report included. So does the release of a row read
+        # stopping, which writes unknown.
         workers = {"w1": WorkerId(uuid.uuid4()), "w2": WorkerId(uuid.uuid4())}
         unknown_at = _LATER + dt.timedelta(minutes=5) if as_unknown else None
         item = server(contract_community_id)
@@ -685,9 +685,9 @@ class ServerRepositoryContract:
         desired: DesiredState,
         applies: bool,
     ) -> None:
-        # Issue #3766: an observed write that also clears the assignment is a
-        # release, and like every other release it needs desired=stopped. Otherwise
-        # the whole write is dropped, the observed state with it.
+        # An observed write that also clears the assignment is a release, and it needs
+        # desired=stopped. Otherwise the whole write is dropped, the observed state with
+        # it.
         item = server(contract_community_id)
         item.desired_state = desired
         async with server_repository_harness.open() as tx:
@@ -723,7 +723,7 @@ class ServerRepositoryContract:
                     "installer ran out of memory",
                 ),
             ),
-            # A crash of the server process itself (issue #3283).
+            # A crash of the server process itself.
             (
                 "server cannot run on the Java runtime selected for Minecraft 1.21",
                 CrashReason.JAVA_INCOMPATIBLE,
@@ -767,8 +767,8 @@ class ServerRepositoryContract:
         reason: CrashReason | None,
         stored: tuple[CrashReason | None, str | None],
     ) -> None:
-        # Issue #3281: the reason and detail of the last crash are stored by the
-        # write that records it, so a later read can explain the crash.
+        # The reason and detail of the last crash are stored by the write that records
+        # it, so a later read can explain the crash.
         item = server(contract_community_id)
         async with server_repository_harness.open() as tx:
             await tx.repository.add(item)
@@ -805,8 +805,8 @@ class ServerRepositoryContract:
         contract_community_id: CommunityId,
         state: ObservedState,
     ) -> None:
-        # Issue #3281: the stored crash explains the current crash only, so the
-        # write that moves the state off crashed drops it, the detail with it.
+        # The stored crash explains the current crash only, so the write that moves the
+        # state off crashed drops it, the detail with it.
         item = server(contract_community_id)
         async with server_repository_harness.open() as tx:
             await tx.repository.add(item)
@@ -841,14 +841,14 @@ class ServerRepositoryContract:
         desired: DesiredState,
         stamped: dt.datetime,
     ) -> None:
-        # Issue #3885: the Worker has already forgotten a crashed instance, so
-        # its disconnect tells nothing new about it, and the row keeps its crash.
-        # Under a running intent it keeps its stamp too, as the API-startup reset
-        # does: a newer stamp would hold back a restart that a later write has
-        # re-armed (``Server.crash_not_restarted``). Under a stopped intent the
-        # stamp moves to the disconnect, so the release waits a full grace from
-        # it, for the Worker to come back and take the final snapshot. Another
-        # Worker's crash is not this disconnect's: its stamp stays.
+        # The Worker has already forgotten a crashed instance, so its disconnect tells
+        # nothing new about it, and the row keeps its crash. Under a running intent it
+        # keeps its stamp too, as the API-startup reset does: a newer stamp would hold
+        # back a restart that a later write has re-armed
+        # (``Server.crash_not_restarted``). Under a stopped intent the stamp moves to
+        # the disconnect, so the release waits a full grace from it, for the Worker to
+        # come back and take the final snapshot. Another Worker's crash is not this
+        # disconnect's: its stamp stays.
         item = server(contract_community_id)
         assert item.assigned_worker_id is not None
         item.desired_state = desired
@@ -898,8 +898,9 @@ class ServerRepositoryContract:
         contract_community_id: CommunityId,
         state: ObservedState,
     ) -> None:
-        # Only a crash survives the disconnect (issue #3885): every other state
-        # of the Worker's servers is invalidated to unknown, at the new stamp.
+        # Of the Worker's servers observed no later than the disconnect, a crashed one
+        # keeps its state, and any other state is invalidated to unknown, at the new
+        # stamp.
         item = server(contract_community_id)
         assert item.assigned_worker_id is not None
         item.observed_state = state
@@ -933,9 +934,8 @@ class ServerRepositoryContract:
         state: ObservedState,
         desired: DesiredState,
     ) -> None:
-        # Issue #4092: a disconnect's write that lands late must not overwrite a
-        # report the Worker's next session made after it, nor move that report's
-        # stamp back.
+        # A disconnect's write that lands late must not overwrite a report the Worker's
+        # next session made after it, nor move that report's stamp back.
         item = server(contract_community_id)
         assert item.assigned_worker_id is not None
         item.observed_state = state
@@ -958,11 +958,10 @@ class ServerRepositoryContract:
         server_repository_harness: RepositoryHarness[ServerRepository],
         contract_community_id: CommunityId,
     ) -> None:
-        # Issue #4144: the count is of the servers whose state the write
-        # changed, so a repeat of it counts none. A server observed after the
-        # write is kept; a crashed one keeps its state, and one already unknown
-        # its state too, whether the write moves the stamp or not; another
-        # Worker's server is not this disconnect's.
+        # The count is of the servers whose state the write changed, so a repeat of it
+        # counts none. A server observed after the write is kept; a crashed one keeps
+        # its state, and one already unknown its state too, whether the write moves the
+        # stamp or not; another Worker's server is not this disconnect's.
         worker = WorkerId(uuid.uuid4())
         rows = [
             (ObservedState.RUNNING, DesiredState.RUNNING, _NOW, worker),
@@ -1009,9 +1008,8 @@ class ServerRepositoryContract:
         server_repository_harness: RepositoryHarness[ServerRepository],
         contract_community_id: CommunityId,
     ) -> None:
-        # Issue #4130: a Worker assigned a server observed neither unknown nor
-        # crashed, one server per state on a Worker of its own; an unassigned
-        # server names no Worker.
+        # A Worker assigned a server observed neither unknown nor crashed, one server
+        # per state on a Worker of its own; an unassigned server names no Worker.
         items = []
         for offset, state in enumerate(ObservedState):
             item = server(contract_community_id, name=f"srv-{state.value}")
@@ -1077,8 +1075,8 @@ class ServerRepositoryContract:
     @pytest.mark.parametrize(
         ("state", "reason", "worker", "at"),
         [
-            # The ownership guard (issue #1708): a report from a Worker the
-            # server is not assigned to neither stores a crash nor clears one.
+            # The ownership guard: a report from a Worker the server is not assigned to
+            # neither stores a crash nor clears one.
             (
                 ObservedState.CRASHED,
                 CrashReason.FORGE_INSTALL_OUT_OF_MEMORY,
@@ -1086,7 +1084,7 @@ class ServerRepositoryContract:
                 _LATER,
             ),
             (ObservedState.RUNNING, None, "other", _LATER),
-            # The monotonic guard (issue #216): a stale write changes nothing.
+            # The monotonic guard: a stale write changes nothing.
             (
                 ObservedState.CRASHED,
                 CrashReason.FORGE_INSTALL_OUT_OF_MEMORY,
@@ -1144,9 +1142,8 @@ class ServerRepositoryContract:
         server_repository_harness: RepositoryHarness[ServerRepository],
         contract_community_id: CommunityId,
     ) -> None:
-        # Issue #3890: the write that places a server on a Worker marks the
-        # hydrate that Worker owes, and the write that undoes the placement
-        # clears it with the assignment.
+        # The write that places a server on a Worker marks the hydrate that Worker owes,
+        # and the write that undoes the placement clears it with the assignment.
         worker = WorkerId(uuid.uuid4())
         item = server(contract_community_id)
         item.desired_state = DesiredState.STOPPED
@@ -1191,8 +1188,8 @@ class ServerRepositoryContract:
         contract_community_id: CommunityId,
         stored_mark: bool,
     ) -> None:
-        # Issue #3890: a stop, drain or restart read the row before a hydrate
-        # moved the mark. Writing back what it read would undo that hydrate.
+        # A stop, drain or restart read the row before a hydrate moved the mark. Writing
+        # back what it read would undo that hydrate.
         item = server(contract_community_id)
         item.awaiting_hydrate = stored_mark
         async with server_repository_harness.open() as tx:
@@ -1236,10 +1233,10 @@ class ServerRepositoryContract:
         stored_mark: bool,
         applies: bool,
     ) -> None:
-        # Issue #3890: a start clears the mark once worker w1 holds the store's
-        # working set. The write asserts the row as the start read it, so it never
-        # touches another Worker's placement, nor a newer placement on w1, whose
-        # write moved ``updated_at`` (r2 review).
+        # A start clears the mark once worker w1 holds the store's working set. The
+        # write asserts the row as the start read it, so it never touches another
+        # Worker's placement, nor a newer placement on w1, whose write moved
+        # ``updated_at``.
         workers = {"w1": WorkerId(uuid.uuid4()), "w2": WorkerId(uuid.uuid4())}
         item = server(contract_community_id)
         item.assigned_worker_id = None if holder is None else workers[holder]
@@ -1279,7 +1276,7 @@ class ServerRepositoryContract:
         stored_mark: bool,
         applies: bool,
     ) -> None:
-        # Issue #3890: a skipped hydrate the Worker disproves owes it again (#2499).
+        # A skipped hydrate the Worker disproves owes it again.
         workers = {"w1": WorkerId(uuid.uuid4()), "w2": WorkerId(uuid.uuid4())}
         item = server(contract_community_id)
         item.assigned_worker_id = None if holder is None else workers[holder]
@@ -1325,8 +1322,8 @@ class ServerRepositoryContract:
         observed_at: dt.datetime,
         mark_after: bool,
     ) -> None:
-        # Issue #3890: a running instance's working set is what its snapshots
-        # capture, and a release owes no hydrate. Only a write that lands counts.
+        # A running instance's working set is what its snapshots capture, and a release
+        # owes no hydrate. Only a write that lands counts.
         item = server(contract_community_id)
         item.desired_state = desired
         item.awaiting_hydrate = True
@@ -1354,7 +1351,7 @@ class ServerRepositoryContract:
         contract_community_id: CommunityId,
         release: str,
     ) -> None:
-        # Issue #3890: the mark goes with the assignment it was about.
+        # The mark goes with the assignment it was about.
         item = server(contract_community_id)
         item.desired_state = DesiredState.STOPPED
         item.awaiting_hydrate = True
@@ -1422,8 +1419,8 @@ class ServerRepositoryContract:
         refusal: FinalSnapshotRefusal,
         applies: bool,
     ) -> None:
-        # Issue #4054: worker w1 refused the final snapshot of a stop that still
-        # holds it. Only a change counts.
+        # Worker w1 refused the final snapshot of a stop that still holds it. Only a
+        # change counts.
         workers = {"w1": WorkerId(uuid.uuid4()), "w2": WorkerId(uuid.uuid4())}
         item = server(contract_community_id)
         item.desired_state = desired
@@ -1464,9 +1461,8 @@ class ServerRepositoryContract:
         stored: FinalSnapshotRefusal | None,
         applies: bool,
     ) -> None:
-        # Issue #4104: the attempt a held retry repeats may have recorded the
-        # refusal with its answer lost, so the same refusal again counts too,
-        # under the same guard.
+        # The attempt a held retry repeats may have recorded the refusal with its answer
+        # lost, so the same refusal again counts too, under the same guard.
         workers = {"w1": WorkerId(uuid.uuid4()), "w2": WorkerId(uuid.uuid4())}
         item = server(contract_community_id)
         item.desired_state = desired
@@ -1498,7 +1494,7 @@ class ServerRepositoryContract:
         contract_community_id: CommunityId,
         release: str,
     ) -> None:
-        # Issue #4054: the refusal is about the assignment, so it goes with it.
+        # The refusal is about the assignment, so it goes with it.
         item = server(contract_community_id)
         item.desired_state = DesiredState.STOPPED
         item.observed_state = ObservedState.STOPPED
@@ -1552,7 +1548,7 @@ class ServerRepositoryContract:
         contract_community_id: CommunityId,
         write: str,
     ) -> None:
-        # Issue #4054: a held row whose Worker reports or drops is still held.
+        # A held row whose Worker reports or drops is still held.
         item = server(contract_community_id)
         item.desired_state = DesiredState.STOPPED
         item.observed_state = ObservedState.STOPPED
@@ -1606,7 +1602,7 @@ class ServerRepositoryContract:
         assigned: bool,
         applies: bool,
     ) -> None:
-        # Issue #3977: it is written with the release that ended the stop.
+        # It is written with the release that ended the stop.
         item = server(contract_community_id)
         item.desired_state = desired
         worker = item.assigned_worker_id
@@ -1644,7 +1640,7 @@ class ServerRepositoryContract:
         row: str,
         applies: bool,
     ) -> None:
-        # Issue #4007: written on a stop still held by the Worker it names.
+        # Written on a stop still held by the Worker it names.
         item = server(contract_community_id)
         item.desired_state = (
             DesiredState.RUNNING if row == "running" else DesiredState.STOPPED
@@ -1690,8 +1686,9 @@ class ServerRepositoryContract:
         write: str,
         kept: bool,
     ) -> None:
-        # Issue #3977: the next start clears it once the server runs, so a start
-        # that fails first keeps it.
+        # A published snapshot clears the failure its caller read before taking it, not
+        # a newer one. The next start clears it once the server runs, so a start that
+        # fails first keeps it.
         item = server(contract_community_id)
         worker = item.assigned_worker_id
         assert worker is not None
@@ -1757,7 +1754,7 @@ class ServerRepositoryContract:
             ("refusal", "none", True),
             ("none", "none", False),
             ("refusal", "refusal-of-another-community", False),
-            # A corrupt set's refusal names no files (issue #900).
+            # A corrupt set's refusal names no files.
             ("refusal", "corrupt", True),
             ("corrupt", "corrupt", False),
             ("corrupt", "refusal", True),
@@ -1771,8 +1768,8 @@ class ServerRepositoryContract:
         written: str,
         changed: bool,
     ) -> None:
-        # Issue #900: the same refusal repeated by every snapshot writes nothing,
-        # and a write names its community.
+        # The same refusal repeated by every snapshot writes nothing, and a write names
+        # its community.
         refusal = WorkingSetCondition(
             reason=WorkingSetConditionReason.INCOMPLETE,
             affected_count=2,
@@ -1829,8 +1826,8 @@ class ServerRepositoryContract:
     @pytest.mark.parametrize(
         ("assigned", "held", "write", "after"),
         [
-            # The mark lands on a row unassigned or assigned to its Worker
-            # (owner decision Q1), and keeps the Worker named first.
+            # The mark lands on a row unassigned or assigned to its Worker, and keeps
+            # the Worker named first.
             ("none", "none", "mark", "worker"),
             ("worker", "none", "mark", "worker"),
             ("other", "none", "mark", "none"),
@@ -1850,7 +1847,6 @@ class ServerRepositoryContract:
         write: str,
         after: str,
     ) -> None:
-        # Issue #3204.
         worker = WorkerId(uuid.uuid4())
         workers = {"none": None, "worker": worker, "other": WorkerId(uuid.uuid4())}
         item = server(contract_community_id)
@@ -1915,8 +1911,8 @@ class ServerRepositoryContract:
         server_repository_harness: RepositoryHarness[ServerRepository],
         contract_community_id: CommunityId,
     ) -> None:
-        # Issue #4168: a policy never set and one cleared are both unset, and
-        # a set one is left as it is.
+        # A policy never set and one cleared are both unset, and a set one is left as it
+        # is.
         rows = [
             server(contract_community_id, name=name)
             for name in ("never", "cleared", "set")
@@ -2086,8 +2082,8 @@ class GroupRepositoryContract:
         group_repository_harness: RepositoryHarness[GroupRepository],
         contract_community_id: CommunityId,
     ) -> None:
-        # A row stored before the group-name rule (issue #4002) may hold a
-        # control character; reading it never refuses the name.
+        # A row stored before the group-name rule may hold a control character; reading
+        # it never refuses the name.
         item = group(contract_community_id)
         item.name = GroupName.stored("legacy\nname")
         async with group_repository_harness.open() as tx:
@@ -2353,8 +2349,8 @@ class ScheduleRunRepositoryContract:
         schedule_run_repository_harness: RepositoryHarness[ScheduleRunRepository],
         contract_schedule_id: ScheduleId,
     ) -> None:
-        # A record retried after a COMMIT that applied but was answered as
-        # failed adds the same run again (issue #4141).
+        # A record retried after a COMMIT that applied but was answered as failed adds
+        # the same run again.
         item = run(contract_schedule_id)
         async with schedule_run_repository_harness.open() as tx:
             await tx.repository.add(item)

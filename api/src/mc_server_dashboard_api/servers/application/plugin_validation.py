@@ -1,44 +1,40 @@
-"""Validate a server's installed plugin set (issue #1307, epic #650 phase B).
+"""Validate a server's installed plugin set.
 
-A pure function over (server loader + MC version, the server's installed
-plugins) that surfaces a checklist of problems the operator should fix by hand.
-**Display only** -- it never mutates the set; auto-resolution is item 6 (#1309).
+A pure function over (server loader and MC version, the server's installed
+plugins) that lists the problems the operator should fix. It never changes the
+set.
 
 Five finding kinds:
 
 * ``missing_deps`` -- a required dependency of an installed plugin whose target
-  ``mod_identifier`` is not present anywhere in the set. A dependency's id is
-  present when it appears as some plugin's ``mod_identifier`` *or* in that
-  plugin's ``provides`` list. This catches the canonical "Fabric API entirely
-  absent" failure. An enabled plugin's dependency that only disabled plugins
-  provide is listed too, with ``disabled`` set: a disabled jar is
-  ``<name>.jar.disabled``, which the loader does not load (issue #4744). A
-  disabled plugin's own requirements are judged against every plugin, enabled
-  or not.
+  ``mod_identifier`` no plugin in the set provides. A dependency's id is present
+  when it is some plugin's ``mod_identifier`` *or* in that plugin's ``provides``
+  list. An enabled plugin's dependency that only disabled plugins provide is
+  listed too, with ``disabled`` set: a disabled jar is ``<name>.jar.disabled``,
+  which the loader does not load. A disabled plugin's own requirements are judged
+  against every plugin, enabled or not.
 * ``missing_catalog_deps`` -- a required **Modrinth catalog** dependency of a
-  Modrinth-sourced plugin (issue #1321) whose project is not present anywhere in
-  the set. Catalog deps live in a different namespace from manifest deps: they
-  are keyed by ``project_id`` and satisfied when some installed plugin has a
-  matching ``source_project_id``, or when the project id, or a slug any plugin
-  stored for the project, is a manifest id the set provides, as a jar uploaded
-  by hand does (issues #4742, #4915). Many mods (e.g.
-  Roughly Enough Items) declare deps only in their Modrinth metadata, not the
-  jar manifest, so this surfaces what the manifest-driven ``missing_deps``
-  cannot. Captured at ingest. As for ``missing_deps``, only an enabled plugin
-  meets an enabled plugin's catalog dependency, and one only disabled plugins
-  meet is listed with ``disabled`` set (issue #4744).
+  Modrinth-sourced plugin whose project is not present anywhere in the set.
+  Catalog deps live in a different namespace from manifest deps: they are keyed
+  by ``project_id`` and satisfied when some installed plugin has a matching
+  ``source_project_id``, or when the project id, or a slug any plugin stored for
+  the project, is a manifest id the set provides, as a jar uploaded by hand does.
+  Some mods (e.g. Roughly Enough Items) declare deps only in their Modrinth
+  metadata, so the manifest-driven ``missing_deps`` cannot find these. As for
+  ``missing_deps``, only an enabled plugin meets an enabled plugin's catalog
+  dependency, and one only disabled plugins meet is listed with ``disabled`` set.
 * ``version_unsatisfied`` -- the dependency's target id **is** present, but no
-  version a copy of it declares (``provided_versions``, issues #4743, #4745)
-  satisfies the required ``version_range``. The range is evaluated by
+  version a copy of it declares (``provided_versions``) satisfies the required
+  ``version_range``. The range is evaluated by
   :func:`version_range.version_satisfies` in the server's loader dialect; an
   empty/unparseable range is treated as "any" and never flagged, and neither is
   a present id whose version is unknown, or a range too long to evaluate
-  (``MAX_RANGE_CHARS``, issue #4902).
-* ``conflicts`` -- a dependency entry explicitly marked as a break/conflict whose
-  target id is present in the set. The manifest parser emits these entries: a
-  declared ``breaks``/incompatible relation is stored as a dependency dict
-  carrying a ``conflict`` flag. A Modrinth catalog ``incompatible`` edge (issue
-  #1318), keyed by ``project_id``, is also flagged when an installed plugin has
+  (``MAX_RANGE_CHARS``).
+* ``conflicts`` -- a dependency entry marked as a break/conflict whose target id
+  is present in the set, at versions that are all in the break's range. The
+  manifest parser stores a declared ``breaks``/incompatible relation as a
+  dependency dict with a ``conflict`` flag. A Modrinth catalog ``incompatible``
+  edge, keyed by ``project_id``, is also flagged when an installed plugin has
   that ``source_project_id``.
 * ``mc_mismatch`` -- an installed plugin none of whose declared ``mc_versions``
   cover the server's ``mc_version``. Each entry is evaluated in the loader's
@@ -46,12 +42,7 @@ Five finding kinds:
   so a single interval like ``[1.20.4,1.21)`` is matched correctly. A plugin that
   declares no versions is unconstrained and never flagged.
 
-Per-server adaptation: there is no per-plugin loader-mismatch finding. In the
-per-server model every plugin is installed for exactly this server, so they all
-share the server's loader family -- a loader mismatch is structurally impossible.
-
-Pure: no I/O, no DB, standard library only. The use case calls it and attaches
-the result; the edge serialises it.
+Pure: no I/O. The use case calls it and attaches the result.
 """
 
 from __future__ import annotations
@@ -69,10 +60,9 @@ from mc_server_dashboard_api.servers.application.catalog_deps import (
 from mc_server_dashboard_api.servers.application.version_range import version_satisfies
 from mc_server_dashboard_api.servers.domain.plugin import ServerPlugin
 
-# The version-range dialect used for each server loader (see :mod:`version_range`).
-# Forge/NeoForge ranges are Maven intervals; Paper MC compat is a Bukkit
-# ``api-version`` floor; everything else uses semver predicates. A server runs a
-# single loader family, so the dialect is the same for every plugin on it.
+# The version-range dialect of each server loader (see :mod:`version_range`). A
+# server runs a single loader family, so the dialect is the same for every plugin
+# on it.
 _MAVEN_SERVER_TYPES = frozenset({"forge"})
 _PAPER_SERVER_TYPES = frozenset({"paper"})
 
@@ -92,7 +82,7 @@ def _name(plugin: ServerPlugin) -> str:
 
     A plugin whose jar gave no mod id (every mod on a Forge server at 1.12.2 or
     older) is named by its display name, as the Plugins table shows it, or by its
-    file name if that is empty (issue #4995).
+    file name if that is empty.
     """
 
     return plugin.mod_identifier or plugin.display_name or plugin.filename
@@ -103,7 +93,7 @@ class MissingDependency:
     """A required dependency of ``mod_id`` that nothing in the set provides.
 
     ``disabled`` is set when ``mod_id`` is enabled and only disabled plugins
-    provide the dependency (issue #4744): it is installed, but not loaded.
+    provide the dependency: it is installed, but not loaded.
     """
 
     mod_id: str
@@ -120,8 +110,8 @@ class MissingCatalogDependency:
     ``mod_identifier`` deps). ``slug`` / ``title`` are the dep project's
     human-readable label, captured at ingest so display needs no extra round-trip
     (either may be ``None`` if the catalog did not return it at install time).
-    ``disabled`` is set as on :class:`MissingDependency` (issue #4744).
-    ``mod_id`` names the requirer as :func:`_name` does (issue #4995).
+    ``disabled`` is set as on :class:`MissingDependency`.
+    ``mod_id`` names the requirer as :func:`_name` does.
     """
 
     mod_id: str
@@ -148,7 +138,7 @@ class VersionUnsatisfied:
 class Conflict:
     """An installed plugin that declares a break/conflict on another present one.
 
-    Both ends are named as :func:`_name` does (issue #4995).
+    Both ends are named as :func:`_name` does.
     """
 
     mod_id: str
@@ -178,7 +168,7 @@ class PluginValidation:
 def validate_plugin_set(
     *, server_type: str, mc_version: str, plugins: list[ServerPlugin]
 ) -> PluginValidation:
-    """Run the phase-B validation pass over a server's installed plugin set."""
+    """The checklist for a server's installed plugin set."""
 
     loader = _loader_dialect(server_type)
     provided = provided_set(plugins)
@@ -213,8 +203,7 @@ def _required_dep_findings(
             raw_range = dep.get("version_range")
             version_range = raw_range if isinstance(raw_range, str) else ""
             # An enabled plugin's dependency that only disabled plugins provide
-            # is missing: a disabled plugin's jar is not loaded (issue #4744).
-            # Its range is not compared.
+            # is missing, and its range is not compared.
             only_disabled = plugin.enabled and target not in provided.enabled_ids
             if target not in provided.versions or only_disabled:
                 missing.append(
@@ -245,13 +234,9 @@ def _missing_catalog_deps(
 ) -> list[MissingCatalogDependency]:
     """Flag each required Modrinth catalog dep no installed project covers.
 
-    Evaluated only for Modrinth-sourced plugins (a local upload has no catalog
-    deps). A dep is satisfied when :func:`provides_dependency` finds its
-    project, by its id as a project or as a mod id, or by any slug a plugin
-    stored for it, as the resolver finds it (issue #4915), on an enabled plugin
-    when the requirer is enabled (issue #4744); otherwise it is a
-    missing-dependency finding carrying the dep project's slug/title for
-    display.
+    A dep is satisfied when :func:`provides_dependency` finds its project, on an
+    enabled plugin when the requirer is enabled. The finding carries the dep
+    project's slug and title for display.
     """
 
     slugs = catalog_dep_slugs(plugins)
@@ -282,20 +267,15 @@ def _conflicts(
 ) -> list[Conflict]:
     """Flag manifest ``conflict`` edges and Modrinth catalog ``incompatible`` edges.
 
-    A manifest ``breaks``/``conflicts`` edge is flagged when its target id is
-    present (the ``mod_identifier`` namespace) **and** the version of every copy
-    of it falls within the declared break ``version_range``
-    (:meth:`ProvidedSet.breaks`, issue #4745) -- a ``breaks: {X: "<6.2"}`` does
-    not fire when X is present above 6.2 (issue #1324). The range is evaluated by
-    :func:`version_range.version_satisfies` in the server's loader dialect, the
-    same way ``version_unsatisfied`` checks required ranges; an empty/unparseable
-    range is "any version" and so always fires. When the present version is
-    unknown (issue #4743), or the range is longer than ``MAX_RANGE_CHARS``
-    (issue #4902), only an empty or ``*`` range fires. A Modrinth catalog
-    ``incompatible`` edge (issue #1318) is keyed by ``project_id`` and flagged
-    when an installed plugin has that ``source_project_id``, whether or not
-    either end has a ``mod_identifier`` (issue #4995). Each end is named as
-    :func:`_name` does.
+    A manifest edge is flagged when its target id is present **and** the version of
+    every copy of it falls within the declared break ``version_range``
+    (:meth:`ProvidedSet.breaks`): ``breaks: {X: "<6.2"}`` does not fire when X is
+    present above 6.2. An empty/unparseable range is "any version" and so always
+    fires. When the present version is unknown, or the range is longer than
+    ``MAX_RANGE_CHARS``, only an empty or ``*`` range fires. A Modrinth catalog
+    ``incompatible`` edge is flagged when an installed plugin has its project as
+    ``source_project_id``, whether or not either end has a ``mod_identifier``.
+    Each end is named as :func:`_name` does.
     """
 
     by_project_id = {
@@ -331,11 +311,8 @@ def _mc_mismatch(
     """Flag plugins that do not cover the server's MC version.
 
     Each declared ``mc_versions`` entry is matched against the server version in
-    the loader's range dialect, so a Forge interval (``[1.20.4,1.21)``), a Fabric
-    exact/predicate (``1.20.4``, ``~1.20``), and a Bukkit ``api-version`` floor
-    (``1.21`` covers any ``1.21.x`` or newer) all work; a plain version list still
-    matches by membership. A plugin declaring no versions is unconstrained and
-    never flagged.
+    the loader's range dialect (:func:`version_satisfies`). A plugin declaring no
+    versions is unconstrained and never flagged.
     """
 
     return [

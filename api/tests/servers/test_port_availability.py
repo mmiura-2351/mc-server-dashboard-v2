@@ -1,4 +1,4 @@
-"""Use-case tests for the port-availability reads (issue #243).
+"""Use-case tests for the port-availability reads.
 
 CheckPort reports whether a given port is in range and free; ListAvailablePorts
 returns the next free in-range ports. Both read the deployment-wide taken set

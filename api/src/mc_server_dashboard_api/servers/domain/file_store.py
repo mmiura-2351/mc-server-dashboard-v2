@@ -1,10 +1,10 @@
 """The servers-side authoritative-file seam (the file layer's view of Storage).
 
 The file use cases must read/edit a *stopped* server's authoritative working set
-and manage its file versions (Section 6.9, FR-FILE-3) — all Storage concerns. The
-servers domain and application may not import the storage context (import-linter
-contract), so they depend on this narrow Port; the wiring binds it to a storage
-adapter that drives the real :class:`Storage` Port (mirroring the lifecycle
+and manage its file versions (REQUIREMENTS.md Section 6.9, FR-FILE-3) — all Storage
+concerns. The servers domain and application may not import the storage context
+(import-linter contract), so they depend on this narrow Port; the wiring binds it to a
+storage adapter that drives the real :class:`Storage` Port (mirroring the lifecycle
 layer's :class:`ControlPlane` seam).
 
 The Port speaks the servers domain's own ids and raises the servers file errors
@@ -13,19 +13,18 @@ translates the storage ``NotFoundError`` / ``PathTraversalError`` /
 ``SymlinkRefusedError`` at the seam, so no storage type crosses into the
 application layer. The last two both become :class:`InvalidFilePathError`, with the
 ``symlink_refused`` reason distinguishing a refused path-component symlink from a
-traversal escape (issue #2432).
+traversal escape.
 
 Every method, read or write, raises :class:`ServerFileStorageUnavailableError`
-when the store itself could not serve the request (issue #3233). After a write
+when the store itself could not serve the request. After a write
 that says nothing about whether the mutation was applied: it may have been, in
 part or in whole. Every write advances the store generation before it changes
-anything (issue #3279), so whatever a failed write left in place is at an
+anything, so whatever a failed write left in place is at an
 advanced generation, and the next start hydrates it rather than letting a Worker
 boot an older copy, even when a repeat finds nothing left to write. A caller must
 not treat the failure as "nothing happened": a plugin change or removal reads the
-working set back to learn what stands (issues #4231, #3317), and a file route's
-repeat finishes the change or answers a 404 or a 409 that shows what stands
-(issue #3317).
+working set back to learn what stands, and a file route's
+repeat finishes the change or answers a 404 or a 409 that shows what stands.
 """
 
 from __future__ import annotations
@@ -68,7 +67,7 @@ class FileEntry:
 
 @dataclass(frozen=True)
 class VersionOrigin:
-    """Who changed a file away from a retained version, and how (issue #4989).
+    """Who changed a file away from a retained version, and how.
 
     ``actor_id`` is the acting user, ``None`` when no user acted; ``operation``
     is the audit operation code of the change.
@@ -90,7 +89,7 @@ class FileVersion:
 
 @dataclass(frozen=True)
 class SubtreeExtent:
-    """How deep and how long a directory's subtree is (issue #3973).
+    """How deep and how long a directory's subtree is.
 
     ``depth`` is the deepest directory level below the directory, a child
     directory being level 1 (0 when it holds none); ``longest`` is the longest
@@ -103,7 +102,7 @@ class SubtreeExtent:
 
 @dataclass(frozen=True)
 class ArchiveTally:
-    """How many members an export's zip holds, and their bytes (issue #4988).
+    """How many members an export's zip holds, and their bytes.
 
     ``size`` is the bytes the members decompress to, as an import counts them.
     """
@@ -125,7 +124,7 @@ class FileStore(abc.ABC):
         storage value object enforces, keeping the storage type behind the seam.
         Returns the path as the store resolves it, with ``.`` components and
         redundant separators normalised away (``.`` for the root), so a listing
-        can send the Worker the root spelling it accepts (issue #4741).
+        can send the Worker the root spelling it accepts.
         Raises :class:`InvalidFilePathError` for a traversal-unsafe path.
         """
 
@@ -143,14 +142,14 @@ class FileStore(abc.ABC):
         Raises :class:`ServerFileNotFoundError` for a missing path and
         :class:`InvalidFilePathError` for a traversal-unsafe one (FR-FILE-4).
         With ``max_bytes``, a file larger than that is :class:`FileTooLargeError`,
-        refused from its stored size before it is read (issue #5044).
+        refused from its stored size before it is read.
         """
 
     @abc.abstractmethod
     def open_file_stream(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
     ) -> AsyncIterator[bytes]:
-        """Stream one file's bytes from ``current/`` in chunks (issue #265).
+        """Stream one file's bytes from ``current/`` in chunks.
 
         The bounded-memory read seam for a large single-file download: the bytes
         are yielded incrementally so the whole file is never buffered in RAM
@@ -173,12 +172,12 @@ class FileStore(abc.ABC):
     async def path_exists(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
     ) -> bool:
-        """True if anything already occupies ``rel_path`` at rest (issue #2426).
+        """True if anything already occupies ``rel_path`` at rest.
 
         The never-clobber pre-check a rename runs on its destination: is this NAME
         taken? Not "is it readable" and not "is it listable" — on a backend with
         symlinks a link occupies its name whatever it points at, and neither a
-        read nor a listing of that name returns anything (issue #2418). A probe
+        read nor a listing of that name returns anything. A probe
         composed from those would report a link's name as free, and the rename
         would then land on the link's target.
 
@@ -199,7 +198,7 @@ class FileStore(abc.ABC):
         """Edit one file in ``current/``, retaining the prior version (FR-FILE-3).
 
         ``content`` is the file's bytes, or a binary file read once, from where it
-        stands to its end, a chunk at a time (issue #3365). The retained version
+        stands to its end, a chunk at a time. The retained version
         records ``origin`` when one is given.
         """
 
@@ -211,7 +210,7 @@ class FileStore(abc.ABC):
         server_id: ServerId,
         rel_path: str,
     ) -> str | None:
-        """Retain the current authoritative bytes as a version, deduped (#351).
+        """Retain the current authoritative bytes as a version, deduped.
 
         Captures the file's current ``current/`` content into the version ring the
         same way an at-rest edit's retain-before-overwrite does, but **skips the
@@ -240,7 +239,7 @@ class FileStore(abc.ABC):
         """Record ``origin`` on a version :meth:`retain_if_changed` captured.
 
         A running edit records its user only once the Worker has accepted the
-        edit, so a refused one names no user on the version (issue #4989). A
+        edit, so a refused one names no user on the version. A
         version the ring no longer holds (pruned at retention 0) gets none.
         """
 
@@ -253,7 +252,7 @@ class FileStore(abc.ABC):
         rel_path: str,
         origin: VersionOrigin | None = None,
     ) -> None:
-        """Delete one file from ``current/``, retaining the prior content (#259).
+        """Delete one file from ``current/``, retaining the prior content.
 
         The retained version records ``origin`` when one is given. Raises
         :class:`ServerFileNotFoundError` for a missing path and
@@ -264,7 +263,7 @@ class FileStore(abc.ABC):
     async def delete_dir(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
     ) -> None:
-        """Recursively delete a directory subtree from ``current/`` (#259).
+        """Recursively delete a directory subtree from ``current/``.
 
         No per-file version capture (the Storage Port contract); whole-subtree
         recovery is the backups' job. Raises the same errors as :meth:`delete_file`.
@@ -279,7 +278,9 @@ class FileStore(abc.ABC):
         from_path: str,
         to_path: str,
     ) -> None:
-        """Rename/move a single file atomically within ``current/`` (#1164).
+        """Rename/move a single file within ``current/``.
+
+        Atomic on fs; a copy then a delete on object storage, which is not.
 
         No version capture on either side: the bytes are unchanged by a rename,
         so retaining versions would waste storage. The caller's content-addressed
@@ -298,13 +299,16 @@ class FileStore(abc.ABC):
         from_path: str,
         to_path: str,
     ) -> None:
-        """Rename/move a directory atomically within ``current/`` (#1191).
+        """Rename/move a directory within ``current/``.
+
+        Atomic on fs. Not atomic on object storage, which copies every object and
+        then deletes the originals.
 
         No per-file version capture (the Storage Port contract); whole-subtree
         recovery is the backups' job. Raises :class:`ServerFileNotFoundError`
         for a missing source directory. Unlike :meth:`rename_file`, it never
         replaces: any entry already at ``to_path`` raises
-        :class:`FileAlreadyExistsError` with nothing moved (#3030).
+        :class:`FileAlreadyExistsError` with nothing moved.
         """
 
     @abc.abstractmethod
@@ -316,7 +320,7 @@ class FileStore(abc.ABC):
         rel_path: str,
         max_depth: int,
     ) -> SubtreeExtent:
-        """Measure the subtree of the directory ``rel_path`` in ``current/`` (#3973).
+        """Measure the subtree of the directory ``rel_path`` in ``current/``.
 
         What a directory rename judges the names it creates by. Only ``rel_path``
         is resolved; the names below are measured as stored, whatever they hold,
@@ -332,17 +336,17 @@ class FileStore(abc.ABC):
     async def make_dir(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
     ) -> None:
-        """Create an (empty) directory in ``current/`` (#259).
+        """Create an (empty) directory in ``current/``.
 
-        Observably the same on every backend since issue #1125: the new directory
-        shows up in its parent's listing, lists as ``[]`` rather than a miss, and
-        occupies its name for :meth:`path_exists`. Only the realization differs —
-        fs materializes a real empty directory, while object storage (which has no
-        real directories, just shared key-prefixes) writes a zero-byte ``.dir``
-        marker to anchor the prefix, filtered back out of the listed level.
-        Idempotent. Raises :class:`InvalidFilePathError` for a traversal-unsafe
-        path and :class:`ServerFileNotFoundError` when no working set has been
-        published yet (neither backend has a live ``current/`` to create it in).
+        Observably the same on every backend: the new directory shows up in its parent's
+        listing, lists as ``[]`` rather than a miss, and occupies its name for
+        :meth:`path_exists`. Only the realization differs — fs materializes a real empty
+        directory, while object storage (which has no real directories, just shared
+        key-prefixes) writes a zero-byte ``.dir`` marker to anchor the prefix, filtered
+        back out of the listed level. Idempotent. Raises :class:`InvalidFilePathError`
+        for a traversal-unsafe path and :class:`ServerFileNotFoundError` when no working
+        set has been published yet (neither backend has a live ``current/`` to create it
+        in).
         """
 
     @abc.abstractmethod
@@ -351,7 +355,7 @@ class FileStore(abc.ABC):
     ) -> AsyncIterator[bytes]:
         """Stream a zip of a directory subtree of the authoritative ``current/``.
 
-        Used by the directory-download branch (issue #259). The zip is generated
+        Used by the directory-download branch. The zip is generated
         incrementally so peak memory is bounded by one in-flight file plus the
         stream buffer, never the whole subtree. ``rel_path == "."`` zips the
         working-set root. Raises :class:`ServerFileNotFoundError` for a missing
@@ -367,14 +371,14 @@ class FileStore(abc.ABC):
         rel_path: str,
         extra: list[tuple[str, bytes]],
     ) -> AsyncIterator[bytes]:
-        """Stream a zip of a subtree plus ``extra`` in-memory entries (issue #274).
+        """Stream a zip of a subtree plus ``extra`` in-memory entries.
 
         Like :meth:`download_dir` (same incremental, bounded-memory streaming sink),
         but each ``(arcname, bytes)`` in ``extra`` is appended to the zip after the
         subtree's files. The whole-server export uses this to carry an
         ``export_metadata.json`` descriptor alongside the working set in one stream.
         A member the import would refuse or never publish is left out, with a
-        warning logged (issue #4539): one at, or under, a working-set root name
+        warning logged: one at, or under, a working-set root name
         carrying the Worker's generation-marker prefix, and one at the name of an
         ``extra`` entry. Raises the same errors as :meth:`download_dir`.
         """
@@ -390,7 +394,7 @@ class FileStore(abc.ABC):
         max_members: int,
         max_bytes: int,
     ) -> ArchiveTally:
-        """Count what :meth:`export_dir` with these arguments would zip (#4988).
+        """Count what :meth:`export_dir` with these arguments would zip.
 
         The export's own walk, over listings only, with no file read: each file
         it would write counts at the size its listing gives, and each ``extra``
@@ -424,7 +428,7 @@ class FileStore(abc.ABC):
         :class:`InvalidFilePathError` for a traversal-unsafe path, and
         :class:`InvalidVersionIdError` for a malformed ``version_id``. With
         ``max_bytes``, a version larger than that is :class:`FileTooLargeError`,
-        as :meth:`read_file` refuses a file (issue #5044).
+        as :meth:`read_file` refuses a file.
         """
 
     @abc.abstractmethod
@@ -443,5 +447,5 @@ class FileStore(abc.ABC):
         :class:`ServerFileNotFoundError` for an unknown path/version,
         :class:`InvalidVersionIdError` for a malformed ``version_id``, and
         :class:`FileAlreadyExistsError` when a file now occupies a component the
-        path needs as a directory (issue #4318).
+        path needs as a directory.
         """

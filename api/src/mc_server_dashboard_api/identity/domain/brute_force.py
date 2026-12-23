@@ -1,15 +1,8 @@
 """Pure brute-force / lockout math (SECURITY.md Section 2, FR-AUTH-4).
 
-The sliding-window counting and lockout persistence are the
-:class:`~.login_attempt_store.LoginAttemptStore` Port's job; this module holds
-only the framework-free, deterministic decisions the use case makes from those
-counts: whether an account is currently locked, and — when a failure crosses a
-threshold — how long the next lockout lasts under exponential back-off.
-
-The back-off doubles ``lockout_base_seconds`` on each repeat lockout of the same
-account, capped at ``lockout_max_seconds`` (Section 2 step 4). ``lockout_count``
-is the account's historic lockout count *before* this lockout, so the first
-lockout uses the base duration.
+The :class:`~.login_attempt_store.LoginAttemptStore` Port counts the attempts and
+stores the lockouts; this module holds only the deterministic decisions made from
+them.
 """
 
 from __future__ import annotations
@@ -44,20 +37,16 @@ def prune_horizon(
     config: BruteForceConfig,
     registration: RegistrationConfig | None = None,
 ) -> dt.timedelta:
-    """Oldest age a ``login_attempt`` row can still be relevant (Section 3).
+    """Oldest age at which a ``login_attempt`` row can still matter (Section 3).
 
-    The sliding-window counts never look further back than the longest window, so
-    a row older than that can never affect a decision. Both prune triggers — the
-    on-success prune in the login use case and the periodic prune loop — delete
-    rows older than ``now - prune_horizon(...)``; sharing this one computation
-    keeps the bound identical between them.
+    A login count looks no further back than the longer login window. The
+    registration rows share the table but are counted over their own per-IP
+    window, which can outlast both: pruned at the login horizon, they would
+    vanish early and shrink the registration cap. So an enabled cap widens the
+    bound; a disabled one counts no rows.
 
-    Registration per-IP rows (issue #362) share the ``login_attempt`` table but
-    are counted over the *registration* per-IP window, which can outlast both
-    login windows. When the registration cap is enabled its window is folded in
-    so those rows survive their full window — otherwise a blanket prune at the
-    login horizon would silently shrink the registration cap. A disabled cap (or
-    no registration config) records no such rows, so it does not widen the bound.
+    Both prune triggers, the one on a successful login and the periodic loop,
+    use this bound.
     """
 
     horizon = max(config.username_window, config.ip_window)
@@ -69,18 +58,12 @@ def prune_horizon(
 def backoff_cap_count(*, base: dt.timedelta, maximum: dt.timedelta) -> int:
     """Lockout count at which the back-off saturates at ``maximum``.
 
-    Doubling ``base`` more than ``(maximum // base).bit_length() - 1`` times can
-    only exceed ``maximum``, so from this count on every lockout lasts exactly
-    ``maximum`` and a higher count changes nothing. Computing that product would
-    also overflow ``timedelta`` (or blow up ``2**lockout_count`` itself) long
-    before the comparison ran, so the cap is applied to the *exponent* rather
-    than to the product (issue #1997).
+    Doubling ``base`` that many times always exceeds ``maximum``, so from this
+    count on every lockout lasts exactly ``maximum``. The cap applies to the
+    *exponent* because the product would overflow ``timedelta`` at a high count.
 
-    This is the single bound both readers of the count share: :func:`backoff_duration`
-    uses it as its exponent guard, and the login use case clamps the persisted
-    ``lockout_count`` to it so the value saturates instead of growing under a
-    sustained attacker (issue #2033). Sharing one computation keeps the two from
-    drifting apart.
+    :func:`backoff_duration` and the login use case, which clamps the stored
+    ``lockout_count`` to it, share this one bound so they cannot drift apart.
     """
 
     return (maximum // base).bit_length()
@@ -89,12 +72,10 @@ def backoff_cap_count(*, base: dt.timedelta, maximum: dt.timedelta) -> int:
 def backoff_duration(
     lockout_count: int, *, base: dt.timedelta, maximum: dt.timedelta
 ) -> dt.timedelta:
-    """Lockout duration for the ``lockout_count``-th historic lockout.
+    """Lockout duration after ``lockout_count`` earlier lockouts.
 
-    Doubles ``base`` once per prior lockout (``base * 2**lockout_count``), capped
-    at ``maximum``. ``lockout_count`` is the count *before* this lockout, so the
-    first lockout (count 0) is exactly ``base``. At or above
-    :func:`backoff_cap_count` the duration is pinned to ``maximum``.
+    ``base`` doubled once per earlier lockout, capped at ``maximum``: the first
+    lockout (count 0) lasts exactly ``base``.
     """
 
     if lockout_count >= backoff_cap_count(base=base, maximum=maximum):

@@ -1,11 +1,11 @@
-"""Read and set the Worker a server is pinned to (issue #4096).
+"""Read and set the Worker a server is pinned to.
 
 A pinned server is placed only on its Worker (``ControlPlane.place``); ``None``
-is automatic placement. Only a platform admin reads the fleet (owner decision
-of 2026-12-04), so both use cases also require ``worker:manage``, which the
-permission checker decides on the platform-admin flag. They run behind the
-member route's membership check, so a platform admin who is not a member gets
-404, as on every member route (SECURITY.md Section 7).
+is automatic placement. Only a platform admin reads the fleet, so both use cases
+also require ``worker:manage``, which the permission checker decides on the
+platform-admin flag. They run behind the member route's membership check, so a
+platform admin who is not a member gets 404, as on every member route
+(SECURITY.md Section 7).
 
 The pin changes only while the server is stopped and released
 (:meth:`Server.is_quiescent`), so a server that runs always runs on its pin.
@@ -52,7 +52,7 @@ async def _authorized_server(
     """The community's server, once the caller holds ``permission`` and the flag.
 
     404 comes before 403: another community's server is not found before any
-    permission is asked (issue #4220), so a refusal says nothing about it.
+    permission is asked, so a refusal says nothing about it.
     """
 
     async with uow:
@@ -93,9 +93,8 @@ class SetServerWorker:
     """Pin the server to a Worker, or back to automatic with ``None``.
 
     Needs ``server:update`` and ``worker:manage``, asked before the lifecycle
-    lock so a held lock is no 409 to a caller without them (issue #4510). The
-    lock then keeps a start from placing the server between the quiescence
-    check and the write.
+    lock so a held lock is no 409 to a caller without them. The lock then keeps
+    a start from placing the server between the quiescence check and the write.
     """
 
     uow: UnitOfWork

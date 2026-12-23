@@ -16,7 +16,7 @@ PeriodicCallback = Callable[[], Awaitable[object]]
 ErrorHandler = Callable[[], None]
 FirstPass = Literal["soon", "after_interval", "immediately"]
 
-# Cap on the random delay before a "soon" first pass (issue #3868).
+# Cap on the random delay before a "soon" first pass.
 _FIRST_PASS_MAX_DELAY_SECONDS = 600.0
 
 # Draws the first-pass delay. Module-level so tests can pin the draw.
@@ -37,14 +37,13 @@ async def run_periodic(
     or readiness.
 
     - ``"soon"`` (the default): after a delay drawn uniformly from
-      ``[0, min(tick_seconds, 600))`` seconds. Waiting a full interval first
-      meant an API restarted more often than the interval (on every deploy, say)
-      never ran the pass at all (issue #3868). The random draw spreads API
-      processes restarted together, so they do not all hit the store at once.
+      ``[0, min(tick_seconds, 600))`` seconds. An API restarted more often than
+      the interval would otherwise never run the pass. The random draw spreads
+      the loops' first passes, so they do not all hit the store at once.
     - ``"after_interval"``: after one full ``tick_seconds``. For the storage
       sweep loop, whose pass the lifespan already runs on every start.
     - ``"immediately"``: at once. For the reconciler, whose startup reset must
-      run before its first cadence wait.
+      run before its first cadence wait, and the store-capacity probe.
     """
 
     if first_pass == "soon":

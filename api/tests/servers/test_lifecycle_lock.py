@@ -1,13 +1,12 @@
-"""Lock-adoption tests for the per-server lifecycle lock (issue #827, #1222).
+"""Lock-adoption tests for the per-server lifecycle lock.
 
-The at-rest-gated use cases (RestoreBackup, the file mutations, UpdateServer,
-DeleteServer, DeleteBackup, and the group file-sync helpers) check
-``is_at_rest()`` in one transaction, mutate Storage over seconds-to-minutes, then
-commit a second transaction. A start committed in that window operates on data
-being mutated underneath it. These tests pin that each gated use case — and
-StartServer's desired-state flip — takes the shared per-server
-:class:`LifecycleLock` AROUND its work, so the lock serializes a start against a
-gated operation.
+The at-rest-gated use cases (among them RestoreBackup, the file mutations, UpdateServer,
+DeleteServer, DeleteBackup, and the group file-sync helpers) check that the server is at
+rest, then mutate Storage, which can take minutes. A start committed in that window
+would operate on data being mutated underneath it. These tests pin that each gated use
+case — and StartServer's desired-state flip — takes the shared per-server
+:class:`LifecycleLock` AROUND its work, so the lock serializes a start against a gated
+operation.
 
 The serialization itself (a start blocked until the gated op releases) is pinned
 at the integration layer against a real PostgreSQL advisory lock in
@@ -129,16 +128,11 @@ def _assert_around(
 ) -> None:
     """Assert each ``work`` event fell strictly inside this server's lock hold.
 
-    The property these tests are NAMED for -- the gated op does its work AROUND
-    the lock, not merely takes and drops it (issue #2546, extending #2515). It
+    The gated op does its work AROUND the lock, not merely takes and drops it. The check
     holds only when the collaborating fake's ``events`` list is aliased onto the
-    FakeLifecycleLock's, so the acquire, the recorded work, and the release all
-    land on ONE timeline; asserting ``events == [acquire, release]`` alone can
-    never see it -- the work could run before acquire or after release and stay
-    green. Uses the ``events.index(...)`` idiom of
-    ``tests/storage/test_crash_safety.py``: a work event that moved outside the
-    hold (or an ordering reversed) reddens here, where the endpoint-only assert
-    could not.
+    FakeLifecycleLock's, so the acquire, the recorded work, and the release all land on
+    ONE timeline; asserting ``events == [acquire, release]`` alone cannot see it -- the
+    work could run before acquire or after release and stay green.
     """
 
     acquire_at = events.index((server_id, "acquire"))
@@ -154,9 +148,9 @@ def _assert_checked_right_before(
 ) -> None:
     """Assert the held lock was confirmed immediately before each ``work`` event.
 
-    The lifecycle lock can be lost while its holder runs (issue #3927), so a
-    holder confirms it right before each write that relies on it: nothing else
-    recorded on the timeline may come between the check and the write.
+    The lifecycle lock can be lost while its holder runs, so a holder confirms it right
+    before each write that relies on it: nothing else recorded on the timeline may come
+    between the check and the write.
     """
 
     for label in work:
@@ -216,7 +210,7 @@ async def test_restore_takes_lock_around_its_work() -> None:
     archive.archives.add("ref")
     uow = FakeUnitOfWork(servers=repo, backups=backups)
     lock = FakeLifecycleLock()
-    # One timeline for the lock and the archive republish (issue #2546).
+    # One timeline for the lock and the archive republish.
     archive.events = lock.events
 
     await RestoreBackup(uow=uow, backup_store=archive, lifecycle_lock=lock)(
@@ -274,7 +268,7 @@ async def test_start_takes_lock_around_its_flip() -> None:
     uow = FakeUnitOfWork(servers=repo)
     cp = FakeControlPlane(place_to=WorkerId(worker))
     lock = FakeLifecycleLock()
-    # One timeline for the lock and the desired-state flip (issue #2546).
+    # One timeline for the lock and the desired-state flip.
     repo.events = lock.events
 
     await StartServer(
@@ -287,9 +281,8 @@ async def test_start_takes_lock_around_its_flip() -> None:
         lifecycle_lock=lock,
     )(community_id=_COMMUNITY, server_id=server.id)
 
-    # The desired-state flip (the compare-and-set) happens strictly inside the
-    # hold: the release fires once it has committed, before the post-commit
-    # dispatch. A flip that ran outside the lock would still acquire/release.
+    # The desired-state flip (the compare-and-set) happens strictly inside the hold: the
+    # release fires once it has committed, before the post-commit dispatch.
     _assert_around(lock.events, server.id, "flip")
 
 
@@ -326,7 +319,7 @@ async def test_start_and_restore_take_the_same_keyed_lock() -> None:
         lifecycle_lock=lock,
     )(community_id=_COMMUNITY, server_id=server.id)
 
-    # The holds alone: the checks inside them are pinned below (issue #3927).
+    # The holds alone: the checks inside them are pinned below.
     assert [e for e in lock.events if e[1] != "check"] == [
         (server.id, "acquire"),
         (server.id, "release"),
@@ -336,11 +329,10 @@ async def test_start_and_restore_take_the_same_keyed_lock() -> None:
 
 
 async def test_prune_and_restore_take_the_same_keyed_lock() -> None:
-    # The retention prune (issue #1841) must serialize with a restore of a
-    # candidate backup: both take the SAME per-server lock, so a backup can
-    # never be deleted while a restore of it is in flight. (The actual blocking
-    # is pinned against a real PostgreSQL advisory lock in
-    # tests/integration/test_lifecycle_lock_concurrency.py.)
+    # The retention prune must serialize with a restore of a candidate backup: both take
+    # the SAME per-server lock, so a backup cannot be deleted while a restore of it is
+    # in flight. (The actual blocking is pinned against a real PostgreSQL advisory lock
+    # in tests/integration/test_lifecycle_lock_concurrency.py.)
     server = _at_rest()
     server.backup_retention = {"keep_last": 1}
     repo = FakeServerRepository()
@@ -365,7 +357,7 @@ async def test_prune_and_restore_take_the_same_keyed_lock() -> None:
         lifecycle_lock=lock,
     )(community_id=_COMMUNITY, server_id=server.id)
 
-    # The holds alone: the checks inside them are pinned below (issue #3927).
+    # The holds alone: the checks inside them are pinned below.
     assert [e for e in lock.events if e[1] != "check"] == [
         (server.id, "acquire"),
         (server.id, "release"),
@@ -467,10 +459,8 @@ async def test_upload_file_takes_lock_around_its_work() -> None:
 async def test_delete_file_takes_lock_around_its_work() -> None:
     server, repo, lock = _seeded()
     store = FakeFileStore()
-    # Seed a member under "d" so it IS a directory and the delete lands on
-    # delete_dir; the mutation is what must fall inside the hold, whichever branch
-    # dispatches it. (The fake's list_dir used to answer every path, so this
-    # landed on delete_dir for a path that was nothing at all; issue #2867.)
+    # Seed a member under "d" so it IS a directory and the delete lands on delete_dir;
+    # the mutation is what must fall inside the hold, whichever branch dispatches it.
     store.files["d/a.txt"] = b"x"
     store.events = lock.events
     await DeleteFile(
@@ -567,9 +557,9 @@ def _targz() -> bytes:
 
 
 async def test_upload_backup_takes_lock_around_its_work() -> None:
-    # Issue #3219: the row commit and the archive publication run under the lock,
-    # so a DeleteServer / DeleteBackup cannot remove the row between the two and
-    # leave the publication writing into a deleted backup (or server).
+    # The row commit and the archive publication run under the lock, so a DeleteServer /
+    # DeleteBackup cannot remove the row between the two and leave the publication
+    # writing into a deleted backup (or server).
     server, repo, lock = _seeded()
     archive = FakeBackupArchiveStore()
     archive.events = lock.events
@@ -586,8 +576,8 @@ async def test_upload_backup_takes_lock_around_its_work() -> None:
 
 
 def test_upload_backup_factory_injects_the_shared_lifecycle_lock() -> None:
-    # The production wiring (issue #3219): a NullLifecycleLock default here would
-    # leave the upload unserialized against DeleteServer in the deployed app.
+    # The production wiring: a NullLifecycleLock default here would leave the upload
+    # unserialized against DeleteServer in the deployed app.
     engine = create_async_engine("postgresql+asyncpg://u:p@localhost/db")
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(engine=engine)))
 
@@ -597,9 +587,9 @@ def test_upload_backup_factory_injects_the_shared_lifecycle_lock() -> None:
 
 
 def test_restore_and_server_delete_factories_inject_the_shared_lifecycle_lock() -> None:
-    # The production wiring (issue #3904): the lifecycle lock is what keeps a
-    # server delete's prune out of a restore's lock-free copy, so a
-    # NullLifecycleLock on either side lets the restore flip onto a pruned prefix.
+    # The production wiring: the lifecycle lock is what keeps a server delete's prune
+    # out of a restore's lock-free copy, so a NullLifecycleLock on either side lets the
+    # restore flip onto a pruned prefix.
     engine = create_async_engine("postgresql+asyncpg://u:p@localhost/db")
     request = SimpleNamespace(
         app=SimpleNamespace(
@@ -653,11 +643,10 @@ async def _create(create: CreateServer) -> Server:
 
 
 async def test_create_server_takes_lock_around_its_row_and_seed() -> None:
-    # Issue #4045: each seed write publishes on its own, so a start admitted
-    # between the row's commit and the last write would hydrate the seed half
-    # written. The lock is taken before the row is added, so the start waits for
-    # the whole seed, and confirmed right before the row's commit and each seed
-    # write (#3927).
+    # Each seed write publishes on its own, so a start admitted between the row's commit
+    # and the last write would hydrate the seed half written. The lock is taken before
+    # the row is added, so the start waits for the whole seed, and confirmed right
+    # before the row's commit and each seed write.
     lock = FakeLifecycleLock()
     store = FakeFileStore()
     store.events = lock.events
@@ -677,9 +666,9 @@ async def test_create_server_takes_lock_around_its_row_and_seed() -> None:
 async def test_create_server_that_lost_the_lock_before_its_commit_makes_no_row() -> (
     None
 ):
-    # A lock lost before the row's commit refuses the create (issue #3927): a
-    # start could take the lost lock and hydrate the unseeded row. Nothing is
-    # committed, so the loss is the lock's own 503 and a retry can take the name.
+    # A lock lost before the row's commit refuses the create: a start could take the
+    # lost lock and hydrate the unseeded row. Nothing is committed, so the loss is the
+    # lock's own 503 and a retry can take the name.
     lock = FakeLifecycleLock()
     lock.checks_before_loss = 0
     store = FakeFileStore()
@@ -694,8 +683,8 @@ async def test_create_server_that_lost_the_lock_before_its_commit_makes_no_row()
 
 
 async def test_create_server_that_lost_the_lock_writes_no_seed() -> None:
-    # A lock lost after the row's commit stops the seed (issue #3927). The row
-    # already stands, so the loss is the seed failure a storage error is.
+    # A lock lost after the row's commit stops the seed. The row already stands, so the
+    # loss is the seed failure a storage error is.
     lock = FakeLifecycleLock()
     lock.checks_before_loss = 1
     store = FakeFileStore()
@@ -710,9 +699,9 @@ async def test_create_server_that_lost_the_lock_writes_no_seed() -> None:
 
 
 def test_create_and_import_factories_inject_the_shared_lifecycle_lock() -> None:
-    # The production wiring (issue #4045): a NullLifecycleLock default on the
-    # create leaves a start free to hydrate a creation half-written, and import
-    # runs inside the lock of the create it composes.
+    # The production wiring: a NullLifecycleLock default on the create leaves a start
+    # free to hydrate a creation half-written, and import runs inside the lock of the
+    # create it composes.
     engine = create_async_engine("postgresql+asyncpg://u:p@localhost/db")
     request = SimpleNamespace(
         app=SimpleNamespace(
@@ -733,9 +722,6 @@ def test_create_and_import_factories_inject_the_shared_lifecycle_lock() -> None:
 
     assert isinstance(create.lifecycle_lock, PgLifecycleLock)
     assert imp.create_server is create
-
-
-# --- Group file-sync use cases (issue #1222) --------------------------------
 
 
 def _seed_group(uow: FakeUnitOfWork, *, kind: GroupKind = GroupKind.OP) -> PlayerGroup:
@@ -832,8 +818,6 @@ async def test_delete_group_takes_lock_around_its_work() -> None:
     _assert_checked_right_before(lock.events, server.id, "write-file")
 
 
-# --- A lost lock stops its holder before the guarded write (issue #3927) -----
-#
 # The lock lives on a database session, and the database releases it when that
 # session ends without telling the holder. Each holder confirms it right before
 # each write that relies on it; ``checks_before_loss`` loses it at a chosen check.
@@ -1040,7 +1024,7 @@ async def test_delete_server_that_loses_the_lock_stops_before_the_next_write(
 
     lost: Exception = exc_info.value
     if pruned:
-        # Past the prune's fence, the delete changed Storage (issue #3961).
+        # Past the prune's fence, the delete changed Storage.
         assert isinstance(lost, ServerDeleteIncompleteError)
         lost = lost.cause
     assert isinstance(lost, LifecycleLockLostError)
@@ -1266,9 +1250,9 @@ async def test_update_server_confirms_the_lock_again_before_its_file_rewrite() -
 
 
 async def test_update_server_retry_rewrites_what_a_post_commit_loss_skipped() -> None:
-    # A loss after the commit leaves the row on the new port and the file on the
-    # old one (#4004 item 3). The retry takes the lock afresh and finds the row
-    # already on that port, so only the file says the rewrite is owed (#2825).
+    # A loss after the commit leaves the row on the new port and the file on the old
+    # one. The retry takes the lock afresh and finds the row already on that port, so
+    # only the file says the rewrite is owed.
     server, repo, lock = _seeded()
     store = FakeFileStore()
     store.files["server.properties"] = b"server-port=25565\n"
@@ -1520,8 +1504,8 @@ async def test_group_sync_that_lost_the_lock_writes_nothing() -> None:
     group = _seed_group(uow)
     lock.checks_before_loss = 0
 
-    # The attach has committed by then, and its file sync is best-effort, so the
-    # loss is logged rather than raised; the next start writes the file (#3317).
+    # The attach has committed by then, and its file sync is best-effort, so the loss is
+    # logged rather than raised; the next start writes the file.
     await AttachGroup(uow=uow, file_store=store, lifecycle_lock=lock)(
         community_id=_COMMUNITY, group_id=group.id, server_id=server.id
     )

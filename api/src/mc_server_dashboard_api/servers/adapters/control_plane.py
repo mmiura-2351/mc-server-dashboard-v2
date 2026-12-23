@@ -114,8 +114,8 @@ _STATUS_BY_CODE: dict[CommandResultCode, CommandStatus] = {
     CommandResultCode.WORKING_SET_TORN: CommandStatus.WORKING_SET_TORN,
 }
 
-# Map the fleet file-access reason to the servers outcome reason (issue #548;
-# same names, distinct enums on either side of the seam).
+# Map the fleet file-access reason to the servers outcome reason (same names, distinct
+# enums on either side of the seam).
 _REASON_BY_FLEET_REASON: dict[FleetFileAccessReason, OutcomeFileAccessReason] = {
     FleetFileAccessReason.UNSPECIFIED: OutcomeFileAccessReason.UNSPECIFIED,
     FleetFileAccessReason.IS_A_DIRECTORY: OutcomeFileAccessReason.IS_A_DIRECTORY,
@@ -124,7 +124,7 @@ _REASON_BY_FLEET_REASON: dict[FleetFileAccessReason, OutcomeFileAccessReason] = 
     FleetFileAccessReason.PAYLOAD_TOO_LARGE: OutcomeFileAccessReason.PAYLOAD_TOO_LARGE,
 }
 
-# The same for a transfer-failure reason (issue #3976).
+# The same for a transfer-failure reason.
 _TRANSFER_REASON_BY_FLEET_REASON: dict[
     FleetTransferFailureReason, OutcomeTransferFailureReason
 ] = {
@@ -148,8 +148,8 @@ _KIND_BY_FLEET_KIND: dict[FleetFileEntryKind, FileEntryKind] = {
 def _launch_mode_for(server_type: ServerType) -> LaunchMode:
     """Forge launches via the supervised installer + args file; all else via JAR.
 
-    The launch mode is carried explicitly on StartServer (issue #307); the Worker
-    never infers it from the working-set contents (CONTROL_PLANE.md Section 5).
+    The launch mode is carried explicitly on StartServer; the Worker never infers it
+    from the working-set contents (CONTROL_PLANE.md Section 5).
     """
 
     if server_type is ServerType.FORGE:
@@ -164,9 +164,9 @@ def _edit_commands(edits: Sequence[FileEdit]) -> tuple[EditFileCommand, ...]:
 def _to_outcome(result: CommandResult) -> CommandOutcome:
     listing = None
     if result.file_listing is not None:
-        # The Worker sends each name escaped, as an object key holds it, since a
-        # proto string must be UTF-8 (issue #4586). Its escapes are canonical; a
-        # name whose are not is kept as it came.
+        # The Worker sends each name escaped, as an object key holds it, since a proto
+        # string must be UTF-8. Its escapes are canonical; a name whose are not is kept
+        # as it came.
         listing = OutcomeFileListing(
             entries=tuple(
                 OutcomeFileEntry(
@@ -201,7 +201,7 @@ def _fleet_worker(worker_id: WorkerId) -> FleetWorkerId:
 def _unavailable_worker_state(
     exc: WorkerNotConnectedError | CommandTimedOutError,
 ) -> UnavailableWorkerState:
-    """Name the Worker state the lifecycle routes report for ``exc`` (issue #3820).
+    """Name the Worker state the lifecycle routes report for ``exc``.
 
     Each fleet error is mapped by its own type, so one added to the dispatch's
     ``except`` tuple fails the type check here instead of being named silently.
@@ -209,21 +209,19 @@ def _unavailable_worker_state(
 
     if isinstance(exc, CommandTimedOutError):
         return UnavailableWorkerState.NO_ANSWER
-    # SessionEndedError is a WorkerNotConnectedError: the session the command
-    # was queued on ended. That is usually a disconnect, but a fast reconnect
-    # retires the old session's commands the same way, so the Worker may already
-    # be back on a new session. Both are named not_connected, as decided on
-    # issue #3820: the command's session is gone either way.
+    # SessionEndedError is a WorkerNotConnectedError: the session the command was queued
+    # on ended. That is usually a disconnect, but a fast reconnect retires the old
+    # session's commands the same way, so the Worker may already be back on a new
+    # session. Both are named not_connected: the command's session is gone either way.
     if isinstance(exc, WorkerNotConnectedError):
         return UnavailableWorkerState.NOT_CONNECTED
     assert_never(exc)
 
 
 def _servers_worker(worker_id: FleetWorkerId) -> WorkerId:
-    # The fleet worker id is the registry key string; servers persist it as a
-    # plain UUID (PM ruling on #93: no worker table, assigned_worker_id is a UUID).
-    # At M1 a Worker is expected to register with a UUID-format id so the two
-    # sides round-trip; the seam is the single place that bridges str <-> UUID.
+    # The fleet worker id is the registry key string; servers persist it as a plain
+    # UUID, with no worker table to reference. Registration refuses a worker id that is
+    # not a UUID, so the two sides round-trip.
     return WorkerId(uuid.UUID(worker_id.value))
 
 
@@ -250,26 +248,25 @@ class FleetControlPlaneAdapter(ControlPlane):
         self._data_plane_base_url = data_plane_base_url
         self._worker_credential = worker_credential
         # The hydrate phase of a start gets its own (longer) command budget so a
-        # large-world working-set pull does not time out the start under the
-        # general command deadline (issue #822). ``None`` keeps the default.
+        # large-world working-set pull does not time out the start under the general
+        # command deadline. ``None`` keeps the default.
         self._hydrate_timeout_seconds = hydrate_timeout_seconds
-        # The final snapshot a graceful stop captures gets its own (longer) command
-        # budget for the same reason (issue #847): the stop holds the assignment
-        # until the snapshot settles, so the dispatch must span a full working-set
-        # upload — under the general command deadline it would time out and release
-        # the assignment mid-upload, reopening the stop->re-place race. ``None``
-        # keeps the default.
+        # A snapshot gets its own (longer) command budget for the same reason: the
+        # dispatch must span a full working-set upload. A stop holds the assignment
+        # until its final snapshot settles, and a dispatch that times out sooner keeps
+        # that hold until a late answer releases it or, after its grace, the reconciler
+        # does. ``None`` keeps the default.
         self._snapshot_timeout_seconds = snapshot_timeout_seconds
-        # The graceful-stop command's worker round-trip gets its own (longer)
-        # command budget (issue #930): the worker's in-container save plus
-        # docker-stop escalation routinely outlasts the general command deadline on
-        # a slow host, and under it the dispatch times out -> 503 -> the assignment
-        # wedges and the stop-leg final snapshot is lost. ``None`` keeps the default.
+        # The graceful-stop command's worker round-trip gets its own (longer) command
+        # budget: the worker's save and its escalation to a kill can outlast the general
+        # command deadline. A dispatch that times out first answers 503 for a stop the
+        # worker completes, and leaves the row assigned until the reconciler clears it.
+        # ``None`` keeps the default.
         self._stop_timeout_seconds = stop_timeout_seconds
         # A restart runs that same graceful stop leg and then relaunches, inside one
-        # dispatch, so it gets its own budget spanning both legs (issue #2774); under
-        # the general command deadline the API gave up mid-stop and answered 503 for
-        # a restart the worker went on to carry out. ``None`` keeps the default.
+        # dispatch, so it gets its own budget spanning both legs: under the general
+        # command deadline the API would give up mid-stop and answer 503 for a restart
+        # the worker goes on to carry out. ``None`` keeps the default.
         self._restart_timeout_seconds = restart_timeout_seconds
 
     async def place(
@@ -280,32 +277,32 @@ class FleetControlPlaneAdapter(ControlPlane):
         committed_by_worker: dict[WorkerId, CommittedResources],
         pinned_worker_id: WorkerId | None = None,
     ) -> WorkerId | PinnedWorkerState | None:
-        # Re-key the commit-based accounting (servers UUID worker ids) by the
-        # registry's fleet worker-id string so it lines up with the advertised
-        # candidates, then fold the committed sums onto each candidate before the
-        # pure placement filter runs.
+        # Re-key the commit-based accounting (servers UUID worker ids) by the registry's
+        # fleet worker-id string so it lines up with the advertised candidates, then
+        # fold the committed CPU sum onto each candidate before the pure placement
+        # filter runs.
         committed_by_fleet_id = {
             _fleet_worker(worker_id): committed
             for worker_id, committed in committed_by_worker.items()
         }
-        # Read candidates, decide, and reserve in ONE await-free section (#778): the
-        # registry load each candidate carries already includes outstanding
-        # reservations (count) and the candidate's committed_memory_mb already sums
-        # committed + reserved declared memory registry-side (#843), so a concurrent
-        # placement on this single event loop sees the slot AND its memory taken the
-        # instant we reserve it and cannot oversubscribe a Worker's last capacity or
-        # memory slot. Only the soft CPU tie-break is still folded from the DB
-        # snapshot below. The reservation is later confirmed by increment_assignment
-        # (commit landed) or freed by release_reservation.
+        # Read candidates, decide, and reserve in ONE await-free section: the registry
+        # load each candidate carries already includes outstanding reservations (count)
+        # and the candidate's committed_memory_mb already sums committed + reserved
+        # declared memory registry-side, so a concurrent placement on this single event
+        # loop sees the slot AND its memory taken the instant we reserve it and cannot
+        # oversubscribe a Worker's last capacity or memory slot. Only the soft CPU
+        # tie-break is folded from the DB snapshot below. The reservation is later
+        # confirmed by increment_assignment (commit landed) or freed by
+        # release_reservation.
         candidates = [
             self._with_committed_cpu(candidate, committed_by_fleet_id)
             for candidate in self._registry.candidates_for_placement()
         ]
         if pinned_worker_id is not None:
-            # A pinned server is placed only on its Worker (issue #4096), decided
-            # in this same section so the pin cannot reopen the #778 race. The
-            # candidate list is read first: the registry lookup below reads the
-            # clock again, so it only names why the pin is not a candidate.
+            # A pinned server is placed only on its Worker, decided in this same section
+            # so the pin cannot reopen the oversubscription above. The candidate list is
+            # read first: the registry lookup below reads the clock again, so it only
+            # names why the pin is not a candidate.
             pin = _fleet_worker(pinned_worker_id)
             candidates = [c for c in candidates if c.worker_id == pin]
             if not candidates:
@@ -332,11 +329,11 @@ class FleetControlPlaneAdapter(ControlPlane):
         candidate: PlacementCandidate,
         committed_by_fleet_id: dict[FleetWorkerId, CommittedResources],
     ) -> PlacementCandidate:
-        # Committed memory now arrives on the candidate from the registry (committed +
-        # reserved, read synchronously, #843), so we only fold the soft CPU tie-break
-        # from the DB snapshot here. CPU oversubscribes fine (it never excludes a
-        # candidate), so its DB-snapshot staleness cannot cause oversubscription —
-        # only a momentarily suboptimal tie-break among the memory-eligible hosts.
+        # Committed memory arrives on the candidate from the registry (committed +
+        # reserved, read synchronously), so only the soft CPU tie-break is folded from
+        # the DB snapshot here. CPU oversubscribes fine (it never excludes a candidate),
+        # so its DB-snapshot staleness cannot cause oversubscription — only a
+        # momentarily suboptimal tie-break among the memory-eligible hosts.
         committed = committed_by_fleet_id.get(candidate.worker_id)
         if committed is None:
             return candidate
@@ -364,8 +361,8 @@ class FleetControlPlaneAdapter(ControlPlane):
     def record_held_generation(
         self, *, worker_id: WorkerId, server_id: ServerId, generation: int
     ) -> None:
-        # Keep the held-working-set inventory current within a session (issue #2477);
-        # same id bridging as held_generation below.
+        # Keeps the held-working-set inventory current within a session; same id
+        # bridging as held_generation below.
         self._registry.record_held_generation(
             _fleet_worker(worker_id), str(server_id.value), generation
         )
@@ -387,10 +384,10 @@ class FleetControlPlaneAdapter(ControlPlane):
     def held_generation(
         self, *, worker_id: WorkerId, server_id: ServerId
     ) -> int | None:
-        # Read the held-working-set inventory the Worker advertised on Register
-        # (issue #763), as refreshed by record_held_generation (issue #2477). The
-        # registry keys it by the fleet worker-id string and the server-id string
-        # (the wire spelling); the seam bridges both.
+        # Read the held-working-set inventory the Worker advertised on Register, as
+        # refreshed by record_held_generation. The registry keys it by the fleet
+        # worker-id string and the server-id string (the wire spelling); the seam
+        # bridges both.
         return self._registry.held_generation(
             _fleet_worker(worker_id), str(server_id.value)
         )
@@ -398,10 +395,10 @@ class FleetControlPlaneAdapter(ControlPlane):
     def holds_fresh_working_set(
         self, *, worker_id: WorkerId, server_id: ServerId, store: StoreStamp
     ) -> bool:
-        # Reuse the SAME predicate the lifecycle skip-hydrate decision uses (issues
-        # #763, #4005), so the reconciler's short-grace choice (issue #999) and the
-        # actual hydrate-skip can never diverge. None (nothing held) or a stale
-        # held generation -> hydrate runs -> full grace.
+        # Reuse the SAME predicate the lifecycle skip-hydrate decision uses, so the
+        # reconciler's short-grace choice and the actual hydrate-skip can never diverge.
+        # Nothing held, or a held generation the predicate refuses -> hydrate runs ->
+        # full grace.
         return may_skip_hydrate(
             self.held_generation(worker_id=worker_id, server_id=server_id),
             store,
@@ -510,15 +507,15 @@ class FleetControlPlaneAdapter(ControlPlane):
         )
 
     def hydrate_timeout_seconds(self) -> float:
-        # A start spends this budget on its wait and its hydrate together (issue
-        # #3950), so an adapter that dispatches a start's hydrate needs one.
+        # A start spends this budget on its wait and its hydrate together, so an adapter
+        # that dispatches a start's hydrate needs one.
         if self._hydrate_timeout_seconds is None:
             raise RuntimeError("this control plane was built without a hydrate budget")
         return self._hydrate_timeout_seconds
 
     def snapshot_timeout_seconds(self) -> float:
-        # A failed final snapshot waits for the Worker's uploads out of this
-        # budget (issue #4004), so an adapter that dispatches one needs it.
+        # A failed final snapshot waits for the Worker's uploads out of this budget, so
+        # an adapter that dispatches one needs it.
         if self._snapshot_timeout_seconds is None:
             raise RuntimeError("this control plane was built without a snapshot budget")
         return self._snapshot_timeout_seconds
@@ -544,34 +541,31 @@ class FleetControlPlaneAdapter(ControlPlane):
             ),
             timeout_override=self._snapshot_timeout_seconds,
         )
-        # Mirror the Worker's retention declaration into the held inventory (issue
-        # #2481). Every snapshot dispatch — the periodic cadence tick, the on-demand
-        # backup, and the post-stop final — funnels through here, so this one site
-        # covers them all, and it runs with no await between reading the declaration
-        # and writing the inventory.
+        # Mirror the Worker's retention declaration into the held inventory. Every
+        # snapshot dispatch — the periodic cadence tick, the on-demand backup, and the
+        # post-stop final — funnels through here, so this one site covers them all, and
+        # it runs with no await between reading the declaration and writing the
+        # inventory.
         #
         # ``None`` records nothing, which is what a stopped-id publish reports: that
-        # branch DELETES the scratch (``removeScratch``, #762/#841) right after
-        # publishing, and recording a generation for a working set the Worker no
-        # longer has would make a later start skip the hydrate it needs. A lost
-        # declaration (dropped stream, dispatch timeout — both raise before this line)
-        # is likewise safe: the inventory stays stale and the next start hydrates.
+        # branch DELETES the scratch (``removeScratch``) right after publishing, and
+        # recording a generation for a working set the Worker no longer has would make a
+        # later start skip the hydrate it needs. A lost declaration (dropped stream,
+        # dispatch timeout — both raise before this line) is likewise safe: the
+        # inventory stays stale and the next start hydrates.
         #
         # A success that declares nothing also forgets the entry from earlier in the
-        # session (issue #4005), which named the scratch it packed. That publish
-        # declared the entry as its base, and the store's stamp records it, so the
-        # same-Worker skip would take the entry for the lineage of the store's
-        # generation. Its scratch is gone (the stopped-id branch), or the Worker
-        # could not stamp its marker over it (#2284, #3999), so a start in this
-        # session hydrates. A scratch that survives is advertised again at the
-        # Worker's next registration, at the marker it still carries. Before
-        # #4005 the entry stayed until the next registration (issue #3350). A
-        # failure forgets nothing: the Worker still holds the tree it packed, and a
-        # lost publish response is the case the stamp exists for.
-        # A registration value cannot exceed the store, since the Worker advertises
-        # only a marker it signed (issue #3349); should one ever do so, the Worker's
-        # launch guard refuses the hydrate-less start over the missing scratch and
-        # the API replays it with a hydrate.
+        # session, which named the scratch it packed. That publish declared the entry as
+        # its base, and the store's stamp records it, so the same-Worker skip would take
+        # the entry for the lineage of the store's generation. Its scratch is gone (the
+        # stopped-id branch), or the Worker could not stamp its marker over it, so a
+        # start in this session hydrates. A scratch that survives is advertised again at
+        # the Worker's next registration, at the marker it still carries. A failure
+        # forgets nothing: the Worker still holds the tree it packed, and a lost publish
+        # response is the case the stamp exists for. A registration value cannot exceed
+        # the store, since the Worker advertises only a marker it signed; should one
+        # ever do so, the Worker's launch guard refuses the hydrate-less start over the
+        # missing scratch and the API replays it with a hydrate.
         if outcome.held_generation is not None:
             self.record_held_generation(
                 worker_id=worker_id,
@@ -659,18 +653,17 @@ class FleetControlPlaneAdapter(ControlPlane):
                 timeout_override=timeout_override,
             )
         except (WorkerNotConnectedError, CommandTimedOutError) as exc:
-            # Thread the cause across the seam without leaking a fleet type into
-            # the servers layer (issue #847): a TIMEOUT means the worker session is
-            # healthy and the transfer is still uploading (only the API future was
-            # abandoned), so the final-stop snapshot must HOLD the assignment; a
-            # DISCONNECT means the Worker's transfer died with the session's ctx (a body
-            # the data plane already holds may still be committed, issue #4004), and the
-            # assignment is held too, since the Worker may be back with the working set
-            # (``not_connected``, issue #3981). A disconnect that ended the session
-            # while this command awaited its answer is flagged apart from a Worker that
-            # was not connected at all: the command may have run (issue #3781). The
-            # client is told a timeout apart from a session that is gone (issue #3820,
-            # ``_unavailable_worker_state``).
+            # Thread the cause across the seam without leaking a fleet type into the
+            # servers layer: a TIMEOUT means the worker session is healthy and the
+            # transfer may still be uploading (only the API future was abandoned), so
+            # the final-stop snapshot must HOLD the assignment; a DISCONNECT means the
+            # Worker's transfer died with the session's ctx (a body the data plane
+            # already holds may still be committed), and the assignment is held too,
+            # since the Worker may be back with the working set (``not_connected``). A
+            # disconnect that ended the session while this command awaited its answer is
+            # flagged apart from a Worker that was not connected at all: the command may
+            # have run. The client is told a timeout apart from a session that is gone
+            # (``_unavailable_worker_state``).
             raise WorkerUnavailableError(
                 str(worker_id.value),
                 upload_may_be_live=isinstance(exc, CommandTimedOutError),

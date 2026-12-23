@@ -1,15 +1,8 @@
-"""HTTP edge for community role management (Section 6.4).
+"""HTTP edge for community role management (REQUIREMENTS.md Section 6.4).
 
-Routes live under ``/communities/{community_id}/roles`` per the established
-convention so ``require_permission`` can read ``community_id`` from the path and
-apply the two-layer check (non-member -> 404 with no existence signal,
-member-without-permission -> 403; Section 6.4). The router is thin: it resolves
-use cases via dependency injection, runs them, and serialises the result.
-
-Permission gating per operation: list/get use ``role:read``;
-create/update/delete use ``role:manage``.
-
-Domain errors are translated to HTTP codes here.
+Routes live under ``/communities/{community_id}/roles`` so ``require_permission``
+can read ``community_id`` from the path and apply the two-layer check (non-member
+-> 404 with no existence signal, member-without-permission -> 403).
 """
 
 from __future__ import annotations
@@ -251,7 +244,7 @@ async def delete_role(
 
 def _parse_permissions(raw: list[str]) -> set[Permission]:
     # Shape (<resource>:<action>) only; catalog validation is the use case's job,
-    # surfacing as UnknownPermissionError (caught in the handlers).
+    # surfacing as UnknownPermissionError.
     try:
         return {Permission(code) for code in raw}
     except InvalidPermissionError as exc:
@@ -271,7 +264,7 @@ def _permission_ceiling(exc: PermissionCeilingExceededError) -> ProblemException
 
 
 def _gate_forbidden(exc: GatePermissionMissingError) -> ProblemException:
-    # The gate was revoked after it admitted the caller (#3245): the gate's own
+    # The gate was revoked after it admitted the caller: the gate's own
     # refusal, as it now answers.
     return problem(
         status.HTTP_403_FORBIDDEN,
@@ -281,6 +274,6 @@ def _gate_forbidden(exc: GatePermissionMissingError) -> ProblemException:
 
 
 def _not_found() -> ProblemException:
-    # Keep the no-existence-signal posture (Section 6.4): a role outside this
-    # community or a community that vanished concurrently both 404.
+    # Keep the no-existence-signal posture (REQUIREMENTS.md Section 6.4): a role
+    # outside this community or a community that vanished concurrently both 404.
     return problem(status.HTTP_404_NOT_FOUND, "not_found")

@@ -1,11 +1,8 @@
 """Use-case tests for ``StopServersAssignedToWorker`` (the drain stop, FR-WRK-5).
 
-Draining a Worker marks every server assigned to it ``desired=stopped``; the
-procedure lives here, beside ``StopServer``, because it is the same
-compare-and-set flip applied to a set of servers rather than one (issue #2578).
-These drive it against in-memory fakes (no DB): which servers it selects, the
-per-server CAS, the clock stamp, and the ids it reports back for the caller to
-count.
+Draining a Worker flips the desired-running servers assigned to it to
+``desired=stopped``: the same compare-and-set as ``StopServer``'s, applied to a set of
+servers rather than one.
 """
 
 from __future__ import annotations
@@ -95,8 +92,8 @@ async def test_stops_only_the_servers_assigned_to_this_worker() -> None:
 
 
 async def test_stamps_updated_at_and_keeps_the_assignment() -> None:
-    # The assignment is left intact: the reconciler's redispatch_stop clears it on
-    # the confirmed stop, the same as a single StopServer.
+    # The assignment is left intact: the reconciler's redispatch_stop clears it once
+    # the stop has converged.
     uow = FakeUnitOfWork()
     server = _server(desired=DesiredState.RUNNING, worker_id=_WORKER)
     uow.servers.seed(server)

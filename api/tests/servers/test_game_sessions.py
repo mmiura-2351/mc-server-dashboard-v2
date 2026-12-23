@@ -1,4 +1,4 @@
-"""Unit tests for the game-session use cases (issue #957).
+"""Unit tests for the game-session use cases.
 
 ``ListGameSessions`` is community-scoped (a session whose server is outside the
 path community is never returned — no cross-community signal); ``PruneGameSessions``

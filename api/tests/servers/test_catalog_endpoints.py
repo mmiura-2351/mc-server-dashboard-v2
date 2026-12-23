@@ -1,4 +1,4 @@
-"""Endpoint tests for the catalog routes (issue #1163).
+"""Endpoint tests for the catalog routes.
 
 The HTTP boundary is exercised in-process via FastAPI's TestClient with the use
 cases and authorization Ports faked (NFR-TEST-1, no database). Verifies:
@@ -258,9 +258,6 @@ def _plugin() -> ServerPlugin:
     )
 
 
-# --- two-layer gate --------------------------------------------------------
-
-
 def test_non_member_gets_404_on_search() -> None:
     app = _app(member=False, allow=True, search=_FakeUseCase(result=_search_result()))
     client = _client(app)
@@ -276,9 +273,6 @@ def test_member_without_permission_gets_403_on_install() -> None:
         json={"project_id": "proj-1", "version_id": "ver-1"},
     )
     assert resp.status_code == 403
-
-
-# --- search ----------------------------------------------------------------
 
 
 def test_search_returns_200() -> None:
@@ -319,7 +313,7 @@ def test_search_answered_404_by_modrinth_is_502(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A query that matches nothing answers 200 with no hits, so a 404 from
-    Modrinth's search endpoint is an upstream failure (issue #5086)."""
+    Modrinth's search endpoint is an upstream failure."""
 
     server = Server(
         id=ServerId.new(),
@@ -367,12 +361,11 @@ def test_search_answered_404_by_modrinth_is_502(
 
 
 def test_gateway_and_dependency_catalog_reasons_differ() -> None:
-    """The two catalog failures stay tellable apart from the reason (issue #2406).
+    """The two catalog failures stay tellable apart from the reason.
 
-    Both surfaces are driven on one app so the assertion reads *both* live
-    reasons: it fails whichever side is later renamed onto the other. The 502 is
-    the gateway case (Modrinth/GeyserMC answered us badly, RFC 9110 15.6.3); the
-    503 is our own version catalog exhausted after its retry budget.
+    Both surfaces are driven on one app, so this fails whichever side is renamed onto
+    the other. The 502 is the gateway case (Modrinth/GeyserMC answered us badly, RFC
+    9110 15.6.3); the 503 is our own version catalog exhausted after its retry budget.
     """
 
     app = _app(
@@ -393,9 +386,6 @@ def test_gateway_and_dependency_catalog_reasons_differ() -> None:
     assert gateway.status_code == 502
     assert dependency.status_code == 503
     assert gateway.json()["reason"] != dependency.json()["reason"]
-
-
-# --- get project -----------------------------------------------------------
 
 
 def test_get_project_returns_200() -> None:
@@ -431,7 +421,7 @@ def test_get_project_not_found_is_404() -> None:
 def test_get_project_with_a_project_less_dependency_returns_200(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A Modrinth dependency named only by ``file_name`` is left out (issue #4737).
+    """A Modrinth dependency named only by ``file_name`` is left out.
 
     Modrinth lets a modpack name an external file with ``project_id: null``. The
     real use case and adapter answer through the route with the upstream faked.
@@ -518,8 +508,7 @@ def test_get_project_with_a_project_less_dependency_returns_200(
 def test_a_query_or_project_id_over_its_cap_is_422_before_modrinth_is_asked(
     method: str, suffix: str, body: dict[str, str] | None
 ) -> None:
-    """A long enough value made the outbound URL too long for the HTTP client,
-    which answered 500 (issue #5089)."""
+    """The caps keep the outbound URL short enough for the HTTP client."""
 
     search = _FakeUseCase(result=_search_result())
     get_project = _FakeUseCase(result=_project_detail())
@@ -539,9 +528,6 @@ def test_a_query_or_project_id_over_its_cap_is_422_before_modrinth_is_asked(
     assert resp.status_code == 422
     assert resp.json()["reason"] == "validation_error"
     assert search.calls == get_project.calls == install.calls == []
-
-
-# --- install from catalog --------------------------------------------------
 
 
 def test_install_from_catalog_returns_201() -> None:
@@ -582,8 +568,8 @@ def test_install_from_catalog_on_a_held_or_partly_deleted_server_is_409(
     error: type[Exception], reason: str
 ) -> None:
     # At rest, but the stop still holds its Worker for the final snapshot, which
-    # would publish over the install (issue #3998); or its delete got past its
-    # prune (issue #4813). Both are audited as refusals (issue #5031).
+    # would publish over the install; or its delete got past its
+    # prune. Both are audited as refusals.
     recorder = RecordingAuditRecorder()
     app = _app(
         member=True,
@@ -603,8 +589,8 @@ def test_install_from_catalog_on_a_held_or_partly_deleted_server_is_409(
 
 
 def test_install_from_catalog_that_lost_the_lifecycle_lock_is_audited() -> None:
-    # The lock was lost before the write it guards (issue #3927), as a busy lock
-    # is refused before it: both are audited.
+    # The lock was lost before the write it guards; audited, as a busy lock's refusal
+    # is.
     recorder = RecordingAuditRecorder()
     app = _app(
         member=True,
@@ -624,7 +610,7 @@ def test_install_from_catalog_that_lost_the_lifecycle_lock_is_audited() -> None:
 
 
 def test_install_from_catalog_bedrock_window_exhausted_is_503() -> None:
-    # A Geyser install that found no free Bedrock UDP port (issue #1541).
+    # A Geyser install that found no free Bedrock UDP port.
     app = _app(
         member=True,
         allow=True,
@@ -640,8 +626,8 @@ def test_install_from_catalog_bedrock_window_exhausted_is_503() -> None:
 
 
 def test_install_from_catalog_cache_outage_is_503() -> None:
-    # Resolving the jar reaches the content-addressed cache before the plugin row
-    # is committed (issue #3233), so the retry starts clean.
+    # Resolving the jar reaches the content-addressed cache before the plugin row is
+    # committed, so the retry starts clean.
     app = _app(
         member=True,
         allow=True,
@@ -658,7 +644,7 @@ def test_install_from_catalog_cache_outage_is_503() -> None:
 
 def test_install_from_catalog_bedrock_port_race_is_409() -> None:
     # The UNIQUE(bedrock_port) backstop on a concurrent allocation, translated
-    # by the adapter to the typed domain error (issue #1541).
+    # by the adapter to the typed domain error.
     app = _app(
         member=True,
         allow=True,
@@ -688,8 +674,8 @@ def test_install_from_catalog_upstream_failure_is_502() -> None:
     assert resp.json()["reason"] == "catalog_upstream_failed"
 
 
-# A catalog file name the upload rule still refuses once sanitised keeps its own
-# reason (issue #3957), and a path the store refuses keeps the store's (#4001).
+# A catalog file name the upload rule still refuses once sanitised keeps its own reason,
+# and a path the store refuses keeps the store's.
 @pytest.mark.parametrize(
     ("error", "reason"),
     [

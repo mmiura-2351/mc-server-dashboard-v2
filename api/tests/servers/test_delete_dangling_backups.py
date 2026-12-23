@@ -1,11 +1,10 @@
-"""Use-case tests for deleting dangling backup rows (issue #4107).
+"""Use-case tests for deleting dangling backup rows.
 
-A dangling row is a backup row whose archive the store definitively reports
-missing: its size HEAD answers NotFound. The #4086 leak left such rows, and
-nothing else removes them. :class:`DeleteDanglingBackups` lists them, and with
-``apply`` deletes each one under its server's lifecycle lock and audits it. A
-HEAD that fails any other way is no verdict: the row is skipped, never deleted.
-Exercised against fakes, per TESTING.md Section 4.
+A dangling row is a backup row whose archive the store definitively reports missing: its
+size HEAD answers NotFound. :class:`DeleteDanglingBackups` lists such rows, and with
+``apply`` deletes each one under its server's lifecycle lock and audits it. A HEAD that
+fails any other way is no verdict: the row is skipped, never deleted. Exercised against
+fakes, per TESTING.md Section 4.
 """
 
 from __future__ import annotations
@@ -86,7 +85,7 @@ def _server(server_id: ServerId) -> Server:
 
 
 def _backup(server_id: ServerId, ref: str, *, minutes: int = 0) -> Backup:
-    # The shape the #4086 leak left: a scheduled row with no size.
+    # A scheduled row with no recorded size.
     return Backup(
         id=BackupId.new(),
         server_id=server_id,
@@ -212,7 +211,7 @@ async def test_a_dry_run_lists_the_dangling_rows_and_deletes_nothing() -> None:
 
     assert [b.id for b in report.dangling] == [dangling.id]
     assert report.servers_scanned == 1
-    # The community locates the row's archive with its storage_ref (#4162).
+    # The community locates the row's archive with its storage_ref.
     assert report.communities == {sid: _COMMUNITY}
     assert env.rows() == {dangling.id, sound.id}
     assert env.store.deleted == []
@@ -227,7 +226,7 @@ async def test_apply_deletes_each_dangling_row_under_the_lock_and_audits_it() ->
     env = _Env([_server(sid)], [first, second, sound], missing={"gone-1", "gone-2"})
     assert isinstance(env.lock, FakeLifecycleLock)
     env.delete = replace(env.delete, ownership=_OwnerMarker(sid, env.store))
-    # One timeline for the lock, the store, the marker and the rows (#2515).
+    # One timeline for the lock, the store, the marker and the rows.
     events: list[tuple[ServerId, str]] = []
     env.lock.events = events
     env.store.events = events
@@ -267,7 +266,7 @@ async def test_a_false_not_found_deletes_the_row_and_keeps_the_archive(
     # store that flaps can. The pass deletes the row only, so the archive
     # survives in the store, with no row, rather than going with it. The
     # deletion's INFO line names the row's storage_ref, the only record of
-    # where that archive is (issue #4162).
+    # where that archive is.
     sid = ServerId.new()
     row = _backup(sid, "flapped")
     env = _Env([_server(sid)], [row], missing=set())

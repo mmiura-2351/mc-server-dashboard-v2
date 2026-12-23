@@ -1,8 +1,8 @@
 """FileStore seam contract shared by its fake and Storage adapters.
 
-Ordinary file and directory mutation belongs to the Storage Port contract.
-These cases cover the servers-only archive seam and string-path translation,
-including aliases and the domain-level errors observed by callers.
+Ordinary file and directory mutation belongs to the Storage Port contract. These cases
+cover the servers-only archive seam, the measure of a directory and string-path
+translation, including aliases and the domain-level errors observed by callers.
 """
 
 from __future__ import annotations
@@ -67,9 +67,9 @@ async def _archive(stream: AsyncIterator[bytes]) -> dict[str, bytes]:
 
 
 class FileStoreContract:
-    # 14 real fsyncs on the fs backend. Under heavy IO load a 12-fsync test hit
-    # the suite-wide 120 s cap: at least 10 s per fsync on average (issue #3651).
-    # Budget: 10 s per fsync plus 30 s of other work.
+    # 14 real fsyncs on the fs backend. Under heavy IO load a 12-fsync test hit the
+    # suite-wide 120 s cap: at least 10 s per fsync on average. Budget: 10 s per fsync
+    # plus 30 s of other work.
     @pytest.mark.timeout(14 * 10 + 30)
     async def test_directory_download_contains_only_the_named_subtree(
         self, file_store_harness: FileStoreHarness
@@ -86,7 +86,7 @@ class FileStoreContract:
             "region/r.0.0.mca": b"region",
         }
 
-    # 10 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+    # 10 fsyncs on the fs backend, at 10 s each plus 30 s.
     @pytest.mark.timeout(10 * 10 + 30)
     async def test_export_appends_extra_entries_after_the_subtree(
         self, file_store_harness: FileStoreHarness
@@ -144,8 +144,8 @@ class FileStoreContract:
     async def test_subtree_extent_measures_the_names_below_a_directory(
         self, file_store_harness: FileStoreHarness
     ) -> None:
-        # Issue #3973: the deepest directory below, ``empty/inner`` at level 2 and
-        # holding nothing, and the longest path below, in bytes.
+        # The deepest directory below, ``empty/inner`` at level 2 and holding nothing,
+        # and the longest path below, in bytes.
         harness = file_store_harness
         scope: _Scope = {
             "community_id": harness.community_id,
@@ -160,9 +160,9 @@ class FileStoreContract:
         assert await harness.store.subtree_extent(
             **scope, rel_path="world", max_depth=129
         ) == SubtreeExtent(depth=2, longest=22)
-        # An empty directory has no level below it. Its ``longest`` is how the
-        # store holds it: object keeps a ``.dir`` marker a move carries (issue
-        # #3979), which the Storage port contract pins per backend.
+        # An empty directory has no level below it. Its ``longest`` is how the store
+        # holds it: object keeps a ``.dir`` marker a move carries, which the Storage
+        # port contract pins per backend.
         empty = await harness.store.subtree_extent(
             **scope, rel_path="world/empty/inner", max_depth=129
         )
@@ -221,7 +221,7 @@ class FileStoreContract:
         with pytest.raises(ServerFileNotFoundError):
             await _archive(stream)
 
-    # 16 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+    # At most 16 fsyncs on the fs backend, at 10 s each plus 30 s.
     @pytest.mark.timeout(16 * 10 + 30)
     @pytest.mark.parametrize(
         "method",

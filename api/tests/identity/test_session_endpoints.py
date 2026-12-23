@@ -1,10 +1,4 @@
-"""Endpoint tests for the session-management routes on /users/me/sessions (#387).
-
-The use cases are overridden with fakes so no database is touched (NFR-TEST-1).
-Verifies the listing shape (no token hash), the 404-not-403 rule for an unknown /
-malformed / other-user session id, that the DELETEs return 204 and audit, and the
-argument threading for everywhere-else logout.
-"""
+"""Endpoint tests for the session-management routes on /users/me/sessions."""
 
 from __future__ import annotations
 
@@ -101,9 +95,6 @@ def _session(user_id: UserId) -> RefreshToken:
     )
 
 
-# --- GET /users/me/sessions ------------------------------------------------
-
-
 def test_list_returns_safe_metadata_without_token_hash() -> None:
     user = make_user()
     token = _session(user.id)
@@ -117,7 +108,7 @@ def test_list_returns_safe_metadata_without_token_hash() -> None:
     assert body == [
         {
             "id": str(token.chain_id.value),
-            # Canonical RFC 3339 UTC form: ``Z`` suffix, not ``+00:00`` (issue #632).
+            # Canonical RFC 3339 UTC form: ``Z`` suffix, not ``+00:00``.
             "created_at": "2026-06-04T00:00:00Z",
             "expires_at": "2026-06-18T00:00:00Z",
         }
@@ -128,7 +119,7 @@ def test_list_returns_safe_metadata_without_token_hash() -> None:
 
 
 def test_list_declares_no_store() -> None:
-    # The listing is per-user data — session ids and timestamps (issue #2587).
+    # The listing is per-user data — session ids and timestamps.
     user = make_user()
     fake = _Fake(result=[_session(user.id)])
     client = _client(user, list_sessions=fake)
@@ -137,9 +128,6 @@ def test_list_declares_no_store() -> None:
 
     assert resp.status_code == 200
     assert resp.headers["cache-control"] == "no-store"
-
-
-# --- DELETE /users/me/sessions/{id} ----------------------------------------
 
 
 def test_revoke_one_returns_204_and_audits() -> None:
@@ -188,8 +176,6 @@ def test_revoke_one_malformed_id_returns_404() -> None:
     assert fake.calls == []
 
 
-# --- The listed id names the session (issue #4829) -------------------------
-#
 # The real use cases over one in-memory store, so the id a test sends back is
 # the one the listing gave.
 
@@ -288,9 +274,6 @@ def test_revoke_one_is_404_once_the_sessions_tokens_have_expired() -> None:
     assert resp.json()["reason"] == "session_not_found"
 
 
-# --- DELETE /users/me/sessions (everywhere-else logout) --------------------
-
-
 def test_revoke_others_passes_presented_token_and_audits() -> None:
     user = make_user()
     recorder = RecordingAuditRecorder()
@@ -316,9 +299,7 @@ def test_revoke_others_passes_presented_token_and_audits() -> None:
 
 def test_revoke_others_declares_no_store() -> None:
     # A 204 has no body to store; declared so both methods on the exact path
-    # /users/me/sessions state the same policy (issue #2587). The per-id sibling
-    # is a different path, and records at the route why it declares none
-    # (issue #2763).
+    # /users/me/sessions state the same policy.
     user = make_user()
     fake = _Fake(result=None)
     client = _client(user, revoke_other_sessions=fake)
@@ -347,7 +328,7 @@ def test_revoke_others_without_body_passes_none() -> None:
 
 
 def test_revoke_others_with_keep_session_id() -> None:
-    """keep_session_id is threaded to the use case as a RotationChainId (#606)."""
+    """keep_session_id is threaded to the use case as a RotationChainId."""
     user = make_user()
     recorder = RecordingAuditRecorder()
     fake = _Fake(result=None)
@@ -371,8 +352,6 @@ def test_revoke_others_with_keep_session_id() -> None:
     assert [e.operation for e in recorder.events] == [ops.AUTH_SESSION_REVOKE]
 
 
-# --- Request-size caps on DELETE /users/me/sessions ---------------------------
-#
 # A DoS bound of 256 characters on each field; a real refresh token is 43 and a
 # session id is a 36-character UUID.
 

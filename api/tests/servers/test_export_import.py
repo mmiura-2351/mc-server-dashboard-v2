@@ -1,22 +1,7 @@
-"""Use-case tests for whole-server ZIP export / import (issue #274).
+"""Use-case tests for whole-server ZIP export / import.
 
-Exercises :mod:`servers.application.export_import` against the servers fakes (no
-DB, no real Storage), per TESTING.md Section 4. Verifies:
-
-- a round-trip: export server A's working set + metadata, then import it as a
-  fresh server B, and the published working set + metadata-driven fields match;
-- export is at-rest only (running -> 409 via ServerFilesUnsettledError) and
-  ``exported_at`` comes from the Clock seam;
-- import validation: missing/wrong-format/malformed metadata -> 422; the name comes
-  from the request (uniqueness 409); the row gets an auto-assigned game port;
-- import caps: an oversized body / over-cap extraction -> 413;
-- import failure posture: a storage write failure mid-publish -> the seed-failure
-  503 posture, with the row already created;
-- import Bedrock enablement (issue #1551): a re-created Geyser plugin allocates
-  the imported server's ``bedrock_port`` when the deployment gate is on, leaves it
-  unset when the gate is off, a non-Geyser plugin never allocates, and a Bedrock
-  window exhaustion or the UNIQUE(bedrock_port) racer backstop surfaces the same
-  seed-failure 503 posture (never an unmapped 500).
+Exercises :mod:`servers.application.export_import` against the servers fakes (no DB)
+and, where the store's own path handling matters, against real Storage.
 """
 
 from __future__ import annotations
@@ -234,9 +219,6 @@ async def _drain(stream: AsyncIterator[bytes]) -> bytes:
     return bytes(out)
 
 
-# --- export ----------------------------------------------------------------
-
-
 async def test_export_streams_working_set_plus_metadata() -> None:
     community, server_id = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
@@ -260,8 +242,8 @@ async def test_export_streams_working_set_plus_metadata() -> None:
     assert meta["format"] == EXPORT_FORMAT_VERSION
     assert meta["server_type"] == "vanilla"
     assert meta["mc_version"] == "1.21.1"
-    # ``exported_at`` is the canonical RFC 3339 ``Z`` form (#674), not the
-    # ``+00:00`` offset that ``datetime.isoformat()`` would emit for UTC.
+    # The canonical RFC 3339 ``Z`` form, not the ``+00:00`` offset that
+    # ``datetime.isoformat()`` emits for UTC.
     assert meta["exported_at"] == "2026-06-04T12:00:00Z"
 
 
@@ -290,9 +272,9 @@ async def test_export_running_is_unsettled() -> None:
 async def test_export_refuses_a_server_a_worker_still_holds(
     door: str, observed: ObservedState
 ) -> None:
-    # A stop holds its Worker until the final snapshot settles (issue #3998): an
-    # export of ``current`` in that window would lack the snapshot still in
-    # flight. The download grant's pre-flight answers what the export would.
+    # A stop holds its Worker until the final snapshot settles: an export of ``current``
+    # in that window would lack the snapshot still in flight. The download grant's
+    # pre-flight answers what the export would.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
     held = _server(community_id=community, server_id=server_id)
@@ -311,9 +293,6 @@ async def test_export_refuses_a_server_a_worker_still_holds(
             await ResolveServerExport(uow=uow, clock=FakeClock(_NOW), file_store=store)(
                 community_id=CommunityId(community), server_id=ServerId(server_id)
             )
-
-
-# --- round-trip ------------------------------------------------------------
 
 
 async def test_export_then_import_round_trips_files_and_metadata() -> None:
@@ -352,17 +331,14 @@ async def test_export_then_import_round_trips_files_and_metadata() -> None:
     assert server.mc_version == "1.21.1"
     assert server.server_type is ServerType.VANILLA
     assert server.game_port is not None
-    # The working set is published identically except that import enforces the RCON
-    # keys on server.properties (#335); the metadata file is excluded.
+    # The working set is published identically except that import enforces the RCON keys
+    # on server.properties; the metadata file is excluded.
     props = dst_store.files["server.properties"].decode()
     assert "motd=hi" in props
     assert "enable-rcon=true" in props
     assert "rcon.port=25575" in props
     assert dst_store.files["world/level.dat"] == b"\x00\x01\x02"
     assert EXPORT_METADATA_FILENAME not in dst_store.files
-
-
-# --- config and backup retention (issue #4988) -----------------------------
 
 
 async def _import_descriptor(
@@ -474,7 +450,7 @@ async def test_import_refuses_a_config_or_retention_no_row_can_hold(
 
 
 async def test_import_strips_the_system_jar_keys_from_the_descriptors_config() -> None:
-    # A crafted descriptor cannot pin a pooled JAR (issue #1965).
+    # A crafted descriptor cannot pin a pooled JAR.
     server, _ = await _import_descriptor(
         _metadata(
             config={
@@ -490,8 +466,8 @@ async def test_import_strips_the_system_jar_keys_from_the_descriptors_config() -
     assert server.config == {"motd": "hi"}
 
 
-# A value this deployment refuses is dropped, so its default applies, and the
-# import goes on (#4988's OD-5).
+# A value this deployment refuses is dropped, so its default applies, and the import
+# goes on.
 @pytest.mark.parametrize(
     ("fields", "dropped"),
     [
@@ -503,12 +479,12 @@ async def test_import_strips_the_system_jar_keys_from_the_descriptors_config() -
             "snapshot_interval_seconds",
         ),
         ({"config": {"cpu_millis": 50, "motd": "hi"}}, "cpu_millis"),
-        # Retired by the general scheduler (issue #1840).
+        # A retired key.
         (
             {"config": {"backup_interval_hours": 6, "motd": "hi"}},
             "backup_interval_hours",
         ),
-        # Past the 10,000 a retention write takes (issue #4519).
+        # Past the 10,000 a retention write takes.
         (
             {"config": {"motd": "hi"}, "backup_retention": {"keep_last": 10_001}},
             "backup_retention",
@@ -535,10 +511,10 @@ async def test_import_drops_a_value_this_deployment_refuses(
 
 
 async def test_a_config_a_patch_takes_imports_where_a_default_applies() -> None:
-    # A PATCH adds no default memory limit, and the import adds this
-    # deployment's, as wide as the built-in ceiling's 7 digits allows. So a
-    # config without one is measured as if it carried the widest, and the
-    # export of the widest a PATCH takes still imports (issue #5082).
+    # A PATCH adds no default memory limit, and the import adds this deployment's, as
+    # wide as the built-in ceiling's 7 digits allows. So a config without one is
+    # measured as if it carried the widest, and the export of the widest a PATCH takes
+    # still imports.
     community, src_id = uuid.uuid4(), uuid.uuid4()
     src_uow = FakeUnitOfWork()
     src_uow.servers.seed(_server(community_id=community, server_id=src_id))
@@ -593,9 +569,6 @@ async def test_a_config_a_patch_takes_imports_where_a_default_applies() -> None:
         "pad": "a" * fill,
         MEMORY_LIMIT_CONFIG_KEY: MEMORY_LIMIT_CEILING_MB,
     }
-
-
-# --- schedules (issue #4988) -----------------------------------------------
 
 
 def _schedule(server_id: uuid.UUID, name: str, **fields: Any) -> Schedule:
@@ -678,7 +651,6 @@ async def test_export_then_import_carries_schedules_disabled() -> None:
     copies = await dst_uow.schedules.list_for_server(server.id)
     sources = await src_uow.schedules.list_for_server(ServerId(src_id))
     assert [carried(s) for s in copies] == [carried(s) for s in sources]
-    # Every copy is disabled, and none takes the source's author or run times.
     for copy in copies:
         assert (copy.enabled, copy.next_run_at, copy.last_run_at) == (False, None, None)
         assert copy.created_by is None
@@ -688,7 +660,7 @@ def _schedule_entry(name: object = "nightly", **fields: object) -> dict[str, obj
     return {"name": name, "action": "restart", "cron": "0 4 * * *", **fields}
 
 
-# A schedule entry a schedule create would refuse refuses the whole import,
+# One schedule entry that a schedule create would refuse refuses the whole import,
 # before the row is created.
 @pytest.mark.parametrize(
     "entries",
@@ -753,7 +725,7 @@ class _RecordingCalculator(CronsimNextRunCalculator):
 async def test_import_takes_a_cron_of_at_most_the_bound(
     length: int, imports: bool
 ) -> None:
-    # A cron that parses, of ``length`` characters (issue #5095).
+    # A cron that parses, of ``length`` characters.
     cron = "0" * (length - len(" * * * *")) + " * * * *"
     calculator = _RecordingCalculator()
 
@@ -770,9 +742,6 @@ async def test_import_takes_a_cron_of_at_most_the_bound(
         assert dst_uow.servers.by_id == {}
         # Refused before the cron is parsed.
         assert calculator.validated == []
-
-
-# --- import: RCON enforcement (issue #335) ---------------------------------
 
 
 async def test_import_enforces_rcon_on_disabled_properties() -> None:
@@ -808,8 +777,8 @@ async def test_import_enforces_rcon_on_disabled_properties() -> None:
 
 
 async def test_import_preserves_existing_non_empty_rcon_password() -> None:
-    # A non-empty existing rcon.password is kept (an importer's known credential),
-    # while enable-rcon / rcon.port are still enforced.
+    # The publish keeps the archive's non-empty rcon.password, and still enforces
+    # enable-rcon and rcon.port.
     community = uuid.uuid4()
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
@@ -841,8 +810,8 @@ async def test_import_preserves_existing_non_empty_rcon_password() -> None:
 
 
 async def test_import_seeds_rcon_when_archive_has_no_properties() -> None:
-    # An archive with no server.properties at all still ends up with one carrying
-    # the enforced RCON keys, so the imported server's console works out of the box.
+    # An archive with no server.properties still ends up with one carrying the server's
+    # port and the enforced RCON keys.
     community = uuid.uuid4()
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
@@ -877,10 +846,9 @@ async def test_import_seeds_rcon_when_archive_has_no_properties() -> None:
 async def test_import_does_not_add_the_new_server_sync_chunk_writes(
     members: dict[str, bytes],
 ) -> None:
-    # sync-chunk-writes=false is what a NEW server starts with (issue #3443). An
-    # imported server keeps the settings its archive carries, so the key is not
-    # added -- not to the archive's file, and not to the platform keys seeded
-    # when the archive has no file.
+    # sync-chunk-writes=false is what a NEW server starts with. An imported server keeps
+    # the settings its archive carries, so the key is added neither to the archive's
+    # file nor to the platform keys seeded when the archive has no file.
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
         create_server=_create_server(dst_uow, dst_store),
@@ -898,14 +866,10 @@ async def test_import_does_not_add_the_new_server_sync_chunk_writes(
     )
 
 
-# --- import: platform-managed keys (issue #2621) ----------------------------
-
-
 async def test_import_republishes_the_db_game_port_over_the_archives() -> None:
-    # An archive carrying server-port=25565 imported against a server whose
-    # auto-assigned game_port is 26590 must publish the DB's port: nothing else
-    # re-applies it after the archive's file lands, and hydrate then copies the
-    # archive's value forever (issue #2621).
+    # An archive carrying server-port=25565, imported as a server whose auto-assigned
+    # game_port is 26590, must publish the DB's port, or the file would disagree with
+    # the DB until the server's first start.
     community = uuid.uuid4()
     src_id = uuid.uuid4()
     src_uow = FakeUnitOfWork()
@@ -938,15 +902,14 @@ async def test_import_republishes_the_db_game_port_over_the_archives() -> None:
     assert server.game_port == 26590
     props = _parse_properties(dst_store.files["server.properties"])
     assert props["server-port"] == "26590"
-    # Everything the platform does NOT own survives verbatim.
+    # A key the platform does NOT own survives verbatim.
     assert props["motd"] == "hi"
 
 
 async def test_import_clears_the_archives_resource_pack_keys() -> None:
-    # The imported server carries no resource-pack assignment, so the DB-owned
-    # value of every resource-pack key is "unset": the archive's pointer at the
-    # source deployment's pack must not survive into the new server's file
-    # (issue #2621).
+    # The imported server carries no resource-pack assignment, so the DB-owned value of
+    # every resource-pack key is "unset": the archive's pointer at the source
+    # deployment's pack must not survive into the new server's file.
     community = uuid.uuid4()
     src_id = uuid.uuid4()
     src_uow = FakeUnitOfWork()
@@ -986,9 +949,6 @@ async def test_import_clears_the_archives_resource_pack_keys() -> None:
     assert "require-resource-pack" not in props
     assert "resource-pack-prompt" not in props
     assert props["motd"] == "hi"
-
-
-# --- import: a member under another spelling of its path (issue #4323) ------
 
 
 def _storage_file_store(backend: str, tmp_path: Path) -> StorageFileStoreAdapter:
@@ -1057,9 +1017,6 @@ async def test_import_does_not_publish_a_dot_slash_metadata_member(
     )
 
 
-# --- export: what its import refuses or never publishes (issue #4539) -------
-
-
 async def _export_from(
     store: StorageFileStoreAdapter, community: CommunityId, members: dict[str, bytes]
 ) -> bytes:
@@ -1082,9 +1039,9 @@ async def _export_from(
 async def test_an_export_holding_stale_marker_entries_imports(
     backend: str, tmp_path: Path
 ) -> None:
-    # Root entries at the Worker's marker name, planted before the guard, are left
-    # out as a restore leaves them out: the import refuses an archive holding one.
-    # The same name deeper in the tree is world data, and travels.
+    # Root entries at the Worker's marker name are left out, as a restore leaves them
+    # out: the import refuses an archive holding one. The same name deeper in the tree
+    # is world data, and travels.
     store = _storage_file_store(backend, tmp_path)
     community = CommunityId(uuid.uuid4())
     archive = await _export_from(
@@ -1160,9 +1117,9 @@ async def test_an_export_holding_a_file_of_2_gib_or_more_reads_back(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # ``zipfile`` refuses at its close a streamed member past ZIP64_LIMIT (2 GiB
-    # less a byte) that was not opened in zip64 form, or one deflate took past
-    # it, and the export broke off after its headers were sent (issue #4988).
+    # ``zipfile`` refuses at its close a streamed member past ZIP64_LIMIT (2 GiB less a
+    # byte) that was not opened in zip64 form, or one deflate took past it, by when the
+    # export's headers have been sent.
     monkeypatch.setattr(zipfile, "ZIP64_LIMIT", _ZIP64_TEST_LIMIT)
     store = _storage_file_store(backend, tmp_path)
     content = random.randbytes(size) if incompressible else bytes(size)
@@ -1183,14 +1140,10 @@ async def test_an_export_holding_a_file_of_2_gib_or_more_reads_back(
     assert struct.unpack_from("<H", archive, small.header_offset + 28) == (0,)
 
 
-# --- import validation -----------------------------------------------------
-
-
-# Exports whose bytes do not read back as a zip (issue #3769). A body that is not
-# a zip at all fails as the metadata is read; a damaged or encrypted metadata
-# member fails there too, and a damaged working-set member fails in the
-# validate-first pass over the whole archive. Each is refused before the row is
-# created.
+# Exports whose bytes do not read back as a zip. A body that is not a zip at all fails
+# as the metadata is read; a damaged or encrypted metadata member fails there too, and a
+# damaged working-set member fails in the validate-first pass over the whole archive.
+# Each is refused before the row is created.
 _UNREADABLE_IMPORTS = [
     pytest.param(b"not a zip", id="not-a-zip"),
     pytest.param(
@@ -1242,8 +1195,7 @@ async def test_import_of_an_unreadable_archive_creates_nothing(content: bytes) -
 @pytest.mark.parametrize(
     ("members", "fields", "reason"),
     [
-        # A world does not say what ran it, though it says its version
-        # (issue #4988).
+        # A world does not say what ran it, though it says its version.
         (
             {
                 "level.dat": (
@@ -1276,8 +1228,8 @@ async def test_import_of_an_unreadable_archive_creates_nothing(content: bytes) -
 async def test_import_refuses_an_archive_its_fields_do_not_match(
     members: dict[str, bytes], fields: dict[str, str], reason: str
 ) -> None:
-    # Issue #4988: an archive with no descriptor needs the type and version
-    # from the request, and one with a descriptor takes neither.
+    # An archive with no descriptor needs the type and version from the request when it
+    # does not show them, and one with a descriptor takes neither.
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
         create_server=_create_server(dst_uow, dst_store),
@@ -1294,9 +1246,6 @@ async def test_import_refuses_an_archive_its_fields_do_not_match(
     assert raised.value.reason == reason
     assert dst_uow.servers.by_id == {}
     assert dst_store.files == {}
-
-
-# --- an archive this system did not export (issue #4988) --------------------
 
 
 async def _import_with_fields(
@@ -1507,8 +1456,8 @@ async def test_import_rejects_malformed_json() -> None:
     ("size", "refused"), [(2 * 1024 * 1024, False), (2 * 1024 * 1024 + 1, True)]
 )
 async def test_import_reads_a_descriptor_up_to_2_mib(size: int, refused: bool) -> None:
-    # The cap DEPLOYMENT.md Section 11 states (issue #4836). The padding is
-    # whitespace after the JSON value, so only the size can refuse it.
+    # The cap DEPLOYMENT.md Section 11 states. The padding is whitespace after the JSON
+    # value, so only the size can refuse it.
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
         create_server=_create_server(dst_uow, dst_store),
@@ -1535,7 +1484,7 @@ async def test_import_reads_a_descriptor_up_to_2_mib(size: int, refused: bool) -
 
 @pytest.mark.parametrize(("rows", "refused"), [(4000, False), (4001, True)])
 async def test_import_reads_up_to_4000_plugin_entries(rows: int, refused: bool) -> None:
-    # The cap DEPLOYMENT.md Section 11 states (issue #4836).
+    # The cap DEPLOYMENT.md Section 11 states.
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
         create_server=_create_server(dst_uow, dst_store),
@@ -1570,8 +1519,8 @@ async def test_import_reads_up_to_4000_plugin_entries(rows: int, refused: bool) 
 def test_metadata_read_refuses_a_bzip2_or_lzma_member_in_bounded_memory(
     method: int,
 ) -> None:
-    # One read of a bzip2 or LZMA member inflated all of it: this 64 MiB
-    # descriptor peaked at 141 and 149 MiB before the 2 MiB cap (issue #4993).
+    # ``zipfile`` inflates a bzip2 or LZMA member whole on one read, which here would
+    # take 64 MiB before the 2 MiB cap could refuse the descriptor.
     content = io.BytesIO(_zeros_zip(EXPORT_METADATA_FILENAME, method))
 
     tracemalloc.start()
@@ -1603,8 +1552,8 @@ async def test_import_assigns_game_port() -> None:
 
 
 async def test_import_reads_its_spool_only_off_the_event_loop() -> None:
-    # The import reads the request's spooled part itself (issue #3365), every
-    # read on the archive pool, so a large import stalls no other request.
+    # The import reads the request's spooled part itself, every read on the archive
+    # pool, so a large import stalls no other request.
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
         create_server=_create_server(dst_uow, dst_store),
@@ -1624,11 +1573,10 @@ async def test_import_reads_its_spool_only_off_the_event_loop() -> None:
 
 
 async def test_a_fault_reading_the_spool_fails_the_import() -> None:
-    # The import reads the request's spool (issue #3365), a file of the API's
-    # own. A fault on any one of its reads fails the import with that fault, as
-    # a storage fault, before the server row is created. The zip reader's own
-    # error handling took it for an archive that does not read: 422
-    # invalid_archive.
+    # The import reads the request's spool, a file of the API's own. A fault on any one
+    # of its reads fails the import with that fault, as a storage fault, before the
+    # server row is created, and is not taken for an archive that does not read (422
+    # invalid_archive).
     archive = _zip({EXPORT_METADATA_FILENAME: _metadata(), "world/level.dat": b"level"})
     clean = FaultingSpool(archive)
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
@@ -1658,12 +1606,11 @@ async def test_a_fault_reading_the_spool_fails_the_import() -> None:
 async def test_an_export_at_the_import_caps_imports_and_one_byte_more_does_not(
     tmp_path: Path,
 ) -> None:
-    # The upload cap follows from the decompressed and entry caps by one rule,
-    # so the export of a working set at both, in data deflate cannot shrink and
-    # under the longest names the member-name rule admits, uploads again (issue
-    # #4988). Small caps are injected; the defaults follow the same rule. One
-    # byte more is refused by the decompressed cap, before the row is created
-    # (#277): a 413 leaves no server row behind.
+    # The upload cap follows from the decompressed and entry caps by one rule, so the
+    # export of a working set at both, in data deflate cannot shrink and under the
+    # longest names the member-name rule admits, uploads again. Small caps are injected;
+    # the defaults follow the same rule. One byte more is refused by the decompressed
+    # cap, before the row is created.
     max_decompressed, max_entries = 256 * 1024, 4
     store = _storage_file_store("fs", tmp_path)
     community = CommunityId(uuid.uuid4())
@@ -1718,11 +1665,10 @@ async def test_an_export_at_the_import_caps_imports_and_one_byte_more_does_not(
 async def test_an_export_at_its_limits_imports_and_one_past_either_is_refused(
     backend: str, tmp_path: Path
 ) -> None:
-    # The descriptor is a member, so the export's limits are the import's caps
-    # less it: one file fewer than the member cap, and the byte cap less the
-    # descriptor's bytes (issue #4988). Small caps are injected into both doors
-    # and the import. At the limits the export goes ahead and imports; one file
-    # or one byte more is refused by both doors.
+    # The descriptor is a member, so the export's limits are the import's caps less it:
+    # one file fewer than the member cap, and the byte cap less the descriptor's bytes.
+    # Small caps are injected into both doors and the import. At the limits the export
+    # goes ahead and imports; one file or one byte more is refused by both doors.
     max_decompressed, max_entries = 64 * 1024, 4
     store = _storage_file_store(backend, tmp_path)
     community = CommunityId(uuid.uuid4())
@@ -1791,10 +1737,9 @@ async def test_an_export_at_its_limits_imports_and_one_past_either_is_refused(
 
 
 async def test_import_refuses_a_zip_directory_larger_than_its_members_take() -> None:
-    # Opening a zip reads its directory whole and builds an entry for each of
-    # its records (issue #4988). A directory past 2 KiB for each member the cap
-    # admits is refused before the archive is opened, though it holds no more
-    # records than the cap.
+    # Opening a zip reads its directory whole and builds an entry for each of its
+    # records. A directory past 2 KiB for each member the cap admits is refused before
+    # the archive is opened, though it holds no more records than the cap.
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, mode="w") as zf:
         for name, content in {
@@ -1835,10 +1780,10 @@ def _at_4_mib_with_keys(password_length: int) -> bytes:
 
 
 def _at_4_mib_after_a_start(past: int) -> bytes:
-    """A server.properties holding the platform keys an import gives a server
-    from ``_PORT_RANGE`` with no other server, which its first start leaves
-    ``past`` bytes past 4 MiB: it writes the same lines, 109 bytes, before and
-    after the file's other lines (issue #5050)."""
+    """A server.properties holding the platform keys an import gives a server from
+    ``_PORT_RANGE`` with no other server, which its first start leaves ``past`` bytes
+    past 4 MiB: it writes the same lines, 109 bytes, before and after the file's other
+    lines."""
 
     keys = (
         b"server-port=25565\nenable-rcon=true\nrcon.port=25575\nrcon.password="
@@ -1868,13 +1813,11 @@ def _at_4_mib_after_a_start(past: int) -> bytes:
 async def test_import_refuses_a_root_server_properties_over_4_mib(
     properties: bytes, imported: bool
 ) -> None:
-    # The publish reads the root server.properties whole and parses it, which
-    # took 32 bytes of memory for each byte of it (issue #4988). One past
-    # 4 MiB, the most the Worker reads, is refused before the row is created.
-    # So is one that the platform keys would take past it (issue #5115), and
-    # one the first start would: it writes its port and RCON lines, a
-    # 43-character password among them, before and after the file's other
-    # lines (issues #4769, #5050). One that start leaves at 4 MiB is published.
+    # One past 4 MiB, the most the Worker reads, is refused before the row is created.
+    # So is one that the platform keys would take past it, and one the first start
+    # would: it writes its port and RCON lines, a 43-character password among them,
+    # before and after the file's other lines. One that start leaves at 4 MiB is
+    # published.
     archive = _zip(
         {EXPORT_METADATA_FILENAME: _metadata(), "server.properties": properties}
     )
@@ -1905,10 +1848,9 @@ async def test_import_refuses_a_root_server_properties_over_4_mib(
 
 
 async def test_import_reads_only_the_last_of_several_root_server_properties() -> None:
-    # Members of one name are admitted, and the last one wins, as on the files
-    # upload's extract. The import parsed every root server.properties, about
-    # 1.45 s a copy at 4 MiB, and 8 GiB holds about 2,000 copies (issue #4988).
-    # It now reads and writes only the one it publishes.
+    # Members of one name are admitted, and the last one wins, as on the files upload's
+    # extract. The import parses only the one it publishes: an 8 GiB archive can hold
+    # about 2,000 copies at 4 MiB.
     buf = io.BytesIO()
     with warnings.catch_warnings():
         # zipfile warns of a duplicate name, and writes it.
@@ -1935,9 +1877,9 @@ async def test_import_reads_only_the_last_of_several_root_server_properties() ->
 
 
 async def test_import_counts_directory_members_toward_the_entry_cap() -> None:
-    # A directory member is not written, but it is a member all the same, so it
-    # counts toward the entry cap (issue #3841): two files and four directories
-    # are six members, one past the cap.
+    # A directory member is not written, but it is a member all the same, so it counts
+    # toward the entry cap: two files and four directories are six members, one past the
+    # cap.
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     archive = _zip(
         {
@@ -1963,7 +1905,7 @@ async def test_import_counts_directory_members_toward_the_entry_cap() -> None:
 
 async def test_import_zip_slip_entry_creates_no_row() -> None:
     # A zip-slip member (422) is a property of the archive and is rejected by the
-    # pre-commit validate pass, so no server row is created (#277).
+    # pre-commit validate pass, so no server row is created.
     community = uuid.uuid4()
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
@@ -2081,11 +2023,10 @@ _STARTABLE_ARCHIVE = {
     ],
 )
 async def test_an_import_whose_publish_failed_cannot_start(fail_at: str) -> None:
-    # Issue #4065: the row stands after a failed publish, but its working set
-    # is the archive as far as the publish got. A start would hydrate that, and
-    # Minecraft would generate the chunks the missing region files held. The
-    # row says its creation did not finish, so the start is refused with
-    # nothing dispatched and nothing written.
+    # The row stands after a failed publish, but its working set is the archive as far
+    # as the publish got. A start would hydrate that, and Minecraft would generate the
+    # chunks the missing region files held. The row says its creation did not finish, so
+    # the start is refused with nothing dispatched and nothing written.
     community = CommunityId(uuid.uuid4())
     uow = FakeUnitOfWork()
     store = _FailingWriteStore(fail_at)
@@ -2115,9 +2056,9 @@ async def test_an_import_whose_publish_failed_cannot_start(fail_at: str) -> None
 
 
 async def test_a_cancelled_import_cannot_start() -> None:
-    # Issue #4065: a request cancelled mid-publish raises no seed failure and
-    # answers nothing, and the process can as well die there. The row was
-    # created saying its creation had not finished, so it still says so.
+    # A request cancelled mid-publish raises no seed failure and answers nothing, and
+    # the process can as well die there. The row was created saying its creation had not
+    # finished, so it still says so.
     community = CommunityId(uuid.uuid4())
     uow = FakeUnitOfWork()
     parked = asyncio.Event()
@@ -2201,7 +2142,7 @@ async def test_a_finished_import_can_start(plugins: str | None) -> None:
     [
         pytest.param(export_import, "_parse_metadata", id="the-metadata-read"),
         pytest.param(export_import, "_archive_entries", id="the-dry-run"),
-        # The read of the entries to publish spills them (issue #3365).
+        # The read of the entries to publish spills them.
         pytest.param(
             files, "_archive_entries", id="the-read-of-the-entries-to-publish"
         ),
@@ -2210,12 +2151,11 @@ async def test_a_finished_import_can_start(plugins: str | None) -> None:
 async def test_imports_reading_together_leave_the_default_executor_free(
     monkeypatch: pytest.MonkeyPatch, module: ModuleType, reader: str
 ) -> None:
-    # An import reads the archive three times: the metadata, the dry run before
-    # the row is created, and the read of the entries to publish. A crafted
-    # archive costs as much in each, so all three run on the archive-validation
-    # pool (issue #3912): on the default executor, a few imports reading for
-    # minutes would take every worker from the fs Storage calls, the sweep and
-    # everything else that runs there.
+    # An import reads the archive three times: the metadata, the dry run before the row
+    # is created, and the read of the entries to publish. A crafted archive costs as
+    # much in each, so all three run on the archive-validation pool: on the default
+    # executor, a few such imports would take every worker from the fs Storage calls,
+    # the sweep and everything else that runs there.
     in_flight = InFlight()
     real = getattr(module, reader)
 
@@ -2252,9 +2192,6 @@ async def test_imports_reading_together_leave_the_default_executor_free(
     assert [store.files["a.txt"] for store in stores] == [
         f"world {n}".encode() for n in range(IN_FLIGHT)
     ]
-
-
-# --- plugin metadata in export/import (issue #1335) --------------------------
 
 
 def _plugin(
@@ -2354,7 +2291,6 @@ async def test_import_recreates_plugin_records_from_metadata() -> None:
     community = uuid.uuid4()
     src_id = uuid.uuid4()
 
-    # Build an export archive from a server that has a plugin.
     src_uow = FakeUnitOfWork()
     src_uow.servers.seed(
         _server(community_id=community, server_id=src_id, server_type=ServerType.FABRIC)
@@ -2372,7 +2308,6 @@ async def test_import_recreates_plugin_records_from_metadata() -> None:
         ).stream
     )
 
-    # Import the archive.
     dst_uow = FakeUnitOfWork()
     dst_store = FakeFileStore()
     imp = ImportServer(
@@ -2386,7 +2321,6 @@ async def test_import_recreates_plugin_records_from_metadata() -> None:
         content=io.BytesIO(archive),
     )
 
-    # The imported server should have the plugin record.
     imported_plugins = await dst_uow.plugins.list_for_server(server.id)
     assert len(imported_plugins) == 1
     p = imported_plugins[0]
@@ -2404,14 +2338,13 @@ async def test_import_recreates_plugin_records_from_metadata() -> None:
     assert p.side == "both"
     assert p.catalog_dependencies == plugin.catalog_dependencies
     assert p.dependencies == plugin.dependencies
-    # The id should be fresh (not the source server's id).
     assert p.id != plugin.id
     assert p.server_id == server.id
 
 
 def _modrinth_mod(*, server_id: uuid.UUID, i: int) -> ServerPlugin:
-    # A row shaped like a real Modrinth mod's: full digests, two manifest
-    # dependencies and one catalog dependency (issue #4836).
+    # A row shaped like a real Modrinth mod's: full digests, two manifest dependencies
+    # and one catalog dependency.
     name = f"example-mod-{i:02d}"
     jar = f"{name}-fabric-1.4.{i}+1.20.4.jar"
     return replace(
@@ -2439,7 +2372,7 @@ def _modrinth_mod(*, server_id: uuid.UUID, i: int) -> ServerPlugin:
 
 
 async def test_an_export_of_60_modrinth_mods_imports() -> None:
-    # Its descriptor passes 64 KiB, the cap the import had (issue #4836).
+    # Its descriptor passes 64 KiB, and is within the import's 2 MiB cap.
     community, src_id = uuid.uuid4(), uuid.uuid4()
     src_uow, src_store = FakeUnitOfWork(), FakeFileStore()
     src_uow.servers.seed(
@@ -2477,8 +2410,8 @@ async def test_an_export_of_60_modrinth_mods_imports() -> None:
 
 
 async def test_the_export_of_a_server_given_a_jar_with_a_2_mib_id_imports() -> None:
-    # The row stored the id whole, so the export's descriptor passed the
-    # import's 2 MiB cap (issue #5010).
+    # A row that stored the id whole would take the export's descriptor past the
+    # import's 2 MiB cap.
     community, src_id = uuid.uuid4(), uuid.uuid4()
     src_uow, src_store = FakeUnitOfWork(), FakeFileStore()
     src_uow.servers.seed(
@@ -2524,8 +2457,8 @@ async def test_the_export_of_a_server_given_a_jar_with_a_2_mib_id_imports() -> N
 
 @pytest.mark.parametrize("name", _ISSUE_5020_SERVERS)
 async def test_the_export_of_a_server_given_the_crafted_jars_imports(name: str) -> None:
-    # Each jar stored up to 2 MiB in one manifest field, or 20 jars 128 KB each,
-    # and the server's export passed the import's 2 MiB cap (issue #5020).
+    # Up to 2 MiB in one manifest field, or 20 jars of 128 KB each: rows that stored
+    # them whole would take the export past the import's 2 MiB cap.
     community, src_id = uuid.uuid4(), uuid.uuid4()
     src_uow, src_store = FakeUnitOfWork(), FakeFileStore()
     src_uow.servers.seed(
@@ -2576,8 +2509,7 @@ async def test_the_export_of_a_server_given_the_crafted_jars_imports(name: str) 
 
 
 async def test_import_old_archive_without_plugins_succeeds() -> None:
-    # An archive from before #1335 has no "plugins" key; import proceeds
-    # without error and has no plugin rows.
+    # An archive whose descriptor has no "plugins" key imports with no plugin rows.
     community = uuid.uuid4()
     dst_uow = FakeUnitOfWork()
     dst_store = FakeFileStore()
@@ -2594,9 +2526,6 @@ async def test_import_old_archive_without_plugins_succeeds() -> None:
     )
     imported_plugins = await dst_uow.plugins.list_for_server(server.id)
     assert imported_plugins == []
-
-
-# --- import: the name is checked first (issue #3988) ------------------------
 
 
 async def test_import_refuses_the_name_before_reading_the_archive(
@@ -2619,9 +2548,6 @@ async def test_import_refuses_the_name_before_reading_the_archive(
             content=io.BytesIO(_zip({EXPORT_METADATA_FILENAME: _metadata()})),
         )
     assert len(dst_uow.servers.by_id) == 0
-
-
-# --- import: an imported plugin's names (issue #3988) ------------------------
 
 
 def _plugin_entry(**overrides: object) -> dict[str, object]:
@@ -2679,7 +2605,7 @@ async def _imported_plugin(entry: dict[str, object]) -> ServerPlugin:
         ),
         pytest.param({"display_name": ""}, "fabric-api", id="empty"),
         pytest.param({"display_name": " \t "}, "fabric-api", id="blank"),
-        # One that renders as empty gives way the same way (issue #4002).
+        # One that renders as empty gives way the same way.
         pytest.param({"display_name": "\u200b"}, "fabric-api", id="renders-empty"),
         pytest.param(
             {"display_name": "", "filename": "a\x85b.jar"},
@@ -2707,7 +2633,7 @@ async def test_import_fits_a_missing_plugin_display_name_to_the_rule() -> None:
 
 
 async def test_import_treats_a_null_plugin_display_name_as_missing() -> None:
-    # Not the text ``None`` (issue #4002).
+    # Not the text ``None``.
     plugin = await _imported_plugin(_plugin_entry(display_name=None))
     assert plugin.display_name == "fabric-api"
 
@@ -2747,8 +2673,8 @@ def _nested(levels: int) -> object:
 @pytest.mark.parametrize(
     "entry",
     [
-        # 247 bytes, in the file name or in the path a disable renames, leave no
-        # room for the ``.disabled`` it adds (issue #4232).
+        # 247 bytes, in the file name or in the path a disable renames, leave no room
+        # for the ``.disabled`` it adds.
         pytest.param(_plugin_entry(filename="a" * 243 + ".jar"), id="filename-247"),
         pytest.param(
             _plugin_entry(rel_path="mods/" + "a" * 243 + ".jar"), id="rel-path-247"
@@ -2769,9 +2695,9 @@ def _nested(levels: int) -> object:
             {"filename": "fabric-api.jar", "display_name": "x"}, id="no-rel-path"
         ),
         pytest.param("mods/fabric-api.jar", id="not-an-object"),
-        # A plugin's file is one directly in the server's content directory
-        # (issue #4002), so a plugin row names no other path: a remove or a
-        # toggle deletes or renames the path it names.
+        # A plugin's file is one directly in the server's content directory, so a plugin
+        # row names no other path: a remove or a toggle deletes or renames the path it
+        # names.
         pytest.param(_plugin_entry(rel_path=""), id="rel-path-empty"),
         pytest.param(_plugin_entry(rel_path="."), id="rel-path-the-root"),
         pytest.param(_plugin_entry(rel_path="server.properties"), id="outside"),
@@ -2785,14 +2711,13 @@ def _nested(levels: int) -> object:
         pytest.param(_plugin_entry(rel_path="plugins/a.jar"), id="paper-dir"),
         # A lone surrogate has no UTF-8 encoding, so the row could not be stored.
         pytest.param(_plugin_entry(rel_path="mods/a\ud800b.jar"), id="rel-path-cs"),
-        # Each enum field must hold one of its values (issue #4002).
+        # Each enum field must hold one of its values.
         pytest.param(_plugin_entry(loader_type="shader"), id="loader-type"),
         pytest.param(_plugin_entry(source="curseforge"), id="source"),
         pytest.param(_plugin_entry(side="neither"), id="side"),
         pytest.param(_plugin_entry(side=None), id="side-null"),
-        # Every other string is stored as it is, so it must be one that can be
-        # (issue #4002): no NUL, which no stored text may carry, and no lone
-        # surrogate, at any depth.
+        # Every other string is stored as it is, so it must be one that can be: no NUL,
+        # which no stored text may carry, and no lone surrogate, at any depth.
         pytest.param(_plugin_entry(description="a\x00b"), id="nul"),
         pytest.param(_plugin_entry(mod_identifier="a\ud800"), id="cs"),
         pytest.param(_plugin_entry(provides=["a\x00"]), id="nul-in-a-list"),
@@ -2806,8 +2731,8 @@ def _nested(levels: int) -> object:
             id="nul-in-a-key",
         ),
         pytest.param(_plugin_entry(source_project_id=5), id="not-a-string"),
-        # A catalog id goes into the catalog's URL, so one longer than any
-        # catalog route takes refuses the entry (issue #5108).
+        # A catalog id goes into the catalog's URL, so one longer than any catalog route
+        # takes refuses the entry.
         pytest.param(
             _plugin_entry(source="modrinth", source_project_id="a" * 65),
             id="source-project-id-65",
@@ -2822,12 +2747,11 @@ def _nested(levels: int) -> object:
             ),
             id="dependency-project-id-65",
         ),
-        # A JSON field nests at most 8 levels (issue #4332).
+        # A JSON field nests at most 8 levels.
         pytest.param(
             _plugin_entry(dependencies=[{"a": _nested(7)}]), id="nests-9-levels"
         ),
-        # Each JSON field is a list of what the plugin validation reads in it
-        # (issue #4504).
+        # Each JSON field is a list of what the plugin validation reads in it.
         pytest.param(_plugin_entry(dependencies="a"), id="dependencies-a-string"),
         pytest.param(_plugin_entry(dependencies=[1]), id="dependencies-of-numbers"),
         pytest.param(_plugin_entry(provides=5), id="provides-a-number"),
@@ -2835,8 +2759,7 @@ def _nested(levels: int) -> object:
         pytest.param(
             _plugin_entry(catalog_dependencies=5), id="catalog-dependencies-a-number"
         ),
-        # ...and provided_versions an object of the lists of versions it
-        # compares (#4743, #4745).
+        # ...and provided_versions an object of the lists of versions it compares.
         pytest.param(_plugin_entry(provided_versions=["a"]), id="versions-a-list"),
         pytest.param(
             _plugin_entry(provided_versions={"a": [1]}), id="versions-of-numbers"
@@ -2878,8 +2801,8 @@ async def test_import_refuses_an_unsafe_plugin_entry(entry: object) -> None:
     assert dst_store.files == {}
 
 
-# A plugin row's file is a jar, the name the Files tab leaves to the Plugin API
-# alone, so a ``rel_path`` that names no jar refuses the import (issue #4504).
+# A plugin row's file is a jar, the name the Files tab leaves to the Plugin API alone,
+# so a ``rel_path`` that names no jar refuses the import.
 @pytest.mark.parametrize("rel_path", ["plugins/Foo.zip", "plugins/Foo"])
 async def test_import_refuses_a_plugin_rel_path_that_names_no_jar(
     rel_path: str,
@@ -2910,8 +2833,8 @@ async def test_import_refuses_a_plugin_rel_path_that_names_no_jar(
 
 
 async def test_import_refuses_metadata_nested_deeper_than_the_parser_goes() -> None:
-    # ``json.loads`` raises RecursionError at about 10,000 levels (issue #4332).
-    # 40,000 bytes of brackets, under the metadata cap.
+    # ``json.loads`` raises RecursionError for these 40,000 bytes of brackets, under the
+    # metadata cap.
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
         create_server=_create_server(dst_uow, dst_store),
@@ -2932,8 +2855,8 @@ async def test_import_refuses_metadata_nested_deeper_than_the_parser_goes() -> N
 
 
 async def test_import_refuses_two_plugin_entries_with_one_rel_path() -> None:
-    # The second row would break UNIQUE(server_id, rel_path) after the server
-    # row had committed (issue #4002), so the entries are refused before it.
+    # The second row would break UNIQUE(server_id, rel_path) after the server row had
+    # committed, so the entries are refused before it.
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
         create_server=_create_server(dst_uow, dst_store),
@@ -2960,8 +2883,7 @@ async def test_import_refuses_two_plugin_entries_with_one_rel_path() -> None:
 
 
 async def test_import_refuses_plugin_entries_on_a_server_type_without_plugins() -> None:
-    # A vanilla server has no content directory, so no plugin entry names a
-    # file in it (issue #4002).
+    # A vanilla server has no content directory, so no plugin entry names a file in it.
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
     imp = ImportServer(
         create_server=_create_server(dst_uow, dst_store),
@@ -3034,8 +2956,8 @@ async def test_import_takes_a_plugin_entry_as_exported(
 
 
 async def test_an_imported_plugin_row_keeps_at_most_128_dependency_entries() -> None:
-    # The descriptor's entries are not parsed from a jar, so a crafted one
-    # stored all 3,189, which validation then evaluated (issue #4994).
+    # The descriptor's entries are not parsed from a jar, so a crafted one can list more
+    # than the parse of a jar keeps.
     dependencies = [
         {"mod_identifier": f"dep-{i}", "version_range": "", "required": True}
         for i in range(3189)
@@ -3049,9 +2971,9 @@ async def test_an_imported_plugin_row_keeps_at_most_128_dependency_entries() -> 
 
 
 async def test_an_imported_entry_with_a_mod_id_past_the_cap_has_no_manifest() -> None:
-    # An install of a jar whose id is past the cap stores no manifest field, so
-    # its row names no conflict and provides nothing; nor does the import of its
-    # entry (issue #5010). Its catalog fields are not the manifest's.
+    # An install of a jar whose id is past the cap stores no manifest field, so its row
+    # names no conflict and provides nothing; nor does the import of its entry. Its
+    # catalog fields are not the manifest's.
     plugin = await _imported_plugin(
         _plugin_entry(
             mod_identifier="a" * 129,
@@ -3082,9 +3004,9 @@ async def test_an_imported_entry_with_a_mod_id_past_the_cap_has_no_manifest() ->
 
 
 async def test_a_plugin_imported_at_the_name_bound_can_be_disabled() -> None:
-    # 246 bytes, the longest name the plugin rule admits, so the disabled file's
-    # is 255 (issue #4232). The export of the disabled plugin, whose ``rel_path``
-    # carries the suffix, imports again.
+    # 246 bytes, the longest name the plugin rule admits, so the disabled file's is 255.
+    # The export of the disabled plugin, whose ``rel_path`` carries the suffix, imports
+    # again.
     community = CommunityId(uuid.uuid4())
     filename = "a" * 242 + ".jar"
     path = f"mods/{filename}"
@@ -3133,9 +3055,6 @@ async def test_a_plugin_imported_at_the_name_bound_can_be_disabled() -> None:
     assert plugin.filename == filename
     assert plugin.rel_path == f"{path}.disabled"
     assert plugin.enabled is False
-
-
-# --- import: Bedrock port allocation on Geyser detection (issue #1551) -------
 
 
 async def _export_archive(
@@ -3228,11 +3147,10 @@ async def test_import_geyser_without_gate_leaves_port_unset() -> None:
 
 
 async def test_import_geyser_exhausted_bedrock_window_is_seed_failed() -> None:
-    # Window exhaustion during the plugin-metadata import is a post-commit
-    # failure (the server row and its working set already committed): it reuses
-    # the #243/#252 seed-failure posture rather than the install paths' distinct
-    # ``bedrock_port_range_exhausted``, since -- unlike an install-time abort --
-    # a row already exists here.
+    # Window exhaustion during the plugin-metadata import is a post-commit failure (the
+    # server row and its working set already committed): it is the seed failure rather
+    # than the install paths' distinct ``bedrock_port_range_exhausted``, since -- unlike
+    # an install-time abort -- a row already exists here.
     community = uuid.uuid4()
     archive = await _export_archive(community=community, mod_identifier="Geyser-Spigot")
 
@@ -3262,18 +3180,17 @@ async def test_import_geyser_exhausted_bedrock_window_is_seed_failed() -> None:
     [server] = [s for s in dst_uow.servers.by_id.values() if s.name.value == "imported"]
     assert server.bedrock_port is None
     assert dst_uow.commits == 2
-    # The working set is whole, so the server can start (issue #4065); only its
-    # plugin rows are missing.
+    # The working set is whole, so the server can start; only its plugin rows are
+    # missing.
     assert server.creation_incomplete is False
 
 
 async def test_import_geyser_port_racer_is_seed_failed() -> None:
-    # A concurrent allocation racer hitting the UNIQUE(bedrock_port) backstop
-    # (issue #1550: the adapter translates the constraint violation to
-    # PortAlreadyTakenError at the UPDATE execute site) maps to the same
-    # post-commit seed-failure posture as exhaustion -- 503 ``seed_failed``,
-    # never an unmapped 500 -- since the server row is already committed here,
-    # unlike the install paths' pre-commit 409 ``bedrock_port_taken``.
+    # A concurrent allocation racer hitting the UNIQUE(bedrock_port) backstop (the
+    # adapter translates the constraint violation to PortAlreadyTakenError at the UPDATE
+    # execute site) is the same post-commit seed failure as exhaustion -- 503
+    # ``seed_failed``, never an unmapped 500 -- since the server row is already
+    # committed here, unlike the install paths' pre-commit 409 ``bedrock_port_taken``.
     class _RacerServerRepository(FakeServerRepository):
         # On this path ``update`` is called only by the Bedrock allocation write
         # (CreateServer uses ``add``), so raising here models the backstop firing.
@@ -3304,9 +3221,6 @@ async def test_import_geyser_port_racer_is_seed_failed() -> None:
     assert dst_uow.commits == 2
     [server] = dst_uow.servers.by_id.values()
     assert server.creation_incomplete is False
-
-
-# --- import: lost-update protection (issue #1587) ----------------------------
 
 
 async def test_import_geyser_does_not_clobber_concurrent_patch() -> None:
@@ -3350,9 +3264,7 @@ async def test_import_geyser_does_not_clobber_concurrent_patch() -> None:
     )
 
     stored = dst_uow.servers.by_id[server.id]
-    # The concurrent PATCH's config must survive the plugin import.
     assert stored.config == patched_config
-    # The Bedrock port must still be allocated.
     assert stored.bedrock_port == 19132
     # The returned server must carry the current state (API response fidelity):
     # __call__ returns the re-fetched entity, not the stale create-time snapshot.
@@ -3361,13 +3273,8 @@ async def test_import_geyser_does_not_clobber_concurrent_patch() -> None:
 
 
 async def test_import_plugins_takes_lifecycle_lock() -> None:
-    """_import_plugins runs inside the per-server lifecycle lock.
-
-    Mirrors the InstallPlugin / RemovePlugin lock-adoption tests: a recording
-    FakeLifecycleLock asserts the lock is acquired and released for the
-    imported server's id. The hold is the one the composed CreateServer takes
-    (issue #4045).
-    """
+    """_import_plugins runs inside the per-server lifecycle lock: the hold the composed
+    CreateServer takes."""
 
     community = uuid.uuid4()
     archive = await _export_archive(community=community, mod_identifier="Geyser-Spigot")
@@ -3375,10 +3282,9 @@ async def test_import_plugins_takes_lifecycle_lock() -> None:
     dst_uow = FakeUnitOfWork()
     dst_store = FakeFileStore()
     lock = FakeLifecycleLock()
-    # One timeline for the lock and the plugin-row insert (issue #2546): the
-    # rows are re-created inside the hold so a concurrent PATCH's whole-entity
-    # write-back cannot clobber them (issue #1587). Asserting only
-    # [acquire, release] cannot see the insert land between them.
+    # One timeline for the lock and the plugin-row insert: the rows are re-created
+    # inside the hold so a concurrent PATCH's whole-entity write-back cannot clobber
+    # them. Asserting only [acquire, release] cannot see where the insert lands.
     dst_uow.plugins.events = lock.events
     imp = ImportServer(
         create_server=replace(_create_server(dst_uow, dst_store), lifecycle_lock=lock),
@@ -3404,10 +3310,10 @@ async def test_import_plugins_takes_lifecycle_lock() -> None:
 
 
 async def test_import_plugins_that_lost_the_lock_commits_no_plugin_rows() -> None:
-    # The plugin rows (and a Geyser's port) are committed under the lifecycle
-    # lock, which can be lost before the commit (issue #3927). The server
-    # already exists by then, so the loss is the seed failure the port errors
-    # are: a retry would only meet the name the first attempt took.
+    # The plugin rows (and a Geyser's port) are committed under the lifecycle lock,
+    # which can be lost before the commit. The server already exists by then, so the
+    # loss is the seed failure the port errors are: a retry would only meet the name the
+    # first attempt took.
     community = uuid.uuid4()
     archive = await _export_archive(community=community, mod_identifier="Geyser-Spigot")
 
@@ -3442,10 +3348,10 @@ async def test_import_plugins_that_lost_the_lock_commits_no_plugin_rows() -> Non
 
 
 async def test_import_publishes_inside_the_lock_its_create_took() -> None:
-    # Issue #4045: each member's write publishes on its own, so a start admitted
-    # mid-publish would hydrate the archive half-written. The publish runs in
-    # the hold the composed CreateServer took before its row committed, with no
-    # release in between, and confirms the lock before each write (#3927).
+    # Each member's write publishes on its own, so a start admitted mid-publish would
+    # hydrate the archive half-written. The publish runs in the hold the composed
+    # CreateServer took before its row committed, with no release in between, and
+    # confirms the lock before each write.
     community = uuid.uuid4()
     dst_uow = FakeUnitOfWork()
     dst_store = FakeFileStore()
@@ -3487,11 +3393,10 @@ async def test_import_publishes_inside_the_lock_its_create_took() -> None:
 async def test_import_reads_its_entries_before_the_lock_and_the_row(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The read of the entries to publish can wait for the archive-validation
-    # pool (issue #3912), so it runs before the creation takes the lifecycle
-    # lock and its pooled connection (issue #4045), and a failure of it leaves
-    # no row. Each read of the entries notes how far the lock's timeline had got
-    # when it finished.
+    # The read of the entries to publish can wait for the archive-validation pool, so it
+    # runs before the creation takes the lifecycle lock and its pooled connection, and a
+    # failure of it leaves no row. Each read of the entries notes how far the lock's
+    # timeline had got when it finished.
     community = uuid.uuid4()
     dst_uow = FakeUnitOfWork()
     dst_store = FakeFileStore()
@@ -3503,7 +3408,7 @@ async def test_import_reads_its_entries_before_the_lock_and_the_row(
         yield from _archive_entries(*args, **kwargs)
         reads_done_at.append(len(lock.events))
 
-    # The dry run, and the read that spills the entries (issue #3365).
+    # The dry run, and the read that spills the entries.
     monkeypatch.setattr(export_import, "_archive_entries", entries)
     monkeypatch.setattr(files, "_archive_entries", entries)
     imp = ImportServer(
@@ -3524,8 +3429,8 @@ async def test_import_reads_its_entries_before_the_lock_and_the_row(
 
 
 async def test_import_that_lost_the_lock_before_its_publish_writes_no_member() -> None:
-    # A lock lost after the seed stops the publish before its first member's
-    # write (issue #3927); the row stands, so it is the seed failure.
+    # A lock lost after the seed stops the publish before its first member's write; the
+    # row stands, so it is the seed failure.
     community = uuid.uuid4()
     dst_uow = FakeUnitOfWork()
     dst_store = FakeFileStore()
@@ -3551,14 +3456,10 @@ async def test_import_that_lost_the_lock_before_its_publish_writes_no_member() -
     assert len(dst_uow.servers.by_id) == 1
 
 
-# --- no directory at the root server.properties path (issue #2869) ---------
-#
-# Import is the sixth door to the directory #2812 describes, and the only one
-# that runs on a server with no working set to compare against: the archive
-# publishes verbatim, so a member named ``server.properties/x`` would stand a
-# DIRECTORY where the platform publishes a file. Same refusal the other five
-# give -- 422 ``platform_managed_path`` -- raised in the pre-commit validate
-# pass, so a hostile archive leaves NO server row behind (the #277 posture).
+# The archive publishes verbatim, so a member named ``server.properties/x`` would stand
+# a DIRECTORY where the platform publishes a file. It is refused as the files-API doors
+# refuse it, 422 ``platform_managed_path``, in the pre-commit validate pass, so a
+# hostile archive leaves NO server row behind.
 
 
 async def test_import_member_under_root_properties_creates_no_row() -> None:
@@ -3583,8 +3484,7 @@ async def test_import_member_under_root_properties_creates_no_row() -> None:
             content=io.BytesIO(archive),
         )
     assert caught.value.reason == "platform_managed_path"
-    # Refused BEFORE the row is created, like every other archive property
-    # (zip-slip / size / entry count): no row, nothing written (#277).
+    # Refused BEFORE the row is created: no row, nothing written.
     assert len(dst_uow.servers.by_id) == 0
     assert dst_store.files == {}
 
@@ -3615,8 +3515,6 @@ async def test_import_member_under_a_nested_properties_dir_is_published() -> Non
     assert dst_store.files["backups/server.properties/notes.txt"] == b"X"
 
 
-# --- the generation marker's name is reserved at the root (issue #3433) -----
-#
 # ``.mcsd_generation`` is the Worker's generation marker. A member at that root
 # name -- or under it, or carrying its prefix -- would publish a Worker-private
 # entry into the new server's store, and as a directory it fails every hydrate.
@@ -3723,13 +3621,11 @@ async def test_import_member_under_a_nested_marker_name_is_published() -> None:
     assert dst_store.files["world/.mcsd_generation"] == b"X"
 
 
-# --- the member-name rule (issue #3973) -------------------------------------
-#
-# An import publishes every member as a name of the new working set, so a member
-# the Worker could not snapshot, or a name no backend can hold, is refused in the
-# pre-commit validate pass and no row is left behind. The characters a files-API
-# door refuses are not refused here: an export carries whatever names its working
-# set held, and importing it again must take them.
+# An import publishes every member as a name of the new working set, so a member the
+# Worker could not snapshot, or a name no backend can hold, is refused in the pre-commit
+# validate pass and no row is left behind. Of the characters a files-API door refuses,
+# only the control characters no write can name are refused here: an export carries
+# whatever names its working set held, and importing it again must take them.
 
 
 def _deep(directories: int) -> str:

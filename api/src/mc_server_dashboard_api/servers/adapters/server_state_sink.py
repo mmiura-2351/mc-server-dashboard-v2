@@ -2,30 +2,27 @@
 
 The control-plane event path (the gRPC servicer, a fleet adapter) reconciles
 authoritative *server* state from worker reports — observed-state caching on a
-``StatusChange``, observed=unknown on disconnect (FR-WRK-4), and the
-running-server tally that rebuilds a reconnected worker's placement load (epic #7
-obligation). The servicer depends on the fleet-domain Port; this adapter fulfils
-it against the servers repository, opening its own transaction per call from the
-injected session factory (the servicer has no request-scoped UnitOfWork).
+``StatusChange``, observed=unknown on disconnect (FR-WRK-4), a working set reported
+torn, and the running-server tally that rebuilds a reconnected worker's placement load.
+The servicer depends on the fleet-domain Port; this adapter fulfils it against the
+servers repository, opening its own transaction per call from the injected session
+factory (the servicer has no request-scoped UnitOfWork).
 
 This is an adapter-layer composition across contexts: a fleet Port implemented
 with the servers repository. The servers *domain*/*application* never reach into
 fleet (import-linter); only this edge module bridges the two.
 
-It is also where the Bedrock relay tunnel lifecycle is driven (issue #1544): a
-``StatusChange`` report is the API's one authoritative signal that a server's
-observed state changed, so it is the natural single hook for both directions —
-``OpenBedrockTunnel`` when a Bedrock-enabled server's freshest known state is
-``running``, ``CloseBedrockTunnel`` for every other freshest known state
-(starting/stopping/stopped/restarting/crashed, and unknown once a Worker could
-report it, issue #2474). Gating on "freshest known"
-(the repository's existing monotonic write guard, issue #216) matters here: an
-out-of-order/stale report must not flip the tunnel the wrong way.
+It is also where a report drives the Bedrock relay tunnel — ``OpenBedrockTunnel`` when a
+Bedrock-enabled server's freshest known state is ``running``, ``CloseBedrockTunnel`` for
+every other state a Worker reports
+(starting/stopping/stopped/restarting/crashed/unknown). The lifecycle use cases drive it
+through :class:`BedrockTunnelSyncer` for the ``running`` and ``stopped`` they write
+themselves. Gating on "freshest known" (the repository's monotonic write guard) matters
+here: an out-of-order/stale report must not flip the tunnel the wrong way.
 
-Both writes here also relay the change to live subscribers (FR-MON-1, issue
-#3212): the repository stages a status event per changed row and this adapter
-publishes them right after its commit, the same seam the unit of work uses for
-the API-side writes.
+The writes here also relay the change to live subscribers (FR-MON-1): the repository
+stages a status event per changed row and this adapter publishes them right after its
+commit, the same seam the unit of work uses for the API-side writes.
 """
 
 from __future__ import annotations
@@ -70,10 +67,10 @@ _LIVE = (ObservedState.STARTING, ObservedState.RUNNING, ObservedState.STOPPING)
 def _parse_id(value: str, *, kind: str) -> uuid.UUID | None:
     """Parse an id the seam guarantees is a UUID, logging loudly on failure.
 
-    Worker ids are enforced to be UUIDs at registration (issue #99) and server
-    ids are DB-issued UUIDs, so a value that fails to parse here is an invariant
-    violation at the control-plane seam. It is logged at ERROR (not silently
-    skipped) so the broken bridging surfaces instead of dropping reports.
+    Worker ids are enforced to be UUIDs at registration and server ids are DB-issued
+    UUIDs, so a value that fails to parse here is an invariant violation at the
+    control-plane seam. It is logged at ERROR (not silently skipped) so the broken
+    bridging surfaces instead of dropping reports.
     """
 
     try:
@@ -103,17 +100,16 @@ class ServersServerStateSink(ServerStateSink):
     ) -> None:
         self._session_factory = session_factory
         self._clock = clock
-        # The operator's ``memory_limit.max_mb``: a server with no limit of its
-        # own (issue #4772), or with one above it (issue #5042), counts at it in
-        # the committed-memory tally, as its placement counted it. ``None``: no
-        # ceiling, so a server with no limit counts 0.
+        # The operator's ``memory_limit.max_mb``: a server with no limit of its own, or
+        # with one above it, counts at it in the committed-memory tally, as its
+        # placement counted it. ``None``: no ceiling, so a server with no limit counts
+        # 0.
         self._max_memory_limit_mb = max_memory_limit_mb
-        # Where a ``running`` report that adopts a live instance is recorded
-        # (issue #4728). Production wires the real recorder; left unset, nothing
-        # is recorded.
+        # Where a ``running`` report that adopts a live instance is recorded. Production
+        # wires the real recorder; left unset, nothing is recorded.
         self._audit = audit if audit is not None else NullAuditRecorder()
-        # Stops a live instance on a Worker that does not own its stopped
-        # server (issue #3740). Left unset, no such stop is sent.
+        # Stops a live instance on a Worker that does not own its stopped server. Left
+        # unset, no such stop is sent.
         self._stop_control_plane = stop_control_plane
         # Those stops in flight, at most one per Worker and server; each entry
         # also holds its task until the task ends.
@@ -122,11 +118,10 @@ class ServersServerStateSink(ServerStateSink):
         # caller that never lands a write (the parse-failure guards): a write
         # that would commit without it raises ``StatusEventsNotWiredError``.
         self._real_time_events = real_time_events
-        # Bedrock tunnel dispatch (issue #1544). Optional so a caller that does
-        # not care about the Bedrock relay path (e.g. a unit test exercising
-        # only the parse-failure guards) need not supply it; left unset,
-        # record_observed_state's bedrock sync is a no-op. The process-wide
-        # syncer, shared with the lifecycle Port (issue #1602) and the relay's
+        # Bedrock tunnel dispatch. Optional so a caller that does not care about the
+        # Bedrock relay path (e.g. a unit test exercising only the parse-failure guards)
+        # need not supply it; left unset, record_observed_state's bedrock sync is a
+        # no-op. The process-wide syncer, shared with the lifecycle Port and the relay's
         # reopen, so that all of them take its per-server lock.
         self._syncer = bedrock_tunnel_syncer
 
@@ -151,19 +146,17 @@ class ServersServerStateSink(ServerStateSink):
             repo = SqlAlchemyServerRepository(session)
             server = await repo.get_by_id(ServerId(parsed))
             if server is None:
-                # A deleted server is stopped for good, so its live instance
-                # gets the stop an unassigned stopped server's does (issue
-                # #4802).
+                # A deleted server is stopped for good, so its live instance gets the
+                # stop an unassigned stopped server's does.
                 if observed in _LIVE:
                     self._stop_stray(WorkerId(parsed_worker), ServerId(parsed))
                 return False
-            # Ownership guard: only the server's currently assigned worker may
-            # write its observed state. A report from any other worker (stale or
-            # misrouted) is dropped with a warning, not applied (defense-in-depth).
-            # This snapshot check is diagnostic only — the authoritative check is
-            # the expected_worker condition inside the guarded UPDATE below
-            # (issue #1708), which cannot be raced by a reassignment committing
-            # after this read.
+            # Ownership guard: only the server's currently assigned worker may write its
+            # observed state. A report from any other worker (stale or misrouted) is
+            # dropped with a warning, not applied (defense-in-depth). This snapshot
+            # check is diagnostic only — the authoritative check is the expected_worker
+            # condition inside the guarded UPDATE below, which cannot be raced by a
+            # reassignment committing after this read.
             if server.assigned_worker_id != WorkerId(parsed_worker):
                 _LOG.warning(
                     "dropping status report from non-owning worker",
@@ -180,24 +173,19 @@ class ServersServerStateSink(ServerStateSink):
                 if server.desired_state is DesiredState.STOPPED and observed in _LIVE:
                     self._stop_stray(WorkerId(parsed_worker), ServerId(parsed))
                 return False
-            # The sink NEVER unassigns from a status report (issue #847). The old
-            # #217 sink-unassign (clear the assignment when the owning worker
-            # reports stopped under desired=stopped) raced the final-snapshot
-            # window: post-#847 the worker is STILL the owner while the final
-            # snapshot uploads, so its terminal StatusChange(stopped) passed the
-            # ownership guard above and released the assignment milliseconds into a
-            # snapshot that can last minutes — reopening the stop->re-place
-            # generation race the #847 hold exists to close. The stop flow now owns
-            # the unassign end-to-end: StopServer clears the assignment only AFTER
-            # the final snapshot settles, and the reconciler's stale-stop arm
+            # The sink NEVER unassigns from a status report. The worker is still the
+            # owner while a stop's final snapshot uploads, so its terminal
+            # StatusChange(stopped) passes the ownership guard above; a release here
+            # would land milliseconds into a snapshot that can last minutes, and open
+            # the stop->re-place generation race the held assignment closes. The stop
+            # flow owns the unassign end-to-end: StopServer clears the assignment only
+            # AFTER the final snapshot settles, and the reconciler's stale-stop arm
             # recovers a row left wedged at (stopped, stopped, assigned) by a
-            # crash/timeout mid-window (the deliberate replacement for #217's
-            # recovery). So this sink only caches the observed state.
+            # crash/timeout mid-window. So this sink only caches the observed state.
             #
-            # A ``running`` write that lands clears the row's
-            # ``awaiting_hydrate``, and when it was set, the report adopts the
-            # instance (issue #4728, ``adoption_event``). Read under the row's
-            # lock, so it is the mark the write clears.
+            # A ``running`` write that lands clears the row's ``awaiting_hydrate``, and
+            # when it was set, the report adopts the instance (``adoption_event``). Read
+            # under the row's lock, so it is the mark the write clears.
             awaiting_hydrate = (
                 observed is ObservedState.RUNNING
                 and await repo.lock_awaiting_hydrate(ServerId(parsed))
@@ -205,17 +193,17 @@ class ServersServerStateSink(ServerStateSink):
             applied = await repo.record_observed_state(
                 ServerId(parsed),
                 observed,
-                # Stamped as the servicer read the report (issue #4118), not
-                # now: a report of a session a newer one has replaced can be
-                # here still, and stamped now it would land as the freshest.
+                # Stamped as the servicer read the report, not now: a report of a
+                # session a newer one has replaced can be here still, and stamped now it
+                # would land as the freshest.
                 observed_at,
                 unassign=False,
-                # Assert the reporting worker inside the UPDATE's WHERE (issue
-                # #1708): a stop-unassign + re-place to another worker committing
-                # between the snapshot read above and this write must drop this
-                # report instead of overwriting the new owner's state. Zero rows
-                # matched -> applied=False, which also skips the Bedrock tunnel
-                # sync below (a dropped write must not flip the tunnel).
+                # Assert the reporting worker inside the UPDATE's WHERE: a stop-unassign
+                # + re-place to another worker committing between the snapshot read
+                # above and this write must drop this report instead of overwriting the
+                # new owner's state. Zero rows matched -> applied=False, which also
+                # skips the Bedrock tunnel sync below (a dropped write must not flip the
+                # tunnel).
                 expected_worker=WorkerId(parsed_worker),
                 detail=detail,
                 # The servicer maps the wire enum onto these names, "" for an
@@ -241,8 +229,8 @@ class ServersServerStateSink(ServerStateSink):
             return applied
 
     def _stop_stray(self, worker_id: WorkerId, server_id: ServerId) -> None:
-        """Stop the live instance ``worker_id`` reports of a stopped server it
-        does not own (issue #3740), or of a deleted server (issue #4802).
+        """Stop the live instance ``worker_id`` reports of a stopped server it does not
+        own, or of a deleted server.
 
         Nothing else would: the guard drops its reports, and the reconciler
         acts only through the assigned Worker. The row, if any, is left as it
@@ -291,25 +279,23 @@ class ServersServerStateSink(ServerStateSink):
     async def mark_worker_servers_unknown(
         self, *, worker_id: str, observed_at: dt.datetime | None = None
     ) -> None:
-        # Stamped before any await (issue #4092): the caller has just found the
-        # Worker's session current, or passes that session's end, so every
-        # report of a newer session is stamped after this, and the write leaves
-        # it however late it lands.
+        # Stamped before any await: the caller has just found the Worker's session
+        # current, or passes that session's end, so every report of a newer session is
+        # stamped after this, and the write leaves it however late it lands.
         if observed_at is None:
             observed_at = self._clock.now()
         parsed = _parse_id(worker_id, kind="worker_id")
         if parsed is None:
             return
         # A worker disconnect deliberately does NOT invalidate any Bedrock tunnel
-        # credential (issue #1544). The tunnel is a worker-initiated QUIC
-        # connection independent of the control-plane stream: a control-plane blip
-        # (the trigger for this call) must not tear down a still-healthy tunnel,
-        # and the worker redials with the SAME token on reconnect (#1546), which
-        # the whole-lifetime token validity in BedrockTunnelTable is built for. A
-        # credential rotates on a genuine stop/crash (an observed-state leave
-        # of running -> CloseBedrockTunnel), never on a mere disconnect. An API
-        # restart loses every credential; the new process mints new ones, which
-        # the Worker takes without dropping a live tunnel.
+        # credential. The tunnel is a worker-initiated QUIC connection independent of
+        # the control-plane stream: a control-plane blip (the trigger for this call)
+        # must not tear down a still-healthy tunnel, and the worker redials with the
+        # SAME token on reconnect, which the whole-lifetime token validity in
+        # BedrockTunnelTable is built for. A credential rotates on a genuine stop/crash
+        # (an observed-state leave of running -> CloseBedrockTunnel), never on a mere
+        # disconnect. An API restart loses every credential; the new process mints new
+        # ones, which the Worker takes without dropping a live tunnel.
         async with self._session_factory() as session:
             repo = SqlAlchemyServerRepository(session)
             await repo.mark_worker_servers_unknown(WorkerId(parsed), observed_at)
@@ -346,10 +332,9 @@ class ServersServerStateSink(ServerStateSink):
 
     async def existing_server_ids(self, *, server_ids: list[str]) -> set[str]:
         # Unparseable (non-UUID) IDs are treated as existing so the caller never
-        # classifies them as deleted. The Worker advertises only UUID-named
-        # scratch dirs (issue #3395), so one arriving here is an invariant
-        # violation; were it a safety copy like "<id>.bak", misclassifying it
-        # would cause the worker to RemoveAll it (issue #924 review).
+        # classifies them as deleted. The Worker advertises only UUID-named scratch
+        # dirs, so one arriving here is an invariant violation; were it a safety copy
+        # like "<id>.bak", misclassifying it would cause the worker to RemoveAll it.
         unparseable: set[str] = set()
         valid: list[uuid.UUID] = []
         for sid in server_ids:

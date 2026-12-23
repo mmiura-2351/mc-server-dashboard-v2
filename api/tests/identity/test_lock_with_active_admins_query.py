@@ -1,21 +1,19 @@
 """Verify the SQL shape of ``lock_with_active_admins``.
 
 The query locks the active admins' and the target's ``user`` rows to serialize
-concurrent last-admin guards (#260, #3239).  For correctness two properties
-matter:
+concurrent last-admin guards. Two properties matter:
 
 **ORDER BY id** — all transactions acquire row locks in the same deterministic
 order, preventing deadlocks when Postgres chooses different scan orders for
-concurrent plans (#2226, same class as #2149).
+concurrent plans.
 
 **FOR NO KEY UPDATE** — strong enough to serialize the guards with each other
 and with every write of those rows, without blocking the ``FOR KEY SHARE`` of a
 foreign-key check on an insert that references the user (a token rotation),
 which would otherwise deadlock with the guard's token revocation.
 
-This is a single-table query, so no ``OF`` clause is needed to scope the lock.
-The invariant is a safety property of the query itself, so we assert on the
-compiled SQL rather than on end-to-end behavior.
+Both are properties of the query itself, so these tests assert on the compiled
+SQL.
 """
 
 from __future__ import annotations

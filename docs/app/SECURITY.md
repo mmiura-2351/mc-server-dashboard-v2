@@ -119,8 +119,7 @@ the caller to re-supply their current password, verified against the stored hash
 before the action proceeds: password change (`PUT /users/me/password`, the
 `current_password` field) and account deletion (`DELETE /users/me`, the
 `password` field). A wrong current password returns the same uniform
-`401 invalid_credentials` that login returns — never a distinct "wrong password"
-signal — so neither endpoint can be used as a password-confirmation oracle. This
+`401 invalid_credentials` that login returns. This
 re-auth check sits behind a valid access token and is therefore *not* fed into
 the Section 2 brute-force counters (those defend the unauthenticated login
 surface against username enumeration).
@@ -269,8 +268,7 @@ rows in the shared table are not pruned before their wider window elapses:
   [`CONFIGURATION.md`](CONFIGURATION.md) Section 7.2), independent of any login.
   This closes the gap the on-success trigger leaves: a failures-only attack
   against an account that never logs in would otherwise grow the table unbounded.
-  The loop drives only the database, so it runs on every API process regardless of
-  the control plane.
+  The loop drives only the database, so it runs regardless of the control plane.
 
 `account_lockout` has no TTL and no prune, and its size follows the names
 attempted, not the accounts. A name gets a row, keyed on the name folded with
@@ -502,17 +500,33 @@ Everywhere else a route's dependencies run before any of its body is read:
   (`POST /api/data-plane/communities/{c}/servers/{s}/snapshot`), which reads its
   body itself, after its Worker-credential dependency has passed;
 - every route that declares no body: every `GET` and `HEAD` route, the
-  data-plane hydrate among them, and the writes that take none, such as a
-  server's start and stop;
+  data-plane hydrate among them (a body on those is refused before the route,
+  below), and the writes that take none, such as a server's start and stop;
 - an upload route sent a request whose `Content-Type` is not
   `multipart/form-data`: the route class leaves its body unread.
 
 There, on a route that requires a credential, a request without a valid one
 gets the 401 before any of its body is read for the route, whatever length it
 declares or sends, and never the 413 `credential_required_for_body` below. The
-snapshot route answers `401 worker_credential_rejected` even to a length past
-its own 50 GiB cap. The unread body is then read and dropped, or the connection
-closes, as after any early answer (the last item below).
+one exception is a `GET` or `HEAD` that carries a body, which gets the 413 of the
+next paragraph instead. The snapshot route answers
+`401 worker_credential_rejected` even to a length past its own 50 GiB cap. The
+unread body is then read and dropped, or the connection closes, as after any
+early answer (the last item below).
+
+A `GET`, `HEAD` or `OPTIONS` request that carries a body is answered
+`413 request_too_large` by the body-limit middleware before any route runs, so
+before that 401 and with or without a credential, and the connection closes once
+the answer is sent. A `Content-Length` above zero is refused with none of the
+body read. A body sent with `Transfer-Encoding` is read until its first bytes
+and refused there: at most one message from the ASGI server, which holds what
+the server had buffered and can join several HTTP chunks. If it ends without
+any, the request is answered as one without a body: a proxy in front can
+forward a bodiless HTTP/2 request that way (cloudflared on its HTTP/2 transport,
+when the end of the stream comes late). No route reads such a body, but a
+streaming download watches the request for the client going away for as long as
+it streams, and that watch would read and drop the body, bounded only by how
+long the download lasts.
 
 On a route that reads the body first, the API bounds how much a caller without
 a credential can make it read (issues #3365, #3561):
@@ -1323,8 +1337,10 @@ security model, and the following remain true:
   the worker's current registration (issue #4005). The
   remaining publish fence does not read the marker: at commit, a publish from
   a known worker is refused when a *different* worker is assigned to the
-  server — and allowed when the server has no assignment at all, which is the
-  window a stopped server's final snapshot uses. What a server gains is over **its own lineage**: it can keep
+  server. It is allowed when its own worker is the assigned one, as at a stopped
+  server's final snapshot, which publishes before the assignment is released
+  ([`STORAGE.md`](STORAGE.md) Section 8), and when the server has no assignment
+  at all. What a server gains is over **its own lineage**: it can keep
   running the working set it holds where the store has moved on without it, and
   then publish that set as the newest generation. The store moves on without
   the worker when a backup is restored or a file is edited while the server is

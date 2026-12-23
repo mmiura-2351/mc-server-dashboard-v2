@@ -1,7 +1,6 @@
 """Greedy worker placement (FR-WRK-3).
 
-A pure function over candidate snapshots, isolated so a richer scheduler can
-replace it without touching callers (the lifecycle epic calls :func:`place`).
+A pure function over candidate snapshots, called by the servers control-plane adapter.
 The filter keeps only candidates that advertise the required
 :class:`DriverKind` and have free capacity; among those it picks the
 least-loaded, breaking ties by lexicographic worker id so the choice is
@@ -14,8 +13,8 @@ it). A stop or a drain takes a server out of it when it flips the desired
 state, before the server has stopped. ``capacity`` is the Worker's advertised
 ``max_servers``, where ``0`` means "no advertised cap".
 
-**Resource-aware placement (#710).** Beyond the count cap, placement now
-considers the per-server resources servers *declare* (commit-based accounting,
+**Resource-aware placement.** Beyond the count cap, placement considers the per-server
+resources servers *declare* (commit-based accounting,
 not observed usage) against what a Worker *advertises*. The two dimensions are
 deliberately asymmetric, mirroring how they are enforced:
 
@@ -33,14 +32,11 @@ deliberately asymmetric, mirroring how they are enforced:
 **Unset resources are unaccounted.** A server (committed or requested) without a
 declared ``memory_limit_mb``/``cpu_millis`` contributes ``0`` to the relevant
 sum. (A server with no memory limit of its own reaches here as the operator's
-``memory_limit.max_mb`` when one is set, issue #4772.) Its real footprint is
-unknown, the worker driver later picks a default, and inventing a placeholder
-would either spuriously exclude hosts (too high) or be a no-op (zero) — so zero
-is the honest, documented choice. A request whose memory
+``memory_limit.max_mb`` when one is set.) Its real footprint is unknown, and a guessed
+placeholder could spuriously exclude hosts. A request whose memory
 is unset is likewise not memory-gated (there is nothing to fit). Hosts that
 advertise no memory capacity (``0``) are not memory-gated either (no capacity to
-reason about), preserving the count-only behavior for workers that do not
-advertise resources.
+reason about).
 """
 
 from __future__ import annotations
@@ -114,7 +110,7 @@ class PlacementCandidate:
 
 @dataclass(frozen=True)
 class NoEligibleWorker:
-    """Typed outcome: no candidate satisfies the driver + capacity filter."""
+    """Typed outcome: no candidate passes the driver, capacity and memory filter."""
 
 
 def place(
@@ -127,7 +123,7 @@ def place(
     """Choose a Worker for ``needed`` server unit(s) requiring ``required_driver``.
 
     Filters to candidates that offer the driver, have free count capacity, and
-    can fit ``needed_memory_mb`` (the memory gate, #710). Among those, picks the
+    can fit ``needed_memory_mb`` (the memory gate). Among those, picks the
     least-loaded by assigned count, then the one carrying the least committed CPU
     (the soft CPU rank), then the lexicographically smallest worker id so the
     choice is deterministic. Returns :class:`NoEligibleWorker` when none qualify.

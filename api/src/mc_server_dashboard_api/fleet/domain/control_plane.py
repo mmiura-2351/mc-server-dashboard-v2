@@ -24,8 +24,8 @@ from dataclasses import dataclass, field
 from mc_server_dashboard_api.fleet.domain.errors import FleetError
 from mc_server_dashboard_api.fleet.domain.value_objects import DriverKind, WorkerId
 
-# How much sooner than the API's own deadline a sent command expires on the Worker
-# (issue #3305). The Worker answers EXPIRED in place of a command still waiting to
+# How much sooner than the API's own deadline a sent command expires on the Worker.
+# The Worker answers EXPIRED in place of a command still waiting to
 # start when its expires_after runs out; the margin lets that answer arrive while
 # the API still waits, and absorbs the stream's transit time. Every awaited
 # command's budget must exceed it, or the command is never sent; the configuration
@@ -47,8 +47,8 @@ class SessionEndedError(WorkerNotConnectedError):
     """The Worker's session ended while a dispatched command awaited its answer.
 
     Raised by :meth:`ControlPlane.dispatch` in place of the plain
-    :class:`WorkerNotConnectedError` once the command was queued for the session
-    (issue #3781). No answer can arrive any more, but the command may have
+    :class:`WorkerNotConnectedError` once the command was queued for the session.
+    No answer can arrive any more, but the command may have
     reached the Worker and run before the session ended, unlike one dispatched to
     a Worker that was not connected, which was never queued. It may also have
     been still queued, unsent, when the session ended: the API cannot tell.
@@ -79,37 +79,37 @@ class CommandResultCode(enum.Enum):
     FILE_ACCESS_DENIED = "file_access_denied"
     TRANSFER_FAILED = "transfer_failed"
     INTERNAL = "internal"
-    # Sanitized start-failure categories the Worker classifies (issue #225).
+    # Sanitized start-failure categories the Worker classifies.
     PORT_CONFLICT = "port_conflict"
     IMAGE_MISSING = "image_missing"
     # Another mutating lifecycle command is already in flight for the server, so
-    # the Worker refused this one without applying it (issue #824). Distinct from
+    # the Worker refused this one without applying it. Distinct from
     # INVALID_STATE: the in-flight command's outcome is unknown, so the caller
     # keeps its assignment/intent and retries rather than converging a state.
     BUSY = "busy"
     # The game server closed its RCON connection without replying to a console
-    # command (issue #3366): the command was dropped, the server was reached.
+    # command: the command was dropped, the server was reached.
     COMMAND_DROPPED = "command_dropped"
     # The server's server.properties is not a regular file or is too large for the
-    # Worker to read (issue #3347), so a start, a restart's relaunch, a console
+    # Worker to read, so a start, a restart's relaunch, a console
     # command or a running snapshot could not use it.
     SERVER_PROPERTIES_UNREADABLE = "server_properties_unreadable"
-    # The command's expiry budget ran out while it waited on the Worker to start
-    # (issue #3305), so the Worker did not apply it: definitively not applied, the
+    # The command's expiry budget ran out while it waited on the Worker to start,
+    # so the Worker did not apply it: definitively not applied, the
     # opposite of a timeout's "may have been applied".
     EXPIRED = "expired"
     # The Worker's execution backend did not answer in time, or a container of the
-    # server it does not track could not be ended or ruled out (issues #3673,
-    # #3678). Retryable, but unlike BUSY no other command holds the id.
+    # server it does not track could not be ended or ruled out.
+    # Retryable, but unlike BUSY no other command holds the id.
     UNAVAILABLE = "unavailable"
     # The Worker refused to launch the server's working set, or to hydrate over
-    # it, because a region check of the set at rest found it torn (issue #3204).
+    # it, because a region check of the set at rest found it torn.
     # No retry succeeds until an operator has removed the set.
     WORKING_SET_TORN = "working_set_torn"
 
 
 class FileAccessReason(enum.Enum):
-    """Refines a ``FILE_ACCESS_DENIED`` result (issue #548).
+    """Refines a ``FILE_ACCESS_DENIED`` result.
 
     The Worker emits ``FILE_ACCESS_DENIED`` for several conditions that are NOT
     path-syntax problems; this mirrors the wire ``FileAccessReason`` so the
@@ -125,23 +125,23 @@ class FileAccessReason(enum.Enum):
 
 
 class TransferFailureReason(enum.Enum):
-    """Refines a ``TRANSFER_FAILED`` result (issue #3976).
+    """Refines a ``TRANSFER_FAILED`` result.
 
     Mirrors the wire ``TransferFailureReason``. ``UNSPECIFIED`` is a transfer
     failure the Worker did not name, and any other failure.
     """
 
     UNSPECIFIED = "unspecified"
-    # A hydrate refused the stored working set: it holds a member the Worker's
-    # snapshot walk would refuse to pack.
+    # A hydrate refused the stored working set, or a snapshot the Worker's own: it holds
+    # a member the snapshot walk refuses to pack.
     MEMBER_NAME_REFUSED = "member_name_refused"
     # A snapshot refused the working set: its pre-pack region check found
-    # corrupt region files (issue #900).
+    # corrupt region files.
     WORKING_SET_CORRUPT = "working_set_corrupt"
 
 
 class FileEntryKind(enum.Enum):
-    """What a listed entry itself is, mirroring the wire ``FileEntryKind`` (#3359).
+    """What a listed entry itself is, mirroring the wire ``FileEntryKind``.
 
     The Worker judges it without following a link. Only a ``FILE`` can be read
     and only a ``DIRECTORY`` listed.
@@ -191,27 +191,27 @@ class CommandResult:
     output: str = ""
     file_content: bytes = b""
     file_listing: FileListing | None = None
-    # Refines a FILE_ACCESS_DENIED failure (issue #548); UNSPECIFIED for any
+    # Refines a FILE_ACCESS_DENIED failure; UNSPECIFIED for any
     # other code.
     file_access_reason: FileAccessReason = FileAccessReason.UNSPECIFIED
     # The Worker DECLARING it still holds this server's working set locally, at
-    # this generation, now the command has finished (issue #2481). Only a
+    # this generation, now the command has finished. Only a
     # snapshot sets it, and only when the Worker's own generation marker was
     # published at that value. ``None`` is "declared nothing" — a snapshot that
     # GC'd the scratch, one whose marker stamp was refused, or a Worker too old
     # to send the field — and the held inventory is then left untouched.
     held_generation: int | None = None
-    # Whether a failed hydrate got as far as replacing the Worker's working dir
-    # (issue #4041). The Worker says it on every TRANSFER_FAILED of a hydrate:
+    # Whether a failed hydrate got as far as replacing the Worker's working dir.
+    # The Worker says it on every TRANSFER_FAILED of a hydrate:
     # ``False`` when the hydrate failed before its swap, so the working dir is as
     # it was. ``None`` is "not said": any other failure, or a Worker too old to
     # send the field.
     swap_began: bool | None = None
-    # Refines a TRANSFER_FAILED failure (issue #3976); UNSPECIFIED for any other
+    # Refines a TRANSFER_FAILED failure; UNSPECIFIED for any other
     # code.
     transfer_failure_reason: TransferFailureReason = TransferFailureReason.UNSPECIFIED
     # The instant the API read the Worker's answer off the stream, before any
-    # await, as a report is stamped (issues #4117, #4118). A write that converges
+    # await, as a report is stamped. A write that converges
     # observed state from the answer is stamped with it, so it orders against the
     # Worker's reports by when the API learned each. ``None`` for a result no
     # Worker sent: a command the API refused to send.
@@ -225,11 +225,11 @@ class CommandResult:
 class LaunchMode(enum.Enum):
     """How the Worker launches a server's process (CONTROL_PLANE.md Section 5).
 
-    ``JAR`` is the historical ``java -jar <jar> nogui`` launch (vanilla / Paper /
+    ``JAR`` is the ``java -jar <jar> nogui`` launch (vanilla / Paper /
     Fabric). ``FORGE_ARGSFILE`` runs the supervised Forge installer on first start
-    then launches via the generated args file (issue #305/#306/#307).
+    then launches via the generated args file.
     ``NEOFORGE_ARGSFILE`` does the same for NeoForge, through the args file
-    NeoForge generates (issue #4986). The mode is carried explicitly on the
+    NeoForge generates. The mode is carried explicitly on the
     command, never inferred from the working-set contents.
     """
 
@@ -246,20 +246,19 @@ class StartServerCommand:
     jar_relpath: str
     minecraft_version: str
     launch_mode: LaunchMode = LaunchMode.JAR
-    # The per-server memory ceiling in bytes (the operator-declared limit, issue
-    # #706). 0 means "unset" — the Worker driver picks a default heap, preserving
-    # the pre-#706 launch. The Worker derives ``-Xmx`` from this limit; it is not a
+    # The per-server memory ceiling in bytes (the operator-declared limit). 0 means
+    # "unset" — the JVM picks its default heap. The Worker derives ``-Xmx`` from this
+    # limit; it is not a
     # pre-computed JVM flag.
     memory_limit_bytes: int = 0
-    # The per-server CPU allocation in millicores (the operator-declared soft share,
-    # issue #723). 0 means "unset" — the Worker driver applies its default weight.
+    # The per-server CPU allocation in millicores (the operator-declared soft share). 0
+    # means "unset" — the Worker driver applies its default weight.
     # Carried as-is; there is no derivation step (unlike ``-Xmx``).
     cpu_millis: int = 0
-    # Files the Worker writes into the working set right before the launch
-    # (issue #3271).
+    # Files the Worker writes into the working set right before the launch.
     edits_before_launch: tuple[EditFileCommand, ...] = ()
     # The server.properties seed the Worker applies before the launch, and before
-    # the relaunch of a restart that carries none (issues #2826, #4769); empty
+    # the relaunch of a restart that carries none; empty
     # writes nothing. It holds the RCON password, so it is kept out of the repr.
     server_properties_seed: bytes = field(default=b"", repr=False)
 
@@ -276,12 +275,12 @@ class RestartServerCommand:
     """Stop then start the server in place.
 
     ``edits_before_launch`` are written into the working set between the stop and
-    the relaunch (issue #3271).
+    the relaunch.
     """
 
     edits_before_launch: tuple[EditFileCommand, ...] = ()
-    # The server.properties seed the relaunch applies instead of its start's
-    # (issue #4769); empty applies the start's. It holds the RCON password, so it
+    # The server.properties seed the relaunch applies instead of its start's;
+    # empty applies the start's. It holds the RCON password, so it
     # is kept out of the repr.
     server_properties_seed: bytes = field(default=b"", repr=False)
 
@@ -311,14 +310,14 @@ class SnapshotCommand:
 
     ``final`` marks a stop's final snapshot. On the wire it has the Worker first
     end the containers its failed starts left running for a stopped server, then
-    pack what their shutdown saves left (issue #4053). The dispatcher also keys on
-    it (issue #891): only a final snapshot wedges the row at (stopped, stopped,
-    assigned), so only its timeout may promote a late-result record. Periodic and
+    pack what their shutdown saves left. The dispatcher also keys on
+    it: only a final snapshot holds a stopped server's assignment, so only its dispatch,
+    once timed out or cancelled, may promote a late-result record. Periodic and
     on-demand snapshots leave it ``False``: they end nothing, and a stale late
     result of theirs must never clear a later final snapshot's hold.
 
     ``hold`` names the hold a final snapshot settles: the server row's
-    ``updated_at`` as the stop read it before the dispatch (issue #4081). It never
+    ``updated_at`` as the stop read it before the dispatch. It never
     goes on the wire. The dispatcher keeps it with a late result's record, so a
     held retry of that result cannot release a newer hold of the server.
     """
@@ -331,7 +330,7 @@ class SnapshotCommand:
 
 @dataclass(frozen=True)
 class ReadFileCommand:
-    """Read ``path`` from a running server's live working set (Section 6.9, 7.2).
+    """Read ``path`` from a running server's live working set.
 
     The bytes ride the result's ``file_content``; the small, latency-sensitive
     read stays on the control-plane stream (ARCHITECTURE.md Section 7.2), not the
@@ -351,7 +350,7 @@ class EditFileCommand:
 
 @dataclass(frozen=True)
 class ListFilesCommand:
-    """List a directory in a running server's live working set (Section 6.9, 7.2).
+    """List a directory in a running server's live working set.
 
     The listing rides the result's ``file_listing``; ``path == "."`` lists the
     working-set root. Path-traversal protection is enforced on the Worker side
@@ -368,7 +367,7 @@ class TunnelDialCommand:
     Dispatched as a side effect of a TUNNEL ``ResolveJoin`` decision, fire-and-
     forget: the Worker's "result" is the dial-back arriving at the relay, so the
     API does not block on the ``CommandResult`` (it is logged for diagnostics).
-    Everything the Worker needs arrives in-band so it requires zero new config.
+    Everything the Worker needs arrives in-band, so it takes no configuration.
     """
 
     endpoint: str
@@ -378,14 +377,14 @@ class TunnelDialCommand:
 
 @dataclass(frozen=True)
 class OpenBedrockTunnelCommand:
-    """Tell the Worker to open a Bedrock relay tunnel for one server (issue #1544).
+    """Tell the Worker to open a Bedrock relay tunnel for one server.
 
     Dispatched fire-and-forget, like ``TunnelDialCommand``, but from a different
     trigger: not a relay-initiated ``ResolveJoin``, but the API's own observation
     that a Bedrock-enabled server (non-null ``server.bedrock_port``) reached
     running state, or a relay ``Register`` that changed the stored registration
     while it runs. ``token`` is the credential the Worker presents
-    on its future QUIC dial-out (issue #1546); unlike ``TunnelDialCommand.token``
+    on its future QUIC dial-out; unlike ``TunnelDialCommand.token``
     (single-use, 10 s TTL, matched locally by the relay because it minted the
     waiter itself), this token is valid for the tunnel's whole lifetime -- until
     a matching ``CloseBedrockTunnelCommand`` or this process's exit -- and the
@@ -402,17 +401,18 @@ class OpenBedrockTunnelCommand:
 
 @dataclass(frozen=True)
 class CloseBedrockTunnelCommand:
-    """Tell the Worker to close a server's Bedrock relay tunnel (issue #1544).
+    """Tell the Worker to close a server's Bedrock relay tunnel.
 
-    Dispatched fire-and-forget when the server's observed state leaves running
-    (stop, crash, or restart) -- the mirror image of
-    :class:`OpenBedrockTunnelCommand`.
+    Dispatched fire-and-forget, for a server with a Bedrock port and an enabled Geyser
+    plugin, when a Worker's report of any state but running is applied, whatever the
+    server's state was before, or when a stop converges -- the mirror image of
+    :class:`OpenBedrockTunnelCommand`. A Worker disconnect sends none.
     """
 
 
 @dataclass(frozen=True)
 class ReclaimDeletedServerCommand:
-    """Tell a Worker the server was deleted, so it reclaims what it holds (#3679).
+    """Tell a Worker the server was deleted, so it reclaims what it holds.
 
     Dispatched fire-and-forget to every connected Worker once a delete has
     committed. The Worker reclaims the server's leftover container and scratch as
@@ -425,7 +425,7 @@ class ReclaimDeletedServerCommand:
 # EditFile / ListFiles) rides this stream for running servers (ARCHITECTURE.md
 # Section 7.2). TunnelDial rides it for a relay join (RELAY.md Section 5).
 # OpenBedrockTunnel/CloseBedrockTunnel ride it for the Bedrock relay tunnel
-# lifecycle (issue #1544). ReclaimDeletedServer rides it for a delete (#3679).
+# lifecycle. ReclaimDeletedServer rides it for a delete.
 Command = (
     StartServerCommand
     | StopServerCommand
@@ -464,7 +464,7 @@ class ControlPlane(abc.ABC):
         :class:`CommandResult` (success or a typed failure).
 
         ``timeout_override`` replaces the adapter's default command deadline for
-        this one dispatch (issue #822): the hydrate phase of a start gets a longer
+        this one dispatch: the hydrate phase of a start gets a longer
         budget than the general command timeout because pulling a large working set
         routinely outlasts it. ``None`` keeps the default.
         """

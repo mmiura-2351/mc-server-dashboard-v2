@@ -1,12 +1,4 @@
-"""Use cases over recorded game sessions (RELAY.md Sections 8, 15; issue #957).
-
-- :class:`ListGameSessions` — the ``session:read`` listing: a server's sessions
-  newest-first, windowed by ``limit``/``offset``. Community-scoped (a session
-  whose server is outside the path community is never returned — no
-  cross-community signal, FR-COMM-3).
-- :class:`PruneGameSessions` — the retention prune the background loop ticks:
-  delete rows older than ``relay.session_retention_days`` (RELAY.md Section 8).
-"""
+"""Use cases over recorded game sessions (RELAY.md Sections 8 and 15)."""
 
 from __future__ import annotations
 
@@ -25,7 +17,11 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 
 @dataclass(frozen=True)
 class ListGameSessions:
-    """List a server's recorded sessions newest-first (``session:read``)."""
+    """List a server's recorded sessions newest-first (``session:read``).
+
+    A server outside the path's community is not found, as one that does not
+    exist is (FR-COMM-3).
+    """
 
     uow: UnitOfWork
 
@@ -57,8 +53,7 @@ class PruneGameSessions:
     async def tick(self) -> int:
         """Delete sessions whose ``started_at`` is older than the window.
 
-        Returns the number of rows deleted (for the loop's logging). Idempotent: a
-        tick with nothing to prune deletes zero rows.
+        Returns the number of rows deleted, for the loop's logging.
         """
 
         cutoff = self.clock.now() - self.retention

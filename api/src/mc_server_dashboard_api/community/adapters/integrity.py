@@ -1,116 +1,64 @@
 """Integrity-constraint -> domain-error translation for the community adapters.
 
-Unique violations from PostgreSQL are translated to the same typed domain error a
-use-case pre-check raises, so a caller that reaches the constraint gets the
-promised 409 instead of a raw ``IntegrityError`` (500). The four backstops are
-``uq_community_name``, ``uq_role_community_name``,
-``uq_membership_user_community`` and ``uq_resource_grant_user_resource`` (all
-migration 0004).
+A PostgreSQL violation is translated to a typed domain error, so a caller that
+reaches the constraint gets the route's 409 or 404 instead of a raw
+``IntegrityError`` (500).
 
 Shared by two kinds of call site, because *when* a violation surfaces depends on
-the statement shape: an INSERT staged via ``session.add`` flushes at commit -- or
-at ``ProvisionCommunity``'s mid-transaction flush -- so
+the statement: a row staged via ``session.add`` is inserted by the flush or the
+commit, so
 :class:`~mc_server_dashboard_api.community.adapters.unit_of_work.SqlAlchemyUnitOfWork`
-translates in ``flush`` and ``commit``; an UPDATE executes -- and violates --
-immediately inside the transaction, one statement before any commit is reached,
-so the community and role repositories translate at their ``update`` execute
-sites. That second kind is why the map lives here rather than in the unit of
-work, where it started: the unit of work imports the repositories, so the
-repositories cannot import it back. ``servers/adapters/integrity.py`` is split
-out for the same reason and is the pattern this mirrors.
+translates in ``flush`` and ``commit``; an UPDATE or a DELETE executes -- and
+violates -- immediately inside the transaction, so the community and role
+repositories translate at their ``update``, and the community one at its
+``delete``. The map is a module of its own because the unit of work
+imports the repositories, so they cannot import it back.
 
-``UpdateRole`` has no name-clash pre-check, so its rename is not a race but the
-ordinary user action: until the execute site was wrapped it was a deterministic
-500, while ``community/api/roles.py`` caught a ``RoleAlreadyExistsError`` that
-nothing on that path could raise (issue #2611).
+Each context maps its constraints to its own errors: a shared map would raise one
+context's errors into another's use cases, and ``fk_server_community_id_community``
+means a different error in each (below).
 
-**Why this context maps its own constraints instead of sharing the servers map.**
-Per-context is already the convention, and by more than one example:
-``identity/adapters/integrity.py`` holds its own two-entry map and is likewise
-shared by its unit of work's commit path and its repository's eager Core UPDATE
--- the same two call-site kinds, split out for the same reason. Of the three
-contexts that translate at all, community was simply the one that had neither the
-split-out module nor the UPDATE-site wrap. Sharing a single map instead would
-mean one function importing every context's ``domain.errors`` and raising each
-context's errors into the others' use cases, for no gain: the constraint
-namespaces are disjoint, so no entry would ever be reached from more than one
-context. (The import-linter contracts do not forbid the import -- they bar the
-community *domain* and *application* from reaching into ``servers``, and this is
-the adapter layer, which already reaches ``servers.adapters.models`` for the
-resource-existence check. What keeps the maps apart is the coupling, not a
-contract.)
+**The unique constraints** (migration 0004) are ``uq_community_name``,
+``uq_role_community_name``, ``uq_membership_user_community`` and
+``uq_resource_grant_user_resource``. Only the community name also has a use-case
+pre-check; for the others the constraint is the check.
 
-**Two foreign keys are mapped: the parents of a resource grant** (migration
-0039, issue #3216). ``fk_resource_grant_membership_id_membership`` and
+**The parents of a resource grant** (migrations 0039 and 0061):
+``fk_resource_grant_membership_id_membership`` and
 ``fk_resource_grant_resource_id_server`` are ``CreateGrant``'s backstop against
 a member removal or server deletion. Its checks hold both parents
-``FOR KEY SHARE`` until it commits (#3241), so the removal or deletion either
+``FOR KEY SHARE`` until it commits, so the removal or deletion either
 commits before them, and the check fails, or waits and cascades to the grant. An
 INSERT whose parent is gone nonetheless fails its FK at commit, and surfaces as
-the same typed error the use case's own check raises
-(:class:`GrantTargetNotMemberError` / :class:`GrantResourceNotFoundError`), which
-the route already maps to 404. The server key is composite, onto
-``server (id, community_id)``, so it also refuses a server of another
-community, which the check reports with the same error. The INSERT is staged
-via ``session.add``, so it violates inside the unit of work's ``commit`` wrap.
+the same typed error the use case's own check raises. The server key is
+composite, onto ``server (id, community_id)``, so it also refuses a server of
+another community.
 
-**A third is mapped in its DELETE direction: the servers of a community**
-(migration 0042, issue #3218). ``fk_server_community_id_community`` is
-``ON DELETE RESTRICT``, so PostgreSQL refuses the community DELETE while a
-``server`` row references the community: the rule that a community's servers
-are deleted first, surfacing as :class:`CommunityHasServersError` (409).
+**The servers of a community** (migration 0042), in the DELETE direction:
+``fk_server_community_id_community`` is ``ON DELETE RESTRICT``, so PostgreSQL
+refuses the community DELETE while a ``server`` row references the community.
 ``DeleteCommunity`` refuses such a community before its DELETE, under the
-community lock (issue #4033), so this mapping is the backstop. It is refused at
-the DELETE statement, before any commit, so
-``SqlAlchemyCommunityRepository.delete`` translates at its own execute site.
-The same constraint fires in the other direction on a server
-INSERT whose community is gone; that statement belongs to the servers context,
-which maps it to its own not-found in ``servers/adapters/integrity.py``. No
-statement of this context inserts a server, so the entry here has one meaning.
+community lock, so this mapping is the backstop. The same constraint fires in the
+other direction on a server INSERT whose community is gone; that statement
+belongs to the servers context, which maps it in
+``servers/adapters/integrity.py``. No statement of this context inserts a server,
+so the entry here has one meaning.
 
-**Two more are mapped: the community of a membership and of a role**
-(migration 0004). ``fk_membership_community_id_community`` and
-``fk_role_community_id_community`` are violated when the community is
-deleted after the route's gate admitted the caller as a member and before the
-write commits. They surface as :class:`CommunityNotFoundError`, which the routes
-answer with the gate's own non-member 404: the caller was a member a moment
-earlier and already knew the community existed, so the 404 reveals nothing, and
-it is what the gate answers them from then on. The rows are staged via
-``session.add`` and nothing flushes them before the commit, so each violation
-surfaces inside the unit of work's ``commit`` wrap -- these FKs are not
-DEFERRABLE, so the wrap has to be around whichever statement flushes the staged
-row (issue #2612). The membership key is reached by ``AddMember``, which does
-not pre-read the community. The role key is not reachable through
-``CreateRole``: it holds the community row from before its INSERT, so a
-deletion waits for it, and it commits first. It is mapped all the same, so that
-a role INSERT run after the deletion answers as a member addition does. A grant
-has no key onto ``community``: a grant INSERT run after the deletion fails its
-membership key or its server key, whichever PostgreSQL checks first, and both
-map to the same 404. A write that holds the community meets the deletion there
-instead, and ``hold_community`` (``permission_ceiling``) raises the same error
-when it finds the community gone.
+**The community of a membership and of a role** (migration 0004):
+``fk_membership_community_id_community`` and ``fk_role_community_id_community``
+are violated when the community is deleted after the route's gate admitted the
+caller as a member and before the write commits. They surface as
+:class:`CommunityNotFoundError`, which the routes answer with the gate's own
+non-member 404. The membership key is reached by ``AddMember``, which does not
+pre-read the community. The role key is not reachable through ``CreateRole``,
+which holds the community row from before its INSERT; it is mapped so that a role
+INSERT run after the deletion answers as a member addition does.
 
-**The other foreign keys are deliberately absent, and their absence is not a
-claim that they are unreachable.** The rest of migration 0004 --
-``fk_membership_user_id_user``,
-``fk_membership_role_membership_id_membership``,
-``fk_membership_role_role_id_role``, ``fk_resource_grant_user_id_user`` -- plus
-the composite ``pk_membership_role`` is violable only by a *concurrent delete*
-of the parent row, or for the PK a concurrent double assignment: the keys are all
-``ON DELETE CASCADE``, every use case pre-reads what it writes to, and
-``SetMemberRoles`` reads the member's assignments under a lock on the membership
-that every other role change waits for. Translating one means
-deciding a typed error *and* an HTTP status for "the user / membership vanished
-mid-write", which none of these routes maps today -- a decision per constraint
-rather than a map entry, and a different defect from the deterministic one
-above. A map entry alone would not be enough either, for the reason given above
-(issue #2612).
-
-The two ``user`` keys among them are not left to a concurrent account deletion
-either: every write that inserts under them first checks the user under its
-account write lock, which the deletion takes before it deletes, so the
-deletion either committed before the check or waits for the insert to commit
-(``UserExistenceChecker``, issues #3217 and #3856).
+**The other keys are not mapped**, because the use cases' locks keep their
+parents until the commit: every write that inserts under a ``user`` key first
+checks the user under its account write lock (``UserExistenceChecker``), and
+``SetMemberRoles`` holds the membership ``FOR UPDATE`` and the roles it assigns
+``FOR SHARE``, which also keeps ``pk_membership_role`` from a double assignment.
 """
 
 from __future__ import annotations
@@ -176,7 +124,7 @@ def _constraint_name(exc: IntegrityError) -> str | None:
     The constraint name lives on the asyncpg ``UniqueViolationError`` (or
     ``ForeignKeyViolationError``) behind the SQLAlchemy wrapper, which SQLAlchemy
     documents as ``driver_exception``. asyncpg does not document the
-    ``constraint_name`` attribute (#5150).
+    ``constraint_name`` attribute.
     """
 
     name = getattr(exc.driver_exception, "constraint_name", None)

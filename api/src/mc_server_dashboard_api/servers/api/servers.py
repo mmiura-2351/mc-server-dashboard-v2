@@ -1,4 +1,4 @@
-"""HTTP edge for server CRUD (Section 6.5).
+"""HTTP edge for server CRUD (REQUIREMENTS.md Section 6.5).
 
 Routes live under ``/communities/{community_id}/servers`` (+ ``/{server_id}``),
 keeping ``community_id`` as the path param ``require_permission`` reads. Create and
@@ -9,16 +9,16 @@ that server (FR-AUTHZ-2) — a member with only a grant on server X cannot reach
 server Y. (List stays community-level: a grant on a single server does not grant
 listing the whole community's servers.)
 
-The platform-admin cleanup routes (issue #3275) live here too, under
+The platform-admin cleanup routes live here too, under
 ``/admin/communities/{community_id}/servers``: list, stop and delete, gated by the
 platform-admin flag rather than by membership. They run the same ``ListServers``,
 ``StopServer`` and ``DeleteServer`` as the member routes, through the same error
 translation, but answer only :class:`AdminServerResponse` (what a stop and a
 delete need) and record their own audit codes. Beside them, the clear of a torn
-working set's mark (issue #3204) has no member route, and neither has the count of the
-servers observed running in every community (``/admin/servers/statistics``, issue
-#4805). Every other server route stays membership-scoped for a platform admin
-(docs/app/SECURITY.md Section 7).
+working set's mark has no member route, and neither has the count of the
+servers observed running in every community (``/admin/servers/statistics``). Every other
+server route stays membership-scoped for a platform admin (docs/app/SECURITY.md Section
+7).
 
 The router is thin: it resolves use cases via dependency injection, runs them, and
 serialises the result. Domain errors are translated to HTTP codes here.
@@ -267,7 +267,7 @@ _SERVER_RESOURCE_TYPE = "server"
 _EXPORT_MEDIA_TYPE = "application/zip"
 
 # Named once because two decorators register it: Starlette does not synthesize
-# HEAD from a GET route, so the probe has to be declared (issue #2383). Both
+# HEAD from a GET route, so the probe has to be declared. Both
 # registrations point at the same endpoint function, so the gate, the headers and
 # the error mapping cannot drift apart between the two methods.
 _EXPORT_PATH = "/communities/{community_id}/servers/{server_id}/export"
@@ -290,21 +290,20 @@ class CreateServerRequest(BaseModel):
     # ``validate_config`` and yields the typed ``config_invalid_shape`` 422 rather
     # than Pydantic's generic validation error.
     config: Any = Field(default_factory=dict)
-    # Explicit EULA consent (issue #198). When true, create seeds ``eula.txt`` with
-    # ``eula=true`` into the server's initial working set so the first start does
-    # not crash on Mojang's default ``eula=false``. Default false keeps today's
-    # create behavior (no eula.txt; first start crashes and is repairable).
+    # Explicit EULA consent. When true, create seeds ``eula.txt`` with
+    # ``eula=true`` into the server's initial working set, so the first start is not
+    # refused ``eula_not_accepted``. Default false seeds no eula.txt.
     accept_eula: bool = False
-    # Optional explicit game port (issue #243). Omitted (None) lets create assign
+    # Optional explicit game port. Omitted (None) lets create assign
     # the lowest free in-range port; supplied, it is validated against the range
     # (422 out of range) and the taken set (409 taken). Schema bounds it to a valid
     # TCP port so a wildly invalid value is a 422 at parse time.
     game_port: int | None = Field(default=None, gt=0, le=65535)
-    # Optional explicit slug (issue #981). Omitted/blank lets create auto-generate a
+    # Optional explicit slug. Omitted/blank lets create auto-generate a
     # 6-char random slug; supplied, it is validated (422 invalid/reserved) and
     # checked for global uniqueness (409 taken). Blank string is treated as omitted.
     slug: str | None = None
-    # Top-level convenience alias for ``config['memory_limit_mb']`` (issue #1849).
+    # Top-level convenience alias for ``config['memory_limit_mb']``.
     # The response surfaces the value at the top level, so the request accepts it
     # the same way. When set, the value is merged into ``config`` before the use
     # case runs; 422 ``memory_limit_conflict`` when both carry different values.
@@ -314,19 +313,18 @@ class CreateServerRequest(BaseModel):
 class UpdateServerRequest(BaseModel):
     name: str | None = None
     config: Any = None
-    # Optional new game port (issue #311). Omitted (None) leaves the port
+    # Optional new game port. Omitted (None) leaves the port
     # unchanged; supplied, it is validated against the range (422 out of range)
     # and the taken set (409 taken), at rest only, and rewritten into
     # server.properties. Schema-bounded to a valid TCP port so a wildly invalid
     # value is a 422 at parse time.
     game_port: int | None = Field(default=None, gt=0, le=65535)
-    # Optional slug rename (issue #955). Omitted (None) leaves the slug unchanged;
+    # Optional slug rename. Omitted (None) leaves the slug unchanged;
     # supplied, it is validated (422 invalid/reserved) and checked for global
-    # uniqueness (409 taken). The rename is allowed regardless of run state (the
-    # at-rest gate was removed in PR #966); released slugs are immediately reusable
-    # (owner decision, RELAY.md Section 16).
+    # uniqueness (409 taken). The rename is allowed regardless of run state; released
+    # slugs are immediately reusable (RELAY.md Section 16).
     slug: str | None = None
-    # Top-level convenience alias for ``config['memory_limit_mb']`` (issue #2148).
+    # Top-level convenience alias for ``config['memory_limit_mb']``.
     # Merged into ``config`` when the key is absent; 422 ``memory_limit_conflict``
     # when both carry different values. Requires ``config`` to be present — the
     # update path does wholesale config replacement, so alias-only would wipe
@@ -355,13 +353,13 @@ class ServerCommandResponse(BaseModel):
 
 @dataclass(frozen=True)
 class JoinHostnameConfig:
-    """Relay config needed to build a server's ``join_hostname`` (issue #956).
+    """Relay config needed to build a server's ``join_hostname``.
 
     ``<slug>.<base_domain>`` when the relay is enabled, else ``None`` — the UI's
     display switch (RELAY.md Section 15). Resolved from the ``[relay]`` settings at
     the edge so the response builder stays free of the config loader.
 
-    ``bedrock_enabled`` (issue #1541) carries the deployment's Bedrock capability
+    ``bedrock_enabled`` carries the deployment's Bedrock capability
     flag; with the relay on it switches the ``bedrock_address`` / ``bedrock_port``
     response fields.
     """
@@ -376,10 +374,10 @@ class JoinHostnameConfig:
         return f"{slug}.{self.base_domain}"
 
     def bedrock_address(self) -> str | None:
-        """The Bedrock join address: the bare base domain, or ``None`` (#1541).
+        """The Bedrock join address: the bare base domain, or ``None``.
 
         No slug prefix — RakNet carries no hostname on the wire, so the relay
-        routes Bedrock by destination UDP port, not hostname (epic #1540): every
+        routes Bedrock by destination UDP port, not hostname: every
         Bedrock-enabled server shares the base domain and differs only in
         ``bedrock_port``. ``None`` when the deployment gate (relay enabled AND
         Bedrock capability) is off.
@@ -393,7 +391,7 @@ class JoinHostnameConfig:
 def get_join_hostname_config(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> JoinHostnameConfig:
-    """Resolve the relay ``join_hostname`` config from settings (issue #956)."""
+    """Resolve the relay ``join_hostname`` config from settings."""
 
     return JoinHostnameConfig(
         enabled=settings.relay.enabled,
@@ -434,31 +432,30 @@ class ServerResponse(BaseModel):
     mc_version: str
     server_type: str
     config: dict[str, Any]
-    # The per-server memory limit in mebibytes (#705), surfaced as a typed field
+    # The per-server memory limit in mebibytes, surfaced as a typed field
     # for clients that should not parse the reserved config key themselves. It is
     # derived from ``config['memory_limit_mb']`` (None when unset: the server then
-    # runs under the operator's ``memory_limit.max_mb`` when set, #4772); the full
+    # runs under the operator's ``memory_limit.max_mb`` when set); the full
     # blob still carries the raw key for round-tripping.
     memory_limit_mb: int | None
-    # The per-server CPU allocation in millicores (#722; 1000 = one core), surfaced
-    # as a typed field for clients that should not parse the reserved config key
-    # themselves. It is derived from ``config['cpu_millis']`` (None when unset); the
-    # full blob still carries the raw key for round-tripping. A soft relative share,
-    # not a hard cap (owner decision).
+    # The per-server CPU allocation in millicores (1000 = one core), surfaced as a typed
+    # field for clients that should not parse the reserved config key themselves. It is
+    # derived from ``config['cpu_millis']`` (None when unset); the full blob still
+    # carries the raw key for round-tripping. A soft relative share, not a hard cap.
     cpu_millis: int | None
     game_port: int | None
-    # The relay slug (issue #955): auto-assigned at create, renameable via PATCH.
+    # The relay slug: auto-assigned at create, renameable via PATCH.
     slug: str
     # The player join hostname ``<slug>.<base_domain>`` when the relay is enabled,
-    # else ``None`` — the UI's display switch (issue #956, RELAY.md Section 15).
+    # else ``None`` — the UI's display switch (RELAY.md Section 15).
     join_hostname: str | None
-    # The Bedrock join surface (issue #1541): the relay base domain (no slug —
+    # The Bedrock join surface: the relay base domain (no slug —
     # Bedrock routes by port, not hostname) and the server's public UDP port.
     # Both are set only when the deployment's Bedrock gate is on (relay enabled +
     # Bedrock capability) AND the server holds a port (Geyser installed) AND at
-    # least one Geyser copy on the server is enabled (issue #1555 — a disabled
-    # Geyser keeps the port allocated but is not listening); both ``None``
-    # otherwise, so non-None is the UI's "Bedrock joinable" switch.
+    # least one Geyser copy on the server is enabled (a disabled Geyser keeps the port
+    # allocated but is not listening); both ``None`` otherwise, so non-None is the UI's
+    # "Bedrock joinable" switch.
     bedrock_address: str | None
     bedrock_port: int | None
     desired_state: str
@@ -467,8 +464,8 @@ class ServerResponse(BaseModel):
     assigned_worker_id: str | None
     # The last crash's reason (``forge_install_failed`` /
     # ``forge_install_out_of_memory`` / ``forge_install_java_incompatible`` /
-    # ``java_incompatible`` / ``out_of_memory``) and the Worker's detail
-    # (issue #3281). Both are ``None`` unless the
+    # ``java_incompatible`` / ``out_of_memory``) and the Worker's detail.
+    # Both are ``None`` unless the
     # server reads ``crashed``; the reason is ``None`` for an unclassified
     # crash too. ``crash_not_restarted`` says the reconciler leaves the crash
     # alone, as the next attempt fails the same way
@@ -477,36 +474,36 @@ class ServerResponse(BaseModel):
     crash_reason: str | None
     crash_detail: str | None
     crash_not_restarted: bool
-    # Why the assigned Worker refused the stop's final snapshot (issue #4054):
+    # Why the assigned Worker refused the stop's final snapshot:
     # ``busy`` / ``unavailable`` while a stop holds its Worker for that reason,
     # ``None`` otherwise. Required, so a client reads ``None`` as "not held"
-    # rather than "not reported" (issue #4057).
+    # rather than "not reported".
     final_snapshot_refusal: str | None
-    # How the final snapshot of the last stop failed (issue #3977), and the Worker
+    # How the final snapshot of the last stop failed, and the Worker
     # that still holds the working set: both ``None`` unless that stop was
     # released without it. The reason is the status the Worker answered, or
     # ``not_sent`` / ``not_connected`` where no Worker answered. A stop still
     # held whose final snapshot keeps meeting a session end reads
-    # ``session_ended`` (issue #4007).
+    # ``session_ended``.
     final_snapshot_failure: str | None
     final_snapshot_failed_worker_id: str | None
-    # The snapshot last refused for the server's working set (issue #900),
+    # The snapshot last refused for the server's working set,
     # ``None`` once a publish commits.
     working_set_condition: WorkingSetConditionResponse | None
-    # Whether the server's create seed or import has yet to finish (issue
-    # #4065): ``True`` while the creation runs, and for good once it failed or
+    # Whether the server's create seed or import has yet to finish:
+    # ``True`` while the creation runs, and for good once it failed or
     # was interrupted, when a start is refused ``creation_incomplete``.
     creation_incomplete: bool
-    # The Worker that holds the server's working set torn (issue #3204), or
+    # The Worker that holds the server's working set torn, or
     # ``None``: while it is set, a start is refused ``working_set_torn`` until a
     # platform admin has recovered the set and cleared it.
     working_set_torn_worker_id: str | None
-    # The scheduled-backup retention policy (issue #1841): the raw stored shape
+    # The scheduled-backup retention policy: the raw stored shape
     # (``{"keep_last": N}`` or ``{"daily": D, "weekly": W, "monthly": M}``), or
     # ``None`` while unconfigured. Written via the backups retention endpoints
     # (backup:schedule), surfaced here so the read path carries the policy.
     backup_retention: dict[str, Any] | None = None
-    # Whether the server has an enabled ``backup`` schedule (issue #4167),
+    # Whether the server has an enabled ``backup`` schedule,
     # derived from its schedules at read time. With ``backup_retention`` null
     # it keeps every scheduled backup: the WebUI warns any ``backup:read``
     # holder from this, as the schedules themselves need ``schedule:read``.
@@ -592,7 +589,7 @@ async def _has_enabled_geyser(
     join_hostname_config: JoinHostnameConfig,
     bedrock: BedrockJoinability,
 ) -> bool:
-    """Resolve the Geyser gate for a single server's response (issue #1555).
+    """Resolve the Geyser gate for a single server's response.
 
     Skips the plugin query entirely when the response's Bedrock fields would
     already be ``None`` for a reason unrelated to Geyser -- no port ever
@@ -634,8 +631,8 @@ async def create_server(
     """
 
     config = _validated_config(body.config)
-    # Merge the top-level convenience field into config (issue #1849). When
-    # both locations carry different values, reject the ambiguity (#2148).
+    # Merge the top-level convenience field into config. When
+    # both locations carry different values, reject the ambiguity.
     config = _merge_memory_limit_alias(body.memory_limit_mb, config)
     try:
         server = await use_case(
@@ -650,8 +647,8 @@ async def create_server(
             slug=body.slug,
         )
     except UnsupportedEditionError as exc:
-        # The catalog is Java-only at M1 (FR-VER-1): a non-java edition is rejected
-        # before staging the row, distinct from an invalid type/version.
+        # The catalog is Java-only (FR-VER-1): a non-java edition is rejected before
+        # staging the row, distinct from an invalid type/version.
         raise _unprocessable("unsupported_edition") from exc
     except UnknownServerTypeError as exc:
         raise _unprocessable("invalid_server_type") from exc
@@ -669,63 +666,60 @@ async def create_server(
         raise _unprocessable("invalid_server_name") from exc
     except ConfigTooLargeError as exc:
         # The config fits as sent, but not with a memory limit of more than 7
-        # digits added, from the memory_limit_mb alias or the default (issue
-        # #5082).
+        # digits added, from the memory_limit_mb alias or the default.
         raise _unprocessable("config_too_large") from exc
     except RetiredConfigKeyError as exc:
-        # The request carried a retired platform key (``backup_interval_hours``,
-        # #1840): the backup cadence moved to the general scheduler.
+        # The request carried a retired platform key (``backup_interval_hours``): a
+        # backup cadence is a ``backup`` schedule.
         raise _unprocessable("retired_config_key") from exc
     except InvalidSnapshotIntervalError as exc:
         # A snapshot-interval override outside the floor/maximum or not an
-        # integer, refused as on update (issue #4940).
+        # integer, refused as on update.
         raise _unprocessable("invalid_snapshot_interval") from exc
     except InvalidMemoryLimitError as exc:
-        # A per-server memory limit outside the accepted shape/range (#705).
+        # A per-server memory limit outside the accepted shape/range.
         raise _unprocessable("invalid_memory_limit") from exc
     except InvalidCpuAllocationError as exc:
-        # A per-server CPU allocation outside the accepted shape/range (#722).
+        # A per-server CPU allocation outside the accepted shape/range.
         raise _unprocessable("invalid_cpu_allocation") from exc
     except PortOutOfRangeError as exc:
-        # An explicit game_port outside the configured range (issue #243).
+        # An explicit game_port outside the configured range.
         raise _unprocessable("port_out_of_range") from exc
     except PortAlreadyTakenError as exc:
-        # An explicit game_port already held by another server (issue #243), or
-        # an auto-assigned one lost to a racer's commit on both tries (issue
-        # #4544).
+        # An explicit game_port already held by another server, or
+        # an auto-assigned one lost to a racer's commit on both tries.
         raise _conflict("port_taken") from exc
     except PortRangeExhaustedError as exc:
         # Auto-assign found no free port; a transient capacity condition that a
-        # delete frees up, so 503 (not a client-state 409). Issue #243.
+        # delete frees up, so 503 (not a client-state 409).
         raise _service_unavailable("port_range_exhausted") from exc
     except ServerNameAlreadyExistsError as exc:
         raise _conflict("server_name_exists") from exc
     except InvalidSlugError as exc:
         # An explicit slug at create time failed the DNS-label format check or is a
-        # reserved word (issue #981).
+        # reserved word.
         raise _unprocessable("invalid_slug") from exc
     except SlugAlreadyTakenError as exc:
-        # An explicit slug at create time is already held by another server (issue
-        # #981).
+        # An explicit slug at create time is already held by another server.
         raise _conflict("slug_taken") from exc
     except SlugExhaustedError as exc:
         # Auto-generation could not find a unique slug within the retry budget
-        # (extremely unlikely in practice); a transient capacity condition (issue
-        # #955). Surface 503 so the caller can retry.
+        # (extremely unlikely in practice); a transient capacity condition.
+        # Surface 503 so the caller can retry.
         raise _service_unavailable("slug_exhausted") from exc
     except CommunityNotFoundError as exc:
         # A racer deleted the community between the gate's membership read and the
-        # commit that emits the INSERT (issue #2940); answer what the gate itself
+        # commit that emits the INSERT; answer what the gate itself
         # would have.
         raise _not_found() from exc
     except WorkingSetSeedFailedError as exc:
-        # The row committed but seeding the working set failed (issue #243). The
-        # server is left unable to start (issue #4065): the remedy is to delete it
+        # The row committed but seeding the working set failed. The
+        # server is left unable to start: the remedy is to delete it
         # and create it again. The use case WARN-logged it. Surface a mapped 503
         # rather than an unmapped 500. The row was created, so it is audited as
-        # the success path does (issue #3483); the 503 tells the caller the
+        # the success path does; the 503 tells the caller the
         # seeding failed. It names the server only while the row still exists: a
-        # delete that took a lost lifecycle lock can remove it (issue #4416).
+        # delete that took a lost lifecycle lock can remove it.
         await _record(
             recorder,
             ops.SERVER_CREATE,
@@ -741,12 +735,12 @@ async def create_server(
         server,
         join_config,
         has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
-        # A server just created or imported has no schedule (issue #4167).
+        # A server just created or imported has no schedule.
         has_enabled_backup_schedule=False,
     )
 
 
-# The import's multipart form (issue #5056), under the component name FastAPI
+# The import's multipart form, under the component name FastAPI
 # gave it.
 class _ImportServerForm(BaseModel):
     model_config = ConfigDict(
@@ -976,18 +970,18 @@ async def import_server(
         raise _unprocessable("invalid_export_metadata") from exc
     except ConfigTooLargeError as exc:
         # The descriptor's config fits, but not with this deployment's default
-        # memory limit of more than 7 digits added (issue #5082).
+        # memory limit of more than 7 digits added.
         raise _unprocessable("invalid_export_metadata") from exc
     except ImportSourceError as exc:
-        # The archive and the fields do not say what to import (issue #4988).
+        # The archive and the fields do not say what to import.
         raise _unprocessable(exc.reason) from exc
     except UnreadableArchiveError as exc:
-        # The zip reader failed on the body's own bytes (issue #3769): the reason
+        # The zip reader failed on the body's own bytes: the reason
         # the files upload gives the same verdict.
         raise _unprocessable("invalid_archive") from exc
     except UnnamableImportMemberError as exc:
-        # A member no write can name (issue #4008), or one beside the file it would
-        # be below (issue #4255): a verdict about the archive's contents, the
+        # A member no write can name, or one beside the file it would
+        # be below: a verdict about the archive's contents, the
         # reason the backup upload gives a member it refuses.
         raise _unprocessable("invalid_archive") from exc
     except UnsupportedEditionError as exc:
@@ -1005,27 +999,27 @@ async def import_server(
     except InvalidFilePathError as exc:
         # An archive member the pre-commit validate pass refused by PATH: a
         # zip-slip entry (``invalid_path``), or one that would stand a directory at
-        # the root server.properties name (``platform_managed_path``, issue #2869).
+        # the root server.properties name (``platform_managed_path``).
         # exc.reason, not a hardcoded value, so import answers the Web UI's switch
         # on ``reason`` exactly as the files-API doors do.
         raise _unprocessable(exc.reason) from exc
     except FileTooLargeError as exc:
         # The uploaded archive, its zip directory, its cumulative extracted size,
         # its entry count or its root server.properties, as it is or with the
-        # platform keys, exceeded the import's caps (issues #262, #4988, #5115).
+        # platform keys, exceeded the import's caps.
         raise _too_large() from exc
     except InsufficientStorageError as exc:
         # The temporary directory filled while the members were spilled, before
-        # the row (issue #5056); the use case logged it.
+        # the row; the use case logged it.
         raise problem(
             status.HTTP_507_INSUFFICIENT_STORAGE, INSUFFICIENT_STORAGE_REASON
         ) from exc
     except PortAlreadyTakenError as exc:
-        # Import assigns the game port itself (#243), but the assignment is a
+        # Import assigns the game port itself, but the assignment is a
         # taken-set read inside the create transaction while the INSERT lands at
         # the commit, so a racer taking that port in between violates
-        # uq_server_game_port (issue #3022). It is the same race create's own
-        # auto-assign path runs, which picks again once (issue #4544), hence the
+        # uq_server_game_port. It is the same race create's own
+        # auto-assign path runs, which picks again once, hence the
         # same 409 when that loses too: a retry picks another free port, where 503
         # would claim the deployment has none left.
         raise _conflict("port_taken") from exc
@@ -1034,40 +1028,38 @@ async def import_server(
     except ServerNameAlreadyExistsError as exc:
         raise _conflict("server_name_exists") from exc
     except SlugAlreadyTakenError as exc:
-        # The auto-generated slug (#955) has the identical window one constraint
-        # over: uq_server_slug fires at the same commit (issue #3022).
+        # The auto-generated slug has the identical window one constraint
+        # over: uq_server_slug fires at the same commit.
         raise _conflict("slug_taken") from exc
     except SlugExhaustedError as exc:
         # Auto-generation found no unique slug within the retry budget. Import
         # always auto-generates, so this is as reachable here as on create; a
-        # transient capacity condition the caller retries (issue #3022).
+        # transient capacity condition the caller retries.
         #
-        # With this arm the route maps every typed error the composed CreateServer
-        # can raise; the remainder are unreachable from here rather than unmapped,
-        # which is the audit #3022 asked for after #2940 and #2924 each found the
-        # same gap one error over. Import supplies the archive's config with
-        # ``drop_refused_config`` (issue #4988), so CreateServer drops a retired
-        # key, a snapshot interval, a memory limit or a CPU allocation it would
-        # refuse instead of raising -- the operator-configured memory default
-        # it then applies is bounded at startup by MemoryLimitSettings to the
-        # very range memory_limit_from_config re-checks, so it cannot fail that
-        # re-check -- and it supplies neither an explicit port nor an explicit
-        # slug, so PortOutOfRange and InvalidSlug cannot fire. A config or a
-        # backup retention no row can hold is InvalidExportMetadataError, above.
-        # A new CreateServer error needs an arm here as well as on create.
+        # The typed errors of the composed CreateServer that have no arm here are
+        # unreachable. Import supplies the archive's config with
+        # ``drop_refused_config``, so CreateServer drops a retired key, a snapshot
+        # interval, a memory limit or a CPU allocation it would refuse instead of
+        # raising -- the operator-configured memory default it then applies is bounded
+        # at startup by MemoryLimitSettings to the very range memory_limit_from_config
+        # re-checks, so it cannot fail that re-check -- and it supplies neither an
+        # explicit port nor an explicit slug, so PortOutOfRange and InvalidSlug cannot
+        # fire. A config or a backup retention no row can hold is
+        # InvalidExportMetadataError, above. A new CreateServer error needs an arm here
+        # as well as on create.
         raise _service_unavailable("slug_exhausted") from exc
     except CommunityNotFoundError as exc:
         # Import composes CreateServer, so it stages the same row and reaches the
-        # same commit-time FK to community (issue #2940); same racer, same answer.
+        # same commit-time FK to community; same racer, same answer.
         raise _not_found() from exc
     except WorkingSetSeedFailedError as exc:
         # The row committed but publishing the working set failed mid-way: the
         # server cannot start, and the remedy is to delete it and import again
-        # (same posture as create's seeding failure, #243/#252, #4065). Surface a
+        # (same posture as create's seeding failure). Surface a
         # mapped 503. Every raise of this error on import follows the create
-        # commit, so the row was created and is audited as the success path does
-        # (issue #3483). It stands, unless a delete that took a lost lifecycle
-        # lock removed it (issues #3065, #4416).
+        # commit, so the row was created and is audited as the success path does.
+        # It stands, unless a delete that took a lost lifecycle
+        # lock removed it.
         await _record(
             recorder,
             ops.SERVER_IMPORT,
@@ -1083,7 +1075,7 @@ async def import_server(
         server,
         join_config,
         has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
-        # A server just created or imported has no schedule (issue #4167).
+        # A server just created or imported has no schedule.
         has_enabled_backup_schedule=False,
     )
 
@@ -1102,7 +1094,7 @@ async def list_servers(
     ],
 ) -> list[ServerResponse]:
     servers = await use_case(community_id=CommunityId(community_id))
-    # Batched Geyser-enabled check (issue #1555): one query for the whole list,
+    # Batched Geyser-enabled check: one query for the whole list,
     # not one per server. Skipped outright when the deployment's Bedrock gate is
     # off (every response would show null fields regardless of Geyser state).
     bedrock_ids = (
@@ -1112,7 +1104,7 @@ async def list_servers(
         if join_config.bedrock_address() is not None
         else frozenset[ServerId]()
     )
-    # One query for the whole list too (issue #4167).
+    # One query for the whole list too.
     backup_ids = await backup_schedules.for_servers([server.id for server in servers])
     return [
         ServerResponse.from_entity(
@@ -1182,10 +1174,9 @@ class GameSessionResponse(BaseModel):
     player_uuid: uuid.UUID | None
     started_at: UtcDatetime | None
     ended_at: UtcDatetime | None
-    # The relay ingress path: ``"java"`` / ``"bedrock"``, or ``"unspecified"`` for a
-    # legacy row recorded before the discriminator existed (issue #1912). Lets the
-    # UI label a Bedrock flow-session honestly rather than as an identity-less Java
-    # row.
+    # The relay ingress path: ``"java"`` / ``"bedrock"``, or ``"unspecified"`` for a row
+    # with no recorded path. Lets the UI label a Bedrock flow-session honestly rather
+    # than as an identity-less Java row.
     source: str
 
     @classmethod
@@ -1244,7 +1235,7 @@ async def _reads_schedules(
     community_id: uuid.UUID,
     server_id: uuid.UUID,
 ) -> bool:
-    """Whether ``user`` holds ``schedule:read`` on the server (issue #4988).
+    """Whether ``user`` holds ``schedule:read`` on the server.
 
     An export carries the server's schedules only then: they hold console
     commands and warning text, which the schedule routes show only behind that
@@ -1356,15 +1347,14 @@ async def export_server(
     except ServerNotFoundError as exc:
         raise _not_found() from exc
     except ServerCreationIncompleteError as exc:
-        # Its working set is only what was written (issue #4069).
+        # Its working set is only what was written.
         if not probing:
             await _record_denied(
                 recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
             )
         raise _conflict("creation_incomplete") from exc
     except ServerPartlyDeletedError as exc:
-        # Mapped here, as at every door that refuses it, to keep the audit row
-        # (issues #5013, #5045).
+        # Mapped here, as at every door that refuses it, to keep the audit row.
         if not probing:
             await _record_denied(
                 recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
@@ -1378,49 +1368,49 @@ async def export_server(
         raise _conflict("server_unsettled") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker: the export would lack the
-        # final snapshot still in flight (issue #3998).
+        # final snapshot still in flight.
         if not probing:
             await _record_denied(
                 recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
             )
         raise server_assigned() from exc
     except ExportMetadataTooLargeError as exc:
-        # Its descriptor would pass the cap the import reads (issue #5025).
+        # Its descriptor would pass the cap the import reads.
         if not probing:
             await _record_denied(
                 recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
             )
         raise _conflict("export_metadata_too_large") from exc
     except ExportTooManySchedulesError as exc:
-        # The import would refuse its schedules (issue #4988).
+        # The import would refuse its schedules.
         if not probing:
             await _record_denied(
                 recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
             )
         raise _conflict("export_too_many_schedules") from exc
     except ExportTooManyFilesError as exc:
-        # Its zip would pass the import's member cap (issue #4988).
+        # Its zip would pass the import's member cap.
         if not probing:
             await _record_denied(
                 recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
             )
         raise _conflict("export_too_many_files") from exc
     except ExportTooLargeError as exc:
-        # Its zip would pass the import's decompressed cap (issue #4988).
+        # Its zip would pass the import's decompressed cap.
         if not probing:
             await _record_denied(
                 recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
             )
         raise _conflict("export_too_large") from exc
     except ServerFileNotFoundError as exc:
-        # The count of the zip's members lists the working set (issue #4988).
+        # The count of the zip's members lists the working set.
         raise _not_found() from exc
     except ServerFileStorageUnavailableError as exc:
         raise _service_unavailable("storage_unavailable") from exc
     headers = {
         "Content-Disposition": content_disposition(f"{export.server_name}.zip"),
-        # A per-user body is never stored, whichever credential fetched it
-        # (issue #2491): a cookie-authenticated request carries no
+        # A per-user body is never stored, whichever credential fetched it:
+        # a cookie-authenticated request carries no
         # ``Authorization``, so RFC 9111 Section 3.5's default protection from
         # shared caches does not cover it.
         "Cache-Control": "no-store",
@@ -1430,22 +1420,21 @@ async def export_server(
         # and snapshot lease, and every read of a file live inside its body --
         # so leaving it unconsumed spares the probe the archive. The use case
         # has already pinned and listed the whole working set once, to count
-        # the archive's members and bytes (issue #4988), so the probe costs that
+        # the archive's members and bytes, so the probe costs that
         # listing and answers the refusals the GET would.
         return head_response(media_type=_EXPORT_MEDIA_TYPE, headers=headers)
     try:
-        # Begun here, as the directory download's zip is (issue #3317): the zip
-        # pins its snapshot and lists the working set on its first iteration,
-        # which used to run after the 200 was sent. A store that fails there now
-        # still chooses a status. A failure deeper in the walk has none left to
-        # choose and aborts the body (issue #3321).
+        # Begun here, as the directory download's zip is: the zip pins its snapshot and
+        # lists the working set on its first iteration, so a store that fails there
+        # still chooses a status. A failure deeper in the walk has none left to choose
+        # and aborts the body.
         stream = await started(export.stream)
     except ServerFileNotFoundError as exc:
         raise _not_found() from exc
     except ServerFileStorageUnavailableError as exc:
         raise _service_unavailable("storage_unavailable") from exc
     # Only the GET reaches here, and deliberately so: a HEAD returned above
-    # unrecorded (issue #2383). A metadata probe is not an export -- neither a
+    # unrecorded. A metadata probe is not an export -- neither a
     # successful one nor, in the branch above, a refused one -- and recording it
     # identically would inflate the server:export counts.
     try:
@@ -1453,12 +1442,12 @@ async def export_server(
     except BaseException:
         # No response will consume the stream now, and a begun stream holds the
         # snapshot's reader lease. Close it here rather than leave it to be
-        # collected (issue #4263).
+        # collected.
         await aclose_stream(stream)
         raise
     # The closing response closes the zip stream on every way out, so a client
     # that goes away mid-export does not leave the snapshot's reader lease and
-    # the open member's client to the garbage collector (issue #3318).
+    # the open member's client to the garbage collector.
     return ClosingStreamingResponse(
         stream,
         media_type=_EXPORT_MEDIA_TYPE,
@@ -1540,13 +1529,13 @@ async def issue_export_download_grant(
     except ServerNotFoundError as exc:
         raise _not_found() from exc
     except ServerCreationIncompleteError as exc:
-        # The pre-flight answers what the export would (issue #4069).
+        # The pre-flight answers what the export would.
         await _record_denied(
             recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
         )
         raise _conflict("creation_incomplete") from exc
     except ServerPartlyDeletedError as exc:
-        # The pre-flight answers what the export would (issue #5013).
+        # The pre-flight answers what the export would.
         await _record_denied(
             recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
         )
@@ -1557,31 +1546,31 @@ async def issue_export_download_grant(
         )
         raise _conflict("server_unsettled") from exc
     except ServerAssignedError as exc:
-        # The pre-flight answers what the export would (issue #3998).
+        # The pre-flight answers what the export would.
         await _record_denied(
             recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
         )
         raise server_assigned() from exc
     except ExportMetadataTooLargeError as exc:
-        # The pre-flight answers what the export would (issue #5025).
+        # The pre-flight answers what the export would.
         await _record_denied(
             recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
         )
         raise _conflict("export_metadata_too_large") from exc
     except ExportTooManySchedulesError as exc:
-        # The pre-flight answers what the export would (issue #4988).
+        # The pre-flight answers what the export would.
         await _record_denied(
             recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
         )
         raise _conflict("export_too_many_schedules") from exc
     except ExportTooManyFilesError as exc:
-        # The pre-flight answers what the export would (issue #4988).
+        # The pre-flight answers what the export would.
         await _record_denied(
             recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
         )
         raise _conflict("export_too_many_files") from exc
     except ExportTooLargeError as exc:
-        # The pre-flight answers what the export would (issue #4988).
+        # The pre-flight answers what the export would.
         await _record_denied(
             recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
         )
@@ -1594,8 +1583,7 @@ async def issue_export_download_grant(
     grant = tokens.issue_download_grant(
         IdentityUserId(authorized.user_id.value), _export_grant_resource(request)
     )
-    # The body hands back a credential-bearing URL, so no cache may keep it
-    # (issue #2491).
+    # The body hands back a credential-bearing URL, so no cache may keep it.
     response.headers["Cache-Control"] = "no-store"
     return ServerExportDownloadGrantResponse(
         download_url=(
@@ -1718,7 +1706,7 @@ async def update_server(
 
     authorized = authz.auth_user
     config = None if body.config is None else _validated_config(body.config)
-    # Merge the top-level convenience alias into config (issue #2148). The
+    # Merge the top-level convenience alias into config. The
     # update path does wholesale config replacement, so alias-only (no config)
     # would silently wipe every other key — reject it explicitly.
     if body.memory_limit_mb is not None:
@@ -1736,8 +1724,8 @@ async def update_server(
             authorize=authz.authorize,
         )
     except PermissionDeniedError as exc:
-        # The caller lacks a permission the changed-key set requires (issue #458);
-        # carry the missing code in the 403 ``permission`` member (#425/#555).
+        # The caller lacks ``server:update``; carry the missing code in the 403
+        # ``permission`` member.
         raise _forbidden(exc.permission) from exc
     except ServerNotFoundError as exc:
         raise _not_found() from exc
@@ -1748,7 +1736,7 @@ async def update_server(
         raise _conflict("server_not_stopped") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker for the final snapshot,
-        # which would publish over the server.properties rewrite (issue #3998).
+        # which would publish over the server.properties rewrite.
         await _record_denied(
             recorder, ops.SERVER_UPDATE, authorized, community_id, server_id
         )
@@ -1760,7 +1748,7 @@ async def update_server(
         raise _conflict("deletion_incomplete") from exc
     except ServerBusyError as exc:
         # A concurrent lifecycle op held the per-server lock past the acquire
-        # budget (issue #876): a transient 409 the caller retries.
+        # budget: a transient 409 the caller retries.
         raise _conflict("server_busy") from exc
     except InvalidServerNameError as exc:
         raise _unprocessable("invalid_server_name") from exc
@@ -1768,33 +1756,33 @@ async def update_server(
         raise _unprocessable("invalid_snapshot_interval") from exc
     except ConfigTooLargeError as exc:
         # The config fits as sent, but not with a memory_limit_mb alias of more
-        # than 7 digits merged in (issue #5082).
+        # than 7 digits merged in.
         raise _unprocessable("config_too_large") from exc
     except RetiredConfigKeyError as exc:
-        # The PATCH carried a retired platform key (``backup_interval_hours``,
-        # #1840): the backup cadence moved to the general scheduler.
+        # The PATCH carried a retired platform key (``backup_interval_hours``): a backup
+        # cadence is a ``backup`` schedule.
         raise _unprocessable("retired_config_key") from exc
     except InvalidMemoryLimitError as exc:
-        # A per-server memory limit outside the accepted shape/range (#705).
+        # A per-server memory limit outside the accepted shape/range.
         raise _unprocessable("invalid_memory_limit") from exc
     except InvalidCpuAllocationError as exc:
-        # A per-server CPU allocation outside the accepted shape/range (#722).
+        # A per-server CPU allocation outside the accepted shape/range.
         raise _unprocessable("invalid_cpu_allocation") from exc
     except PortOutOfRangeError as exc:
-        # A new game_port outside the configured range (issue #311).
+        # A new game_port outside the configured range.
         raise _unprocessable("port_out_of_range") from exc
     except PortAlreadyTakenError as exc:
-        # A new game_port already held by another server (issue #311).
+        # A new game_port already held by another server.
         raise _conflict("port_taken") from exc
     except ServerPropertiesMissingError as exc:
-        # The port rewrite found no server.properties to preserve (issue #2623).
+        # The port rewrite found no server.properties to preserve.
         # Working-set state that is not what the platform expects — the same 409
         # posture as eula_not_accepted, not a 404 (the server itself exists) and
         # not a 422 (the request shape is fine). Normally raised by the pre-commit
         # check, so the row still holds its old port; the same 409 also covers the
         # narrow race where the file vanishes before the deferred write, and there
         # the committed row already carries the new port. That change stands, so
-        # it is audited as the success path does (issue #3448); the audit row has
+        # it is audited as the success path does; the audit row has
         # no detail column to mark the unwritten file, and the 409 tells the caller.
         if exc.committed:
             await _record(
@@ -1803,40 +1791,40 @@ async def update_server(
         raise _conflict("server_properties_missing") from exc
     except FileTooLargeError as exc:
         # The server.properties rewrite would leave the file past 4 MiB, as
-        # written or after the next start (issue #5125): refused before the
+        # written or after the next start: refused before the
         # commit, so nothing changed and nothing is audited.
         raise _too_large() from exc
     except PlatformManagedKeyError as exc:
         # The rewrite would leave a file a Java the server may run on reads with
-        # another platform key (issue #5128): refused before the commit, as the
+        # another platform key: refused before the commit, as the
         # 413 above, so nothing changed and nothing is audited.
         raise _platform_managed_key(exc) from exc
     except ServerFileStorageUnavailableError as exc:
-        # The store failed the server.properties read before the commit (issue
-        # #5125), as the resource-pack assign's read does (#3233): nothing
+        # The store failed the server.properties read before the commit,
+        # as the resource-pack assign's read does: nothing
         # changed, so nothing is audited and the same request can be sent again.
         # A failure after the commit is WorkingSetSeedFailedError instead.
         raise _service_unavailable("storage_unavailable") from exc
     except ServerNameAlreadyExistsError as exc:
         raise _conflict("server_name_exists") from exc
     except InvalidSlugError as exc:
-        # Slug failed the DNS-label format check or is a reserved word (issue #955).
+        # Slug failed the DNS-label format check or is a reserved word.
         raise _unprocessable("invalid_slug") from exc
     except SlugAlreadyTakenError as exc:
-        # Slug is already held by another server (issue #955).
+        # Slug is already held by another server.
         raise _conflict("slug_taken") from exc
     except WorkingSetSeedFailedError as exc:
         # Rewriting server.properties for the port or the overrides hit a storage
-        # failure, or the lifecycle lock was lost before that rewrite (issue
-        # #3927), surfaced as a mapped 503 (issue #311). That write is deferred to
-        # after the commit (#1705), so the row already carries the change while
+        # failure, or the lifecycle lock was lost before that rewrite,
+        # surfaced as a mapped 503. That write is deferred to
+        # after the commit, so the row already carries the change while
         # the file may not; re-issuing the update rewrites the file wherever it
-        # still disagrees with the row (issue #2825). The overrides are the
+        # still disagrees with the row. The overrides are the
         # exception once a config edit in between changed only other keys, such
         # as the memory limit: the re-issued config then neither changes them nor
         # equals the row's, so it does not write them; sending the stored config
         # does. The committed change stands, so it is audited as the success path
-        # does (issue #3483).
+        # does.
         await _record(recorder, ops.SERVER_UPDATE, authorized, community_id, server_id)
         raise _service_unavailable("seed_failed") from exc
     await _record(
@@ -1989,7 +1977,7 @@ async def _delete(
     """Run ``DeleteServer``, translating its refusals (member and admin routes).
 
     A delete that failed after it began to remove Storage is audited as an
-    ``error`` of ``operation`` (issue #3961).
+    ``error`` of ``operation``.
     """
 
     try:
@@ -2021,20 +2009,19 @@ async def _delete(
         raise _conflict("server_not_stopped") from exc
     except ServerAssignedError as exc:
         # At rest, but the stop still holds its Worker until the final snapshot
-        # and the release (#1704). Not the retry-soon ``server_busy``: the hold can
-        # last until the reconciler's release, so the detail names the remedy
-        # (issue #3852).
+        # and the release. Not the retry-soon ``server_busy``: the hold can
+        # last until the reconciler's release, so the detail names the remedy.
         await _record_denied(recorder, operation, authorized, community_id, server_id)
         raise server_assigned() from exc
     except ServerBusyError as exc:
         # A concurrent lifecycle op held the per-server lock past the acquire
-        # budget (issue #876): a transient 409 the caller retries.
+        # budget: a transient 409 the caller retries.
         raise _conflict("server_busy") from exc
     except BackupStorageUnavailableError as exc:
-        # The mandatory final-snapshot pack (#777) and the archive enumeration that
+        # The mandatory final-snapshot pack and the archive enumeration that
         # follows both drive the object store. The delete is fail-closed — the row is
         # untouched — so a store outage is a transient 503 the caller retries once the
-        # store is back, not a generic 500 (issue #2378).
+        # store is back, not a generic 500.
         raise _service_unavailable("storage_unavailable") from exc
 
 
@@ -2068,7 +2055,7 @@ async def start_server(
             server_id=ServerId(server_id),
             accept_eula=accept_eula,
             # The actor of the audit row the use case writes when the start adopts
-            # a live instance (issue #4004).
+            # a live instance.
             actor_id=authorized.user_id.value,
         )
     except ServerNotFoundError as exc:
@@ -2079,7 +2066,7 @@ async def start_server(
         )
         raise _lifecycle_http_error(exc, name_worker_state=True) from exc
     await _record(recorder, ops.SERVER_START, authorized, community_id, server.id.value)
-    # Answer with the row as the launch left it (issue #3740): the use case
+    # Answer with the row as the launch left it: the use case
     # returns the entity it read before the launch, which lacks the JAR the
     # launch recorded as delivered and the Worker's reports of the start. The
     # read is here, not in the use case, so that its failure fails only this
@@ -2116,8 +2103,8 @@ async def stop_server(
     backup_schedules: Annotated[
         EnabledBackupSchedules, Depends(get_enabled_backup_schedules)
     ],
-    # Default false = today's graceful stop; ?force=true skips the Worker's
-    # graceful path and kills the process immediately (issue #270).
+    # Default false is the graceful stop; with ?force=true the Worker skips the flush
+    # and the RCON stop.
     force: Annotated[bool, Query()] = False,
 ) -> ServerResponse:
     server = await _stop(
@@ -2308,9 +2295,6 @@ async def send_server_command(
         raise _lifecycle_http_error(exc) from exc
     await _record(recorder, ops.SERVER_COMMAND, authorized, community_id, server_id)
     return ServerCommandResponse(output=output)
-
-
-# --- platform-admin cleanup (issue #3275) ------------------------------------
 
 
 class AdminServerResponse(BaseModel):
@@ -2540,71 +2524,70 @@ async def _record_denied(
     )
 
 
-# Failed lifecycle/command attempts worth a row (issue #131): a refused state
+# Failed lifecycle/command attempts worth a row: a refused state
 # transition (DENIED) or a transient fleet/provisioning failure (ERROR). Each
-# entry maps the typed domain error to its audit outcome and HTTP rendering, so
-# the four lifecycle/command routes share one classification and stay thin.
-# ``ServerNotFoundError`` is excluded on purpose (a 404 keeps the
-# no-existence-signal posture; it is not a security-relevant refusal of a real
-# resource).
+# entry maps the typed domain error to its audit outcome and HTTP rendering, so the
+# lifecycle and command routes share one classification and stay thin.
+# ``ServerNotFoundError`` is excluded on purpose (a 404 keeps the no-existence-signal
+# posture; it is not a security-relevant refusal of a real resource).
 _LIFECYCLE_CLASSIFICATION: dict[type[Exception], tuple[Outcome, str]] = {
     InvalidLifecycleTransitionError: (Outcome.DENIED, "invalid_transition"),
     LifecycleTransitionConflictError: (Outcome.DENIED, "transition_conflict"),
     EulaNotAcceptedError: (Outcome.DENIED, "eula_not_accepted"),
-    # A server whose create seed or import did not finish (issue #4065): its
+    # A server whose create seed or import did not finish: its
     # working set is only what was written. No retry clears it; deleting the
     # server and creating or importing it again does.
     ServerCreationIncompleteError: (Outcome.DENIED, "creation_incomplete"),
-    # A server whose delete got past its prune and whose row stayed (issue
-    # #4813): only deleting it again clears it.
+    # A server whose delete got past its prune and whose row stayed:
+    # only deleting it again clears it.
     ServerPartlyDeletedError: (Outcome.DENIED, "deletion_incomplete"),
-    # A Worker holds the server's working set torn (issue #3204): no start is
+    # A Worker holds the server's working set torn: no start is
     # sent until a platform admin recovers the set and clears the mark. The
     # reason is the one the Worker's own refusal answers.
     WorkingSetTornError: (Outcome.DENIED, "working_set_torn"),
     # StartServer holds the per-server lifecycle lock for its flip; if a gated op
     # holds it past the acquire budget the start is refused as a transient 409
-    # ``server_busy`` (issue #876), the same retry-able conflict the gated routes
+    # ``server_busy``, the same retry-able conflict the gated routes
     # surface. Only start takes the lock, so stop/restart never raise this.
     ServerBusyError: (Outcome.DENIED, "server_busy"),
     # StartServer did not hydrate its Worker while that Worker's snapshot upload
-    # of the server was still in flight (issue #3950). The start keeps its intent
+    # of the server was still in flight. The start keeps its intent
     # and the Worker, and the reconciler retries it there: a start that is
     # pending, as after a refused hydrate.
     SnapshotUploadInFlightError: (Outcome.DENIED, "upload_in_flight"),
-    # The start lost that lock before its flip (issue #3927): nothing started,
+    # The start lost that lock before its flip: nothing started,
     # and the retry takes the lock afresh.
     LifecycleLockLostError: (Outcome.ERROR, "lifecycle_lock_lost"),
     CommandDispatchError: (Outcome.DENIED, "command_failed"),
     # A stop of a held server retried its final snapshot, and the Worker refused
-    # it BUSY or UNAVAILABLE again (issue #3697): the server stays assigned, the
+    # it BUSY or UNAVAILABLE again: the server stays assigned, the
     # reconciler keeps retrying, and the operator may release it without the
     # snapshot instead.
     FinalSnapshotRefusedError: (Outcome.DENIED, "final_snapshot_refused"),
     ServerNotRunningError: (Outcome.DENIED, "server_not_running"),
     NoEligibleWorkerError: (Outcome.ERROR, "no_eligible_worker"),
-    # The Worker a pinned server is placed on cannot take it (issue #4096): a
+    # The Worker a pinned server is placed on cannot take it: a
     # refusal, since the server runs nowhere else until the pin changes.
     PinnedWorkerUnavailableError: (Outcome.DENIED, "pinned_worker_unavailable"),
     WorkerUnavailableError: (Outcome.ERROR, "worker_unavailable"),
     # A stop of a server held by a refused final snapshot whose Worker is not
-    # connected (issue #4111): it releases nothing, and the 503 says what does.
+    # connected: it releases nothing, and the 503 says what does.
     HeldServerWorkerNotConnectedError: (Outcome.ERROR, "worker_unavailable"),
     # A stop that would release a server from a Worker that has not registered
-    # with this process, within a grace of the listener's start (issue #3966):
+    # with this process, within a grace of the listener's start:
     # it releases nothing, and the 503's Retry-After says when that grace ends.
     WorkerNotYetReconnectedError: (Outcome.ERROR, "worker_not_yet_reconnected"),
     JarProvisioningError: (Outcome.ERROR, "jar_unavailable"),
-    # StartServer could not regenerate a player file a group change left stale
-    # (issue #3223). Raised before the desired-state flip, so nothing started; a
+    # StartServer could not regenerate a player file a group change left stale.
+    # Raised before the desired-state flip, so nothing started; a
     # storage failure is transient, and the retry makes the write again.
     WorkingSetSeedFailedError: (Outcome.ERROR, "seed_failed"),
-    # ...unless a directory is at the file's name (issue #4608): no retry clears
+    # ...unless a directory is at the file's name: no retry clears
     # that, so the start answers the reason the Worker's refusal of the same write
-    # answers (issue #3299), and the user deletes the directory.
+    # answers, and the user deletes the directory.
     LaunchFileIsADirectoryError: (Outcome.DENIED, "launch_file_is_a_directory"),
-    # StartServer's EULA read or ``accept_eula`` write hit a store outage (issue
-    # #3233). Both run before the desired-state flip, in a transaction that is
+    # StartServer's EULA read or ``accept_eula`` write hit a store outage.
+    # Both run before the desired-state flip, in a transaction that is
     # then rolled back, so nothing started and the retry repeats the same read or
     # rewrites the same ``eula.txt``.
     ServerFileStorageUnavailableError: (Outcome.ERROR, "storage_unavailable"),
@@ -2624,11 +2607,11 @@ _SERVICE_UNAVAILABLE_REASONS = {
 
 def _lifecycle_classification(exc: Exception) -> tuple[Outcome, str]:
     outcome, reason = _LIFECYCLE_CLASSIFICATION[type(exc)]
-    # A failure the Worker classified into a sanitized category (issue #225)
+    # A failure the Worker classified into a sanitized category
     # carries its own reason (e.g. port_conflict / image_missing), surfacing it in
     # place of the generic command_failed. The raw daemon text is never the reason
-    # (log-only), so no Worker internals leak. One of them, worker_unavailable
-    # (issue #3673), is transient like a Worker that did not answer, so it takes
+    # (log-only), so no Worker internals leak. One of them, worker_unavailable,
+    # is transient like a Worker that did not answer, so it takes
     # that reason's ERROR outcome and its 503.
     if isinstance(exc, CommandDispatchError) and exc.reason is not None:
         reason = exc.reason
@@ -2651,7 +2634,7 @@ def _lifecycle_http_error(
 ) -> ProblemException:
     _, reason = _lifecycle_classification(exc)
     if isinstance(exc, PinnedWorkerUnavailableError):
-        # Names why the pinned Worker cannot take the server (issue #4096).
+        # Names why the pinned Worker cannot take the server.
         return problem(
             status.HTTP_409_CONFLICT,
             reason,
@@ -2664,8 +2647,8 @@ def _lifecycle_http_error(
             headers={"Retry-After": str(exc.retry_after_seconds)},
         )
     if reason in _SERVICE_UNAVAILABLE_REASONS:
-        # Start, stop and restart name what the API knows about the Worker
-        # (issue #3820): the reconciler skips the servers of one that is not
+        # Start, stop and restart name what the API knows about the Worker:
+        # the reconciler skips the servers of one that is not
         # connected, while one that did not answer in time may still finish the
         # command, so the client words the two apart. The console keeps the
         # plain 503.
@@ -2710,7 +2693,7 @@ async def _record_op_failure(
 
 
 def _validated_config(config: Any) -> dict[str, Any]:
-    """Bound the client config blob before it is staged (issue #94)."""
+    """Bound the client config blob before it is staged."""
 
     try:
         return validate_config(config)
@@ -2725,7 +2708,7 @@ def _validated_config(config: Any) -> dict[str, Any]:
 def _merge_memory_limit_alias(
     top_level: int | None, config: dict[str, Any]
 ) -> dict[str, Any]:
-    """Merge the top-level ``memory_limit_mb`` alias into *config* (#1849/#2148).
+    """Merge the top-level ``memory_limit_mb`` alias into *config*.
 
     When both the alias and ``config['memory_limit_mb']`` are present with
     *different* values, raise 422 ``memory_limit_conflict``; identical values
@@ -2748,7 +2731,7 @@ def _unprocessable(reason: str) -> ProblemException:
 
 def _platform_managed_key(exc: PlatformManagedKeyError) -> ProblemException:
     # The reason and ``key`` member the files API answers for a write of
-    # server.properties that changes a platform-managed key (issue #5128).
+    # server.properties that changes a platform-managed key.
     return problem(
         status.HTTP_422_UNPROCESSABLE_CONTENT,
         "platform_managed_key",
@@ -2757,17 +2740,16 @@ def _platform_managed_key(exc: PlatformManagedKeyError) -> ProblemException:
 
 
 def _service_unavailable(reason: str) -> ProblemException:
-    # Placement found no Worker, or the assigned Worker is gone / timed out: a
-    # transient fleet-capacity condition, not a client-state conflict. 503 tells
-    # the client to retry once the fleet has capacity again (FR-WRK-3/4).
+    # A transient condition, such as no eligible Worker or a store outage, not a
+    # client-state conflict: 503 tells the client to retry.
     return problem(status.HTTP_503_SERVICE_UNAVAILABLE, reason)
 
 
 def _seed_failed_with_server(exc: WorkingSetSeedFailedError) -> ProblemException:
-    # A create or import whose row committed (issue #4068): the 503 names the
+    # A create or import whose row committed: the 503 names the
     # server it created, which the caller can open and delete, as its 201 would
     # have returned it. A server a delete removed before the creation ended is
-    # not named: there is nothing left to open (issue #4416).
+    # not named: there is nothing left to open.
     if exc.server_deleted:
         return _service_unavailable("seed_failed")
     return problem(
@@ -2782,21 +2764,21 @@ def _conflict(reason: str) -> ProblemException:
 
 
 def _forbidden(permission: str) -> ProblemException:
-    # The update gate denied a specific permission (issue #458); carry its code in
-    # the ``permission`` extension member so the Web UI can name what is missing
-    # (#425/#555). ``reason`` stays the stable ``"forbidden"`` code.
+    # The update gate denied a specific permission; carry its code in
+    # the ``permission`` extension member so the Web UI can name what is missing.
+    # ``reason`` stays the stable ``"forbidden"`` code.
     return problem(
         status.HTTP_403_FORBIDDEN, "forbidden", extensions={"permission": permission}
     )
 
 
 def _too_large() -> ProblemException:
-    # The uploaded import archive (or its cumulative extracted size / entry count)
-    # exceeded the caps reused from the upload path (issue #262).
+    # The import's archive is past one of its caps, or an edit would leave
+    # server.properties past 4 MiB.
     return problem(status.HTTP_413_CONTENT_TOO_LARGE, "file_too_large")
 
 
 def _not_found() -> ProblemException:
-    # Keep the no-existence-signal posture (Section 6.4): a server outside this
-    # community 404s the same as a wholly unknown one.
+    # Keep the no-existence-signal posture (REQUIREMENTS.md Section 6.4): a server
+    # outside this community 404s the same as a wholly unknown one.
     return problem(status.HTTP_404_NOT_FOUND, "not_found")

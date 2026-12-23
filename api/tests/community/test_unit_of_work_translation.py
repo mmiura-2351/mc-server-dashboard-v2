@@ -3,14 +3,12 @@
 ProvisionCommunity flushes mid-transaction (so the membership_role FK targets
 exist before the join row is staged). A duplicate that races past the
 get_by_name pre-check surfaces as an IntegrityError at *flush* time, not commit,
-so the adapter must translate flush-time violations to the same domain duplicate
-errors it raises for commit-time ones — otherwise the API returns 500 instead of
-the promised 409 (Section 6.2).
+so the adapter must translate flush-time violations as it does commit-time ones.
 
-A rename UPDATE has the other timing: it violates at its own ``execute``, one
-statement before any commit, so the repositories translate there (issue #2611).
-Both call-site kinds are covered here; the pins that need a live constraint are
-in ``tests/integration/test_community_{repositories,roles_grants}.py``.
+A rename UPDATE violates at its own ``execute``, before any commit, so the
+repositories translate there. Both call-site kinds are covered here; the pins
+that need a live constraint are in
+``tests/integration/test_community_{repositories,roles_grants}.py``.
 
 The asyncpg/SQLAlchemy stack is faked: a session whose ``flush`` (or ``execute``)
 raises a prebuilt IntegrityError carrying the violated constraint name, mirroring
@@ -116,7 +114,7 @@ async def test_flush_reraises_unknown_violation_untranslated() -> None:
         await uow.flush()
 
 
-# --- the community foreign keys, at the commit that flushes the INSERT (#2967) -
+# The community foreign keys violate at the commit that flushes the INSERT.
 
 
 @pytest.mark.parametrize(
@@ -135,7 +133,7 @@ async def test_commit_translates_a_deleted_community_to_not_found(
     assert session.rolled_back is True
 
 
-# --- the rename UPDATE, which violates at its own execute (issue #2611) ------
+# The rename UPDATE violates at its own execute.
 
 
 class _FakeExecuteSession:
@@ -190,7 +188,7 @@ async def test_community_update_reraises_unknown_violation_untranslated() -> Non
         await repo.update(_community())
 
 
-# --- the community DELETE, refused at its own execute (issue #3218) ----------
+# The community DELETE is refused at its own execute.
 
 
 async def test_community_delete_translates_the_server_foreign_key() -> None:

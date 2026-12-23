@@ -1,12 +1,9 @@
-"""AdminCreateUser use case: a platform admin provisions an account (issue #368).
+"""AdminCreateUser use case: a platform admin provisions an account.
 
-Closing self-registration (``auth.registration.open=false``, issue #362) must not
-lock a deployment out of account provisioning. This is the admin-gated creation
-path: it shares the validation, hashing, uniqueness pre-check, and atomic persist
-of open registration through :func:`persist_new_user`, but carries none of the
-open endpoint's abuse controls -- it is not gated by the open flag and never
-touches the per-IP registration cap. The route layer (platform-admin only)
-attributes the creation to the admin in the audit trail.
+Shares the validation, hashing, uniqueness pre-check, and atomic persist of open
+registration through :func:`persist_new_user`, but none of its abuse controls: it
+is not gated by the open flag and never touches the per-IP registration cap, so
+closing self-registration does not stop account provisioning.
 """
 
 from __future__ import annotations

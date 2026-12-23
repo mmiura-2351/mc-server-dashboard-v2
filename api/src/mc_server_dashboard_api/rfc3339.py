@@ -1,20 +1,19 @@
-"""RFC 3339 UTC rendering, independent of the HTTP surface (issue #2579).
+"""RFC 3339 UTC rendering, independent of the HTTP surface.
 
 :func:`serialize_utc` is the one definition of the canonical ``Z``-suffixed UTC
-form. It started out inside :mod:`mc_server_dashboard_api.http_datetime`, which
+form. :mod:`mc_server_dashboard_api.http_datetime`
 wraps it into the pydantic :data:`~mc_server_dashboard_api.http_datetime.UtcDatetime`
-annotation for response fields — but the same rendering also stamps the server
-export manifest's ``exported_at``, which is a file format rather than an HTTP
-header, and that made an application layer import an HTTP edge module.
+annotation for response fields.
 
 It lives here because it is neutral: pure formatting over
 :class:`datetime.datetime`, with no HTTP, config or wiring dependency. That is
 why `rfc3339` is absent from the "no context's domain or application imports a
 root-level module" contract in ``pyproject.toml``, so the inward layers may
-import it. :mod:`mc_server_dashboard_api.archive_member` (issue #3579),
-:mod:`mc_server_dashboard_api.gc_pass` (issues #3906, #3934),
-:mod:`mc_server_dashboard_api.name_characters` (issue #3988) and
-:mod:`mc_server_dashboard_api.member_name` (issue #3973) are the other modules
+import it: the export manifest's ``exported_at`` uses it.
+:mod:`mc_server_dashboard_api.archive_member`,
+:mod:`mc_server_dashboard_api.gc_pass`,
+:mod:`mc_server_dashboard_api.name_characters` and
+:mod:`mc_server_dashboard_api.member_name` are the other modules
 left out of that contract, for the same reason.
 """
 

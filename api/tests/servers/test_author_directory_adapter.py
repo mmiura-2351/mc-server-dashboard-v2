@@ -1,4 +1,4 @@
-"""Tests for the identity-backed author directory adapter (issue #688).
+"""Tests for the identity-backed author directory adapter.
 
 Verifies the adapter translates raw author UUIDs to display usernames over the
 identity user store: a known author resolves, an unknown author (deleted user) is

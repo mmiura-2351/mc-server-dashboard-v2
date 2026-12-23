@@ -1,4 +1,4 @@
-"""HTTP edge for server file management (Section 6.10), with state branching.
+"""HTTP edge for server file management (REQUIREMENTS.md Section 6.10).
 
 Routes live under ``/communities/{community_id}/servers/{server_id}/files`` and
 are *per-resource* gated (``resource_type='server'``,
@@ -9,7 +9,7 @@ opens exactly that server's files (FR-AUTHZ-2). The catalog codes are ``file:rea
 
 File content for the JSON read/write routes is carried base64-encoded so they are
 bytes-faithful (the proto fields are ``bytes``; no text/encoding mangling). Bulk
-transfer takes a different shape (issue #259): ``/files/upload`` is a multipart
+transfer takes a different shape: ``/files/upload`` is a multipart
 upload (``file:edit``) and ``/files/download`` streams a file's bytes or a
 directory as a zip (``file:read``); both are at-rest only (running -> 409
 ``server_unsettled``) and are audited. The router is thin: it resolves use cases
@@ -17,73 +17,69 @@ via DI, runs them, and maps the servers file errors to HTTP codes (404 keeps the
 no-existence-signal posture; a traversal-unsafe path is 422; an oversized edit /
 upload is 413; a transitional server is 409; a disconnected worker is 503).
 
-A store outage is 503 ``storage_unavailable`` on every route (issues #3233,
-#3317, see ``_storage_unavailable``). A write may have been applied, in part or
-in whole, before the store stopped answering; a repeat finishes it, or answers a
-404 or a 409 that shows what the failed attempt left.
+A store outage is 503 ``storage_unavailable`` on every route (``_storage_unavailable``).
+A write may have been applied, in part or in whole, before the store stopped answering;
+a repeat finishes it, or answers a 404 or a 409 that shows what the failed attempt left.
 
-Running-server file failures carry a refined reason (issue #548): the Worker
+Running-server file failures carry a refined reason: the Worker
 emits one umbrella ``FILE_ACCESS_DENIED`` for several distinct conditions, so the
 read/list/write routes surface an honest 422 ``reason`` instead of collapsing
 every denial into ``invalid_path``. The file-API problem-reason catalog is:
 
-- ``invalid_path`` (422) — a genuine path-syntax rejection (absolute, ``..``, or
-  an unrefined denial / an older Worker). This is also the at-rest reason.
+- ``invalid_path`` (422) — a genuine path-syntax rejection (absolute, ``..``), or a
+  Worker's denial with no refined reason.
 - ``is_a_directory`` (422) — a read or write whose path is a directory.
 - ``not_a_directory`` (422) — a directory listing whose path is a regular file.
 - ``symlink_refused`` (422) — a path-component symlink was refused rather than
   followed (the FR-FILE-4 escape-vector defence). Both branches produce it: the
-  Worker for a running server, and Storage for one at rest (issue #2432), so the
+  Worker for a running server, and Storage for one at rest, so the
   same request gets the same reason in either state.
 - ``name_too_long`` (422) — a mutation's DESTINATION has a component past 255
-  bytes in UTF-8 (write / upload / make_dir / a rename destination; issues #2433,
-  #3973), on either backend: the member-name rule refuses it before Storage is
-  asked. An over-long SOURCE (delete, rename-from) is a 404 miss instead, matching
-  a read of the same name.
+  bytes in UTF-8 (write / upload / make_dir / a rename destination), on either backend:
+  the member-name rule refuses it before Storage is asked. An over-long SOURCE (delete,
+  rename-from) is a 404 miss instead, matching a read of the same name.
 - ``path_too_deep`` (422) — a mutation's destination is more than 128 directory
   levels deep, counted as the Worker counts them: the root is level 0 and only
-  directories count, so a file may have 129 components (issue #3973). A
+  directories count, so a file may have 129 components. A
   directory rename also judges every name it would create below the destination.
 - ``path_too_long`` (422) — a mutation's destination, or a name a directory
-  rename would create below it, is past 847 bytes, a new directory past 842
-  (issues #3973, #3979).
+  rename would create below it, is past 847 bytes, a new directory past 842.
 - ``invalid_name_character`` (422) — a mutation's destination carries, in any
   component, a character an uploaded file's name may not carry: a ``\\``, a C1
   control character, a line or paragraph separator, a lone surrogate or a
-  Unicode noncharacter (issues #3969, #3973). C0 and DEL stay ``invalid_path``.
+  Unicode noncharacter. C0 and DEL stay ``invalid_path``.
   A NUL in a request string never reaches that check: the request rule refuses
-  it as ``validation_error`` (issue #4520).
+  it as ``validation_error``.
 - ``platform_managed_path`` (422) — a mutation whose destination would leave a
   DIRECTORY at the root ``server.properties`` path. Every write door creates its
   destination's missing parents, so the make-dir and the directory rename that
-  name it outright (issue #2812) and the write / upload / file rename that land
-  UNDER it (issue #2846) all reach the same directory, and all five answer
+  name it outright and the write / upload / file rename that land
+  UNDER it all reach the same directory, and all five answer
   identically. The platform's own writes need a file there; the sibling
   ``platform_managed_key`` guards the file's contents.
 - ``reserved_name`` (422) — a mutation whose destination is, or lies under, a
   root name starting ``.mcsd_generation``: the Worker's generation marker, which
-  a snapshot leaves out and a hydrate stamps (issue #3433). Every creation door
+  a snapshot leaves out and a hydrate stamps. Every creation door
   answers it, a running write included; reads, deletes and a rename away stay
-  open, so an entry planted before the guard can still be cleared. A mutation
-  whose destination has a component named exactly ``.dir`` answers it too, at
-  any depth and on either backend: the object store's directory marker, which
-  its listing hides and a make-dir rewrites (issue #4538).
+  open, so such an entry can still be cleared. A mutation whose destination has a
+  component named exactly ``.dir`` answers it too, at any depth and on either backend:
+  the object store's directory marker, which its listing hides and a make-dir rewrites.
 - ``destination_exists`` (409) — a non-directory occupies the target, or a
   component the mutation needs as a directory (make_dir / write / upload / rename /
-  rollback, on either backend; issues #2433, #4317, #4318, #4324); the same
+  rollback, on either backend); the same
   never-clobber conflict a rename onto an existing destination returns.
 - ``invalid_version_id`` (422) — a malformed ``version_id`` (outside the
   ``VersionId`` charset) on the rollback / version-preview routes.
 - ``file_too_large`` (413) — a read result or an edit payload past the
   control-plane file cap (the edge ``MAX_EDIT_BYTES`` cap shares this reason). A
-  read at rest and a version preview are held to the same cap (issue #5044).
+  read at rest and a version preview are held to the same cap.
 
-A write (``PUT /files``) edits a file branching on server state (Section 6.9) and
-**creates** the target when it does not exist yet — at rest or running alike
+A write (``PUT /files``) edits a file branching on server state (REQUIREMENTS.md Section
+6.9) and **creates** the target when it does not exist yet — at rest or running alike
 (create-through to the live working set). ``422 invalid_path`` means the path is
-genuinely malformed (absolute, or contains ``..``); it never means "this file
-does not exist yet", so creating a new file on a running server with a valid
-relative path succeeds (204) rather than 422.
+genuinely malformed (absolute, or contains ``..``); it never means "this file does not
+exist yet", so creating a new file on a running server with a valid relative path
+succeeds (204) rather than 422.
 """
 
 from __future__ import annotations
@@ -215,12 +211,12 @@ router = APIRouter(route_class=RequestBodyLimitRoute)
 
 _SERVER_RESOURCE_TYPE = "server"
 
-# The longest ``content_base64`` an edit may carry (issue #3363): the base64 of a
+# The longest ``content_base64`` an edit may carry: the base64 of a
 # file at the edit cap, 4 characters per 3 bytes with the last group padded. The
 # decoder is strict (no whitespace, canonical padding), so nothing longer decodes
 # to a file within the cap, and a longer string is refused before it is decoded.
-# A file one or two bytes past the cap still encodes to this length; the use
-# case's byte check refuses those, as before.
+# A file one or two bytes past the cap still encodes to this length; the use case's byte
+# check refuses those.
 MAX_EDIT_BASE64_CHARS = 4 * ((MAX_EDIT_BYTES + 2) // 3)
 
 # The most request body the edit route reads. Past it the body is refused while
@@ -248,7 +244,7 @@ _ZIP_MEDIA_TYPE = "application/zip"
 _FILE_MEDIA_TYPE = "application/octet-stream"
 
 # Named once because two decorators register it: Starlette does not synthesize
-# HEAD from a GET route, so the probe has to be declared (issue #2383). Both
+# HEAD from a GET route, so the probe has to be declared. Both
 # registrations point at the same endpoint function, so the gate, the headers and
 # the error mapping cannot drift apart between the two methods.
 _DOWNLOAD_PATH = "/communities/{community_id}/servers/{server_id}/files/download"
@@ -277,8 +273,8 @@ class FileContentResponse(BaseModel):
 
 class WriteFileRequest(BaseModel):
     # ``maxLength`` is documented, not enforced by the schema: the route refuses a
-    # longer string itself, as the 413 ``file_too_large`` an over-size edit has
-    # always been rather than a 422 validation error.
+    # longer string itself, as the 413 ``file_too_large`` of any over-size edit rather
+    # than a 422 validation error.
     content_base64: str = Field(
         default="", json_schema_extra={"maxLength": MAX_EDIT_BASE64_CHARS}
     )
@@ -286,7 +282,7 @@ class WriteFileRequest(BaseModel):
 
 class DirEntryResponse(BaseModel):
     name: str
-    # What the entry itself is, never what a link points at (issue #3359): only a
+    # What the entry itself is, never what a link points at: only a
     # ``file`` can be opened and only a ``directory`` listed. ``symlink`` and
     # ``other`` (FIFO, socket, device) appear in a running server's listing.
     kind: FileEntryKind
@@ -295,7 +291,7 @@ class DirEntryResponse(BaseModel):
     @classmethod
     def from_entry(cls, entry: FileEntry) -> "DirEntryResponse":
         # A name is bytes and JSON text must be UTF-8, so it is shown escaped as
-        # an object key holds it (issue #4586): a byte that is not UTF-8 as DEL
+        # an object key holds it: a byte that is not UTF-8 as DEL
         # and two hex digits, a DEL as DEL ``7f``. No request names it back: a
         # path holding DEL is refused.
         return cls(name=escape_key_name(entry.name), kind=entry.kind, size=entry.size)
@@ -349,8 +345,7 @@ class RollbackRequest(BaseModel):
 class RenameRequest(BaseModel):
     """Source and destination rel-paths for a rename (issue #259)."""
 
-    # Aliased to the issue's ``from`` / ``to`` field names (``from`` is a Python
-    # keyword, so the model attributes are ``from_`` / ``to``).
+    # ``from`` is a Python keyword, so the model attribute is ``from_``.
     from_: str = Field(alias="from", min_length=1)
     to: str = Field(min_length=1)
 
@@ -406,10 +401,10 @@ async def read_or_list_files(
         except ServerFileNotFoundError as exc:
             raise _not_found() from exc
         except InvalidFilePathError as exc:
-            # exc.reason refines a file denial (issue #548): a non-path condition
+            # exc.reason refines a file denial: a non-path condition
             # (not_a_directory / symlink_refused) surfaces honestly instead of a
             # blanket invalid_path. Running or at rest — Storage refuses a
-            # path-component symlink with the same reason (issue #2432).
+            # path-component symlink with the same reason.
             raise _unprocessable(exc.reason) from exc
         except ServerFilesUnsettledError as exc:
             raise _conflict("server_unsettled") from exc
@@ -426,7 +421,7 @@ async def read_or_list_files(
         )
 
     # This base64 JSON read stays whole-bytes by design (not streamed like the
-    # file download, issue #265): the bytes ARE the response payload (base64 in
+    # file download): the bytes ARE the response payload (base64 in
     # the JSON body), so there is nothing to stream into — it is an interactive
     # small-file read, not a bulk download. A large file is downloaded via
     # /files/download (the streamed branch).
@@ -441,15 +436,15 @@ async def read_or_list_files(
     except ServerFileNotFoundError as exc:
         raise _not_found() from exc
     except InvalidFilePathError as exc:
-        # exc.reason refines a file denial (issue #548): a non-path condition
+        # exc.reason refines a file denial: a non-path condition
         # (is_a_directory / symlink_refused) surfaces honestly instead of a blanket
         # invalid_path. Running or at rest — Storage refuses a path-component
-        # symlink with the same reason (issue #2432).
+        # symlink with the same reason.
         raise _unprocessable(exc.reason) from exc
     except FileTooLargeError as exc:
         # A read of a file past the control-plane cap: the Worker reports
-        # payload_too_large for a running server (issue #548), and Storage
-        # refuses one at rest from its size (issue #5044), 413 like an edit cap.
+        # payload_too_large for a running server, and Storage
+        # refuses one at rest from its size, 413 like an edit cap.
         raise _too_large() from exc
     except ServerFilesUnsettledError as exc:
         raise _conflict("server_unsettled") from exc
@@ -550,23 +545,23 @@ async def write_file(
     except ServerFileNotFoundError as exc:
         raise _not_found() from exc
     except InvalidFilePathError as exc:
-        # exc.reason refines a file denial (issue #548): a non-path condition
+        # exc.reason refines a file denial: a non-path condition
         # (is_a_directory / symlink_refused) surfaces honestly instead of a blanket
-        # invalid_path. An at-rest write keeps invalid_path except under a symlink
-        # parent (symlink_refused, issue #2432) or when the name is past NAME_MAX
-        # (name_too_long, issue #2433).
+        # invalid_path. The member-name rule and the reserved names add theirs (the
+        # module docstring lists them).
         raise _unprocessable(exc.reason) from exc
     except PlatformManagedKeyError as exc:
         raise _platform_managed_key(exc) from exc
     except FileTooLargeError as exc:
-        # The edge cap (MAX_EDIT_BYTES) and the Worker's payload_too_large reason
-        # (issue #548) both surface here as 413.
+        # The edge cap (MAX_EDIT_BYTES), the Worker's payload_too_large reason and a
+        # server.properties the next start would take past 4 MiB all surface here as
+        # 413.
         raise _too_large() from exc
     except ContentDirProtectedError as exc:
         raise _conflict("content_dir_protected") from exc
     except FileAlreadyExistsError as exc:
-        # A non-directory occupies a component the write needs as a directory
-        # (issue #2433): the same never-clobber 409 a rename returns.
+        # A non-directory occupies a component the write needs as a directory:
+        # the same never-clobber 409 a rename returns.
         raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
         await _record_file_failure(
@@ -575,7 +570,7 @@ async def write_file(
         raise _conflict("server_unsettled") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker for the final snapshot,
-        # which would publish over the change (issue #3998).
+        # which would publish over the change.
         await _record_file_failure(
             recorder, ops.FILE_WRITE, authorized, community_id, server_id
         )
@@ -605,9 +600,9 @@ async def write_file(
     except CommandDispatchError as exc:
         raise _conflict("command_failed") from exc
     except FileOriginNotRecordedError as exc:
-        # The Worker applied the edit, then recording its user hit a store outage
-        # (issue #4989). The edit stands, so it is audited as the success path
-        # does, as a server update's seed_failed is (#3483).
+        # The Worker applied the edit, then recording its user hit a store outage.
+        # The edit stands, so it is audited as the success path
+        # does, as a server update's seed_failed is.
         await _record_file(
             recorder, ops.FILE_WRITE, authorized, community_id, server_id
         )
@@ -790,7 +785,7 @@ async def rollback_file(
         raise _not_found() from exc
     except InvalidFilePathError as exc:
         # exc.reason, not a hardcoded invalid_path: a reserved root path is
-        # reserved_name (issue #3433), the answer every other write door gives.
+        # reserved_name, the answer every other write door gives.
         raise _unprocessable(exc.reason) from exc
     except InvalidVersionIdError as exc:
         raise _unprocessable("invalid_version_id") from exc
@@ -798,16 +793,15 @@ async def rollback_file(
         raise _platform_managed_key(exc) from exc
     except FileTooLargeError as exc:
         # The platform-key guard reads the retained version to compare it, and
-        # that comparison is capped (issue #2809): an oversized version of the
+        # that comparison is capped: an oversized version of the
         # root server.properties is a 413, matching the sibling routes, rather
-        # than an escaped 500. So is one the next start would take past 4 MiB
-        # (issue #5127).
+        # than an escaped 500. So is one the next start would take past 4 MiB.
         raise _too_large() from exc
     except ContentDirProtectedError as exc:
         raise _conflict("content_dir_protected") from exc
     except FileAlreadyExistsError as exc:
         # A file now occupies a component the version's path needs as a
-        # directory (issue #4318): the same never-clobber 409 a write returns.
+        # directory: the same never-clobber 409 a write returns.
         raise _conflict("destination_exists") from exc
     except ServerNotStoppedError as exc:
         await _record_file_failure(
@@ -816,7 +810,7 @@ async def rollback_file(
         raise _conflict("server_not_stopped") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker for the final snapshot,
-        # which would publish over the change (issue #3998).
+        # which would publish over the change.
         await _record_file_failure(
             recorder, ops.FILE_ROLLBACK, authorized, community_id, server_id
         )
@@ -846,7 +840,7 @@ async def rollback_file(
     await _record_file(recorder, ops.FILE_ROLLBACK, authorized, community_id, server_id)
 
 
-# The upload's multipart form (issue #5056), under the component name FastAPI
+# The upload's multipart form, under the component name FastAPI
 # gave it. ``path`` and ``extract`` are query parameters.
 class _FileUploadForm(BaseModel):
     model_config = ConfigDict(
@@ -1013,14 +1007,14 @@ async def upload_file(
         raise _not_found() from exc
     except InvalidFilePathError as exc:
         # exc.reason, not a hardcoded invalid_path: an upload landing under the
-        # root server.properties name is platform_managed_path (issue #2846), the
+        # root server.properties name is platform_managed_path, the
         # same reason its make-dir and rename siblings carry. A genuine traversal
         # keeps the default invalid_path.
         raise _unprocessable(exc.reason) from exc
     except UnreadableArchiveError as exc:
-        # The archive reader failed on the body's own bytes (issue #3769): the
+        # The archive reader failed on the body's own bytes: the
         # reason a backup upload gives a body that does not read as its archive.
-        # A named refusal rides as the ``detail``, as there (issue #3810).
+        # A named refusal rides as the ``detail``, as there.
         raise problem(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "invalid_archive",
@@ -1033,8 +1027,8 @@ async def upload_file(
     except ContentDirProtectedError as exc:
         raise _conflict("content_dir_protected") from exc
     except FileAlreadyExistsError as exc:
-        # A non-directory occupies a component the upload needs as a directory
-        # (issues #2433, #4317): the same never-clobber 409 a write returns.
+        # A non-directory occupies a component the upload needs as a directory:
+        # the same never-clobber 409 a write returns.
         raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
         await _record_file_failure(
@@ -1043,7 +1037,7 @@ async def upload_file(
         raise _conflict("server_unsettled") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker for the final snapshot,
-        # which would publish over the change (issue #3998).
+        # which would publish over the change.
         await _record_file_failure(
             recorder, ops.FILE_UPLOAD, authorized, community_id, server_id
         )
@@ -1142,13 +1136,12 @@ async def download_file(
         )
         if is_dir:
             # Named from the path as the store resolves it, so every spelling of
-            # the root (no path, ``.``, ``./``) is ``root.zip``, not ``..zip``
-            # (issue #4997).
+            # the root (no path, ``.``, ``./``) is ``root.zip``, not ``..zip``.
             name = PurePosixPath(path).name or "root"
             zip_headers = {
                 "Content-Disposition": content_disposition(f"{name}.zip"),
                 # A per-user body is never stored, whichever credential fetched
-                # it (issue #2491): a cookie-authenticated request carries no
+                # it: a cookie-authenticated request carries no
                 # ``Authorization``, so RFC 9111 Section 3.5's default
                 # protection from shared caches does not cover it.
                 "Cache-Control": "no-store",
@@ -1160,7 +1153,7 @@ async def download_file(
                     media_type=_ZIP_MEDIA_TYPE, headers=zip_headers
                 )
             else:
-                # Begun here, like the file branch below (issue #3234): the zip
+                # Begun here, like the file branch below: the zip
                 # pins its snapshot and lists the requested directory on its first
                 # iteration, so a directory that went away since the probe, or a
                 # store that stopped answering, still chooses a status. A failure
@@ -1177,7 +1170,7 @@ async def download_file(
                     headers=zip_headers,
                 )
         else:
-            # Stream the file's bytes (issue #265) so a large single-file download
+            # Stream the file's bytes so a large single-file download
             # never buffers the whole file in RAM. The size is resolved from the
             # cheap parent listing for a Content-Length header when known; absent
             # (e.g. the path has no listable parent), the response falls back to
@@ -1188,7 +1181,7 @@ async def download_file(
                 rel_path=path,
             )
             # Named from the path as the store resolves it, as the zip is above,
-            # so ``world/level.dat/.`` is ``level.dat`` (issue #4997).
+            # so ``world/level.dat/.`` is ``level.dat``.
             name = PurePosixPath(path).name or "download"
             headers = {
                 "Content-Disposition": content_disposition(name),
@@ -1206,14 +1199,12 @@ async def download_file(
                 response = head_response(media_type=_FILE_MEDIA_TYPE, headers=headers)
             else:
                 # Begin the stream here, so the file is located while the status
-                # can still be chosen (issue #3234), as the backup and resource
-                # pack downloads do (issues #2415, #2455). ``is_dir`` above probed
-                # the path through a stream of its own and closed it; this is a
-                # second, independent open, and it used to happen on the body's
-                # first iteration — after Starlette had sent the 200 and its
-                # Content-Length. A file deleted in between, or a store that
-                # stopped answering, was an aborted 200 rather than the 404 / 503
-                # the handlers below now give it.
+                # can still be chosen, as the backup and resource
+                # pack downloads do. ``is_dir`` above probed
+                # the path through a stream of its own and closed it; this is a second,
+                # independent open. A file deleted in between, or a store that stopped
+                # answering, is the 404 / 503 the handlers below give rather than an
+                # aborted 200.
                 opened = await use_case.file_stream(
                     community_id=CommunityId(community_id),
                     server_id=ServerId(server_id),
@@ -1231,7 +1222,7 @@ async def download_file(
         raise _not_found() from exc
     except InvalidFilePathError as exc:
         # exc.reason, not a hardcoded invalid_path: a download is a READ, so it owes
-        # the same answer the ``?path=`` read gives for the same path (issue #2432).
+        # the same answer the ``?path=`` read gives for the same path.
         # This route is at-rest only, so the reachable reasons are the escape's
         # invalid_path and Storage's symlink_refused.
         raise _unprocessable(exc.reason) from exc
@@ -1243,10 +1234,10 @@ async def download_file(
         raise _conflict("server_unsettled") from exc
     except ServerFileStorageUnavailableError as exc:
         # Reached before any byte is on the wire, whichever call it struck: the
-        # probe, the size listing, or the stream begun above (issue #3234).
+        # probe, the size listing, or the stream begun above.
         raise _storage_unavailable() from exc
     if not probing:
-        # Deliberately unrecorded for a HEAD (issue #2383), here and in the
+        # Deliberately unrecorded for a HEAD, here and in the
         # refusal above: a metadata probe is not a download, and recording one
         # identically would inflate the file:download counts.
         try:
@@ -1255,8 +1246,8 @@ async def download_file(
             )
         except BaseException:
             # No response will consume the stream now, and a begun stream holds
-            # what it opened — a descriptor, or the snapshot's reader lease
-            # (issue #3234). Close it here rather than leave it to be collected;
+            # what it opened — a descriptor, or the snapshot's reader lease.
+            # Close it here rather than leave it to be collected;
             # the response, which closes it on every other way out, never ran.
             await aclose_stream(opened)
             raise
@@ -1335,11 +1326,9 @@ async def issue_file_download_grant(
     except ServerFileNotFoundError as exc:
         raise _not_found() from exc
     except InvalidFilePathError as exc:
-        # The mint is where the Web UI meets a refused download path: since issue
-        # #2352 it mints BEFORE downloading, so the download is never reached and
-        # this is the operator-visible answer. It therefore forwards exc.reason for
-        # the same reason the download does (issue #2432) — otherwise the browser
-        # says "Invalid path" for a symlink the read route calls a symlink.
+        # The mint is where the Web UI meets a refused download path: it mints BEFORE
+        # downloading, so this is the operator-visible answer. It therefore forwards
+        # exc.reason, as the download does.
         raise _unprocessable(exc.reason) from exc
     except ServerFilesUnsettledError as exc:
         await _record_file_failure(
@@ -1352,8 +1341,7 @@ async def issue_file_download_grant(
     grant = tokens.issue_download_grant(
         IdentityUserId(authorized.user_id.value), _download_grant_resource(request)
     )
-    # The body hands back a credential-bearing URL, so no cache may keep it
-    # (issue #2491).
+    # The body hands back a credential-bearing URL, so no cache may keep it.
     response.headers["Cache-Control"] = "no-store"
     return FileDownloadGrantResponse(
         download_url=(
@@ -1456,15 +1444,15 @@ async def rename_file(
         raise _not_found() from exc
     except InvalidFilePathError as exc:
         # exc.reason, not a hardcoded invalid_path: an over-long destination name is
-        # name_too_long and a symlink-component path is symlink_refused (issues
-        # #2433/#2432); a genuine traversal keeps the default invalid_path.
+        # name_too_long and a symlink-component path is symlink_refused;
+        # a genuine traversal keeps the default invalid_path.
         raise _unprocessable(exc.reason) from exc
     except PlatformManagedKeyError as exc:
         raise _platform_managed_key(exc) from exc
     except FileTooLargeError as exc:
         # The only oversized cases a rename has: the source the destination guard
-        # would have to compare against the root server.properties (issue #2809),
-        # or one the next start would take past 4 MiB there (issue #5127).
+        # would have to compare against the root server.properties,
+        # or one the next start would take past 4 MiB there.
         raise _too_large() from exc
     except FileAlreadyExistsError as exc:
         raise _conflict("destination_exists") from exc
@@ -1477,7 +1465,7 @@ async def rename_file(
         raise _conflict("server_unsettled") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker for the final snapshot,
-        # which would publish over the change (issue #3998).
+        # which would publish over the change.
         await _record_file_failure(
             recorder, ops.FILE_RENAME, authorized, community_id, server_id
         )
@@ -1570,7 +1558,7 @@ async def delete_file(
         raise _conflict("server_unsettled") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker for the final snapshot,
-        # which would publish over the change (issue #3998).
+        # which would publish over the change.
         await _record_file_failure(
             recorder, ops.FILE_DELETE, authorized, community_id, server_id
         )
@@ -1667,12 +1655,12 @@ async def make_directory(
         raise _not_found() from exc
     except InvalidFilePathError as exc:
         # exc.reason, not a hardcoded invalid_path: an over-long name is
-        # name_too_long and a symlink-component path is symlink_refused (issues
-        # #2433/#2432); the root/traversal rejection keeps the default invalid_path.
+        # name_too_long and a symlink-component path is symlink_refused;
+        # the root/traversal rejection keeps the default invalid_path.
         raise _unprocessable(exc.reason) from exc
     except FileAlreadyExistsError as exc:
         # A file already occupies the target (or an ancestor of it) where a
-        # directory is needed (issue #2433): the never-clobber 409.
+        # directory is needed: the never-clobber 409.
         raise _conflict("destination_exists") from exc
     except ContentDirProtectedError as exc:
         raise _conflict("content_dir_protected") from exc
@@ -1683,7 +1671,7 @@ async def make_directory(
         raise _conflict("server_unsettled") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker for the final snapshot,
-        # which would publish over the change (issue #3998).
+        # which would publish over the change.
         await _record_file_failure(
             recorder, ops.FILE_MKDIR, authorized, community_id, server_id
         )
@@ -1762,7 +1750,7 @@ async def search_files(
     except ServerFileStorageUnavailableError as exc:
         raise _storage_unavailable() from exc
     await _record_file(recorder, ops.FILE_SEARCH, authorized, community_id, server_id)
-    # Each path is shown as the listing shows a name (issue #4603): escaped as an
+    # Each path is shown as the listing shows a name: escaped as an
     # object key holds it, since JSON text must be UTF-8. ``/`` is never escaped.
     return SearchResponse(
         paths=[escape_key_name(path) for path in result.paths],
@@ -1807,7 +1795,7 @@ async def _record_file_failure(
     """Record a failed file op, targeting the server.
 
     A refusal (server unsettled or busy) is DENIED; a lifecycle lock lost before
-    the write it guards (issue #3927) is an ERROR.
+    the write it guards is an ERROR.
     """
 
     await recorder.record(
@@ -1838,8 +1826,8 @@ def _platform_managed_key(exc: PlatformManagedKeyError) -> ProblemException:
 
     The key is named in a ``key`` member (following the 403 ``permission``
     precedent) so the UI can say which one is off limits. Every route that can
-    reach that file answers identically — the PUT (issue #2623) and the delete /
-    rename / upload / rollback siblings (issue #2809).
+    reach that file answers identically — the PUT and the delete /
+    rename / upload / rollback siblings.
     """
 
     return problem(
@@ -1858,13 +1846,13 @@ def _service_unavailable(reason: str) -> ProblemException:
 
 
 def _storage_unavailable() -> ProblemException:
-    """503 for a store outage, on every file route (issues #3233, #3317).
+    """503 for a store outage, on every file route.
 
     A read leaves nothing behind. A write may have been applied, in part or in
-    whole, before the store stopped answering (issue #3279), and its repeat
+    whole, before the store stopped answering, and its repeat
     converges. A repeated file write, upload, make-dir or rollback finishes the
     change; the version a rollback restores is still there, as a failed edit
-    evicts no version (issue #4475). A repeated delete or rename finishes it
+    evicts no version. A repeated delete or rename finishes it
     too, or answers what the failed attempt left: a 404 once the source is gone,
     a 409 ``destination_exists`` while the source and the destination both stand.
     """
@@ -1877,6 +1865,6 @@ def _conflict(reason: str) -> ProblemException:
 
 
 def _not_found() -> ProblemException:
-    # Keep the no-existence-signal posture (Section 6.4): a server/file outside
-    # this community 404s the same as a wholly unknown one.
+    # Keep the no-existence-signal posture (REQUIREMENTS.md Section 6.4): a server/file
+    # outside this community 404s the same as a wholly unknown one.
     return problem(status.HTTP_404_NOT_FOUND, "not_found")

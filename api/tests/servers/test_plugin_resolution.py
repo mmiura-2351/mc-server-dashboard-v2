@@ -1,10 +1,10 @@
-"""Unit tests for plugin dependency auto-resolution (issue #1309, phase C).
+"""Unit tests for plugin dependency auto-resolution.
 
-Re-fit of mod-management's resolution (#1258) to the per-server model: there is
-no library, so a required dependency is either ``already_satisfied`` by the
-server's installed set or ``needs_import`` from Modrinth. Tests cover the pure
-classifier, the Modrinth catalog enrichment, the transitive closure walk with
-conflict blocking, and the plan/apply use cases.
+A required dependency is ``already_satisfied`` by the server's installed set, needs a
+disabled plugin enabled (``needs_enable``), is a ``needs_import`` from Modrinth, or
+is left unresolved (``unresolvable``, ``depth_exceeded``). Tests cover the pure
+classifier, the Modrinth catalog enrichment, the transitive closure walk with conflict
+blocking, and the plan/apply use cases.
 """
 
 from __future__ import annotations
@@ -144,7 +144,7 @@ def _plugin(
         updated_at=_NOW,
         mod_identifier=mod_identifier,
         provides=provides or [],
-        # The jar's declared version, for its own id and each alias (#4743).
+        # The jar's declared version, for its own id and each alias.
         provided_versions=(
             {pid: [version] for pid in [mod_identifier, *(provides or [])]}
             if mod_identifier
@@ -254,11 +254,6 @@ def _version(
     )
 
 
-# ---------------------------------------------------------------------------
-# resolve_dependencies (pure)
-# ---------------------------------------------------------------------------
-
-
 class TestResolveDependencies:
     def test_no_plugins_yields_empty_plan(self) -> None:
         plan = resolve_dependencies(
@@ -358,11 +353,6 @@ class TestResolveDependencies:
         assert any(m.depends_on == "fabric-api" for m in plan.validation.missing_deps)
 
 
-# ---------------------------------------------------------------------------
-# resolve_imports_from_catalog (read-only Modrinth enrichment)
-# ---------------------------------------------------------------------------
-
-
 class TestResolveImportsFromCatalog:
     async def test_resolves_needs_import_via_search_fallback(self) -> None:
         sid = ServerId.new()
@@ -421,8 +411,8 @@ class TestResolveImportsFromCatalog:
         "version_range",
         [
             pytest.param("", id="any"),
-            # It parses and excludes both, but is longer than the cap, so it is
-            # not compared, as an unparseable range is not (issue #4902).
+            # It parses and excludes both, but is longer than the cap, so it is not
+            # compared, as an unparseable range is not.
             pytest.param(
                 ">=1.0.0" + " >=0.0.0" * (MAX_RANGE_CHARS // 8), id="over-the-cap"
             ),
@@ -534,11 +524,6 @@ class TestResolveImportsFromCatalog:
         )
         entry = next(e for e in enriched.entries if e.dep_identifier == "fabric-api")
         assert entry.status == "unresolvable"
-
-
-# ---------------------------------------------------------------------------
-# ResolvePluginDependencies + transitive closure
-# ---------------------------------------------------------------------------
 
 
 def _seed(uow: FakeUnitOfWork, server: Server, *plugins: ServerPlugin) -> None:
@@ -788,10 +773,8 @@ class TestResolvePluginDependencies:
         assert by_id["DEEPLIB"].blocked is False
 
     async def test_apply_installs_full_closure_when_slug_differs(self) -> None:
-        # Apply counterpart of the test above: with the parent's slug != dep id,
-        # the surviving import AND its transitive child must both install -- the
-        # exact failure (a plugin left with a missing required dep) this feature
-        # exists to prevent.
+        # Apply counterpart of the test above: with the parent's slug != dep id, the
+        # surviving import AND its transitive child must both install.
         server = _server()
         uow = FakeUnitOfWork()
         a = _plugin(
@@ -991,10 +974,9 @@ class TestResolveCatalogDeps:
         assert [p.source_project_id for p in installed] == ["ARCH"]
 
     async def test_transitive_dep_satisfied_by_installed_project_id(self) -> None:
-        # REI -> Architectury (catalog dep), and Architectury -> Fabric API
-        # (P7dR8mSH) transitively. Fabric API is ALREADY installed (by
-        # source_project_id), so the depth-1 transitive dep must classify
-        # already_satisfied, not needs_import (#1325).
+        # REI -> Architectury (catalog dep), and Architectury -> Fabric API (P7dR8mSH)
+        # transitively. Fabric API is ALREADY installed (by source_project_id), so the
+        # depth-1 transitive dep must classify already_satisfied, not needs_import.
         rei = _plugin(
             server_id=ServerId.new(),
             mod_identifier="roughlyenoughitems",
@@ -1041,8 +1023,8 @@ class TestResolveCatalogDeps:
 
     async def test_apply_skips_installed_transitive_dep(self) -> None:
         # Apply counterpart: with Fabric API already installed, apply imports
-        # Architectury and Cloth Config (REI's catalog deps) but does NOT
-        # re-install Fabric API (#1325).
+        # Architectury and Cloth Config (REI's catalog deps) but does NOT re-install
+        # Fabric API.
         rei = _plugin(
             server_id=ServerId.new(),
             mod_identifier="roughlyenoughitems",
@@ -1106,9 +1088,9 @@ class TestResolveCatalogDeps:
         assert {p.source_project_id for p in installed} == {"ARCH", "CLOTH"}
 
     async def test_apply_keeps_a_local_jar_whose_id_is_the_dep_slug(self) -> None:
-        # Chunky requires Fabric API by project id; a Fabric API jar uploaded by
-        # hand under another file name declares the slug as its mod id. It
-        # satisfies the dependency, so Apply adds no second copy (issue #4742).
+        # Chunky requires Fabric API by project id; a Fabric API jar uploaded by hand
+        # under another file name declares the slug as its mod id. It satisfies the
+        # dependency, so Apply adds no second copy.
         server = _server()
         chunky = _plugin(
             server_id=server.id,
@@ -1143,9 +1125,9 @@ class TestResolveCatalogDeps:
         assert [e for e in new_plan.entries if e.status == "needs_import"] == []
 
     async def test_apply_fails_a_dep_whose_mod_id_a_local_jar_has(self) -> None:
-        # The slug (ferrite-core) differs from the mod id (ferritecore), so the
-        # plan still imports the project; its jar declares the mod id the local
-        # jar has, so Apply refuses it rather than add a second copy (#4742).
+        # The slug (ferrite-core) differs from the mod id (ferritecore), so the plan
+        # still imports the project; its jar declares the mod id the local jar has, so
+        # Apply refuses it rather than add a second copy.
         server = _server()
         dependant = _plugin(
             server_id=server.id,
@@ -1190,13 +1172,12 @@ class TestResolveCatalogDeps:
     async def test_a_dependency_only_a_disabled_plugin_provides_needs_enable(
         self, unslugged: str
     ) -> None:
-        # The only Fabric API jar is a disabled one, uploaded by hand (issue
-        # #4744). mod-a requires it by mod id and by a mod id it provides;
-        # Chunky and another mod by catalog project, which only Chunky stored
-        # with its slug, the jar's mod id. All need the jar enabled, not
-        # imported, whichever of the two mods is listed first, and without
-        # Modrinth: the plan names the jar. Apply installs nothing, and fails
-        # nothing (the #4742 guard would refuse a second fabric-api).
+        # The only Fabric API jar is a disabled one, uploaded by hand. mod-a requires it
+        # by mod id and by a mod id it provides; Chunky and another mod by catalog
+        # project, which only Chunky stored with its slug, the jar's mod id. All need
+        # the jar enabled, not imported, whichever of the two mods is listed first, and
+        # without Modrinth: the plan names the jar. Apply installs nothing, and fails
+        # nothing.
         server = _server()
         mod_a = _plugin(
             server_id=server.id,
@@ -1264,8 +1245,8 @@ class TestResolveCatalogDeps:
 
 
 class TestResolveIncompatibleCatalogEdges:
-    # A Modrinth catalog ``incompatible`` edge (issue #1318), keyed by project_id,
-    # blocks resolution when both endpoints are present/being-imported.
+    # A Modrinth catalog ``incompatible`` edge, keyed by project_id, blocks resolution
+    # when both endpoints are present/being-imported.
 
     async def test_installed_incompatible_blocks_imported_project(self) -> None:
         # Installed "rival" (project RIVAL) declares it is incompatible with ARCH;
@@ -1418,11 +1399,6 @@ class TestResolveIncompatibleCatalogEdges:
         assert failed == []
 
 
-# ---------------------------------------------------------------------------
-# ApplyPluginResolution
-# ---------------------------------------------------------------------------
-
-
 def _install_uc(
     uow: FakeUnitOfWork,
     catalog: FakeCatalogProvider,
@@ -1542,9 +1518,9 @@ class TestApplyPluginResolution:
     async def test_apply_refuses_a_server_a_worker_still_holds(
         self, observed: ObservedState
     ) -> None:
-        # The install it applies through refuses a server at rest that a stop
-        # still holds for its final snapshot (issue #3998); the refusal aborts the
-        # whole apply rather than landing in ``failed``.
+        # The install it applies through refuses a server at rest that a stop still
+        # holds for its final snapshot; the refusal aborts the whole apply rather than
+        # landing in ``failed``.
         server = _server()
         server.observed_state = observed
         server.assigned_worker_id = WorkerId(uuid.uuid4())
@@ -1620,9 +1596,9 @@ class TestApplyPluginResolution:
     async def test_apply_fails_only_the_dep_whose_jar_name_holds_another_file(
         self,
     ) -> None:
-        # A file that is not a dep's jar at the name the jar takes is in the
-        # way of that dep alone (issue #4684): it is recorded as failed, the
-        # file is kept, and the other dep still installs.
+        # A file that is not a dep's jar at the name the jar takes is in the way of that
+        # dep alone: it is recorded as failed, the file is kept, and the other dep still
+        # installs.
         server = _server()
         uow = FakeUnitOfWork()
         a = _plugin(
@@ -1701,10 +1677,10 @@ class TestApplyPluginResolution:
         assert failed == []
 
     async def test_apply_installs_two_versions_of_the_same_project(self) -> None:
-        # Two deps that resolve to the same project but DIFFERENT versions: the
-        # first install succeeds, the second is rejected by the per-server
-        # source_project_id uniqueness guard (issue #1332). Two versions of the
-        # same mod crash or produce undefined behavior at MC runtime.
+        # Two deps that resolve to the same project but DIFFERENT versions: the first
+        # install succeeds, the second is rejected by the per-server source_project_id
+        # uniqueness guard. Two versions of the same mod crash or produce undefined
+        # behavior at MC runtime.
         server = _server()
         uow = FakeUnitOfWork()
         a = _plugin(
@@ -1754,13 +1730,8 @@ class TestApplyPluginResolution:
         assert len(failed) == 1
 
 
-# ---------------------------------------------------------------------------
-# Resolve-closure reporting polish (issue #1304)
-# ---------------------------------------------------------------------------
-
-
 class TestBlockedModDepNoise:
-    """Item 1: a blocked mod's unresolvable dep should not appear as non-blocked."""
+    """An entry only a blocked mod needs is blocked with it."""
 
     async def test_unresolvable_dep_of_blocked_mod_is_blocked(self) -> None:
         # mod-a -> fabric-api (blocked by rival); fabric-api -> MISSING_LIB
@@ -1888,8 +1859,6 @@ class TestBlockedModDepNoise:
         )
         by_id = {e.dep_identifier: e for e in plan.entries}
         assert by_id["fabric-api"].blocked is True
-        # DEEPLIB is already_satisfied (installed), but its only requirer
-        # (fabric-api) is blocked. It should be blocked as an orphan.
         assert by_id["DEEPLIB"].status == "already_satisfied"
         assert by_id["DEEPLIB"].blocked is True
 
@@ -1897,10 +1866,10 @@ class TestBlockedModDepNoise:
     async def test_only_an_entry_with_its_own_conflict_is_conflicting(
         self, child_conflicts: bool
     ) -> None:
-        # mod-a -> fabric-api (blocked by rival); fabric-api -> CHILDLIB, which
-        # the catalog has. CHILDLIB is blocked either way: as an orphan of
-        # fabric-api, and, when rival2 declares a conflict with child-lib, by
-        # its own conflict. Only an own conflict makes it conflicting (#5028).
+        # mod-a -> fabric-api (blocked by rival); fabric-api -> CHILDLIB, which the
+        # catalog has. CHILDLIB is blocked either way: as an orphan of fabric-api, and,
+        # when rival2 declares a conflict with child-lib, by its own conflict. Only an
+        # own conflict makes it conflicting.
         server = _server()
         uow = FakeUnitOfWork()
         a = _plugin(
