@@ -998,6 +998,8 @@ CASES = [
     ("gh pr edit 7 --add-label chore &&\ngrep -l approved f", False, False),
     ("make docs-check\ngh issue edit 3 --add-label approved", False, True),
     ("gh issue edit 3 \\\n  --add-label approved", False, True),
+    # Double quotes drop a backslash-newline too.
+    ('gh api repos/o/r/issues/3/labels -f "labels[]=appro\\\nved"', False, True),
     ('gh issue edit 3 --body "one\ntwo" --add-label approved', False, True),
     ('gh issue edit 3 --title "#3 again" --add-label approved', False, True),
     ("gh issue view o/r#5; gh issue edit 3 --add-label approved", False, True),
