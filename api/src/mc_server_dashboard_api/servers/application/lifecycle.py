@@ -22,12 +22,13 @@ Stale-intent window: if the process crashes (or the request is cancelled) betwee
 the commit and the dispatch, the intent is durable but the command was never sent.
 There is no in-line retry; the reconciler replays the intent (``reconciler.py``).
 
-``__call__`` compensates for every failure where NO instance can be live on the
-assigned Worker: the pre-dispatch failures where the start command demonstrably never
-reached the Worker (placement, jar provisioning, a failing skip-hydrate generation
-read, a failed hydrate, a failed re-read before the send, or a hydrate the Worker
-was not connected for), and a post-dispatch explicit refusal that definitively did
-not start (``PORT_CONFLICT``, ``IMAGE_MISSING``, ``DRIVER_UNAVAILABLE``,
+A placement or jar provisioning that fails does so before the commit, so there is
+nothing to undo. Once the intent is committed, ``__call__`` compensates for a failure
+that rules out an instance on the assigned Worker: a pre-dispatch failure where the
+start command demonstrably never reached the Worker (a failing skip-hydrate
+generation read, a failed hydrate, a failed re-read before the send, or a hydrate the
+Worker was not connected for), or a post-dispatch explicit refusal that definitively
+did not start (such as ``PORT_CONFLICT``, ``IMAGE_MISSING``, ``DRIVER_UNAVAILABLE`` or
 ``INTERNAL``). These do NOT compensate:
 
 - a timeout or lost response AFTER the start was sent: the command MAY have been
@@ -38,7 +39,11 @@ not start (``PORT_CONFLICT``, ``IMAGE_MISSING``, ``DRIVER_UNAVAILABLE``,
   a restart of the server);
 - a start or hydrate answered ``INVALID_STATE``: an instance is already live there;
 - a hydrate refused ``BUSY``, ``UNAVAILABLE`` or ``EXPIRED``, or left unanswered: that
-  does not rule out an instance there.
+  does not rule out an instance there;
+- a wait for the Worker's snapshot uploads that ran out before the hydrate was sent
+  (``SnapshotUploadInFlightError``): the start is retried on that Worker;
+- an intent another write withdrew before the start was sent
+  (``LifecycleTransitionConflictError``): that write owns the row.
 
 Start dispatch is hydrate-then-start (FR-DATA-4). After the intent commits,
 ``StartServer`` first drives the Worker to pull the authoritative working set from
@@ -305,9 +310,9 @@ _HYDRATE_REFUSALS_BEFORE_THE_SWAP = _HYDRATE_REFUSALS_KEEPING_THE_WORKER | {
 #
 # Releasing on either would let the next start place the server on another
 # Worker, or an at-rest write advance the store, and the progression the
-# snapshot still owes would be lost. Every other answer releases: holding on a
-# failure such as a storage outage would refuse a same-Worker start that loses
-# nothing.
+# snapshot still owes would be lost. Every other answer releases, once the data plane
+# commits no upload of the server from that Worker: holding on a failure such as a
+# storage outage would refuse a same-Worker start that loses nothing.
 _FINAL_SNAPSHOT_REFUSALS_KEEPING_THE_WORKER = {
     CommandStatus.BUSY: FinalSnapshotRefusal.BUSY,
     CommandStatus.UNAVAILABLE: FinalSnapshotRefusal.UNAVAILABLE,
@@ -1171,7 +1176,9 @@ class StartServer:
         By the assignment stickiness of the module docstring, the failure handling
         keys on WHERE the launch failed:
 
-        - Before the start command was dispatched (placement, jar provisioning, a
+        - During placement or jar provisioning -> nothing was assigned yet, and a later
+          tick tries again.
+        - After the assignment committed, before the start command was dispatched (a
           failed hydrate) -> safe: ``_unassign`` so a later tick re-places. No start
           ever reached a Worker, so re-placing elsewhere cannot double-start. These
           exceptions keep the assignment:
@@ -1367,13 +1374,15 @@ class StartServer:
         The reconciler's stale-intent path: the start intent committed and a Worker
         is assigned, but the launch was never sent (crash between commit and
         dispatch) or the Worker is not actually running it. The intent and
-        assignment stand; only the dispatch is replayed, so this changes no DB row
-        but the ``awaiting_hydrate`` mark (set before a hydrate, as a placement sets
-        it, and put back as it was when that hydrate cannot have replaced the
-        Worker's working set, or cleared by ``_launch`` once it lands) and the
-        delivered JAR ``_launch`` records then. On failure it reverts nothing else: a
+        assignment stand; only the dispatch is replayed. A failure reverts neither: a
         later reconcile tick retries under backoff. The placement load was already
         counted on the original assignment, so it is not incremented again.
+
+        The row's ``awaiting_hydrate`` mark is set before a hydrate, as a placement
+        sets it. It is put back as it was when that hydrate cannot have replaced the
+        Worker's working set, or cleared by ``_launch`` once it lands. ``_launch``
+        also records the delivered JAR, and marks the server when the Worker refuses
+        over a torn working set.
 
         It starts on the Worker's EXISTING working set when that is at least as
         fresh as the store: a hydrate would clobber the newer scratch and roll the
@@ -1534,7 +1543,7 @@ class StartServer:
             # running". So we must NOT record observed=running: if the raced original
             # later FAILS, or the orphan turns out to be a process that already died,
             # the server is down and a speculative observed=running would stick (the
-            # reconciler never re-selects it). Raise instead, changing no row; the
+            # reconciler never re-selects it). Raise instead, recording no state; the
             # assignment and running intent stand, so a later reconcile tick retries
             # the redispatch once the Worker settles.
             raise _dispatch_failure(
@@ -1749,7 +1758,7 @@ class StartServer:
         # its hydrate succeeded, so once the reconciler's grace lapses, and while this
         # Worker is connected, the reconciler re-sends the start here, without a second
         # hydrate if the store has not moved past the generation recorded above.
-        # ``redispatch_start`` reverts nothing, as on any failure.
+        # ``redispatch_start`` reverts nothing.
         async with self.uow:
             await self.uow.servers.lock(server_id)
             current = await self.uow.servers.get_by_id(server_id)
@@ -1827,7 +1836,7 @@ class StartServer:
         )
         if skip_hydrate and is_working_set_absent_refusal(outcome):
             # The Worker refused the start because the working set this launch was told
-            # to reuse is not on its disk. That refusal is the ONLY evidence anybody has
+            # to reuse is not on its disk. That refusal is the only launch-time evidence
             # that the held-working-set inventory is wrong: every input to it is true
             # of the moment it was taken, and none of them re-checks at launch. Replay
             # the launch WITH the hydrate that was skipped: the hydrate rebuilds the
@@ -2741,7 +2750,7 @@ class StopServer:
         # Worker propagate OUT of it and skip the clear too. The clear is independently
         # CAS-guarded (``clear_assignment_after_final_snapshot`` matches only a still
         # desired=stopped row still assigned to this Worker), so it is run regardless of
-        # ``applied``: no other path would unassign the row before the grace.
+        # ``applied``: a dropped observed write need not hold the row for a full grace.
         snapshot = await self._final_snapshot(server=server, worker_id=worker_id)
         # Unlike ``_release_after_final_snapshot``, this clear is NOT gated on the
         # convergence having landed (``at_rest_under_us``). The clear's CAS does not
@@ -2821,8 +2830,7 @@ class StopServer:
         # it deliberately left an already-at-rest ``crashed``. It gates the release: a
         # convergence write the freshness guard dropped leaves ``observed`` at whatever
         # the fresher report said, and releasing then could strand (stopped, running,
-        # unassigned). Holding costs a grace window and nothing else: every held triple
-        # IS reconcilable, and the arm it lands on re-runs this release.
+        # unassigned). A held row stays assigned, so the reconciler still converges it.
         # Stamped as the Worker's answer was read, as ``_record_running`` is.
         observed_at = self.clock.now() if answered_at is None else answered_at
         # The Worker answered that no instance remains, and no final snapshot has been
@@ -2916,10 +2924,10 @@ class StopServer:
     ) -> _FinalSnapshot:
         """Capture the working set of a server whose process is gone.
 
-        Shared by every flow that releases a stopped server: a confirmed stop, a stop
-        the Worker answered ``SERVER_NOT_FOUND`` and the release of a stale
-        assignment. The set is at rest on all of them, whether the process exited on
-        command or died.
+        Shared by three releases of a stopped server: after a confirmed stop, after a
+        stop the Worker answered ``SERVER_NOT_FOUND``, and of a stale assignment whose
+        Worker is connected and whose process is gone. The set is at rest on all of
+        them, whether the process exited on command or died.
 
         A snapshot failure is logged, not raised: the stop itself already succeeded
         and the server is down. A session end and a refusal that keeps the Worker
@@ -2928,9 +2936,9 @@ class StopServer:
         carries no publication receipt, so publication is unconfirmed; a later
         cross-worker re-placement may lose progression since the last periodic
         snapshot. An operator can inspect authoritative Storage's current snapshot
-        before recovery (see CONTROL_PLANE.md Section 5.1). The ONE exception is the
-        Worker's working_set_absent refusal, which logs at INFO: the Worker holds no
-        working set for the id at all.
+        before recovery (see CONTROL_PLANE.md Section 5.1). The Worker's
+        working_set_absent refusal logs at INFO instead: the Worker holds no working
+        set for the id at all.
 
         Returns what became of it. ``upload_may_be_live`` is ``True`` when the
         snapshot dispatch TIMED OUT: the Worker's session is healthy and the transfer
@@ -3264,9 +3272,9 @@ class StopServer:
         ``recorded`` is the value the row held before the dispatch; an unchanged
         value is not written again, so a refusal repeated every reconciler tick
         costs no write. The write's guard (still stopped, still this Worker's)
-        matches under the stop-convergence claim: every release holds the claim,
-        and no start places a row that is still assigned. So the entity takes the
-        value whether or not the write changed the row.
+        matches under the stop-convergence claim: every release of a stopped server
+        holds the claim, and no start places a row that is still assigned. So the
+        entity takes the value whether or not the write changed the row.
 
         A write that fails is logged, not raised: the refusal it follows decides
         what the caller does, and the database error would otherwise replace it. The
@@ -3493,9 +3501,9 @@ class StopServer:
         or a cancellation between the observed=stopped commit and the post-snapshot
         clear, an API restart or a Worker disconnect mid-stop (observed=unknown), a
         process that died on its own under a stop intent (crashed), or a stop that
-        failed after the Worker emitted stopping. No other path converges these
-        rows: ``StartServer`` 409s on the unassigned-only CAS before flipping desired,
-        and the sink does not unassign from a status report.
+        failed after the Worker emitted stopping. Without it such a row would stay
+        assigned: ``StartServer`` 409s on the unassigned-only CAS before flipping
+        desired, and the sink does not unassign from a status report.
 
         For observed=unknown and observed=stopping the reconciler only routes here
         when the Worker is DISCONNECTED; a connected Worker takes the

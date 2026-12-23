@@ -49,7 +49,7 @@ Divergence matrix (per candidate, after a grace window has lapsed):
   own under a stop intent) -> the same action. The Worker has forgotten the crashed
   instance, so a stop would answer SERVER_NOT_FOUND and reach the same release the
   long way round. ``observed`` stays ``crashed``: it is the truth about how the
-  process ended. No further Worker report follows, so nothing else converges it.
+  process ended. No further Worker report follows to move the row on.
 - ``desired=stopped``, observed ``unknown``, still assigned (a stop interrupted by
   an API restart or a Worker disconnect, or a failed stop whose outcome the Worker
   cannot tell). Connected Worker -> redispatch the stop. Disconnected Worker ->
@@ -111,7 +111,8 @@ backoff below bounds that.
 - Either stop-side action on a row whose stop FINISHED but whose write failed, or
   whose final snapshot the Worker refused ``BUSY`` or ``UNAVAILABLE``, or whose final
   snapshot a reconnect retired (``unrecorded_stops.py``). The record is made only
-  while nothing is in flight. A newer intent commit or Worker report supersedes it,
+  when no stop is in flight and the Worker can send no more of a final snapshot. A
+  newer intent commit or Worker report supersedes it,
   with no ``EXPIRED`` exception, and so does a later disconnect of the row's Worker:
   that Worker may be back with the working set, so the row then waits a full grace
   from the drop, after which the disconnected-Worker leg releases it without the
