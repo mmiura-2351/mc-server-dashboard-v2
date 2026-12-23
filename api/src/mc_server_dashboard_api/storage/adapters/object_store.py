@@ -67,6 +67,7 @@ from mc_server_dashboard_api.archive_member import (
     HeaderLimits,
     MemberPaths,
     is_canonical_name,
+    traversal_reason,
     without_tar_root_prefix,
 )
 from mc_server_dashboard_api.member_name import key_bytes
@@ -3224,12 +3225,12 @@ async def _snapshot_file_members(
 
     Yields ``(key name, chunk stream)`` for each regular-file member, the key
     name the member's without the tar root prefix (:func:`without_tar_root_prefix`).
-    The caller MUST fully consume each chunk stream before advancing. A file
-    member at an absolute or ``..`` name is refused (the tar-side traversal
-    defence, matching the fs adapter's ``filter="data"`` posture) so a hostile
-    archive cannot place objects outside the server's key prefix, and so is any
-    member at a non-canonical name or one the member-name rule
-    refuses (:func:`member_name_reason`), as the fs ingest refuses one:
+    The caller MUST fully consume each chunk stream before advancing. A member
+    at an absolute or ``..`` name, even one that stays inside the tree
+    (:func:`traversal_reason`), is refused, so a hostile archive cannot place
+    objects outside the server's key prefix, and so is any member at a
+    non-canonical name or one the member-name rule
+    refuses (:func:`member_name_reason`), as the fs ingest refuses each:
     :class:`PathTraversalError`. So is an archive that names one
     path both as a file and as a directory, a file member and another member at
     its path or below it, in either order: the store would publish
@@ -3267,14 +3268,10 @@ async def _snapshot_file_members(
             member = without_tar_root_prefix(read)
             if member is None:
                 continue
-            if member.isfile():
-                pure = PurePosixPath(member.name)
-                if pure.is_absolute() or ".." in pure.parts:
-                    raise PathTraversalError(
-                        f"tar member escapes the server prefix: {member.name!r}"
-                    )
-            # Every member, as the fs ingest's filter judges every member: a
+            # Every member, as the fs ingest's filter judges every member. A
             # non-canonical name would become a key no listing can name.
+            if (reason := traversal_reason(member)) is not None:
+                raise PathTraversalError(f"tar member {member.name!r} {reason}")
             if not is_canonical_name(member.name, is_dir=member.isdir()):
                 raise PathTraversalError(
                     f"tar member name is not canonical: {member.name!r}"
