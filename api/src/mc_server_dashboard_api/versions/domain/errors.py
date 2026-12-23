@@ -25,8 +25,10 @@ class CatalogUnavailableError(VersionError):
     """The external source is unusable, so the catalog cannot answer.
 
     Raised once the bounded retry budget is spent with no last-good cache to fall back
-    on (FR-VER-2), or when the source answers a listing URL with a 404. The listing and
-    create endpoints map it to a transient 503 ``catalog_unavailable``.
+    on (FR-VER-2), or when the source answers a listing URL with a 404. The endpoints
+    that need the catalog's answer, such as the listing, the create and the
+    client-modpack export, map it to a transient 503 ``catalog_unavailable``. A start
+    falls back to its server's pooled JAR, or answers ``jar_unavailable``.
 
     Not to be confused with the *content* catalog's
     :class:`mc_server_dashboard_api.servers.domain.errors.CatalogUpstreamFailedError`,

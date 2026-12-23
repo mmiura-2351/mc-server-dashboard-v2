@@ -9,10 +9,11 @@ carrying the pool content key (SHA-256) and the source fingerprint used for upda
 detection.
 
 On each start the catalog is resolved to obtain the latest build's fingerprint. With the
-``known_key`` JAR still pooled, the download is skipped when the recorded
-``known_source`` fingerprint matches, or when a published SHA-256 proves identity
-(Paper). When the resolve, the download or its verification fails and ``known_key`` is
-still pooled, the existing JAR is reused with a warning so the server still starts.
+``known_key`` JAR still pooled, the download is skipped when ``known_key`` equals the
+published SHA-256 (Paper) or, for a source that publishes no SHA-256, when the recorded
+``known_source`` fingerprint matches. When the resolve, the download or its verification
+fails and ``known_key`` is still pooled, the existing JAR is reused with a warning so
+the server still starts.
 """
 
 from __future__ import annotations

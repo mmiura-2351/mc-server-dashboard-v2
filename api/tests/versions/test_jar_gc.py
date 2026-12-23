@@ -2,9 +2,8 @@
 
 The reference set and the clock are fakes: no database, no network. The pool is the
 shared :class:`FakeJarPool` in the tests where no delete fails. A failing delete is
-driven through a
-real storage-backed pool instead (the object one over the faulty S3 stub, or fs), so it
-raises what production raises.
+driven through a real storage-backed pool instead (the object one over the faulty S3
+stub, or fs), so it raises what production raises.
 """
 
 from __future__ import annotations
