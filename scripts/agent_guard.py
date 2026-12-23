@@ -1100,6 +1100,12 @@ CASES = [
     ),
     # Outside double quotes the guard reads a backtick substitution as text.
     ("gh api graphql -f query=`cat q.graphql`", False, True),
+    (
+        "gh api graphql -f query='mutation { updateIssue(input: {id: \"I_1\", "
+        'labels: [{labelId: "LA_1"}]}) { issue { number } } }\'',
+        False,
+        True,
+    ),
 ]
 
 # (command, is_subagent, numbers the owner named, refused?)
