@@ -1,11 +1,11 @@
-"""Integration tests for role and grant management on PostgreSQL (issue #71).
+"""Integration tests for role and grant management on PostgreSQL.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service); skipped
-otherwise (TESTING.md Section 5). Exercises the role/grant use cases end to end
-with the real SqlAlchemy UnitOfWork against the 0004 schema:
+otherwise (TESTING.md Section 5). Exercises the role/grant use cases end to end with the
+real SqlAlchemy UnitOfWork against the migrated schema:
 
-- a custom role's duplicate name surfaces as the translated 409 domain error, on
-  create *and* on the rename that :class:`UpdateRole` performs (issue #2611);
+- a custom role's duplicate name surfaces as the translated 409 domain error, on create
+  *and* on the rename that :class:`UpdateRole` performs;
 - deleting a non-preset role cascades its ``membership_role`` assignments via the
   DB FK (``ondelete=CASCADE``, DATABASE.md Section 10);
 - a grant on the M1 ``server`` type persists, and a duplicate
@@ -110,8 +110,8 @@ async def _insert_user(engine: AsyncEngine, user_id: uuid.UUID, username: str) -
 async def _insert_server(
     engine: AsyncEngine, server_id: uuid.UUID, community_id: CommunityId
 ) -> None:
-    """Insert a minimal ``server`` row directly so the grant's resource exists
-    (the resource-existence checker rejects fabricated ids; issue #361)."""
+    """Insert a minimal ``server`` row directly so the grant's resource exists (the
+    resource-existence checker rejects fabricated ids)."""
 
     async with engine.begin() as conn:
         await conn.execute(
@@ -179,9 +179,9 @@ async def test_update_role_onto_an_existing_name_is_translated_to_conflict(
     """Renaming a role onto a name the community already uses must 409, not 500.
 
     ``UpdateRole`` has no name-clash pre-check, so this is not a race: it is the
-    ordinary user action, every time (issue #2611). The clash surfaces from the
-    repository's rename UPDATE, which is why the pin needs a real flush — an
-    in-memory fake has no ``uq_role_community_name`` to violate.
+    ordinary user action, every time. The clash surfaces from the repository's rename
+    UPDATE, which is why the pin needs a real flush — an in-memory fake has no
+    ``uq_role_community_name`` to violate.
     """
 
     owner_id = uuid.uuid4()
@@ -217,11 +217,9 @@ async def test_update_role_keeping_its_own_name_is_not_a_conflict(
 ) -> None:
     """A role may be re-saved under the name it already holds.
 
-    ``UpdateRole`` writes ``name`` on every call, so a permissions-only edit sets
-    the name to its current value; the row cannot collide with itself. Pinned
-    because the obvious way to "improve" the fix above — a
+    The row cannot collide with itself. Pinned because an obvious change — a
     ``get_by_name``-style pre-check without the ``!= this role`` guard
-    ``RenameCommunity`` carries — turns this into a 409.
+    ``RenameCommunity`` carries — would turn this into a 409.
     """
 
     owner_id = uuid.uuid4()
@@ -371,9 +369,6 @@ async def test_cross_community_role_and_grant_ids_are_not_found(
         )
 
 
-# --- a write on a role a racer deleted (issue #2613) --------------------------
-
-
 class _DeleteOnLoadRoleRepository(SqlAlchemyRoleRepository):
     """A role repository that deletes the role right after handing it back.
 
@@ -415,11 +410,10 @@ class _RacingRoleUnitOfWork(SqlAlchemyUnitOfWork):
 async def test_update_role_reports_a_concurrent_role_delete_as_not_found(
     engine: AsyncEngine,
 ) -> None:
-    # ``UpdateRole`` losing to ``DeleteRole`` used to return 200 carrying the new
-    # name for a row that no longer existed: the UPDATE matched zero rows and
-    # nothing looked at the count. The rowcount is now the existence assertion, so
-    # the racer gets the same 404 the use case's own pre-read would have raised had
-    # the delete landed a moment earlier.
+    # ``UpdateRole`` losing to ``DeleteRole``: the UPDATE matches zero rows, and the
+    # repository reads the rowcount as the existence assertion, so the racer gets the
+    # same 404 the use case's own pre-read would have raised had the delete landed a
+    # moment earlier.
     owner_id = uuid.uuid4()
     await _insert_user(engine, owner_id, "alice")
     community = await _provision(engine)(name="guild", owner_user_id=UserId(owner_id))

@@ -1,4 +1,4 @@
-"""The statement bound against a real PostgreSQL (issue #4042).
+"""The statement bound against a real PostgreSQL.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set; skipped otherwise (TESTING.md
 Section 5). A statement that outlasts the bound fails as an outage and is
@@ -179,10 +179,9 @@ async def _cancel_when_asleep(engine: AsyncEngine, pid: int) -> None:
 
 
 async def test_a_statement_someone_cancelled_is_not_an_outage() -> None:
-    # Decision for #4042: a 57014 is never the engine's own bound, which the
-    # driver raises as a ``TimeoutError``. It is a user's or an administrator's
-    # cancel, or a server-side ``statement_timeout`` the operator set, and the
-    # server is up.
+    # A 57014 is never the engine's own bound, which the driver raises as a
+    # ``TimeoutError``. It is a user's or an administrator's cancel, or a server-side
+    # ``statement_timeout`` the operator set, and the server is up.
     assert _DB_URL is not None
     engine = create_engine(_DB_URL)
     try:

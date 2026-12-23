@@ -1,4 +1,4 @@
-"""Integration tests for the Bedrock relay tunnel lifecycle dispatch (issue #1544).
+"""Integration tests for the Bedrock relay tunnel lifecycle dispatch.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5). Drives the real
@@ -8,14 +8,14 @@ CONTROL_PLANE.md Section 4.3) against a real server + plugin row, with a real
 Worker's control-plane stream -- the same "fake worker stream" pattern
 ``tests/fleet/test_relay_service.py`` uses for ``TunnelDial`` dispatch.
 
-Acceptance criteria mapped to tests (epic #1540 sub-issue #1544):
+The tests cover:
 
 - a running Bedrock-enabled server dispatches ``OpenBedrockTunnel`` with a
   valid token + port;
 - a stopped one dispatches ``CloseBedrockTunnel``, and the token used to open
   it no longer validates;
-- a non-Bedrock server, and a Bedrock-enabled server whose only Geyser copy is
-  disabled, dispatch neither (PM note on issue #1544).
+- a non-Bedrock server, and a Bedrock-enabled server whose only Geyser copy is disabled,
+  dispatch neither.
 
 The relay's ``Register`` is a driver too: after an API restart,
 whichever of the relay's registration and the Worker's resync comes first, the
@@ -113,10 +113,9 @@ _RELAY_CREDENTIAL = "shared-relay-secret"
 class _AdvancingClock(Clock):
     """A clock that advances one second on every ``now()`` call.
 
-    ``record_observed_state``'s monotonic write guard (issue #216) drops a
-    same-instant duplicate; a test that calls it twice in a row (running, then
-    stopped) needs each write stamped strictly later than the last, exactly as
-    production wall-clock time does (mirrors ``test_lifecycle_scenarios.py``).
+    ``record_observed_state``'s monotonic write guard drops a same-instant duplicate; a
+    test that calls it twice in a row (running, then stopped) needs each write stamped
+    strictly later than the last.
     """
 
     def __init__(self, start: dt.datetime) -> None:
@@ -163,11 +162,9 @@ async def _create_running_server(
 ) -> ServerId:
     """Create a server, assign it to ``worker_id``, and mark it desired=running.
 
-    Mirrors the two-step write shape ``test_server_repositories.py`` /
-    ``test_lifecycle_repositories.py`` use: ``update`` persists the (possibly
-    Bedrock-enabled) config; ``update_lifecycle`` is the only write that
-    persists ``assigned_worker_id`` (``record_observed_state``'s ownership
-    guard requires it to match the reporting worker).
+    ``update`` persists the (possibly ``None``) Bedrock port; ``update_lifecycle`` then
+    assigns the Worker, which ``record_observed_state``'s ownership guard requires to
+    match the reporting one.
     """
 
     community_id = await _seed_community(engine)
@@ -312,11 +309,11 @@ class _Harness:
         )
 
     async def restart(self) -> _Harness:
-        """The process after an API restart: the same Worker stream and
-        database, but no relay registered and no token known. The Worker's
-        servers are left ``unknown``, as the old process leaves them when the
-        Worker's session ends, until its resync reports them again. The new
-        clock starts later, so its writes are fresher (the #216 guard)."""
+        """The process after an API restart: the same Worker stream and database, but no
+        relay registered and no token known. The Worker's servers are left ``unknown``,
+        as the old process leaves them when the Worker's session ends, until its resync
+        reports them again. The new clock starts later, so its writes are fresher (the
+        monotonic guard)."""
 
         await self.sink.mark_worker_servers_unknown(worker_id=str(self.worker_id))
         return _Harness(
@@ -416,8 +413,7 @@ async def test_non_bedrock_server_dispatches_neither(engine: AsyncEngine) -> Non
 
 
 async def test_disabled_geyser_dispatches_neither(engine: AsyncEngine) -> None:
-    # PM note on issue #1544: a present-but-disabled Geyser keeps bedrock_port
-    # (only uninstall releases it, issue #1541) but is not listening on RakNet,
+    # A present-but-disabled Geyser keeps bedrock_port but is not listening on RakNet,
     # so the tunnel dispatch is skipped -- open and close alike.
     worker_id = uuid.uuid4()
     server_id = await _create_running_server(
@@ -451,12 +447,10 @@ async def test_open_skipped_when_no_relay_registered(engine: AsyncEngine) -> Non
 async def test_repeated_running_resync_redispatches_same_token(
     engine: AsyncEngine,
 ) -> None:
-    # The Worker re-emits running on any control-plane reconnect (ResyncStatus),
-    # so the open is re-dispatched -- but it must carry the SAME token: minting
-    # a fresh one on a benign blip would silently rotate the live tunnel's
-    # credential and break the whole-lifetime validity #1546's redial relies on.
-    # Covers acceptance items (a) same token across repeated Opens and (c)
-    # re-dispatch on resync carries the same token.
+    # The Worker re-emits running on any control-plane reconnect (ResyncStatus), so the
+    # open is re-dispatched -- but it must carry the SAME token: minting a fresh one on
+    # a benign blip would silently rotate the live tunnel's credential and break the
+    # whole-lifetime validity the Worker's redial relies on.
     worker_id = uuid.uuid4()
     server_id = await _create_running_server(
         engine, bedrock_port=_BEDROCK_PORT, worker_id=worker_id
@@ -479,8 +473,8 @@ async def test_repeated_running_resync_redispatches_same_token(
 
 
 async def test_stop_then_start_rotates_token(engine: AsyncEngine) -> None:
-    # Rotation is intended across a genuine stop->start: the close invalidates the
-    # first credential and the next running mints a fresh one (acceptance item b).
+    # Rotation is intended across a genuine stop->start: the close invalidates the first
+    # credential and the next running mints a fresh one.
     worker_id = uuid.uuid4()
     server_id = await _create_running_server(
         engine, bedrock_port=_BEDROCK_PORT, worker_id=worker_id
@@ -508,10 +502,10 @@ async def test_api_restart_convergence_mints_fresh_and_redispatches(
     engine: AsyncEngine,
 ) -> None:
     # After an API restart the in-memory BedrockTunnelTable is empty, but the
-    # reconnecting Worker re-emits running (ResyncStatus), which re-drives the
-    # open: the fresh process mints a new token and re-dispatches (acceptance
-    # item d). This is the restart order where the relay registers first; the
-    # Worker keeps its live tunnel and takes the new token.
+    # reconnecting Worker re-emits running (ResyncStatus), which re-drives the open: the
+    # fresh process mints a new token and re-dispatches. This is the restart order where
+    # the relay registers first; the Worker keeps its live tunnel and takes the new
+    # token.
     worker_id = uuid.uuid4()
     server_id = await _create_running_server(
         engine, bedrock_port=_BEDROCK_PORT, worker_id=worker_id
