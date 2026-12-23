@@ -1,4 +1,4 @@
-"""Per-server record that a Worker holds nothing for the server (issues #3387, #4312).
+"""Per-server record that a Worker holds nothing for the server.
 
 A Worker can be known to hold nothing for a server in two ways. The periodic
 scheduler's crash-time capture published for a row observed ``crashed``: the
@@ -10,25 +10,24 @@ report (``observed_at``) and no start of the server has been enqueued since.
 
 Two readers ask that question of the same record:
 
-* :class:`RunSnapshotCadenceTick` sends no trigger to the server meanwhile (issue
-  #3387): it would only be refused ``working_set_absent``.
+* :class:`RunSnapshotCadenceTick` sends no trigger to the server meanwhile: it
+  would only be refused ``working_set_absent``.
 * ``StopServer``'s stale-stop release with the Worker gone records no
-  ``not_connected`` failure (issue #4312): the store already holds everything the
-  Worker had, so the "final save could not be confirmed" notice would be false.
+  ``not_connected`` failure: the store already holds everything the Worker had, so
+  the "final save could not be confirmed" notice would be false.
 
 The record names the Worker as well as the report, because it outlives a stop
 and its release, so the row may have been placed on another Worker since. A start
 forgets it as the start is enqueued (``StartServer``), before the Worker can run
 it. That covers a start whose launch fails without a report, which can leave a
-container writing the working set (issue #3672). A restart needs no such step:
-the Worker relaunches only an instance it tracks as running, and there is none
-while the record holds. Any such instance came from a start, which forgot it.
+container writing the working set. A restart needs no such step: the Worker
+relaunches only an instance it tracks as running, and any such instance came from
+a start, which forgot the record.
 
-In-process, like ``StopIntentCounter``: the API is a single instance
-(REQUIREMENTS.md NFR-SCALE-1). After an API restart the record is empty, so the
-scheduler sends one trigger that is refused, and a release records
-``not_connected`` as before. A disconnect that stamps the row anew has the same
-effect, as does any newer report. Each of these fails closed.
+In-process: the API is a single instance (REQUIREMENTS.md NFR-SCALE-1). After an
+API restart the record is empty, so the scheduler sends one trigger that is
+refused, and a release records ``not_connected``. Any newer report has the same
+effect, as does a disconnect that stamps the row anew. Each of these fails closed.
 """
 
 from __future__ import annotations
