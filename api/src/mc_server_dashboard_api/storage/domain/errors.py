@@ -291,7 +291,7 @@ class StaleGenerationError(StorageError):
     The data-plane publish guard evaluates the base-generation claim ONCE, before
     the (multi-minute) upload stream. ``commit_snapshot`` re-checks it: if the
     authoritative generation advanced past the base the guard validated against
-    (another publish, a restore or an at-rest edit landed AFTER the guard passed),
+    (another publish, a restore, an at-rest edit or a prune landed AFTER it passed),
     publishing the just-uploaded staging would silently clobber that newer
     authoritative copy with stale progression. The commit refuses fail-closed — the
     staging is discarded and ``current`` keeps the newer copy — so the Worker

@@ -1,7 +1,7 @@
 """Admin command to fsck/quarantine existing backups & snapshots.
 
-A one-shot maintenance pass over stored artifacts, which the create/restore
-integrity gates never re-check. This command
+A one-shot maintenance pass over stored artifacts, which the integrity gates check
+only when a backup is created or restored. This command
 explicitly runs the :class:`IntegritySweep` use case — it is *not* run on boot (an
 extract-per-archive scan is heavy).
 

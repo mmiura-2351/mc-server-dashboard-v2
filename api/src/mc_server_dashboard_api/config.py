@@ -197,8 +197,8 @@ class ControlSettings(_Section):
     hydrate_timeout_seconds: int = 600
     # Separate, generous deadline for a SNAPSHOT dispatch, which must span a full
     # working-set upload (minutes for a large world). A stop holds the assignment
-    # until its final snapshot settles, so a dispatch that timed out sooner would
-    # leave the upload in flight while the hold is resolved without its answer.
+    # until its final snapshot settles. A dispatch that times out sooner keeps the
+    # hold until the late answer arrives.
     snapshot_timeout_seconds: int = 600
     # Separate, generous deadline for the STOP command's worker round-trip: a
     # graceful stop saves the world and then escalates (RCON stop, SIGTERM,
@@ -311,7 +311,7 @@ class DatabaseSettings(_Section):
     # Connection-pool sizing. The defaults are SQLAlchemy's own.
     pool_size: int = Field(default=5, gt=0)
     max_overflow: int = Field(default=10, ge=0)
-    # How long a checkout waits for a connection while all of them are in use
+    # How long a checkout waits for a connection while all of them are in use.
     # Explicit so an exhausted pool fails as an outage within a
     # known ceiling, rather than after SQLAlchemy's 30 s default.
     pool_timeout_seconds: float = Field(default=10.0, gt=0)
@@ -461,8 +461,8 @@ class ScheduleSettings(_Section):
     warning is held: it goes out if the server runs again within the grace; it is
     consumed unsent, with only a DEBUG log, if the server reaches rest within it;
     and it is logged as missed, with a WARNING, if the server is still
-    mid-transition when the grace runs out. A step whose offset is smaller than
-    the tick can be skipped entirely — logged, never silent.
+    mid-transition when the grace runs out or the occurrence comes. A step whose
+    offset is smaller than the tick can be skipped entirely — logged, never silent.
 
     ``shutdown_drain_seconds`` is how long an API shutdown waits for the tick
     in flight, a scheduled backup for one, before it cancels it. The default,
@@ -803,8 +803,8 @@ class TokenSettings(_Section):
     # stores the cookie.
     refresh_cookie_name: str = Field(default="mcd_refresh", min_length=1)
     refresh_cookie_secure: bool = True
-    # Lifetime of a backup download grant — the self-authenticating URL a browser
-    # streams a multi-GB archive from. Grants are TTL-only, not
+    # Lifetime of a download grant (a backup, a server export or a file) — the
+    # self-authenticating URL a browser streams it from. Grants are TTL-only, not
     # single-use, so this window is the whole exposure of one leaking into an
     # access log; it only has to cover the round trip from mint to the browser
     # starting the download.

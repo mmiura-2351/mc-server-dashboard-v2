@@ -727,7 +727,7 @@ async def publish_snapshot(
         # Read the store's ``current`` once here (guard time) and ALWAYS
         # thread it into ``commit_snapshot`` as ``expected_base``: the
         # commit re-checks it AFTER the upload stream, so
-        # another publish, a restore or an at-rest edit that
+        # another publish, a restore, an at-rest edit or a prune that
         # advances the store during the (multi-minute) upload window is
         # caught at publish time. This re-check is derived purely
         # server-side, so it applies even to a publish that declares no

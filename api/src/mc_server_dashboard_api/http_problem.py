@@ -397,9 +397,9 @@ async def unhandled_exception_middleware(
 ) -> Response:
     """Catch-all middleware for unhandled exceptions.
 
-    Registered as the innermost user middleware (first ``app.middleware("http")``
-    call, just outside routing) so the 500 response flows outward through all
-    user middleware — correlation-ID and security headers among it — which the
+    Registered as the innermost ``http`` middleware (the first
+    ``app.middleware("http")`` call) so the 500 response flows outward through every
+    middleware outside it — correlation-ID and security headers among them — which the
     ``add_exception_handler(Exception, ...)`` belt-and-braces path bypasses
     (Starlette attaches it to ``ServerErrorMiddleware``, outside user middleware).
     """

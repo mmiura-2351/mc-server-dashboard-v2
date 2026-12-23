@@ -43,7 +43,7 @@ async def run_periodic(
     - ``"after_interval"``: after one full ``tick_seconds``. For the storage
       sweep loop, whose pass the lifespan already runs on every start.
     - ``"immediately"``: at once. For the reconciler, whose startup reset must
-      run before its first cadence wait.
+      run before its first cadence wait, and the store-capacity probe.
     """
 
     if first_pass == "soon":
