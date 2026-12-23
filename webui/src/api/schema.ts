@@ -3314,11 +3314,11 @@ export interface paths {
          *     upload stream and refuses a publish that names its Worker while another worker
          *     is assigned (409 ``publisher_not_assigned``): this prevents a late commit from
          *     a re-placed worker from wedging the new session. The commit runs the same fence
-         *     again under the per-server publish lock, immediately before the publish (issue
-         *     #3544), so a commit that stalls past a release and re-placement is refused
-         *     there too. The fence passes when the publisher is the assigned worker, the
-         *     held-assignment final-snapshot window included, and when no worker is assigned
-         *     (``None``), the post-clear no-replacement case: both must still land.
+         *     again under the per-server publish lock, immediately before the publish, so a
+         *     commit that stalls past a release and re-placement is refused there too. The
+         *     fence passes when the publisher is the assigned worker, the held-assignment
+         *     final-snapshot window included, and when no worker is assigned (``None``), the
+         *     post-clear no-replacement case: both must still land.
          *
          *     A placement whose Worker is not known to hold the store's working set
          *     (``awaiting_hydrate``: it has not hydrated the server under this assignment,
