@@ -54,8 +54,14 @@ form takes no redirect, so even for a named issue it refuses
 ``gh issue edit 3 --add-label approved >/dev/null``; and a redirect between a
 flag and its value or a subcommand and its verb, or glued to one of them,
 hides the call. So are values known only when the command runs: a label from
-a variable or from a substitution's output passes. So are other programs'
-options: a ``gh`` call starts at any word that is ``gh`` or ends in ``/gh``.
+a variable or from a substitution's output passes. So is the repository a call
+labels in. With no ``--repo`` and no ``GH_REPO``, gh takes it from the remotes
+of the git checkout the call runs in, and the guard reads the command, not the
+checkouts: a ``cd`` or ``pushd`` into another checkout, ``GIT_DIR``, a remote
+that a command changed, or the directory the session is in may take rule 1's
+one form, for a number the owner named, to an issue of another repository. So
+are other programs' options: a ``gh`` call starts at any word that is ``gh`` or
+ends in ``/gh``.
 A subagent's ``gh issue create`` is checked only when the command tokenises;
 when it does not, as with a quote left open, only rule 1 has a fallback
 pattern. ``sh -c '...'``, a JSON body passed with ``--input`` to a REST

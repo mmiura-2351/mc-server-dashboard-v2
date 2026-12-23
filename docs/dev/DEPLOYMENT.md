@@ -3349,8 +3349,17 @@ back with that `<time>` (below). If there is none, the block stopped before
 the name.
 
 When the block stops before it prints the `.pre-restore-<time>` name, it has
-changed nothing in the volume: free space and run it again, or put the old
-database back (above). When it printed the name but not `storage restored`, or
+changed nothing in the volume, but it leaves the API, the Worker and, for the
+object backend, SeaweedFS stopped. Free space and run it again, or start them
+again as below. After a database restore that printed `database restored`, put
+the old database back first (above), so that the backup's database does not
+start over the current store. For the `fs` backend, leave out `seaweedfs`:
+
+```sh
+docker compose start seaweedfs api worker
+```
+
+When it printed the name but not `storage restored`, or
 the restored store is not the one you want, put the old contents back before
 anything starts. This removes everything else in the volume and
 moves the contents of `.pre-restore-<time>` back. It stops unless that
@@ -3375,8 +3384,12 @@ docker compose stop api worker seaweedfs &&
 ```
 
 Otherwise remove `.pre-restore-<time>` once the restored servers have started
-as they should: `docker run --rm -v "$STORE":/data debian:bookworm-slim rm -rf
-/data/.pre-restore-<time>`.
+as they should. The command stops with `No such file or directory`, and removes
+nothing, when no `.pre-restore-<time>` is there:
+
+```sh
+docker run --rm -v "$STORE":/data debian:bookworm-slim rm -r "/data/.pre-restore-<time>"
+```
 
 **Restoring the scratch dir.** Restore it from the same backup run as the
 database, with the API and the Worker stopped, before either starts again. A
@@ -3462,10 +3475,39 @@ docker compose stop api worker &&
 ```
 
 Otherwise remove `.pre-restore-<time>` once the restored servers have started
-as they should: `docker run --rm -v "$SCRATCH":/scratch debian:bookworm-slim
-rm -rf /scratch/.pre-restore-<time>`. For a backup run with no scratch archive,
-still move every `<id>` directory out of the scratch root before the Worker
-starts, and keep `worker-id` and `.generation-key` where they are.
+as they should. As for the store, the command stops with `No such file or
+directory` when no `.pre-restore-<time>` is there:
+
+```sh
+docker run --rm -v "$SCRATCH":/scratch debian:bookworm-slim rm -r "/scratch/.pre-restore-<time>"
+```
+
+A backup run taken before the backup block copied the scratch dir has no
+`backup-scratch.tar.gz`, and the scratch restore stops at `Cannot open`. For
+such a run, still move every `<id>` directory out of the scratch root before
+the Worker starts, and keep `worker-id` and `.generation-key` where they are.
+The working sets belong to the containers' user, so the move runs in a root
+container. It moves each directory named as a server id into `.moved-<time>`,
+which the Worker leaves alone, prints that name, and changes nothing else:
+
+```sh
+docker compose stop api worker &&
+  docker run --rm -v "$SCRATCH":/scratch debian:bookworm-slim sh -ec '
+      cd /scratch
+      aside=.moved-$(date -u +%Y%m%dT%H%M%SZ)
+      mkdir "$aside"
+      echo "moving the <id> directories to $aside"
+      find . -mindepth 1 -maxdepth 1 -regextype posix-extended -type d \
+        -regex "\./[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}" \
+        -exec mv -t "$aside" {} +' &&
+  echo "working sets moved"
+```
+
+Remove `.moved-<time>` once the restored servers have started as they should:
+
+```sh
+docker run --rm -v "$SCRATCH":/scratch debian:bookworm-slim rm -r "/scratch/.moved-<time>"
+```
 
 ## 11. Server export / import (ZIP)
 
