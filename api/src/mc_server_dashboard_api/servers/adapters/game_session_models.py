@@ -1,19 +1,18 @@
 """SQLAlchemy ORM model for the ``game_session`` table (RELAY.md Section 14).
 
-Maps the ``game_session`` table: one row per accepted login session recorded by
-the relay (issue #957). The ``id`` is the relay-minted UUID (the idempotency key
-for ``ReportSessions`` upserts). ``player_ip`` is a PostgreSQL ``INET``. The
-``server_id`` column FKs ``server`` (``ON DELETE CASCADE``) and is indexed with
-``started_at`` for the newest-first listing. ``username`` / ``player_uuid`` are
-the values *claimed* in Login Start and may be ``NULL``; ``ended_at`` is ``NULL``
-while the session is open.
+Maps the ``game_session`` table: one row per accepted login session recorded by the
+relay. The ``id`` is the relay-minted UUID (the idempotency key for ``ReportSessions``
+upserts). ``player_ip`` is a PostgreSQL ``INET``. The ``server_id`` column FKs
+``server`` (``ON DELETE CASCADE``) and is indexed with ``started_at`` for the
+newest-first listing. ``username`` / ``player_uuid`` are the values *claimed* in Login
+Start and may be ``NULL``; ``ended_at`` is ``NULL`` while the session is open.
 
 ``server_id`` / ``hostname`` / ``player_ip`` / ``started_at`` are nullable: a
-``SessionEnd`` that arrives before its ``SessionStart`` (an out-of-order batch
-retry) creates a placeholder row carrying only ``id`` + ``ended_at`` until the
-start fills the rest in (RELAY.md Section 6 idempotency). In steady state every
-row has them; the nullability exists only to make the end-before-start upsert
-representable. The ``server_id`` FK still cascades for the populated rows.
+``SessionEnd`` that arrives before its ``SessionStart`` (an out-of-order batch retry)
+creates a placeholder row carrying only ``id`` + ``ended_at`` until the start fills the
+rest in (RELAY.md Section 6 idempotency). A placeholder whose start never arrives stays
+that way until the retention prune deletes it. The ``server_id`` FK still cascades for
+the populated rows.
 """
 
 from __future__ import annotations
@@ -48,8 +47,8 @@ class GameSessionModel(Base):
         ForeignKey("server.id", ondelete="CASCADE"),
         nullable=True,
     )
-    # Nullable to make the end-before-start placeholder representable; populated
-    # by record_start in steady state (see the module docstring).
+    # Nullable to make the end-before-start placeholder representable; filled in by
+    # record_start (see the module docstring).
     hostname: Mapped[str | None] = mapped_column(String, nullable=True)
     player_ip: Mapped[str | None] = mapped_column(INET, nullable=True)
     username: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -62,6 +61,6 @@ class GameSessionModel(Base):
     ended_at: Mapped[dt.datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    # The relay ingress path: ``'java'`` / ``'bedrock'``, or NULL for a legacy row
-    # recorded before the discriminator existed (issue #1912).
+    # The relay ingress path: ``'java'`` / ``'bedrock'``, or NULL for a row recorded
+    # without one.
     source: Mapped[str | None] = mapped_column(String, nullable=True)

@@ -1,4 +1,4 @@
-"""Fleet-backed adapter for the servers :class:`BedrockTunnelSync` Port (issue #1602).
+"""Fleet-backed adapter for the servers :class:`BedrockTunnelSync` Port.
 
 The lifecycle's INVALID_STATE convergence writes observed=running through the
 repository directly, bypassing the sink's Bedrock-tunnel hook.  This adapter
@@ -88,8 +88,6 @@ class BedrockTunnelSyncer(BedrockTunnelSync, BedrockTunnelReopener):
         # One lock per server, made on first use (see the module docstring).
         self._locks: dict[ServerId, asyncio.Lock] = {}
 
-    # -- Port method (issue #1602) -------------------------------------------
-
     async def sync_observed(
         self,
         *,
@@ -126,8 +124,6 @@ class BedrockTunnelSyncer(BedrockTunnelSync, BedrockTunnelReopener):
                 exc_info=True,
             )
 
-    # -- Session-taking method (used by the sink) ----------------------------
-
     async def sync_with_session(
         self,
         *,
@@ -146,8 +142,6 @@ class BedrockTunnelSyncer(BedrockTunnelSync, BedrockTunnelReopener):
             worker_id=worker_id,
             running=running,
         )
-
-    # -- Fleet Port method ----------------------------------------------------
 
     async def reopen_running(self, handled: set[str]) -> None:
         """Re-send the open of every server observed running with a Bedrock port.
@@ -213,8 +207,6 @@ class BedrockTunnelSyncer(BedrockTunnelSync, BedrockTunnelReopener):
                 worker_id=worker_id,
                 running=True,
             )
-
-    # -- Shared implementation -----------------------------------------------
 
     def _lock(self, server_id: ServerId) -> asyncio.Lock:
         return self._locks.setdefault(server_id, asyncio.Lock())

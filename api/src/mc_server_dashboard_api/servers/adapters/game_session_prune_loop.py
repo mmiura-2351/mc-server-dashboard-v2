@@ -1,8 +1,8 @@
 """Lifespan driver for the game-session retention prune (RELAY.md Section 8).
 
-Runs :meth:`PruneGameSessions.tick` on a fixed cadence as an asyncio task on the
-FastAPI event loop, mirroring the ``login_attempt`` prune loop. Kept out of the
-application layer (pure orchestration / timing, no use-case logic, no HTTP type).
+Runs :meth:`PruneGameSessions.tick` on a fixed cadence as an asyncio task on the FastAPI
+event loop, mirroring the ``login_attempt`` prune loop. Kept out of the application
+layer: orchestration and timing only, no use-case logic.
 
 Started only when ``relay.enabled`` (the relay is what populates the table); a
 failure inside one tick is logged and the loop continues — a single failed delete
