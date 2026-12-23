@@ -3296,9 +3296,12 @@ the rename and left `mcsd` as it was. If there is one, put it back with that
 
 ```sh
 docker compose exec -T db psql -U mcsd -d postgres -tA \
-    -c "SELECT datname FROM pg_database WHERE datname = 'mcsd_pre_restore_<time>'" | grep . &&
-  docker compose exec -T db psql -U mcsd -d postgres -v ON_ERROR_STOP=1 \
-    -c 'DROP DATABASE IF EXISTS mcsd' -c 'ALTER DATABASE mcsd_pre_restore_<time> RENAME TO mcsd'
+    -c 'SELECT datname FROM pg_database' |
+  grep -x 'mcsd_pre_restore_<time>' &&
+  docker compose exec -T db psql -U mcsd -d postgres \
+    -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS mcsd' \
+    -c 'ALTER DATABASE mcsd_pre_restore_<time>
+        RENAME TO mcsd'
 ```
 
 Otherwise drop `mcsd_pre_restore_<time>` once the restored system runs as it
