@@ -226,7 +226,7 @@ class FakeStoreGenerationReader(StoreGenerationReader):
 
     Returns a fixed generation for every server (default 0, the "no snapshot
     published" case). Pass ``generation`` to pin a non-zero authoritative store
-    generation (issue #763) so a test can drive the reconciler's
+    generation so a test can drive the reconciler's
     ``held >= store`` comparison. The stamp names no publisher.
     """
 
@@ -281,14 +281,12 @@ class FakeVersionValidator(VersionValidator):
 def _canonical(rel_path: str) -> str:
     """``rel_path`` as production keys it, through the adapter's own gate.
 
-    ``StorageFileStoreAdapter`` builds a ``RelPath`` from the raw string before
-    every Storage call, through its ``_rel_path``: ``.`` components and redundant
-    separators are normalised away (``""``, ``"."`` and ``"./"`` are all the root,
-    ``"./world"``, ``"world/"`` and ``"world//"`` all ``world``) and a traversal
-    is refused as :class:`InvalidFilePathError` before Storage is reached. Calling
-    that function rather than restating it is what keeps this fake from drifting
-    from the rule it models -- the reason ``test_files.py``'s sibling fake reuses
-    ``RelPath`` too (#2887, issue #3067).
+    ``StorageFileStoreAdapter`` builds a ``RelPath`` from the raw string before every
+    Storage call, through its ``_rel_path``: ``.`` components and redundant separators
+    are normalised away (``""``, ``"."`` and ``"./"`` are all the root, ``"./world"``,
+    ``"world/"`` and ``"world//"`` all ``world``) and a traversal is refused as
+    :class:`InvalidFilePathError` before Storage is reached. This calls that function
+    rather than restating it, so the fake cannot drift from the rule.
     """
 
     return _rel_path(rel_path).value
@@ -305,11 +303,9 @@ def _by_canonical(
     EXISTS (``files["./notes.txt"]`` is the file a delete removes) -- the way
     production acts on the one dirent every spelling resolves to.
 
-    Two spellings of one path in a container are a SEEDING MISTAKE, not a state to
-    model, and are refused loudly rather than letting one win: production holds
-    ONE entry at a canonical path, and a pick would answer out of a dict's
-    insertion order or a set's hash order, which reads as a flake rather than as a
-    seeding bug (the guard issue #3032 gave the sibling fake in ``test_files.py``).
+    Two spellings of one path in a container are a seeding mistake, and are refused:
+    production holds one entry at a canonical path, and a pick would answer out of a
+    dict's insertion order or a set's hash order.
     """
 
     index: dict[str, str] = {}
@@ -331,49 +327,46 @@ class FakeFileStore(FileStore):
     Backs the create-seeding tests: ``write_file`` records each seed write so a
     test can assert what landed in the initial working set, and ``read_file``
     serves it back (404 → :class:`ServerFileNotFoundError` for an unseeded path),
-    which is also what ``delete_file`` refuses such a path with (issue #3029).
+    which is also what ``delete_file`` refuses such a path with.
 
     Every path decision is made on the canonical path production decides it on,
-    both the caller's and the seeded keys' (issue #3067): an alias answers what
+    both the caller's and the seeded keys': an alias answers what
     its canonical path answers, a traversal is :class:`InvalidFilePathError`, and
     anything this fake writes lands under the canonical key -- or on the entry
     already seeded there. See :func:`_canonical` and :func:`_by_canonical`.
 
-    Directories exist here as they do at the real seam (issue #2886): a listing
+    Directories exist here as they do at the real seam: a listing
     describes the parent of a nested seed as ``is_dir=True``, and ``make_dir``
     records an empty one in :attr:`dirs` so a later ``list_dir`` / ``path_exists``
     observes it. ``delete_dir`` and ``rename_dir`` carry that record along with the
     files in the subtree they act on, so a created directory stops being observable
-    once it is deleted and moves with its parent when it is renamed (issue #2972).
+    once it is deleted and moves with its parent when it is renamed.
     ``download_dir`` and ``export_dir`` refuse a directory that same membership does
-    not describe (issue #3034), and both zip the subtree it names, member for member
-    as production writes it (issue #3069).
+    not describe, and both zip the subtree it names, member for member
+    as production writes it.
     """
 
     def __init__(self, *, fail_write: bool = False, seed_eula: bool = False) -> None:
         self.files: dict[str, bytes] = {}
-        # Directories created through ``make_dir``. A directory a seeded file sits
-        # under needs no record -- the file path implies it, exactly as the object
-        # backend's key prefix does -- so what this set is FOR is the created
-        # directory nothing else would make visible (issue #2886).
+        # Directories created through ``make_dir``. A directory a seeded file sits under
+        # needs no record: the file path implies it, as the object backend's key prefix
+        # does.
         self.dirs: set[str] = set()
         if seed_eula:
             self.files["eula.txt"] = b"eula=true\n"
         self.writes: list[tuple[str, bytes]] = []
         # Ordered log of the at-rest Storage operations, in the same shape
-        # FakeLifecycleLock records: aliasing this onto a lock's ``events``
-        # puts both fakes on one timeline, so a test can assert the mutation
-        # (or the at-rest resolve read a no-op op reduces to) happened strictly
-        # between acquire and release -- the "around its work" the lock exists
-        # for (issue #2546, extending #2515). Appended at method entry, never
-        # reassigned, so an aliased list is only ever mutated (the #2515
-        # aliasing hazard).
+        # FakeLifecycleLock records: aliasing this onto a lock's ``events`` puts both
+        # fakes on one timeline, so a test can assert the mutation (or the at-rest
+        # resolve read a no-op op reduces to) happened strictly between acquire and
+        # release. Appended at method entry, never reassigned, so an aliased list is
+        # only ever mutated.
         self.events: list[tuple[ServerId, str]] = []
-        # The origin each capturing call was handed, in call order (issue #4989):
+        # The origin each capturing call was handed, in call order:
         # write_file, delete_file, rollback and record_origin.
         self.origins: list[VersionOrigin | None] = []
-        # When set, write_file raises to exercise the create seed-failure path
-        # (issue #243): the committed row stays, surfaced as a mapped 503.
+        # When set, write_file raises to exercise the create seed-failure path:
+        # the committed row stays, surfaced as a mapped 503.
         self._fail_write = fail_write
 
     def _files(self) -> dict[str, str]:
@@ -430,30 +423,21 @@ class FakeFileStore(FileStore):
             for member, key in self._files().items()
             if member.startswith(prefix)
         }
-        # A created directory is a member of a prefix exactly as a file is: the
-        # object backend anchors it with a real ``<dir>/.dir`` object (issue
-        # #1125), so appending the slash here puts ``make_dir``'s record on that
-        # same footing. It makes ``d`` a member of ``d/`` -- an empty created
-        # directory LISTS, empty, rather than missing below -- and a member of
-        # every prefix above it, which is where its parents come from.
+        # A created directory is a member of a prefix exactly as a file is: the object
+        # backend anchors it with a real ``<dir>/.dir`` object. The slash makes ``d`` a
+        # member of ``d/``, so an empty created directory lists, empty, rather than
+        # missing below, and a member of every prefix above it.
         dir_members = sorted(
             d + "/" for d in self._dirs() if (d + "/").startswith(prefix)
         )
-        # A non-root path nothing sits under is a MISS at the real seam, never an
-        # empty listing: gone, a plain file, or reached through one all raise
-        # NotFoundError, which StorageFileStoreAdapter surfaces as
-        # ServerFileNotFoundError (issues #2394, #2867). Answering ``[]`` kept
-        # ``_path_is_dir`` out of its not-found fallback, so every caller that
-        # branches file-vs-directory took the directory branch unconditionally.
-        # The ROOT is the exemption and still lists, empty included. The
-        # root-exempt / everything-else-refused split this mirrors is the one
-        # stated in ``_FsWorkingSetView.list_dir`` and
-        # ``_ObjectWorkingSetView.list_dir`` (``if not rel_path.parts: return []``
-        # ahead of the miss); the top-level bodies answer the same once something
-        # is published. Their #205 posture is BROADER -- an UNPUBLISHED server
-        # lists ``[]`` for EVERY path, not just the root -- and is deliberately
-        # not modelled here: this fake has no unpublished state, its seeded files
-        # ARE the published working set.
+        # A non-root path nothing sits under is a MISS at the real seam, never an empty
+        # listing: gone, a plain file, or reached through one all raise NotFoundError,
+        # which StorageFileStoreAdapter surfaces as ServerFileNotFoundError. The ROOT is
+        # the exemption and still lists, empty included, as in
+        # ``_FsWorkingSetView.list_dir`` and ``_ObjectWorkingSetView.list_dir``. The
+        # top-level bodies also list ``[]`` for every path of an UNPUBLISHED server,
+        # which is not modelled here: this fake has no unpublished state, its seeded
+        # files ARE the published working set.
         if prefix and not members and not dir_members:
             raise ServerFileNotFoundError(str(server_id.value))
         seen: set[str] = set()
@@ -524,7 +508,7 @@ class FakeFileStore(FileStore):
         path = _canonical(rel_path)
         if path == ".":
             # The root names a directory, not a file: both backends refuse it with
-            # ``PathTraversalError`` ahead of any write (issue #542), which the
+            # ``PathTraversalError`` ahead of any write, which the
             # adapter surfaces as ``InvalidFilePathError``. Storing it would hold a
             # file named ``.``.
             raise InvalidFilePathError(rel_path)
@@ -568,13 +552,11 @@ class FakeFileStore(FileStore):
     ) -> None:
         self.events.append((server_id, "delete-file"))
         self.origins.append(origin)
-        # A path the fake does not hold is a MISS, never a silent no-op (issue
-        # #3029): fs's ``_existing_file`` gate and the object backend's
-        # ``head_object`` probe each raise ``NotFoundError``, which
-        # ``StorageFileStoreAdapter`` surfaces as ``ServerFileNotFoundError`` --
-        # the error this Port names, and the one ``Storage.delete_file`` requires
-        # so a no-op delete is not reported as a success. Exact membership, as
-        # ``read_file`` uses: a DIRECTORY at the name holds no file either.
+        # A path the fake does not hold is a MISS, never a silent no-op: fs's
+        # ``_existing_file`` gate and the object backend's ``head_object`` probe each
+        # raise ``NotFoundError``, which ``StorageFileStoreAdapter`` surfaces as
+        # ``ServerFileNotFoundError``. Exact membership, as ``read_file`` uses: a
+        # DIRECTORY at the name holds no file either.
         key = self._files().get(_canonical(rel_path))
         if key is None:
             raise ServerFileNotFoundError(str(server_id.value))
@@ -585,15 +567,12 @@ class FakeFileStore(FileStore):
     ) -> tuple[str, dict[str, str], dict[str, str]]:
         """The prefix ``path`` names, plus every file and directory inside it.
 
-        The whole-subtree half of ``delete_dir`` / ``rename_dir`` (issue #2972), and
-        the gate both dir-zip streams open with (issue #3034).
-        Both backends act on the PREFIX rather than on one entry -- fs through
-        ``shutil.rmtree`` / ``os.rename`` of the resolved directory, the object
-        backend by looping over ``list_objects(<prefix>)`` -- so the seeded files
-        under it and the ``make_dir`` records inside it travel together. On the
-        object side those records ARE keys under the same prefix (the nested
-        ``.dir`` markers of issue #1125), which is why one prefix scan is the
-        faithful shape for both halves.
+        The whole-subtree half of ``delete_dir`` / ``rename_dir``, and the gate both
+        dir-zip streams open with. Both backends act on the PREFIX rather than on one
+        entry -- fs through ``shutil.rmtree`` / ``os.rename`` of the resolved directory,
+        the object backend by looping over ``list_objects(<prefix>)``, whose keys
+        include the nested ``.dir`` markers -- so the seeded files under it and the
+        ``make_dir`` records inside it travel together.
 
         A path nothing sits under is a MISS, never an empty subtree: fs's
         ``_existing_dir`` gate and the object backend's empty prefix listing both
@@ -674,10 +653,9 @@ class FakeFileStore(FileStore):
         # copied), so the old path is a miss afterwards exactly as ``list_dir``
         # already reports one.
         #
-        # A destination that ALREADY EXISTS is deliberately not modelled: both
-        # backends refuse it (``FileAlreadyExistsError``, #3030), but it never
-        # reaches this seam, because ``RenameFile`` 409s an occupied destination
-        # from its own ``path_exists`` never-clobber probe before dispatching here.
+        # A destination that ALREADY EXISTS is not modelled: both backends refuse it
+        # (``FileAlreadyExistsError``), but ``RenameFile`` 409s an occupied destination
+        # from its own ``path_exists`` probe before dispatching here.
         for path, key in files.items():
             self.files[to_prefix + path[len(prefix) :]] = self.files.pop(key)
         for recorded, key in dirs.items():
@@ -722,10 +700,9 @@ class FakeFileStore(FileStore):
         self.events.append((server_id, "make-dir"))
         path = _canonical(rel_path)
         if path == ".":
-            # The root is already there and neither backend creates anything for
-            # it: ObjectStorage returns before writing the ``//.dir`` key issue
-            # #1944 names, and fs's ``exist_ok=True`` mkdir of the snapshot
-            # directory itself is a no-op.
+            # The root is already there and neither backend creates anything for it:
+            # ObjectStorage returns before writing a key, and fs's ``exist_ok=True``
+            # mkdir of the snapshot directory itself is a no-op.
             return None
         # Idempotent -- a directory already recorded under any spelling of the path
         # is the one created -- and the parents are implied rather than stored:
@@ -748,9 +725,8 @@ class FakeFileStore(FileStore):
         rel_path: str,
         extra: list[tuple[str, bytes]],
     ) -> AsyncIterator[bytes]:
-        # Build a real zip of every seeded file UNDER ``rel_path`` plus the
-        # ``extra`` entries so a round-trip test can re-open and compare the bytes
-        # (issue #274).
+        # A real zip of every seeded file under ``rel_path`` plus the ``extra`` entries,
+        # so a round-trip test can re-open it and compare the bytes.
         return self._download_dir_gen(server_id, rel_path, extra=extra)
 
     async def tally_export(
@@ -767,7 +743,7 @@ class FakeFileStore(FileStore):
         # does not list is the miss ``list_dir`` raises, and a store whose
         # listing fails fails the tally as it would the zip. What an export
         # leaves out is not counted, and the count stops one member past either
-        # bound (issue #4988).
+        # bound.
         members = len(extra)
         size = sum(len(content) for _name, content in extra)
         base = _canonical(rel_path)
@@ -797,47 +773,32 @@ class FakeFileStore(FileStore):
         *,
         extra: list[tuple[str, bytes]] | None,
     ) -> AsyncIterator[bytes]:
-        # ONE body for both dir-zip streams because production builds them from
-        # one: ``StorageFileStoreAdapter.download_dir`` and ``.export_dir`` both
-        # return its ``_download_dir_gen``, differing only in the ``extra``
-        # in-memory entries appended after the subtree. Two bodies here let
-        # ``download_dir`` answer a directory that exists with no bytes at all, so
-        # a use case asserting on the archive passed after merely draining it
-        # (issue #3069).
+        # One body for both dir-zip streams, as production has:
+        # ``StorageFileStoreAdapter.download_dir`` and ``.export_dir`` both return its
+        # ``_download_dir_gen``, differing only in the ``extra`` in-memory entries
+        # appended after the subtree.
         #
-        # Its first act is a LISTING of the pinned working-set view -- a
-        # ``NotFoundError`` there becomes ``ServerFileNotFoundError`` before a byte
-        # of zip exists (issue #3034). Deciding nothing about ``rel_path`` was the
-        # forgiving direction: a download of a directory that does not exist
-        # passed here and 404s in production.
+        # Its first act is a listing of the pinned working-set view: a ``NotFoundError``
+        # there becomes ``ServerFileNotFoundError`` before a byte of zip exists.
         #
-        # A generator, because the adapter's body is one too: its two methods only
-        # build it, so nothing is decided until the caller pulls the first chunk.
-        # Read at first pull rather than at call time, which is where the adapter
-        # pins its snapshot (the view opens inside the body).
+        # A generator, because the adapter's body is one too: nothing is decided until
+        # the caller pulls the first chunk, which is where the adapter pins its
+        # snapshot.
         #
-        # ``_existing_subtree`` rather than this fake's ``list_dir``: it is the
-        # same membership (same prefix rule, same root exemption -- its docstring
-        # says so), so no third path rule is introduced, and it is the bare scan
-        # rather than the seam method, which would append a ``list-dir`` event to
-        # ``self.events`` -- a seam record these two methods have never made. The
-        # same scan supplies the members: zipping the whole tree whatever
-        # ``rel_path`` said was a content-fidelity divergence (issue #3034).
+        # ``_existing_subtree`` rather than this fake's ``list_dir``: the same
+        # membership, but without the ``list-dir`` event ``list_dir`` records.
         prefix, members, _ = self._existing_subtree(_canonical(rel_path), server_id)
         buf = io.BytesIO()
         # Deflated, as the adapter opens its ``ZipFile``.
         with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
             # ``_walk_files``' walk, over this fake's membership: each level
-            # name-sorted, as both backends list it (fs's ``_list_children``, the
-            # object backend's ``_entries_at_level``), its files zipped as met and
-            # its subdirectories pushed onto a stack -- so they are descended after
-            # the files, in REVERSE name order. Files only: a created directory
-            # holds none, so it contributes no member. Arcnames are relative to
-            # ``rel_path`` -- ``_walk_files`` states it ("the zip contains the
-            # subtree itself, not the path leading to it") and
-            # ``test_download_dir_streams_zip_of_subtree`` pins it against the live
-            # fs backend -- and ``extra`` lands after the subtree, as the adapter
-            # appends it.
+            # name-sorted, as both backends list it (fs's ``_list_children``, the object
+            # backend's ``_entries_at_level``), its files zipped as met and its
+            # subdirectories pushed onto a stack, so they are descended after the files,
+            # in REVERSE name order. Files only: a created directory holds none, so it
+            # contributes no member. Arcnames are relative to ``rel_path``, as
+            # ``_walk_files`` makes them, and ``extra`` lands after the subtree, as the
+            # adapter appends it.
             stack = [prefix]
             while stack:
                 current = stack.pop()
@@ -850,7 +811,7 @@ class FakeFileStore(FileStore):
                     child = current + name
                     if child in members:
                         arcname = child[len(prefix) :]
-                        # An export leaves out what the adapter does (#4539).
+                        # An export leaves out what the adapter does.
                         if extra is None or not _left_out_of_export(
                             rel_path, arcname, extra
                         ):
@@ -926,7 +887,7 @@ def _observe(
     detail: str = "",
     reason: CrashReason | None = None,
 ) -> None:
-    """Mirror the real adapter's one observed-state write (issue #3281).
+    """Mirror the real adapter's one observed-state write.
 
     The state, its stamp and the last crash land together: the report's reason
     and bounded detail for ``crashed``, nothing for any other state.
@@ -943,49 +904,32 @@ def _observe(
 class FakeServerRepository(ServerRepository):
     def __init__(self) -> None:
         self.by_id: dict[ServerId, Server] = {}
-        # Ordered log of the row writes a lock-gated use case makes, in the same
-        # shape FakeLifecycleLock records: aliasing this onto a lock's ``events``
-        # puts both fakes on one timeline, so a test can assert the flip / update
-        # / delete happened strictly between acquire and release (issue #2546,
-        # extending #2515). Appended at method entry, never reassigned.
+        # Ordered log of the row writes a lock-gated use case makes, in the same shape
+        # FakeLifecycleLock records: aliasing this onto a lock's ``events`` puts both
+        # fakes on one timeline, so a test can assert the flip / update / delete
+        # happened strictly between acquire and release. Appended at method entry, never
+        # reassigned.
         self.events: list[tuple[ServerId, str]] = []
 
     @staticmethod
     def _copy(server: Server) -> Server:
-        # Detach the row from the caller's entity (issue #2505). Every
-        # whole-row writer stores this and every reader returns it (issue
-        # #2516) -- no entity crosses the fake boundary in either direction
-        # uncopied. (``update``/``update_lifecycle`` write a narrow column set
-        # rather than a row, so they copy their one mutable column themselves
-        # instead of going through here; issue #2520.) Aliasing let a
-        # use case's post-transaction write-back onto its own entity
-        # retroactively rewrite what a test believed was persisted -- the
-        # direction that makes a persisted-state assert look like a pin when the
-        # adapter would have stored something else.
+        # Detach the row from the caller's entity: every whole-row writer stores this
+        # and every reader returns it, so no entity crosses the fake boundary uncopied
+        # in either direction. (``update`` / ``update_lifecycle`` write a narrow column
+        # set rather than a row, so they copy their one mutable column themselves.)
+        # Aliasing would let a use case's write-back onto its own entity rewrite what a
+        # test believes was persisted, or let an edit to a loaded server land with no
+        # write at all, where the adapter materializes a fresh entity per SELECT.
         #
-        # Outbound, the same rule follows from the adapter materializing a fresh
-        # entity per SELECT: an edit to a loaded server reaches the database only
-        # through a writer, so a reader that hands back the row (or shares its
-        # jsonb blobs) lets the edit land with no write at all.
-        #
-        # The detachment TIMING matches the adapter exactly for every writer but
-        # ``add``: the statement executes there and then, so nothing the caller
-        # does to its object afterwards can reach the row. ``add`` snapshots
-        # EARLIER than the adapter, which stages a ServerModel holding the
-        # caller's ``config`` by reference and serializes it only at flush
-        # (SqlAlchemyServerRepository.add). That divergence is deliberate and
-        # harmless: it is strictly MORE isolating, so it can produce an extra red
-        # but can never absorb a mutant, which is the failure mode #2505 is about.
+        # ``add`` snapshots EARLIER than the adapter, which stages a ServerModel holding
+        # the caller's ``config`` by reference and serializes it only at flush
+        # (SqlAlchemyServerRepository.add). That is strictly MORE isolating, so it can
+        # produce an extra red but not hide a bug.
         #
         # Copy depth: a new entity, plus the two jsonb column values (``config``,
-        # ``backup_retention``) copied all the way down. Those are the entity's only
-        # mutable fields -- everything else is a scalar, an enum, or a frozen value
-        # object, and a Server references no other entity, so this deep-copies no
-        # graph. They go down rather than one level because the adapter serializes
-        # each blob whole: a nested edit (``config["properties"][k] = v`` is the
-        # shape use cases actually write) cannot reach an already-written row
-        # either, and a one-level copy would claim a detachment it does not have.
-        # Both are held raw here, so neither may be assumed flat.
+        # ``backup_retention``) copied all the way down, as the adapter serializes each
+        # blob whole and a nested edit (``config["properties"][k] = v``) cannot reach an
+        # already-written row either.
         return replace(
             server,
             config=deepcopy(server.config),
@@ -1041,24 +985,19 @@ class FakeServerRepository(ServerRepository):
         return [s.id for s in self.by_id.values() if s.game_port is None]
 
     async def update(self, server: Server) -> None:
-        # Mirror the real adapter's narrow column set (issue #2520): the UPDATE
-        # names ``name``, ``config``, both ports, ``slug`` and ``updated_at``,
-        # and leaves every other column exactly as the row holds it. Storing the
-        # entity wholesale let a caller's STALE ``observed_state`` /
-        # ``observed_at`` -- every lifecycle entity carries one, having been
-        # loaded before the edit -- clobber a fresher row, which is the very
-        # thing the #216 freshest-wins guard exists to prevent. Inside
-        # ``config``, the system JAR keys are likewise left as the row holds
-        # them (issue #4801). A missing id matches no row: a no-op, not an
-        # insert.
+        # Mirror the real adapter's narrow column set: the UPDATE names ``name``,
+        # ``config``, both ports, ``slug`` and ``updated_at``, and leaves every other
+        # column as the row holds it. Storing the entity wholesale would let a caller's
+        # STALE ``observed_state`` / ``observed_at`` clobber a fresher row. Inside
+        # ``config``, the system JAR keys are likewise left as the row holds them. A
+        # missing id matches no row: a no-op, not an insert.
         self.events.append((server.id, "update-row"))
         current = self.by_id.get(server.id)
         if current is None:
             return
         current.name = server.name
-        # The jsonb blob is copied all the way down for the reason ``_copy``
-        # copies it (issue #2505): the UPDATE serializes it there and then, so
-        # nothing the caller does to its dict afterwards can reach the row.
+        # Copied all the way down, as in ``_copy``: the UPDATE serializes the jsonb blob
+        # there and then.
         current.config = {
             **{
                 key: value
@@ -1083,15 +1022,9 @@ class FakeServerRepository(ServerRepository):
         *,
         only_if_unset: bool = False,
     ) -> bool:
-        # Mirror the real adapter's narrow single-column write (issue #1841):
-        # a missing id matches no row — a harmless no-op. With
-        # ``only_if_unset``, neither does a row that holds a policy (#4168).
-        #
-        # The value is copied all the way down for the same reason ``_copy``
-        # copies it (issue #2516): the adapter's UPDATE serializes the jsonb
-        # blob whole, there and then, so neither a replacement of the caller's
-        # dict nor a nested edit inside it can reach the row afterwards. The
-        # column is held raw, so the copy may not assume it flat.
+        # Mirror the real adapter's narrow single-column write: a missing id matches no
+        # row, a harmless no-op. With ``only_if_unset``, neither does a row that holds a
+        # policy. Copied all the way down, as in ``_copy``.
         server = self.by_id.get(server_id)
         if server is None or (only_if_unset and server.backup_retention is not None):
             return False
@@ -1101,21 +1034,21 @@ class FakeServerRepository(ServerRepository):
     async def update_pinned_worker(
         self, server_id: ServerId, worker_id: WorkerId | None
     ) -> None:
-        # Mirror the real adapter's narrow single-column write (issue #4096): a
+        # Mirror the real adapter's narrow single-column write: a
         # missing id matches no row.
         server = self.by_id.get(server_id)
         if server is not None:
             server.pinned_worker_id = worker_id
 
     async def clear_creation_incomplete(self, server_id: ServerId) -> None:
-        # Mirror the real adapter's narrow single-column write (issue #4065): a
+        # Mirror the real adapter's narrow single-column write: a
         # missing id matches no row.
         server = self.by_id.get(server_id)
         if server is not None:
             server.creation_incomplete = False
 
     async def mark_deletion_incomplete(self, server_id: ServerId) -> None:
-        # Mirror the real adapter's narrow single-column write (issue #4813): a
+        # Mirror the real adapter's narrow single-column write: a
         # missing id matches no row.
         server = self.by_id.get(server_id)
         if server is not None:
@@ -1140,7 +1073,7 @@ class FakeServerRepository(ServerRepository):
     ) -> bool:
         """Whether the stored row passes the lifecycle compare-and-set.
 
-        Mirrors the real adapter's predicate (issue #3792): the desired state and
+        Mirrors the real adapter's predicate: the desired state and
         the assignment the caller read, an expected ``None`` matching an unassigned
         row only. One copy, for this fake and the doubles built on it.
         """
@@ -1168,17 +1101,15 @@ class FakeServerRepository(ServerRepository):
             expected_assigned_worker_id=expected_assigned_worker_id,
         ):
             return False
-        # Mirror the real adapter's narrow column set (issue #2520): the UPDATE
-        # names ``desired_state``, ``assigned_worker_id`` and ``updated_at``, and
-        # ``config`` only with ``write_config``. This is where the wholesale write
-        # bit hardest -- the convergence paths call it holding an entity whose
-        # ``observed_*`` they loaded a transaction ago.
+        # Mirror the real adapter's narrow column set: the UPDATE names
+        # ``desired_state``, ``assigned_worker_id`` and ``updated_at``, and ``config``
+        # only with ``write_config``.
         current.desired_state = server.desired_state
         if server.assigned_worker_id != expected_assigned_worker_id:
-            # Mirror the real adapter (issue #3890): only a write that changes the
+            # Mirror the real adapter: only a write that changes the
             # assignment sets the mark, for a placement, or clears it.
             current.awaiting_hydrate = server.assigned_worker_id is not None
-            # Mirror the real adapter (issue #4054): it clears the refusal too.
+            # Mirror the real adapter: it clears the refusal too.
             current.final_snapshot_refusal = None
         current.assigned_worker_id = server.assigned_worker_id
         if write_config:
@@ -1200,31 +1131,30 @@ class FakeServerRepository(ServerRepository):
         server = self.by_id.get(server_id)
         if server is None:
             return False
-        # Mirror the real adapter's ownership condition (issue #1708): an asserted
+        # Mirror the real adapter's ownership condition: an asserted
         # worker must still be the assigned one, and never matches an unassigned
         # row.
         if expected_worker is not None and server.assigned_worker_id != expected_worker:
             return False
-        # Mirror the real adapter's release condition (issue #3766): an unassign
+        # Mirror the real adapter's release condition: an unassign
         # needs a stopped intent.
         if unassign and server.desired_state is not DesiredState.STOPPED:
             return False
-        # Mirror the real adapter's monotonic guard (issue #216): drop a write
+        # Mirror the real adapter's monotonic guard: drop a write
         # stamped no later than the row's current observed_at; a never-observed row
         # (observed_at is None) still accepts its first write.
         if server.observed_at is not None and observed_at <= server.observed_at:
-            # Mirror the real adapter's applied flag (issue #292, #249 equivalence):
-            # a dropped write reports False so the caller keeps its return honest.
+            # Mirror the real adapter's applied flag: a dropped write reports False.
             return False
         _observe(server, observed_state, observed_at, detail=detail, reason=reason)
         if unassign:
             server.assigned_worker_id = None
             server.final_snapshot_refusal = None
-        # Mirror the real adapter (issue #3890): a release, or a running instance,
+        # Mirror the real adapter: a release, or a running instance,
         # owes no hydrate.
         if unassign or observed_state is ObservedState.RUNNING:
             server.awaiting_hydrate = False
-        # Mirror the real adapter (issue #3977): the server has started since.
+        # Mirror the real adapter: the server has started since.
         if observed_state is ObservedState.RUNNING:
             server.final_snapshot_failure = None
         return True
@@ -1232,9 +1162,8 @@ class FakeServerRepository(ServerRepository):
     async def clear_assignment_after_final_snapshot(
         self, server_id: ServerId, worker_id: WorkerId, *, retry: bool = False
     ) -> bool:
-        # Mirror the real adapter's guard (issue #847): clear only a still
-        # desired=stopped row still assigned to worker_id, or, on a retry, one
-        # already unassigned (issue #4062).
+        # Mirror the real adapter's guard: clear only a still desired=stopped row still
+        # assigned to worker_id, or, on a retry, one already unassigned.
         server = self.by_id.get(server_id)
         if (
             server is None
@@ -1258,7 +1187,7 @@ class FakeServerRepository(ServerRepository):
         observed_at: dt.datetime | None,
         observe_unknown_at: dt.datetime | None = None,
     ) -> bool:
-        # Mirror the real adapter's guard (issue #3766): the final-snapshot clear's,
+        # Mirror the real adapter's guard: the final-snapshot clear's,
         # plus the observed_at the caller read, None matching None only.
         server = self.by_id.get(server_id)
         if (
@@ -1268,7 +1197,7 @@ class FakeServerRepository(ServerRepository):
             or server.observed_at != observed_at
         ):
             return False
-        # Mirror the real adapter (issue #3850): unknown in the same write.
+        # Mirror the real adapter: unknown in the same write.
         if observe_unknown_at is not None:
             _observe(server, ObservedState.UNKNOWN, observe_unknown_at)
         server.assigned_worker_id = None
@@ -1279,7 +1208,7 @@ class FakeServerRepository(ServerRepository):
     async def clear_awaiting_hydrate(
         self, server_id: ServerId, worker_id: WorkerId, *, updated_at: dt.datetime
     ) -> bool:
-        # Mirror the real adapter's guard (issue #3890): only while worker_id holds
+        # Mirror the real adapter's guard: only while worker_id holds
         # the row as the caller read it, and only a change counts.
         server = self.by_id.get(server_id)
         if (
@@ -1300,7 +1229,7 @@ class FakeServerRepository(ServerRepository):
         *,
         updated_at: dt.datetime,
     ) -> None:
-        # Mirror the real adapter (issue #3891): guarded as clear_awaiting_hydrate
+        # Mirror the real adapter: guarded as clear_awaiting_hydrate
         # is, and only the one config key changes.
         server = self.by_id.get(server_id)
         if (
@@ -1314,7 +1243,7 @@ class FakeServerRepository(ServerRepository):
     async def mark_awaiting_hydrate(
         self, server_id: ServerId, worker_id: WorkerId
     ) -> bool:
-        # Mirror the real adapter's guard (issue #3890): only while worker_id holds
+        # Mirror the real adapter's guard: only while worker_id holds
         # the row, and only a change counts.
         server = self.by_id.get(server_id)
         if (
@@ -1340,8 +1269,8 @@ class FakeServerRepository(ServerRepository):
         *,
         retry: bool = False,
     ) -> bool:
-        # Mirror the real adapter's guard (issue #4054): only a stop still
-        # holding worker_id, and only a change counts, unless a retry (#4104).
+        # Mirror the real adapter's guard: only a stop still holding worker_id, and only
+        # a change counts, unless a retry.
         server = self.by_id.get(server_id)
         if (
             server is None
@@ -1356,7 +1285,7 @@ class FakeServerRepository(ServerRepository):
     async def record_final_snapshot_failure(
         self, server_id: ServerId, failure: FinalSnapshotFailure
     ) -> bool:
-        # Mirror the real adapter's guard (issue #3977): the row as a stop's
+        # Mirror the real adapter's guard: the row as a stop's
         # release left it.
         server = self.by_id.get(server_id)
         if (
@@ -1371,7 +1300,7 @@ class FakeServerRepository(ServerRepository):
     async def record_held_final_snapshot_failure(
         self, server_id: ServerId, failure: FinalSnapshotFailure
     ) -> bool:
-        # Mirror the real adapter's guard (issue #4007): the stop still held by
+        # Mirror the real adapter's guard: the stop still held by
         # the Worker the failure names.
         server = self.by_id.get(server_id)
         if (
@@ -1386,7 +1315,7 @@ class FakeServerRepository(ServerRepository):
     async def clear_final_snapshot_failure(
         self, server_id: ServerId, failure: FinalSnapshotFailure
     ) -> bool:
-        # Mirror the real adapter's guard (issue #3977): only the record read.
+        # Mirror the real adapter's guard: only the record read.
         server = self.by_id.get(server_id)
         if server is None or server.final_snapshot_failure != failure:
             return False
@@ -1403,7 +1332,7 @@ class FakeServerRepository(ServerRepository):
         server_id: ServerId,
         condition: WorkingSetCondition | None,
     ) -> bool:
-        # Mirror the real adapter's guard (issue #900): the community's server,
+        # Mirror the real adapter's guard: the community's server,
         # holding something else.
         server = self.by_id.get(server_id)
         if (
@@ -1418,7 +1347,7 @@ class FakeServerRepository(ServerRepository):
     async def mark_working_set_torn(
         self, server_id: ServerId, worker_id: WorkerId
     ) -> bool:
-        # Mirror the real adapter's guard (issue #3204): no mark yet, and a row
+        # Mirror the real adapter's guard: no mark yet, and a row
         # unassigned or assigned to the Worker that holds the torn set.
         server = self.by_id.get(server_id)
         if (
@@ -1456,11 +1385,11 @@ class FakeServerRepository(ServerRepository):
         for server in self.by_id.values():
             if server.assigned_worker_id != worker_id:
                 continue
-            # A report stamped after this write is newer and kept (issue #4092).
+            # A report stamped after this write is newer and kept.
             if server.observed_at is not None and server.observed_at > observed_at:
                 continue
             if server.observed_state is not ObservedState.CRASHED:
-                # Only a changed state counts (issue #4144).
+                # Only a changed state counts.
                 if server.observed_state is not ObservedState.UNKNOWN:
                     marked += 1
                 _observe(server, ObservedState.UNKNOWN, observed_at)
@@ -1541,30 +1470,29 @@ class FakeServerRepository(ServerRepository):
             stop_undelivered = (
                 stopped and server.observed_state is ObservedState.RUNNING
             )
-            # Issue #847 (bug 2): a stop wedged at (stopped, stopped, assigned) when
-            # the deferred unassign never ran (crash/cancel mid final-snapshot).
+            # A stop wedged at (stopped, stopped, assigned): its deferred unassign never
+            # ran (crash/cancel mid final-snapshot).
             stop_wedged = (
                 stopped
                 and server.observed_state is ObservedState.STOPPED
                 and server.assigned_worker_id is not None
             )
-            # Issue #1599: a stop interrupted mid-flight leaves (stopped, unknown,
-            # assigned) — API restart or worker disconnect.
+            # A stop interrupted mid-flight, by an API restart or a worker disconnect,
+            # leaves (stopped, unknown, assigned).
             stop_unknown_wedged = (
                 stopped
                 and server.observed_state is ObservedState.UNKNOWN
                 and server.assigned_worker_id is not None
             )
-            # Issue #2439: the process died on its own under a stop intent, leaving
-            # (stopped, crashed, assigned) — a PERMANENT wedge without this arm.
+            # The process died on its own under a stop intent: (stopped, crashed,
+            # assigned).
             stop_crashed_wedged = (
                 stopped
                 and server.observed_state is ObservedState.CRASHED
                 and server.assigned_worker_id is not None
             )
-            # Issue #2452: a stop whose dispatch failed after the worker emitted
-            # stopping leaves (stopped, stopping, assigned) with no terminal report
-            # to follow — a TOTAL wedge (not even is_at_rest) without this arm.
+            # A stop whose dispatch failed after the worker emitted stopping leaves
+            # (stopped, stopping, assigned), and a terminal report may never follow.
             stop_stopping_wedged = (
                 stopped
                 and server.observed_state is ObservedState.STOPPING
@@ -1592,7 +1520,7 @@ class FakeServerRepository(ServerRepository):
 
 class ClearCreationFailsRepository(FakeServerRepository):
     """Fails the write that ends a creation with each of ``errors`` in turn,
-    then makes it (issue #4088), counting every attempt."""
+    then makes it, counting every attempt."""
 
     def __init__(self, *errors: Exception) -> None:
         super().__init__()
@@ -1608,8 +1536,8 @@ class ClearCreationFailsRepository(FakeServerRepository):
 
 class RefusalWriteFailsRepository(FakeServerRepository):
     """Fails the write that records a final-snapshot refusal with each of
-    ``errors`` in turn, then makes it (issue #4103), counting every attempt.
-    ``refusal_retries`` is each attempt's ``retry`` (issue #4152)."""
+    ``errors`` in turn, then makes it, counting every attempt.
+    ``refusal_retries`` is each attempt's ``retry``."""
 
     def __init__(self, *errors: Exception) -> None:
         super().__init__()
@@ -1640,14 +1568,14 @@ class FakeBackupRepository(BackupRepository):
         # Ordered log of the metadata-row adds and deletions, in the same shape
         # FakeLifecycleLock records; see FakeBackupArchiveStore.events.
         self.events: list[tuple[ServerId, str]] = []
-        # Ordered log of the ids ``get_by_id`` was called for, so a test can pin
-        # that the backup download resolves the row a single time (issue #2456).
+        # Ordered log of the ids ``get_by_id`` was called for, so a test can pin that
+        # the backup download resolves the row a single time.
         self.get_by_id_calls: list[BackupId] = []
 
     @staticmethod
     def _copy(backup: Backup) -> Backup:
-        # Detach the row from the caller's entity in both directions (#2516,
-        # following #2505). A ``Backup`` carries no mutable field -- every one is
+        # Detach the row from the caller's entity in both directions.
+        # A ``Backup`` carries no mutable field -- every one is
         # a scalar, an enum, or a frozen id -- so a new entity is the full depth.
         return replace(backup)
 
@@ -1697,8 +1625,7 @@ class FakeBackupRepository(BackupRepository):
 
 class FakeRowlessArchiveRepository(RowlessArchiveRepository):
     def __init__(self) -> None:
-        # Each recorded archive's server and the time it was first seen with no
-        # row (issue #4171).
+        # Each recorded archive's server and the time it was first seen with no row.
         self.first_seen: dict[str, tuple[ServerId, dt.datetime]] = {}
 
     async def record(
@@ -1745,7 +1672,7 @@ class FakeGameSessionRepository(GameSessionRepository):
 
 
 class _DuplicateGroup(Exception):
-    """Driver error for a duplicate ``player_group`` INSERT (#2923).
+    """Driver error for a duplicate ``player_group`` INSERT.
 
     The same shim shape as :class:`_DuplicateAssignment` below, which carries the
     reasoning: the constraint name sits directly on the wrapped error, which
@@ -1758,7 +1685,7 @@ class _DuplicateGroup(Exception):
 
 
 class FakeGroupRepository(GroupRepository):
-    """In-memory player-group store + attachment join (issue #276).
+    """In-memory player-group store + attachment join.
 
     Groups are stored by id (returning detached copies so a use case mutating the
     loaded aggregate does not silently mutate the "persisted" one until ``save``);
@@ -1776,7 +1703,7 @@ class FakeGroupRepository(GroupRepository):
     @staticmethod
     def _copy(group: PlayerGroup) -> PlayerGroup:
         # ``players`` is the entity's only mutable field and holds frozen
-        # ``Player`` values, so a new list is the full depth (#2516).
+        # ``Player`` values, so a new list is the full depth.
         return replace(group, players=list(group.players))
 
     def _other_holder_of_name(self, group: PlayerGroup) -> PlayerGroup | None:
@@ -1793,33 +1720,23 @@ class FakeGroupRepository(GroupRepository):
         return None
 
     async def add(self, group: PlayerGroup) -> None:
-        # ``id`` alone is pk_player_group (migration 0012), so this is an INSERT
-        # and never an upsert: re-adding a stored id duplicates the key and
-        # PostgreSQL refuses the row. Nothing in the integrity map names the PK,
-        # so the adapter's flush re-raises the IntegrityError untranslated -- a
-        # 500, which is still the refusal the caller meets (#2923, the shape
-        # #2858 established). Keying it in regardless made this an upsert, the
-        # forgiving direction; CreateGroup mints GroupId.new(), which is what
-        # keeps the hole latent rather than live. Checked before the UNIQUE
-        # below only because it is the row's own identity: both constraints sit
-        # on the one INSERT, and which of them PostgreSQL reports when a caller
-        # violates both is not modelled.
+        # ``id`` alone is pk_player_group, so this is an INSERT and never an upsert:
+        # re-adding a stored id duplicates the key and PostgreSQL refuses the row.
+        # Nothing in the integrity map names the PK, so the adapter's flush re-raises
+        # the IntegrityError untranslated -- a 500. Both constraints sit on the one
+        # INSERT, and which of them PostgreSQL reports when a caller violates both is
+        # not modelled.
         if group.id in self.by_id:
             raise IntegrityError("INSERT INTO player_group", {}, _DuplicateGroup())
         # uq_player_group_community_kind_name refuses a second group holding one
-        # community's (kind, name), and the adapter's ``add`` flushes the
-        # player_group row itself, so the refusal lands inside this call as
-        # GroupNameAlreadyExistsError (#2000). Keying on ``group.id`` alone was
-        # the forgiving direction: two groups sharing the triple coexisted here,
-        # a state production cannot hold (#2923).
+        # community's (kind, name), and the adapter's ``add`` flushes the player_group
+        # row itself, so the refusal lands inside this call as
+        # GroupNameAlreadyExistsError.
         if self._other_holder_of_name(group) is not None:
             raise GroupNameAlreadyExistsError(group.name.value)
         # That same flush carries fk_player_group_community_id_community
-        # (CommunityNotFoundError, #2924), which is NOT modelled: the parent row
-        # lives in the community context, not in this fake, so it cannot be
-        # checked here. Same reason and same answer as ``attach``'s server-side
-        # FK below -- both parents are checked by their use cases, while this
-        # fake implements only the GroupRepository Port.
+        # (CommunityNotFoundError), which is NOT modelled: the parent row lives in the
+        # community context, not in this fake.
         self.by_id[group.id] = self._copy(group)
 
     async def get_by_id(self, group_id: GroupId) -> PlayerGroup | None:
@@ -1845,20 +1762,17 @@ class FakeGroupRepository(GroupRepository):
 
     async def save(self, group: PlayerGroup) -> None:
         # Not an upsert despite the name: the adapter re-reads the row and never
-        # constructs a ``PlayerGroupModel``, so no ``save`` can make a group
-        # appear -- ``add`` is the only insert path (#2557). A concurrent delete
-        # took the row, so it raises the not-found its re-read asserts, whether or
-        # not there are players left to write (#2613; before that the emptied-set
-        # branch stayed silent and reported the edit as a success).
-        # The adapter's other route to that same not-found,
-        # fk_group_player_group_id_player_group at the replacement rows' flush
-        # (#2583), means the one thing a dict can see as well: the group is gone.
+        # constructs a ``PlayerGroupModel``, so ``add`` is the only insert path. A
+        # concurrent delete took the row, so it raises the not-found its re-read
+        # asserts, whether or not there are players left to write. The adapter's other
+        # route to that not-found, fk_group_player_group_id_player_group at the
+        # replacement rows' flush, also means the group is gone.
         if group.id not in self.by_id:
             raise GroupNotFoundError(str(group.id.value))
-        # A rename has the same UNIQUE as ``add``: the player-row DELETE
-        # autoflushes the pending name UPDATE, so a racer that took the target
-        # (community_id, kind, name) since the caller's pre-check raises
-        # GroupNameAlreadyExistsError inside ``save`` too (#2000, #2923).
+        # A rename has the same UNIQUE as ``add``: the player-row DELETE autoflushes the
+        # pending name UPDATE, so a racer that took the target (community_id, kind,
+        # name) since the caller's pre-check raises GroupNameAlreadyExistsError inside
+        # ``save`` too.
         if self._other_holder_of_name(group) is not None:
             raise GroupNameAlreadyExistsError(group.name.value)
         self.by_id[group.id] = self._copy(group)
@@ -1872,7 +1786,7 @@ class FakeGroupRepository(GroupRepository):
         # row's two foreign keys are refusals of this call. The group side is
         # checkable locally: no row in ``by_id`` means no parent for
         # fk_server_group_group_id_player_group, which the adapter reports as
-        # GroupNotFoundError (#2612).
+        # GroupNotFoundError.
         if group_id not in self.by_id:
             raise GroupNotFoundError(str(group_id.value))
         # fk_server_group_server_id_server (ServerNotFoundError) is NOT modelled,
@@ -1948,26 +1862,22 @@ class FakeGroupRepository(GroupRepository):
 class FakePluginRepository(PluginRepository):
     def __init__(self) -> None:
         self.by_id: dict[PluginId, ServerPlugin] = {}
-        # Ordered log of the plugin-row inserts, in the same shape
-        # FakeLifecycleLock records: aliasing this onto a lock's ``events`` puts
-        # both fakes on one timeline, so the import-plugins test can assert the
-        # row insert happened strictly between acquire and release (issue #2546,
-        # extending #2515). Appended at method entry, never reassigned.
+        # Ordered log of the plugin-row inserts, in the same shape FakeLifecycleLock
+        # records: aliasing this onto a lock's ``events`` puts both fakes on one
+        # timeline, so the import-plugins test can assert the row insert happened
+        # strictly between acquire and release. Appended at method entry, never
+        # reassigned.
         self.events: list[tuple[ServerId, str]] = []
 
     @staticmethod
     def _copy(plugin: ServerPlugin) -> ServerPlugin:
-        # Detach the row from the caller's entity in both directions (#2516,
-        # following #2505): a writer's INSERT/UPDATE has already serialized the
-        # values, and a reader's SELECT materializes a fresh entity, so no
-        # in-memory edit may cross this boundary either way.
+        # Detach the row from the caller's entity in both directions, as
+        # ``FakeServerRepository._copy`` does.
         #
-        # Copy depth: a new entity plus the five jsonb columns copied all the
-        # way down. Those are the entity's only mutable fields (everything else
-        # is a scalar, an enum, or a frozen id). ``dependencies`` and
-        # ``catalog_dependencies`` hold dicts, so a one-level copy would still
-        # let an in-place edit of an element reach an already-written row; the
-        # adapter serializes each column whole, so it cannot.
+        # Copy depth: a new entity plus the five jsonb columns copied all the way down.
+        # ``dependencies`` and ``catalog_dependencies`` hold dicts, so a one-level copy
+        # would still let an in-place edit of an element reach an already-written row;
+        # the adapter serializes each column whole, so it cannot.
         return replace(
             plugin,
             provides=deepcopy(plugin.provides),
@@ -2014,7 +1924,7 @@ class FakePluginRepository(PluginRepository):
         self, server_id: ServerId, rel_path: str
     ) -> ServerPlugin | None:
         # Normalize the .disabled suffix so a clean path and its disabled variant
-        # share the same per-server slot (issue #1316), mirroring the adapter:
+        # share the same per-server slot, mirroring the adapter:
         # prefer an exact-path match, else fall back to the suffix sibling.
         clean = strip_disabled_suffix(rel_path)
         candidates = [
@@ -2029,16 +1939,13 @@ class FakePluginRepository(PluginRepository):
         return self._copy(candidates[0]) if candidates else None
 
     async def update(self, plugin: ServerPlugin) -> None:
-        # Mirror the adapter's ``UPDATE server_plugin ... WHERE id = :id``: a
-        # missing id matches no row, so nothing is written and no row appears --
-        # keying the entity in regardless made this an insert the adapter cannot
-        # perform (#2557).
+        # Mirror the adapter's ``UPDATE server_plugin ... WHERE id = :id``: a missing id
+        # matches no row, so nothing is written and no row appears.
         if plugin.id not in self.by_id:
             return
         # A different row on the same server already at this rel_path violates
-        # uq_server_plugin_server_rel, which the adapter now translates to
-        # PluginAlreadyExistsError (#2612). Model it, or the fake stays more
-        # forgiving than production in exactly the direction that hides the bug.
+        # uq_server_plugin_server_rel, which the adapter translates to
+        # PluginAlreadyExistsError.
         if any(
             other.id != plugin.id
             and other.server_id == plugin.server_id
@@ -2099,7 +2006,7 @@ class FakePluginRepository(PluginRepository):
 
 
 class _DuplicateAssignment(Exception):
-    """``_FakeOrig``-shaped driver error for a duplicate assignment INSERT (#2858).
+    """``_FakeOrig``-shaped driver error for a duplicate assignment INSERT.
 
     Named for the shim in ``tests/servers/test_unit_of_work_translation.py``,
     which this matches: the constraint name sits directly on the wrapped error.
@@ -2123,7 +2030,7 @@ class FakeResourcePackRepository(ResourcePackRepository):
     @staticmethod
     def _copy(pack: ResourcePack) -> ResourcePack:
         # Neither row type carries a mutable field, so a new entity is the full
-        # depth (#2516).
+        # depth.
         return replace(pack)
 
     @staticmethod
@@ -2146,28 +2053,24 @@ class FakeResourcePackRepository(ResourcePackRepository):
         )
 
     async def delete(self, pack_id: ResourcePackId) -> None:
-        # fk_srv_rp_assignments_resource_pack_id_resource_packs is the schema's
-        # only non-``ON DELETE CASCADE`` FK and is not DEFERRABLE, so the
-        # adapter's DELETE is refused while an assignment still references the
-        # pack, translated to ResourcePackInUseError (#2612).
+        # fk_srv_rp_assignments_resource_pack_id_resource_packs has no ``ON DELETE
+        # CASCADE`` and is not DEFERRABLE, so the adapter's DELETE is refused while an
+        # assignment still references the pack, translated to ResourcePackInUseError.
         if any(a.resource_pack_id == pack_id for a in self.assignments.values()):
             raise ResourcePackInUseError(str(pack_id.value))
         self.packs.pop(pack_id, None)
 
     async def add_assignment(self, assignment: ResourcePackAssignment) -> None:
-        # The same FK in the opposite direction: the adapter's INSERT is refused
-        # when the pack the row names is gone, translated to
-        # ResourcePackNotFoundError -- not-found (404), not in-use (409) (#2784).
+        # The same FK in the opposite direction: the adapter's INSERT is refused when
+        # the pack the row names is gone, translated to ResourcePackNotFoundError (404,
+        # not 409).
         if assignment.resource_pack_id not in self.packs:
             raise ResourcePackNotFoundError(str(assignment.resource_pack_id.value))
-        # ``server_id`` alone is pk_server_resource_pack_assignments (migration
-        # 0018), so this is an INSERT and never an upsert: a server that already
-        # has an assignment duplicates the key and PostgreSQL refuses the row.
-        # Nothing in the integrity map names the PK, so the adapter's own flush
-        # re-raises the IntegrityError untranslated -- a 500 (#2858). Keying it in
-        # regardless was the forgiving direction: a caller that adds without
-        # deleting first passed here and failed in production. AssignResourcePack
-        # deletes the existing row first, which is why no caller reaches this yet.
+        # ``server_id`` alone is pk_server_resource_pack_assignments, so this is an
+        # INSERT and never an upsert: a server that already has an assignment duplicates
+        # the key and PostgreSQL refuses the row. Nothing in the integrity map names the
+        # PK, so the adapter's own flush re-raises the IntegrityError untranslated -- a
+        # 500. AssignResourcePack deletes the existing row first.
         if assignment.server_id in self.assignments:
             raise IntegrityError(
                 "INSERT INTO server_resource_pack_assignments",
@@ -2196,7 +2099,7 @@ class FakeResourcePackRepository(ResourcePackRepository):
 
 
 class FakeScheduleRepository(ScheduleRepository):
-    """In-memory schedule store (issue #1835/#1837).
+    """In-memory schedule store.
 
     Stored by id, returning detached copies so a use case mutating the loaded
     entity does not silently mutate the "persisted" one until ``update``.
@@ -2212,7 +2115,7 @@ class FakeScheduleRepository(ScheduleRepository):
     @staticmethod
     def _copy(schedule: Schedule) -> Schedule:
         # ``cadence`` and every ``warning_steps`` element are frozen and the
-        # tuple itself is immutable, so a new entity is the full depth (#2516).
+        # tuple itself is immutable, so a new entity is the full depth.
         return replace(schedule)
 
     async def add(self, schedule: Schedule) -> None:
@@ -2229,7 +2132,7 @@ class FakeScheduleRepository(ScheduleRepository):
     async def get_ref(self, schedule_id: ScheduleId) -> ScheduleRef | None:
         # The un-hydrated lookup. A fake holds entities, so it can never carry a
         # corrupt row; the adapter's behaviour on one is pinned against the real
-        # database (tests/integration/test_schedule_repositories.py, #2712).
+        # database (tests/integration/test_schedule_repositories.py).
         schedule = self.by_id.get(schedule_id)
         if schedule is None:
             return None
@@ -2307,7 +2210,7 @@ class FakeScheduleRepository(ScheduleRepository):
 
 
 class FakeScheduleRunRepository(ScheduleRunRepository):
-    """In-memory schedule-run history store (issue #1835/#1837)."""
+    """In-memory schedule-run history store."""
 
     def __init__(self) -> None:
         self.rows: list[ScheduleRun] = []
@@ -2315,7 +2218,7 @@ class FakeScheduleRunRepository(ScheduleRunRepository):
     @staticmethod
     def _copy(run: ScheduleRun) -> ScheduleRun:
         # A ``ScheduleRun`` carries no mutable field, so a new entity is the full
-        # depth (#2516).
+        # depth.
         return replace(run)
 
     def seed(self, run: ScheduleRun) -> None:
@@ -2407,10 +2310,8 @@ class FakeUnitOfWork(UnitOfWork):
 
     @asynccontextmanager
     async def savepoint(self) -> AsyncIterator[None]:
-        # Nothing to scope: this fake keys rows into dicts rather than staging
-        # them in a transaction, so a failure inside the block leaves no
-        # half-written state for a savepoint to discard. The behaviour that
-        # needs a real one is pinned in
+        # Nothing to scope: this fake keys rows into dicts rather than staging them in a
+        # transaction. The behaviour that needs a real savepoint is pinned in
         # tests/integration/test_backup_plugin_reconcile.py.
         yield
 
@@ -2424,7 +2325,7 @@ class ExitHookUnitOfWork(FakeUnitOfWork):
     """A :class:`FakeUnitOfWork` that runs a hook as its next block exits.
 
     The exit is an await, the point where another task, such as a Worker
-    session's teardown, interleaves with the use case (issue #3963).
+    session's teardown, interleaves with the use case.
     """
 
     def __init__(self, servers: FakeServerRepository | None = None) -> None:
@@ -2446,7 +2347,7 @@ class SessionTrackingUnitOfWork(FakeUnitOfWork):
     The real adapter opens a session on entry, and the session holds a pool
     connection from its first statement until the block exits, so a store call
     made inside a block keeps that connection checked out for as long as the call
-    takes (issue #4107). ``open`` says whether a block is open now. Entering a
+    takes. ``open`` says whether a block is open now. Entering a
     block while one is open fails: the real adapter keeps a single session, which
     a nested entry would replace and leak.
     """
@@ -2467,7 +2368,7 @@ class DatabaseOutageError(ConnectionError):
 
 
 class OutageUnitOfWork(FakeUnitOfWork):
-    """A :class:`FakeUnitOfWork` whose database can go down (issue #4086).
+    """A :class:`FakeUnitOfWork` whose database can go down.
 
     While ``down`` is set, opening a block raises :class:`DatabaseOutageError`, so
     nothing in the block runs: a seam for a database that fails before any COMMIT
@@ -2489,7 +2390,7 @@ class OutageUnitOfWork(FakeUnitOfWork):
 class CommitAnswerLostUnitOfWork(FakeUnitOfWork):
     """A :class:`FakeUnitOfWork` whose next commit lands and then raises
     ``lost_answer``, once it is set: a COMMIT whose answer was lost with its
-    connection, or a caller cancelled at its await (issues #4062, #4152). This
+    connection, or a caller cancelled at its await. This
     fake applies a write at once, so the write stands."""
 
     lost_answer: BaseException | None = None
@@ -2505,7 +2406,7 @@ class RefusalExitFailsUnitOfWork(FakeUnitOfWork):
     """A :class:`FakeUnitOfWork` whose first block that writes a final-snapshot
     refusal and commits raises :class:`DatabaseOutageError` as it exits: the real
     adapter's rollback or close failing after its COMMIT returned and published
-    the frames (issue #4216). Once only."""
+    the frames. Once only."""
 
     servers: RefusalWriteFailsRepository
 
@@ -2561,7 +2462,7 @@ def session_ends_as_step_a_exits(
 
     A stale clear bumps the stop-intent count inside its Step A unit of work,
     so the first exit after that bump is Step A's own: ``worker_id``'s session
-    ends there, at ``at`` (issue #3963). Once only.
+    ends there, at ``at``. Once only.
     """
 
     uow = ExitHookUnitOfWork(servers=servers)
@@ -2578,13 +2479,13 @@ class FakeLifecycleLock(LifecycleLock):
     assert a gated use case (and StartServer's flip) takes the lock around its
     work. On its own that only shows the lock was taken and dropped, not that
     anything happened in between; a test that needs the *around* pins its
-    collaborators' ``events`` list onto this one (issue #2515), which puts
+    collaborators' ``events`` list onto this one, which puts
     every recorded call on a single timeline. The actual cross-connection
     blocking is pinned against a real PostgreSQL advisory lock in the
     integration suite.
 
     Each ``ensure_held`` on the held lock records ``(server_id, "check")`` on the
-    same timeline (issue #3927). ``checks_before_loss`` loses the lock: that many
+    same timeline. ``checks_before_loss`` loses the lock: that many
     checks pass, and every later one raises :class:`LifecycleLockLostError`, so
     ``0`` fails the first check.
     """
@@ -2642,12 +2543,12 @@ class FakeControlPlane(ControlPlane):
         pin_refusals: dict[WorkerId, PinnedWorkerState] | None = None,
     ) -> None:
         self._place_to = place_to
-        # The pinned Workers that refuse a placement, and why (issue #4096): a
+        # The pinned Workers that refuse a placement, and why: a
         # placement pinned to one of them returns its state and reserves
         # nothing, while any other placement still lands on ``place_to``.
         self._pin_refusals = pin_refusals or {}
         # The start's hydrate budget, and the timeout each hydrate was handed out
-        # of it (issue #3950): ``None`` is the whole budget.
+        # of it: ``None`` is the whole budget.
         self._hydrate_timeout_seconds = hydrate_timeout_seconds
         self.hydrate_timeouts: list[float | None] = []
         self._outcome = outcome or CommandOutcome(status=CommandStatus.OK)
@@ -2657,41 +2558,41 @@ class FakeControlPlane(ControlPlane):
         self._raise_unavailable = raise_unavailable
         # Per-kind WorkerUnavailableError: a test can make only ``start`` raise
         # (a timeout/lost response) while ``hydrate`` succeeds, exercising the
-        # post-dispatch stickiness path (issue #101).
+        # post-dispatch stickiness path.
         self._unavailable_kinds = unavailable_kinds or set()
         # Worker-connectivity map for the scheduler's skip-disconnected path; a
         # worker absent here is treated as connected.
         self._connected = connected or {}
-        # The instant each Worker first read disconnected (issue #3963); a Worker
+        # The instant each Worker first read disconnected; a Worker
         # absent here reads None, as one that never registered with this process.
         self.offline_since = offline_since or {}
-        # The instant each Worker's session ended (issue #4130); a Worker absent
+        # The instant each Worker's session ended; a Worker absent
         # here reads None, as one whose session is current or that never
         # registered with this process.
         self.session_ended_at = session_ended_at or {}
-        # Held-working-set generation map for the skip-hydrate decision (issue #763);
+        # Held-working-set generation map for the skip-hydrate decision;
         # a (worker, server) pair absent here returns None (NOT held), so the default
         # is to hydrate. ``held`` is what the Workers advertised at registration.
         self._held = held or {}
-        # The pairs record_held_generation wrote since (issue #4005).
+        # The pairs record_held_generation wrote since.
         self._held_recorded: set[tuple[WorkerId, ServerId]] = set()
-        # Every record_held_generation call (issue #2477) — (worker, server, generation)
+        # Every record_held_generation call — (worker, server, generation)
         # — so a test can pin the value recorded and the paths that record nothing.
         self.recorded_held: list[tuple[WorkerId, ServerId, int]] = []
         self.dispatched: list[tuple[str, WorkerId, ServerId]] = []
         # Command lines forwarded through command() — (server, line) — so a test
-        # can assert the exact broadcast a scheduled warning sends (issue #1839).
+        # can assert the exact broadcast a scheduled warning sends.
         self.commands: list[tuple[ServerId, str]] = []
         self.incremented: list[WorkerId] = []
         self.decremented: list[WorkerId] = []
         # The (worker, server) placements reserved by place() and the reservations
-        # released before commit, so a test can assert the #778 reservation lifecycle.
+        # released before commit, so a test can assert the reservation lifecycle.
         self.reserved: list[tuple[WorkerId, ServerId]] = []
         self.released: list[tuple[WorkerId, ServerId]] = []
         # The ``force`` flag of the last stop dispatch, so a test can assert the
-        # use case forwarded the caller's choice (issue #270).
+        # use case forwarded the caller's choice.
         self.stop_force: bool | None = None
-        # The edits each start and restart carried, in dispatch order (#3271).
+        # The edits each start and restart carried, in dispatch order.
         self.start_edits: list[tuple[FileEdit, ...]] = []
         self.restart_edits: list[tuple[FileEdit, ...]] = []
 
@@ -2703,10 +2604,10 @@ class FakeControlPlane(ControlPlane):
         committed_by_worker: dict[WorkerId, CommittedResources] | None = None,
         pinned_worker_id: WorkerId | None = None,
     ) -> WorkerId | PinnedWorkerState | None:
-        # Record the resource-aware placement inputs (#710) so a test can assert
-        # the use case summed the committed accounting and forwarded the request's
-        # memory; the placement decision itself stays the configured stub. Record
-        # the reservation (#778) so a test can assert the chosen worker was reserved.
+        # Record the resource-aware placement inputs so a test can assert the use case
+        # summed the committed accounting and forwarded the request's memory; the
+        # placement decision itself stays the configured stub. Record the reservation so
+        # a test can assert the chosen worker was reserved.
         self.place_memory_limit_mb = memory_limit_mb
         self.place_committed_by_worker = committed_by_worker or {}
         if pinned_worker_id is not None and pinned_worker_id in self._pin_refusals:
@@ -2725,7 +2626,7 @@ class FakeControlPlane(ControlPlane):
         return self.session_ended_at.get(worker_id)
 
     def end_session(self, worker_id: WorkerId, *, at: dt.datetime) -> None:
-        """``worker_id``'s session ends at ``at`` (issues #3963, #4130)."""
+        """``worker_id``'s session ends at ``at``."""
 
         self._connected[worker_id] = False
         self.offline_since[worker_id] = at
@@ -2734,7 +2635,7 @@ class FakeControlPlane(ControlPlane):
     def record_held_generation(
         self, *, worker_id: WorkerId, server_id: ServerId, generation: int
     ) -> None:
-        # Mirror the real registry: refresh the held entry (issue #2477) and record the
+        # Mirror the real registry: refresh the held entry and record the
         # call so a test can assert WHICH generation was recorded, and when it was not.
         self._held[(worker_id, server_id)] = generation
         self._held_recorded.add((worker_id, server_id))
@@ -2783,9 +2684,8 @@ class FakeControlPlane(ControlPlane):
                 WorkerUnavailableError,
             )
 
-            # Record the per-kind raise so a test can assert the dispatch was
-            # attempted (e.g. start sent, response lost); the global flag keeps its
-            # original no-record behavior.
+            # Record the per-kind raise so a test can assert the dispatch was attempted
+            # (e.g. start sent, response lost); the global flag does not record.
             if kind in self._unavailable_kinds:
                 self.dispatched.append((kind, worker_id, server_id))
             raise WorkerUnavailableError(str(worker_id.value))
@@ -2894,9 +2794,9 @@ class PlacementSequenceControlPlane(FakeControlPlane):
 
     The last Worker keeps taking every later placement. ``hydrate_outcomes``
     answers a hydrate per Worker, so a test can have one Worker refuse it and see
-    where the next placement lands (issue #3865). The fake reads the dict, and
+    where the next placement lands. The fake reads the dict, and
     ``connected``, on every call, so a test can change a Worker's answer or take it
-    offline between ticks (issue #3890).
+    offline between ticks.
     """
 
     def __init__(
@@ -2961,10 +2861,10 @@ class FakeBackupArchiveStore(BackupArchiveStore):
     def __init__(self, *, missing: bool = False, pack_fails: bool = False) -> None:
         self._missing = missing
         # When set, ``prune_to_final_snapshot`` raises so a test can assert the
-        # DeleteServer pack is fail-closed (#777).
+        # DeleteServer pack is fail-closed.
         self.pack_fails = pack_fails
-        # Optional hook fired during the (potentially long) pack, so a test can
-        # simulate a server start landing in the DeleteServer pack window (#777).
+        # Optional hook fired during the (potentially long) pack, so a test can simulate
+        # a server start landing in the DeleteServer pack window.
         self.on_prune: Callable[[], None] | None = None
         self.pruned: list[ServerId] = []
         self.archives: set[str] = set()
@@ -2972,27 +2872,26 @@ class FakeBackupArchiveStore(BackupArchiveStore):
         self.bytes_by_ref: dict[str, bytes] = {}
         self.created: list[ServerId] = []
         self.restored: list[tuple[ServerId, str]] = []
-        # restore calls with their force flag, for the #743 gate tests.
+        # restore calls with their force flag.
         self.restore_calls: list[tuple[ServerId, str, bool]] = []
-        # refs whose extracted working set is structurally corrupt (#743): without
-        # force the restore raises BackupCorruptError; with force it publishes and
-        # reports corruption. ``corrupt_count`` is the count carried on the error.
+        # refs whose extracted working set is structurally corrupt: without force the
+        # restore raises BackupCorruptError; with force it publishes and reports
+        # corruption. ``corrupt_count`` is the count carried on the error.
         self.corrupt_refs: set[str] = set()
         self.corrupt_count = 1
-        # refs whose stored archive cannot be streamed back in full (#2371): the
-        # sweep probe and restore (#3230) raise BackupUnreadableError. Distinct from
-        # ``corrupt_refs`` — the bytes are gone, not the world.
+        # refs whose stored archive cannot be streamed back in full: the sweep probe and
+        # restore raise BackupUnreadableError. Distinct from ``corrupt_refs``: the bytes
+        # are gone, not the world.
         self.unreadable_refs: set[str] = set()
-        # refs whose probe hits a backend outage (#2371): the probe and the size
-        # HEAD (#4107) raise BackupStorageUnavailableError, which is a verdict
-        # about the STORE, not about the archive, so no caller may classify the
-        # row from it.
+        # refs whose probe hits a backend outage: the probe and the size HEAD raise
+        # BackupStorageUnavailableError, which is a verdict about the STORE, not about
+        # the archive, so no caller may classify the row from it.
         self.unavailable_refs: set[str] = set()
-        # The sweep (#744) snapshot fsck: corrupt-region count of each server's
-        # published ``current``; a server absent here has no published snapshot, so
+        # The sweep's snapshot fsck: corrupt-region count of each server's published
+        # ``current``; a server absent here has no published snapshot, so
         # ``check_current_health`` reports NOT_PUBLISHED (nothing to fsck).
         self.current_corrupt: dict[ServerId, int] = {}
-        # Cleared to model a backend that examines no snapshot at rest (#2377): the
+        # Cleared to model a backend that examines no snapshot at rest: the
         # object adapter has no local working set to walk, so every server reports
         # NOT_EXAMINED regardless of ``current_corrupt``.
         self.examines_snapshots = True
@@ -3000,27 +2899,27 @@ class FakeBackupArchiveStore(BackupArchiveStore):
         # Ordered log of the archive deletions, in the same shape
         # FakeLifecycleLock records: aliasing this onto a lock's ``events``
         # puts both fakes on one timeline, so a test can assert a deletion
-        # happened strictly between acquire and release (issue #2515).
+        # happened strictly between acquire and release.
         self.events: list[tuple[ServerId, str]] = []
         self.stored: list[ServerId] = []
-        # storage_refs that ``size`` was called for, so a test can assert the
-        # lazy size backfill (#661) only calls per NULL row and not again once
-        # the row's size is persisted.
+        # storage_refs that ``size`` was called for, so a test can assert the lazy size
+        # backfill only calls per NULL row and not again once the row's size is
+        # persisted.
         self.size_calls: list[str] = []
         # When set, ``size`` raises this instead of returning a size, so a test can
-        # assert what the backfill (#661) tolerates: a store outage fails the read
-        # (issue #2405), and only a missing archive leaves the row NULL.
+        # assert what the backfill tolerates: a store outage fails the read, and only a
+        # missing archive leaves the row NULL.
         self.size_error: Exception | None = None
-        # What ``list_archives`` lists (issue #4106): each server's archives with
+        # What ``list_archives`` lists: each server's archives with
         # their store times. ``delete`` removes an archive from it too, and a
         # server in ``list_errors`` fails its listing with that error.
         self.archive_times: dict[ServerId, dict[str, dt.datetime]] = {}
         self.list_errors: dict[ServerId, Exception] = {}
-        # The archive ``record_kept_archive`` recorded for each server (issue
-        # #4165). ``list_stored_servers`` lists no server: the deleted servers'
+        # The archive ``record_kept_archive`` recorded for each server.
+        # ``list_stored_servers`` lists no server: the deleted servers'
         # pass is exercised over the real adapters.
         self.kept: dict[ServerId, str | None] = {}
-        # The store generation ``current_generation`` reads (issue #4083). A test
+        # The store generation ``current_generation`` reads. A test
         # moves it to model a publish or an at-rest write between two backups.
         self.generation = 1
         self._counter = 0
@@ -3086,7 +2985,7 @@ class FakeBackupArchiveStore(BackupArchiveStore):
         if storage_ref in self.corrupt_refs and not force:
             raise BackupCorruptError(storage_ref, corrupt_count=self.corrupt_count)
         # The fence comes after the refusals and right before the publish, as in
-        # the real store (issue #3927).
+        # the real store.
         if fence is not None:
             await fence()
         self.restored.append((server_id, storage_ref))
@@ -3127,13 +3026,13 @@ class FakeBackupArchiveStore(BackupArchiveStore):
         server_id: ServerId,
         fence: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
-        # The DeleteServer reclaim path (#777). ``pack_fails`` makes it raise so a
-        # test can assert the delete aborts with the working set intact.
+        # The DeleteServer reclaim path. ``pack_fails`` makes it raise so a test can
+        # assert the delete aborts with the working set intact.
         self.events.append((server_id, "prune-final"))
         if self.pack_fails:
             raise RuntimeError("pack failed")
         # The fence comes after the pack and before anything is removed, as in the
-        # real store (issue #3927).
+        # real store.
         if fence is not None:
             await fence()
         if self.on_prune is not None:
@@ -3152,7 +3051,7 @@ class FakeBackupArchiveStore(BackupArchiveStore):
             raise BackupNotFoundError(storage_ref)
         data = self.bytes_by_ref[storage_ref]
         if byte_range is not None:
-            # The inclusive (first, last) pair the real adapters read (#2372).
+            # The inclusive (first, last) pair the real adapters read.
             first, last = byte_range
             data = data[first : last + 1]
         yield data
@@ -3185,7 +3084,7 @@ class FakeBackupArchiveStore(BackupArchiveStore):
 
 
 class HangingSizeStore(FakeBackupArchiveStore):
-    """A :class:`FakeBackupArchiveStore` whose ``size`` probe hangs (issue #4107).
+    """A :class:`FakeBackupArchiveStore` whose ``size`` probe hangs.
 
     ``size`` is the storage HEAD, which can take as long as the store's timeouts
     and retries allow. Each call sets ``probing`` and then waits for ``release``
@@ -3220,7 +3119,7 @@ class FakeCatalogProvider(CatalogProvider):
         self.versions: dict[str, list[CatalogVersion]] = {}
         self.file_bytes: dict[str, bytes] = {}
         # Records each download_file URL so a test can assert the download cache
-        # skipped an HTTP fetch for an already-cached Modrinth version (#1306).
+        # skipped an HTTP fetch for an already-cached Modrinth version.
         self.downloads: list[str] = []
         self._unavailable = unavailable
 
@@ -3406,20 +3305,19 @@ class FakeCatalogProvider(CatalogProvider):
 
 
 class FakeResourcePackStore(ResourcePackStore):
-    """In-memory resource pack blob store for use-case tests (issue #1176).
+    """In-memory resource pack blob store for use-case tests.
 
     ``calls`` records the name of every store operation invoked, so a test can
     assert that a rejected request costs no store round trip at all — each of
-    these is an object-storage request on the real adapter (issue #2322).
+    these is an object-storage request on the real adapter.
 
     ``blobs`` is keyed by ``(pack_id, filename)`` because the adapter keys on
     ``resource-packs/<pack-id>/<filename>``: reading a stored pack under a
-    different filename must miss here exactly as it does in production
-    (issue #2335).
+    different filename must miss here exactly as it does in production.
 
     ``modified_at`` is each blob's store time as ``list_entries`` reports it:
     ``put`` stamps it from ``clock``, and a blob seeded straight into ``blobs`` has
-    none -- see :data:`_UNSTAMPED_STORE_TIME` (issue #3277).
+    none -- see :data:`_UNSTAMPED_STORE_TIME`.
     """
 
     def __init__(self, *, clock: Callable[[], dt.datetime] | None = None) -> None:
@@ -3476,7 +3374,7 @@ class FakeResourcePackStore(ResourcePackStore):
         data = self.blobs.get((pack_id, filename))
         if data is None:
             # Like the adapter, the storage error is translated at the seam so no
-            # storage type reaches the servers layer (issue #2321).
+            # storage type reaches the servers layer.
             # The adapter reports the full object key it missed; match it.
             raise ResourcePackNotFoundError(
                 f"resource-packs/{pack_id.value}/{filename}"
@@ -3484,19 +3382,16 @@ class FakeResourcePackStore(ResourcePackStore):
         return data
 
 
-# Store time reported for a blob seeded straight into ``blobs`` without a stamp.
-# Fixed and far future so the GC's safety window spares it under *any* clock: a
-# test that seeds a blob and forgets the stamp then reddens on the delete it was
-# not asserting, instead of passing by accident. Reading the host clock here made
-# that fail-loud property depend on the host clock running later than the test's
-# fixed ``now`` minus the window — an unstated environmental assumption (#2529).
-# Spelled identically in ``tests/storage/fake_s3.py`` and
-# ``tests/versions/fakes.py`` (issue #2576).
+# Store time reported for a blob seeded straight into ``blobs`` without a stamp. Fixed
+# and far future so the GC's safety window spares it under *any* clock: a test that
+# seeds a blob and forgets the stamp then reddens on the delete it was not asserting,
+# instead of passing by accident. Spelled identically in ``tests/storage/fake_s3.py``
+# and ``tests/versions/fakes.py``.
 _UNSTAMPED_STORE_TIME = dt.datetime(9999, 1, 1, tzinfo=dt.UTC)
 
 
 class FakePluginCacheStore(PluginCacheStore):
-    """In-memory content-addressed plugin cache for use-case tests (issue #1306).
+    """In-memory content-addressed plugin cache for use-case tests.
 
     Keyed by SHA-256 content address. ``puts`` records each ``put`` call (even the
     deduped ones) and ``blobs`` holds the keys actually persisted, so a test can
@@ -3505,7 +3400,7 @@ class FakePluginCacheStore(PluginCacheStore):
     records each ``delete`` call, including the ones for keys already gone.
     ``opens`` records each ``open`` call, including the ones that go on to miss,
     so a test whose outcome is the same on the cached and the uncached path can
-    still pin that the cache was read (issue #2462).
+    still pin that the cache was read.
     """
 
     def __init__(self, *, clock: Callable[[], dt.datetime] | None = None) -> None:
@@ -3516,7 +3411,7 @@ class FakePluginCacheStore(PluginCacheStore):
         # Store time per content key, as ``list_entries`` reports it. ``put``
         # stamps it, like the adapter's upload does; the GC tests set it to age
         # a blob past the safety window. A blob seeded straight into ``blobs``
-        # has none — see :data:`_UNSTAMPED_STORE_TIME` (issue #2529).
+        # has none — see :data:`_UNSTAMPED_STORE_TIME`.
         self.modified_at: dict[str, dt.datetime] = {}
         self._clock = clock or (lambda: dt.datetime.now(dt.UTC))
 
@@ -3526,17 +3421,13 @@ class FakePluginCacheStore(PluginCacheStore):
         self.puts.append(sha256)
         data = b"".join([chunk async for chunk in stream])
         if rewrite:
-            # Written again, as the adapter uploads it again (issue #4987).
+            # Written again, as the adapter uploads it again.
             self.blobs[sha256] = data
             self.modified_at[sha256] = self._clock()
             return
         # Dedup-on-ingest: identical content addresses the same key. The adapter
-        # head-checks that key and skips the upload when it is already there, so
-        # a re-put leaves the object's ``last_modified`` alone — stamp the first
-        # put only (issue #2529). The plugin-cache GC re-checks live references
-        # before deleting precisely because of that.
-        # The shared Port contract controls the clock; ordinary use-case tests
-        # retain the UTC host-clock default.
+        # head-checks that key and skips the upload when it is already there, so a
+        # re-put leaves the object's ``last_modified`` alone: stamp the first put only.
         self.blobs.setdefault(sha256, data)
         self.modified_at.setdefault(sha256, self._clock())
 
@@ -3548,7 +3439,7 @@ class FakePluginCacheStore(PluginCacheStore):
             if data is None:
                 # Like the adapter, the miss surfaces while streaming, not on
                 # open(), and as the servers-layer error so no storage type
-                # reaches the servers layer (issue #2338). The adapter reports
+                # reaches the servers layer. The adapter reports
                 # the full object key it missed; match it.
                 raise PluginCacheBlobNotFoundError(f"plugin-cache/{sha256}")
             yield data
@@ -3572,7 +3463,7 @@ class FakePluginCacheStore(PluginCacheStore):
 
 
 class FakeBedrockTunnelSync(BedrockTunnelSync):
-    """Recording :class:`BedrockTunnelSync` double (issue #1602).
+    """Recording :class:`BedrockTunnelSync` double.
 
     Records ``(server_id, worker_id, bedrock_port, running)`` tuples so a test
     can assert the lifecycle invoked the tunnel sync on the INVALID_STATE and

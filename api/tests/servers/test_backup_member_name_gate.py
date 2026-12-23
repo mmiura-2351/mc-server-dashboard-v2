@@ -1,9 +1,9 @@
-"""The backup upload gate and the member-name rule (issue #3973).
+"""The backup upload gate and the member-name rule.
 
 A restore publishes every member of an uploaded backup as a name of the working
 set, so the gate refuses a member the Worker could not snapshot (more than 128
 directory levels) or no backend can hold (a component over 255 bytes, or a
-path over 847 bytes, issue #4278). It answers 422 ``invalid_archive``, its
+path over 847 bytes). It answers 422 ``invalid_archive``, its
 ``detail`` naming the member and the reason.
 
 The characters the files-API doors refuse are not refused here. A running
@@ -125,7 +125,7 @@ async def test_a_backup_of_names_a_door_refuses_uploads_again(
         "a\x85b": b"2",
         "a\ufffeb": b"3",
         _deep(128): b"4",
-        # A ``..`` between backslashes is one ordinary name (issue #4274).
+        # A ``..`` between backslashes is one ordinary name.
         "world\\..\\x.dat": b"5",
     }
     await harness.publish(community, server, names)

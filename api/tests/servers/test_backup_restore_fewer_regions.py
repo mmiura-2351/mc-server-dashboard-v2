@@ -1,11 +1,10 @@
-"""Restore of a backup that holds fewer regions than the live world (issue #3446).
+"""Restore of a backup that holds fewer regions than the live world.
 
-The missing-region gate (issue #854) refuses a snapshot that lost some of a
-dimension's regions, and the restore route does not model that refusal, so a
-restore that tripped it answered an untranslated 500. A restore is an
-operator-chosen rollback and bypasses the gate. This drives the backup restore
-ROUTE over the real restore use case, the real servers/storage seam and a real
-:class:`FsStorage`, so what is pinned is the answer an operator gets.
+The missing-region gate refuses a snapshot that lost some of a dimension's regions, and
+the restore route does not model that refusal. A restore is an operator-chosen rollback
+and bypasses the gate. This drives the backup restore ROUTE over the real restore use
+case, the real servers/storage seam and a real :class:`FsStorage`, so what is pinned is
+the answer an operator gets.
 """
 
 from __future__ import annotations
@@ -52,7 +51,7 @@ def _bind_shared_app(shared_app: FastAPI) -> None:
     endpoints._shared_app = shared_app
 
 
-# 28 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 28 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(28 * 10 + 30)
 def test_restore_of_a_backup_with_fewer_regions_than_current_is_204(
     tmp_path: Path,
