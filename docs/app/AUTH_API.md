@@ -592,7 +592,7 @@ That *detection* gap is closed by making the signal **explicit** rather than
 incidental: every successful restore emits an `auth:session_restore` SUCCESS
 audit row attributed to the session's user (see Section 6). The eviction model is
 untouched — restore never revokes — but the gap is not *invisible*: a thief
-minting access tokens against an idle victim leaves a per-family restore trail an
+minting access tokens against an idle victim leaves a per-user restore trail an
 operator can review, and an anomalous burst (or restores while the legitimate
 user believes they are logged out) is observable. This is proportionate to the
 minor severity (the cookie is httpOnly, so the threat boundary is host/network
@@ -672,7 +672,7 @@ token-theft signal, so auditing it would be noise. `/auth/session` follows the
 same rule on failure: a missing, unknown, or revoked cookie stays a silent `401`
 with no row (no enumeration signal). A *successful* restore, however, **is**
 audited (`auth:session_restore`): restore never rotates, so it lacks the
-incidental reuse signal `/auth/refresh` carries, and this explicit per-family
+incidental reuse signal `/auth/refresh` carries, and this explicit per-user
 SUCCESS row stands in for it — it lets operators see session-restore activity
 against an idle victim's cookie even though restore never revokes the family
 (Section 4).

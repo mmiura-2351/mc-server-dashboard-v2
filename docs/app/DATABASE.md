@@ -1388,7 +1388,7 @@ failed audit write never rolls back or raises into the operation. Append-only.
 | `id` | uuid PK | |
 | `actor_id` | uuid nullable | the acting user; **soft reference** (no FK) so the row survives the actor's deletion |
 | `community_id` | uuid nullable | the scope, for member-scoped queries (FR-AUD-3); soft reference |
-| `operation` | text | the `<resource>:<action>` code (Appendix A) |
+| `operation` | text | the `<resource>:<action>` code of the operation (`audit/domain/operations.py`), not always an Appendix A permission code |
 | `target_type` | text nullable | e.g. `server` |
 | `target_id` | uuid nullable | the affected resource id; soft reference |
 | `outcome` | text | `success` / `denied` / `error` (CHECK enum) |
