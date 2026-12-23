@@ -1067,20 +1067,26 @@ body.col-resizing {
 .detail-title .detail-name {
   margin: 0;
 }
-/* The server page's head, whose actions grow with the state: a stop that
- * still holds the server adds the release note and the release button beside
- * Start. Where the title, at its narrowest, and the actions do not fit on one
- * row, the actions take a row of their own under it, and wrap there when they
- * are wider still. The title takes what the actions leave, and is never
- * wider than the head. Its narrowest is the name's longest word beside the
- * state pills, which keep to one line, so a word of the name breaks only where
- * it is wider than the head itself, as a long name without a space can be. */
+/* The server page's head, whose actions grow with the state. A stop that
+ * still holds the server puts a note beside Start, or, after a refused final
+ * snapshot, a notice under the title instead. A refusal, or a final snapshot
+ * that met the end of the host's session, adds the release button. Where the
+ * title, at its narrowest, and the actions do not fit on one row, the actions
+ * take a row of their own under it, and wrap there when they are wider still.
+ * The title's narrowest is the name's longest word beside the state pills,
+ * which keep to one line, so a word of the name breaks only where it and the
+ * pills together are wider than the head, as a long name without a space can
+ * be. From there the title grows to its widest line, as on other pages, and
+ * no further than the room the actions leave, and it shrinks to the head when
+ * its narrowest is wider. */
 .detail-head {
   flex-wrap: wrap;
 }
 .detail-head-main {
-  flex: 1 1 0;
-  max-width: 100%;
+  flex: 1 1 auto;
+  width: min-content;
+  min-width: 0;
+  max-width: max-content;
 }
 .detail-head .actions {
   flex-shrink: 1;
