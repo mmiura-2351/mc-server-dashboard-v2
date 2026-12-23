@@ -1178,6 +1178,16 @@ FLOW = [
         False,
     ),
     ({**LABEL_12, "session_id": "s1"}, False),
+    (
+        {
+            "tool_name": "Bash",
+            "tool_input": {
+                "command": f"gh issue edit 12 {'0' * 4300}7 --add-label approved"
+            },
+            "session_id": "s1",
+        },
+        True,
+    ),
     ({**LABEL_12, "session_id": "s2"}, True),
     ({**LABEL_12, "session_id": "s1", "agent_id": "a1"}, True),
     ({**LABEL_12}, True),
