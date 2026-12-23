@@ -755,19 +755,30 @@ class DirListing:
     truncated: bool = False
 
 
+def _is_dir_marker(name: str, kind: FileEntryKind) -> bool:
+    """Whether a listed entry is a ``.dir`` file, which :class:`ListDir` leaves out.
+
+    It is the object store's folder marker, which that store's own listing hides
+    and the hydrate carries to the Worker as a file. On fs it is a file that a
+    restored object-store backup, an import or the server's own code left. The
+    name is reserved on both backends, so ``ListDir`` leaves it out on both, at
+    rest and running. A directory named ``.dir`` is listed.
+    """
+
+    return name == _DIR_MARKER_NAME and kind is FileEntryKind.FILE
+
+
 def _is_platform_marker(dir_path: str, name: str, kind: FileEntryKind) -> bool:
     """Whether a running listing's entry is a marker of the platform's own.
 
     ``dir_path`` is the listed directory as the store resolves it. A root entry
     named with :data:`_GENERATION_MARKER_PREFIX` is the Worker's, which a
-    snapshot leaves out. A ``.dir`` file is the object store's folder marker,
-    which the hydrate carries to the Worker and the store's own listing hides.
-    The name is reserved on both backends, so it is left out on both.
+    snapshot leaves out. A ``.dir`` file is :func:`_is_dir_marker`.
     """
 
     if dir_path == "." and name.startswith(_GENERATION_MARKER_PREFIX):
         return True
-    return name == _DIR_MARKER_NAME and kind is FileEntryKind.FILE
+    return _is_dir_marker(name, kind)
 
 
 @dataclass(frozen=True)
@@ -778,10 +789,12 @@ class ListDir:
     ListFiles over the control plane (closing the RPO-stale-listing gap, issue
     #121); for a server at rest it reads the authoritative Storage copy. Both
     sources yield the same :class:`FileEntry` shape (name / kind / size), so the
-    caller cannot tell them apart. The running listing leaves out the markers
-    the working set holds and the store does not (:func:`_is_platform_marker`),
-    so both list the same names. A disconnected worker surfaces
-    :class:`WorkerUnavailableError` (the edge returns 503), matching read/edit.
+    caller cannot tell them apart. Neither lists a ``.dir`` file
+    (:func:`_is_dir_marker`), and the running listing also leaves out the
+    Worker's generation markers at the root, which no snapshot carries to the
+    store (:func:`_is_platform_marker`), so both list the same names. A
+    disconnected worker surfaces :class:`WorkerUnavailableError` (the edge
+    returns 503), matching read/edit.
     """
 
     uow: UnitOfWork
@@ -798,7 +811,10 @@ class ListDir:
             entries = await self.file_store.list_dir(
                 community_id=community_id, server_id=server_id, rel_path=rel_path
             )
-            return DirListing(entries=entries, truncated=False)
+            return DirListing(
+                entries=[e for e in entries if not _is_dir_marker(e.name, e.kind)],
+                truncated=False,
+            )
         if _is_running(server):
             # The Worker lists the root only as "." or "" (issue #4741), so send
             # the path the store resolves rather than the caller's spelling.
@@ -2547,6 +2563,8 @@ class SearchFiles:
     ``invalid_path``) whether or not its target exists, and one resolving inside is
     refused as a symlink (422 ``symlink_refused``, #2432) whether it dangles or
     names a real file (#2438).
+    The search and the browser differ on one name: on fs a ``.dir`` file is a
+    hit, though the browser does not list it (:func:`_is_dir_marker`).
     """
 
     uow: UnitOfWork
