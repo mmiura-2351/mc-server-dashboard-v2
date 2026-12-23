@@ -132,9 +132,10 @@ the two that follow the restart:
   server `running`, and the API answers it with an `OpenBedrockTunnel` that
   carries a new token.
 - **The resync comes first.** The API cannot open a tunnel then, as it has no
-  relay endpoint yet. When the relay's `Register` changes the stored
+  relay endpoint yet. Each time the relay's `Register` changes the stored
   registration, the API sends the open of every server observed running with
-  a Bedrock port (RELAY.md Section 6).
+  a Bedrock port, those sent an open before the change included (RELAY.md
+  Section 6).
 
 An `OpenBedrockTunnel` that differs from the Worker's tunnel only in its token
 replaces the token. A connected tunnel keeps its connection and its flows, so
@@ -147,8 +148,11 @@ relay's next `Register` (every 60 s) and the Worker's control-plane reconnect
 (a backoff of up to 30 s). If that `Register` does not send every open,
 because it fails, runs past the relay's deadline, meets a database error or
 runs out of the 5 s the API gives the opens (RELAY.md Section 6), the relay's
-next `Register` sends them: its retry, after a backoff of up to 30 s, when
-the call failed, and its periodic call, 60 s later, when it succeeded.
+next `Register` sends the ones still missing: its retry, after a backoff of
+up to 30 s, when the call failed, and its periodic call, 60 s later, when it
+succeeded. While the database stays too slow to send them all within the
+5 s, each `Register` sends the missing ones that fit and leaves the rest to
+the next.
 
 Two obligations on the Worker's side of the connection (binding for the
 Worker implementation):

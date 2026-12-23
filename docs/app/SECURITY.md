@@ -492,8 +492,30 @@ route's dependencies, and its authentication is one of those dependencies. An
 upload route's multipart form is read, and its file parts spooled to disk, by
 the API's route class before FastAPI's handler runs
 (`api/src/mc_server_dashboard_api/http_upload.py`, issue #5056), so before
-those dependencies too. So a route's 401 comes after its body has been read. The API bounds how much a caller without a credential can
-make it read (issues #3365, #3561):
+those dependencies too. So on a route that declares a JSON body, and on an
+upload route sent a `multipart/form-data` request, the 401 comes after the body
+has been read.
+
+Everywhere else a route's dependencies run before any of its body is read:
+
+- the data-plane snapshot route
+  (`POST /api/data-plane/communities/{c}/servers/{s}/snapshot`), which reads its
+  body itself, after its Worker-credential dependency has passed;
+- every route that declares no body: every `GET` and `HEAD` route, the
+  data-plane hydrate among them, and the writes that take none, such as a
+  server's start and stop;
+- an upload route sent a request whose `Content-Type` is not
+  `multipart/form-data`: the route class leaves its body unread.
+
+There, on a route that requires a credential, a request without a valid one
+gets the 401 before any of its body is read for the route, whatever length it
+declares or sends, and never the 413 `credential_required_for_body` below. The
+snapshot route answers `401 worker_credential_rejected` even to a length past
+its own 50 GiB cap. The unread body is then read and dropped, or the connection
+closes, as after any early answer (the last item below).
+
+On a route that reads the body first, the API bounds how much a caller without
+a credential can make it read (issues #3365, #3561):
 
 - At a request's first body read, the body-limit middleware
   (`api/src/mc_server_dashboard_api/http_body_limit.py`) checks the request's
@@ -536,13 +558,14 @@ request, so a caller can make this one no more often than that one.
 
 The accepted costs (#3560):
 
-- A request without a valid credential that declares more than the limit gets
-  413, not 401. That includes an upload sent with an expired token. The Web UI
-  client refreshes an expired or expiring token before it sends a body past the
-  limit, and treats `credential_required_for_body` as a 401: it refreshes once
-  and retries once (WEBUI_SPEC.md Section 7.1).
-- A route decides 403 and 404 after it has read the body, within its own limit.
-  This affects only callers with a valid credential.
+- On a route that reads the body first, a request without a valid credential
+  that declares more than the limit gets 413, not 401. That includes an upload
+  sent with an expired token. The Web UI client refreshes an expired or expiring
+  token before it sends a body past the limit, and treats
+  `credential_required_for_body` as a 401: it refreshes once and retries once
+  (WEBUI_SPEC.md Section 7.1).
+- Such a route decides 403 and 404 after it has read the body, within its own
+  limit. This affects only callers with a valid credential.
 - The account and the token's expiry are checked once, when the body starts.
   The user verified then is the one the route receives (`get_current_user`
   takes it from the request's state), so a token that expires, or an account
