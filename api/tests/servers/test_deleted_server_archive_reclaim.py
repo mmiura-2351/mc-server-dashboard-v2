@@ -1,4 +1,4 @@
-"""Reclaiming the backup archives left under a deleted server (issue #4165).
+"""Reclaiming the backup archives left under a deleted server.
 
 ``DeleteServer`` keeps the newest backup archive and ``final.tar.gz`` under a
 deleted server (STORAGE.md Section 2.1), and records which archive it kept. An
@@ -196,7 +196,7 @@ class _Env:
 _PAST_THE_GRACE = _GRACE + dt.timedelta(minutes=1)
 
 
-# Each fs archive write and publish fsyncs, at 10 s each plus 30 s (#3651).
+# Each fs archive write and publish fsyncs, at 10 s each plus 30 s.
 @pytest.mark.timeout(20 * 10 + 30)
 async def test_reclaims_an_extra_archive_under_a_deleted_server_past_the_grace(
     store: _Store,
@@ -218,7 +218,7 @@ async def test_reclaims_an_extra_archive_under_a_deleted_server_past_the_grace(
     assert env.has_final()
 
 
-# Each fs archive write and publish fsyncs, at 10 s each plus 30 s (#3651).
+# Each fs archive write and publish fsyncs, at 10 s each plus 30 s.
 @pytest.mark.timeout(20 * 10 + 30)
 async def test_leaves_a_deleted_server_without_a_kept_record_untouched(
     store: _Store, caplog: pytest.LogCaptureFixture
@@ -246,7 +246,7 @@ async def test_leaves_a_deleted_server_without_a_kept_record_untouched(
     )
 
 
-# Each fs archive write and publish fsyncs, at 10 s each plus 30 s (#3651).
+# Each fs archive write and publish fsyncs, at 10 s each plus 30 s.
 @pytest.mark.timeout(25 * 10 + 30)
 async def test_a_delete_retried_after_a_crash_before_its_row_delete_keeps_its_head(
     store: _Store,

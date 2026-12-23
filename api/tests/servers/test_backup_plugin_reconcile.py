@@ -1,4 +1,4 @@
-"""Tests for plugin reconciliation after backup restore (issue #1336).
+"""Tests for plugin reconciliation after backup restore.
 
 After ``RestoreBackup`` replaces the filesystem, ``server_plugin`` rows must be
 reconciled against the restored working set:
@@ -8,9 +8,9 @@ reconciled against the restored working set:
 - Shifted records (file exists but checksum changed) are updated.
 - A server with no plugins (or an unsupported server type) is a no-op.
 - A content directory that could not be LISTED proves nothing about its jars:
-  the rows are left alone and the restore reports the reconciliation incomplete
-  (issue #3221). Only the typed miss means "no such directory".
-- A forced restore of a corrupt backup reconciles like any other (issue #3222).
+  the rows are left alone and the restore reports the reconciliation incomplete.
+  Only the typed miss means "no such directory".
+- A forced restore of a corrupt backup reconciles like any other.
 """
 
 from __future__ import annotations
@@ -191,9 +191,6 @@ def _seed_restore_fixture(
     return repo, backups, backup, archive
 
 
-# --- orphan removal ---------------------------------------------------------
-
-
 async def test_restore_removes_orphan_plugin_records() -> None:
     """DB row whose file no longer exists after restore is deleted."""
     server = _server()
@@ -244,10 +241,9 @@ async def test_restore_preserves_disabled_plugin_records() -> None:
 async def test_restore_preserves_client_only_plugin_records() -> None:
     """A client-only plugin survives reconciliation even with no file on disk.
 
-    Client-only plugins (side == "client") are metadata-only on the server --
-    the jar is tracked and cached but never deployed to the working set. Since
-    backups capture filesystem state (which excludes client-only jars), their
-    DB rows must not be deleted as orphans (#1445).
+    Client-only plugins (side == "client") are metadata-only on the server: the jar is
+    tracked and cached but not kept in the working set. Backups capture filesystem
+    state, so their DB rows must not be deleted as orphans.
     """
     server = _server()
     repo, backups, backup, archive = _seed_restore_fixture(server)
@@ -272,9 +268,6 @@ async def test_restore_preserves_client_only_plugin_records() -> None:
     assert len(rows) == 1
     assert rows[0].id == client_mod.id
     assert rows[0].side == "client"
-
-
-# --- ghost ingestion --------------------------------------------------------
 
 
 async def test_restore_ingests_ghost_plugin_files() -> None:
@@ -345,8 +338,8 @@ def _fabric_jar(mod_id: str, environment: str | None = None) -> bytes:
 async def test_restore_takes_a_client_only_ghost_out_of_the_working_set(
     rel_path: str, server_path: str
 ) -> None:
-    # A client-only row holds no working-set file, as SetPluginSide leaves it
-    # (issue #4570): the server must not load the jar. Its bytes stay in the
+    # A client-only row holds no working-set file, as SetPluginSide leaves it:
+    # the server must not load the jar. Its bytes stay in the
     # cache, so a later side change to server puts the file back. A jar whose
     # blob the cache does not hold is the only copy, so it stays. A later
     # restore of the same backup, which finds the row already there, takes the
@@ -415,7 +408,7 @@ async def test_restore_matches_a_client_only_row_to_its_disabled_jar(
     # A disabled mod set to client keeps its clean path, while a backup taken
     # before the side change holds the jar under its disabled name. The restore
     # matches the row to that jar rather than adding a second row for it, and
-    # takes a client-only jar out of the working set (issue #4577).
+    # takes a client-only jar out of the working set.
     server = _server()
     repo, backups, backup, archive = _seed_restore_fixture(server)
     plugins = FakePluginRepository()
@@ -449,10 +442,9 @@ async def test_restore_matches_a_client_only_row_to_its_disabled_jar(
 
 
 async def test_restore_enables_a_client_only_row_whose_jar_the_server_loads() -> None:
-    # A disabled mod set to client keeps its clean path, where a backup may hold
-    # a jar for both sides. The server loads that jar, so the row takes its
-    # enabled state from the jar's name, as a row matched to its disabled jar
-    # does (issue #4583): left disabled, it showed off a jar the server loaded.
+    # A disabled mod set to client keeps its clean path, where a backup may hold a jar
+    # for both sides. The server loads that jar, so the row takes its enabled state from
+    # the jar's name, as a row matched to its disabled jar does.
     server = _server()
     repo, backups, backup, archive = _seed_restore_fixture(server)
     plugins = FakePluginRepository()
@@ -493,7 +485,7 @@ async def test_restore_enables_a_client_only_row_whose_jar_the_server_loads() ->
 
 # A ghost's display name is its jar's mod id, or its file's name less ``.jar``.
 # The user typed neither, so a name the display-name rule refuses is made to fit
-# it rather than refused (issue #3988): each character the rule refuses is
+# it rather than refused: each character the rule refuses is
 # replaced with ``_``, the result is cut to 200 characters, and a blank one gives
 # way to the file's name.
 @pytest.mark.parametrize(
@@ -501,9 +493,9 @@ async def test_restore_enables_a_client_only_row_whose_jar_the_server_loads() ->
     [
         pytest.param("mods/ghost.jar", "a\nb", "a_b", id="mod-id-c0"),
         pytest.param("mods/ghost.jar", "a\u2028b", "a_b", id="mod-id-u+2028"),
-        # A mod id past its cap is not kept, so the file's name stands (#5010).
+        # A mod id past its cap is not kept, so the file's name stands.
         pytest.param("mods/ghost.jar", "x" * 250, "ghost", id="mod-id-past-its-cap"),
-        # A mod id that renders as empty gives way to the file's name (#4002).
+        # A mod id that renders as empty gives way to the file's name.
         pytest.param("mods/ghost.jar", "\u200b", "ghost", id="mod-id-renders-empty"),
         # No mod id: the file's name, less ``.jar``.
         pytest.param("mods/a\x85b.jar", None, "a_b", id="stem-c1"),
@@ -535,7 +527,7 @@ async def test_restore_fits_a_ghost_display_name_to_the_rule(
 
 
 # A ghost's file name is not one the user typed either, so it gets the catalog's
-# treatment (issue #4002): each character the upload rule refuses is replaced
+# treatment: each character the upload rule refuses is replaced
 # with ``_``. Its ``rel_path`` names the file on disk, so it is kept as it is.
 @pytest.mark.parametrize(
     ("rel_path", "filename"),
@@ -568,12 +560,12 @@ async def test_restore_sanitises_a_ghost_filename(rel_path: str, filename: str) 
     [
         pytest.param("a" * 243 + ".jar", id="over-246-bytes"),
         # 249 bytes on disk, 149 once each U+2028 is replaced with ``_``: the
-        # row keeps the name on disk, which its disable renames (issue #4307).
+        # row keeps the name on disk, which its disable renames.
         pytest.param(" " * 50 + "a" * 95 + ".jar", id="over-246-bytes-on-disk"),
     ],
 )
 async def test_restore_skips_a_ghost_whose_name_no_plugin_may_carry(name: str) -> None:
-    # The catalog's check too (issue #4002): a jar's name is at most 246 bytes,
+    # The catalog's check too: a jar's name is at most 246 bytes,
     # so the ``.disabled`` its file takes when disabled still fits ``NAME_MAX``.
     # A ghost over it is not ingested, as a bad jar is not.
     server = _server()
@@ -590,12 +582,9 @@ async def test_restore_skips_a_ghost_whose_name_no_plugin_may_carry(name: str) -
     assert await plugins.list_for_server(server.id) == []
 
 
-# --- ghost provenance recovery / unknown fallback (#2059) -------------------
-
-
 async def test_restore_recovers_catalog_provenance_from_checksum() -> None:
     """A ghost jar whose checksum matches a catalog install elsewhere recovers
-    its source and source_project_id rather than being asserted local (#2059)."""
+    its source and source_project_id rather than being asserted local."""
     server = _server()
     repo, backups, backup, archive = _seed_restore_fixture(server)
     plugins = FakePluginRepository()
@@ -634,7 +623,7 @@ async def test_restore_recovers_catalog_provenance_from_checksum() -> None:
 
 async def test_restore_marks_unrecoverable_ghost_source_unknown() -> None:
     """A ghost jar with no catalog checksum match is marked provenance-unknown,
-    never silently asserted as a local upload (#2059)."""
+    not asserted as a local upload."""
     server = _server()
     repo, backups, backup, archive = _seed_restore_fixture(server)
     plugins = FakePluginRepository()
@@ -656,9 +645,6 @@ async def test_restore_marks_unrecoverable_ghost_source_unknown() -> None:
     assert rows[0].version_number is None
 
 
-# --- no plugins (no-op) -----------------------------------------------------
-
-
 async def test_restore_with_no_plugins_is_noop() -> None:
     """A server with no plugin rows and no jar files: nothing happens."""
     server = _server()
@@ -673,9 +659,6 @@ async def test_restore_with_no_plugins_is_noop() -> None:
     assert result.forced_corrupt is False
     rows = await uow.plugins.list_for_server(server.id)
     assert rows == []
-
-
-# --- idempotent (no changes) ------------------------------------------------
 
 
 async def test_restore_with_unchanged_plugins_is_idempotent() -> None:
@@ -706,9 +689,6 @@ async def test_restore_with_unchanged_plugins_is_idempotent() -> None:
     assert rows[0].id == existing.id
 
 
-# --- unsupported server type (no-op) ----------------------------------------
-
-
 async def test_restore_vanilla_server_skips_plugin_reconciliation() -> None:
     """Vanilla servers don't support plugins; reconciliation is a no-op."""
     server = _server(server_type=ServerType.VANILLA)
@@ -721,9 +701,6 @@ async def test_restore_vanilla_server_skips_plugin_reconciliation() -> None:
     )
 
     assert result.forced_corrupt is False
-
-
-# --- shifted records --------------------------------------------------------
 
 
 async def test_restore_updates_shifted_plugin_checksum() -> None:
@@ -759,7 +736,7 @@ async def test_restore_updates_shifted_plugin_checksum() -> None:
 
 @pytest.mark.parametrize("tracked", [False, True], ids=["ghost", "shifted"])
 async def test_a_restored_jar_records_its_version(tracked: bool) -> None:
-    """A jar the restore reads again records the version it declares (#4743).
+    """A jar the restore reads again records the version it declares.
 
     Either it has no row (a ghost) or its row names other content (shifted).
     """
@@ -798,11 +775,11 @@ class _UnstorableCache(FakePluginCacheStore):
 
 
 async def test_a_shifted_jar_the_cache_cannot_store_leaves_no_stale_blob() -> None:
-    # A row left naming the old jar's blob has the cache write the old jar over
-    # the restored one, and has a client-only jar taken out of the working set
-    # while the cache holds no copy of it (issue #4576). A later restore, with
-    # the cache back, stores the jar it finds, the old one included, and names
-    # its blob. A row that names one is not stored again.
+    # A row left naming the old jar's blob would have the cache write the old jar over
+    # the restored one, and a client-only jar taken out of the working set while the
+    # cache holds no copy of it. A later restore, with the cache back, stores the jar it
+    # finds, the old one included, and names its blob. A row that names one is not
+    # stored again.
     server = _server()
     repo, backups, backup, archive = _seed_restore_fixture(server)
     plugins = FakePluginRepository()
@@ -846,17 +823,14 @@ async def test_a_shifted_jar_the_cache_cannot_store_leaves_no_stale_blob() -> No
     assert healthy.puts == [old_sha256]
 
 
-# --- where the restored jars are hashed and parsed (issues #3936, #4245) -----
-
-
 @pytest.mark.parametrize("jar", ["ghost", "shifted"])
 async def test_a_restored_jar_is_hashed_and_parsed_off_the_event_loop(
     jar: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Opening a jar parses its whole zip directory, seconds for a crafted jar: on
-    # the event loop it would stall every other request, and on the default
-    # executor it would hold a worker the fs Storage calls need. Its SHA-512
-    # hashes all of it, so that would stall them too (issue #4245).
+    # Opening a jar parses its whole zip directory, seconds for a crafted jar: on the
+    # event loop it would stall every other request, and on the default executor it
+    # would hold a worker the fs Storage calls need. Its SHA-512 hashes all of it, so
+    # that would stall them too.
     threads: list[str] = []
     hash_threads: list[int] = []
 
@@ -889,9 +863,6 @@ async def test_a_restored_jar_is_hashed_and_parsed_off_the_event_loop(
     assert threads[0].startswith("archive-validation")
     assert len(hash_threads) == 1
     assert hash_threads[0] != threading.get_ident()
-
-
-# --- a listing that could not be read (issue #3221) --------------------------
 
 
 class _UnlistableContentDir(FakeFileStore):
@@ -931,9 +902,6 @@ async def test_restore_keeps_plugin_rows_when_the_listing_fails() -> None:
     assert isinstance(excinfo.value.cause, PluginReconcileIncompleteError)
 
     assert await plugins.list_for_server(server.id) == [tracked]
-
-
-# --- a listed jar that could not be read (issue #3269) -----------------------
 
 
 class _UnreadableJar(FakeFileStore):
@@ -1008,7 +976,7 @@ async def test_a_store_fault_reading_a_tracked_jar_reports_reconcile_incomplete(
 
 
 async def test_a_listed_jar_gone_by_its_read_is_still_skipped() -> None:
-    """The typed miss (the jar vanished after the listing) keeps today's skip."""
+    """The typed miss (the jar vanished after the listing) skips the jar."""
     server = _server()
     repo, backups, backup, archive = _seed_restore_fixture(server)
     plugins = FakePluginRepository()
@@ -1028,10 +996,8 @@ async def test_a_listed_jar_gone_by_its_read_is_still_skipped() -> None:
     assert await plugins.list_for_server(server.id) == [tracked]
 
 
-# The same two outcomes at the real seam, on both backends: what the application
-# sees is whatever StorageFileStoreAdapter hands back from a real Storage adapter,
-# so these pin that "no such directory" arrives as the typed miss and a store
-# fault arrives as anything else.
+# The same two outcomes at the real seam, on both backends: "no such directory" arrives
+# from StorageFileStoreAdapter as the typed miss, and a store fault as anything else.
 
 _BuildStorage = Callable[[Path, pytest.MonkeyPatch], tuple[Storage, Callable[[], None]]]
 
@@ -1079,7 +1045,7 @@ async def _publish(storage: Storage, server: Server, files: dict[str, bytes]) ->
     await storage.commit_snapshot(handle)
 
 
-# 11 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 11 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(11 * 10 + 30)
 @_REAL_BACKENDS
 async def test_a_store_fault_listing_the_content_dir_keeps_plugin_rows(
@@ -1111,7 +1077,7 @@ async def test_a_store_fault_listing_the_content_dir_keeps_plugin_rows(
     assert await plugins.list_for_server(server.id) == [tracked]
 
 
-# 10 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 10 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(10 * 10 + 30)
 @_REAL_BACKENDS
 async def test_an_absent_content_dir_still_removes_orphan_rows(
@@ -1133,9 +1099,6 @@ async def test_an_absent_content_dir_still_removes_orphan_rows(
     )(community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id)
 
     assert await plugins.list_for_server(server.id) == []
-
-
-# --- forced restore of a corrupt backup (issue #3222) -----------------------
 
 
 async def test_forced_corrupt_restore_reconciles_plugins() -> None:
@@ -1169,7 +1132,6 @@ async def test_forced_corrupt_restore_reconciles_plugins() -> None:
     assert sorted(rows) == ["mods/ghost.jar", "mods/mod.jar"]
     assert rows["mods/mod.jar"].id == shifted.id
     assert rows["mods/mod.jar"].checksum_sha512 == hashlib.sha512(new_jar).hexdigest()
-    # The forced-corruption outcome is reported exactly as before.
     assert (result.forced_corrupt, result.corrupt_count) == (True, 2)
     persisted = await backups.get_by_id(backup.id)
     assert persisted is not None
@@ -1182,7 +1144,7 @@ async def test_forced_corrupt_restore_reconciles_plugins() -> None:
 async def test_a_reconcile_failure_names_the_forced_corrupt_publish(
     force: bool, corrupt: int, expected: int
 ) -> None:
-    """The edge audits a forced corrupt publish even when reconcile fails (#3269)."""
+    """The edge audits a forced corrupt publish even when reconcile fails."""
     server = _server()
     repo, backups, backup, archive = _seed_restore_fixture(server)
     if corrupt:
@@ -1222,9 +1184,6 @@ async def test_refused_corrupt_restore_leaves_plugin_rows_unchanged() -> None:
     assert await plugins.list_for_server(server.id) == [tracked]
 
 
-# --- the Bedrock port follows Geyser (issue #4823) --------------------------
-
-
 @pytest.mark.parametrize(
     ("geyser_in_backup", "port_before", "port_after"),
     [
@@ -1235,9 +1194,9 @@ async def test_refused_corrupt_restore_leaves_plugin_rows_unchanged() -> None:
 async def test_a_restore_moves_the_bedrock_port_with_geyser(
     geyser_in_backup: bool, port_before: int | None, port_after: int | None
 ) -> None:
-    # A restore that brings Geyser back allocates the server's Bedrock port, as
-    # an install or an import does, and one that takes Geyser away frees the
-    # port, as an uninstall does (issues #1541, #4823).
+    # A restore that brings Geyser back allocates the server's Bedrock port, as an
+    # install or an import does, and one that takes Geyser away frees the port, as an
+    # uninstall does.
     server = _server()
     server.bedrock_port = port_before
     repo, backups, backup, archive = _seed_restore_fixture(server)
@@ -1264,9 +1223,6 @@ async def test_a_restore_moves_the_bedrock_port_with_geyser(
     )(community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id)
 
     assert repo.by_id[server.id].bedrock_port == port_after
-
-
-# --- helpers ----------------------------------------------------------------
 
 
 def _minimal_jar(extra: bytes = b"") -> bytes:

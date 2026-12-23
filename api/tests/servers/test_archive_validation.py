@@ -1,10 +1,10 @@
-"""The upload doors under load: the admission (issue #3843).
+"""The upload doors under load: the admission.
 
 Three upload doors take archives of up to 512 MiB: a backup upload, a files
-upload with ``extract``, and a server import (issue #3912). They validate on one
+upload with ``extract``, and a server import. They validate on one
 small pool of their own, so they admit only a few archive uploads at a time
 between them and refuse the rest at once. Every upload reads the part where it
-was spooled, each read off the event loop (issue #3365); each use case's tests
+was spooled, each read off the event loop; each use case's tests
 pin that.
 """
 
@@ -24,18 +24,13 @@ from mc_server_dashboard_api.servers.application.archive_validation import (
 )
 from mc_server_dashboard_api.servers.domain.errors import UploadBusyError
 
-# --- the pool ----------------------------------------------------------------
-
 
 def test_the_pool_validates_on_two_threads() -> None:
     # The admission is sized on the pool, at twice the uploads it validates at
-    # once (issue #3917). A pool of another size, the constant's or the
+    # once. A pool of another size, the constant's or the
     # executor's own, would leave that sizing wrong.
     assert ARCHIVE_VALIDATION_WORKERS == 2
     assert _ARCHIVE_VALIDATION_EXECUTOR._max_workers == ARCHIVE_VALIDATION_WORKERS
-
-
-# --- the admission -----------------------------------------------------------
 
 
 def _assert_free(admission: ArchiveUploadAdmission) -> None:

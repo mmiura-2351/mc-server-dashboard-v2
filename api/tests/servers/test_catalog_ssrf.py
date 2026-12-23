@@ -1,4 +1,4 @@
-"""Tests for the shared catalog SSRF helper (issue #2155).
+"""Tests for the shared catalog SSRF helper.
 
 Thin coverage for the catalog-specific wrapping logic — allowlist rejection
 and redirect-vs-initial error messages. The underlying IP validation is
@@ -16,9 +16,6 @@ from mc_server_dashboard_api.servers.adapters.catalog_ssrf import (
 from mc_server_dashboard_api.servers.domain.errors import CatalogUpstreamFailedError
 
 _ALLOWED = frozenset({"cdn.example.com"})
-
-
-# -- pin_download_url: allowlist + error-message tests --
 
 
 async def test_pin_rejects_non_https() -> None:
@@ -43,9 +40,6 @@ async def test_pin_redirect_disallowed_host_message() -> None:
         await pin_download_url(
             "https://evil.example.com/f.jar", _ALLOWED, redirect=True
         )
-
-
-# -- next_logical_url --
 
 
 def test_next_logical_url_absolute() -> None:
