@@ -523,8 +523,8 @@ func TestRestartConcurrentStartNeverLeaksReservation(t *testing.T) {
 		// before driver.Start, which would make every iteration a no-op and neuter this
 		// stress test silently. The guard's predicate is the generation marker, so a
 		// bare MkdirAll does not suffice — but the marker alone does, exactly as a 204
-		// hydrate leaves it: the race is about the start committing, not about what the
-		// tree contains.
+		// hydrate leaves it where no dir was before it: the race is about the start
+		// committing, not about what the tree contains.
 		dir := filepath.Join(m.scratchDir, id)
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			t.Fatal(err)
