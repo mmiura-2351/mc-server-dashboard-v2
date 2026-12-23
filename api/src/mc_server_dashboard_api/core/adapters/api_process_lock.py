@@ -1,4 +1,4 @@
-"""The API process lock: one API process per database (issue #3903).
+"""The API process lock: one API process per database.
 
 Every in-process guard the store relies on, the ``incoming/`` staging pin, the
 hydrate reader leases, the per-server storage lock and the in-flight publish

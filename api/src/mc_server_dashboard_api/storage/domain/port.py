@@ -153,29 +153,23 @@ class WorkingSetView(abc.ABC):
     ) -> None: ...
 
 
-# The publisher id recorded for an API-initiated restore. A restore is
-# an authoritative publish with no producing Worker, so it bumps the generation like
-# a snapshot commit and stamps this sentinel as the publisher. Recording a sentinel
-# (rather than ``None``) makes the publish-time guard (Section 8) treat an in-flight
-# stale snapshot from a real Worker as a different-publisher publish and REFUSE it,
-# so a restore is not clobbered: no live Worker can ever legitimately
-# claim this id, so the guard never wrongly refuses a same-Worker self-heal.
+# The publisher id recorded for an API-initiated restore, an authoritative publish
+# with no producing Worker. The bump it makes, like a snapshot commit's, has the
+# commit refuse an upload already in flight. Recording a sentinel (rather than
+# ``None``) makes a later publish on an older base one from a different publisher,
+# which the publish-time guard (STORAGE.md Section 8) refuses unless its Worker is
+# the assigned one and does not await a hydrate.
 RESTORE_PUBLISHER = "api-restore"
 
 # The publisher id recorded for an API-initiated authoritative file edit:
 # ``write_file`` / ``delete_file`` / ``delete_dir`` / ``make_dir`` /
-# ``rollback_file`` mutate ``current/`` in place on a stopped server. Like a restore
-# such an edit is an authoritative publish with no producing Worker, so it
-# bumps the generation and stamps this sentinel: otherwise a same-worker scratch with
-# held == store would skip the post-edit hydrate and boot the PRE-edit world,
-# and an in-flight stale snapshot from that scratch worker would pass the publish-time
-# guard (same publisher, base == current) and clobber the edits. Stamping the sentinel
-# makes ``base < current`` published by a DIFFERENT publisher, so the guard REFUSES the
-# stale snapshot. A distinct sentinel from RESTORE_PUBLISHER (the guard treats them
-# identically — both are non-Worker ids) keeps ``current_publisher`` honest for
-# debugging: an operator can tell an edit-bumped generation from a restore-bumped one.
-# No live Worker can legitimately claim this id, so the guard never wrongly refuses a
-# same-Worker self-heal.
+# ``rename_file`` / ``rename_dir`` / ``rollback_file`` mutate ``current/`` in place.
+# The bump has a scratch with held == store hydrate rather than boot the PRE-edit
+# world, and has the commit refuse an upload already in flight. The sentinel puts a
+# later publish from that scratch under the guard's rule above, which would
+# otherwise let it through as the same publisher's. A distinct sentinel from
+# RESTORE_PUBLISHER (the guard treats them identically) tells an operator an
+# edit-bumped generation from a restore-bumped one.
 API_EDIT_PUBLISHER = "api-edit"
 
 

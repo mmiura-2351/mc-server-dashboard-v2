@@ -3,7 +3,7 @@
 A Port so the registry's liveness math never reads the wall clock directly,
 keeping it deterministic and testable (TESTING.md Section 4). The fleet context
 owns its own ``Clock`` rather than importing another context's, to keep the
-domain free of cross-context imports (ARCHITECTURE.md Section 2.2).
+domain free of cross-context imports (DEVELOPMENT.md Section 5).
 """
 
 from __future__ import annotations

@@ -2144,15 +2144,16 @@ class FsStorage(Storage):
         """Bump the generation in place and stamp ``publisher``.
 
         An authoritative file edit (``write_file`` / ``delete_file`` / ``delete_dir``
-        / ``make_dir`` / ``rename_file`` / ``rename_dir``) mutates ``current/``
         directly rather than flipping a fresh
         snapshot, but it still replaces the published world, so it MUST advance the
         generation exactly like ``_publish_and_bump`` does. Otherwise a same-worker
         scratch with held == store would skip the post-edit hydrate and boot
-        the PRE-edit world, and that scratch's in-flight stale snapshot (same
-        publisher, base == current) would pass the publish-time guard and clobber the
-        edits. Stamping the API_EDIT_PUBLISHER sentinel makes that snapshot a
-        different-publisher publish whose base now lags, so the guard refuses it.
+        the PRE-edit world, and a snapshot from that scratch (same publisher, base
+        == current) would pass the publish-time guard and clobber the edits. The
+        bump has the commit refuse an upload already in flight, and the
+        API_EDIT_PUBLISHER sentinel has the guard refuse a later publish on the
+        older base, unless its Worker is the assigned one and does not await a
+        hydrate.
         """
 
         generation = self._read_generation(server_root) + 1
@@ -2401,9 +2402,10 @@ class FsStorage(Storage):
             # restore replaces ``current/`` just like a snapshot commit, so it MUST
             # advance the store generation. Otherwise a same-worker scratch with
             # held == store would skip the hydrate on the next start and boot
-            # the PRE-restore world. The sentinel publisher (RESTORE_PUBLISHER) makes
-            # the publish-time guard refuse an in-flight stale snapshot from a real
-            # Worker (different publisher), closing the restore-clobber window.
+            # the PRE-restore world. The bump also has the commit refuse an upload
+            # already in flight, and the sentinel publisher (RESTORE_PUBLISHER) has
+            # the publish-time guard refuse a later publish on an older base, unless
+            # its Worker is the assigned one and does not await a hydrate.
             await self._publish_restore(
                 community_id, server_id, staging, report, fence=fence
             )

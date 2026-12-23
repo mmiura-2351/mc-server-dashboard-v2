@@ -963,8 +963,8 @@ async def publish_snapshot(
         except StaleGenerationError as exc:
             # The store advanced past the base the pre-stream guard
             # validated against DURING the upload window:
-            # an at-rest edit or a backup restore landed after the guard
-            # passed, so committing the just-uploaded staging would
+            # another publish, a restore or an at-rest edit landed after the
+            # guard passed, so committing the just-uploaded staging would
             # clobber that newer authoritative copy with stale
             # progression. commit_snapshot already discarded the staging
             # (the prior ``current`` keeps the newer copy, no bump),

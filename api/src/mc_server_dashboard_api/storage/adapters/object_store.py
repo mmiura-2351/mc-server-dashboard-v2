@@ -1063,8 +1063,8 @@ class ObjectStorage(Storage):
                     current = await self._read_generation(client, server_prefix)
                     if current != expected_base:
                         # The store diverged from the guard's base during the upload
-                        # window: an at-rest edit or restore landed after the
-                        # pre-stream guard passed, or a prune advanced the generation.
+                        # window: another publish, a restore, an at-rest edit or a
+                        # prune landed after the pre-stream guard passed.
                         # Discard the staging AND the copied
                         # (never-pointed-at) snapshot prefix exactly as the other
                         # refusal paths do (the prior ``current`` keeps the newer
@@ -1835,11 +1835,12 @@ class ObjectStorage(Storage):
                         # ``current/`` like a snapshot commit, so it MUST advance the
                         # store generation or a same-worker scratch with held == store
                         # skips the hydrate on the next start and boots the
-                        # PRE-restore world. The sentinel publisher (RESTORE_PUBLISHER)
-                        # makes the publish-time guard refuse an in-flight stale
-                        # snapshot from a real Worker (different publisher), closing the
-                        # restore-clobber window. Bumped BEFORE the flip:
-                        # no Worker holds the restored world, so a flip without
+                        # PRE-restore world. The bump also has the commit refuse
+                        # an upload already in flight, and the sentinel publisher
+                        # (RESTORE_PUBLISHER) has the publish-time guard refuse a
+                        # later publish on an older base, unless its Worker is the
+                        # assigned one and does not await a hydrate. Bumped BEFORE
+                        # the flip:
                         # its bump is that same rollback, while a bump whose flip fails
                         # only makes holders hydrate the prior world again.
                         server_prefix = self._server_prefix(community_id, server_id)

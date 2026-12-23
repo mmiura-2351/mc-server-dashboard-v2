@@ -3,12 +3,12 @@
 An account deletion refuses an account that owns a community, and its delete
 cascades the account's memberships, role assignments and grants. A conferral of
 ownership -- a community provisioned with the account as its Owner, the Owner
-role assigned to it -- writes exactly the rows that cascade removes (#3217).
-Adding the account as a member, or granting it a resource permission, confers
-nothing but inserts a row referencing the account. Unheld, a deletion committed
-after the write checked the account makes that insert fail its foreign key, and
-a deletion whose cascade waits for the membership a grant creation holds
-deadlocks with it (#3856). Both sides take this lock, keyed on the account, in
+role assigned to it -- writes exactly the rows that cascade removes. Adding the
+account as a member, or granting it a resource permission, confers nothing but
+inserts a row referencing the account. Unheld, a deletion committed after the
+write checked the account makes that insert fail its foreign key, and a deletion
+whose cascade waits for the membership a grant creation holds deadlocks with it.
+Both sides take this lock, keyed on the account, in
 the transaction that commits their write and before they decide, and hold it
 until that transaction ends:
 
@@ -41,19 +41,15 @@ locked ``FOR NO KEY UPDATE``, which a holder of the lock never waits for: a
 deletion holding it locked its own ``user`` rows before it, and a write locks no
 ``user`` row except, when it inserts a membership or a grant, the account's row
 ``FOR KEY SHARE`` for the foreign-key check, which conflicts only with
-``FOR UPDATE``. The last-Owner guard's lock on the Owner assignments (#1959) is
-taken by no transaction that takes this lock or any ``user`` row lock, and a
-deletion that is not refused cascades no Owner assignment: its account owns no
-community.
+``FOR UPDATE``. The last-Owner guard's lock on the Owner assignments is taken by
+no transaction that takes this lock or any ``user`` row lock, and a deletion that
+is not refused cascades no Owner assignment: its account owns no community.
 
 **Key namespace.** The two-key form ``pg_advisory_xact_lock(int4, int4)``: the
 first key is :data:`ACCOUNT_WRITE_LOCK_CLASS`, the second a 32-bit fold of the
 user id. PostgreSQL keeps the two-key space apart from the single ``bigint`` key
-space, which every other advisory lock of this codebase uses (the first-user
-bootstrap lock and the refresh-token session locks in ``identity``, the server
-lifecycle lock in ``servers``, the API process lock in ``core``), so this lock
-cannot collide with any of them. A
-new two-key lock must take a different class. Two accounts whose folds collide
+space, which every other advisory lock of this codebase uses, so this lock cannot
+collide with any of them. A
 share one lock, which only makes them wait for each other: no transaction takes
 this lock for more than one account (a role assignment or a grant creation takes
 its recipient's, never also its actor's), so a collision cannot close a wait

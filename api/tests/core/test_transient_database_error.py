@@ -1,4 +1,4 @@
-"""Unit tests for the transient-database-error classification (#3313, #3995).
+"""Unit tests for the transient-database-error classification.
 
 A database outage surfaces through SQLAlchemy over asyncpg in several shapes,
 depending on when it hits: a refused connect raises the raw ``OSError``, a
@@ -64,7 +64,7 @@ def test_outage_shapes_are_transient(exc: Exception) -> None:
 def test_no_asyncpg_class_is_an_outage_by_type() -> None:
     # The 2.1 dialect raises every asyncpg error as its own ``Error``, so a raw
     # asyncpg class never reaches a caller: a server's outage is read from the
-    # SQLSTATE that error carries (issue #4216).
+    # SQLSTATE that error carries.
     assert [
         cls for cls in _TRANSIENT_ERRORS if cls.__module__.startswith("asyncpg")
     ] == []
@@ -84,7 +84,7 @@ def test_no_asyncpg_class_is_an_outage_by_type() -> None:
             _dbapi(sqlalchemy.exc.DBAPIError, invalidated=False),
             id="dbapi-live-connection",
         ),
-        # Neither type is an outage by itself (#4010): the 2.1 dialect raises a
+        # Neither type is an outage by itself: the 2.1 dialect raises a
         # deadlock, a serialization failure or a cancelled statement as
         # ``OperationalError`` too, and an ``InterfaceError`` on a live
         # connection is a fault of the caller or its configuration.
@@ -139,12 +139,11 @@ def test_an_outage_the_server_reports_is_transient(
 @pytest.mark.parametrize(
     ("error", "sqlstate"),
     [
-        # A protocol violation is a driver or proxy fault, not an outage (#4010).
+        # A protocol violation is a driver or proxy fault, not an outage.
         pytest.param(asyncpg.ProtocolViolationError("x"), "08P01", id="08P01"),
         # A cancelled or timed-out statement, a dropped database and an idle
         # session timed out are not an outage of the server. The engine's own
-        # statement bound is the driver's ``TimeoutError``, never a 57014
-        # (#4042).
+        # statement bound is the driver's ``TimeoutError``, never a 57014.
         pytest.param(asyncpg.QueryCanceledError("x"), "57014", id="57014"),
         pytest.param(asyncpg.DatabaseDroppedError("x"), "57P04", id="57P04"),
         pytest.param(asyncpg.IdleSessionTimeoutError("x"), "57P05", id="57P05"),
@@ -251,9 +250,9 @@ async def test_the_connect_hook_types_an_outage_alone(
     monkeypatch: pytest.MonkeyPatch, error: Exception, outage: bool
 ) -> None:
     # The hook raises an outage at connect as DatabaseConnectError, caused by
-    # the driver's error, and any other failure as it was (issue #3994). A
+    # the driver's error, and any other failure as it was. A
     # server's refusal reaches it as the dialect's bare error, so it reads the
-    # SQLSTATE there (issue #4216).
+    # SQLSTATE there.
     engine = create_engine("postgresql+asyncpg://u:p@127.0.0.1:5/none")
     translate_connect_outages(engine)
 
@@ -292,7 +291,7 @@ def _connect_error(cause: Exception) -> DatabaseConnectError:
             False,
             id="connect-refused",
         ),
-        # The pool's wait for a free connection (issue #4051).
+        # The pool's wait for a free connection.
         pytest.param(sqlalchemy.exc.TimeoutError("pool"), True, id="pool-bound"),
         # Only the engine's own bound is the database's: a bare one may be a
         # store's or a Worker's.

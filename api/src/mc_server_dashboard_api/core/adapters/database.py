@@ -1,9 +1,8 @@
 """Async SQLAlchemy engine/session plumbing behind the persistence seam.
 
-This is the single place that knows the concrete database technology. Entity
-mappings and the ``<Entity>Repository`` / ``UnitOfWork`` adapters land with
-their features (DATABASE.md); for now it provides the async engine the wiring
-layer owns and the liveness probe behind the :class:`DatabasePing` Port.
+The async engine and session factory the wiring layer builds, the typing of
+database outages and timeouts, the declarative base every context's ORM models
+register on, and the liveness probe behind the :class:`DatabasePing` Port.
 """
 
 from __future__ import annotations
@@ -25,9 +24,8 @@ from sqlalchemy.pool import AsyncAdaptedQueuePool, PoolProxiedConnection
 from mc_server_dashboard_api.core.domain.health import DatabasePing
 
 # Deterministic constraint/index names so a model with no explicit name renders
-# the same name the hand-written migrations created, keeping a future Alembic
-# autogenerate diff quiet (issue #60). No ``ck`` template on purpose: the ``ck``
-# convention interpolates ``%(constraint_name)s``, so it re-prefixes any
+# the same name the hand-written migrations created. No ``ck`` template on purpose:
+# the ``ck`` convention interpolates ``%(constraint_name)s``, so it re-prefixes any
 # *explicitly* named CheckConstraint -- and because this metadata is also
 # Alembic's ``target_metadata``, ``op.create_table`` would apply it during a
 # migration too, turning the migration's ``name="ck_server_type"`` into
@@ -46,7 +44,7 @@ class Base(DeclarativeBase):
 
     A single ``MetaData`` keeps cross-context foreign keys resolvable and gives
     Alembic one place to read the schema from (migrations/env.py). Its
-    ``naming_convention`` pins constraint/index names (issue #60).
+    ``naming_convention`` pins constraint/index names.
     """
 
     metadata = MetaData(naming_convention=_NAMING_CONVENTION)
@@ -61,7 +59,7 @@ class _DriverTimeoutPool(AsyncAdaptedQueuePool):
     A checkout can run out the driver's bound before any statement does: in the
     ping before a pooled connection is handed out, or in the queries that set up
     a new one. SQLAlchemy raises both from here untranslated, past
-    ``handle_error``, which sees only the ping's driver errors (issue #4042).
+    ``handle_error``, which sees only the ping's driver errors.
     """
 
     # Log as the pool it extends, under SQLAlchemy's own quiet namespace, rather
@@ -80,7 +78,7 @@ def _type_driver_timeout(context: ExceptionContext) -> BaseException | None:
     """Raise a statement's, a commit's or a rollback's driver timeout typed.
 
     Any bare ``TimeoutError`` SQLAlchemy meets there is the driver's bound: a
-    deadline set around the call cancels it instead (issue #4042).
+    deadline set around the call cancels it instead.
     """
 
     if isinstance(context.original_exception, TimeoutError):
@@ -101,14 +99,14 @@ def create_engine(
 
     ``pool_size`` and ``max_overflow`` are forwarded to SQLAlchemy's
     ``create_async_engine`` when supplied; when omitted SQLAlchemy's own
-    defaults (5 / 10) apply (issue #884). ``pool_timeout`` bounds a checkout's
-    wait for a connection while all of them are in use, in seconds (issue
-    #4051); omitted, SQLAlchemy's 30 s applies. A wait that runs out raises
-    SQLAlchemy's ``TimeoutError``.
+    defaults (5 / 10) apply. ``pool_timeout`` bounds a checkout's
+    wait for a connection while all of them are in use, in seconds; omitted,
+    SQLAlchemy's 30 s applies. A wait that runs out raises SQLAlchemy's
+    ``TimeoutError``.
 
     ``connect_timeout`` bounds a new connection, its authentication included,
     and ``statement_timeout`` each exchange with the server on a connection, in
-    seconds (issue #4042). Either one omitted keeps asyncpg's own default: 60 s
+    seconds. Either one omitted keeps asyncpg's own default: 60 s
     for a connect, no bound for a statement. Both are the driver's, not the
     server's ``statement_timeout``, so they also fail a connection that went
     silent, on which no server-side timeout can answer, though such a statement
@@ -167,7 +165,7 @@ class DatabaseTimeoutError(Exception):
     """
 
 
-# What a database outage raises, by when it hits (#3313, #3995). SQLAlchemy does
+# What a database outage raises, by when it hits. SQLAlchemy does
 # not translate a socket error, so a refused, timed-out or unresolvable connect is
 # the raw ``OSError``, or :class:`DatabaseConnectError` on an engine that
 # translates it. A pool that cannot hand out a connection is SQLAlchemy's
@@ -178,14 +176,14 @@ class DatabaseTimeoutError(Exception):
 # lost mid-query, to a terminated backend or a server shutdown or crash, is an
 # ``OperationalError`` or an ``InterfaceError`` ("connection is closed") too,
 # with the connection invalidated. No ``DBAPIError`` subclass is an outage by
-# type (#4010): an ``OperationalError`` is also a deadlock, a serialization
+# type: an ``OperationalError`` is also a deadlock, a serialization
 # failure or a cancelled statement, and an ``InterfaceError`` on a live
 # connection is a concurrency bug or a bad connect argument. No asyncpg class is
 # listed: the SQLAlchemy 2.1 dialect raises an asyncpg error from a connect, a
 # statement, a commit or a rollback as its own error class for the SQLSTATE's
 # class (since 2.1.10), with asyncpg's as its ``__cause__`` (a server-side
 # cursor's fetches are left raw, and none is used here). A statement that
-# outlasts the engine's bound is :class:`DatabaseTimeoutError` (#4042). A cancel
+# outlasts the engine's bound is :class:`DatabaseTimeoutError`. A cancel
 # the server reports, 57014, is never that bound: it is someone's cancel or the
 # operator's own ``statement_timeout``, and not an outage.
 _TRANSIENT_ERRORS: tuple[type[Exception], ...] = (
@@ -201,7 +199,7 @@ _TRANSIENT_ERRORS: tuple[type[Exception], ...] = (
 # password or database (28xxx, 3D000) is a configuration fault, not an outage.
 _OUTAGE_SQLSTATES = frozenset({"57P01", "57P02", "57P03", "53300"})
 
-# The one member of class 08 that is not an outage (#4010): a protocol violation
+# The one member of class 08 that is not an outage: a protocol violation
 # is a fault of the driver or a proxy, so it is never transient, even when the
 # server closed the connection over it.
 _PROTOCOL_VIOLATION = "08P01"
@@ -225,7 +223,7 @@ def _driver_sqlstate(
     error and on the dialect's; asyncpg's carries the SQLSTATE. With no driver
     error behind it, ``driver_exception`` raises ``ValueError``. That is in
     SQLAlchemy's source and not in its docs, and no documented attribute tells
-    the case apart (#5141).
+    the case apart.
     """
 
     try:
@@ -259,8 +257,8 @@ def is_database_timeout(exc: BaseException) -> bool:
     The database not answering within a statement's or a checkout's bound is
     :class:`DatabaseTimeoutError`; within a connect's, on an engine passed to
     :func:`translate_connect_outages`, the :class:`DatabaseConnectError` over the
-    driver's ``TimeoutError`` (issue #4042). A pool that hands out no connection
-    within ``pool_timeout`` raises SQLAlchemy's ``TimeoutError`` (issue #4051).
+    driver's ``TimeoutError``. A pool that hands out no connection
+    within ``pool_timeout`` raises SQLAlchemy's ``TimeoutError``.
     """
 
     return isinstance(exc, DatabaseTimeoutError | sqlalchemy.exc.TimeoutError) or (
