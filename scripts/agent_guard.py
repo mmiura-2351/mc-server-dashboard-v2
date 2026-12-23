@@ -1076,6 +1076,14 @@ CASES = [
     # The shell drops an empty ``$(...)``: gh reads ``-b -t --label approved``.
     ("gh issue create -t x -b $(true) -t --label approved", False, True),
     ("gh pr create -t x -b $(true) -t --label approved", True, True),
+    # It drops a word made only of one too, wherever the word stands.
+    ("gh issue edit 3 --add-label $(true) approved", True, True),
+    ("gh issue edit 3 -b $(true) -t --add-label '\"approved\"'", True, True),
+    ("gh $(true) issue create -t x -b y", True, True),
+    ("gh issue $(true) create -t x -b y", True, True),
+    ("gh api -X $(true) POST repos/o/r/issues -f title=x", True, True),
+    ("gh issue create -t x -b y --label $(true) approved", False, True),
+    ("gh issue create -t x -b $(true) -t -lapproved", False, True),
     (
         'gh api repos/o/r/issues/5/comments -f body="see github.com/o/r/issues"',
         True,
