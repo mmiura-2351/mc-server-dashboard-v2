@@ -52,9 +52,9 @@ note below.
 
 Start dispatch is hydrate-then-start (FR-DATA-4). After the intent commits,
 ``StartServer`` first drives the Worker to pull the authoritative working set from
-Storage (a server with neither a published working set nor a resolved JAR is a
-204: the Worker unpacks nothing, leaves the rest of its working dir as it is and
-records generation 0), then dispatches the launch; a failure before the
+Storage (a server with no published working set and no resolved JAR in the pool
+is a 204: the Worker unpacks nothing, leaves the rest of its working dir as it is
+and records generation 0), then dispatches the launch; a failure before the
 start command is sent (a failed hydrate, unless its refusal or lost answer leaves
 an instance on the Worker possible as below, or a hydrate the Worker was not
 connected for) compensates the committed intent. The
@@ -1737,10 +1737,10 @@ class StartServer:
 
         Hydrate the working set BEFORE the launch (FR-DATA-4): the API drives a pull
         of the authoritative working set from Storage to the Worker's scratch, then
-        the Worker launches against it. A server with neither a published working
-        set nor a resolved JAR is a 204 (the Worker unpacks nothing, leaves the rest
-        of its working dir as it is and records generation 0), so this is not an
-        error. The failing step's outcome is
+        the Worker launches against it. A server with no published working set
+        and no resolved JAR in the pool is a 204 (the Worker unpacks nothing,
+        leaves the rest of its working dir as it is and records generation 0), so
+        this is not an error. The failing step's outcome is
         returned (a failed hydrate short-circuits the launch); a
         :class:`WorkerUnavailableError` propagates. Compensation/cleanup policy is
         the caller's — this helper writes no DB row but the ``awaiting_hydrate``
