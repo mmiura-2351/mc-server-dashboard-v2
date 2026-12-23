@@ -157,8 +157,9 @@ class RelayServicer(RelayServiceServicer):
         # registration to send. So re-send every open. Only a reopen that
         # returns counts: one that failed, ran out of _REOPEN_BUDGET_SECONDS,
         # or was cancelled with this call by the relay's deadline runs again
-        # at the relay's next Register. Neither a failure nor the budget may
-        # fail the registration the relay depends on.
+        # at the relay's next Register, which skips the servers it handled.
+        # Neither a failure nor the budget may fail the registration the relay
+        # depends on.
         registered = self._registration.current()
         if registered != self._reopened_for:
             try:

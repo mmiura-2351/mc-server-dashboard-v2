@@ -31,7 +31,9 @@ class BedrockTunnelReopener(abc.ABC):
         drives its own open or close. Returns only when every listed server
         was handled; raises when the listing or any server failed, so that
         the caller calls it again. The caller may also cancel a call that
-        takes too long, and calls it again later.
+        takes too long, and calls it again later. A call for the same relay
+        registration as one that raised or was cancelled skips the servers
+        that one handled, so successive calls cut short each get further.
         """
 
 

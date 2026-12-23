@@ -147,8 +147,11 @@ relay's next `Register` (every 60 s) and the Worker's control-plane reconnect
 (a backoff of up to 30 s). If that `Register` does not send every open,
 because it fails, runs past the relay's deadline, meets a database error or
 runs out of the 5 s the API gives the opens (RELAY.md Section 6), the relay's
-next `Register` sends them: its retry, after a backoff of up to 30 s, when
-the call failed, and its periodic call, 60 s later, when it succeeded.
+next `Register` sends the ones still missing: its retry, after a backoff of
+up to 30 s, when the call failed, and its periodic call, 60 s later, when it
+succeeded. While the database stays too slow to send them all within the
+5 s, each `Register` sends the missing ones that fit and leaves the rest to
+the next.
 
 Two obligations on the Worker's side of the connection (binding for the
 Worker implementation):
