@@ -658,16 +658,21 @@ export function ServerFilesTab({
     refresh?.();
   };
 
+  // What a delete, rename or move took since the last search, left out of its
+  // hits: such a hit would only open a missing file.
+  const [deletedHits, setDeletedHits] = useState<string[]>([]);
+
   // A delete, rename or move took `paths` away. What is one of them, or lies
-  // inside one, leaves the selection, and the open file closes. Through
-  // guardedClose, so an unsaved draft asks first; a change to another file
-  // leaves it open (#4490).
+  // inside one, leaves the search hits until the next search and the
+  // selection, and the open file closes. Through guardedClose, so an unsaved
+  // draft asks first; a change to another file leaves it open (#4490).
   // A change finishes renders after it began, and the user may have opened
   // another file, typed a draft or entered another folder meanwhile. Its
   // caller holds the closure of the render it began in, so this reads the
   // latest render's state through a ref (#4492).
   const onTakenRef = useRef((_paths: string[]) => {});
   onTakenRef.current = (paths: string[]) => {
+    setDeletedHits((hits) => [...hits, ...paths]);
     const taken = (p: string) =>
       paths.some((path) => p === path || p.startsWith(`${path}/`));
     setSelected((current) => new Set([...current].filter((p) => !taken(p))));
@@ -1171,9 +1176,6 @@ export function ServerFilesTab({
   // is held from the click, so a Back or Forward while the confirm is open
   // does not change what it deletes.
   const [viewerDeleting, setViewerDeleting] = useState<string | null>(null);
-  // What the viewer deleted since the last search, left out of its hits: a
-  // hit the viewer opened and deleted would only open a missing file.
-  const [deletedHits, setDeletedHits] = useState<string[]>([]);
   const viewerDelete = useMutation({
     mutationFn: (path: string) =>
       api.delete(
@@ -1182,7 +1184,6 @@ export function ServerFilesTab({
     onSuccess: (_data, path) => {
       showToast(t("files.deleted"), "success");
       setViewerDeleting(null);
-      setDeletedHits((paths) => [...paths, path]);
       refetchList();
       onTaken([path]);
     },
@@ -1821,8 +1822,8 @@ function SearchBox({
 }: {
   communityId: string;
   serverId: string;
-  /** Paths the viewer's Delete removed since the last search, left out of the
-   * hits. A delete from the listing does not add to them. */
+  /** Paths a delete, rename or move took since the last search: the hits
+   * they are, or hold, are left out. */
   deleted: string[];
   /** A new search starts: its hits are read afresh. */
   onSearch: () => void;
@@ -1847,7 +1848,10 @@ function SearchBox({
   });
 
   const results = search.data;
-  const hits = (results?.paths ?? []).filter((path) => !deleted.includes(path));
+  const hits = (results?.paths ?? []).filter(
+    (path) =>
+      !deleted.some((gone) => path === gone || path.startsWith(`${gone}/`)),
+  );
 
   return (
     <div className="files-search">
@@ -2751,10 +2755,29 @@ function Viewer({
   // Error when there is nothing to show (initial load failed) or the file is
   // gone. Any other failed background refetch retains `data`, so the cached
   // content keeps rendering through transient API blips (#1805).
+  // The head keeps the path and the close, so a pane opened on a file that is
+  // not there, from a stale search hit say, still says which file and closes.
   if (!contentTooLarge && (contentState.kind === "error" || contentGone)) {
     const presentation = fileReadErrorPresentation(content.error, running);
     return (
-      <p className="field-error">{t(presentation.key, presentation.params)}</p>
+      <>
+        <div className="file-viewer-head">
+          <span className="path">/{path}</span>
+          <span className="file-viewer-actions">
+            <button
+              type="button"
+              className="btn sm ghost"
+              onClick={onClose}
+              aria-label={t("files.closeViewer")}
+            >
+              {"✕"}
+            </button>
+          </span>
+        </div>
+        <p className="field-error">
+          {t(presentation.key, presentation.params)}
+        </p>
+      </>
     );
   }
 
