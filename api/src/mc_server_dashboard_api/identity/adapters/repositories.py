@@ -54,9 +54,8 @@ from mc_server_dashboard_api.identity.domain.value_objects import (
     Username,
 )
 
-# Fixed 64-bit key for the first-user bootstrap advisory lock (#909). A constant
-# (not a hashed id) because there is a single global bootstrap, not one per
-# resource; an arbitrary but stable value distinct from other subsystems' keys.
+# Fixed 64-bit key for the first-user bootstrap advisory lock: a constant, because
+# there is a single global bootstrap, and distinct from other subsystems' keys.
 _BOOTSTRAP_LOCK_KEY = 0x6D63_7364_0001
 _SESSION_LOCK_NAMESPACE = "mcsd:refresh-token-sessions"
 
@@ -64,8 +63,7 @@ _SESSION_LOCK_NAMESPACE = "mcsd:refresh-token-sessions"
 def _session_lock_key(user_id: uuid.UUID) -> int:
     """Fold a user id into the signed 64-bit key of that user's session lock.
 
-    Same scheme as the server lifecycle lock: a collision only over-serializes
-    two unrelated users, never skips the lock.
+    A collision only over-serializes two unrelated users, never skips the lock.
     """
 
     digest = hashlib.blake2b(
@@ -146,7 +144,7 @@ class SqlAlchemyUserRepository(UserRepository):
     async def get_by_username(self, username: Username) -> User | None:
         # Both sides go through PostgreSQL's lower(), the expression of the
         # unique index: Python's str.lower() differs from it on U+0130 and on a
-        # word-final capital sigma (#4759).
+        # word-final capital sigma.
         stmt = select(UserModel).where(
             func.lower(UserModel.username) == func.lower(username.value)
         )
@@ -264,13 +262,9 @@ class SqlAlchemyUserRepository(UserRepository):
         return (await self._session.execute(stmt)).scalar_one()
 
     async def lock_for_bootstrap(self) -> int:
-        # Serialize concurrent first-user bootstraps on a fixed advisory key
-        # (#909). pg_advisory_xact_lock blocks until any other transaction holding
-        # the same key commits/rolls back, and is released automatically at the end
-        # of this transaction -- no explicit unlock. A row lock cannot serialize the
-        # empty-table case (nothing to lock), so the bootstrap decision is gated on
-        # this lock instead. The count is read under the lock so the second racer,
-        # unblocked after the first commits, sees the incremented set.
+        # pg_advisory_xact_lock blocks until any other transaction holding the key
+        # ends. The count is a new statement, so a second racer sees the user the
+        # first one committed.
         await self._session.execute(
             text("SELECT pg_advisory_xact_lock(:key)").bindparams(
                 key=_BOOTSTRAP_LOCK_KEY
@@ -289,7 +283,7 @@ class SqlAlchemyUserRepository(UserRepository):
         # One statement over the admin set and the target (the Port documents
         # the lock order). ORDER BY id makes every transaction acquire the row
         # locks in the same order -- the locking runs on the sorted rows -- so
-        # concurrent guards cannot deadlock on scan order (#2226). A row waited
+        # concurrent guards cannot deadlock on scan order. A row waited
         # on is re-checked against the WHERE once its writer commits, so an
         # admin removed meanwhile drops out and the target comes back as
         # committed. populate_existing overwrites any stale identity-map copy.
@@ -344,8 +338,8 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
     async def _lock_sessions(self, user_ids: Sequence[uuid.UUID]) -> None:
         # A row lock cannot serialize a session: a rotation's successor is a new
         # row, invisible to a revocation whose UPDATE already chose its rows. So
-        # each takes this transaction-scoped advisory lock of the owner first
-        # (issues #3249, #3251). Ascending key order is the Port's lock order;
+        # each takes this transaction-scoped advisory lock of the owner first.
+        # Ascending key order is the Port's lock order;
         # one statement per key, because the order a single SELECT evaluates
         # the locks in is not guaranteed.
         for key in sorted({_session_lock_key(user_id) for user_id in user_ids}):
@@ -443,9 +437,9 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
     ) -> bool:
         # Under the lock no rotation of the chain is in flight, so the chain read
         # here is the session as it is. Scoped to user_id, because a legacy
-        # chain's id is derived from its user's (migration 0040): a caller can
-        # only end their own session. A chain with no active token is a miss
-        # (else 404, no existence leak), as it is absent from the listing.
+        # chain's id is derived from its user's (migration 0040) and so can be
+        # guessed: a caller can only end their own session. A chain with no
+        # active token is a miss, as it is absent from the listing.
         await self._lock_sessions([user_id.value])
         stmt = select(
             exists().where(

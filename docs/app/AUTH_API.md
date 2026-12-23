@@ -65,7 +65,7 @@ Notable contract points, each verifiable in the router:
   the uniform `401`. Because restore never rotates, a re-presented rotated
   predecessor is just an invalid token here — it does **not** trip
   reuse-detection and does **not** revoke the family (that responsibility stays on
-  `/auth/refresh`; see Section 4). Worker / CLI clients do not use this endpoint;
+  `/auth/refresh`; see Section 4). Non-browser clients do not use this endpoint;
   they use `/auth/refresh`, which rotates the refresh token they hold.
 - **`POST /auth/refresh`** with an empty / `{}` body **and** no cookie returns
   `401` *without invoking the use case* — a uniform `401`, not the `422` a missing
@@ -272,7 +272,7 @@ emitted outside `/auth/*` by the user-management endpoints (registration
 
 ## 3. Token transport: body vs cookie
 
-The refresh token rides two transports: the JSON body that worker / CLI clients
+The refresh token rides two transports: the JSON body that non-browser clients
 use, and an httpOnly cookie for the Web UI session
 ([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 7.1). Login returns only the access
 token in the body and delivers the refresh token solely via the cookie. Refresh
@@ -626,13 +626,11 @@ refreshes are easy to trigger. Within the grace window they are safe:
 
 Baseline: `SameSite=Strict` + `Path=/api/auth` on the refresh cookie.
 `SameSite=Strict` keeps the browser from attaching the cookie to
-cross-site requests; `Path=/api/auth` confines it to the auth endpoints. Refresh
-returns the rotated tokens in the response body and performs no state change on
-behalf of an ambient session, so it is not a useful CSRF target. The residual
-surface is logout-by-forced-request, whose only effect is to end the victim's own
-session. A stricter posture — require a custom `X-Requested-With` header that
-cross-origin callers cannot set without a CORS preflight — is recorded in the
-router docstring as an optional upgrade; it is not provided.
+cross-site requests; `Path=/api/auth` confines it to the auth endpoints. The
+residual surface is a forced same-site request: a refresh rotates the victim's own
+session, and a logout ends it. A stricter posture — require a custom
+`X-Requested-With` header that cross-origin callers cannot set without a CORS
+preflight — is not provided.
 
 The **download cookie** (Section 3) is the second ambient credential
 and adds no CSRF surface worth mitigating. It carries the same `SameSite=Strict`,

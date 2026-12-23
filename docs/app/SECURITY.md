@@ -119,8 +119,7 @@ the caller to re-supply their current password, verified against the stored hash
 before the action proceeds: password change (`PUT /users/me/password`, the
 `current_password` field) and account deletion (`DELETE /users/me`, the
 `password` field). A wrong current password returns the same uniform
-`401 invalid_credentials` that login returns — never a distinct "wrong password"
-signal — so neither endpoint can be used as a password-confirmation oracle. This
+`401 invalid_credentials` that login returns. This
 re-auth check sits behind a valid access token and is therefore *not* fed into
 the Section 2 brute-force counters (those defend the unauthenticated login
 surface against username enumeration).
