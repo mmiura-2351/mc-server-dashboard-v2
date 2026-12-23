@@ -3,9 +3,10 @@
  * (WEBUI_SPEC.md 6.6).
  *
  * Left pane: a directory listing (entries + a `truncated` notice when the
- * Worker clipped the live listing) with path breadcrumbs. Right pane: a viewer.
- * A text file opens in an editor whose Save issues a versioned base64 `PUT`; a
- * binary file offers download only. Operations: upload, mkdir, rename, delete
+ * Worker clipped the live listing) with path breadcrumbs. Right pane: a viewer,
+ * which downloads and deletes the open file. A text file opens in an editor
+ * whose Save issues a versioned base64 `PUT`; a binary file has no editor or
+ * preview. Operations: upload, mkdir, rename, delete
  * (typed confirm), download (a file reuses the authenticated helper in
  * api/download.ts; a directory is saved from a minted grant URL — #2354).
  *
@@ -1155,6 +1156,26 @@ export function ServerFilesTab({
     },
   });
 
+  // The viewer's delete of the open file. A file the listing leaves out, a
+  // `.dir` file found by a search say, has no row to delete it from.
+  const [viewerDeleteOpen, setViewerDeleteOpen] = useState(false);
+  const viewerDelete = useMutation({
+    mutationFn: (path: string) =>
+      api.delete(
+        `${filesBase(communityId, serverId)}?path=${encodeURIComponent(path)}` as never,
+      ),
+    onSuccess: (_data, path) => {
+      showToast(t("files.deleted"), "success");
+      setViewerDeleteOpen(false);
+      refetchList();
+      closeIfTaken([path]);
+    },
+    onError: (error, path) => {
+      setViewerDeleteOpen(false);
+      onChangeError(error, () => closeIfTaken([path]));
+    },
+  });
+
   /** Paste copied files into the current directory (download + upload). */
   const pasteFilesRef = useRef(async () => {});
   pasteFilesRef.current = async () => {
@@ -1597,6 +1618,7 @@ export function ServerFilesTab({
                 )?.size
               }
               onClose={guardedClose}
+              onDelete={() => setViewerDeleteOpen(true)}
               onError={onError}
               onChangeError={onChangeError}
               onDraftChange={setHasDraft}
@@ -1604,6 +1626,15 @@ export function ServerFilesTab({
           </div>
         )}
       </div>
+      <SimpleConfirmDialog
+        open={viewerDeleteOpen}
+        title={t("files.delete.dialogTitle")}
+        body={t("files.delete.dialogBody")}
+        confirmLabel={t("files.delete.confirm")}
+        busy={viewerDelete.isPending}
+        onConfirm={() => openFile !== null && viewerDelete.mutate(openFile)}
+        onClose={() => setViewerDeleteOpen(false)}
+      />
       <SimpleConfirmDialog
         open={kbDeleteOpen}
         title={t("files.delete.dialogTitle")}
@@ -2556,6 +2587,7 @@ function Viewer({
   heldReason,
   fileSize,
   onClose,
+  onDelete,
   onError,
   onChangeError,
   onDraftChange,
@@ -2567,12 +2599,15 @@ function Viewer({
   canEdit: boolean;
   can: Can;
   running: boolean;
-  /** At rest, but the stop's Worker still holds the server: Save is held. */
+  /** At rest, but the stop's Worker still holds the server: Save and Delete
+   * are held. */
   held: boolean;
   /** Why it is held, shown beside a held control. */
   heldReason: TranslationKey;
   fileSize?: number;
   onClose: () => void;
+  /** Asks to delete the open file. */
+  onDelete: () => void;
   onError: (error: unknown) => void;
   /** A failed rollback: it may have landed (#3317). */
   onChangeError: (error: unknown, refresh?: () => void) => void;
@@ -2770,6 +2805,23 @@ function Viewer({
               }
             >
               {t("files.save")}
+            </button>
+          )}
+          {canEdit && (
+            <button
+              type="button"
+              className="btn sm danger"
+              disabled={running || held}
+              title={
+                held
+                  ? t(heldReason)
+                  : running
+                    ? t("files.error.notStopped")
+                    : undefined
+              }
+              onClick={onDelete}
+            >
+              {t("files.delete")}
             </button>
           )}
           <button
