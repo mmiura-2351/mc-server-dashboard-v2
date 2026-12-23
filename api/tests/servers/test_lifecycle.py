@@ -3136,7 +3136,7 @@ async def test_stop_sets_stopped_dispatches_and_decrements() -> None:
 
 
 async def test_stop_force_forwards_force_to_control_plane() -> None:
-    # The worker side then takes the immediate-kill path.
+    # With force, the Worker takes the immediate-kill path.
     community, server_id, worker = _ids()
     uow = FakeUnitOfWork()
     uow.servers.seed(
@@ -4635,8 +4635,8 @@ async def test_late_failed_snapshot_logs_one_error(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # A final snapshot that failed is logged at ERROR whether its result arrived in time
-    # or late. On the late path nothing else saw the failure, so this line is the only
-    # record of it, and an operator alerting on ERROR must see it. One line for the
+    # or late. On the late path no caller sees the failure, so this line is the API's
+    # only log of it, and an operator alerting on ERROR must see it. One line for the
     # event: the release it made is in it.
     community, server_id, worker = _ids()
     uow = FakeUnitOfWork()
@@ -5567,7 +5567,8 @@ async def test_restart_over_a_destroyed_working_set_is_not_reported_as_not_runni
     # lifecycle state instead of at a scratch disk being destroyed underneath a live
     # Worker. Name it instead, and WARN: the recovery (the reconciler's
     # redispatch_start, whose start meets the same guard and is replayed with a hydrate)
-    # is automatic, and nothing else would show that it happened.
+    # is automatic, so without a log line the operator may not notice that a scratch was
+    # destroyed.
     community, server_id, worker = _ids()
     uow = FakeUnitOfWork()
     uow.servers.seed(
