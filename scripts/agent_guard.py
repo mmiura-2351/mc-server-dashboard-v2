@@ -846,6 +846,8 @@ CASES = [
     ),
     ("GH_CONFIG_DIR=/home/x/.config/gh gh issue create --title t --body b", True, True),
     ("gh issue edit 12 --add-label 'approved", False, True),
+    # The fallback for a quote left open finds the label wherever flags stand.
+    ("gh -R o/r issue edit 3 --add-label approved\necho 'x", False, True),
     ("gh issue create --title t --label bug,low-priority", True, True),
     ("gh api repos/o/r/issues -f title=t -f body=b", True, True),
     ("gh issue list --state open --label approved --json number,title", False, False),
