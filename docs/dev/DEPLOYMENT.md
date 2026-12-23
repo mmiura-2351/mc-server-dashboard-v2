@@ -677,7 +677,7 @@ cd api && MCD_TEST_S3_ENDPOINT=http://localhost:8333 \
     tests/storage/test_s3_client_contract.py \
     tests/servers/test_resource_pack_store_contract.py
 
-docker rm -f swfs-test
+docker rm -fv swfs-test
 ```
 
 `-s3.allowBackslashInKey` is the deployment's own flag
