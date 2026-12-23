@@ -10,6 +10,8 @@ Before a shell command (``{"tool_name": "Bash", "tool_input": {"command":
 1. Adding the ``approved`` label to an issue the owner did not name. The one
    form it lets through is ``gh issue edit <numbers> --add-label approved``,
    from the main session, when the owner typed every number in this session.
+   A ``GH_REPO`` that the command sets counts as ``--repo``, which that form
+   does not take.
 2. Creating an issue from a subagent. A subagent reports, and the lead files.
    Claude Code adds ``agent_id`` when the caller is a subagent; Codex does not
    say.
@@ -218,10 +220,16 @@ ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 # comma, a line break or the end of the text follows it.
 CSV_FIELD = re.compile(r'"((?:[^"]|"")*)"(?=[,\n]|\Z)|([^,"\n]*)(?=[,\n]|\Z)')
 
-# Used only when the command cannot be tokenised (unbalanced quotes).
+# Used only when the command cannot be tokenised (unbalanced quotes): a word
+# ``gh``, then ``issue`` or ``pr``, then a verb, with any words before or between
+# them, and a label flag with ``approved`` anywhere after the ``gh``, all before
+# the next line break, ``;``, ``|`` or ``&``. Only the first ``gh`` of a command
+# and the first ``issue`` or ``pr`` after it need be tried, so atomic groups keep
+# those and the search stays linear in the command's length.
 FALLBACK_LABEL = re.compile(
-    r"\bgh\s+(?:issue|pr)\s+(?:create|new|edit)\b[^\n;|&]*?"
-    r"(?:--add-label|--label|-l)[=\s]+[\"']?[\w,-]*\bapproved\b",
+    r"(?:^|[\n;|&])(?>[^\n;|&]*?\bgh\s)"
+    r"(?=[^\n;|&]*?(?:--add-label|--label|-l)[=\s]+[\"']?[\w,-]*\bapproved\b)"
+    r"(?>[^\n;|&]*?\b(?:issue|pr)\s)[^\n;|&]*?\b(?:create|new|edit)\b",
     re.IGNORECASE,
 )
 
@@ -415,6 +423,11 @@ def gh_invocations(command: str, backticks: bool) -> list[list[str]]:
     SUBSTITUTION in its place in the argument. The ``gh`` calls inside the
     parentheses are returned as well.
 
+    gh reads the environment variable ``GH_REPO`` as it reads ``--repo``. So a
+    word ``GH_REPO=<value>`` that is not an argument of a ``gh`` call, such as
+    an assignment before a call or after ``export``, puts ``--repo=<value>``
+    first in the argument list of every call after it.
+
     The output of a ``$(...)`` is not known. It may end in a space, which makes
     the text after it a word of its own, or be empty, which drops a word that
     holds nothing but substitutions outside quotes. So the command is read each
@@ -432,6 +445,7 @@ def gh_invocations(command: str, backticks: bool) -> list[list[str]]:
     for tokens in (whole, split, empty):
         current: list[str] | None = None
         outer: list[list[str] | None] = []
+        repo: list[str] = []
         for text, is_operator in tokens:
             if not is_operator:
                 if current is not None:
@@ -439,8 +453,10 @@ def gh_invocations(command: str, backticks: bool) -> list[list[str]]:
                 elif (text == "gh" or text.endswith("/gh")) and not ASSIGNMENT.match(
                     text
                 ):
-                    current = []
+                    current = list(repo)
                     calls.append(current)
+                elif text.startswith("GH_REPO="):
+                    repo = ["--repo=" + text.removeprefix("GH_REPO=")]
             elif text == "(":
                 outer.append(current)
                 current = None
@@ -638,7 +654,8 @@ def approved_targets(args: list[str]) -> list[str] | None:
             if rest[start : start + len(pair)] == pair:
                 numbers = rest[:start] + rest[start + len(pair) :]
                 if numbers and all(n.isascii() and n.isdigit() for n in numbers):
-                    return [str(int(number)) for number in numbers]
+                    # By value, as gh reads them. int() refuses over 4300 digits.
+                    return [number.lstrip("0") or "0" for number in numbers]
     return None
 
 
@@ -869,6 +886,8 @@ CASES = [
     ),
     ("GH_CONFIG_DIR=/home/x/.config/gh gh issue create --title t --body b", True, True),
     ("gh issue edit 12 --add-label 'approved", False, True),
+    # The fallback for a quote left open finds the label wherever flags stand.
+    ("gh -R o/r issue edit 3 --add-label approved\necho 'x", False, True),
     ("gh issue create --title t --label bug,low-priority", True, True),
     ("gh api repos/o/r/issues -f title=t -f body=b", True, True),
     # gh sends the endpoint without its ``#`` fragment.
@@ -1158,6 +1177,8 @@ NAMED_CASES = [
     ("gh issue edit 12 15 --add-label approved", False, {"12"}, True),
     ("gh issue edit 12 --add-label approved", True, {"12"}, True),
     ("gh issue edit 12 --add-label approved --repo o/r", False, {"12"}, True),
+    ("GH_REPO=o/r gh issue edit 12 --add-label approved", False, {"12"}, True),
+    ("export GH_REPO=o/r; gh issue edit 12 --add-label approved", False, {"12"}, True),
     ("gh issue edit 12 --add-label approved,bug", False, {"12"}, True),
     (
         "gh issue edit https://github.com/o/r/issues/12 --add-label approved",
@@ -1202,6 +1223,16 @@ FLOW = [
         False,
     ),
     ({**LABEL_12, "session_id": "s1"}, False),
+    (
+        {
+            "tool_name": "Bash",
+            "tool_input": {
+                "command": f"gh issue edit 12 {'0' * 4300}7 --add-label approved"
+            },
+            "session_id": "s1",
+        },
+        True,
+    ),
     ({**LABEL_12, "session_id": "s2"}, True),
     ({**LABEL_12, "session_id": "s1", "agent_id": "a1"}, True),
     ({**LABEL_12}, True),
