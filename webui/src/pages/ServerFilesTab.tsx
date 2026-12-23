@@ -7,8 +7,9 @@
  * which downloads and deletes the open file. A text file opens in an editor
  * whose Save issues a versioned base64 `PUT`; a binary file has no editor or
  * preview. Operations: upload, mkdir, rename, delete
- * (typed confirm), download (a file reuses the authenticated helper in
- * api/download.ts; a directory is saved from a minted grant URL — #2354).
+ * (a plain confirm, with nothing to type), download (a file reuses the
+ * authenticated helper in api/download.ts; a directory is saved from a minted
+ * grant URL — #2354).
  *
  * Permission gating mirrors the API route gates (servers/api/files.py):
  * `file:read` browses/views/downloads/searches, `file:edit` writes/uploads/

@@ -1035,7 +1035,7 @@ export const ja: Record<TranslationKey, string> = {
   "files.save": "保存",
   "files.delete.dialogTitle": "ファイルを削除",
   "files.delete.dialogBody":
-    "選択したファイルまたはディレクトリを完全に削除します。確認のためその名前を入力してください。",
+    "選択したファイルまたはディレクトリを完全に削除します。",
   "files.delete.confirm": "完全に削除",
   // Search (files/search).
   "files.search.label": "ファイルを検索",
