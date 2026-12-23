@@ -348,7 +348,7 @@ class AssignResourcePack:
     :class:`FileTooLargeError`, before the assignment commits. A file in which a
     Java the server may run on would read a pack key otherwise than it is written,
     or another platform-managed key otherwise than before, is
-    :class:`PlatformManagedKeyError`, then too.
+    :class:`PlatformManagedKeyError`, also before the assignment commits.
     """
 
     uow: UnitOfWork

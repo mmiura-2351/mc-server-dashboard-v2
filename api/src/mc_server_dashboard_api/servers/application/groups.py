@@ -30,7 +30,7 @@ The mark locks each affected server row, and a change that removes attachments
 locks the server row and then cascades to the server's attachments, so a change
 that held an attachment and only then locked the server would deadlock with it.
 
-A launch applies the owed files:
+What the launch paths do with the owed files:
 
 - a start (operator or schedule), and the reconciler's placement of an unassigned
   server (``place_and_start``), regenerate them in the store from the *current*

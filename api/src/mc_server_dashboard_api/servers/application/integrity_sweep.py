@@ -33,9 +33,9 @@ snapshot under the CLI's walk, since the fsck's reader lease is per process; the
 fsck then re-reads ``current`` and walks the snapshot a publish moved it to.
 
 A quarantined backup, an unreadable backup and a flagged snapshot each emit an
-audit entry, after the verdict's commit. The actor is the operator who ran the
-sweep (``None`` when run headless). Re-running it is safe: the same bytes yield the
-same verdict.
+audit entry, a backup's once its verdict has committed. The actor is the operator
+who ran the sweep (``None`` when run headless). Re-running it is safe: the same
+bytes yield the same verdict.
 """
 
 from __future__ import annotations
