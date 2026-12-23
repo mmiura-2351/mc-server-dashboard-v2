@@ -1119,6 +1119,8 @@ NAMED_CASES = [
     ("gh issue edit 12 15 --add-label approved", False, {"12"}, True),
     ("gh issue edit 12 --add-label approved", True, {"12"}, True),
     ("gh issue edit 12 --add-label approved --repo o/r", False, {"12"}, True),
+    ("GH_REPO=o/r gh issue edit 12 --add-label approved", False, {"12"}, True),
+    ("export GH_REPO=o/r; gh issue edit 12 --add-label approved", False, {"12"}, True),
     ("gh issue edit 12 --add-label approved,bug", False, {"12"}, True),
     (
         "gh issue edit https://github.com/o/r/issues/12 --add-label approved",
