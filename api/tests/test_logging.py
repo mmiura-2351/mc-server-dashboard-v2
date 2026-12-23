@@ -325,8 +325,8 @@ def test_startup_warnings_use_configured_json_format() -> None:
     probe = _JsonProbeHandler()
     probe.setLevel(logging.WARNING)
     root = logging.getLogger()
-    # Strip any tagged app handler left by an earlier test. The probe would see the
-    # stale handler and pass even if configure_logging ran AFTER the warning.
+    # Strip any tagged app handler left by an earlier test. Otherwise the probe would
+    # see the stale handler and pass even if configure_logging ran AFTER the warning.
     stale = [h for h in root.handlers if getattr(h, "_mcsd_app_handler", False)]
     for h in stale:
         root.removeHandler(h)
@@ -567,7 +567,8 @@ def test_text_formatter_writes_an_extra_it_cannot_encode_as_its_repr(
 
 def test_a_crafted_path_reaches_the_problem_error_line_escaped() -> None:
     # The whole path, a request on a route that answers 500. ``urlsplit`` drops TAB,
-    # CR and LF from ``request.url.path``; the path
+    # CR and LF from ``request.url.path``; the path carries everything else, and the
+    # formatter tests above cover those three.
     app = FastAPI()
     install_problem_handlers(app)
     app.middleware("http")(unhandled_exception_middleware)
