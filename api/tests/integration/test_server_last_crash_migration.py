@@ -1,12 +1,12 @@
-"""Round-trip for the 0046 server last-crash migration (issue #3281).
+"""Round-trip for the 0046 server last-crash migration.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5). Verifies that:
 
-- upgrade adds the nullable ``crash_reason`` and ``crash_detail`` columns, an
-  existing row reading NULL in both (no backfill: the crash detail and reason
-  were never stored, so there is nothing to carry over);
-- ``ck_server_crash_reason`` admits each reason the Worker classifies and
+- upgrade adds the nullable ``crash_reason`` and ``crash_detail`` columns, an existing
+  row reading NULL in both (no backfill: at 0045 the crash detail and reason are stored
+  nowhere, so there is nothing to carry over);
+- ``ck_server_crash_reason`` admits the three install-failure reasons of 0046 and
   rejects any other value;
 - downgrade drops both columns again.
 """

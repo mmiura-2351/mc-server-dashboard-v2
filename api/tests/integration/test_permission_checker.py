@@ -1,11 +1,10 @@
 """Integration tests for the PermissionChecker evaluator on PostgreSQL.
 
-Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
-skipped otherwise (TESTING.md Section 5). Exercises the role+grant evaluator and
-the Layer-1 membership visibility against the real 0004 schema, so the set math
-runs over rows the adapters actually persist (DATABASE.md Sections 5-6). Users
-are inserted with raw SQL because the community context does not own user
-creation.
+Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service); skipped
+otherwise (TESTING.md Section 5). Exercises the role+grant evaluator and the Layer-1
+membership visibility against the migrated schema, so the set math runs over rows the
+adapters actually persist (DATABASE.md Sections 5-6). Users are inserted with raw SQL
+because the community context does not own user creation.
 """
 
 from __future__ import annotations

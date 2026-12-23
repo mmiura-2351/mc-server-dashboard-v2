@@ -1,28 +1,27 @@
-"""Integration tests for the resource-pack repository on PostgreSQL (issue #2612).
+"""Integration tests for the resource-pack repository on PostgreSQL.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5). The schema is created and torn down per
 test via the real migrations so the adapter runs against the documented shape.
 
-These tests need a **real** statement: the bug is
-``fk_srv_rp_assignments_resource_pack_id_resource_packs`` — the schema's only
-non-``ON DELETE CASCADE`` foreign key, and not ``DEFERRABLE`` — refusing the
-``DELETE FROM resource_packs`` at *statement* end rather than at commit. An
-in-memory fake carries no constraints, so it reports success where PostgreSQL
-raises (issues #2557, #2549), and the unit-of-work's commit-time translation
-never sees the violation at all.
+These tests need a **real** statement:
+``fk_srv_rp_assignments_resource_pack_id_resource_packs`` is neither ``ON DELETE
+CASCADE`` nor ``DEFERRABLE``, so PostgreSQL refuses the ``DELETE FROM resource_packs``
+at *statement* end rather than at commit. An in-memory fake carries no constraints, so
+it reports success where PostgreSQL raises, and the unit-of-work's commit-time
+translation never sees the violation at all.
 
-One constraint, two directions (issue #2784): the DELETE is refused *because* an
-assignment references the pack, so the pack is in use (409); the assignment
-INSERT is refused because the pack it names is gone, which is not-found (404).
-The constraint name is the same in both, so only the statement site tells them
-apart — and only the real FK raises either. Both directions are pinned here.
+One constraint, two directions: the DELETE is refused *because* an assignment references
+the pack, so the pack is in use (409); the assignment INSERT is refused because the pack
+it names is gone, which is not-found (404). The constraint name is the same in both, so
+only the statement site tells them apart — and only the real FK raises either. Both
+directions are pinned here.
 
 The assignment table's *other* FK,
-``fk_server_resource_pack_assignments_server_id_server`` (issue #2852), is
-``ON DELETE CASCADE``: a server delete sweeps the assignment rather than being
-refused, so this one only ever fires on the INSERT, where it means the server is
-gone (404). One name, one meaning — the shared map carries it whole.
+``fk_server_resource_pack_assignments_server_id_server``, is ``ON DELETE CASCADE``: a
+server delete sweeps the assignment rather than being refused, so this one only ever
+fires on the INSERT, where it means the server is gone (404). One name, one meaning —
+the shared map carries it whole.
 """
 
 from __future__ import annotations
@@ -168,9 +167,6 @@ async def _seed_pack(engine: AsyncEngine, pack: ResourcePack) -> None:
         await uow.commit()
 
 
-# --- concurrent assign during a pack delete (issue #2612) ---------------------
-
-
 class _AssignOnListRepository(SqlAlchemyResourcePackRepository):
     """A pack repository that assigns the pack right after reporting it unused.
 
@@ -263,9 +259,6 @@ async def test_delete_resource_pack_reports_a_concurrent_assign_as_in_use(
         assert await uow.resource_packs.get_by_id(pack.id) is not None
 
 
-# --- concurrent pack delete during an assign (issue #2784) --------------------
-
-
 class _DeletePackOnReadFileStore(FakeFileStore):
     """A file store that deletes the pack while the assign reads its properties.
 
@@ -274,9 +267,8 @@ class _DeletePackOnReadFileStore(FakeFileStore):
     ``DeleteResourcePack`` commits on its own connection, and only then does the
     assignment INSERT name a ``resource_packs`` row that is gone.
 
-    The racer lands on the *read*, never the write (issue #2853): the write now
-    follows the assignment's commit (issue #4496), so a racer there would find
-    the pack in use.
+    The racer lands on the *read*, never the write: the write follows the assignment's
+    commit, so a racer there would find the pack in use.
     """
 
     def __init__(self, engine: AsyncEngine, pack_id: ResourcePackId) -> None:
@@ -306,11 +298,10 @@ class _DeletePackOnReadFileStore(FakeFileStore):
 async def test_assignment_insert_for_a_deleted_pack_reports_not_found(
     engine: AsyncEngine,
 ) -> None:
-    # The same FK, the other direction: the INSERT names a resource_packs row a
-    # racer deleted, so the pack is *gone* (404), not in use (409) (issue #2784).
-    # add_assignment owns the statement, so the violation surfaces there instead
-    # of at the unit of work's commit, whose shared map reads this constraint as
-    # the delete direction.
+    # The same FK, the other direction: the INSERT names a resource_packs row a racer
+    # deleted, so the pack is *gone* (404), not in use (409). add_assignment owns the
+    # statement, so the violation surfaces there instead of at the unit of work's
+    # commit, whose shared map reads this constraint as the delete direction.
     server = await _seed_server(engine)
     factory = create_session_factory(engine)
     pack = _pack()
@@ -359,14 +350,14 @@ async def test_assign_resource_pack_reports_a_concurrent_delete_as_not_found(
     # No assignment row survives the typed error.
     async with ServersUnitOfWork(factory) as uow:
         assert await uow.resource_packs.get_assignment_by_server(server.id) is None
-    # Nor does the file advertise the deleted pack: the refused INSERT comes
-    # before the write, so server.properties is exactly as it was (issue #2853).
+    # Nor does the file advertise the deleted pack: the refused INSERT comes before the
+    # write, so server.properties is exactly as it was.
     assert file_store.files["server.properties"] == b"motd=hi\n"
 
 
 class _LandThenFailFileStore(FakeFileStore):
-    """A write that lands and then answers a store outage, as one whose answer
-    was lost or whose pointer rewrite failed does (the FileStore port, #3279)."""
+    """A write that lands and then answers a store outage, as one whose answer was lost
+    or whose pointer rewrite failed does (the FileStore port)."""
 
     outage = True
 
@@ -393,9 +384,9 @@ class _LandThenFailFileStore(FakeFileStore):
 async def test_assign_whose_properties_write_lands_then_fails_keeps_the_assignment(
     engine: AsyncEngine,
 ) -> None:
-    # The row commits before the file is written (issue #4496), so the pack
-    # keys the landed write put in the file have the assignment behind them,
-    # with no repeat: an unassign clears them.
+    # The row commits before the file is written, so the pack keys the landed write put
+    # in the file have the assignment behind them, with no repeat: an unassign clears
+    # them.
     server = await _seed_server(engine)
     factory = create_session_factory(engine)
     pack = _pack()
@@ -431,19 +422,15 @@ async def test_assign_whose_properties_write_lands_then_fails_keeps_the_assignme
     assert file_store.files["server.properties"] == b"motd=hi\n"
 
 
-# --- concurrent server delete during an assign (issue #2852) ------------------
-
-
 async def test_assignment_insert_for_a_deleted_server_reports_not_found(
     engine: AsyncEngine,
 ) -> None:
     # The assignment table's other parent: the INSERT names a `server` row a racer
     # deleted, so the server is gone -- ServerNotFoundError (404), not a raw
-    # IntegrityError (500) (issue #2852). Only the real FK raises this; the
-    # in-memory fake carries no constraints. No lifecycle lock reaches this layer,
-    # so the repository is where the INSERT direction is reachable at all: the
-    # AssignResourcePack / DeleteServer pair above it serialize on one per-server
-    # lock, which is what keeps the hole latent rather than live.
+    # IntegrityError (500). Only the real FK raises this; the in-memory fake carries no
+    # constraints. No lifecycle lock reaches this layer, so the repository is where the
+    # INSERT direction is reachable at all: the AssignResourcePack / DeleteServer pair
+    # above it serialize on one per-server lock.
     server = await _seed_server(engine)
     factory = create_session_factory(engine)
     pack = _pack()
