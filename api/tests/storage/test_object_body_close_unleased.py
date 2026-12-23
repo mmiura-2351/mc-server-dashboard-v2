@@ -1,10 +1,9 @@
-"""A consumer that stops reading an object body closes it at once (issue #3671).
+"""A consumer that stops reading an object body closes it at once.
 
 An ``async for`` over an object body does not close the body's iterator when the
 loop is left early: a consumer closed at a ``yield``, or a fault raised in the loop
-body. #3655 closed the bodies read under a reader lease. The reads here hold no
-lease, but each one still closes its body before its client exits instead of
-leaving it parked until a finalizer runs.
+body. The reads here hold no reader lease, but each one still closes its body
+before its client exits instead of leaving it parked until a finalizer runs.
 
 The watched bodies are held by the test, so no finalizer can close them behind it:
 a body is closed only if its consumer closes it.

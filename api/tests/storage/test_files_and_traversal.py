@@ -82,14 +82,12 @@ async def test_list_dir_rejects_symlink_escape(tmp_path: Path) -> None:
 async def test_internal_symlink_within_root_is_refused_not_followed(
     tmp_path: Path,
 ) -> None:
-    """Staying inside current/ is not a licence to follow the link (issue #2432).
+    """Staying inside current/ is not a licence to follow the link.
 
-    This test used to assert the opposite -- that a contained intermediate link
-    resolved and the read returned the target's bytes. Containment answers only
-    "does this path leave the root", never "may this path be followed": a symlink
-    is refused at EVERY component, so contained means ``symlink_refused`` rather
-    than allowed. Escaping still outranks it (the test above), which is what keeps
-    the two verdicts in the order Section 6 fixes.
+    Containment answers only "does this path leave the root", never "may this path
+    be followed": a symlink is refused at EVERY component, so contained means
+    ``symlink_refused`` rather than allowed. Escaping still outranks it (the test
+    above), which is what keeps the two verdicts in the order Section 6 fixes.
     """
 
     storage = FsStorage(tmp_path)
@@ -107,10 +105,8 @@ async def test_make_dir_materializes_empty_dir_and_survives_hydrate(
 ) -> None:
     """fs materializes a real empty directory that survives a hydrate round-trip.
 
-    The hydrate tar is built with ``tar.add`` (recursive), which emits directory
-    members, so an empty directory created via ``make_dir`` is preserved in the
-    streamed working set — the fs realization of the empty-dir support (issue
-    #259). Object storage cannot represent an empty dir (see object specifics).
+    The hydrate tar emits directory members, so an empty directory created via
+    ``make_dir`` is preserved in the streamed working set.
     """
 
     storage = FsStorage(tmp_path)
@@ -125,18 +121,15 @@ async def test_make_dir_materializes_empty_dir_and_survives_hydrate(
     assert await storage.list_dir(community, server, RelPath("plugins")) == []
 
 
-# --- a delete racing an in-flight read (issue #2391) -------------------------
-#
-# ``delete_file`` unlinks IN PLACE inside the live snapshot, and the
-# active-reader lease protects the snapshot DIRECTORY, not the files in it — so a
-# DELETE /files racing a download of the same file lands between the stream's
-# existence check and its open. The window is microseconds wide, so it is staged
-# rather than raced: the file is really deleted and ``Path.is_file`` is then
-# pinned to the pre-delete answer, which is exactly what a surviving pre-check
-# would have observed. The stream must report the Port's own NotFoundError; a
-# bare ``FileNotFoundError`` is not translated by the servers seam and reaches
-# the edge as a 500. Pinning ``is_file`` also makes these tests fail again if a
-# check-then-open pre-check is ever reintroduced.
+# A delete racing an in-flight read. ``delete_file`` unlinks IN PLACE inside the
+# live snapshot, and the active-reader lease protects the snapshot DIRECTORY, not
+# the files in it, so a DELETE /files can land between a download's start and its
+# open. The window is microseconds wide, so it is staged rather than raced: the
+# file is really deleted and ``Path.is_file`` is then pinned to the pre-delete
+# answer, which is what an existence pre-check would observe. The stream must
+# report the Port's own NotFoundError; a bare ``FileNotFoundError`` is not
+# translated by the servers seam and reaches the edge as a 500. Pinning
+# ``is_file`` also makes these tests fail if a check-then-open pre-check is added.
 
 
 def _stale_existence(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -145,7 +138,7 @@ def _stale_existence(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Path, "is_file", lambda self, *args, **kwargs: True)
 
 
-# 11 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 11 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(11 * 10 + 30)
 async def test_open_file_stream_delete_racing_the_open_is_not_found(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -162,7 +155,7 @@ async def test_open_file_stream_delete_racing_the_open_is_not_found(
         await drain(stream)
 
 
-# 11 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 11 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(11 * 10 + 30)
 async def test_view_file_stream_delete_racing_the_open_is_not_found(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -184,18 +177,13 @@ async def test_view_file_stream_delete_racing_the_open_is_not_found(
             await drain(stream)
 
 
-# --- a path that names no readable file (issue #2393) ------------------------
-#
-# The ``is_file()`` pre-check the streams above dropped answered False — a plain
-# miss — for four distinct open failures: the path is gone (ENOENT), it names a
-# directory (EISDIR), it is reached through a non-directory (ENOTDIR), and it is a
-# symlink that loops (ELOOP). The open that replaced the pre-check translated by
-# exception TYPE, which covers only the first three: ELOOP has no dedicated
-# ``OSError`` subclass, so it escaped the helper backend-native, and the
-# servers-side seam translates :class:`NotFoundError` only — a 500 on a path
-# ``read_file`` still answers as a clean miss. A self-looping internal symlink is
-# deliverable (the tar upload path extracts with ``filter="data"``, which permits
-# internal relative symlinks), so the translation is errno-filtered instead.
+# A path that names no readable file. These open failures are the plain miss:
+# the path is gone (ENOENT), it names a directory (EISDIR), it is reached through
+# a non-directory (ENOTDIR), or it is a symlink that loops (ELOOP); an over-long
+# component (ENAMETOOLONG) is one too, below. ELOOP has no
+# dedicated ``OSError`` subclass, so the open translates by errno rather than by
+# exception type; the servers-side seam translates :class:`NotFoundError` only, so
+# an untranslated ELOOP would be a 500 on a path ``read_file`` answers as a miss.
 #
 # The filter must stay a filter: EACCES and EIO name a path that DOES exist and
 # must escape as themselves rather than be reported as a missing file.
@@ -230,7 +218,7 @@ def _raised_errno(exc: BaseException) -> int | None:
     """The errno of a failure an operation propagated rather than called a miss.
 
     A transient fault such as EIO propagates as ``StorageUnavailableError`` over
-    the ``OSError`` (issue #3316), and a standing one such as EACCES as itself.
+    the ``OSError``, and a standing one such as EACCES as itself.
     """
 
     fault = exc.__cause__ if isinstance(exc, StorageUnavailableError) else exc
@@ -327,18 +315,14 @@ async def test_open_jar_propagates_a_non_miss_open_failure(
     assert _raised_errno(caught.value) == err
 
 
-# --- a delete racing a NON-streaming read (issue #2394) ----------------------
-#
-# The same check-then-act window the stream helpers shed above survived on the
-# whole-bytes methods: ``read_file`` (is_file then read_bytes), ``backup_size``
-# (is_file then stat) and ``list_dir`` (is_dir then iterdir). The reader lease
-# does not close it -- ``delete_file`` / ``delete_dir`` remove in place, inside
-# the very tree the lease pins -- so a delete landing in the window made the
-# operation raise a bare ``FileNotFoundError``, which the servers seam does not
-# translate (it translates :class:`NotFoundError` only): a measured 500 on
-# ``GET .../files?path=``. Staged the same way as the stream races above: the
-# entry is really removed and the existence predicate is then pinned to the
-# pre-delete answer, which is what a surviving pre-check would have observed.
+# A delete racing a NON-streaming read: ``read_file``, ``backup_size`` and
+# ``list_dir``. The reader lease does not close that window -- ``delete_file`` /
+# ``delete_dir`` remove in place, inside the very tree the lease pins -- and a bare
+# ``FileNotFoundError`` there would reach the servers seam untranslated (it
+# translates :class:`NotFoundError` only), a 500 on ``GET .../files?path=``.
+# Staged the same way as the stream races above: the entry is really removed and
+# the existence predicate is then pinned to the pre-delete answer, which is what
+# an existence pre-check would observe.
 
 
 def _stale_dir_existence(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -347,7 +331,7 @@ def _stale_dir_existence(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Path, "is_dir", lambda self, *args, **kwargs: True)
 
 
-# 11 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 11 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(11 * 10 + 30)
 async def test_read_file_delete_racing_the_read_is_not_found(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -378,7 +362,7 @@ async def test_backup_size_delete_racing_the_stat_is_not_found(
         await storage.backup_size(community, server, key)
 
 
-# 10 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 10 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(10 * 10 + 30)
 async def test_list_dir_delete_racing_the_iterdir_is_not_found(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -394,7 +378,7 @@ async def test_list_dir_delete_racing_the_iterdir_is_not_found(
         await storage.list_dir(community, server, RelPath("d"))
 
 
-# 10 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 10 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(10 * 10 + 30)
 async def test_view_list_dir_delete_racing_the_iterdir_is_not_found(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -414,14 +398,13 @@ async def test_view_list_dir_delete_racing_the_iterdir_is_not_found(
 
 
 async def test_list_dir_on_a_file_path_stays_a_miss(tmp_path: Path) -> None:
-    """Dropping the ``is_dir`` pre-check must not change what listing a FILE answers.
+    """Listing a FILE is the Port's miss, ``directory not found``.
 
     ``iterdir`` on a deleted directory (ENOENT) and ``iterdir`` on a path that is a
-    file (ENOTDIR) are different misses, and the pre-check folded both into the one
-    the Port models: ``directory not found``. The object backend answers a file
-    path the same way (an empty prefix listing under a non-empty sub-key), so the
-    fold is the contract rather than an fs accident — pinned across both backends
-    in ``test_port_contract.py``.
+    file (ENOTDIR) are different errnos, and both are the one miss the Port
+    models. The object backend answers a file path the same way (an empty prefix
+    listing under a non-empty sub-key), so the fold is the contract rather than an
+    fs accident — pinned across both backends in ``test_port_contract.py``.
     """
 
     storage = FsStorage(tmp_path)
@@ -432,17 +415,12 @@ async def test_list_dir_on_a_file_path_stays_a_miss(tmp_path: Path) -> None:
         await storage.list_dir(community, server, RelPath("f"))
 
 
-# --- an over-long path component (issue #2394) ------------------------------
-#
-# ``RelPath`` bounds neither component nor total length, so a name past the
-# filesystem's NAME_MAX is reachable from an ordinary ``?path=`` query. It used to
-# leave every read path as ``OSError(ENAMETOOLONG)`` — ``is_file`` / ``is_dir``
-# RAISE on it rather than answering False — and so reached the edge as a 500 for
-# what is purely a client-supplied bad path (measured on ``GET .../files?path=``).
+# An over-long path component. ``RelPath`` bounds neither component nor total
+# length, and ``is_file`` / ``is_dir`` RAISE ENAMETOOLONG rather than answer False.
 # A component longer than the filesystem allows cannot name an existing file, so
-# the honest answer is the Port's miss; the errno therefore joins the shared
+# the answer is the Port's miss: the errno is in the shared
 # ``_NOT_A_READABLE_FILE`` set, which keeps the read, stream and listing paths
-# agreeing on it instead of diverging.
+# agreeing on it.
 
 _TOO_LONG = "x" * 300  # past NAME_MAX (255) on every mainstream filesystem
 
@@ -466,17 +444,11 @@ async def test_over_long_name_is_a_miss_on_every_read_path(tmp_path: Path) -> No
             await view.list_dir(rel)
 
 
-# --- a delete racing ONE LISTED CHILD (issue #2414) -------------------------
-#
-# #2394 closed the window on the listing TARGET; a second one sat on each listed
-# CHILD. ``Path.iterdir`` drains an ``os.scandir`` into a list before it yields
-# anything, so the listing works from an atomic snapshot of the directory and then
-# describes each name in it — and a name unlinked in between made the describing
-# ``stat`` raise a bare ``FileNotFoundError``, untranslated by the servers seam: a
-# measured 500 on ``GET .../files?path=d&list=true`` for one unlucky delete
-# anywhere in the directory. The entry is now omitted, matching the object backend,
-# whose listing is one ``list_objects`` response a concurrently deleted key simply
-# is not in.
+# A delete racing ONE LISTED CHILD. ``Path.iterdir`` drains an ``os.scandir``
+# into a list before it yields anything, so the listing works from an atomic
+# snapshot of the directory and then describes each name in it. A name unlinked
+# in between is omitted, matching the object backend, whose listing is one
+# ``list_objects`` response a concurrently deleted key simply is not in.
 #
 # Staged as the real race rather than a stubbed predicate: the entry is really
 # unlinked as the snapshot is taken, which IS the window between the snapshot and
@@ -515,8 +487,8 @@ def _rmtree_after_the_snapshot(monkeypatch: pytest.MonkeyPatch, name: str) -> No
 def _child_stat_fails(monkeypatch: pytest.MonkeyPatch, name: str, err: int) -> None:
     """Fail the ``stat`` of one listed child with ``err``, leaving the rest real.
 
-    Patching ``Path.stat`` still intercepts the listing's ``Path.lstat`` (issue
-    #2418) because pathlib implements ``lstat`` as ``stat(follow_symlinks=False)``.
+    Patching ``Path.stat`` still intercepts the listing's ``Path.lstat``
+    because pathlib implements ``lstat`` as ``stat(follow_symlinks=False)``.
     If that delegation ever changes, these tests fail loudly (the injected errno
     never arrives) rather than silently passing, so the coupling is safe to rely on.
     """
@@ -605,7 +577,8 @@ async def test_list_dir_of_a_directory_deleted_after_the_snapshot_is_not_found(
 
     Every child of a ``delete_dir``'d directory vanishes at once, so omitting them
     all would answer ``[]`` — "this directory exists and is empty" — for a
-    directory that is gone, contradicting the miss #2394 pinned. The object
+    directory that is gone, contradicting the miss
+    ``test_list_dir_delete_racing_the_iterdir_is_not_found`` pins. The object
     backend answers a prefix with no members the same way: ``directory not found``.
     """
 
@@ -646,21 +619,16 @@ async def test_list_dir_of_an_empty_directory_is_still_empty(tmp_path: Path) -> 
     assert await storage.list_dir(community, server, RelPath("d")) == []
 
 
-# --- a listed child that is a SYMLINK (issue #2418) --------------------------
+# A listed child that is a SYMLINK. A listing describes the link itself
+# (``lstat``), never its target, so a dangling link and a link loop, real dirents
+# ``ls`` shows, are each described as what it is, a link, with ``is_dir=False``
+# and the link's own size (the target string's length). A target-following
+# ``stat`` would fail on both (ENOENT, ELOOP).
 #
-# A listing describes the link itself (``lstat``), never its target. Two children
-# cannot be described by a target-following ``stat`` at all — a dangling link
-# (ENOENT, which #2414's vanished-child rule then silently omitted) and a link
-# loop (ELOOP, which escaped untranslated and 500'd the whole listing) — yet both
-# are real dirents ``ls`` shows and neither vanished. ``lstat`` succeeds on both,
-# so they need no special case: each is described as what it is, a link, with
-# ``is_dir=False`` and the link's own size (the target string's length).
-#
-# This is the contract the Worker's running-server listing already ships and pins
-# (``unix.Fstatat(..., AT_SYMLINK_NOFOLLOW)`` in ``instancemanager.go``), so the
-# at-rest and running browsers now describe the same entry the same way — which
-# is what ``FileEntry`` in the control-plane proto already claims. A link to a
-# DIRECTORY is therefore reported as a file too; that is the accepted trade.
+# The Worker's running-server listing also describes the entry without following
+# it (``unix.Fstatat(..., AT_SYMLINK_NOFOLLOW)`` in ``instancemanager.go``). A
+# link to a DIRECTORY is therefore listed with ``is_dir=False``; that is the
+# accepted trade.
 
 
 async def test_list_dir_describes_a_dangling_symlink_as_the_link(
@@ -758,21 +726,13 @@ async def test_view_list_dir_does_not_follow_a_symlink_to_a_directory(
     assert alias.size == len("../real")
 
 
-# --- LISTING a symlink dirent by its own path (issue #2426) -----------------
-#
-# Describing the link left one resolution still following it: the parent listing
-# called ``alias`` a file, while ``list_dir("alias")`` realpathed the leaf and
-# listed the TARGET's children. Both answers met inside ONE request — the
-# download endpoint picks the single-file or the directory-zip branch from a
-# ``list_dir`` probe on the entry's own path — so a download zipped a subtree for
-# an entry the file browser draws as a file.
-#
-# The listing therefore resolves the way every other read already does: a symlink
-# component is refused, and containment still runs first, so an escaping link stays
-# a PathTraversalError. The refusal was the Port's own MISS when it landed; issue
-# #2432 moved it to the modelled ``SymlinkRefusedError`` -- 422 ``symlink_refused``
-# at the edge -- so a listing that shows the entry and a click that refuses it stop
-# contradicting each other, and say the same sentence at rest and while running.
+# LISTING a symlink dirent by its own path. The parent listing calls ``alias`` a
+# file, and the download endpoint picks the single-file or the directory-zip
+# branch from a ``list_dir`` probe on the entry's own path, so that probe must
+# not list the link's TARGET. The listing resolves the way every other read does:
+# a symlink component is the modelled ``SymlinkRefusedError`` (422
+# ``symlink_refused`` at the edge), and containment still runs first, so an
+# escaping link stays a PathTraversalError.
 
 
 async def test_list_dir_of_a_symlink_to_a_directory_is_refused(
@@ -790,8 +750,8 @@ async def test_list_dir_of_a_symlink_to_a_directory_is_refused(
 
     listed = next(entry for entry in entries if entry.name == "alias")
     assert listed.is_dir is False  # the parent's answer
-    # and the same answer by the link's own path (issue #2432: the refusal, not a
-    # miss -- the entry is right there in the listing above)
+    # and the same answer by the link's own path: the refusal, not a
+    # miss -- the entry is right there in the listing above
     with pytest.raises(SymlinkRefusedError):
         await storage.list_dir(community, server, RelPath("alias"))
 
@@ -817,12 +777,10 @@ async def test_view_list_dir_of_a_symlink_to_a_directory_is_refused(
 async def test_listing_through_an_intermediate_symlink_is_refused(
     tmp_path: Path,
 ) -> None:
-    """A directory reached THROUGH a link no longer lists either (issue #2432).
+    """A directory reached THROUGH a link does not list either.
 
-    This test used to assert that ``alias/inner`` listed the target's children,
-    because only the leaf was refused. That split rule meant every probe had to
-    know which half applied to it; the listing now refuses a link at any
-    component, exactly as the Worker's running-server listing already does.
+    The listing refuses a link at any component, as the Worker's running-server
+    listing does.
     """
 
     storage = FsStorage(tmp_path)
@@ -835,18 +793,13 @@ async def test_listing_through_an_intermediate_symlink_is_refused(
         await storage.list_dir(community, server, RelPath("alias/inner"))
 
 
-# --- the OCCUPIED-NAME question (issue #2426 review) ------------------------
+# The OCCUPIED-NAME question. A rename's never-clobber pre-check asks whether a
+# name is taken. It cannot be composed out of the read methods: a symlink dirent
+# answers neither a read nor a listing, yet it occupies its name, and a rename
+# that believed otherwise would land on whatever the link points at.
 #
-# A rename's never-clobber pre-check asks whether a name is taken. It cannot be
-# composed out of the read methods, because the whole point of the two rules
-# above is that a symlink dirent answers neither a read nor a listing -- yet it
-# very much occupies its name, and a rename that believed otherwise would land on
-# whatever the link points at. Nor can it be answered from the PARENT listing:
-# the parent may itself be a link, whose listing is that same miss, while the
-# path still resolves through it.
-#
-# ``path_exists`` therefore resolves exactly as a read does -- intermediate
-# components followed, the leaf described as itself, containment first.
+# ``path_exists`` therefore resolves as a read does, but describes the leaf as
+# itself: a link in the parent chain is refused, and containment runs first.
 
 
 async def test_a_symlink_occupies_its_name_although_nothing_can_read_it(
@@ -868,15 +821,11 @@ async def test_a_symlink_occupies_its_name_although_nothing_can_read_it(
 async def test_a_name_under_a_symlink_parent_is_refused_not_probed(
     tmp_path: Path,
 ) -> None:
-    """The probe stops following the parent chain too (issue #2432).
+    """The probe refuses a link in the parent chain, as every read does.
 
-    This test used to assert that ``alias/inner`` was reported OCCUPIED, and the
-    justification was that the read paths resolved it to the real file — so a
-    pre-check calling the name free would have let a rename overwrite it. Once no
-    read follows an intermediate link that rationale dissolves with it: nothing can
-    reach the name any more, so nothing has to be protected from clobbering it, and
-    the probe answers the same refusal every read does. Never-clobber is preserved
-    by the rename's own resolve refusing the same path, not by this probe.
+    Nothing can reach a name below a link, so nothing has to be protected from
+    clobbering it: never-clobber rests on the rename's own resolve refusing the
+    same path, not on this probe.
 
     The LEAF stays described as itself (the test above): a link occupies its name.
     """
@@ -908,16 +857,14 @@ async def test_path_exists_of_an_escaping_symlink_is_still_a_traversal_refusal(
         await storage.path_exists(community, server, RelPath("escape"))
 
 
-# --- a MUTATION reached through a symlink parent (issue #2432) ---------------
+# A MUTATION reached through a symlink parent. One resolve rule for every Port
+# operation, mutations included: a mutation that followed an intermediate link
+# would edit, move or destroy something no read can reach and no listing
+# describes, through a name the browser draws under a different parent. So the
+# parent chain refuses for a mutation exactly as it does for a read.
 #
-# One resolve rule for every Port operation, mutations included: a mutation that
-# still followed an intermediate link would edit, move or destroy something no read
-# can reach and no listing describes, through a name the browser draws under a
-# different parent. So the parent chain refuses for a mutation exactly as it does
-# for a read.
-#
-# What a mutation does with a link as its LEAF is deliberately untouched here and
-# stays #2429's question, so these plant the link strictly ABOVE the leaf.
+# What a mutation does with a link as its LEAF is the next tests' question, so
+# these plant the link strictly ABOVE the leaf.
 
 
 async def test_mutations_under_a_symlink_parent_are_refused(tmp_path: Path) -> None:
@@ -949,14 +896,13 @@ async def test_mutations_under_a_symlink_parent_are_refused(tmp_path: Path) -> N
     assert (live / "g").read_bytes() == b"G"
 
 
-# --- a MUTATION on a symlink LEAF dirent (issue #2429) ----------------------
-#
-# The listing describes the dirent, so the mutation surface must act on the
-# dirent too. A symlink dirent supports exactly two operations -- being listed
-# and being deleted; every other mutation refuses. delete unlinks the LINK
-# (never the target it points at) and captures no version (a link has no
-# Port-readable content to retain); write / rename-source / make_dir refuse;
-# delete_dir misses (a link is never a directory dirent); retain is a no-op.
+# A MUTATION on a symlink LEAF dirent. The listing describes the dirent, so the
+# mutation surface must act on the dirent too. A symlink dirent supports exactly
+# two operations -- being listed and being deleted; every other mutation refuses.
+# delete unlinks the LINK (never the target it points at) and captures no version
+# (a link has no Port-readable content to retain); write / rename-source /
+# make_dir refuse; delete_dir misses (a link is never a directory dirent); retain
+# is a no-op.
 
 
 async def test_delete_file_unlinks_a_working_link_and_keeps_its_target(
@@ -984,7 +930,7 @@ async def test_delete_file_unlinks_a_working_link_and_keeps_its_target(
 
 
 async def test_delete_file_unlinks_a_dangling_link(tmp_path: Path) -> None:
-    """A now-visible broken link is removable rather than a 404 (issue #2429)."""
+    """A visible broken link is removable rather than a 404."""
 
     storage = FsStorage(tmp_path)
     community, server = new_scope()
@@ -1125,7 +1071,7 @@ async def test_retain_file_version_on_a_link_is_a_no_op(tmp_path: Path) -> None:
 async def test_a_leaf_link_occupies_its_name_so_a_rename_dest_never_clobbers(
     tmp_path: Path,
 ) -> None:
-    """The never-clobber probe reports a link's name occupied (issue #2429).
+    """The never-clobber probe reports a link's name occupied.
 
     A rename destination is refused at the route by ``path_exists``; that a leaf
     link -- working or dangling -- is reported occupied is what keeps a rename
@@ -1143,27 +1089,16 @@ async def test_a_leaf_link_occupies_its_name_so_a_rename_dest_never_clobbers(
     assert await storage.path_exists(community, server, RelPath("broken"))
 
 
-# --- READING a symlink dirent (issue #2418 review) --------------------------
-#
-# Describing the link rather than its target split the listing from the read: the
-# listing sized the LINK while the read still followed it to the target. That is
-# not cosmetic. ``DownloadFile.file_size`` hands the parent listing's size
-# straight to a ``Content-Length`` header while the body comes from the stream, so
-# a 7-byte header over a 1000-byte body is a protocol abort or a silent
-# truncation; and the search's per-file memory cap gates on the same listed size,
-# so a link to a multi-GiB file slipped under the cap and was read whole.
-#
-# An at-rest read of a symlink dirent is therefore REFUSED. One rule closes both,
-# and it is the same convergence that decided the listing: the Worker already
-# refuses to follow a symlink on read, #2393 already answers a dangling link and a
-# loop as a miss on this very path, and a working set cannot legitimately contain
-# a symlink anyway (uploads refuse symlink members, the Worker's snapshot tar
-# skips them, hydrate rejects them).
-#
-# The refusal landed as the Port's own MISS and became the modelled
-# ``SymlinkRefusedError`` in #2432: a miss told the operator a file was gone while
-# the listing right above it showed the entry, whereas the refusal is the same 422
-# ``symlink_refused`` sentence the running-server browser already shows.
+# READING a symlink dirent. The listing sizes the LINK, not its target, so a
+# read that followed the link would contradict it: ``DownloadFile.file_size``
+# hands the parent listing's size to a ``Content-Length`` header while the body
+# comes from the stream, and the search's per-file memory cap gates on the same
+# listed size. An at-rest read of a symlink dirent is therefore refused, the
+# modelled ``SymlinkRefusedError``: the same 422 ``symlink_refused`` the
+# running-server browser shows, since the Worker refuses to follow a symlink on
+# read. A working set cannot legitimately contain a symlink anyway (uploads
+# refuse symlink members, the Worker's snapshot tar skips them, hydrate rejects
+# them).
 #
 # The resolution of the working-set root is never in question: ``current`` IS a
 # symlink (``current -> snapshots/<id>``), but ``_current_dir`` readlinks it and
@@ -1216,10 +1151,9 @@ async def test_view_file_stream_of_a_symlink_is_refused(tmp_path: Path) -> None:
 async def test_reading_a_dangling_symlink_is_refused_not_missed(
     tmp_path: Path,
 ) -> None:
-    """A dangling link is a link, so it gets the link answer (issue #2432).
+    """A dangling link is a link, so it gets the link answer.
 
-    Its answer moves with every other leaf link's: it used to be the miss, and the
-    miss is exactly what made a visible-but-broken entry read as "not there". The
+    The miss would make a visible-but-broken entry read as "not there". The
     Worker answers it the same way (its ``O_NOFOLLOW`` open reports ELOOP on a
     dangling link too, not ENOENT), so at rest and running agree here as well.
     """
@@ -1257,13 +1191,10 @@ async def test_reading_an_escaping_symlink_is_still_a_traversal_refusal(
 async def test_reading_through_an_intermediate_symlink_is_refused(
     tmp_path: Path,
 ) -> None:
-    """Every read path refuses an intermediate link, not just the leaf (#2432).
+    """Every read path refuses an intermediate link, not just the leaf.
 
-    This test used to assert that ``alias/data`` streamed the real bytes, on the
-    grounds that the listing showing ``data`` sized it truthfully. What it left was
-    one request answering the same ``?path=alias/data`` with the real bytes at rest
-    and 422 ``symlink_refused`` while running -- the Worker refuses at every
-    component. The at-rest paths were the outlier, so all three converge here.
+    The Worker refuses a link at every component while the server runs, so the
+    same ``?path=alias/data`` gets 422 ``symlink_refused`` at rest too.
     """
 
     storage = FsStorage(tmp_path)
@@ -1286,10 +1217,10 @@ def test_version_ids_sort_chronologically_across_time_low_wrap(
 ) -> None:
     """Lexicographic order of version ids must equal creation order (Section 5).
 
-    The old uuid1 scheme keyed on ``time_low`` (the low 32 bits of the 100ns
-    timestamp), which wraps roughly every 429 s; ids minted across a wrap sorted
-    out of creation order. Mint ids across timestamps that span such a wrap and
-    confirm the new nanosecond-prefixed id sorts chronologically.
+    A ``uuid1``'s ``time_low`` (the low 32 bits of the 100ns timestamp) wraps
+    roughly every 429 s, so ids keyed on it sort out of creation order across a
+    wrap. Mint ids across timestamps that span such a wrap and confirm the
+    nanosecond-prefixed id sorts chronologically.
     """
 
     wrap_ns = (1 << 32) * 100  # one uuid1 time_low period, in nanoseconds
@@ -1303,7 +1234,7 @@ def test_version_ids_sort_chronologically_across_time_low_wrap(
     assert sorted(ids) == ids  # lexicographic order == creation order
 
 
-# 30 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 30 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(30 * 10 + 30)
 async def test_retention_prunes_the_oldest_version(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1336,9 +1267,9 @@ async def test_retention_prunes_the_oldest_version(
 def test_restore_extract_leaves_a_write_fault_as_it_is(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Only ENAMETOOLONG is taken for a member the store cannot hold (issue
-    #3931): a disk that refuses the write says nothing about the archive, and
-    reaches the caller as itself."""
+    """Only ENAMETOOLONG is taken for a member the store cannot hold: a disk that
+    refuses the write says nothing about the archive, and reaches the caller as
+    itself."""
 
     archive = tmp_path / "backup.tar.gz"
     info = tarfile.TarInfo(name="a.txt")
@@ -1364,9 +1295,8 @@ def test_restore_extract_preserves_file_mode_and_mtime(tmp_path: Path) -> None:
     """Streaming a member body out by hand still restores its mode and mtime.
 
     The size-bounded restore extraction writes file bodies via a plain ``open`` /
-    ``write`` loop instead of ``extractall``, which would otherwise drop the member
-    metadata; the mode/mtime are reapplied from the data-filter-sanitized member so
-    a restored file keeps the parity ``extractall(filter="data")`` gave before (#287).
+    ``write`` loop instead of ``tar.extract``, so the mode/mtime are reapplied from
+    the data-filter-sanitized member, as ``tar.extract(filter="data")`` sets them.
     """
 
     archive = tmp_path / "backup.tar.gz"
@@ -1390,16 +1320,12 @@ def test_restore_extract_preserves_file_mode_and_mtime(tmp_path: Path) -> None:
     assert int(stat.st_mtime) == mtime
 
 
-# --- a mutation's raw fs errnos become storage-domain outcomes (issue #2433) ---
-#
-# The read paths already model an over-long name as a miss (#2394); the MUTATIONS
-# leaked the raw errno as a 500. ``RelPath`` bounds no length, so every case below
-# is reachable from an ordinary client request (a long name pasted into a rename
-# dialog). The vocabulary the mutation side maps onto:
+# A mutation's raw fs errnos become storage-domain outcomes. ``RelPath`` bounds
+# no length. The vocabulary the mutation side maps onto:
 #   over-long DESTINATION / component  -> NameTooLongError  (422 at the edge)
 #   over-long SOURCE (delete, rename-from) -> NotFoundError (404, matching reads)
 #   a non-directory occupying a needed parent / target -> PathOccupiedError (409),
-#   pinned on both backends in test_port_contract.py (issues #4318, #4324)
+#   pinned on both backends in test_port_contract.py
 
 
 async def test_over_long_destination_on_a_mutation_is_name_too_long(
@@ -1443,14 +1369,12 @@ async def test_over_long_source_on_a_mutation_is_a_miss(tmp_path: Path) -> None:
 async def test_retain_file_version_of_an_over_long_source_is_a_silent_no_op(
     tmp_path: Path,
 ) -> None:
-    """An over-long retain source names nothing to retain, so it is a no-op (#2433).
+    """An over-long retain source names nothing to retain, so it is a no-op.
 
     ``retain_file_version``'s contract already makes a missing file a no-op; an
     over-long name is the same miss. It shares the ``_existing_file`` precheck the
     other over-long SOURCES use, so it returns silently rather than raising the bare
-    ENAMETOOLONG ``Path.is_file`` throws (which would reach the edge as a 500). This
-    pins that no-op: against the pre-fix code the ``retain_file_version`` call raises
-    ENAMETOOLONG here instead of returning.
+    ENAMETOOLONG ``Path.is_file`` throws (which would reach the edge as a 500).
     """
 
     storage = FsStorage(tmp_path)
@@ -1464,7 +1388,7 @@ async def test_retain_file_version_of_an_over_long_source_is_a_silent_no_op(
 
 
 async def test_subtree_extent_does_not_follow_a_symlink(tmp_path: Path) -> None:
-    """A link below the directory is a name, not a way in (issue #3973).
+    """A link below the directory is a name, not a way in.
 
     A link to an ancestor would make a walk that follows it endless.
     """
@@ -1484,7 +1408,7 @@ async def test_subtree_extent_does_not_follow_a_symlink(tmp_path: Path) -> None:
 async def test_subtree_extent_leaves_out_a_directory_that_vanishes_under_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replaced_by: str
 ) -> None:
-    """A directory gone, or no longer one, between its listing and its open (#3973).
+    """A directory gone, or no longer one, between its listing and its open.
 
     It is measured as the name it was listed under, and nothing below it is, as a
     listing leaves out a child that vanishes.

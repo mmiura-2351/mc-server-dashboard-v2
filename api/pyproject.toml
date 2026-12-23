@@ -291,7 +291,7 @@ source_modules = [
 ]
 forbidden_modules = ["mc_server_dashboard_api.core.adapters"]
 
-# Domain and application import no other context (ARCHITECTURE.md 2.2):
+# Domain and application import no other context (DEVELOPMENT.md Section 5):
 # the own-quadrant half is the two contracts above, this one states the
 # cross-context half. At the domain/application layer core is a bounded context
 # like the rest, not a shared kernel the others may reach into — every sibling

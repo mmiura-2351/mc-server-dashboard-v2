@@ -32,9 +32,9 @@ class PathTraversalError(StorageError):
 
 
 class PathIsADirectoryError(PathTraversalError):
-    """A ``write_file`` target names a directory (issue #4608).
+    """A ``write_file`` target names a directory.
 
-    Both backends refuse to write file bytes over a directory (issue #542): the fs
+    Both backends refuse to write file bytes over a directory: the fs
     adapter finds a directory at the name, the object adapter finds keys under the
     name's prefix. A subclass of :class:`PathTraversalError`, so every caller that
     refuses it as an invalid path still does; the servers seam names it apart so
@@ -43,7 +43,7 @@ class PathIsADirectoryError(PathTraversalError):
 
 
 class SymlinkRefusedError(StorageError):
-    """A ``rel_path`` resolves through a symlink at some component (issue #2432).
+    """A ``rel_path`` resolves through a symlink at some component.
 
     A symlink in a working set is unsupported, full stop, including at rest: it can
     only get there out of band (an operator over SSH), because uploads refuse
@@ -65,11 +65,11 @@ class SymlinkRefusedError(StorageError):
 
 
 class NameTooLongError(StorageError):
-    """A mutation's DESTINATION name exceeds what the backend can name (issue #2433).
+    """A mutation's DESTINATION name exceeds what the backend can name.
 
     ``RelPath`` bounds neither component nor total length, so a name past the fs
     ``NAME_MAX`` arrives from an ordinary client request. A read models such a name
-    as a miss (a name that long can hold nothing, #2394), but a mutation's is not a
+    as a miss (a name that long can hold nothing), but a mutation's is not a
     miss — the name the caller GAVE cannot be created — so it is a client error: the
     seam maps it to :class:`~...servers.domain.errors.InvalidFilePathError` (422,
     reason ``name_too_long``) rather than the read side's 404.
@@ -86,25 +86,24 @@ class NameTooLongError(StorageError):
 
 
 class PathOccupiedError(StorageError):
-    """An existing entry occupies a path component a mutation needs (issue #2433).
+    """An existing entry occupies a path component a mutation needs.
 
     ``make_dir`` / ``write_file`` / a rename destination has to create or descend
     through a directory, but a regular file already sits at that name (``EEXIST`` on
     the target, ``ENOTDIR`` on an ancestor). A file rename whose destination is a
-    directory is the same case (``EISDIR``, issue #4351), and so is a directory
-    rename onto any existing entry, a directory included (issue #3030). The raw
-    errno used to escape as a 500; it is a conflict — something is in the way —
-    so the seam maps it to
+    directory is the same case (``EISDIR``), and so is a directory rename onto
+    any existing entry, a directory included. It is a conflict — something is in
+    the way — so the seam maps it to
     :class:`~...servers.domain.errors.FileAlreadyExistsError` (409), matching
     the never-clobber 409 a rename onto an existing destination already returns.
 
     Object storage has no real directories — a directory is only the shared
     key-prefix of its files (STORAGE.md Section 7.3) — so the object adapter checks
     for itself: it raises this for a file key at a component the mutation needs as
-    a directory (issues #4318, #4324), and for a file rename onto a name that is
-    such a prefix (issue #4351). Either would otherwise leave the name as both a
-    file and a directory. It raises this as well for a directory rename onto such
-    a prefix, which its copy loop would otherwise merge into (issue #3030).
+    a directory, and for a file rename onto a name that is such a prefix. Either
+    would otherwise leave the name as both a file and a directory. It raises this
+    as well for a directory rename onto such a prefix, which its copy loop would
+    otherwise merge into.
     """
 
 
@@ -122,19 +121,19 @@ class FileTooLargeToReadError(StorageError):
     :meth:`~.port.FileStore.read_file` and
     :meth:`~.port.FileVersionStore.read_file_version` raise it, given
     ``max_bytes``, from the size the backend reports for the file (an fs
-    ``fstat``, an object ``HEAD``), before any byte of it is read (issue #5044).
+    ``fstat``, an object ``HEAD``), before any byte of it is read.
     An object read also refuses once its ``GET`` delivers more than
     ``max_bytes``, since a write can replace the object between the two.
     """
 
 
 class StorageUnavailableError(StorageError):
-    """A storage backend failed or was unreachable during an operation (#2555).
+    """A storage backend failed or was unreachable during an operation.
 
     The backend-agnostic "the store is unavailable, retry" outcome: a transient
     fault that a retry can plausibly clear, as opposed to a missing key, a corrupt
     working set, or a standing misconfiguration. The servers backup seam maps it to
-    ``503 storage_unavailable`` (issue #2378), so both storage backends produce the
+    ``503 storage_unavailable``, so both storage backends produce the
     identical wire response for the identical fault.
 
     Each backend raises it at its own adapter boundary from the fault vocabulary it
@@ -146,20 +145,20 @@ class StorageUnavailableError(StorageError):
 
 
 class ObjectStoreUnavailableError(StorageUnavailableError):
-    """The object-store backend failed or was unreachable during an operation (#2270).
+    """The object-store backend failed or was unreachable during an operation.
 
     Raised at the object-client adapter boundary when the S3 client surfaces a
     transport failure or a backend service error that is not one of the modelled
     storage outcomes (a missing key, a corrupt working set, an incomplete transfer):
     a ``botocore`` ``ClientError`` such as SeaweedFS's HTTP 500 ``InternalError`` on
-    ``UploadPart`` (the 2026-07-23 incident), or a connection/timeout transport error
+    ``UploadPart``, or a connection/timeout transport error
     (``EndpointConnectionError``, ``ConnectTimeoutError``, ``ReadTimeoutError``, ...).
 
     Raised on the READ operations too — ``get_object`` at request initiation,
-    ``head_object``, ``list_objects``, ``copy_object`` (issue #2376) — not only on the
-    writes. Reads and writes apply one rule: only a backend 5xx or a transport
-    failure, so a 403 ``AccessDenied`` keeps its own semantics instead of reading as a
-    retryable outage (issue #4817).
+    ``head_object``, ``list_objects``, ``copy_object`` — not only on the writes.
+    Reads and writes apply one rule: only a backend 5xx or a transport failure, so a
+    403 ``AccessDenied`` keeps its own semantics instead of reading as a retryable
+    outage.
 
     Translating it here keeps the raw third-party ``botocore`` type from crossing the
     Storage Port boundary, so callers receive a typed, categorizable storage error
@@ -169,7 +168,7 @@ class ObjectStoreUnavailableError(StorageUnavailableError):
 
 
 class StorageUnreachableError(StorageUnavailableError):
-    """The store gave no answer at all, so it is not one object failing (#3871).
+    """The store gave no answer at all, so it is not one object failing.
 
     The narrower half of :class:`StorageUnavailableError`. A store that answered,
     with a fault of its own or a refusal, may well serve the next object; one that
@@ -184,7 +183,7 @@ class StorageUnreachableError(StorageUnavailableError):
 
 
 class ObjectStoreUnreachableError(ObjectStoreUnavailableError, StorageUnreachableError):
-    """The object store gave no HTTP response at all (#3871).
+    """The object store gave no HTTP response at all.
 
     Raised by the object client for a transport failure (connection refused, a
     connect or read timeout, a dropped connection) once botocore's own retries are
@@ -197,7 +196,7 @@ class ObjectStoreUnreachableError(ObjectStoreUnavailableError, StorageUnreachabl
 
 
 class ObjectKeyUnencodableError(StorageError):
-    """An object key that is not UTF-8, so no request can carry it (issue #4503).
+    """An object key that is not UTF-8, so no request can carry it.
 
     botocore encodes a key as UTF-8 while it builds the request, so a key holding
     a surrogate escape (a name byte that is not UTF-8) raises ``UnicodeEncodeError``
@@ -211,22 +210,21 @@ class ObjectKeyUnencodableError(StorageError):
 
 
 class ArchiveUnreadableError(StorageError):
-    """A stored backup archive's bytes could not be read back in full (issue #2371).
+    """A stored backup archive's bytes could not be read back in full.
 
     Raised by the object backend's ``check_backup_health`` readability probe when
     streaming the stored object end to end does not reproduce a complete archive:
     the delivered byte count disagrees with the length ``HEAD`` declares, the gzip
     stream never reaches its trailer, or the trailer's CRC32/ISIZE no longer
     describes the payload (silent bit-rot). Such a backup is unrestorable — the
-    same read path backs restore — so the sweep quarantines it.
+    same read path backs restore — so the sweep marks it unreadable.
 
     Also raised wherever an archive is extracted — ``restore_backup`` on both
     backends and the fs ``check_backup_health`` — when its bytes do not read back
-    as a gzip-compressed tar: truncated, or damaged gzip / tar framing (issue
-    #3230). Both backends raise it as well for an archive that reads but holds
-    a member its extraction refuses — an unsafe path (issue #3237), or on the fs
-    backend a link (issue #3371): nothing can be restored from that either,
-    override or not.
+    as a gzip-compressed tar: truncated, or damaged gzip / tar framing. Both
+    backends raise it as well for an archive that reads but holds a member its
+    extraction refuses — a link or special member, or an unsafe path: nothing can
+    be restored from that either, override or not.
 
     Deliberately distinct from :class:`IntegrityCheckError` ("the archived world is
     structurally corrupt") and from :class:`ObjectStoreUnavailableError` ("the store
@@ -236,7 +234,7 @@ class ArchiveUnreadableError(StorageError):
 
 
 class ArchivePropertiesTooLargeError(ArchiveUnreadableError):
-    """A backup archive holds a root ``server.properties`` past 4 MiB (issue #5065).
+    """A backup archive holds a root ``server.properties`` past 4 MiB.
 
     The member rule refuses it (``archive_member.is_oversized_root_properties``),
     on both backends, in restore and the health probe. It is an
@@ -252,17 +250,16 @@ class ArchiveTooLargeError(StorageError):
     The compressed archive body is bounded on the way in, but a gzip member can
     expand ~1000x; restore extraction counts the cumulative DECOMPRESSED bytes and
     refuses an archive that exceeds the adapter's ``max_restore_bytes`` before it
-    can fill the disk (gzip-bomb defence, issue #287). A member whose header
+    can fill the disk (gzip-bomb defence). A member whose header
     under-reports its size cannot slip past, but not because the bound counts
     actual bytes: ``tarfile`` never delivers more of a member than the size it
     parsed (for a GNU sparse member, the declared real size), so the bytes after
     that are read as the next header, not as the member's data. The bound
-    counts every byte of the decompressed stream, as the upload gate does
-    (issue #3859), so ``create_backup_from_current`` raises it too, for a working
-    set whose archive would be past the cap: it writes no backup that could not
-    be restored or uploaded again. It raises it as well for a working set whose
-    archive would hold more members than the backup upload gate's entry cap
-    (issue #3932).
+    counts every byte of the decompressed stream, as the upload gate does, so
+    ``create_backup_from_current`` raises it too, for a working set whose archive
+    would be past the cap: it writes no backup that could not be restored or
+    uploaded again. It raises it as well for a working set whose archive would
+    hold more members than the backup upload gate's entry cap.
     """
 
 
@@ -289,7 +286,7 @@ class SnapshotHandleError(StorageError):
 
 
 class StaleGenerationError(StorageError):
-    """The store advanced past the publisher's base during the upload window (#899).
+    """The store advanced past the publisher's base during the upload window.
 
     The data-plane publish guard evaluates the base-generation claim ONCE, before
     the (multi-minute) upload stream. ``commit_snapshot`` re-checks it: if the
@@ -317,14 +314,14 @@ class StaleGenerationError(StorageError):
 
 
 class PrunedStoreError(StaleGenerationError):
-    """A commit was refused because a concurrent delete pruned the store (#921).
+    """A commit was refused because a concurrent delete pruned the store.
 
     A specialization of :class:`StaleGenerationError` for the one stale outcome
     that is not an ordinary advance: the generation moved past the commit's
     ``expected_base`` AND the store no longer has a live snapshot pointer. A publish,
     a restore and an edit all leave the pointer in place; only the delete-retention
-    prune (``prune_to_final_snapshot``, issues #777/#1704) advances the generation
-    while removing it (#3434), so that pair is the unambiguous signature of a
+    prune (``prune_to_final_snapshot``) advances the generation while removing it,
+    so that pair is the unambiguous signature of a
     concurrent delete/prune that ran under the per-server lock during the upload
     window — the working set was deleted, not superseded.
 
@@ -336,7 +333,7 @@ class PrunedStoreError(StaleGenerationError):
 
 
 class PublisherFencedError(StorageError):
-    """The commit's publisher fence refused the publish (issue #3544).
+    """The commit's publisher fence refused the publish.
 
     ``commit_snapshot`` awaits the caller's fence under the per-server lock,
     immediately before the publish. A refusal means the publisher may no longer
@@ -346,7 +343,7 @@ class PublisherFencedError(StorageError):
 
 
 class RestorePartiallyPublishedError(StorageError):
-    """A restore published the backup, then a later step inside it failed (#3564).
+    """A restore published the backup, then a later step inside it failed.
 
     ``restore_backup`` flipped ``current`` onto the restored working set, and the
     call then failed before returning: on fs the directory fsync that makes the
@@ -368,7 +365,7 @@ class RestorePartiallyPublishedError(StorageError):
 
 
 class RestorePublicationUnknownError(StorageError):
-    """A restore's flip failed, and whether it published is unknown (issue #3564).
+    """A restore's flip failed, and whether it published is unknown.
 
     The flip raised, and no read could confirm what ``current`` names: on the
     object backend every pointer re-read failed after a failed pointer write; on
@@ -388,14 +385,14 @@ class RestorePublicationUnknownError(StorageError):
 
 
 class IntegrityCheckError(StorageError):
-    """A working set failed the structural ``.mca`` integrity gate (issue #739).
+    """A working set failed the structural ``.mca`` integrity gate.
 
     The authoritative-create direction is fail-closed: before a snapshot is
     published and before a backup archive is written, the staged/current working
-    set is walked for structurally corrupt region files (issue #738). Any corrupt
-    ``.mca`` refuses the operation so a crash-corrupted world cannot poison the
-    published snapshot or a new backup; the prior ``current`` is left untouched
-    (STORAGE.md, #703 last-known-good retention).
+    set is walked for structurally corrupt region files. Any corrupt ``.mca``
+    refuses the operation so a crash-corrupted world cannot poison the published
+    snapshot or a new backup; the prior ``current`` is left untouched
+    (last-known-good).
 
     Carries the structured :class:`~...integrity.region.WorkingSetReport` so a
     caller can surface *why* — the corrupt-file count and per-file reason codes.
@@ -410,9 +407,9 @@ class IntegrityCheckError(StorageError):
 
 
 class MissingRegionsError(StorageError):
-    """A publish would drop SOME-but-not-ALL region files of a live dimension (#854).
+    """A publish would drop SOME-but-not-ALL region files of a live dimension.
 
-    The structural ``.mca`` gates (#739/#749) validate only files that EXIST, so a
+    The structural ``.mca`` gates validate only files that EXIST, so a
     vanished region file is structurally valid absence: it publishes/restores fine
     and Minecraft silently regenerates the chunks. This gate compares the staged
     region-file set against the prior ``current/`` set per region-bearing directory
@@ -420,9 +417,9 @@ class MissingRegionsError(StorageError):
     them (the partial-loss corruption signature). A directory whose regions are ALL
     gone is a legitimate full-dimension/world delete and is allowed — so deleting a
     dimension is the documented override path for an intentional shrink; only a
-    partial loss is refused, leaving ``current`` untouched (last-known-good, #703).
+    partial loss is refused, leaving ``current`` untouched (last-known-good).
 
-    Only a snapshot commit is gated. A backup restore is not (issue #3446): it is an
+    Only a snapshot commit is gated. A backup restore is not: it is an
     operator-chosen rollback to a complete backup, which legitimately holds fewer
     regions than the world it replaces.
 

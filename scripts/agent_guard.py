@@ -70,6 +70,42 @@ from pathlib import Path
 
 APPROVED = "approved"
 LABEL_FLAGS = ("--label", "-l", "--add-label")
+# The flags of ``gh issue|pr create|edit`` that take a value, in gh 2.45. None of
+# them stands alone in another of these commands, and gh refuses a flag that its
+# command does not have, so one list serves all four. Every other flag stands
+# alone.
+ISSUE_VALUE_FLAGS = LABEL_FLAGS + (
+    "-R",
+    "--repo",
+    "-t",
+    "--title",
+    "-b",
+    "--body",
+    "-F",
+    "--body-file",
+    "-a",
+    "--assignee",
+    "-p",
+    "--project",
+    "-m",
+    "--milestone",
+    "-T",
+    "--template",
+    "--recover",
+    "-B",
+    "--base",
+    "-H",
+    "--head",
+    "-r",
+    "--reviewer",
+    "--add-assignee",
+    "--remove-assignee",
+    "--remove-label",
+    "--add-project",
+    "--remove-project",
+    "--add-reviewer",
+    "--remove-reviewer",
+)
 FIELD_FLAGS = ("-f", "-F", "--field", "--raw-field")
 # ``gh api`` flags that take a value, so the value is not read as the endpoint.
 API_VALUE_FLAGS = FIELD_FLAGS + (
@@ -151,6 +187,11 @@ BACKTICKS_ESCAPE = re.compile(r'\\([\\`$"])')
 
 # An environment assignment before a command: ``GH_CONFIG_DIR=~/.config/gh gh``.
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+
+# A field of a record as Go's ``encoding/csv`` reads it: in quotes, where ``""``
+# stands for a quote and a line break is text, or bare, with no quote in it. A
+# comma, a line break or the end of the text follows it.
+CSV_FIELD = re.compile(r'"((?:[^"]|"")*)"(?=[,\n]|\Z)|([^,"\n]*)(?=[,\n]|\Z)')
 
 # Used only when the command cannot be tokenised (unbalanced quotes).
 FALLBACK_LABEL = re.compile(
@@ -384,6 +425,68 @@ def flag_values(args: list[str], flags: tuple[str, ...]) -> list[str]:
     return values
 
 
+def csv_record(value: str) -> list[str]:
+    """The fields of ``value``, as gh reads the value of a flag that takes a list,
+    such as ``--label``: the first record of Go's ``encoding/csv``.
+
+    The record starts after any empty lines and ends at the first line break that
+    is not in quotes. A ``\\r\\n`` reads as ``\\n``, and a ``\\r`` at the very end
+    is dropped. gh refuses a value with any other use of a quote, such as one in a
+    bare field, one left open, or text after a closing quote; such a value is
+    split at each comma instead.
+    """
+    text = value.replace("\r\n", "\n").removesuffix("\r").lstrip("\n")
+    fields: list[str] = []
+    index = 0
+    while field := CSV_FIELD.match(text, index):
+        fields.append(field[2] if field[1] is None else field[1].replace('""', '"'))
+        index = field.end()
+        if not text.startswith(",", index):
+            return fields
+        index += 1
+    return value.split(",")
+
+
+def added_labels(args: list[str]) -> list[str]:
+    """The labels that ``args``, a ``gh issue|pr create|edit`` call without its
+    command words, adds: each value of LABEL_FLAGS, read as gh's flag parser
+    (pflag) reads it, and split by ``csv_record``.
+
+    gh takes the command words out before it reads the flags, so one may stand
+    between a flag and its value: ``gh issue -w --label create approved``. A flag
+    in ISSUE_VALUE_FLAGS takes its value from the next word, whatever it is,
+    attached to the flag (``-lbug``), after ``=`` (``-l=bug``, ``--label=bug``),
+    or after shorthands that stand alone in the same word (``-wl bug``). Every
+    word after ``--`` is an argument.
+    """
+    labels: list[str] = []
+    rest = iter(args)
+    for arg in rest:
+        if arg == "--":
+            break
+        if arg.startswith("--"):
+            name, has_value, value = arg.partition("=")
+            if not has_value and name in ISSUE_VALUE_FLAGS:
+                value = next(rest, "")
+            if name in LABEL_FLAGS:
+                labels += csv_record(value)
+        elif arg.startswith("-"):
+            for index, letter in enumerate(arg[1:], start=2):
+                # As in gh, ``=`` and text after any letter are that letter's value
+                # and end the word.
+                value = arg[index:]
+                if len(value) > 1 and value[0] == "=":
+                    value = value[1:]
+                elif "-" + letter in ISSUE_VALUE_FLAGS:
+                    value = value or next(rest, "")
+                else:
+                    continue
+                if "-" + letter in LABEL_FLAGS:
+                    labels += csv_record(value)
+                break
+    return labels
+
+
 def command_words(args: list[str]) -> list[list[int]]:
     """Where the first two words of a ``gh`` call that are neither a flag nor a
     flag's value stand in ``args``, once for each way gh may read them. When the
@@ -433,9 +536,16 @@ def adds_approved(args: list[str], command: list[int]) -> bool:
     words = [args[index] for index in command]
     if words[:1] and words[0] in ("issue", "pr") and words[1:2]:
         if words[1] in ("create", "new", "edit"):
+            rest = [arg for index, arg in enumerate(args) if index not in command]
+            labels = added_labels(rest)
+            # The shell drops an empty unquoted ``$(...)`` or ``$VAR``, which the
+            # guard reads as a word, so gh may pair a flag with the word after
+            # the one the guard pairs it with. So a label flag paired with the
+            # next word as written counts too, whatever stands before it.
             for value in flag_values(args, LABEL_FLAGS):
-                if APPROVED in (label.strip().lower() for label in value.split(",")):
-                    return True
+                labels += value.split(",")
+            if APPROVED in (label.strip().lower() for label in labels):
+                return True
     if words[:1] == ["api"]:
         for value in api_call(args, command[0])[1]:
             key, _, label = value.partition("=")
@@ -871,6 +981,25 @@ CASES = [
     ),
     ("GH_COBRA=1 gh -dt --version -d pr create --label approved --body b", False, True),
     ("GH_COBRA=1 gh -dt --version -d pr create --label approved --body b", True, True),
+    # gh reads a label flag's value as its flag parser does, with the command
+    # words taken out: attached, after a run of shorthands, or after a command
+    # word.
+    ("gh issue create -t x -b y -lapproved", False, True),
+    ("gh pr create -t x -b y -lapproved", True, True),
+    ("gh issue create -t x -b y -l=approved", False, True),
+    ("gh pr create -t x -b y -l=approved", True, True),
+    ("gh issue create -wl approved --web=false -t x -b y", False, True),
+    ("gh pr create -dl approved -t x -b y", True, True),
+    ("gh issue -w --label create approved --web=false -t x -b y", False, True),
+    ("gh pr -d --label create approved -t x -b y", True, True),
+    # It reads the value as CSV: quotes go, and only the first record counts.
+    ("gh issue edit 3 --add-label '\"approved\"'", False, True),
+    ("gh issue edit 3 --add-label '\"approved\"'", True, True),
+    ('gh issue edit 3 --add-label "approved\nbug"', False, True),
+    ('gh issue edit 3 --add-label "approved\nbug"', True, True),
+    # The shell drops an empty ``$(...)``: gh reads ``-b -t --label approved``.
+    ("gh issue create -t x -b $(true) -t --label approved", False, True),
+    ("gh pr create -t x -b $(true) -t --label approved", True, True),
     (
         'gh api repos/o/r/issues/5/comments -f body="see github.com/o/r/issues"',
         True,

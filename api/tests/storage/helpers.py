@@ -1,4 +1,4 @@
-"""Shared helpers for the storage fs-adapter tests.
+"""Shared helpers for the storage tests.
 
 Build scopes, turn bytes into the async stream the Port expects, and tar up a
 directory tree so a snapshot/backup can be staged from in-memory content.
@@ -61,7 +61,7 @@ def ingest_member_name_rule_lifted() -> Iterator[None]:
     """Let both backends' snapshot ingest take a member the member-name rule
     refuses.
 
-    The ingest refuses one (issues #4607, #3975). A store written before that
+    The ingest refuses one. A store written before that
     refusal can hold a deeper tree or a longer name, so a test that needs one
     publishes it inside this. Restore and the health probe still judge it.
     """
@@ -153,7 +153,7 @@ def tar_with_link_member(
 
     ``link_type`` is ``tarfile.LNKTYPE`` (hard link) or ``tarfile.SYMTYPE``. Every
     name stays inside the extraction root, so ``filter="data"`` alone admits the
-    archive (issue #3371). ``mode="w:gz"`` gives the backup-archive form.
+    archive. ``mode="w:gz"`` gives the backup-archive form.
     """
 
     buf = io.BytesIO()
@@ -172,8 +172,8 @@ def tar_with_link_member(
 
 
 # A non-numeric GNU sparse field, one per place CPython's ``tarfile`` converts it
-# with a bare ``int()`` while it reads a header, and so raises ``ValueError``
-# (issue #3790): the PAX header fields, and the format 1.0 map, which opens the
+# with a bare ``int()`` while it reads a header, and so raises ``ValueError``:
+# the PAX header fields, and the format 1.0 map, which opens the
 # member's data. Each maps to the member's PAX headers and data.
 BAD_SPARSE_FIELDS: dict[str, tuple[dict[str, str], bytes]] = {
     "size": ({"GNU.sparse.size": "x"}, b"A"),
@@ -323,16 +323,16 @@ def _old_gnu_sparse_member(
 
 
 # A GNU sparse member whose numbers read but cannot describe a file, one per
-# shape ``tarfile`` accepts without a check (issue #3802): a negative size or
+# shape ``tarfile`` accepts without a check: a negative size or
 # real size, a map entry with a negative offset or length, one that ends past the
 # real size, and entries that overlap or are out of order, across the PAX formats
-# 0.0, 0.1 and 1.0 and the old GNU type ``S`` header. Then (issue #3828) a real
+# 0.0, 0.1 and 1.0 and the old GNU type ``S`` header. Then a real
 # size of 2**63 bytes, past any file offset, and two headers ``tarfile``
 # misreads: a PAX ``size`` record that disagrees with the sparse real size,
 # after it or before it, each stored so ``tarfile`` reads the member and the next
 # header where they are; and a format 0.1 member named by its PAX ``path``, as
 # GNU tar renames one with a long name, rather than by its ``GNU.sparse.name``.
-# Then (issue #3869) a map of 10,001 regions, one more than a member may have, in
+# Then a map of 10,001 regions, one more than a member may have, in
 # each format: each region in order and inside the real size, so the count alone
 # refuses it.
 _SPARSE_NAME = "world/sparse.dat"
@@ -452,7 +452,7 @@ def tar_with_an_invalid_sparse_layout(layout: str, *, after: dict[str, bytes]) -
     return _tar_of(*members, INVALID_SPARSE_LAYOUTS[layout])
 
 
-# The files of :func:`tar_with_gnu_tar_sparse_members` (issue #3802). The maps of
+# The files of :func:`tar_with_gnu_tar_sparse_members`. The maps of
 # ``a.dat``, ``hole.dat`` and ``many.dat`` are the ones GNU tar 1.35 writes: data,
 # a hole, data and a trailing hole, closed by a zero-length entry at the real
 # size; a file that is all hole; and six data regions, which take the old ``S``
@@ -502,7 +502,7 @@ def tar_with_gnu_tar_sparse_members(sparse_format: str) -> bytes:
 
 
 # Where a tar ends inside an old GNU sparse member's extension blocks: ``tarfile``
-# indexes the short block it read and raises ``IndexError`` (issue #3802). The
+# indexes the short block it read and raises ``IndexError``. The
 # member's 30 map entries fill the header block, a first extension block that
 # announces a second, and that second block.
 _EXTENDED_SPARSE_MEMBER = _old_gnu_sparse_member(
@@ -541,7 +541,7 @@ def _flipped(data: bytes, at: int) -> bytes:
     return bytes(damaged)
 
 
-# The members of the end-of-archive shapes below (issue #3798): a good member,
+# The members of the end-of-archive shapes below: a good member,
 # the one the damage follows, and one after the damage.
 END_CHECK_FILES = {
     "server.properties": b"k=v",
@@ -567,9 +567,9 @@ def _bad_sparse_0_0(field: str) -> bytes:
 
 
 # A plain tar that does not end at its end-of-archive marker, or holds more than
-# zeros past it (issue #3798). ``tarfile`` stops at the damage and takes it for
-# the end, so a reader that did not check where it stopped kept the members
-# before it and lost the rest.
+# zeros past it. ``tarfile`` stops at the damage and takes it for
+# the end, so a reader that did not check where it stopped would keep the
+# members before it and lose the rest.
 TARS_NOT_ENDING_AT_THEIR_MARKER: dict[str, bytes] = {
     "bad-checksum-later-header": _tar_of(_PROPERTIES, _flipped(_LEVEL, 0), _AFTER),
     "non-numeric-sparse-offset": _tar_of(
@@ -589,7 +589,7 @@ END_CHECK_TAR = _tar_of(_PROPERTIES, _LEVEL, _AFTER)
 
 # A plain tar whose GNU sparse member takes 2048 bytes of data where it stores
 # one, so a read of its data runs on into the next member, and ``tarfile`` then
-# seeks back to that member's header (issue #3798). One shape per sparse format,
+# seeks back to that member's header. One shape per sparse format,
 # and a real size with no map.
 _OVER_READ = 2048
 TARS_WHOSE_MEMBER_DATA_RUNS_PAST_IT: dict[str, bytes] = {
@@ -616,7 +616,7 @@ TARS_WHOSE_MEMBER_DATA_RUNS_PAST_IT: dict[str, bytes] = {
 _KIB = 1024
 
 # The members over each header limit, the same for the upload doors and the
-# storage walks except the characters (issues #3859, #3931). Their PAX
+# storage walks except the characters. Their PAX
 # ``comment`` records are what is held.
 _OVER_A_HEADER_LIMIT: dict[str, Callable[[], list[bytes]]] = {
     # 2 MiB of extended headers before one member, over the 1 MiB budget.
@@ -638,8 +638,7 @@ _OVER_A_HEADER_LIMIT: dict[str, Callable[[], list[bytes]]] = {
         for i in range(9)
     ],
     # 101 GNU sparse format 1.0 members of 10,000 empty regions each, as many as
-    # a member may have, over the 1,000,000 the members may have in all (issue
-    # #3869).
+    # a member may have, over the 1,000,000 the members may have in all.
     "sparse-regions": lambda: [
         _sparse_1_0_member(f"world/data/s{i}.dat", [(0, 0)] * 10_000, 0, b"")
         for i in range(101)
@@ -657,7 +656,7 @@ def over_a_header_limit_tar(limit: str) -> bytes:
 
 
 # Files whose tar holds more than the upload doors' 8 Mi characters but no more
-# than the storage walks allow, 16 Ki more a member (issue #3859).
+# than the storage walks allow, 16 Ki more a member.
 WITHIN_THE_STORAGE_HEADER_LIMITS_FILES = {
     f"world/data/d{i}.dat": b"r" for i in range(9)
 }
@@ -697,8 +696,8 @@ def _stored_byte_flipped() -> bytes:
 _END_CHECK_TAR_GZ = gzip.compress(END_CHECK_TAR, mtime=0)
 
 # A ``tar.gz`` of :data:`END_CHECK_TAR` whose gzip stream does not read to a
-# sound end (issue #3798): restore stopped at the end-of-archive marker and
-# never read the trailer.
+# sound end: a reader that stops at the end-of-archive marker never reads
+# the trailer.
 DAMAGED_GZIP_STREAMS: dict[str, bytes] = {
     "bad-crc": _flipped(_END_CHECK_TAR_GZ, len(_END_CHECK_TAR_GZ) - 8),
     "bad-isize": _flipped(_END_CHECK_TAR_GZ, len(_END_CHECK_TAR_GZ) - 4),
@@ -708,7 +707,7 @@ DAMAGED_GZIP_STREAMS: dict[str, bytes] = {
 }
 
 # Where :data:`END_CHECK_TAR` splits into two gzip members: after the first tar
-# member's data record, and 1000 bytes into the second member's data.
+# member's data record, and 512 bytes into the second member's data.
 GZIP_MEMBER_SPLITS = {"at-a-tar-member": 1024, "inside-a-tar-member": 2048}
 
 
@@ -720,13 +719,13 @@ def two_gzip_members(split: str) -> bytes:
 
 
 def reserved_member_over(size: int) -> bytes:
-    """A tar whose reserved root member holds ``size`` zero bytes (issue #3798)."""
+    """A tar whose reserved root member holds ``size`` zero bytes."""
 
     return _tar_of(_PROPERTIES, _member(".mcsd_generation-cache", bytes(size)))
 
 
 def reserved_member_with_unreadable_data() -> bytes:
-    """A tar whose reserved root member's data does not read (issue #3798).
+    """A tar whose reserved root member's data does not read.
 
     Its old GNU sparse map takes 2001 bytes of data where the member stores one
     block, so a read of its data runs past the end of the archive. A walk that
@@ -847,7 +846,7 @@ def bomb_targz(*, decompressed: int = 4096) -> bytes:
 
     The compressed bytes are tiny (highly compressible zero fill); the decompressed
     member is ``decompressed`` bytes, modeling a gzip bomb so a restore-cap test can
-    trip the decompressed-bytes bound with a small fixture (#287).
+    trip the decompressed-bytes bound with a small fixture.
     """
 
     buf = io.BytesIO()
@@ -862,7 +861,7 @@ def bomb_targz(*, decompressed: int = 4096) -> bytes:
 def healthy_region_bytes() -> bytes:
     """A structurally valid empty ``.mca`` region: two all-zero header sectors.
 
-    The integrity walker (issue #738) accepts a 4096-aligned region whose location
+    The integrity walker accepts a 4096-aligned region whose location
     table lists no present chunks, so this is a clean region file the publish/backup
     gates pass.
     """
@@ -874,10 +873,9 @@ def corrupt_region_bytes() -> bytes:
     """A structurally corrupt ``.mca`` region: a non-zero size below the two header
     sectors.
 
-    Models the crash-during-save truncation reproduced in #703 — a torn region too
-    short to hold both header tables, which the integrity walker (#738) flags as
-    ``not_4096_aligned`` (the only alignment-derived verdict left after #927: a
-    merely non-4096-aligned size is the normal unpadded tail, no longer corruption).
+    Models a crash-during-save truncation — a torn region too short to hold both
+    header sectors, which the integrity walker flags as ``not_4096_aligned`` (a
+    merely non-4096-aligned size is the normal unpadded tail, not corruption).
     The publish/backup integrity gate must refuse a working set containing it.
     """
 
@@ -885,13 +883,11 @@ def corrupt_region_bytes() -> bytes:
 
 
 def mode_invariant_corrupt_region_bytes() -> bytes:
-    """A region the single rule set still flags as corrupt at every gate (#927).
+    """A region the single rule set still flags as corrupt at every gate.
 
     A merely non-4096-aligned size is the normal unpadded tail (accepted), so a
     gate-corruption test needs a real tear: a 3-sector aligned region whose location
-    entry points to sector 4 — past EOF — which is ``sector_out_of_bounds``. The name
-    is retained for the tests that already reference it; "mode invariant" now means
-    "corrupt under the one rule set everywhere", not "corrupt in both former modes".
+    entry points to sector 4 — past EOF — which is ``sector_out_of_bounds``.
     """
 
     image = bytearray(3 * 4096)
@@ -900,11 +896,11 @@ def mode_invariant_corrupt_region_bytes() -> bytes:
 
 
 def unaligned_live_region_bytes(tail: int = 459) -> bytes:
-    """A region with the legitimate UNPADDED tail of a 26.x world (#923/#927).
+    """A region with the legitimate UNPADDED tail of a 26.x world.
 
     Two header sectors plus one chunk in sector 2 whose data ends ``tail`` bytes into
     sector 2 (``tail`` < 4096), so the file size is NOT a multiple of 4096 but the
-    trailing chunk fits byte-precisely. The single region rule set (#927) accepts it
+    trailing chunk fits byte-precisely. The single region rule set accepts it
     at every gate. Used to commit such a snapshot into the store and assert the
     publish gate and the at-rest consumers (backup/restore/sweep) tolerate it.
     """
@@ -952,9 +948,6 @@ def snapshot_dir(root: Path, community: CommunityId, server: ServerId) -> Path:
     )
     target = os.readlink(link)
     return link.parent / target
-
-
-# --- observing the per-server publish lock (issue #3552) -------------------
 
 
 class _ObservedThreadLock:

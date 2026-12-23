@@ -1,6 +1,6 @@
-"""fs read-only integrity-check primitives for the one-shot sweep (issue #744).
+"""fs read-only integrity-check primitives for the one-shot sweep.
 
-The sweep (#744) re-checks artifacts that predate the create/restore gates: it
+The sweep re-checks artifacts that predate the create/restore gates: it
 extracts each backup archive under the decompressed-byte cap and fscks it, and
 fscks the on-disk ``current/`` world in place. These two read-only Storage
 primitives back that sweep; neither publishes nor mutates ``current`` — they only
@@ -88,7 +88,7 @@ def _publish_as_the_api(
     server: ServerId,
     files: dict[str, bytes],
 ) -> None:
-    """Publish from the walk's thread through the API's adapter (issue #3537).
+    """Publish from the walk's thread through the API's adapter.
 
     The integrity-sweep CLI and the API are separate processes on one store, so
     each has its own in-process leases: two adapters on one root stand for them.
@@ -162,11 +162,11 @@ async def test_check_backup_health_cleans_its_staging(
 async def test_check_backup_health_survives_the_api_sweep_mid_walk(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The API's storage sweep cannot remove the CLI's fsck staging (issue #3537).
+    """The API's storage sweep cannot remove the CLI's fsck staging.
 
-    The sweep pins only its own process's staging. Staging under the store's
-    ``incoming/`` was removed mid-walk, and the regions not yet read counted as
-    absent: a corrupt backup came back healthy.
+    The sweep pins only its own process's staging, so a staging under the store's
+    ``incoming/`` would be removed mid-walk, and the regions not yet read would
+    count as absent: a corrupt backup would come back healthy.
     """
 
     cli, api = FsStorage(tmp_path), FsStorage(tmp_path)
@@ -215,8 +215,7 @@ async def test_check_current_health_reports_corrupt_snapshot(tmp_path: Path) -> 
     await _publish(
         storage, community, server, {"world/region/r.0.0.mca": healthy_region_bytes()}
     )
-    # Tamper the published snapshot in place to model the 2026-06-09 corruption
-    # that predates the create gate (a published-then-torn region).
+    # Tear the published region in place, a corruption no publish gate saw.
     live = snapshot_dir(tmp_path, community, server)
     (live / "world" / "region" / "r.0.0.mca").write_bytes(
         mode_invariant_corrupt_region_bytes()
@@ -243,11 +242,11 @@ async def test_check_current_health_unpublished_server_raises_not_found(
 async def test_check_current_health_walks_the_current_a_publish_moved_to(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An API publish between the walk's listing and a read (issue #3537).
+    """An API publish between the walk's listing and a read.
 
-    The CLI's reader lease is invisible to the API, whose publish reclaimed the
-    listed snapshot, so reading its region raised ``FileNotFoundError``. The walk
-    re-reads ``current`` and walks the snapshot it moved to.
+    The CLI's reader lease is invisible to the API, whose publish reclaims the
+    listed snapshot. The walk re-reads ``current`` and walks the snapshot it moved
+    to.
     """
 
     cli, api = FsStorage(tmp_path), FsStorage(tmp_path)
@@ -275,11 +274,11 @@ async def test_check_current_health_walks_the_current_a_publish_moved_to(
 async def test_check_current_health_reports_the_current_a_publish_moved_to(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An API publish after the walk read one region (issue #3537).
+    """An API publish after the walk read one region.
 
-    The publish reclaimed the snapshot under the walk, whose regions not yet read
-    then counted as absent: half a walk of a superseded snapshot came back
-    healthy. The walk re-reads ``current`` and reports the snapshot it moved to.
+    The publish reclaims the snapshot under the walk, whose regions not yet read
+    would count as absent. The walk re-reads ``current`` and reports the snapshot
+    it moved to.
     """
 
     cli, api = FsStorage(tmp_path), FsStorage(tmp_path)

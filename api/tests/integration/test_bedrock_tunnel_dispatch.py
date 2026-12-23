@@ -24,6 +24,7 @@ running tunnel gets one open carrying a token the new process knows.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import os
 import uuid
@@ -42,6 +43,7 @@ from mc_server_dashboard_api.community.domain.value_objects import (
 )
 from mc_server_dashboard_api.community.domain.value_objects import CommunityName
 from mc_server_dashboard_api.core.adapters.database import create_session_factory
+from mc_server_dashboard_api.fleet.adapters import relay_server
 from mc_server_dashboard_api.fleet.adapters.control_plane import (
     ControlPlaneState,
     GrpcControlPlane,
@@ -670,3 +672,157 @@ async def test_reopen_continues_past_a_server_whose_read_fails(
     message = restarted.queue.get_nowait()
     assert message.api_command.open_bedrock_tunnel.server_id == str(other.value)
     assert restarted.queue_empty()
+
+
+async def _restarted_after_resync(
+    engine: AsyncEngine,
+) -> tuple[_Harness, ServerId, str]:
+    """An API restart where the Worker's resync came before the relay's Register.
+
+    Returns the restarted process, its one running Bedrock server, and the
+    token the old process sent for it.
+    """
+
+    worker_id = uuid.uuid4()
+    server_id = await _create_running_server(
+        engine, bedrock_port=_BEDROCK_PORT, worker_id=worker_id
+    )
+    await _add_plugin(engine, _geyser_plugin(server_id, enabled=True))
+    harness = _Harness(engine, worker_id=worker_id)
+    await harness.record(server_id=server_id, state="running")
+    old_token = (await harness.queue.get()).api_command.open_bedrock_tunnel.token
+    restarted = await harness.restart()
+    await restarted.record(server_id=server_id, state="running")
+    assert restarted.queue_empty()
+    return restarted, server_id, old_token
+
+
+def _assert_reopened_with_fresh_token(
+    restarted: _Harness, server_id: ServerId, old_token: str
+) -> None:
+    command = restarted.queue.get_nowait().api_command
+    assert command.server_id == str(server_id.value)
+    token = command.open_bedrock_tunnel.token
+    assert token != old_token
+    assert restarted.bedrock_tunnel_table.validate(
+        server_id=str(server_id.value), bedrock_port=_BEDROCK_PORT, token=token
+    )
+    assert restarted.queue_empty()
+
+
+async def test_register_retries_reopen_after_one_that_failed_first(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The first Register after the restart fails before its reopen, at its
+    # orphan-session close. The relay's retry must send the open.
+    restarted, server_id, old_token = await _restarted_after_resync(engine)
+    close_absent = ServersSessionSink.close_absent
+    calls: list[None] = []
+
+    async def first_close_fails(
+        self: ServersSessionSink,
+        *,
+        active_session_ids: list[str],
+        ended_at: dt.datetime,
+    ) -> int:
+        calls.append(None)
+        if len(calls) == 1:
+            raise RuntimeError("orphan close failed")
+        return await close_absent(
+            self, active_session_ids=active_session_ids, ended_at=ended_at
+        )
+
+    monkeypatch.setattr(ServersSessionSink, "close_absent", first_close_fails)
+
+    with pytest.raises(RuntimeError):
+        await restarted.relay_registers()
+    assert restarted.queue_empty()
+    await restarted.relay_registers()
+
+    _assert_reopened_with_fresh_token(restarted, server_id, old_token)
+
+
+async def test_register_retries_reopen_after_one_cancelled_during_it(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The relay's deadline cancels the first Register in the middle of its
+    # reopen. The relay's retry must send the open.
+    restarted, server_id, old_token = await _restarted_after_resync(engine)
+    read = SqlAlchemyServerRepository.get_by_id
+    entered = asyncio.Event()
+
+    async def first_read_hangs(
+        self: SqlAlchemyServerRepository, server_id: ServerId
+    ) -> Server | None:
+        if not entered.is_set():
+            entered.set()
+            await asyncio.Event().wait()
+        return await read(self, server_id)
+
+    monkeypatch.setattr(SqlAlchemyServerRepository, "get_by_id", first_read_hangs)
+
+    register = asyncio.create_task(restarted.relay_registers())
+    await asyncio.wait_for(entered.wait(), 5)
+    register.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await register
+    assert restarted.queue_empty()
+    await restarted.relay_registers()
+
+    _assert_reopened_with_fresh_token(restarted, server_id, old_token)
+
+
+async def test_register_retries_reopen_after_its_listing_failed(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The first Register's reopen cannot list the running servers. That
+    # Register still succeeds, and the relay's next one must send the open.
+    restarted, server_id, old_token = await _restarted_after_resync(engine)
+    listing = SqlAlchemyServerRepository.list_observed_running_bedrock
+    calls: list[None] = []
+
+    async def first_listing_fails(self: SqlAlchemyServerRepository) -> list[Server]:
+        calls.append(None)
+        if len(calls) == 1:
+            raise RuntimeError("listing failed")
+        return await listing(self)
+
+    monkeypatch.setattr(
+        SqlAlchemyServerRepository, "list_observed_running_bedrock", first_listing_fails
+    )
+
+    await restarted.relay_registers()
+    assert restarted.queue_empty()
+    await restarted.relay_registers()
+
+    _assert_reopened_with_fresh_token(restarted, server_id, old_token)
+
+
+async def test_register_returns_when_its_reopen_runs_out_of_time(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The first Register's reopen stalls past the time Register gives it, as
+    # on a slow database. That Register must still answer the relay before
+    # the relay's deadline, and the relay's next Register must send the open.
+    restarted, server_id, old_token = await _restarted_after_resync(engine)
+    read = SqlAlchemyServerRepository.get_by_id
+    stalled = asyncio.Event()
+
+    async def first_read_stalls(
+        self: SqlAlchemyServerRepository, server_id: ServerId
+    ) -> Server | None:
+        if not stalled.is_set():
+            stalled.set()
+            await asyncio.Event().wait()
+        return await read(self, server_id)
+
+    monkeypatch.setattr(SqlAlchemyServerRepository, "get_by_id", first_read_stalls)
+
+    with monkeypatch.context() as budget:
+        budget.setattr(relay_server, "_REOPEN_BUDGET_SECONDS", 0.2)
+        await asyncio.wait_for(restarted.relay_registers(), 5)
+    assert stalled.is_set()
+    assert restarted.queue_empty()
+    await restarted.relay_registers()
+
+    _assert_reopened_with_fresh_token(restarted, server_id, old_token)

@@ -8,7 +8,7 @@ behaviour can be proven without any real cloud.
 
 moto was rejected in favour of this stub: moto pulls in the full boto3/botocore
 + werkzeug/responses dependency tree and a heavier startup, for behaviour this
-test suite only needs a handful of object ops to exercise. A ~70-line dict-backed
+test suite only needs a handful of object ops to exercise. A dict-backed
 stub is simpler, has no extra dependency to pin under the 7-day cooldown, and
 makes the failure-injection seams (used by the crash-safety tests) trivial.
 """
@@ -34,7 +34,7 @@ from mc_server_dashboard_api.storage.domain.errors import (
 
 # Store time for a directly seeded object with no stamp. The far-future value
 # makes GC tests fail loudly if they forget to give an old object a store time.
-# The plugin-cache and JAR-pool fakes use the same sentinel convention (#2529).
+# The plugin-cache and JAR-pool fakes use the same sentinel convention.
 _UNSTAMPED_STORE_TIME = dt.datetime(9999, 1, 1, tzinfo=dt.UTC)
 
 # Writes stamp the current clock value. The shared S3Client contract controls
@@ -61,18 +61,18 @@ class FakeS3Store:
         # upload — letting a dedup-skip test prove no second upload occurred.
         self.upload_calls: dict[str, int] = {}
         # Per-key store time, mirroring S3 ``LastModified`` for the JAR-pool GC
-        # safety window (#293). Set on every write, as the real backend stamps an
+        # safety window. Set on every write, as the real backend stamps an
         # object it stores. A key a test seeded directly into ``objects`` has
-        # none — see :data:`_UNSTAMPED_STORE_TIME` (issue #2542).
+        # none — see :data:`_UNSTAMPED_STORE_TIME`.
         self.mtimes: dict[str, dt.datetime] = {}
         # In-progress multipart uploads keyed by upload id, each a
-        # (key, initiated) pair — the orphan-part sweep input (issue #903). Tests
+        # (key, initiated) pair — the orphan-part sweep input. Tests
         # seed leftovers here; ``abort_multipart_upload`` removes them. When
         # ``list_multipart_uploads_unsupported`` is set the stub raises
         # MultipartUploadsUnsupportedError to model a backend without the operation.
         self.multipart_uploads: dict[str, tuple[str, dt.datetime]] = {}
         self.list_multipart_uploads_unsupported = False
-        # Read-path damage injection for the archive readability probe (#2371).
+        # Read-path damage injection for the archive readability probe.
         # ``declared_sizes`` overrides what ``head_object`` reports for a key, so a
         # body can be delivered short of the length the store declares.
         # ``read_aborts`` queues, per key, one entry per ``get_object`` attempt: a
@@ -84,7 +84,7 @@ class FakeS3Store:
 
 
 def _sendable(key: str) -> None:
-    """Refuse a key that is not UTF-8, as the real client does (issue #4503).
+    """Refuse a key that is not UTF-8, as the real client does.
 
     botocore cannot encode such a key into a request, and the real client names
     that :class:`ObjectKeyUnencodableError`. A fake that stored it would hide the
@@ -112,7 +112,7 @@ class FakeS3Client:
         data = self._store.objects[key]
         if byte_range is not None:
             # The S3 ``Range`` parameter: an inclusive (first, last) pair, and
-            # only those bytes come back (issue #2372).
+            # only those bytes come back.
             first, last = byte_range
             data = data[first : last + 1]
         queued = self._store.read_aborts.get(key)
@@ -121,7 +121,7 @@ class FakeS3Client:
         async def _gen() -> AsyncGenerator[bytes, None]:
             if abort_at is not None:
                 # Deliver up to the injected offset, then tear the body down the way
-                # the real client does on a mid-stream connection abort (#2371).
+                # the real client does on a mid-stream connection abort.
                 if abort_at:
                     yield data[:abort_at]
                 raise ObjectStoreUnavailableError(f"object store read failed: {key}")
@@ -143,7 +143,7 @@ class FakeS3Client:
 
     async def put_object_if_absent(self, key: str, body: bytes) -> bool:
         # Check and write with no await between them, so the check-then-write is
-        # atomic on the event loop, as the store's If-None-Match is (issue #3870).
+        # atomic on the event loop, as the store's If-None-Match is.
         _sendable(key)
         if key in self._store.objects:
             return False
@@ -224,7 +224,7 @@ class FakeS3Client:
         ]
 
     async def abort_multipart_upload(self, key: str, upload_id: str) -> None:
-        # Honour ``key`` like real S3 (issue #935): a key/upload_id mismatch leaves the
+        # Honour ``key`` like real S3: a key/upload_id mismatch leaves the
         # upload in place — the real backend would return NoSuchUpload there, which the
         # adapter's idempotent translation turns into a no-op. Stays idempotent on a
         # matching pair (pop a present id; absent id is a no-op).
@@ -252,7 +252,7 @@ class _CloseTrackingClient:
     A factory hands one of these out per ``async with``; once the context exits,
     any further method call on the (now dead) client raises — exactly the
     use-after-close that, with the real aioboto3 client, leaks an aiohttp
-    ClientSession/connector on every snapshot publish (issue #948).
+    ClientSession/connector.
     """
 
     def __init__(self, inner: S3Client) -> None:
@@ -281,7 +281,7 @@ def close_tracking_factory(inner: S3ClientFactory) -> S3ClientFactory:
     """Wrap a client factory so every yielded client raises on use-after-close.
 
     Used by the shared test harness to guard ALL adapter tests against the
-    use-after-close class (issue #952).
+    use-after-close class.
     """
 
     @asynccontextmanager
