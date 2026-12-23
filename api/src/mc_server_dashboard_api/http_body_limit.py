@@ -419,8 +419,10 @@ class RequestBodyLimitMiddleware:
 
         # A body no route reads (module docstring): refused before a streaming
         # response's watch on ``receive`` could read and drop it. Only reading a
-        # transfer-encoded one tells whether it is empty; the message that ends an
-        # empty one is then the app's to receive.
+        # transfer-encoded one tells whether it is empty; the app is then given an
+        # empty body to receive. So it is when the client left first: a stream that
+        # received the disconnect before it started would send no response at all.
+        # The app receives that disconnect next.
         if not reads_a_body:
             has_body = bool(declared)
             if b"transfer-encoding" in headers:
@@ -430,7 +432,11 @@ class RequestBodyLimitMiddleware:
                 has_body = bool(message.get("body"))
                 if not has_body:
                     ended = True
-                    replayed = message
+                    replayed = {
+                        "type": "http.request",
+                        "body": b"",
+                        "more_body": False,
+                    }
             if has_body:
                 too_large = status.HTTP_413_CONTENT_TOO_LARGE
                 await problem_response(too_large, DEFAULT_REASON)(

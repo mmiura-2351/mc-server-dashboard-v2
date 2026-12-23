@@ -520,9 +520,10 @@ A `GET`, `HEAD` or `OPTIONS` request that carries a body is answered
 `413 request_too_large` by the body-limit middleware before any route runs, so
 before that 401 and with or without a credential, and the connection closes once
 the answer is sent. A `Content-Length` above zero is refused with none of the
-body read. A body sent with `Transfer-Encoding` is read until its first bytes,
-at most one chunk as the server received it, and refused there. If it ends
-without any, the request is answered as one without a body: a proxy in front can
+body read. A body sent with `Transfer-Encoding` is read until its first bytes
+and refused there: at most one message from the ASGI server, which holds what
+the server had buffered and can join several HTTP chunks. If it ends without
+any, the request is answered as one without a body: a proxy in front can
 forward a bodiless HTTP/2 request that way (cloudflared on its HTTP/2 transport,
 when the end of the stream comes late). No route reads such a body, but a
 streaming download watches the request for the client going away for as long as
