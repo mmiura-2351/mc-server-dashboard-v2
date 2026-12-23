@@ -654,7 +654,8 @@ def approved_targets(args: list[str]) -> list[str] | None:
             if rest[start : start + len(pair)] == pair:
                 numbers = rest[:start] + rest[start + len(pair) :]
                 if numbers and all(n.isascii() and n.isdigit() for n in numbers):
-                    return [str(int(number)) for number in numbers]
+                    # By value, as gh reads them. int() refuses over 4300 digits.
+                    return [number.lstrip("0") or "0" for number in numbers]
     return None
 
 
@@ -1222,6 +1223,16 @@ FLOW = [
         False,
     ),
     ({**LABEL_12, "session_id": "s1"}, False),
+    (
+        {
+            "tool_name": "Bash",
+            "tool_input": {
+                "command": f"gh issue edit 12 {'0' * 4300}7 --add-label approved"
+            },
+            "session_id": "s1",
+        },
+        True,
+    ),
     ({**LABEL_12, "session_id": "s2"}, True),
     ({**LABEL_12, "session_id": "s1", "agent_id": "a1"}, True),
     ({**LABEL_12}, True),
