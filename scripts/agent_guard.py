@@ -606,12 +606,9 @@ def adds_approved(args: list[str], command: list[int]) -> bool:
     if words[:1] == ["api"]:
         for value in api_call(args, command[0])[1]:
             key, _, label = value.partition("=")
-            # The shell may drop what follows ``labels`` in a key that holds an
-            # expansion, so such a key counts as a ``labels`` field too.
-            expands = "$" in key or SUBSTITUTION in key or "`" in key
-            labels_key = field_root(key) == "labels" or (
-                expands and key.startswith("labels")
-            )
+            # The shell may change what follows ``labels`` in a key, as an
+            # empty ``$E`` or braces do, so every key that starts with it counts.
+            labels_key = key.startswith("labels") or field_root(key) == "labels"
             if labels_key and label.strip().lower() == APPROVED:
                 return True
     return False
@@ -623,7 +620,8 @@ def field_root(key: str) -> str:
     ``labels[]``, ``[labels][]`` and ``[][labels]`` all give ``labels``. As in gh,
     the keys are the text before the first ``[``, each text that a ``]`` ends,
     from just after the last ``[`` before it or from the start, and, when there
-    is no ``[``, the whole key.
+    is no ``[``, the whole key. ``adds_approved`` counts a key that starts with
+    ``labels`` too, whatever this returns, so reading the root only adds refusals.
     """
     keys = []
     start = 0
