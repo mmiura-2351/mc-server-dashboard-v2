@@ -117,7 +117,7 @@ async def test_gap_marker_is_not_duplicated_while_still_behind() -> None:
 
 
 async def test_discard_buffered_drops_only_the_named_streams() -> None:
-    # The status snapshot supersedes the buffered status events (#1795): they
+    # The status snapshot supersedes the buffered status events: they
     # are discarded, while the other streams keep their order.
     bus = InProcessRealTimeEvents()
     sub = bus.subscribe(server_id="s1", streams=_ALL)
@@ -147,7 +147,7 @@ async def test_discard_buffered_of_everything_leaves_the_subscriber_waiting() ->
 
 
 async def test_take_dropped_reports_the_streams_that_lost_events() -> None:
-    # Only a gap that cost status events needs a fresh status snapshot (#1795),
+    # Only a gap that cost status events needs a fresh status snapshot,
     # so the subscription reports which streams the overflow dropped.
     bus = InProcessRealTimeEvents(max_queue=1)
     sub = bus.subscribe(server_id="s1", streams=_ALL)
@@ -203,9 +203,6 @@ async def test_iterator_stops_after_close() -> None:
         await sub.__anext__()
 
 
-# --- firehose subscription (subscribe_all) ---------------------------------
-
-
 async def test_firehose_receives_events_from_any_server_tagged_with_id() -> None:
     # A firehose subscriber sees events published for any server, each tagged
     # with the server_id it is about so a many-server consumer can tell them
@@ -238,13 +235,10 @@ async def test_firehose_respects_stream_filter() -> None:
     await sub.aclose()
 
 
-# --- notification stream (#1836) --------------------------------------------
-
-
 def test_notification_event_carries_the_canonical_payload_shape() -> None:
-    # The frame payload contract the first producer (the schedule runner) and a
-    # UI toast agree on: a stable machine-readable ``kind`` plus the fields a UI
-    # words the notice from, and the API's ``detail`` (issue #3909). The server
+    # The frame payload contract the producers and a UI agree on: a stable
+    # machine-readable ``kind`` plus the fields a UI
+    # words the notice from, and the API's ``detail``. The server
     # and the event time are not duplicated in the payload — they ride the
     # existing transport (publish-time server_id, ``emitted_at`` -> frame
     # ``ts``).

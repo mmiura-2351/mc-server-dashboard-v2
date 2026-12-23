@@ -1,4 +1,4 @@
-"""Constant-time comparison of a presented credential (issue #3695)."""
+"""Constant-time comparison of a presented credential."""
 
 from __future__ import annotations
 
