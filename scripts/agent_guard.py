@@ -838,6 +838,7 @@ CASES = [
     ("gh issue create --title t --label bug,approved --body b", False, True),
     ("gh pr edit 7 --add-label Approved", False, True),
     ('gh api -X POST repos/o/r/issues/12/labels -f "labels[]=approved"', False, True),
+    ("gh api repos/o/r/issues/3/labels -f '[labels][]=approved'", False, True),
     ("cd /tmp && GH_PAGER= /usr/bin/gh issue edit 12 -l approved", False, True),
     (
         "GH_CONFIG_DIR=/home/x/.config/gh gh issue edit 77 --add-label approved",
