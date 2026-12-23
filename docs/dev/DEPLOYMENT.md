@@ -3413,13 +3413,16 @@ first line and leave out its start line as above:
 ```sh
 docker compose stop api worker seaweedfs &&
   docker run --rm --name mcsd-store-restore \
-    -v "$STORE":/data debian:bookworm-slim sh -ec '
+    -v "$STORE":/data \
+    debian:bookworm-slim sh -ec '
       cd /data
       aside=.pre-restore-<time>
       test -d "$aside"
-      find . -mindepth 1 -maxdepth 1 -not -samefile "$aside" \
+      find . -mindepth 1 -maxdepth 1 \
+        -not -samefile "$aside" \
         -exec rm -rf {} +
-      find "$aside" -mindepth 1 -maxdepth 1 -exec mv -t . {} +
+      find "$aside" -mindepth 1 -maxdepth 1 \
+        -exec mv -t . {} +
       rmdir "$aside"' &&
   docker compose start seaweedfs &&
   echo "old contents back"
@@ -3517,13 +3520,16 @@ store, and they outrank it:
 ```sh
 docker compose stop api worker &&
   docker run --rm --name mcsd-scratch-restore \
-    -v "$SCRATCH":/scratch debian:bookworm-slim sh -ec '
+    -v "$SCRATCH":/scratch \
+    debian:bookworm-slim sh -ec '
       cd /scratch
       aside=.pre-restore-<time>
       test -d "$aside"
-      find . -mindepth 1 -maxdepth 1 -not -samefile "$aside" \
+      find . -mindepth 1 -maxdepth 1 \
+        -not -samefile "$aside" \
         -not -name lost+found -exec rm -rf {} +
-      find "$aside" -mindepth 1 -maxdepth 1 -exec mv -t . {} +
+      find "$aside" -mindepth 1 -maxdepth 1 \
+        -exec mv -t . {} +
       rmdir "$aside"' &&
   echo "old contents back"
 ```
