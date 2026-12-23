@@ -144,7 +144,7 @@ def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSessi
 
 
 class DatabaseConnectError(Exception):
-    """A new connection failed because the database is unavailable (issue #3942).
+    """A new connection failed because the database is unavailable.
 
     asyncpg raises a refused or timed-out connect as the raw ``OSError`` below,
     which by type is no different from a filesystem fault. An engine passed to
@@ -155,7 +155,7 @@ class DatabaseConnectError(Exception):
 
 
 class DatabaseTimeoutError(Exception):
-    """The database did not answer within the engine's bound (issue #4042).
+    """The database did not answer within the engine's bound.
 
     asyncpg raises a connect or a statement that outlasts its bound as the bare
     ``TimeoutError``, which by type is no different from a store's or a Worker's.

@@ -1,10 +1,9 @@
-"""Admin command to fsck/quarantine existing backups & snapshots (issue #744).
+"""Admin command to fsck/quarantine existing backups & snapshots.
 
-The one-shot maintenance pass over artifacts that predate the create/restore
-integrity gates (#749/#743): the 2026-06-09 destructive test left corrupt
-snapshots/backups, and new-only gating never re-checks them. This command
+A one-shot maintenance pass over stored artifacts, which the create/restore
+integrity gates never re-check. This command
 explicitly runs the :class:`IntegritySweep` use case — it is *not* run on boot (an
-extract-per-archive scan is heavy; the issue settled on an explicit command).
+extract-per-archive scan is heavy).
 
 It wires the same adapters the app composes (config-selected ``Storage``, the
 servers ``UnitOfWork``, the audit recorder) against the live database and store,
@@ -18,7 +17,7 @@ Usage::
 
 Configuration (database URL, storage backend, log level and format) is read from
 the environment, the same ``MCD_API_*`` settings the API server uses, and the
-command logs through the API's handler (issue #3942).
+command logs through the API's handler.
 
 Exit status: 0 when the pass completed; 1 when the object store could not serve
 an archive read; 2 on a bad argument or configuration, with one line; 3 when the
@@ -33,11 +32,11 @@ to re-run.
 the store for one, ends in a traceback, and Python exits 1 for it too, so a 1
 alone does not prove a store outage.
 
-``--delete-dangling`` runs :class:`DeleteDanglingBackups` instead of the sweep
-(issue #4107): it lists the backup rows whose archive the store reports missing,
+``--delete-dangling`` runs :class:`DeleteDanglingBackups` instead of the sweep: it lists
+the backup rows whose archive the store reports missing,
 with a HEAD per row rather than a full read, and deletes nothing. ``--apply``
 deletes the rows it lists, each audited as ``backup:delete_dangling``. It deletes
-the row only and sends the store no archive delete (issue #4158), so a NotFound
+the row only and sends the store no archive delete, so a NotFound
 that was false leaves the archive in the store, with no row. It runs only while
 the store owner marker names this database's installation (STORAGE.md Section
 4.3), since a store that is not this database's answers NotFound for every row.
@@ -48,8 +47,8 @@ The marker is checked before the pass and again before each deletion.
         --delete-dangling [--apply] [--server <server-uuid>]
 
 The marker check does not catch three cases, in which a HEAD answers NotFound
-for an archive that exists while the marker names this installation (issue
-#4158): a subtree below the fs root that goes missing while the root's marker
+for an archive that exists while the marker names this installation: a subtree below the
+fs root that goes missing while the root's marker
 still reads, such as a mount or a symlink of its own under ``communities/``; a
 store that is away for a row's HEAD and back for the marker read; and a store
 that carries this installation's marker but is not the API's, such as the old fs
@@ -133,10 +132,9 @@ def _engine(
     """An engine whose connect outage is a :class:`DatabaseConnectError`.
 
     asyncpg raises a refused connect as the raw ``OSError`` a store read can also
-    raise, so ``main`` could not tell a database outage from a disk fault by type
-    (issue #3942). Both of the sweep's engines are built here, held to the
-    configured connect and statement bounds (issue #4042) and pool wait (issue
-    #4051).
+    raise, so ``main`` could not tell a database outage from a disk fault by type. Both
+    of the sweep's engines are built here, held to the
+    configured connect and statement bounds and pool wait.
     """
 
     engine = create_engine(
@@ -172,7 +170,7 @@ def _database_failure_reason(exc: Exception) -> str:
 
     A :class:`DatabaseConnectError` only types the driver's connect error for
     :func:`_is_database_failure`, so the line names that error, one class, as the
-    store claim, whose engine leaves it raw, does (issue #3994). ``exc.orig`` is
+    store claim, whose engine leaves it raw, does. ``exc.orig`` is
     the driver's one-line reason; a DBAPIError's own message adds the statement
     and a URL over several lines.
     """
@@ -197,8 +195,8 @@ async def run(settings: Settings, *, server_id: ServerId | None) -> SweepSummary
     try:
         session_factory = create_session_factory(engine)
         # The integrity sweep only reads the store: on both backends the backup
-        # fsck stages its scratch in local temp, not the store (issue #3537). So it
-        # needs no owner marker (issue #3870).
+        # fsck stages its scratch in local temp, not the store. So it
+        # needs no owner marker.
         storage, _ownership = _build_storage(settings)
         sweep = IntegritySweep(
             uow=SqlAlchemyUnitOfWork(session_factory),
@@ -207,7 +205,7 @@ async def run(settings: Settings, *, server_id: ServerId | None) -> SweepSummary
                 SqlAlchemyAuditWriter(session_factory, clock=AuditSystemClock())
             ),
             # The same per-server advisory lock the API's backup delete holds
-            # across its two removals (issue #3220): keyed on the server id in
+            # across its two removals: keyed on the server id in
             # PostgreSQL, so it serializes this process against the API's.
             lifecycle_lock=PgLifecycleLock(engine=lock_engine),
         )
@@ -220,7 +218,7 @@ async def run(settings: Settings, *, server_id: ServerId | None) -> SweepSummary
 class _OwnerMarkerUnreadableError(Exception):
     """The store owner marker could not be read, so whose store it is is unknown.
 
-    The message names the read's error (issue #4158).
+    The message names the read's error.
     """
 
 
@@ -230,10 +228,10 @@ class _MarkedForThisDatabase:
 
     The store's own ``refusal`` always refuses in a process that never called
     ``claim``, so this asks whether the marker names ``installation_id``, the
-    installation of the database the command was pointed at (issue #4107).
+    installation of the database the command was pointed at.
     A marker read that fails, however it fails, raises
     :class:`_OwnerMarkerUnreadableError`: the pass cannot tell whether the
-    store is this database's, so it deletes nothing more (issue #4158).
+    store is this database's, so it deletes nothing more.
     """
 
     ownership: FsStoreOwnership | ObjectStoreOwnership
@@ -249,7 +247,7 @@ class _MarkedForThisDatabase:
 async def run_delete_dangling(
     settings: Settings, *, server_id: ServerId | None, apply: bool
 ) -> DanglingBackups:
-    """List, and with ``apply`` delete, the dangling backup rows (issue #4107).
+    """List, and with ``apply`` delete, the dangling backup rows.
 
     Wired as :func:`run` wires the sweep, the lock on its own engine. An applied
     pass first checks that the store owner marker names this database's
@@ -332,20 +330,20 @@ def main(argv: list[str]) -> int:
         settings = load_settings(_resolve_config_file())
     except (ValueError, OSError) as exc:
         # Settings that do not validate, or a config file that cannot be read: one
-        # line and the bad-argument status, not a traceback (issue #3942).
+        # line and the bad-argument status, not a traceback.
         sys.stderr.write(
             f"integrity sweep: invalid configuration: {describe_settings_error(exc)}\n"
         )
         return 2
-    # The API's handler, level and format (issue #3942), so the sweep's lines are
-    # escaped as the API's are (issue #3938).
+    # The API's handler, level and format, so the sweep's lines are
+    # escaped as the API's are.
     configure_logging(settings.log.level, settings.log.format)
     if args.delete_dangling:
         return _delete_dangling(settings, server_id=server_id, apply=args.apply)
     try:
         summary = asyncio.run(run(settings, server_id=server_id))
     except BackupStorageUnavailableError as exc:
-        # The store could not serve an archive read (issue #2371). The pass stops
+        # The store could not serve an archive read. The pass stops
         # rather than misclassify — an outage is no verdict about a backup — so this
         # is an expected operator-facing outcome, not a crash. The aborting backup is
         # named in the preceding ERROR log line; the ref is repeated here so the
@@ -358,9 +356,9 @@ def main(argv: list[str]) -> int:
         )
         return 1
     except LifecycleLockLostError as exc:
-        # The server's lifecycle lock was lost mid-pass (issue #3927), so the pass
+        # The server's lifecycle lock was lost mid-pass, so the pass
         # stopped before the verdict write the lock guarded. Like a store outage
-        # this is an operator-facing outcome, not a crash (issue #3942): one line,
+        # this is an operator-facing outcome, not a crash: one line,
         # with the traceback at DEBUG only.
         _LOG.debug("integrity sweep: the lifecycle lock was lost", exc_info=True)
         sys.stderr.write(
@@ -371,7 +369,7 @@ def main(argv: list[str]) -> int:
         return 3
     except Exception as exc:
         # The database failed: it refused a connection, at the start or mid-pass,
-        # or dropped one, or a backend was terminated (issue #3942). The asyncpg
+        # or dropped one, or a backend was terminated. The asyncpg
         # dialect raises each as the class of its SQLSTATE's class, a backend
         # terminated in flight as OperationalError and an unknown database as
         # ProgrammingError, so no one class covers them and every DBAPIError
@@ -474,7 +472,7 @@ def _print_rows(
     communities: Mapping[ServerId, CommunityId],
 ) -> None:
     # The community and the storage_ref locate a row's archive without a
-    # database query (issue #4162).
+    # database query.
     print(f"{heading}: {len(rows)}")
     for row in rows:
         print(

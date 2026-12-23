@@ -1,4 +1,4 @@
-"""Central RFC 9457 ``application/problem+json`` error mechanism (issue #371).
+"""Central RFC 9457 ``application/problem+json`` error mechanism.
 
 Every application-raised error response across the HTTP surface shares one body
 shape so clients (the Web UI error layer, WEBUI_SPEC.md Section 7.4) branch on
@@ -6,13 +6,12 @@ exactly one contract. A response carries ``Content-Type:
 application/problem+json`` with at least ``type``, ``title`` and ``status``
 (RFC 9457 Section 3.1).
 
-The machine-readable reason codes that previously appeared as the bare
-``detail`` string or the ``detail.reason`` object are unified here:
+The machine-readable reason code appears twice:
 
-* the reason is the terminal segment of a stable ``type`` URI under the
+* as the terminal segment of a stable ``type`` URI under the
   ``urn:mcsd:error:`` scheme — a URN, so it never fakes a resolvable domain
   (RFC 9457 permits a non-dereferenceable ``type``); and
-* it is also surfaced verbatim as the ``reason`` extension member, keeping the
+* verbatim as the ``reason`` extension member, keeping the
   code greppable in source and trivial for clients to switch on.
 
 Extra per-error context (a field name, a conflicting attribute) rides as RFC
@@ -47,8 +46,8 @@ from mc_server_dashboard_api.core.adapters.database import (
 
 PROBLEM_CONTENT_TYPE = "application/problem+json"
 
-# The body :func:`_problem_body` renders, as the OpenAPI document declares it
-# (issue #2883). Extension members such as ``errors`` or ``permission`` ride
+# The body :func:`_problem_body` renders, as the OpenAPI document declares it.
+# Extension members such as ``errors`` or ``permission`` ride
 # beside the four members every body carries.
 _PROBLEM_SCHEMA: dict[str, Any] = {
     "title": "Problem",
@@ -68,7 +67,7 @@ _logger = logging.getLogger(__name__)
 
 # URN scheme for the ``type`` member: ``urn:mcsd:error:<reason>``. A URN (RFC
 # 8141) is a stable identifier that intentionally does not resolve, so we never
-# imply a documentation domain we do not host (issue #371 PM decision).
+# imply a documentation domain we do not host.
 _TYPE_PREFIX = "urn:mcsd:error:"
 
 # Reason assigned to FastAPI/Starlette's own ``HTTPException`` responses that
@@ -87,13 +86,13 @@ VALIDATION_REASON = "validation_error"
 
 # Reason for the catch-all 500: any exception that is NOT a ProblemException /
 # HTTPException / RequestValidationError (e.g. an OSError escaping the at-rest
-# write path, issue #542). Without a handler such an exception returns a bare
+# write path). Without a handler such an exception returns a bare
 # ``text/plain`` 500 that escapes the RFC 9457 contract; this keeps one body shape
 # while logging the traceback server-side and never leaking internals to clients.
 INTERNAL_ERROR_REASON = "internal_error"
 
 # Reason for the 503 the catch-all answers instead when the exception is the
-# database being unavailable (issue #4010): a refused connect, a server that is
+# database being unavailable: a refused connect, a server that is
 # full, starting up or shutting down, a connection lost mid-query. Retrying
 # later is the remedy, after ``Retry-After`` seconds.
 DATABASE_UNAVAILABLE_REASON = "database_unavailable"
@@ -102,7 +101,7 @@ _DATABASE_RETRY_AFTER_SECONDS = 5
 # Reason for the 507 an upload route answers when the API's own temporary
 # directory filled (``ENOSPC``, or ``EDQUOT`` for a quota) while it spooled an
 # uploaded file part there, and a server import when it filled while it spilled
-# the archive's members there (issue #5056). An operator frees space; the same
+# the archive's members there. An operator frees space; the same
 # request then succeeds. A full store is not this: it keeps its own answers.
 INSUFFICIENT_STORAGE_REASON = "insufficient_storage"
 
@@ -134,9 +133,8 @@ def type_uri(reason: str) -> str:
 class ProblemException(StarletteHTTPException):
     """An error to render as ``application/problem+json``.
 
-    Subclasses ``HTTPException`` so existing ``raise``/``except HTTPException``
-    flows and FastAPI's response-model machinery keep working; the body is
-    produced by :func:`problem_exception_handler`, not from ``detail``.
+    Subclasses ``HTTPException``, so an ``except HTTPException`` takes it too; the
+    body is produced by :func:`problem_exception_handler`, not from ``detail``.
     """
 
     def __init__(
@@ -245,7 +243,7 @@ def problem_reason(exc: StarletteHTTPException | RequestValidationError) -> str:
 async def validation_exception_handler(
     _request: Request, exc: RequestValidationError
 ) -> JSONResponse:
-    """Render request-validation failures (422) as problem+json (issue #371).
+    """Render request-validation failures (422) as problem+json.
 
     The per-field validation list rides as the ``errors`` extension member so
     clients deal with exactly one error shape. ``jsonable_encoder`` flattens any
@@ -256,7 +254,7 @@ async def validation_exception_handler(
     exception). For a secret-bearing field these echo the plaintext into a body
     that clients and proxies routinely log, so both are dropped unconditionally;
     clients only need ``loc``/``msg``/``type`` for field-level display
-    (WEBUI_SPEC.md Section 7.4, issue #393).
+    (WEBUI_SPEC.md Section 7.4).
     """
 
     return await problem_exception_handler(_request, validation_problem(exc.errors()))
@@ -265,9 +263,8 @@ async def validation_exception_handler(
 def validation_problem(errors: Sequence[Any]) -> ProblemException:
     """The 422 :func:`validation_exception_handler` renders, as an exception.
 
-    For code that has to *raise* a validation failure rather than let the
-    framework's own error reach the handler: a header the data plane parses
-    itself (``dataplane/api/transfers.py``).
+    For code that has to *raise* a validation failure of input it parses itself
+    rather than let the framework's own error reach the handler.
     """
 
     from fastapi.encoders import jsonable_encoder
@@ -288,22 +285,22 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
 
     A route that raises something other than a :class:`ProblemException` /
     ``HTTPException`` / ``RequestValidationError`` (e.g. an ``OSError`` escaping the
-    at-rest write path, issue #542) would otherwise return a bare ``text/plain``
+    at-rest write path) would otherwise return a bare ``text/plain``
     500 that escapes the RFC 9457 contract. This last-resort handler logs the full
     traceback server-side for diagnosis and returns a 500 whose body leaks no
-    exception internals (no message, no path), keeping one error shape (#371).
-    A database outage is answered 503 ``database_unavailable`` instead (#4010).
+    exception internals (no message, no path), keeping one error shape.
+    A database outage is answered 503 ``database_unavailable`` instead.
     """
 
     if _is_client_disconnect(exc):
-        raise  # let Starlette handle normally (issue #2161)
+        raise  # let Starlette handle normally
     return _unhandled_exception_response(request, exc)
 
 
 def _unhandled_exception_response(request: Request, exc: Exception) -> JSONResponse:
     """The answer to an exception no handler took, shared by both catch-alls.
 
-    A database outage is a 503 ``database_unavailable`` (issue #4010), logged by
+    A database outage is a 503 ``database_unavailable``, logged by
     :func:`_log_database_outage`. Anything else is a 500 ``internal_error`` with
     its traceback logged.
     """
@@ -327,13 +324,13 @@ def _unhandled_exception_response(request: Request, exc: Exception) -> JSONRespo
 
 
 def _is_database_outage(exc: Exception) -> bool:
-    """Whether ``exc`` means the database is unavailable for now (issue #4010).
+    """Whether ``exc`` means the database is unavailable for now.
 
     A bare ``OSError`` does not: a full disk or a permission fault escapes a
-    route as one (issue #542), and so does a store's or a Worker's
+    route as one, and so does a store's or a Worker's
     ``TimeoutError``. The app's engines raise their refused connect as
     ``DatabaseConnectError`` (``translate_connect_outages``) and the driver's
-    timeout as ``DatabaseTimeoutError`` (``create_engine``, issue #4042), so
+    timeout as ``DatabaseTimeoutError`` (``create_engine``), so
     they differ.
     """
 
@@ -383,7 +380,7 @@ def _is_client_disconnect(exc: Exception) -> bool:
     """Return True for exceptions that indicate a client disconnection.
 
     These are operational non-errors — the client hung up — and must not be
-    logged at ERROR or counted as 500s (issue #2161).
+    logged at ERROR or counted as 500s.
     """
 
     if isinstance(exc, ClientDisconnect):
@@ -398,11 +395,11 @@ def _is_client_disconnect(exc: Exception) -> bool:
 async def unhandled_exception_middleware(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
-    """Catch-all middleware for unhandled exceptions (issue #1951).
+    """Catch-all middleware for unhandled exceptions.
 
     Registered as the innermost user middleware (first ``app.middleware("http")``
     call, just outside routing) so the 500 response flows outward through all
-    user middleware — correlation-ID, security headers, metrics — which the
+    user middleware — correlation-ID and security headers among it — which the
     ``add_exception_handler(Exception, ...)`` belt-and-braces path bypasses
     (Starlette attaches it to ``ServerErrorMiddleware``, outside user middleware).
     """
@@ -411,14 +408,14 @@ async def unhandled_exception_middleware(
         return await call_next(request)
     except Exception as exc:  # noqa: BLE001 — intentional catch-all
         if _is_client_disconnect(exc):
-            raise  # let Starlette handle normally (issue #2161)
+            raise  # let Starlette handle normally
         return _unhandled_exception_response(request, exc)
 
 
 def problem_openapi_response(
     description: str, *, headers: Mapping[str, Any] | None = None
 ) -> dict[str, Any]:
-    """An OpenAPI response whose body is the ``Problem`` schema (issue #2883).
+    """An OpenAPI response whose body is the ``Problem`` schema.
 
     For a router's or a route's ``responses=``; :func:`install_problem_openapi`
     registers the schema it refers to.
@@ -436,7 +433,7 @@ def problem_openapi_response(
 
 
 def install_problem_openapi(app: FastAPI) -> None:
-    """Declare the problem+json body in ``app``'s OpenAPI document (issue #2883).
+    """Declare the problem+json body in ``app``'s OpenAPI document.
 
     Every error the handlers above render has one body, whatever its status, so
     every operation gets a ``default`` response of the ``Problem`` schema. The
@@ -473,9 +470,8 @@ def install_problem_handlers(app: FastAPI) -> None:
     app.add_exception_handler(ProblemException, problem_exception_handler)  # type: ignore[arg-type]
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)  # type: ignore[arg-type]
     app.add_exception_handler(RequestValidationError, validation_exception_handler)  # type: ignore[arg-type]
-    # Belt-and-braces: keep the exception-handler registration so an exception
-    # that somehow escapes the middleware (e.g. during lifespan) still renders
+    # Belt-and-braces: an exception raised outside
+    # ``unhandled_exception_middleware`` still renders
     # problem+json instead of a bare text/plain 500. The middleware registered
-    # in app.py (``unhandled_exception_middleware``) is the primary catch-all
-    # and runs inside user middleware (issue #1951).
+    # in app.py is the primary catch-all and runs inside user middleware.
     app.add_exception_handler(Exception, unhandled_exception_handler)

@@ -1,7 +1,7 @@
-"""Same-origin static serving of the built Web UI SPA (WEBUI_SPEC 7.7, #490).
+"""Same-origin static serving of the built Web UI SPA (WEBUI_SPEC 7.7).
 
 The API serves ``webui/dist`` from its own origin — no CORS, no reverse proxy,
-no new Compose service. Mounted at ``/`` after every router, so API routes and
+no Compose service of its own. Mounted at ``/`` after every router, so API routes and
 the WebSocket endpoints take strict precedence (Starlette resolves a ``Mount``
 at ``/`` last). Any other path that does not name an existing asset falls back
 to ``index.html`` so client-side routing works on deep links and reloads.
@@ -16,9 +16,9 @@ from starlette.exceptions import HTTPException
 from starlette.staticfiles import StaticFiles
 
 # Mount-relative prefixes whose unmatched paths must 404 instead of falling
-# back to the SPA index.html. ``api`` is the whole HTTP API (issue #567); a miss
+# back to the SPA index.html. ``api`` is the whole HTTP API; a miss
 # there is a wrong/removed route, not a client-side SPA route. ``assets`` is the
-# Vite build output (issue #634): every chunk and stylesheet is a fingerprinted
+# Vite build output: every chunk and stylesheet is a fingerprinted
 # file under ``/assets/`` (the rest of ``dist`` is just ``index.html`` at the
 # root), so a miss is a stale/renamed chunk that must surface a clean 404 rather
 # than HTML a stale client cannot execute.
@@ -37,7 +37,7 @@ class SpaStaticFiles(StaticFiles):
     router can render the client-side route.
 
     The carve-outs are the static-only prefixes (``_STATIC_ONLY_PREFIXES``):
-    ``/api`` (issue #567) and ``/assets`` (issue #634). An unmatched path under
+    ``/api`` and ``/assets``. An unmatched path under
     either is never a client-side SPA route, so re-raising the 404 lets the
     app-level problem handler render an honest ``application/problem+json``
     response instead of a misleading 200 + HTML. Everything else serves the SPA.

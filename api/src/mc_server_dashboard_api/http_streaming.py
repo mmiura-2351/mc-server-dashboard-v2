@@ -1,23 +1,21 @@
 """Guards for streaming response bodies that declare a ``Content-Length``.
 
 A download endpoint that streams stored bytes declares the size it read from the
-store up front, so a client can show progress and refuse an over-cap transfer
-(issues #2312, #2317). The declared length is correct for every non-racing case —
+store up front, so a client can show progress and refuse an over-cap transfer. The
+declared length is correct for every non-racing case —
 the storage port contract pins ``size(ref) == len(open(ref))``, and a stored
 archive is immutable per storage ref.
 
 The one way the two can disagree is a delete underneath an open stream: a
-``DeleteBackup`` or the retention prune removes the archive (issue #2318), or a
-delete removes a resource pack blob (issue #2337), while the body is on the wire.
+``DeleteBackup`` or the retention prune removes the archive, or a
+delete removes a resource pack blob, while the body is on the wire.
 Either the read raises, or the stream simply ends early; both deliver fewer bytes
 than the header promised.
 
 The client-observable outcome is already correct in both cases, and this module
 does not change it: an exception propagates out of the ASGI app and tears the
 connection down, and a body that ends below its declared ``Content-Length`` is
-rejected by the HTTP layer itself (measured on uvicorn + h11: ``curl`` reports
-``transfer closed with N bytes remaining``, exit 18, with and without this
-guard).
+rejected by the HTTP layer itself.
 
 What :func:`counted` adds is an *attributable* server-side failure in place of a
 generic protocol error raised by whichever HTTP implementation happens to be
@@ -27,27 +25,24 @@ the invariant hold on its own terms rather than depending on the ASGI server and
 protocol version to notice.
 
 :func:`started` guards the same invariant from the other end, before the header
-is written (issues #2415, #2455). A store's read stream locates what it reads on
+is written. A store's read stream locates what it reads on
 its FIRST iteration — the open lives inside the generator so a stream that is
-never consumed holds no descriptor (issues #2341, #2390) — and Starlette sends
+never consumed holds no descriptor — and Starlette sends
 ``http.response.start`` before it touches the body iterator. A delete landing
-between the size probe and the body therefore surfaced as a ``200`` carrying a
+between the size probe and the body would therefore surface as a ``200`` carrying a
 ``Content-Length`` the body could never deliver. Beginning the stream while the
-status is still choosable turns that into the miss it is. Both downloads named
-above now do so, so neither delete case reaches the wire as a short body any
-more: it is a clean ``404`` instead. It also takes the backup download's
+status is still choosable turns that into the miss it is, a clean ``404``. It also
+takes the backup download's
 filesystem body out of the delete case entirely — past that first read the bytes
 come from an open descriptor, which an unlink cannot shorten.
 
 The object backend is not covered by that descriptor argument, and is what
-:func:`counted` still earns its place for: its length comes from a ``HEAD`` and
+:func:`counted` is for: its length comes from a ``HEAD`` and
 its bytes from a separate ``GET``, so a store serving fewer bytes than it
-reported ends the body cleanly short, with no exception to notice it by. The
-resource pack blob store is object storage only, so on those two routes that is
-the whole of what remains to guard.
+reported ends the body cleanly short, with no exception to notice it by.
 
 A body that fails once it is flowing must also reach the client as an
-incomplete transfer (issue #3321). A response without a ``Content-Length`` is
+incomplete transfer. A response without a ``Content-Length`` is
 chunked, and every ``BaseHTTPMiddleware`` layer of the app ends the body it
 relays with the final, empty body message when the app under it stops, whether
 it returned or raised. The server then writes the chunked terminator
@@ -56,7 +51,7 @@ it returned or raised. The server then writes the chunked terminator
 :class:`AbortFailedBodyMiddleware`, outside every ``BaseHTTPMiddleware`` layer,
 holds back the final message of a marked response. The exception reaches the
 server, which closes the connection with the body unfinished. The data plane's
-hydrate takes the same path (issue #4812), and :func:`mark_body_failed` marks
+hydrate takes the same path, and :func:`mark_body_failed` marks
 its send stall, a failure that happens outside the body.
 """
 
@@ -88,17 +83,12 @@ async def started(source: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
     matches it.
 
     Nothing is resolved twice: this is the source's own single resolution, moved
-    ahead of the headers. What it buys beyond the status is that the resolution
-    now outlives them — a filesystem source is holding an open descriptor a later
-    unlink cannot shorten, and an object source has its ``GET`` in flight — so the
-    length declared from the probe and the body served after it can no longer be
-    separated by a delete.
+    ahead of the headers. What it buys beyond the status is that a filesystem
+    source then holds an open descriptor a later unlink cannot shorten, and an
+    object source has its ``GET`` in flight.
 
-    The started source is handed straight to the returned generator, which closes
-    it exactly as before. Nothing is held by a stream that was never begun: the
-    only stream that now holds a descriptor is one that has, by definition,
-    started — and asyncio finalizes an abandoned started async generator, which is
-    not true of one that never ran.
+    The started source is handed straight to the returned stream, whose
+    ``aclose`` closes it.
     """
 
     try:
@@ -114,8 +104,8 @@ async def started(source: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
 class _Replaying(AsyncIterator[bytes]):
     """The already-pulled ``first`` chunk, then the remainder of the source.
 
-    A class rather than an async generator because of what closing it has to do
-    (issue #3234). The source is ALREADY begun when this is built, so it holds
+    A class rather than an async generator because of what closing it has to do. The
+    source is ALREADY begun when this is built, so it holds
     what it opened from this moment on — and closing a generator that has never
     been iterated does not enter its body, so a ``finally`` in one would be
     skipped in exactly the case that matters: a response that fails or is
@@ -151,7 +141,7 @@ async def aclose_stream(stream: object) -> None:
     being cancelled, and a cancel scope that is already cancelled re-cancels
     every further ``await`` inside it — the close would be abandoned halfway.
     The shield has a budget, so a close that never completes is abandoned
-    rather than waited on for good (issue #3318).
+    rather than waited on for good.
     """
 
     aclose = getattr(stream, "aclose", None)
@@ -167,8 +157,7 @@ class ClosingStreamingResponse(StreamingResponse):
     simply stops: the generator is left suspended at its ``yield``, and whatever
     it holds stays held until the interpreter finalizes it. Closing the iterator
     on every way out of the response — completion, disconnect, a failure in the
-    body, a failure before the first chunk — releases it at once instead (issue
-    #3234).
+    body, a failure before the first chunk — releases it at once instead.
 
     This close covers a body that was left SUSPENDED. A disconnect that lands
     while the body is mid-read is a different case: the cancellation is thrown
@@ -176,8 +165,8 @@ class ClosingStreamingResponse(StreamingResponse):
     this close to do. What they release on that path is made cancellation-safe
     where it is released (the seams' and the store's shielded cleanup), not here.
 
-    A body that raises once the headers are sent has no status left to choose
-    (issue #3321). The response logs it once at ERROR, naming the request, and
+    A body that raises once the headers are sent has no status left to choose. The
+    response logs it once at ERROR, naming the request, and
     marks it for :class:`AbortFailedBodyMiddleware`, so the client sees the
     transfer end incomplete instead of as a well-formed body. The exception
     still propagates.
@@ -206,7 +195,7 @@ def mark_body_failed(scope: Scope) -> None:
 
     :class:`AbortFailedBodyMiddleware` then holds back its final body message.
     For a failure the body stream does not raise, such as the hydrate's send
-    stall (issue #4812); :class:`ClosingStreamingResponse` marks one it raises.
+    stall; :class:`ClosingStreamingResponse` marks one it raises.
     """
 
     failure = scope.get(_BODY_FAILURE_KEY)
@@ -215,7 +204,7 @@ def mark_body_failed(scope: Scope) -> None:
 
 
 class _FailureMarking(AsyncIterator[Content]):
-    """A response body that marks and logs its own failure (issue #3321).
+    """A response body that marks and logs its own failure.
 
     A class that forwards :meth:`aclose`, for the reason :class:`_Replaying` is
     one: a generator closed before its first iteration would not close the
@@ -255,7 +244,7 @@ class _FailureMarking(AsyncIterator[Content]):
 
 
 class AbortFailedBodyMiddleware:
-    """Hold back the final body message of a response whose body failed (#3321).
+    """Hold back the final body message of a response whose body failed.
 
     Must sit outside every ``BaseHTTPMiddleware`` layer: each of them sends that
     message when the app under it stops, even when it stopped by raising. With
@@ -297,7 +286,7 @@ def counted(source: AsyncIterator[bytes], declared: int) -> AsyncIterator[bytes]
     length is already a protocol error the ASGI server rejects, and nothing here
     could stop it after the excess chunk has been yielded.
 
-    Closing the returned stream closes ``source`` (issue #3318).
+    Closing the returned stream closes ``source``.
     """
 
     return _Counted(source, declared)
@@ -332,7 +321,7 @@ class _Counted(AsyncIterator[bytes]):
             self._total += len(chunk)
             return chunk
         # The attributable diagnosis, at the point of failure, so both byte
-        # counts are logged however the exception travels on (issue #2385).
+        # counts are logged however the exception travels on.
         # Without AbortFailedBodyMiddleware in front, the terminal empty-body
         # message reaches h11, which raises its own generic protocol error in
         # place of this exception. The closing response logs no line of its own
