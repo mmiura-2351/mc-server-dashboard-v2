@@ -1244,11 +1244,12 @@ async def test_a_caller_the_route_allows_has_the_body_read(
 @pytest.mark.parametrize(
     ("method", "path", "status"),
     [
-        # An authenticated route, a public one, and a path nothing matches.
-        ("GET", "/api/users/me", 401),
-        ("GET", "/api/healthz", 200),
-        ("OPTIONS", "/api/users/me", 405),
-        ("GET", "/api/no-such-route", 404),
+        # An authenticated route, a public one, and a path nothing matches. A
+        # body on a GET, HEAD or OPTIONS is refused before any route runs.
+        ("GET", "/api/users/me", 413),
+        ("GET", "/api/healthz", 413),
+        ("OPTIONS", "/api/users/me", 413),
+        ("GET", "/api/no-such-route", 413),
         ("POST", "/api/no-such-route", 404),
         ("DELETE", "/api/no-such-route", 404),
     ],

@@ -402,22 +402,6 @@ async def test_a_multipart_upload_past_its_limit_stops_being_spooled() -> None:
     assert result.consumed <= _OVERRIDE + _CHUNK
 
 
-async def test_a_route_that_never_reads_its_body_is_left_alone() -> None:
-    # The limit bounds what a route READS. A streaming response calls receive
-    # itself, to watch for the client going away; a download is not torn up
-    # because its GET declared a body nobody asked for.
-    result = await _request(
-        _small_app(),
-        "GET",
-        "/ignores-body",
-        _exactly(10 * DEFAULT_MAX_REQUEST_BODY_BYTES),
-        headers={"content-length": str(10 * DEFAULT_MAX_REQUEST_BODY_BYTES)},
-    )
-
-    assert result.status == 200
-    assert result.body == b"ok"
-
-
 # --- an answer given before the body was read through --------------------------
 #
 # A refusal -- over-size, or the route's own answer given before it read its
@@ -654,11 +638,11 @@ async def test_a_length_beside_a_transfer_encoding_does_not_refuse_the_body() ->
 
 # --- every method: a body nobody reads -----------------------------------------
 #
-# GET, HEAD and OPTIONS can carry a body too. No route reads one, so there is
-# nothing to classify or to limit -- but the answer still comes with the body
-# unread. These are never read and dropped (their responses include the
-# streaming downloads, which watch ``receive`` themselves): a body on them closes
-# the connection. One with no body, which is all ordinary traffic, is untouched.
+# GET, HEAD and OPTIONS can carry a body too. No route reads one, but a
+# streaming download watches ``receive`` for the client going away for as long
+# as it streams, and that watch reads and drops whatever body comes. So a body
+# on them is refused before any route runs, none of it read, and the connection
+# closes. One with no body, which is all ordinary traffic, is untouched.
 
 _UNREAD = [
     ("GET", "/plain", 200),
@@ -672,26 +656,17 @@ _SMALL = {"content-length": "1024"}
 _CHUNKED_BODY = {"transfer-encoding": "chunked"}
 
 
-@pytest.mark.parametrize(("method", "path", "status"), _UNREAD)
+@pytest.mark.parametrize(("method", "path"), [(m, p) for m, p, _ in _UNREAD])
 @pytest.mark.parametrize("headers", [_LARGE, _SMALL, _CHUNKED_BODY, _BOTH])
-async def test_a_body_on_a_method_that_reads_none_closes_the_connection(
-    method: str, path: str, status: int, headers: dict[str, str]
+async def test_a_body_on_a_method_that_reads_none_is_refused_unread(
+    method: str, path: str, headers: dict[str, str]
 ) -> None:
-    # A stream watches ``receive`` for the client going away, and that watch
-    # reads: here it has the whole (finite) body before the response starts, so
-    # nothing is left unread. Over a socket the body is still arriving then, and
-    # the connection closes (the real-socket test below).
-    streams = path == "/ignores-body"
-    chunks = _exactly(1024) if streams else _endless()
+    result = await _request(_small_app(), method, path, _endless(), headers=headers)
 
-    result = await _request(_small_app(), method, path, chunks, headers=headers)
-
-    assert result.status == status
-    if streams:
-        assert result.body == b"ok"
-    else:
-        assert result.headers["connection"] == "close"
-        assert result.consumed == 0
+    assert result.status == 413
+    assert result.json() == _problem("request_too_large")
+    assert result.headers["connection"] == "close"
+    assert result.consumed == 0
 
 
 @pytest.mark.parametrize(
@@ -770,7 +745,7 @@ async def test_a_request_without_a_body_costs_no_read_and_no_timer(
     assert b"connection" not in dict(start["headers"])
 
 
-async def test_a_stream_ends_when_a_client_that_sent_a_body_leaves() -> None:
+async def test_a_stream_ends_when_its_client_leaves() -> None:
     app = _small_app()
     started = asyncio.Event()
     stopped = asyncio.Event()
@@ -798,11 +773,11 @@ async def test_a_stream_ends_when_a_client_that_sent_a_body_leaves() -> None:
         "raw_path": b"/endless",
         "query_string": b"",
         "root_path": "",
-        "headers": [(b"content-length", b"1024")],
+        "headers": [],
         "client": ("testclient", 50000),
         "server": ("testserver", 80),
     }
-    body = iter([{"type": "http.request", "body": b"x" * 1024, "more_body": False}])
+    body = iter([{"type": "http.request", "body": b"", "more_body": False}])
 
     async def receive() -> Message:
         message = next(body, None)
@@ -833,15 +808,11 @@ async def _exchange(port: int, request: bytes) -> tuple[bytes, bytes]:
 
 
 @pytest.mark.parametrize(
-    ("method", "path", "status"),
-    [
-        ("GET", "/plain", b"200"),
-        ("GET", "/ignores-body", b"200"),
-        ("OPTIONS", "/plain", b"405"),
-    ],
+    ("method", "path"),
+    [("GET", "/plain"), ("GET", "/ignores-body"), ("OPTIONS", "/plain")],
 )
 async def test_a_large_body_declared_on_a_bodiless_method_closes_the_connection(
-    method: str, path: str, status: bytes
+    method: str, path: str
 ) -> None:
     # The round-1 review's probes: these used to leave the connection open for
     # as long as the client took over the 16 MiB + 1 it had declared.
@@ -852,7 +823,7 @@ async def test_a_large_body_declared_on_a_bodiless_method_closes_the_connection(
             + f"Content-Length: {EARLY_ANSWER_DISCARD_BYTES + 1}\r\n\r\n".encode(),
         )
 
-    assert head.startswith(b"HTTP/1.1 " + status)
+    assert head.startswith(b"HTTP/1.1 413 ")
     assert b"\r\nconnection: close" in head.lower()
 
 
