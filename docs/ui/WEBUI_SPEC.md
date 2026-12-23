@@ -253,7 +253,12 @@ token, or a deactivated account's token. Past 64 KiB such a request is answered
 `413 credential_required_for_body`, by `Content-Length` before reading anything
 and by streamed size otherwise. That reason is distinct from the route's own cap
 (`request_too_large` and the reasons in the table above). Within the limit the
-body is read and the route answers as usual, with its `401`, after the read. The
+body is read and the route answers as usual, with its `401`, after the read. A
+route that checks the caller before it reads any body answers its `401` first
+instead, whatever the body's size, and the route reads none of it: the snapshot
+route above, an upload route sent a request whose `Content-Type` is not
+`multipart/form-data`, and every route that requires a credential and takes no
+body, such as a server's start. The
 routes that take a body without a credential are `POST /users`, `POST
 /auth/login`, `/auth/refresh` and `/auth/logout`, and their bodies are far below
 the limit. A caller with a valid credential whom the route refuses gets its
@@ -1381,15 +1386,19 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 
 ### 6.6 Server detail — Files
 - Two-pane: directory tree / listing (with `truncated` notice) + viewer.
-- Text files open in an editor (save = versioned write); binary → download
-  only. Path breadcrumbs; upload, mkdir, rename, delete; search box
-  (`files/search`). An upload is never extracted: the context menu of a file
-  whose name ends in `.zip` has an "Extract here" item, which extracts it into
-  the current folder (`…/files/upload?extract=true`).
+- Text files open in an editor (save = versioned write); binary → no editor.
+  The viewer's head downloads and deletes the open file. Its Delete reaches a
+  file the listing leaves out, such as a `.dir` file on the fs backend that a
+  search finds (`STORAGE.md` Section 3.4), and drops the file from the search
+  results until the next search. Path breadcrumbs; upload, mkdir,
+  rename, delete; search box (`files/search`). An upload is never extracted:
+  the context menu of a file whose name ends in `.zip` has an "Extract here"
+  item, which extracts it into the current folder
+  (`…/files/upload?extract=true`).
 - A file over 4 MiB does not open, running or stopped: both reads are capped
   there (Section 2.3, #5044). The viewer keeps its head, with the path,
-  Download, History and close, and in place of the editor says to download
-  the file instead, and, while the server is not at rest, to stop the server
+  Download, History, Delete and close, and in place of the editor says to
+  download the file, and, while the server is not at rest, to stop the server
   first, since a download needs it stopped. The read's `413 file_too_large`
   decides, whatever size the listing shows. One that answers a refetch drops
   the cached text as a `404` does, unless the editor holds a draft, which
@@ -1476,26 +1485,27 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   creating folders, renaming, moving, deleting, extracting, pasting and
   rolling back need the server stopped. The context menu then offers none of
   them (rolling back is the history drawer's, above), and the drop zone and
-  the Delete / F2 / paste keys do nothing. The viewer's Download and the bulk
-  delete, download and move show disabled with one action-neutral reason as
-  their tooltip, "The server must be stopped for this operation." A Files
-  operation the API refuses with `409 server_unsettled` toasts the same
+  the Delete / F2 / paste keys do nothing. The viewer's Download and Delete and
+  the bulk delete, download and move show disabled with one action-neutral
+  reason as their tooltip, "The server must be stopped for this operation." A
+  Files operation the API refuses with `409 server_unsettled` toasts the same
   words, a Save in a transitional state included; opening a file shows its
   own message in the viewer instead (#4183).
 - While a server at rest still has a Worker assigned (6.4), the tab shows the
   release reason in place of that notice, and every write is held: the
   editor's Save and the rollback confirm show disabled with the reason, the
-  bulk delete and move are disabled with it as their tooltip, and the context
-  menu, the drop zone and the Delete / F2 / paste keys offer no edit. The
-  reads stay: browsing, opening, the downloads, Copy and the history. A
-  draft typed while held is kept for the save once the release frame frees
-  it.
+  viewer's Delete and the bulk delete and move are disabled with it as their
+  tooltip, and the context menu, the drop zone and the Delete / F2 / paste
+  keys offer no edit. The reads stay: browsing, opening, the downloads, Copy
+  and the history. A draft typed while held is kept for the save once the
+  release frame frees it.
 - Every delete, rename or move closes the open file only when it is among the
   targets or inside a target directory, and asks first when the file has
   unsaved changes, as other navigation does: the context menu's delete,
-  rename and "Move to…", the Delete and F2 keys, a drag move, and the bulk
-  delete and move. A change to another file leaves the open file and its
-  draft alone (#4490, #4492).
+  rename and "Move to…", the viewer's Delete, the Delete and F2 keys, a drag
+  move, and the bulk delete and move. A change to another file leaves the
+  open file and its draft alone (#4490, #4492). What each of them took also
+  leaves the selection, so the toolbar stops counting it (#5308).
 - File-API failure reasons (see `CONTROL_PLANE.md` Section 7.2 for the
   authoritative catalog). The client switches on the `reason` field; the set is
   additive — handle unknown reasons gracefully.

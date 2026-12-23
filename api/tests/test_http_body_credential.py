@@ -1138,6 +1138,7 @@ async def test_no_route_reads_more_than_the_anonymous_limit_without_a_credential
 
 _UPLOADS = [
     f"{_API}/{{server_id}}/files/upload",
+    f"{_API}/modpack",
     f"{_API}/import",
     f"{_API}/{{server_id}}/backups/upload",
     f"{_API}/{{server_id}}/plugins",

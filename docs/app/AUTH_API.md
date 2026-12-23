@@ -213,7 +213,12 @@ branches on exactly one contract:
   64 KiB that carries no valid credential: none, an invalid one, an expired
   token, or a deactivated account's ([`SECURITY.md`](SECURITY.md) Section 5).
   It carries no other member. It stands in for the route's `401`, so a client
-  refreshes its access token and sends the request again. A body past the
+  refreshes its access token and sends the request again. Only a route that
+  reads the body before it checks the caller gives it: one that declares a
+  JSON body, or an upload route sent `multipart/form-data`. The data-plane
+  snapshot route, a route that requires a credential and declares no body, and
+  an upload route sent another content type answer their `401` first, at any
+  size. A body past the
   route's own cap is a different `413` reason (`request_too_large`,
   `file_too_large`, ...) and does not ask for a refresh. So is a request
   that would leave a file past its cap, such as a settings `PATCH` or a

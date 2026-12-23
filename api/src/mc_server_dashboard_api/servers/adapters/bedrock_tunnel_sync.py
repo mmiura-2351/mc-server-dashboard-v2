@@ -149,7 +149,7 @@ class BedrockTunnelSyncer(BedrockTunnelSync, BedrockTunnelReopener):
 
     # -- Fleet Port method ----------------------------------------------------
 
-    async def reopen_running(self) -> None:
+    async def reopen_running(self, handled: set[str]) -> None:
         """Re-send the open of every server observed running with a Bedrock port.
 
         Each server's row is read again under its lock, in a session of its
@@ -157,20 +157,23 @@ class BedrockTunnelSyncer(BedrockTunnelSync, BedrockTunnelReopener):
         same Worker and port as listed: the write that changed it drives its
         own open or close. A failure on one server is logged, the others
         still get their open, and the call then raises, so that the caller
-        runs the reopen again.
+        runs the reopen again. A server whose id is in ``handled`` is
+        skipped, and each server's id is added to it once the server is
+        handled, so that the caller's next call goes on from there.
         """
 
         async with self._session_factory() as session:
             listed = await SqlAlchemyServerRepository(
                 session
             ).list_observed_running_bedrock()
+        pending = [server for server in listed if str(server.id.value) not in handled]
         _LOG.info(
             "reopening the Bedrock tunnels of running servers for the relay's "
             "registration",
-            extra={"servers": len(listed)},
+            extra={"servers": len(pending)},
         )
         failed = 0
-        for server in listed:
+        for server in pending:
             try:
                 await self._reopen_one(server)
             except Exception:
@@ -180,9 +183,11 @@ class BedrockTunnelSyncer(BedrockTunnelSync, BedrockTunnelReopener):
                     server.id.value,
                     exc_info=True,
                 )
+            else:
+                handled.add(str(server.id.value))
         if failed:
             raise RuntimeError(
-                f"the Bedrock tunnels of {failed} of {len(listed)} running "
+                f"the Bedrock tunnels of {failed} of {len(pending)} running "
                 "servers were not reopened"
             )
 

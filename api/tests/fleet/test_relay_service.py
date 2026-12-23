@@ -836,7 +836,7 @@ class _CountingReopener(BedrockTunnelReopener):
         self.calls = 0
         self.fail = False
 
-    async def reopen_running(self) -> None:
+    async def reopen_running(self, handled: set[str]) -> None:
         self.calls += 1
         if self.fail:
             raise RuntimeError("reopen failed")

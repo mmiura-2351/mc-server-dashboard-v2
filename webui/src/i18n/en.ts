@@ -1235,7 +1235,7 @@ export const en = {
   "files.save": "Save",
   "files.delete.dialogTitle": "Delete file",
   "files.delete.dialogBody":
-    "This permanently deletes the selected file or directory. Type its name to confirm.",
+    "This permanently deletes the selected file or directory.",
   "files.delete.confirm": "Delete permanently",
   // Search (files/search).
   "files.search.label": "Search files",

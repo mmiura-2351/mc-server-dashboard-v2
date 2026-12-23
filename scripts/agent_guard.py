@@ -10,6 +10,8 @@ Before a shell command (``{"tool_name": "Bash", "tool_input": {"command":
 1. Adding the ``approved`` label to an issue the owner did not name. The one
    form it lets through is ``gh issue edit <numbers> --add-label approved``,
    from the main session, when the owner typed every number in this session.
+   A ``GH_REPO`` that the command sets counts as ``--repo``, which that form
+   does not take.
 2. Creating an issue from a subagent. A subagent reports, and the lead files.
    Claude Code adds ``agent_id`` when the caller is a subagent; Codex does not
    say.
@@ -52,8 +54,14 @@ form takes no redirect, so even for a named issue it refuses
 ``gh issue edit 3 --add-label approved >/dev/null``; and a redirect between a
 flag and its value or a subcommand and its verb, or glued to one of them,
 hides the call. So are values known only when the command runs: a label from
-a variable or from a substitution's output passes. So are other programs'
-options: a ``gh`` call starts at any word that is ``gh`` or ends in ``/gh``.
+a variable or from a substitution's output passes. So is the repository a call
+labels in. With no ``--repo`` and no ``GH_REPO``, gh takes it from the remotes
+of the git checkout the call runs in, and the guard reads the command, not the
+checkouts: a ``cd`` or ``pushd`` into another checkout, ``GIT_DIR``, a remote
+that a command changed, or the directory the session is in may take rule 1's
+one form, for a number the owner named, to an issue of another repository. So
+are other programs' options: a ``gh`` call starts at any word that is ``gh`` or
+ends in ``/gh``.
 A subagent's ``gh issue create`` is checked only when the command tokenises;
 when it does not, as with a quote left open, only rule 1 has a fallback
 pattern. ``sh -c '...'``, a JSON body passed with ``--input`` to a REST
@@ -421,6 +429,11 @@ def gh_invocations(command: str, backticks: bool) -> list[list[str]]:
     SUBSTITUTION in its place in the argument. The ``gh`` calls inside the
     parentheses are returned as well.
 
+    gh reads the environment variable ``GH_REPO`` as it reads ``--repo``. So a
+    word ``GH_REPO=<value>`` that is not an argument of a ``gh`` call, such as
+    an assignment before a call or after ``export``, puts ``--repo=<value>``
+    first in the argument list of every call after it.
+
     The output of a ``$(...)`` is not known. It may end in a space, which makes
     the text after it a word of its own, or be empty, which drops a word that
     holds nothing but substitutions outside quotes. So the command is read each
@@ -438,6 +451,7 @@ def gh_invocations(command: str, backticks: bool) -> list[list[str]]:
     for tokens in (whole, split, empty):
         current: list[str] | None = None
         outer: list[list[str] | None] = []
+        repo: list[str] = []
         for text, is_operator in tokens:
             if not is_operator:
                 if current is not None:
@@ -445,8 +459,10 @@ def gh_invocations(command: str, backticks: bool) -> list[list[str]]:
                 elif (text == "gh" or text.endswith("/gh")) and not ASSIGNMENT.match(
                     text
                 ):
-                    current = []
+                    current = list(repo)
                     calls.append(current)
+                elif text.startswith("GH_REPO="):
+                    repo = ["--repo=" + text.removeprefix("GH_REPO=")]
             elif text == "(":
                 outer.append(current)
                 current = None
@@ -596,9 +612,32 @@ def adds_approved(args: list[str], command: list[int]) -> bool:
     if words[:1] == ["api"]:
         for value in api_call(args, command[0])[1]:
             key, _, label = value.partition("=")
-            if key.startswith("labels") and label.strip().lower() == APPROVED:
+            # The shell may change what follows ``labels`` in a key, as an
+            # empty ``$E`` or braces do, so every key that starts with it counts.
+            labels_key = key.startswith("labels") or field_root(key) == "labels"
+            if labels_key and label.strip().lower() == APPROVED:
                 return True
     return False
+
+
+def field_root(key: str) -> str:
+    """The top-level key under which gh's field parser puts a ``gh api`` field
+    whose key is ``key``: the first of its keys that is not empty, so ``labels``,
+    ``labels[]``, ``[labels][]`` and ``[][labels]`` all give ``labels``. As in gh,
+    the keys are the text before the first ``[``, each text that a ``]`` ends,
+    from just after the last ``[`` before it or from the start, and, when there
+    is no ``[``, the whole key. ``adds_approved`` counts a key that starts with
+    ``labels`` too, whatever this returns, so reading the root only adds refusals.
+    """
+    start = 0
+    for index, char in enumerate(key):
+        if char == "[":
+            if start == 0 and index:
+                return key[:index]
+            start = index + 1
+        elif char == "]" and index > start:
+            return key[start:index]
+    return key if start == 0 else ""
 
 
 def state_path(session_id: object) -> Path | None:
@@ -644,7 +683,8 @@ def approved_targets(args: list[str]) -> list[str] | None:
             if rest[start : start + len(pair)] == pair:
                 numbers = rest[:start] + rest[start + len(pair) :]
                 if numbers and all(n.isascii() and n.isdigit() for n in numbers):
-                    return [str(int(number)) for number in numbers]
+                    # By value, as gh reads them. int() refuses over 4300 digits.
+                    return [number.lstrip("0") or "0" for number in numbers]
     return None
 
 
@@ -867,6 +907,10 @@ CASES = [
     ("gh issue create --title t --label bug,approved --body b", False, True),
     ("gh pr edit 7 --add-label Approved", False, True),
     ('gh api -X POST repos/o/r/issues/12/labels -f "labels[]=approved"', False, True),
+    ("gh api repos/o/r/issues/3/labels -f '[labels][]=approved'", False, True),
+    # The shell may change what follows ``labels`` in a key: an unset $E, braces.
+    ('gh api repos/o/r/issues/3/labels -f "labels$E[]=approved"', False, True),
+    ("gh api repos/o/r/issues/3/labels -flabels{,}[]=approved", False, True),
     ("cd /tmp && GH_PAGER= /usr/bin/gh issue edit 12 -l approved", False, True),
     (
         "GH_CONFIG_DIR=/home/x/.config/gh gh issue edit 77 --add-label approved",
@@ -1166,6 +1210,8 @@ NAMED_CASES = [
     ("gh issue edit 12 15 --add-label approved", False, {"12"}, True),
     ("gh issue edit 12 --add-label approved", True, {"12"}, True),
     ("gh issue edit 12 --add-label approved --repo o/r", False, {"12"}, True),
+    ("GH_REPO=o/r gh issue edit 12 --add-label approved", False, {"12"}, True),
+    ("export GH_REPO=o/r; gh issue edit 12 --add-label approved", False, {"12"}, True),
     ("gh issue edit 12 --add-label approved,bug", False, {"12"}, True),
     (
         "gh issue edit https://github.com/o/r/issues/12 --add-label approved",
@@ -1210,6 +1256,16 @@ FLOW = [
         False,
     ),
     ({**LABEL_12, "session_id": "s1"}, False),
+    (
+        {
+            "tool_name": "Bash",
+            "tool_input": {
+                "command": f"gh issue edit 12 {'0' * 4300}7 --add-label approved"
+            },
+            "session_id": "s1",
+        },
+        True,
+    ),
     ({**LABEL_12, "session_id": "s2"}, True),
     ({**LABEL_12, "session_id": "s1", "agent_id": "a1"}, True),
     ({**LABEL_12}, True),
