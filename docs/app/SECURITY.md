@@ -269,8 +269,7 @@ rows in the shared table are not pruned before their wider window elapses:
   [`CONFIGURATION.md`](CONFIGURATION.md) Section 7.2), independent of any login.
   This closes the gap the on-success trigger leaves: a failures-only attack
   against an account that never logs in would otherwise grow the table unbounded.
-  The loop drives only the database, so it runs on every API process regardless of
-  the control plane.
+  The loop drives only the database, so it runs regardless of the control plane.
 
 `account_lockout` has no TTL and no prune, and its size follows the names
 attempted, not the accounts. A name gets a row, keyed on the name folded with
