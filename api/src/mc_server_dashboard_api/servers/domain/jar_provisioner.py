@@ -1,10 +1,12 @@
 """The servers-side JAR-provisioning seam (the start path's view of the catalog).
 
 Start ensures the resolved server JAR is in the content-addressed pool before
-placement/dispatch: when no verified JAR can be had, the start fails before any Worker
-is touched. The servers domain/application may not import the versions or storage
-contexts (import-linter contract), so they depend on this narrow Port; the wiring binds
-it to a versions-``EnsureJar``-backed adapter that fetches + verifies + stores.
+placement/dispatch: when no JAR can be had (none downloads and passes the check its
+source allows, and none is pooled to fall back to), the start fails before any Worker is
+touched. The servers domain/application may not import the versions or storage contexts
+(import-linter contract), so they depend on this narrow Port; the wiring binds it to a
+versions-``EnsureJar``-backed adapter that fetches the JAR, checks it against the digest
+its source publishes, if any, and stores it.
 
 The returned content key (the JAR's SHA-256, a plain string) is recorded on the server,
 so a later start can skip the download of an unchanged build and the hydrate tar can
