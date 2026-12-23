@@ -671,14 +671,23 @@ docker run -d --name swfs-test -p 8333:8333 \
   --entrypoint sh "$SWFS_IMAGE" -c \
   'mkdir -p /etc/seaweedfs && printf "{\"identities\":[{\"name\":\"t\",\"credentials\":[{\"accessKey\":\"%s\",\"secretKey\":\"%s\"}],\"actions\":[\"Admin\",\"Read\",\"Write\",\"List\",\"Tagging\"]}]}" "$AK" "$SK" > /etc/seaweedfs/s3.json && exec weed server -dir=/data -s3 -s3.config=/etc/seaweedfs/s3.json -s3.allowBackslashInKey -volume.max=24'
 
-cd api && MCD_TEST_S3_ENDPOINT=http://localhost:8333 \
-  MCD_TEST_S3_ACCESS_KEY=testak MCD_TEST_S3_SECRET_KEY=testsk \
-  uv run pytest tests/storage/test_object_live_seaweedfs.py \
-    tests/storage/test_s3_client_contract.py \
-    tests/servers/test_resource_pack_store_contract.py
+if curl -fs -o /dev/null --max-time 5 --retry 60 --retry-delay 1 \
+  --retry-max-time 60 --retry-all-errors http://localhost:8333/status; then
+  cd api && MCD_TEST_S3_ENDPOINT=http://localhost:8333 \
+    MCD_TEST_S3_ACCESS_KEY=testak MCD_TEST_S3_SECRET_KEY=testsk \
+    uv run pytest tests/storage/test_object_live_seaweedfs.py \
+      tests/storage/test_s3_client_contract.py \
+      tests/servers/test_resource_pack_store_contract.py
+else
+  docker logs --tail 50 swfs-test
+  echo "The S3 gateway did not come up within about 60 s: no test ran" >&2
+fi
 
 docker rm -fv swfs-test
 ```
+
+The `curl` line waits for the S3 gateway, which answers `/status` a few seconds
+after `docker run` returns.
 
 `-s3.allowBackslashInKey` is the deployment's own flag
 ([A backslash in an object key](#a-backslash-in-an-object-key)); without it the
@@ -3376,7 +3385,8 @@ docker compose stop api worker seaweedfs &&
       cd /data
       aside=.pre-restore-<time>
       test -d "$aside"
-      find . -mindepth 1 -maxdepth 1 ! -name "$aside" -exec rm -rf {} +
+      find . -mindepth 1 -maxdepth 1 -not -samefile "$aside" \
+        -exec rm -rf {} +
       find "$aside" -mindepth 1 -maxdepth 1 -exec mv -t . {} +
       rmdir "$aside"' &&
   docker compose start seaweedfs &&
@@ -3467,8 +3477,8 @@ docker compose stop api worker &&
       cd /scratch
       aside=.pre-restore-<time>
       test -d "$aside"
-      find . -mindepth 1 -maxdepth 1 ! -name "$aside" ! -name lost+found \
-        -exec rm -rf {} +
+      find . -mindepth 1 -maxdepth 1 -not -samefile "$aside" \
+        -not -name lost+found -exec rm -rf {} +
       find "$aside" -mindepth 1 -maxdepth 1 -exec mv -t . {} +
       rmdir "$aside"' &&
   echo "old contents back"

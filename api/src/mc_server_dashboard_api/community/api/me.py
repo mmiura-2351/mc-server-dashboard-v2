@@ -1,19 +1,12 @@
-"""HTTP edge for the caller's own community self-service (Section 6.4, issue #354).
+"""HTTP edge for the caller's own community self-service.
 
 ``GET /communities/{community_id}/me/permissions`` lets an ordinary member read
 their *own* effective permission set so the UI can scope its controls. Server-side
 enforcement stays authoritative (FR-AUTHZ-6); this is rendering convenience only.
 
-Unlike the other community routes, this one gates on Layer-1 membership *only*: a
-member may always read their own set, so there is no per-operation permission to
-require (requiring ``member:read`` / ``role:read`` / ``grant:read`` would defeat
-the purpose — a low-privilege member typically holds none of them). A non-member
-still gets 404 with no existence signal (FR-COMM-3), so the route runs the same
-visibility primitive ``require_permission`` runs first, just without the Layer-2
-``can`` check.
-
-The router is thin: it resolves the use case via dependency injection, runs it,
-and serialises the result.
+It gates on Layer-1 membership *only*: requiring ``member:read`` / ``role:read`` /
+``grant:read`` would defeat the purpose, as a low-privilege member typically holds
+none of them. A non-member still gets 404 with no existence signal (FR-COMM-3).
 """
 
 from __future__ import annotations
@@ -98,7 +91,7 @@ async def read_my_permissions(
     if not await visibility.is_member(
         user_id=auth_user.user_id, community_id=community
     ):
-        # Layer-1: a non-member gets no existence signal (FR-COMM-3, Section 6.4).
+        # Layer-1: a non-member gets no existence signal (FR-COMM-3).
         raise problem(status.HTTP_404_NOT_FOUND, "not_found")
     result = await use_case(user=auth_user, community_id=community)
     return EffectivePermissionsResponse.from_result(result)

@@ -1,49 +1,40 @@
 """Audit operation codes (the ``operation`` column, DATABASE.md Section 9).
 
-Centralised ``<resource>:<action>`` codes so recording points name one constant
-instead of a stringly-typed literal. Most mirror the Appendix A permission codes
-of the operation they record; the ``auth:*`` codes have no permission counterpart
-(authentication is not permission-gated) but follow the same shape -- the
-``operation`` column is free text, so this is a naming convention, not a catalog
-constraint.
+Each recording point names one of these constants instead of a string literal.
+The codes have the ``<resource>:<action>`` shape of the Appendix A permission
+codes, but each names the operation, not the permission that gates it: some equal
+a catalog code, most do not. The ``operation`` column is free text, so this is a
+naming convention, not a catalog constraint.
 """
 
 from __future__ import annotations
 
 from typing import Final
 
-# Authentication (FR-AUTH-*): no permission counterpart; see module docstring.
+# Authentication (FR-AUTH-*).
 AUTH_LOGIN: Final = "auth:login"
 AUTH_LOGOUT: Final = "auth:logout"
 AUTH_REGISTER: Final = "auth:register"
 AUTH_REFRESH: Final = "auth:refresh"
-# Reuse of an already-rotated refresh token: a security event distinct from a
-# routine rotation, recorded as a DENIED outcome (token-theft / replay signal,
-# SECURITY.md). Kept a separate code so the family-revocation trail is queryable
-# apart from ordinary refresh activity.
+# Reuse of an already-rotated refresh token: a theft / replay signal, recorded as
+# DENIED (AUTH_API.md Section 4). A separate code so family revocations are
+# queryable apart from ordinary refresh activity.
 AUTH_REFRESH_REUSE: Final = "auth:refresh_reuse"
-# Non-rotating session restore (the Web UI bootstrap, issue #512). Restore never
-# rotates, so it carries no *incidental* theft signal the way /auth/refresh does;
-# this SUCCESS row is the explicit one, surfacing session-restore activity per
-# family so operators can spot a thief minting access tokens against an idle
-# victim (issue #530). Attributed to the session's user.
+# Non-rotating session restore (the Web UI bootstrap). Restore never rotates, so
+# it raises no reuse signal the way /auth/refresh does; this SUCCESS row is what
+# lets an operator spot a thief minting access tokens against an idle victim.
 AUTH_SESSION_RESTORE: Final = "auth:session_restore"
-# Account self-service (FR-AUTH self-service): the authenticated user changing
-# their own password, profile (username/email), or deleting their account.
+# Account self-service.
 AUTH_PASSWORD_CHANGE: Final = "auth:password_change"
 AUTH_PROFILE_UPDATE: Final = "auth:profile_update"
 AUTH_ACCOUNT_DELETE: Final = "auth:account_delete"
-# Session management (issue #387): the authenticated user revoking one of their
-# own refresh-token sessions, or all other sessions (everywhere-else logout).
-# Both DELETE endpoints record this SUCCESS row attributed to the caller; listing
-# is a read and is not audited.
+# The authenticated user revoking one of their own refresh-token sessions, or all
+# the others.
 AUTH_SESSION_REVOKE: Final = "auth:session_revoke"
 
-# Platform-admin user administration (M2 Epic A2, issue #278): an admin acting on
-# another user's lifecycle. These name the operation, not a permission code --
-# the admin axis is gated by the platform-admin flag, not a catalog permission --
-# but follow the same ``<resource>:<action>`` shape; the actor is the admin and
-# the target is the affected user.
+# A platform admin acting on a user account: the actor is the admin and the target
+# the affected user. The first-user bootstrap records its grant under
+# user:platform_admin_grant too, with the new user as both.
 USER_CREATE: Final = "user:create"
 USER_DEACTIVATE: Final = "user:deactivate"
 USER_REACTIVATE: Final = "user:reactivate"
@@ -77,102 +68,78 @@ SERVER_START: Final = "server:start"
 SERVER_STOP: Final = "server:stop"
 SERVER_RESTART: Final = "server:restart"
 SERVER_COMMAND: Final = "server:command"
-# An operator releasing a server held by a refused final snapshot without that
-# snapshot (issue #4055). A distinct code so the deliberate loss of the
-# progression since the last snapshot is queryable apart from a stop; gated by
-# server:stop, so it names the operation, not a permission (free-text column, see
-# module docstring).
+# An operator releasing a server its Worker holds, without its final snapshot: one
+# whose final snapshot was refused or keeps meeting the end of the Worker's
+# session, or one awaiting its hydrate that a refused stop holds. A separate code so the
+# deliberate loss of the progression since the last snapshot is queryable apart
+# from a stop; gated by server:stop.
 SERVER_RELEASE_WITHOUT_SNAPSHOT: Final = "server:release_without_snapshot"
 # A live instance of the server that its Worker runs, which a start kept instead
-# of launching one from the store (issue #4004): the write of ``running`` that
-# clears the server's ``awaiting_hydrate`` (issue #4728). That instance runs its
-# own working set, and its snapshots publish it over the store, so a restore or
-# file edit made before the start may be overwritten; the row says only that the
-# server kept an instance, not whether such a write was made. Recorded by
-# ``StartServer`` and the Worker-report sink, not by a route: the actor is the
-# user whose start it was, or ``None`` for a scheduled start, the reconciler and
-# a Worker's report. Names the operation, not a permission (free-text column,
-# see module docstring).
+# of launching one from the store: the write of ``running`` that clears the
+# server's ``awaiting_hydrate``. That instance runs its own working set, and its
+# snapshots publish it over the store, so a restore or file edit made before the
+# start may be overwritten; the row says only that the server kept an instance,
+# not whether such a write was made. Recorded by ``StartServer`` and the
+# Worker-report sink, not by a route: the actor is the user whose start it was,
+# or ``None`` for a scheduled start, the reconciler and a Worker's report.
 SERVER_ADOPT_INSTANCE: Final = "server:adopt_instance"
 # A platform admin stopping or deleting a community's server through the admin
-# cleanup routes, member or not (issue #3275). Distinct codes so an intervention
-# from the platform axis is queryable apart from a member's stop or delete; the
-# actor is the admin and the community is the server's. They name the operation,
-# not a permission: the routes are gated by the platform-admin flag.
+# cleanup routes, member or not. Separate codes so an intervention from the
+# platform axis is queryable apart from a member's stop or delete; the actor is
+# the admin and the community is the server's.
 SERVER_ADMIN_STOP: Final = "server:admin_stop"
 SERVER_ADMIN_DELETE: Final = "server:admin_delete"
-# A platform admin pinning a server to a Worker, or back to automatic placement
-# (issue #4096). Gated by server:update and worker:manage, so it names the
-# operation, not a permission (free-text column, see module docstring).
+# A platform admin pinning a server to a Worker, or back to automatic placement.
+# Gated by server:update and worker:manage.
 SERVER_SET_WORKER: Final = "server:set_worker"
 # A platform admin clearing the mark that holds a server whose working set a
-# Worker found torn, once the set is recovered (issue #3204). Gated by the
-# platform-admin flag, so it names the operation, not a permission.
+# Worker found torn, once the set is recovered.
 SERVER_ADMIN_CLEAR_TORN_WORKING_SET: Final = "server:admin_clear_torn_working_set"
-# Whole-server ZIP export / import (M2 Epic C2, issue #274). These name the
-# operation, not a permission code: export is gated by file:read (bulk file read)
-# and import by server:create; there is no server:export / server:import
-# permission in the catalog. The ``operation`` column is free text (see module
-# docstring), so a recording-only code is fine.
+# Whole-server ZIP export / import. Export is gated by file:read (a bulk file
+# read) and import by server:create.
 SERVER_EXPORT: Final = "server:export"
 SERVER_IMPORT: Final = "server:import"
 
-# Backup create/restore/delete + transfer (FR-BAK-*). Upload/download (issue #281)
-# name the operation, not a permission: upload is gated by backup:create and
-# download by backup:read; there is no backup:upload / backup:download permission
-# in the catalog. The ``operation`` column is free text (see module docstring).
+# Backup operations (FR-BAK-*). Upload is gated by backup:create and download by
+# backup:read.
 BACKUP_CREATE: Final = "backup:create"
 BACKUP_RESTORE: Final = "backup:restore"
 BACKUP_DELETE: Final = "backup:delete"
 BACKUP_UPLOAD: Final = "backup:upload"
 BACKUP_DOWNLOAD: Final = "backup:download"
 # An operator forcing the restore of a known-corrupt backup over the integrity
-# gate (issue #743). A distinct code so the deliberate corrupt restore is
-# queryable apart from a routine restore; gated by the same backup:restore
-# permission, so it names the operation, not a permission (free-text column, see
-# module docstring).
+# gate. A separate code so the deliberate corrupt restore is queryable apart from
+# a routine one; gated by the same backup:restore permission.
 BACKUP_FORCE_RESTORE: Final = "backup:force_restore"
-# Setting / clearing a server's scheduled-backup retention policy (issue #1841).
-# Gated by backup:schedule, so these name the operation, not a permission
-# (free-text column, see module docstring). Recorded with the acting user and
-# targeting the server: the retention prune's own backup:delete rows carry
-# actor None (no operator is behind a prune), so these rows are what keep the
-# causal actor behind a retention-driven mass deletion recoverable.
+# Setting / clearing a server's scheduled-backup retention policy, gated by
+# backup:schedule and targeting the server. A retention prune's own backup:delete
+# rows carry actor None, so these rows are what name the user behind a
+# retention-driven mass deletion.
 BACKUP_SET_RETENTION: Final = "backup:set_retention"
 BACKUP_CLEAR_RETENTION: Final = "backup:clear_retention"
-# The one-shot fsck/quarantine sweep marking an existing artifact corrupt (issue
-# #744): a backup re-checked and found structurally corrupt is quarantined, and a
-# published snapshot's ``current`` found corrupt is flagged (snapshots are
-# filesystem-only, so this is report/audit-only — no DB row). Both name the
-# maintenance operation, not a permission (the sweep is an admin command, not a
-# catalog-gated route); free-text column, see module docstring. The actor is the
-# operator who ran the command (``None`` when run headless).
+# The integrity sweep command condemning an existing artifact: a backup found
+# structurally corrupt is quarantined, and a published snapshot's ``current``
+# found corrupt is flagged in the log and the trail only, since a snapshot has no
+# DB row. The actor is the operator who ran the command (``None`` when run
+# headless).
 BACKUP_QUARANTINE: Final = "backup:quarantine"
 SNAPSHOT_QUARANTINE: Final = "snapshot:quarantine"
-# The same sweep marking a backup UNREADABLE (issue #2374): its archive could not
-# be read back at all, or is missing. A separate operation from
-# ``backup:quarantine`` because the verdict and its remedy differ — a quarantined
-# world can still be force-restored, an unreadable archive cannot — so the trail
-# keeps them queryable apart. Same actor and target rules as above.
+# The same sweep marking a backup UNREADABLE: its archive is missing, cannot be
+# read back, or holds nothing a restore may take. A separate operation from
+# ``backup:quarantine`` because a quarantined world can still be force-restored
+# and an unreadable archive cannot. Same actor and target rules as above.
 BACKUP_MARK_UNREADABLE: Final = "backup:mark_unreadable"
 # The same command, run with ``--delete-dangling --apply``, deleting a backup row
-# whose archive the store reports missing (issue #4107). A separate operation
-# from ``backup:delete`` because that one, with no actor, is also what a
-# retention prune writes, and this code is what names the operator's repair in
-# the trail. Same actor and target rules as above.
+# whose archive the store reports missing. A separate operation from
+# ``backup:delete`` because that one, with no actor, is also what a retention
+# prune writes. Same actor and target rules as above.
 BACKUP_DELETE_DANGLING: Final = "backup:delete_dangling"
 
-# File upload / download / rename / delete / mkdir / search (FR-FILE-*, issue
-# #259) plus write / rollback (issue #263). Recorded under the file:edit /
-# file:read permissions they require.
-#
-# Audit rule for file routes (issue #263): MUTATIONS are audited (write,
-# rollback, rename, delete, mkdir, upload), and so are bulk / exfiltration-shaped
-# or enumerating READS (download, search) -- but granular reads (read a single
-# file, list a directory, list a file's versions) are NOT, as they are
-# high-volume and low-signal. This matches the backup posture: backup
-# create/restore/delete/upload/download are audited while the granular
-# backup:read routes (list, statistics) are not.
+# File operations (FR-FILE-*). Mutations are audited, and so are the bulk or
+# enumerating reads (download, search); the high-volume granular reads (reading a
+# file or a version, listing a directory or a file's versions) are not. Backup
+# reads follow the same rule: download is audited, the listing and the statistics
+# are not.
 FILE_WRITE: Final = "file:write"
 FILE_ROLLBACK: Final = "file:rollback"
 FILE_UPLOAD: Final = "file:upload"
@@ -182,32 +149,24 @@ FILE_DELETE: Final = "file:delete"
 FILE_MKDIR: Final = "file:mkdir"
 FILE_SEARCH: Final = "file:search"
 
-# Version catalog admin (M2 Epic D5, issue #286): a platform admin manually
-# refreshing the in-process catalog cache. Names the operation, not a permission
-# code -- the admin axis is gated by the platform-admin flag, not a catalog
-# permission. Platform-level (no community/target resource).
+# A platform admin manually refreshing the in-process version-catalog cache.
+# Platform-level: no community or target resource.
 VERSION_REFRESH: Final = "version:refresh"
 
-# JAR-pool garbage collection (M2 Epic D4, issue #293): a platform admin manually
-# triggering the reference-counted pool sweep. Same platform-level posture as
-# version:refresh -- an operation name, not a permission code.
+# A platform admin manually triggering the reference-counted JAR-pool sweep.
+# Platform-level, like version:refresh.
 VERSION_JAR_GC: Final = "version:jar_gc"
 
 # Worker drain set/clear (FR-WRK-5).
 WORKER_DRAIN_SET: Final = "worker:drain_set"
 WORKER_DRAIN_CLEAR: Final = "worker:drain_clear"
 
-# Scheduler run (epic #649, issue #1838): the scheduler firing a due schedule's
-# action. Application-layer (the runner owns its own post-commit audit point,
-# like the integrity sweep), actor ``None`` — no operator is behind a scheduled
-# run. A successful/failed execution is audited (SUCCESS / ERROR); a precondition
-# skip is recorded only in the run history, not audited (nothing happened). Names
-# the operation, not a permission code (the run is scheduler-driven, not a gated
-# route); free-text column, see module docstring.
+# The scheduler firing a due schedule's action, recorded by the runner itself with
+# actor ``None``. A success is audited as SUCCESS, a failure or an unknown outcome
+# as ERROR; a precondition skip is recorded in the run history, not audited.
 SCHEDULE_RUN: Final = "schedule:run"
 
-# Player-group CRUD / player edits / attach-detach (issue #276). Recorded under
-# the group:manage permission the mutating routes require.
+# Player groups, gated by group:manage.
 GROUP_CREATE: Final = "group:create"
 GROUP_UPDATE: Final = "group:update"
 GROUP_DELETE: Final = "group:delete"
@@ -216,35 +175,28 @@ GROUP_PLAYER_REMOVE: Final = "group:player_remove"
 GROUP_ATTACH: Final = "group:attach"
 GROUP_DETACH: Final = "group:detach"
 
-# Plugin/mod content management (issue #1150). Recorded under the
-# plugin:manage permission the mutating routes require.
+# Plugins and mods, gated by plugin:manage.
 PLUGIN_INSTALL: Final = "plugin:install"
 PLUGIN_REMOVE: Final = "plugin:remove"
 PLUGIN_ENABLE: Final = "plugin:enable"
 PLUGIN_DISABLE: Final = "plugin:disable"
 PLUGIN_UPDATE: Final = "plugin:update"
-# Manual side override on an installed plugin (issue #1308).
+# Manual side override on an installed plugin.
 PLUGIN_SET_SIDE: Final = "plugin:set_side"
-# Dependency auto-resolution apply (issue #1309): installs the planned missing
-# required deps from Modrinth onto the server. Recorded under plugin:manage.
+# Dependency auto-resolution apply: installs the planned missing required
+# dependencies from Modrinth onto the server.
 PLUGIN_RESOLVE: Final = "plugin:resolve"
 
-# Resource pack upload / delete / download (issue #1176). Names the operation,
-# not a permission code — upload is gated by server:update in any community,
-# delete by uploader-or-admin, download by authenticated. The ``operation``
-# column is free text (see module docstring).
+# Resource packs: upload is gated by server:update in any community, delete by
+# uploader-or-admin, download by authentication alone.
 RESOURCE_PACK_UPLOAD: Final = "resource_pack:upload"
 RESOURCE_PACK_DELETE: Final = "resource_pack:delete"
 RESOURCE_PACK_DOWNLOAD: Final = "resource_pack:download"
-# Resource pack assignment / unassignment (issue #1177). Gated by server:update
-# on the target server; names the operation, not a permission code.
+# Resource pack assignment, gated by server:update on the target server.
 RESOURCE_PACK_ASSIGN: Final = "resource_pack:assign"
 RESOURCE_PACK_UNASSIGN: Final = "resource_pack:unassign"
 
-# General-scheduler CRUD (epic #649, issue #1837). Recorded under the
-# schedule:manage permission (plus the action's own permission) the mutating
-# routes require. (The runner's execution row, ``schedule:run``, lands with the
-# runner in issue #1838.)
+# Schedule CRUD, gated by schedule:manage plus the action's own permission.
 SCHEDULE_CREATE: Final = "schedule:create"
 SCHEDULE_UPDATE: Final = "schedule:update"
 SCHEDULE_DELETE: Final = "schedule:delete"

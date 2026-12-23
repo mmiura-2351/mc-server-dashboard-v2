@@ -1,7 +1,7 @@
 """Parse a single-range HTTP ``Range`` request header (RFC 9110 Section 14.2).
 
 A backup archive is multi-GB, so an interrupted download must be resumable
-rather than restartable (issue #2372). Resumption is a ``Range: bytes=N-``
+rather than restartable. Resumption is a ``Range: bytes=N-``
 request, which the download edge answers with ``206`` over a ranged read of the
 stored bytes.
 
@@ -86,7 +86,7 @@ def parse_byte_range(header: str | None, *, size: int) -> ByteRange | None:
 # The most significant digits a position is read with. No representation comes
 # near 10**20 bytes, and ``int()`` refuses a string of more than 4,300 digits
 # (CPython's ``sys.get_int_max_str_digits``), which the grammar's ``1*DIGIT``
-# does not bound: such a ``Range`` raised ``ValueError``, a 500 (issue #4521).
+# does not bound.
 _MAX_POSITION_DIGITS: Final = 20
 
 

@@ -1,11 +1,8 @@
 """The :class:`AuditQuery` Port and its filter value object (FR-AUD-3).
 
-Reads the trail for the query endpoints: a platform-admin global view and a
-Community-scoped view. The filter carries the optional narrowing predicates
-(community, operation, actor, time range) and simple ``limit``/``offset``
-pagination. ``community_id`` is set by the Community-scoped endpoint to bound the
-result to one Community (the isolation the soft-referenced ``community_id`` index
-backs, DATABASE.md Section 9); the platform view leaves it ``None``.
+The filter carries the optional narrowing predicates and ``limit``/``offset``
+pagination. The Community-scoped endpoint always sets ``community_id``, bounding
+the result to one Community; on the platform-admin view it is an optional filter.
 """
 
 from __future__ import annotations

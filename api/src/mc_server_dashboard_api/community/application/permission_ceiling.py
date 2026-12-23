@@ -1,11 +1,12 @@
-"""Grant-only-what-you-hold ceiling enforcement (issue #1595).
+"""Grant-only-what-you-hold ceiling enforcement.
 
-When a role or grant is created/updated, the permissions being conferred must
-be a subset of the actor's own effective permissions in the community.  This
+When a role is created or edited, a role is assigned, or a grant is created, the
+permissions being conferred must be a subset of the actor's own effective
+permissions in the community.  This
 prevents a ``role:manage`` or ``grant:manage`` holder from escalating to
 owner-equivalent control by conferring permissions they do not possess.
 
-The ceiling is read under lock (#3241): the rows it is computed from -- the
+The ceiling is read under lock: the rows it is computed from -- the
 actor's membership, their roles, and their grant on the resource -- stay locked
 until the conferring write commits. A revocation of any of them (a permission
 removed from the role, the role unassigned or deleted, the member removed, the
@@ -14,7 +15,7 @@ until the conferral has committed; a conferral never commits after the authority
 it relied on was revoked. A member's role change also share-locks the roles it
 assigns, so the set it confers is the one it commits.
 
-The same holds for the conferral's gate (#3245): ``role:manage`` for a role's
+The same holds for the conferral's gate: ``role:manage`` for a role's
 creation, a role's permission edit and a role assignment, ``grant:manage`` for a
 grant's creation. The route checks it when it admits the request, in a
 transaction of its own before the conferral's, so the conferral checks it again
@@ -23,7 +24,7 @@ committed in between refuses the conferral (``docs/app/SECURITY.md`` Section 8).
 The gate is community-level, so the actor's grant on the resource does not
 count toward it.
 
-A member's assignments need no lock of their own (#4097): they change only
+A member's assignments need no lock of their own: they change only
 under a lock on their membership or on their role. A role change and a member
 removal lock the membership ``FOR UPDATE``, so both wait for a ceiling that holds
 it; a role deletion waits for the role.
@@ -31,12 +32,12 @@ it; a role deletion waits for the role.
 Lock order, the same for every transaction that locks through here:
 
 0. the recipient of a role change or a grant creation, held against account
-   deletion by its account write lock (``UnitOfWork.users``, issues
-   #3217, #3856), before any lock of this context. A grant creation that held
+   deletion by its account write lock (``UnitOfWork.users``), before any lock
+   of this context. A grant creation that held
    the recipient's membership first would deadlock with the deletion: the
    deletion's cascade waits for that membership, and the grant's foreign-key
    check waits for the user row the deletion is deleting;
-1. the community row (``FOR KEY SHARE``, :func:`hold_community`; issue #4021),
+1. the community row (``FOR KEY SHARE``, :func:`hold_community`),
    held by every write that locks a row a community deletion cascades to and
    can then wait for another: a role creation or update, a member's role change,
    a grant creation and a member removal take it before their first other lock
@@ -78,8 +79,8 @@ deleters:
   (``FOR NO KEY UPDATE``), which no transaction of this context waits for;
 - a community deletion locks the community row (``FOR UPDATE``, the lock its
   DELETE takes) and, while the community holds a server, is refused before its
-  DELETE runs (issues #3218, #4033). The DELETE then locks the rows it
-  cascades to (issue #4021): every table here, though no grant, which names a
+  DELETE runs. The DELETE then locks the rows it
+  cascades to: every table here, though no grant, which names a
   server of the community. The schema does not fix the order of those
   cascades -- a row's run in the order of their trigger names, which embed
   OIDs -- so a write that locks one of those rows and can then wait for another
@@ -90,8 +91,8 @@ deleters:
   role.
 
 A write that waited for the deletion, or began after it committed, finds the
-community gone at step 1 and raises :class:`CommunityNotFoundError` (issue
-#2967). So does a member addition, whose INSERT is its only lock of this
+community gone at step 1 and raises :class:`CommunityNotFoundError`. So does a
+member addition, whose INSERT is its only row lock of this
 context: it meets the deletion at its foreign key onto ``community``
 (``adapters/integrity.py``).
 """
@@ -171,7 +172,7 @@ async def lock_actor_ceiling(
     )
     # The actor holds every role of theirs the pass returned: the membership's
     # hold keeps its assignments from changing since they were read, but for a
-    # deleted role's, and such a role is not returned (#4097).
+    # deleted role's, and such a role is not returned.
     ceiling: set[Permission] = set()
     for role in roles:
         if role.id in role_ids:

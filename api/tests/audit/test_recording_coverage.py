@@ -1,11 +1,9 @@
 """Representative recording coverage (FR-AUD-1).
 
 Proves the recorder is invoked from the routes with the right operation code and
-outcome for a representative sample across contexts: auth (login success/failure,
-refresh success, refresh-reuse denial, session-restore success), community
-provisioning, server create, a
-failed privileged server op (DENIED/ERROR), and worker drain. The recorder is
-faked, so this asserts the edge wiring, not persistence (covered separately).
+outcome for a representative sample across contexts, and that some refusals
+record nothing. The recorder is faked, so this asserts the edge wiring, not
+persistence.
 """
 
 from __future__ import annotations
@@ -145,7 +143,6 @@ def test_login_success_records_success_with_actor() -> None:
     assert len(recorder.events) == 1
     assert recorder.events[0].operation == ops.AUTH_LOGIN
     assert recorder.events[0].outcome is Outcome.SUCCESS
-    # Success is now actor-attributable (FR-AUD-1).
     assert recorder.events[0].actor_id == actor
 
 
@@ -163,12 +160,12 @@ def test_login_failure_records_denied_without_actor() -> None:
     assert len(recorder.events) == 1
     assert recorder.events[0].operation == ops.AUTH_LOGIN
     assert recorder.events[0].outcome is Outcome.DENIED
-    # Failure stays unattributed (enumeration defence, SECURITY.md Section 2).
+    # Failure stays unattributed (enumeration defence, AUTH_API.md Section 6).
     assert recorder.events[0].actor_id is None
 
 
 def test_login_hasher_failure_records_nothing() -> None:
-    # The password was never judged (#3749), so a 503 login is neither a success
+    # The password was never judged, so a 503 login is neither a success
     # nor a failure and writes no audit row (AUTH_API.md Section 6).
     recorder = RecordingAuditRecorder()
     app, _ = _base_app(recorder)
@@ -230,14 +227,13 @@ def test_refresh_invalid_token_records_nothing() -> None:
     resp = client.post("/api/auth/refresh", json={"refresh_token": "stale"})
 
     assert resp.status_code == 401
-    # A plain bad/expired token is not a security event: no row (proportionate).
+    # A plain bad/expired token is not a theft signal: no row (AUTH_API.md Section 6).
     assert recorder.events == []
 
 
 def test_session_restore_success_records_success_with_actor() -> None:
-    # Restore no longer trips an incidental theft signal (it never rotates), so a
-    # SUCCESS row is the explicit replacement: it surfaces session-restore activity
-    # per family for operators (issue #530).
+    # Restore never rotates, so it raises no reuse signal; the SUCCESS row makes
+    # session-restore activity visible to operators.
     recorder = RecordingAuditRecorder()
     app, _ = _base_app(recorder)
     actor = uuid.uuid4()
@@ -260,8 +256,8 @@ def test_session_restore_success_records_success_with_actor() -> None:
 
 
 def test_session_restore_invalid_token_records_nothing() -> None:
-    # A missing/invalid cookie stays a silent 401 with no row — same proportionate
-    # posture as a plain bad token on /refresh (issue #530).
+    # A missing/invalid cookie stays a silent 401 with no row, as a plain bad
+    # token on /refresh does.
     recorder = RecordingAuditRecorder()
     app, _ = _base_app(recorder)
     app.dependency_overrides[get_restore_session] = lambda: _FakeUseCase(
@@ -360,15 +356,15 @@ def test_start_server_transition_conflict_records_denied() -> None:
     assert len(recorder.events) == 1
     event = recorder.events[0]
     assert event.operation == ops.SERVER_START
-    # A refused state transition is a DENIED outcome (issue #131).
+    # A refused state transition is a DENIED outcome.
     assert event.outcome is Outcome.DENIED
     assert event.actor_id == user.id.value
     assert event.community_id == _COMMUNITY
 
 
 def test_start_of_a_server_whose_creation_did_not_finish_records_denied() -> None:
-    # Issue #4065: a refusal of the server's state, as a start that was never
-    # going to succeed, so a 409 and a DENIED outcome.
+    # A refusal of the server's state, as a start that was never going to
+    # succeed, so a 409 and a DENIED outcome.
     recorder = RecordingAuditRecorder()
     app, _ = _base_app(recorder)
     app.dependency_overrides[get_start_server] = lambda: _FakeUseCase(
@@ -397,12 +393,12 @@ def test_start_server_no_eligible_worker_records_error() -> None:
 
     assert resp.status_code == 503
     assert len(recorder.events) == 1
-    # A transient fleet failure is an ERROR outcome (issue #131).
+    # A transient fleet failure is an ERROR outcome.
     assert recorder.events[0].outcome is Outcome.ERROR
 
 
 def test_start_server_unavailable_worker_backend_records_error() -> None:
-    # The Worker's backend did not answer (issue #3673): rendered 503, so it is
+    # The Worker's backend did not answer: rendered 503, so it is
     # the transient ERROR outcome, not a DENIED refusal.
     recorder = RecordingAuditRecorder()
     app, _ = _base_app(recorder)
@@ -418,7 +414,7 @@ def test_start_server_unavailable_worker_backend_records_error() -> None:
 
 
 def test_start_server_that_lost_its_lifecycle_lock_records_error() -> None:
-    # The start's lifecycle lock was lost before its flip (issue #3927): rendered
+    # The start's lifecycle lock was lost before its flip: rendered
     # 503, so it is the transient ERROR outcome, as a store outage is.
     recorder = RecordingAuditRecorder()
     app, _ = _base_app(recorder)

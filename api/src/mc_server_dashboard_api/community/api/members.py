@@ -1,18 +1,12 @@
-"""HTTP edge for community membership management (Section 6.3, 6.4).
+"""HTTP edge for community membership management (REQUIREMENTS.md 6.3, 6.4).
 
-Routes live under ``/communities/{community_id}/members`` per the established
-convention so ``require_permission`` can read ``community_id`` from the path and
-apply the two-layer check (non-member -> 404 with no existence signal,
-member-without-permission -> 403; Section 6.4). The router is thin: it resolves
-use cases via dependency injection, runs them, and serialises the result.
+Routes live under ``/communities/{community_id}/members`` so
+``require_permission`` can read ``community_id`` from the path and apply the
+two-layer check (non-member -> 404 with no existence signal,
+member-without-permission -> 403).
 
-Permission gating per operation:
-
-- add (``member:add``) / remove (``member:remove``) / list (``member:read``).
-- a member's role change uses ``role:manage``: it changes what a member can *do*,
-  so it is a role-management operation, not merely member-add.
-
-Domain errors are translated to HTTP codes here.
+A member's role change is gated by ``role:manage``: it changes what a member can
+*do*, so it is a role-management operation, not merely ``member:add``.
 """
 
 from __future__ import annotations
@@ -76,8 +70,8 @@ class AddMemberRequest(BaseModel):
     """
 
     user_id: str | None = Field(default=None, min_length=1)
-    # A lookup, so a DoS guard only (issue #3689): not the 64-character write
-    # cap, so an account whose name was stored before it can still be named.
+    # A lookup, so a DoS guard only: not the 64-character write cap, so an
+    # account whose name was stored before that cap can still be named.
     username: str | None = Field(default=None, min_length=1, max_length=1024)
 
     @model_validator(mode="after")
@@ -309,7 +303,7 @@ def _permission_ceiling(exc: PermissionCeilingExceededError) -> ProblemException
 
 
 def _gate_forbidden(exc: GatePermissionMissingError) -> ProblemException:
-    # The gate was revoked after it admitted the caller (#3245): the gate's own
+    # The gate was revoked after it admitted the caller: the gate's own
     # refusal, as it now answers.
     return problem(
         status.HTTP_403_FORBIDDEN,
@@ -319,6 +313,7 @@ def _gate_forbidden(exc: GatePermissionMissingError) -> ProblemException:
 
 
 def _not_found() -> ProblemException:
-    # Keep the no-existence-signal posture (Section 6.4): a missing member, a role
-    # outside this community, or a community that vanished concurrently all 404.
+    # Keep the no-existence-signal posture (REQUIREMENTS.md Section 6.4): a missing
+    # member, a role outside this community, or a community that vanished
+    # concurrently all 404.
     return problem(status.HTTP_404_NOT_FOUND, "not_found")

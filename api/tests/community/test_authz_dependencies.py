@@ -1,10 +1,10 @@
-"""Dependency-level tests for the FastAPI authorization helpers (Section 6.4).
+"""Dependency-level tests for the FastAPI authorization helpers.
 
-No real endpoint uses these yet (#69 does), so the contract is exercised through
-minimal test-only routes mounted on a throwaway app. The PermissionChecker and
-MembershipVisibility Ports are overridden with fakes (NFR-TEST-1). Verifies the
-two-layer mapping: non-member -> 404, member-without-permission -> 403,
-authorized -> 200; plus the platform-admin requirement.
+The contract is exercised through minimal test-only routes mounted on a throwaway
+app. The PermissionChecker and MembershipVisibility Ports are overridden with
+fakes (NFR-TEST-1). Verifies the two-layer mapping: non-member -> 404,
+member-without-permission -> 403, authorized -> 200; plus the platform-admin
+requirement (REQUIREMENTS.md Section 6.4).
 """
 
 from __future__ import annotations
@@ -127,7 +127,7 @@ def test_member_without_permission_gets_403() -> None:
 
 def test_403_body_names_the_required_permission() -> None:
     # The 403 problem body carries the checked operation as the ``permission``
-    # extension member so the Web UI can name it in the denial toast (#425),
+    # extension member so the Web UI can name it in the denial toast,
     # while ``reason`` stays the stable ``"forbidden"`` code.
     app, _ = _app(member=True, allow=False)
     client = _client(app)
@@ -155,7 +155,7 @@ def test_malformed_community_id_reported_once() -> None:
     # Real community-scoped routes declare ``community_id: uuid.UUID`` on the
     # handler too. The auth dependency must NOT re-declare it as its own typed
     # parameter, or FastAPI validates and reports the same malformed id twice
-    # in the 422 errors array (#631). It must appear exactly once.
+    # in the 422 errors array.
     app = FastAPI()
     install_problem_handlers(app)
     checker = _FakeChecker(allow=True)
@@ -218,7 +218,7 @@ def test_two_malformed_path_ids_have_no_duplicate_community_id() -> None:
     # With both ids malformed the gate rejects on ``community_id`` first (it is
     # parsed at the edge to scope the membership check, before the per-resource
     # ``role_id``); the key contract is that ``community_id`` is never duplicated
-    # in the 422 errors array (#631), which the pre-fix dependency violated.
+    # in the 422 errors array.
     client = _client(_roles_app())
     resp = client.get("/api/communities/badc/roles/badr")
     assert resp.status_code == 422
@@ -229,7 +229,7 @@ def test_two_malformed_path_ids_have_no_duplicate_community_id() -> None:
 
 def test_malformed_role_id_reported_once() -> None:
     # A valid community but malformed ``role_id`` still yields the per-resource
-    # 422 exactly once (#630 behavior preserved, #631 no duplication).
+    # 422 exactly once.
     client = _client(_roles_app())
     resp = client.get(f"/api/communities/{uuid.uuid4()}/roles/badr")
     assert resp.status_code == 422
@@ -256,7 +256,7 @@ def test_platform_admin_required_rejects_non_admin() -> None:
 
 def test_allow_platform_admin_bypasses_isolation_for_admin() -> None:
     # A platform admin who is NOT a member passes an allow_platform_admin gate
-    # (community deletion / orphan cleanup, #489), without the two-layer check.
+    # (community deletion / orphan cleanup), without the two-layer check.
     app, checker = _app(member=False, allow=False, platform_admin=True)
     client = _client(app)
     resp = client.delete(f"/api/communities/{uuid.uuid4()}/thing")
@@ -320,8 +320,8 @@ def test_missing_path_param_is_a_server_misconfiguration() -> None:
 
 def test_malformed_resource_id_param_returns_422() -> None:
     # A non-UUID {server_id} must surface as the same 422 FastAPI emits for a
-    # bad ``server_id: uuid.UUID`` route param, not the 500 the unguarded
-    # ``uuid.UUID(...)`` parse used to raise from the auth dependency (#630).
+    # bad ``server_id: uuid.UUID`` route param, not a 500 from the auth
+    # dependency's own ``uuid.UUID(...)`` parse.
     app = FastAPI()
     install_problem_handlers(app)
     checker = _FakeChecker(allow=True)
@@ -356,12 +356,10 @@ def test_malformed_resource_id_param_returns_422() -> None:
     assert body["errors"][0]["type"] == "uuid_parsing"
 
 
-# --- require_deferred_authz (issues #458, #1837) ----------------------------
-#
-# The server-PATCH gate cannot pin a single operation: the required code depends
-# on which keys the PATCH changes (server:update vs backup:schedule), known only
-# in the use case. So this dependency does Layer-1 membership at the edge and
-# hands back an ``authorize(code)`` callable bound to the server resource.
+# require_deferred_authz: the server PATCH and the schedule writes check their
+# required codes inside the use case (a schedule write needs schedule:manage plus
+# its action's own code). So this dependency does Layer-1 membership at the edge
+# and hands back an ``authorize(code)`` callable bound to the server resource.
 
 
 def _authz_app() -> tuple[FastAPI, _FakeChecker]:
@@ -420,8 +418,8 @@ def test_server_update_authz_binds_callable_to_resource() -> None:
 
 
 def test_server_update_authz_malformed_server_id_returns_422() -> None:
-    # The PATCH gate shares ``_resource_id_from_path``; a non-UUID {server_id}
-    # must likewise yield a 422, not a 500 (#630).
+    # The deferred gate shares ``_resource_id_from_path``; a non-UUID {server_id}
+    # must likewise yield a 422, not a 500.
     app, _ = _authz_app()
     client = _client(app)
     resp = client.patch(f"/api/communities/{uuid.uuid4()}/servers/badsrv", json={})
