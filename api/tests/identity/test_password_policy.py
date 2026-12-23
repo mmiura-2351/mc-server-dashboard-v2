@@ -1,7 +1,7 @@
 """Unit tests for the pure password policy (SECURITY.md Section 1).
 
 Each rule boundary is exercised against a policy built with explicit knobs and a
-small in-test blocklist; the policy depends on no I/O or persistent state.
+small in-test blocklist.
 """
 
 from __future__ import annotations
@@ -62,7 +62,7 @@ def test_accepts_a_strong_password() -> None:
 
 
 def test_rejects_below_min_length() -> None:
-    # 11 chars, one below the default minimum of 12.
+    # 11 chars, one below this policy's minimum of 12.
     assert _reason(_policy(), "Wm7!qz#Lp2v") == "too_short"
 
 
@@ -196,8 +196,8 @@ def test_simple_pattern_check_disabled() -> None:
 
 
 def test_two_classes_satisfy_relaxed_complexity() -> None:
-    # lower + digit only is 2 classes: fails the default 3-of-4 requirement but
-    # passes when the preset relaxes the threshold to 2.
+    # lower + digit only is 2 classes: fails a 3-of-4 requirement but
+    # passes when the threshold is 2.
     assert _reason(_policy(), "korvblix9zqt") == "insufficient_complexity"
     _validate(_policy(complexity_classes=2), "korvblix9zqt")
 
@@ -215,16 +215,14 @@ def _preset_policy(name: str) -> PasswordPolicy:
 
 
 def test_preset_thresholds_are_monotonic() -> None:
-    # Each step up tightens (or keeps) the minimum length; the presets are ordered
-    # low < middle < high in strictness.
     assert PRESETS["low"].min_length < PRESETS["middle"].min_length
     assert PRESETS["middle"].min_length < PRESETS["high"].min_length
 
 
 def test_low_preset_is_length_only() -> None:
     policy = _preset_policy("low")
-    # An 8-char single-class password passes (no complexity / pattern screen),
-    # but the 7-char one is too short and the common-list screen still bites.
+    # An 8-char single-class password passes (no complexity screen),
+    # but the 6-char one is too short and the common-list screen still bites.
     _validate(policy, "korvblix")
     assert _reason(policy, "korvbl") == "too_short"
     assert _reason(policy, "password") == "common_password"
@@ -232,7 +230,7 @@ def test_low_preset_is_length_only() -> None:
 
 def test_middle_preset_accepts_mixed_case_and_digit() -> None:
     policy = _preset_policy("middle")
-    # 10 chars, upper + lower + digit (and even just two classes) is enough.
+    # 10 chars, upper + lower + digit is enough.
     _validate(policy, "Korvblix9z")
     # 9 chars is one below the middle floor.
     assert _reason(policy, "Korvblix9") == "too_short"
@@ -241,7 +239,6 @@ def test_middle_preset_accepts_mixed_case_and_digit() -> None:
 
 
 def test_high_preset_matches_legacy_fixed_posture() -> None:
-    # The high preset reproduces the historical fixed knobs exactly.
     assert PRESETS["high"].min_length == 12
     assert PRESETS["high"].require_complexity is True
     assert PRESETS["high"].complexity_classes == 3
