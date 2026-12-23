@@ -1,8 +1,6 @@
 """Unit tests for the RegisterUser use case against faked Ports.
 
-Exercises policy enforcement, uniqueness pre-checks, hashing, and persistence
-without a database; the duplicate-via-DB-constraint race path is covered by the
-integration tests.
+The duplicate-via-DB-constraint race path is covered by the integration tests.
 """
 
 from __future__ import annotations
@@ -109,14 +107,10 @@ class _FakeUserRepository(UserRepository):
         raise NotImplementedError
 
     async def count_all(self) -> int:
-        # Mirror lock_for_bootstrap's count so the closed-registration pre-check
-        # (#909 review) is exercised against the fake exactly as against the DB.
         return len(self._by_username) + len(self.added)
 
     async def lock_for_bootstrap(self) -> int:
-        # Count the existing (seeded or already-added) users so the first-user
-        # bootstrap decision is exercised against the fake exactly as against the
-        # DB adapter (#909). Tests seed at most one path, so summing is exact.
+        # Tests seed at most one path, so summing is exact.
         return len(self._by_username) + len(self.added)
 
     async def count_active_platform_admins(self) -> int:
@@ -212,9 +206,7 @@ class _FixedClock(Clock):
 
 class _StubHasher(PasswordHasher):
     def __init__(self) -> None:
-        # Counts hash calls so the closed-registration pre-check test can assert no
-        # argon2 hash is computed when an existing user short-circuits the request
-        # (#909 review: the real hash blocks the event loop).
+        # Lets a test assert that a refused request computes no password hash.
         self.hash_calls = 0
 
     async def hash(self, plaintext: str) -> str:
@@ -278,7 +270,7 @@ async def test_rejects_weak_password_before_persisting() -> None:
 
 
 class _FailingHasher(_StubHasher):
-    """A hasher that itself fails, as argon2 does out of memory (#3762)."""
+    """A hasher that itself fails, as argon2 does out of memory."""
 
     async def hash(self, plaintext: str) -> str:
         raise PasswordVerificationUnavailableError
@@ -381,8 +373,8 @@ def _register_guarded(
 
 async def test_rejects_when_open_registration_disabled() -> None:
     users = _FakeUserRepository()
-    # A user already exists, so the first-user bootstrap bypass does not apply and
-    # the closed-registration gate is enforced (#909).
+    # A user already exists, so the first-user bootstrap does not apply and
+    # the closed-registration gate is enforced.
     users.seed(
         User(
             id=UserId.new(),
@@ -410,16 +402,15 @@ async def test_rejects_when_open_registration_disabled() -> None:
     assert users.added == []
     # A closed endpoint records nothing -- the request never reached the counter.
     assert attempts.attempts == []
-    # The refusal short-circuits before validation and the argon2 hash (#909
-    # review): a closed deployment must not burn a hash per unauthenticated POST.
+    # The refusal comes before validation and the password hash: a closed
+    # deployment must not burn a hash per unauthenticated POST.
     assert hasher.hash_calls == 0
 
 
 async def test_closed_registration_refusal_leaks_no_validation_detail() -> None:
     # With a user present and registration closed, a request carrying an invalid
-    # password (or email) must still be refused with the uniform Registration
-    # DisabledError, never a 422 leaking the failure reason (#909 review: the
-    # second-and-later request keeps the pre-PR closed-deployment semantics).
+    # password must still be refused with the uniform RegistrationDisabledError,
+    # never a 422 leaking the failure reason.
     users = _FakeUserRepository()
     users.seed(
         User(
@@ -489,7 +480,7 @@ async def test_subsequent_user_is_not_platform_admin() -> None:
 
 async def test_first_user_bootstraps_even_when_registration_closed() -> None:
     # Fresh closed-registration deployment: the first registration is allowed
-    # regardless of the open flag and becomes the platform admin (#909, PM ruling).
+    # regardless of the open flag and becomes the platform admin.
     users = _FakeUserRepository()
     attempts = FakeLoginAttemptStore()
     use_case = _register_guarded(
@@ -505,8 +496,7 @@ async def test_first_user_bootstraps_even_when_registration_closed() -> None:
 
     assert user.is_platform_admin is True
     assert users.added == [user]
-    # The closed endpoint never throttles the bootstrap registrant: the per-IP cap
-    # is an open-registration control, so nothing is recorded (cap-skip semantics).
+    # The per-IP cap is an open-registration control, so nothing is recorded.
     assert attempts.attempts == []
 
 
@@ -549,8 +539,8 @@ async def test_throttles_registration_over_ip_threshold() -> None:
 
 
 async def test_throttled_attempt_is_not_recorded() -> None:
-    # Record-after-check: a 429'd attempt must NOT be recorded, so a stream of
-    # rejected attempts cannot keep re-arming the window (issue #370).
+    # A 429'd attempt must NOT be recorded, so a stream of
+    # rejected attempts cannot keep re-arming the window.
     users = _FakeUserRepository()
     attempts = FakeLoginAttemptStore()
     for _ in range(3):
@@ -574,8 +564,7 @@ async def test_throttled_attempt_is_not_recorded() -> None:
 async def test_throttle_window_expires_and_does_not_rearm() -> None:
     # Five accepted registrations fill the window (threshold 5); the sixth is
     # throttled and NOT recorded; once the window slides past the fifth accepted
-    # attempt, registration works again -- the 429 flood never extended the block
-    # (issue #370).
+    # attempt, registration works again.
     users = _FakeUserRepository()
     attempts = FakeLoginAttemptStore()
     clock = FakeClock(_NOW)
@@ -641,8 +630,8 @@ async def test_throttle_is_per_ip_not_global() -> None:
 
 
 async def test_no_ip_skips_throttle_and_counter() -> None:
-    # No trustworthy client IP (e.g. unknown peer): the per-IP path is skipped,
-    # mirroring the login per-IP counter (SECURITY.md Section 4).
+    # No client IP (e.g. unknown peer): the per-IP path is skipped, as for the
+    # login per-IP counter (SECURITY.md Section 4).
     users = _FakeUserRepository()
     attempts = FakeLoginAttemptStore()
     use_case = _register_guarded(users, attempts, registration=_registration_config())
@@ -670,9 +659,6 @@ async def test_ip_limit_disabled_skips_counter() -> None:
     )
 
     assert attempts.attempts == []
-
-
-# --- Write caps (issue #3689) ------------------------------------------------
 
 
 def _email(length: int) -> str:

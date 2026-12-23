@@ -1,4 +1,4 @@
-"""Identity repository contracts against the fast in-memory fakes (#3135)."""
+"""Identity repository contracts against the in-memory fakes."""
 
 from __future__ import annotations
 

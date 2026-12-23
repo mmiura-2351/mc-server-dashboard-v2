@@ -22,8 +22,6 @@ def test_username_trims_surrounding_whitespace() -> None:
 
 
 def test_username_equality_is_case_insensitive() -> None:
-    # Uniqueness on username is case-insensitive (DATABASE.md Section 4); the
-    # value object normalizes the comparison key while preserving display case.
     assert Username("Alice") == Username("alice")
     assert Username("Alice").value == "Alice"
 
@@ -41,8 +39,6 @@ def test_email_equality_ignores_case() -> None:
     assert EmailAddress("Alice@Example.com") == EmailAddress("alice@example.com")
 
 
-# --- Write caps (issue #3689) ------------------------------------------------
-#
 # The caps apply when a value is written (created or changed), not when one is
 # constructed: the constructor also builds lookups and rows stored before the
 # caps existed, which may be longer.
