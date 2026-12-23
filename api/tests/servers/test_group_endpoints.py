@@ -1,11 +1,8 @@
-"""Endpoint tests for the player-group router (issue #276).
+"""Endpoint tests for the player-group router.
 
-The HTTP boundary is exercised in-process via FastAPI's TestClient with the use
-cases and authorization Ports faked (NFR-TEST-1, no database). Verifies the
-two-layer gate per route (non-member -> 404, member-without-permission -> 403,
-authorized -> 2xx), the domain-error -> HTTP mappings (unknown kind 422, duplicate
-name 409, cross-community/missing 404), and that a mutation is audited. The
-player lookup (issue #4984) runs its real use case over a fake directory.
+The HTTP boundary is exercised in-process via FastAPI's TestClient with the use cases
+and authorization Ports faked and no database. The player lookup runs its real use case
+over a fake directory.
 """
 
 from __future__ import annotations
@@ -199,9 +196,6 @@ def _app(
     return app
 
 
-# --- two-layer gate --------------------------------------------------------
-
-
 def test_non_member_gets_404_on_create() -> None:
     app = _app(member=False, allow=True, create=_FakeUseCase())
     client = _client(app)
@@ -239,9 +233,6 @@ def test_authorized_member_creates_group_and_audits() -> None:
     assert len(recorder.events) == 1
 
 
-# --- error mappings --------------------------------------------------------
-
-
 def test_create_unknown_kind_is_422() -> None:
     app = _app(
         member=True,
@@ -271,10 +262,10 @@ def test_create_duplicate_name_is_409() -> None:
 
 
 def test_create_in_a_concurrently_deleted_community_is_404() -> None:
-    # issue #2924: the community is deleted between the authorization gate's
-    # membership read and the group INSERT, so the row's FK to community is
-    # violated at ``add``'s flush. The route answers with the same 404 the gate
-    # itself raises a moment earlier for a community that is gone.
+    # The community is deleted between the authorization gate's membership read and the
+    # group INSERT, so the row's FK to community is violated at ``add``'s flush. The
+    # route answers with the same 404 the gate itself raises a moment earlier for a
+    # community that is gone.
     app = _app(
         member=True,
         allow=True,
@@ -328,8 +319,8 @@ def test_delete_group_returns_204() -> None:
 
 
 def test_delete_missing_group_is_404_and_not_audited() -> None:
-    # A delete that waited behind another delete of the group finds it gone
-    # (issue #4027): one GROUP_DELETE audit entry, the first delete's.
+    # A delete that waited behind another delete of the group finds it gone: one
+    # GROUP_DELETE audit entry, the first delete's.
     recorder = _RecordingRecorder()
     app = _app(
         member=True,
@@ -342,8 +333,6 @@ def test_delete_missing_group_is_404_and_not_audited() -> None:
     assert resp.status_code == 404
     assert recorder.events == []
 
-
-# --- player lookup (issue #4984) --------------------------------------------
 
 _JEB = Player(uuid.UUID("853c80ef3c3749fdaa49938b674adae6"), "jeb_")
 
