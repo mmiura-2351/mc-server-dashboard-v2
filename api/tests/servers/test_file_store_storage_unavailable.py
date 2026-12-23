@@ -1,41 +1,37 @@
-"""A store outage at the servers file seam, and what a failed write leaves (#3233).
+"""A store outage at the servers file seam, and what a failed write leaves.
 
-Two things are established here, both through the production adapters — the
-:class:`StorageFileStoreAdapter` seam over the real :class:`ObjectStorage`, on
-the in-memory S3 stub with an outage injected at a chosen call:
+Driven through the production adapters: the :class:`StorageFileStoreAdapter` seam over
+the real :class:`ObjectStorage`, on the in-memory S3 stub with an outage injected at a
+chosen call.
 
-1. **No storage type crosses the seam.** Every ``FileStore`` method reports a
-   store outage as :class:`ServerFileStorageUnavailableError`.
+1. **No storage type crosses the seam.** Every ``FileStore`` method that reaches the
+   store reports an outage as :class:`ServerFileStorageUnavailableError`.
 
-2. **What an interrupted write leaves behind, and what a repeat then does.** The
-   seam only names the outage; a route answers it 503 because the repeat
-   converges: it finishes the change, or answers a 404 or a 409 that shows what
-   stands (issue #3317). The tests below pin, per operation, the aftermath that
-   decision rests on:
+2. **What an interrupted write leaves behind, and what a repeat then does.** The seam
+   only names the outage; a route answers it 503 because the repeat converges: it
+   finishes the change, or answers a 404 or a 409 that shows what stands. The tests
+   below pin, per operation, the aftermath that decision rests on:
 
-   - ``write_file`` / ``make_dir`` / ``retain_if_changed`` converge: the repeat
-     finishes the job, generation bump included — with the file's version ring
-     full as well as empty. Their routes answer 503.
-   - ``delete_file`` / ``delete_dir`` / ``rename_file`` / ``rename_dir`` do
-     not finish once the mutation itself has landed: the repeat finds the
-     source gone (a miss) or the destination occupied, and says so. Their
-     routes answer 503 too (issue #3317).
-   - ``rollback`` converges, with the ring full as well: the write it makes
-     prunes the ring only once it has landed (issue #4475), so an interrupted
-     one never evicts the version being rolled back to. Its route answers 503
-     (issue #3317).
+   - ``write_file`` / ``make_dir`` / ``retain_if_changed`` converge: the repeat finishes
+     the job, generation bump included — with the file's version ring full as well as
+     empty.
+   - ``delete_file`` / ``delete_dir`` / ``rename_file`` / ``rename_dir`` do not finish
+     once the mutation itself has landed: the repeat finds the source gone (a miss) or
+     the destination occupied, and says so.
+   - ``rollback`` converges, with the ring full as well: the write it makes prunes the
+     ring only once it has landed, so an interrupted one never evicts the version being
+     rolled back to.
 
-Every edit bumps the generation before it changes the working set (issue
-#3279), so whatever an interrupted edit left live is live at an advanced
-generation: a Worker still holding the old one hydrates instead of booting it.
-The edit's last step, the pointer rewrite, is where these tests interrupt it
-after its mutation has landed.
+Every edit bumps the generation before it changes the working set, so whatever an
+interrupted edit left live is live at an advanced generation: a Worker still holding the
+old one hydrates instead of booting it. The edit's last step, the pointer rewrite, is
+where these tests interrupt it after its mutation has landed.
 
-The fs backend is driven only for a rollback that fails at its bump (issue
-#4475), with its generation-marker write failing. Elsewhere it is not: it raises
-the same storage outage type for a device fault (issue #3316, pinned for every
-Port method in ``tests/storage/test_outage_contract.py``), and only the object
-stub can fail one exact call of a multi-call operation.
+The fs backend is driven only for a rollback that fails at its bump, with its
+generation-marker write failing. Elsewhere it is not: it raises the same storage outage
+type for a device fault (pinned for every Port method in
+``tests/storage/test_outage_contract.py``), and only the object stub can fail one exact
+call of a multi-call operation.
 """
 
 from __future__ import annotations
@@ -153,9 +149,6 @@ async def _published(fs_root: Path | None = None) -> _Rig:
     return rig
 
 
-# --- 1. no storage type crosses the seam ------------------------------------
-
-
 _Call = Callable[[_Rig], Awaitable[object]]
 
 _CALLS: dict[str, _Call] = {
@@ -231,15 +224,12 @@ async def test_dir_zip_outage_while_listing_a_subdirectory_aborts_the_zip() -> N
         await drain(rig.seam.download_dir(**rig.scope, rel_path="."))
 
 
-# --- 2a. writes a repeat converges for (their routes answer 503) ------------
-
-
 async def test_write_interrupted_before_the_file_is_replaced_keeps_the_old_bytes() -> (
     None
 ):
-    """The generation is bumped before the file is replaced (issue #3279), so it
-    is one ahead of bytes that did not change: a Worker holding the old
-    generation hydrates the same world again, and nothing is booted stale."""
+    """The generation is bumped before the file is replaced, so it is one ahead of bytes
+    that did not change: a Worker holding the old generation hydrates the same world
+    again, and nothing is booted stale."""
 
     rig = await _published()
     before = await rig.generation()
@@ -268,10 +258,10 @@ async def test_a_write_failing_late_never_leaves_its_bytes_at_the_old_generation
     live: bytes,
     advanced: int,
 ) -> None:
-    """Issue #3279: a write may have been applied when it reports the outage,
-    and whenever its bytes are live the generation is already past the one a
-    Worker may hold, so that Worker hydrates them instead of booting the old
-    file. Repeating the same write finishes the job."""
+    """A write may have been applied when it reports the outage, and whenever its bytes
+    are live the generation is already past the one a Worker may hold, so that Worker
+    hydrates them instead of booting the old file. Repeating the same write finishes the
+    job."""
 
     rig = await _published()
     before = await rig.generation()
@@ -294,10 +284,9 @@ async def test_a_write_failing_late_never_leaves_its_bytes_at_the_old_generation
 
 
 async def test_first_write_of_an_unpublished_server_is_finished_by_a_repeat() -> None:
-    """A never-published server takes the publish path instead of the in-place
-    edit. Its flip lands but its answer is lost: the file is published, and at
-    generation 1, as the bump comes before the flip (issue #3279). The repeat
-    edits it in place and bumps again."""
+    """A never-published server takes the publish path instead of the in-place edit. Its
+    flip lands but its answer is lost: the file is published, and at generation 1, as
+    the bump comes before the flip. The repeat edits it in place and bumps again."""
 
     rig = _Rig()
     rig.faults.lose_response = _pointer_rewrite
@@ -363,9 +352,6 @@ async def test_retain_interrupted_after_its_capture_is_a_no_op_on_repeat() -> No
     versions = await rig.seam.list_versions(**rig.scope, rel_path="server.properties")
     assert len(versions) == 1
     assert await rig.read("server.properties") == b"motd=old\n"
-
-
-# --- 2b. writes whose repeat answers what stands (a 404 or a 409) -----------
 
 
 async def test_delete_file_interrupted_after_the_delete_is_a_miss_on_repeat() -> None:
@@ -450,11 +436,9 @@ async def test_rename_dir_interrupted_between_copy_and_delete_leaves_both_trees(
     assert await rig.names("world2") == {"level.dat", "session.lock"}
 
 
-# --- 2c. the same writes with the file's version ring full -------------------
-
-# The adapter's default retention: a full ring evicts its oldest entry once each
-# further edit that captured a version has landed (issue #4475), which is the
-# state-dependent half of each write's aftermath.
+# The adapter's default retention: a full ring evicts its oldest entry once each further
+# edit that captured a version has landed, which is the state-dependent half of each
+# write's aftermath.
 _RING = 10
 
 
@@ -544,12 +528,11 @@ async def test_retain_with_a_full_ring_is_still_a_no_op_on_repeat() -> None:
 async def test_rollback_to_the_oldest_version_of_a_full_ring_converges_on_repeat() -> (
     None
 ):
-    """The rollback reads the target version, then writes it, and that write
-    first captures the current file. With a full ring, the prune after the write
-    would evict the target, but the write is interrupted at its pointer rewrite,
-    after its bytes landed and before the prune (issue #4475). The restored bytes
-    are readable at the bumped generation, and the same rollback again finds the
-    version and restores it."""
+    """The rollback reads the target version, then writes it, and that write first
+    captures the current file. With a full ring, the prune after the write would evict
+    the target, but the write is interrupted at its pointer rewrite, after its bytes
+    landed and before the prune. The restored bytes are readable at the bumped
+    generation, and the same rollback again finds the version and restores it."""
 
     rig, versions = await _with_a_full_ring()
     oldest = versions[-1]
@@ -581,17 +564,16 @@ async def test_rollback_to_the_oldest_version_of_a_full_ring_converges_on_repeat
     "backend",
     [
         "object",
-        # 77 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+        # 77 fsyncs on the fs backend, at 10 s each plus 30 s.
         pytest.param("fs", marks=pytest.mark.timeout(77 * 10 + 30)),
     ],
 )
 async def test_rollback_interrupted_at_its_bump_keeps_the_version_it_restores(
     backend: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Issue #4475: the rollback's write captures the current file, then fails
-    at the generation bump, before anything changes. The ring is pruned only
-    once an edit has landed, so the version being rolled back to is still
-    there, and the repeat restores it."""
+    """The rollback's write captures the current file, then fails at the generation
+    bump, before anything changes. The ring is pruned only once an edit has landed, so
+    the version being rolled back to is still there, and the repeat restores it."""
 
     rig, versions = await _with_a_full_ring(tmp_path if backend == "fs" else None)
     oldest = versions[-1]
@@ -629,9 +611,6 @@ async def test_rollback_interrupted_at_its_bump_keeps_the_version_it_restores(
     await _rollback()
 
     assert await rig.read("server.properties") == restored
-
-
-# --- 3. a closed stream holds nothing (issue #3234) --------------------------
 
 
 def _holds_nothing(rig: _Rig) -> bool:
@@ -721,8 +700,6 @@ async def test_a_download_whose_client_disconnects_holds_nothing_afterwards(
 
     assert _holds_nothing(rig)
 
-
-# --- disconnects the response's own close cannot reach (review round 2) ------
 
 # What the installed Uvicorn advertises: below 2.4, Starlette watches for the
 # disconnect itself and cancels the streaming task through a cancel scope.
