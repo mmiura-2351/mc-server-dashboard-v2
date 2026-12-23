@@ -10,6 +10,8 @@ Before a shell command (``{"tool_name": "Bash", "tool_input": {"command":
 1. Adding the ``approved`` label to an issue the owner did not name. The one
    form it lets through is ``gh issue edit <numbers> --add-label approved``,
    from the main session, when the owner typed every number in this session.
+   A ``GH_REPO`` that the command sets counts as ``--repo``, which that form
+   does not take.
 2. Creating an issue from a subagent. A subagent reports, and the lead files.
    Claude Code adds ``agent_id`` when the caller is a subagent; Codex does not
    say.
@@ -403,6 +405,11 @@ def gh_invocations(command: str, backticks: bool) -> list[list[str]]:
     SUBSTITUTION in its place in the argument. The ``gh`` calls inside the
     parentheses are returned as well.
 
+    gh reads the environment variable ``GH_REPO`` as it reads ``--repo``. So a
+    word ``GH_REPO=<value>`` that is not an argument of a ``gh`` call, such as
+    an assignment before a call or after ``export``, puts ``--repo=<value>``
+    first in the argument list of every call after it.
+
     The output of a ``$(...)`` is not known. It may be empty or end in a space,
     which makes the text after it a word of its own, so the command is read both
     ways and the calls of both readings are returned. ``backticks`` is as in
@@ -418,6 +425,7 @@ def gh_invocations(command: str, backticks: bool) -> list[list[str]]:
     for tokens in (whole, split):
         current: list[str] | None = None
         outer: list[list[str] | None] = []
+        repo: list[str] = []
         for text, is_operator in tokens:
             if not is_operator:
                 if current is not None:
@@ -425,8 +433,10 @@ def gh_invocations(command: str, backticks: bool) -> list[list[str]]:
                 elif (text == "gh" or text.endswith("/gh")) and not ASSIGNMENT.match(
                     text
                 ):
-                    current = []
+                    current = list(repo)
                     calls.append(current)
+                elif text.startswith("GH_REPO="):
+                    repo = ["--repo=" + text.removeprefix("GH_REPO=")]
             elif text == "(":
                 outer.append(current)
                 current = None
