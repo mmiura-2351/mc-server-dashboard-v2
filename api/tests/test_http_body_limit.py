@@ -102,8 +102,12 @@ async def _request(
     *,
     headers: dict[str, str] | None = None,
     query: str = "",
+    client_left: bool = False,
 ) -> _Result:
-    """Run one request through ``app`` as a raw ASGI call, feeding ``chunks`` lazily."""
+    """Run one request through ``app`` as a raw ASGI call, feeding ``chunks`` lazily.
+
+    With ``client_left`` the client is gone before any of the body came.
+    """
 
     result = _Result()
     scope = {
@@ -123,7 +127,7 @@ async def _request(
         "client": ("testclient", 50000),
         "server": ("testserver", 80),
     }
-    done = False
+    done = client_left
 
     async def receive() -> Message:
         nonlocal done
@@ -713,6 +717,22 @@ async def test_a_request_without_a_body_is_answered_as_before(
         assert result.body == b"ok"
     assert "connection" not in result.headers
     assert result.consumed == 0 or path == "/ignores-body"
+
+
+async def test_a_client_that_leaves_before_its_chunked_body_comes_is_no_error() -> None:
+    # As in the real app, a ``BaseHTTPMiddleware`` layer outside the limit: it
+    # raises "No response returned." when a stream ends before it has started.
+    app = _small_app()
+
+    @app.middleware("http")
+    async def layer(request: Request, call_next: Any) -> Any:
+        return await call_next(request)
+
+    result = await _request(
+        app, "GET", "/ignores-body", iter([]), headers=_CHUNKED_BODY, client_left=True
+    )
+
+    assert result.status == 200
 
 
 async def test_a_request_without_a_body_costs_no_read_and_no_timer(
