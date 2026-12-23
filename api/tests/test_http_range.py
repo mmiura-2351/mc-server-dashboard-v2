@@ -1,6 +1,6 @@
-"""The single-range ``Range`` header parser (issue #2372).
+"""The single-range ``Range`` header parser.
 
-Range arithmetic is off-by-one-prone, so every boundary is pinned here: the
+Range arithmetic is off-by-one-prone, so its boundaries are pinned here: the
 first byte, the last byte, a single-byte range, a range ending exactly at EOF,
 and the unsatisfiable/ignorable spellings.
 """
@@ -75,9 +75,8 @@ def test_any_range_over_an_empty_representation_is_unsatisfiable() -> None:
 
 
 def test_a_position_of_5000_digits_is_read_as_a_position() -> None:
-    # ``int()`` refuses more than 4,300 digits, so each of these raised
-    # ValueError, a 500 at the edge (issue #4521). A first position that long is
-    # past the end (416); a last position or a suffix that long reaches it.
+    # ``int()`` refuses more than 4,300 digits with a ValueError. A first position that
+    # long is past the end (416); a last position or a suffix that long reaches it.
     huge = "9" * 5000
     with pytest.raises(RangeNotSatisfiableError):
         parse_byte_range(f"bytes={huge}-", size=_SIZE)

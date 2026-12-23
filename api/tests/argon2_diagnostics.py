@@ -1,4 +1,4 @@
-"""Capture-on-failure diagnostics for a correct password argon2 refused (#3748).
+"""Capture-on-failure diagnostics for a correct password argon2 refused.
 
 A correct password has intermittently failed to verify against a hash the same
 process had just produced, about once per 200 exposed tests, without

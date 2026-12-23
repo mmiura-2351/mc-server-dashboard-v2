@@ -116,8 +116,8 @@ def _record_with_exc_info(message: str, exc_info: object) -> logging.LogRecord:
 
 
 def test_exc_info_bool_active_exception_includes_traceback() -> None:
-    """exc_info=True while an exception is active must format without raising
-    and the output must contain the traceback (not just be silently dropped)."""
+    """``exc_info=True`` while an exception is active puts its traceback in the output
+    rather than raising or silently dropping it."""
     try:
         raise ValueError("boom")
     except ValueError:
@@ -130,8 +130,8 @@ def test_exc_info_bool_active_exception_includes_traceback() -> None:
 
 
 def test_exc_info_bool_no_active_exception_does_not_raise() -> None:
-    """exc_info=True with no active exception must not raise and must still
-    produce a valid JSON record (exception key may be absent or empty)."""
+    """``exc_info=True`` with no active exception still produces a valid JSON
+    record (the exception key may be absent or empty)."""
     assert sys.exc_info() == (None, None, None)  # guard: no active exception
     record = _record_with_exc_info("no-exc", True)
     line = JsonFormatter().format(record)
@@ -139,7 +139,6 @@ def test_exc_info_bool_no_active_exception_does_not_raise() -> None:
 
 
 def test_exc_info_tuple_formats_traceback_unchanged() -> None:
-    """Regular (type, value, tb) tuple must still produce the traceback in output."""
     try:
         raise RuntimeError("original")
     except RuntimeError:
@@ -171,11 +170,8 @@ def test_startup_log_contains_masked_config() -> None:
     assert startup[0]["config"]["database"]["url"] == "***"
 
 
-# ---------------------------------------------------------------------------
-# Parametrized regression: every exc_info shape must produce valid JSON
-# and never raise.  The BaseException-instance case must also carry the
-# traceback (i.e. the 'exception' key must be present in the payload).
-# ---------------------------------------------------------------------------
+# Every exc_info shape must produce valid JSON and never raise. The
+# BaseException-instance case must also carry the traceback.
 
 
 def _make_exc_with_tb() -> BaseException:
@@ -209,8 +205,6 @@ def _make_exc_tuple() -> tuple[object, ...]:
 def test_exc_info_shapes_produce_valid_json(
     ei: object, expect_exception_key: bool
 ) -> None:
-    """Every exc_info shape must serialise to valid JSON without raising."""
-    # Resolve sentinels to real objects before any active-exception context.
     exc_with_tb = _make_exc_with_tb()
     exc_tuple = _make_exc_tuple()
 
@@ -219,7 +213,6 @@ def test_exc_info_shapes_produce_valid_json(
     elif ei == "instance":
         ei = exc_with_tb
 
-    # For the bool-true-active variant we need an active exception context.
     if expect_exception_key and ei is True:
         try:
             raise RuntimeError("active")
@@ -227,7 +220,6 @@ def test_exc_info_shapes_produce_valid_json(
             record = _record_with_exc_info("msg", True)
             line = JsonFormatter().format(record)
     else:
-        # Ensure no active exception for the no-active variant.
         assert sys.exc_info() == (None, None, None) or ei is not True
         record = _record_with_exc_info("msg", ei)
         line = JsonFormatter().format(record)
@@ -236,19 +228,13 @@ def test_exc_info_shapes_produce_valid_json(
 
     if expect_exception_key:
         assert "exception" in parsed, f"expected 'exception' key for ei={ei!r}"
-    # For the instance case, verify the traceback text is present.
     if ei is exc_with_tb:
         assert "instance-exc" in parsed["exception"]
         assert "Traceback" in parsed["exception"]
 
 
-# ---------------------------------------------------------------------------
-# Regression: configure_logging must not detach foreign handlers (#1759)
-# ---------------------------------------------------------------------------
-
-
 def test_configure_logging_preserves_foreign_handlers() -> None:
-    """Foreign handlers (e.g. pytest caplog) must survive configure_logging."""
+    # pytest's caplog is one.
     root = logging.getLogger()
     foreign = logging.StreamHandler()
     root.addHandler(foreign)
@@ -260,10 +246,8 @@ def test_configure_logging_preserves_foreign_handlers() -> None:
 
 
 def test_text_formatter_renders_the_extra_fields() -> None:
-    # The text format used to print only level, logger and message, dropping
-    # the fields every structured WARN identifies its subject by -- e.g. the
-    # control plane's over-size refusal, which names the command only in
-    # ``kind`` / ``server_id`` (issue #3363).
+    # Every structured WARN identifies its subject in its fields: the control plane's
+    # over-size refusal names the command only in ``kind`` / ``server_id``.
     record = _record("refusing to send an over-limit command")
     record.kind = "ServerCommand"
     record.server_id = "srv 1"
@@ -291,22 +275,18 @@ def test_text_format_is_the_text_formatter() -> None:
 
 
 def test_configure_logging_is_idempotent() -> None:
-    """Repeated calls must not duplicate the application handler."""
     root = logging.getLogger()
     configure_logging("info", "json")
     after_first = len(root.handlers)
     configure_logging("debug", "text")
     after_second = len(root.handlers)
-    # The second call replaces the handler, not adds a second one.
     assert after_second == after_first
 
 
 def test_caplog_survives_multiple_create_app(caplog: pytest.LogCaptureFixture) -> None:
-    """caplog must still capture app logs after multiple create_app() builds."""
     settings = Settings(
         database=DatabaseSettings(url="postgresql+asyncpg://u:s@db/app")
     )
-    # Build the app twice — the second build previously detached caplog.
     create_app(settings)
     create_app(settings)
 
@@ -315,13 +295,6 @@ def test_caplog_survives_multiple_create_app(caplog: pytest.LogCaptureFixture) -
         logger.info("visible-after-rebuild")
 
     assert "visible-after-rebuild" in caplog.text
-
-
-# ---------------------------------------------------------------------------
-# Regression: startup config warnings must use the configured JSON format
-# (issue #1992). Before the fix, configure_logging ran after the warnings,
-# so they fell through to logging.lastResort as plain text.
-# ---------------------------------------------------------------------------
 
 
 class _JsonProbeHandler(logging.Handler):
@@ -342,8 +315,8 @@ class _JsonProbeHandler(logging.Handler):
 
 
 def test_startup_warnings_use_configured_json_format() -> None:
-    """Config warnings emitted during create_app must go through the
-    configured JSON formatter, not bypass it via logging.lastResort."""
+    """Config warnings emitted during create_app go through the configured JSON
+    formatter, not as plain text through logging.lastResort."""
     settings = Settings(
         database=DatabaseSettings(url="postgresql+asyncpg://u:s@db/app"),
         log=LogSettings(format="json"),
@@ -352,10 +325,8 @@ def test_startup_warnings_use_configured_json_format() -> None:
     probe = _JsonProbeHandler()
     probe.setLevel(logging.WARNING)
     root = logging.getLogger()
-    # Strip any tagged app handler left by earlier tests (e.g.
-    # test_caplog_survives_multiple_create_app calls create_app which installs
-    # a JsonFormatter handler).  Without this, the probe would see the stale
-    # handler and pass even if configure_logging ran AFTER the warning.
+    # Strip any tagged app handler left by an earlier test. The probe would see the
+    # stale handler and pass even if configure_logging ran AFTER the warning.
     stale = [h for h in root.handlers if getattr(h, "_mcsd_app_handler", False)]
     for h in stale:
         root.removeHandler(h)
@@ -365,8 +336,6 @@ def test_startup_warnings_use_configured_json_format() -> None:
     finally:
         root.removeHandler(probe)
 
-    # The bedrock_enabled warning must have been emitted while a
-    # JsonFormatter handler was already installed on the root logger.
     bedrock_msgs = [
         msg for msg in probe.had_json_formatter if "relay.bedrock_enabled" in msg
     ]
@@ -378,11 +347,9 @@ def test_startup_warnings_use_configured_json_format() -> None:
         )
 
 
-# ---------------------------------------------------------------------------
-# No raw control character reaches a log line (issue #3928): a crafted URL path
-# put ESC / C1 sequences into the problem handlers' ERROR line, which a terminal
+# No raw control character reaches a log line: ESC or C1 sequences in a crafted URL
+# path would otherwise reach the problem handlers' ERROR line, which a terminal
 # reading the log would execute.
-# ---------------------------------------------------------------------------
 
 
 # Line and paragraph separators (some readers break a line on them) and the
@@ -599,9 +566,8 @@ def test_text_formatter_writes_an_extra_it_cannot_encode_as_its_repr(
 
 
 def test_a_crafted_path_reaches_the_problem_error_line_escaped() -> None:
-    # The whole path from the issue: a request on a route that answers 500.
-    # ``urlsplit`` drops TAB, CR and LF from ``request.url.path``; the path
-    # carries everything else, and the formatter tests above cover those three.
+    # The whole path, a request on a route that answers 500. ``urlsplit`` drops TAB,
+    # CR and LF from ``request.url.path``; the path
     app = FastAPI()
     install_problem_handlers(app)
     app.middleware("http")(unhandled_exception_middleware)
@@ -673,12 +639,9 @@ def test_uvicorn_lines_go_through_the_app_handler(
     ]
 
 
-# ---------------------------------------------------------------------------
-# Nothing built after configure_logging takes uvicorn's lines away from the app
-# handler (issue #3939). uvicorn's ``Config`` reconfigures its loggers
-# process-wide when it is built, so a second server in the process silenced the
-# public API's access log.
-# ---------------------------------------------------------------------------
+# Nothing built after configure_logging may take uvicorn's lines away from the app
+# handler. uvicorn's ``Config`` reconfigures its loggers process-wide when it is
+# built, so a second server in the process can silence the public API's access log.
 
 
 _ACCESS_ARGS = ('%s - "%s %s HTTP/%s" %d', "127.0.0.1:5000", "GET", "/x", "1.1", 200)
@@ -765,7 +728,7 @@ def test_the_access_line_carries_the_request_correlation_id(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # uvicorn writes the access line as the response starts, outside the app's
-    # own handling of the request (issue #4766).
+    # own handling of the request.
     _serve_main_app(
         monkeypatch, [("api", "/api/healthz")], {"X-Correlation-ID": "probe-cid"}
     )
@@ -810,7 +773,7 @@ def test_an_exception_past_every_handler_is_logged_under_the_request_id(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # Such an exception reaches uvicorn's own handling of the request, which
-    # logs it and answers its 500 (issue #4907).
+    # logs it and answers its 500.
     monkeypatch.setattr(
         "mc_server_dashboard_api.app.strip_no_content_body_headers_middleware",
         _failing_outermost_layer,

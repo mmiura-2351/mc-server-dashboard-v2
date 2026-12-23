@@ -30,7 +30,9 @@ from tests.test_compose_seaweedfs_flags import _weed_server_argv
 _DOCKER_DEFAULT_GRACE_SECONDS = 10
 
 # Each wait weed 4.57 bounds on this store's stop path, in seconds, with where
-# the bound is set. Within one server, its HTTP and gRPC drains run together.
+# the bound is set. The S3 gateway's and the filer's HTTP and gRPC drains run
+# together, so each counts once; the volume server stops its HTTP server first, and
+# the gRPC stop that follows is unbounded.
 _WEED_BOUNDED_STOP_WAITS = {
     # weed/command/shutdown.go (HTTP) and weed/command/s3.go (gRPC).
     "the S3 gateway's drain": 15,
