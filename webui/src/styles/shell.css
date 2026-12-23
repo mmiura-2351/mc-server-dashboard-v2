@@ -2234,8 +2234,11 @@ button.file-empty-menu:focus-visible {
   margin-left: 6px;
   font-size: 12px;
 }
+/* The path and the buttons share a row while both fit. Past that the buttons
+ * take a row of their own, and wrap within it, so neither squeezes the path. */
 .file-viewer-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-bottom: 8px;
@@ -2252,6 +2255,8 @@ button.file-empty-menu:focus-visible {
 .file-viewer-actions {
   margin-left: auto;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
 }
 .file-editor {

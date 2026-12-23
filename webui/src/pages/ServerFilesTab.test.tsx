@@ -32,7 +32,7 @@ import { ToastProvider } from "../components/Toast.tsx";
 import { _resetForTesting as resetUploadProgress } from "../components/useUploadProgress.ts";
 import { humanizeBytes } from "../format.ts";
 import { en } from "../i18n/en.ts";
-import { t } from "../i18n/index.ts";
+import { setLanguage, t } from "../i18n/index.ts";
 import { ja } from "../i18n/ja.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { createQueryClient } from "../queryClient.ts";
@@ -692,7 +692,7 @@ describe("ServerFilesTab viewer / editor", () => {
     expect(screen.getByRole("button", { name: t("files.save") })).toBeEnabled();
   });
 
-  it("offers download only for a binary file (no editor) and shows metadata", async () => {
+  it("opens a binary file with no editor and shows metadata", async () => {
     const binary = btoa(String.fromCharCode(0x50, 0x4b, 0x03, 0x04, 0x00));
     routeGet({
       detail: server(),
@@ -1074,6 +1074,40 @@ describe("ServerFilesTab operations", () => {
       ),
     );
   });
+
+  // The delete confirm has no field, so its text asks for nothing to type.
+  it.each([
+    ["en", "This permanently deletes the selected file or directory."],
+    ["ja", "選択したファイルまたはディレクトリを完全に削除します。"],
+  ] as const)(
+    "asks for nothing the delete confirm does not collect (%s)",
+    async (language, body) => {
+      routeGet({
+        detail: server(),
+        list: listing([{ name: "junk.txt", kind: "file" }]),
+      });
+      setLanguage(language);
+      try {
+        renderPage();
+        await openFiles();
+        const row = (await screen.findByText(/junk\.txt/)).closest(
+          "li",
+        ) as HTMLElement;
+        fireEvent.contextMenu(row, { clientX: 100, clientY: 200 });
+        fireEvent.click(
+          screen.getByRole("menuitem", { name: t("files.contextMenu.delete") }),
+        );
+
+        expect(
+          within(screen.getByRole("dialog")).getByText(body),
+        ).toBeInTheDocument();
+      } finally {
+        act(() => {
+          setLanguage("en");
+        });
+      }
+    },
+  );
 
   // Open a.txt, type a draft into it, then delete `name` from its context menu
   // with the API answering `answer`.
@@ -2022,6 +2056,60 @@ describe("ServerFilesTab search", () => {
         { signal: expect.any(AbortSignal) },
       ),
     );
+  });
+
+  // The listing leaves a `.dir` file out, so the hit has no row to delete it
+  // from: the viewer it opens in deletes it.
+  it("deletes a hit the listing leaves out from the viewer", async () => {
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("path=folder") && path.includes("list=")) {
+        return Promise.resolve(
+          listing([{ name: "random.bin", kind: "file", size: 16 }]),
+        );
+      }
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        return Promise.resolve({ path: "folder/.dir", content_base64: "" });
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(
+          listing([{ name: "folder", kind: "directory" }]),
+        );
+      }
+      return Promise.resolve(server());
+    });
+    mockApi.post.mockResolvedValue({
+      paths: ["folder/.dir"],
+      truncated: false,
+    });
+    mockApi.delete.mockResolvedValue(undefined);
+    renderPage();
+    await openFiles();
+    await screen.findByText(/folder/);
+
+    fireEvent.change(screen.getByLabelText(t("files.search.label")), {
+      target: { value: ".dir" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.search.submit") }),
+    );
+    fireEvent.click(await screen.findByText("/folder/.dir"));
+    await screen.findByRole("checkbox", { name: "random.bin" });
+    const viewer = within(fileViewer() as HTMLElement);
+    fireEvent.click(
+      await viewer.findByRole("button", { name: t("files.delete") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.delete.confirm") }),
+    );
+
+    await waitFor(() =>
+      expect(mockApi.delete).toHaveBeenCalledWith(
+        `${FILES_BASE}?path=folder%2F.dir`,
+      ),
+    );
+    await waitFor(() => expect(fileViewer()).toBeNull());
+    // The deleted file leaves the hits: none is left to open.
+    expect(screen.queryByText("/folder/.dir")).toBeNull();
   });
 });
 
