@@ -8,8 +8,9 @@
 //     working dir. Members are path-sanitized (absolute paths and "..", and any
 //     symlink/hardlink escape, are rejected), mirroring the API-side filter="data"
 //     discipline so a hostile archive cannot escape the working dir. A 204 No
-//     Content means the server has no published working set yet; the Worker treats
-//     it as an empty dir and launches fresh.
+//     Content means the server has no published working set yet; Hydrate unpacks
+//     nothing and leaves the working dir as it is, and the caller records
+//     generation 0.
 //   - Snapshot: pack the working dir into a tar spooled to a temp file (so RAM
 //     stays bounded for multi-GB worlds), Stat it for a Content-Length, then
 //     stream the file as the request body so the API's "proven complete" gate

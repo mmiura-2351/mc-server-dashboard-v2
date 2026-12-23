@@ -413,7 +413,8 @@ func TestStartRefusedWhenWorkingDirAbsent(t *testing.T) {
 }
 
 // A working dir holding ONLY the generation marker STARTS. That is
-// the shape a 204 hydrate leaves: writeGenerationGuarded MkdirAll's the dir
+// the shape a 204 hydrate leaves where no dir was before it (one that was keeps
+// the files it held): writeGenerationGuarded MkdirAll's the dir
 // and stamps the marker as its only write, and booting a fresh world out of it is
 // the contract, not an accident. It is the case that decides the guard's predicate
 // — a content predicate ("level.dat present") would refuse it, and a first start
