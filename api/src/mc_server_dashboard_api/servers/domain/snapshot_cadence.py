@@ -1,9 +1,8 @@
 """Pure scheduling math for periodic snapshot cadence (FR-DATA-7).
 
-Standard-library only, no I/O and no clock — kept here so the cadence decisions
-are deterministic and unit-testable in isolation (TESTING.md Section 4). The
-scheduler use case combines these with the live clock and an in-memory
-due-tracking map.
+No I/O and no clock — kept here so the cadence decisions are deterministic and
+unit-testable in isolation (TESTING.md Section 4). The scheduler use case combines these
+with the live clock and an in-memory due-tracking map.
 
 The effective periodic interval for a running server is its per-server override
 (stored on the ``Server`` config blob, DATABASE.md Section 7) if set, otherwise
@@ -34,7 +33,7 @@ JITTER_FRACTION = 0.1
 # blob (DATABASE.md Section 7: the override is config, not a dedicated column).
 SNAPSHOT_INTERVAL_CONFIG_KEY = "snapshot_interval_seconds"
 
-# The largest per-server override accepted: one year (issue #4940). Far beyond
+# The largest per-server override accepted: one year. Far beyond
 # any real interval, and well inside what the scheduler's due-time math
 # (``datetime + timedelta``) can compute; an unbounded value overflowed it.
 MAX_OVERRIDE_SECONDS = 365 * 24 * 60 * 60

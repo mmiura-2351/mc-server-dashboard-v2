@@ -1,4 +1,4 @@
-"""HTTP edge for server backup management (Section 6.11), with state branching.
+"""HTTP edge for server backup management (REQUIREMENTS.md Section 6.11).
 
 Routes live under ``/communities/{community_id}/servers/{server_id}/backups`` and
 are *per-resource* gated (``resource_type='server'``,
@@ -161,7 +161,7 @@ _SERVER_RESOURCE_TYPE = "server"
 _BACKUP_MEDIA_TYPE = "application/gzip"
 
 # Named once because two decorators register it: Starlette does not synthesize
-# HEAD from a GET route, so the probe has to be declared (issue #2383). Both
+# HEAD from a GET route, so the probe has to be declared. Both
 # registrations point at the same endpoint function, so the gate, the headers and
 # the error mapping cannot drift apart between the two methods.
 _DOWNLOAD_PATH = (
@@ -185,14 +185,14 @@ class BackupResponse(BaseModel):
     id: uuid.UUID
     server_id: uuid.UUID
     source: str
-    # Health of the archive and its contents (issue #742): ``healthy`` (gated
-    # create path), ``unknown`` (legacy/uploaded, not yet checked), ``quarantined``
-    # (structurally corrupt world, force-restorable), ``unreadable`` (the archive
-    # could not be read back at all; not restorable, issue #2374).
+    # Health of the archive and its contents: ``healthy`` (gated
+    # create path), ``unknown`` (not yet checked), ``quarantined`` (structurally corrupt
+    # world, force-restorable), ``unreadable`` (the archive could not be read back at
+    # all; not restorable).
     health: str
     size_bytes: int | None
     created_by: uuid.UUID | None
-    # The author's display username, resolved server-side at read time (issue #688).
+    # The author's display username, resolved server-side at read time.
     # ``None`` when the backup has no actor (scheduled) or the author no longer
     # resolves (deleted user) — the client then falls back to the raw ``created_by``.
     # Only the listing resolves it; the single-create responses leave it ``None``.
@@ -332,7 +332,7 @@ async def create_backup(
         raise _conflict("server_unsettled") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker: the archive would lack the
-        # final snapshot still in flight (issue #3998).
+        # final snapshot still in flight.
         await _record_failure(
             recorder,
             ops.BACKUP_CREATE,
@@ -354,7 +354,7 @@ async def create_backup(
         raise _conflict("deletion_incomplete") from exc
     except ServerBusyError as exc:
         # A concurrent lifecycle op held the per-server lock past the acquire
-        # budget (issue #876): a transient 409 the caller retries.
+        # budget: a transient 409 the caller retries.
         await _record_failure(
             recorder,
             ops.BACKUP_CREATE,
@@ -375,7 +375,7 @@ async def create_backup(
         )
         raise _service_unavailable("worker_unavailable") from exc
     except BackupStorageUnavailableError as exc:
-        # The object store could not serve the archive write (issue #2378): a
+        # The object store could not serve the archive write: a
         # transient backend fault, not a bug in the request, so it joins the
         # worker-down path as a 503 the client retries rather than a generic 500.
         await _record_failure(
@@ -388,7 +388,7 @@ async def create_backup(
         )
         raise _service_unavailable("storage_unavailable") from exc
     except LifecycleLockLostError as exc:
-        # The lock was lost before the backup row's commit (issue #3927): nothing
+        # The lock was lost before the backup row's commit: nothing
         # was created, and a retry takes the lock afresh.
         await _record_failure(
             recorder,
@@ -400,7 +400,7 @@ async def create_backup(
         )
         raise _service_unavailable("lifecycle_lock_lost") from exc
     except CommandDispatchError as exc:
-        # ``worker_unavailable`` (issue #3678): the Worker's backend did not answer,
+        # ``worker_unavailable``: the Worker's backend did not answer,
         # or a leftover container may be running against a stopped working set.
         # Transient, so it takes the worker-down path's ERROR and 503.
         unavailable = exc.reason == WORKER_UNAVAILABLE_REASON
@@ -414,27 +414,24 @@ async def create_backup(
         )
         if unavailable:
             raise _service_unavailable(WORKER_UNAVAILABLE_REASON) from exc
-        # Honour the sanitized reason the way the lifecycle routes do (issue
-        # #2436): the running-server create dispatches a SnapshotTrigger, and the
-        # Worker refuses it with BUSY -> ``worker_busy`` when another mutating
-        # command for this id is already in flight. That is a retryable
-        # contention, and flattening it to the catch-all threw the retryable-ness
-        # away at the edge. ``server_properties_unreadable`` arrives here too:
-        # the Worker refuses a running snapshot it cannot quiesce because RCON's
-        # credentials are in a server.properties it will not read (issue #3347).
-        # So does ``command_expired``: the snapshot waited past its budget for a
-        # slot of the Worker's concurrency cap and was not taken (issue #3305).
-        # The other sanitized categories (port_conflict / image_missing) are
-        # start-only, and the raw Worker message is never the reason (log-only),
-        # so nothing leaks. ``command_failed`` stays the catch-all for a dispatch
-        # failure the Worker did not classify.
+        # Honour the sanitized reason the way the lifecycle routes do: the
+        # running-server create dispatches a SnapshotTrigger, and the Worker refuses it
+        # with BUSY -> ``worker_busy`` when another mutating command for this id is
+        # already in flight, a contention worth a retry.
+        # ``server_properties_unreadable`` arrives here too: the Worker refuses a
+        # running snapshot it cannot quiesce because RCON's credentials are in a
+        # server.properties it will not read. So does ``command_expired``: the snapshot
+        # waited past its budget for a slot of the Worker's concurrency cap and was not
+        # taken. The raw Worker message is never the reason (log-only), so nothing
+        # leaks. ``command_failed`` stays the catch-all for a dispatch failure the
+        # Worker did not classify.
         raise _conflict(exc.reason or "command_failed") from exc
     except BackupCorruptError as exc:
-        # The working set is structurally corrupt (a crash-during-save truncation,
-        # #703): the integrity gate refused to archive it (#739). This is a
-        # server-side data integrity failure, not a client error, so it is a 500
-        # with a machine-readable reason; the refusal is logged and audited with the
-        # corrupt-file count so an operator can see why no backup was produced.
+        # The working set is structurally corrupt (a crash-during-save truncation): the
+        # integrity gate refused to archive it. This is a server-side data integrity
+        # failure, not a client error, so it is a 500 with a machine-readable reason;
+        # the refusal is logged and audited with the corrupt-file count so an operator
+        # can see why no backup was produced.
         _logger.warning(
             "backup create refused: corrupt working set for server %s "
             "(%d corrupt region file(s))",
@@ -452,8 +449,8 @@ async def create_backup(
         raise _integrity_error("working_set_corrupt") from exc
     except BackupTooLargeError as exc:
         # The working set's archive would be past the decompressed-size cap that
-        # restore and the upload gate hold a backup to (issue #3859), or past the
-        # upload gate's entry cap (issue #3932), so no backup was written: one
+        # restore and the upload gate hold a backup to, or past the
+        # upload gate's entry cap, so no backup was written: one
         # past either could not be uploaded again, nor one past the first restored.
         await _record_failure(
             recorder,
@@ -496,9 +493,9 @@ async def list_backups(
     except ServerNotFoundError as exc:
         raise _not_found() from exc
     except BackupStorageUnavailableError as exc:
-        # The listing's lazy size backfill probes the store (#661), so an outage
-        # decides this route's status too (issue #2405) — the same transient 503 the
-        # five sibling backup routes report (#2378).
+        # The listing's lazy size backfill probes the store, so an outage
+        # decides this route's status too — the same transient 503 the other backup
+        # routes report.
         raise _service_unavailable("storage_unavailable") from exc
     return BackupListResponse(backups=[BackupResponse.from_listed(b) for b in backups])
 
@@ -746,7 +743,7 @@ async def restore_backup(
         raise _conflict("server_not_stopped") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker for the final snapshot,
-        # which would publish over the restore (issue #3998).
+        # which would publish over the restore.
         await _record_failure(
             recorder,
             ops.BACKUP_RESTORE,
@@ -769,13 +766,13 @@ async def restore_backup(
         )
         raise _conflict("deletion_incomplete") from exc
     except BackupUnreadableError as exc:
-        # The backup's recorded verdict is UNREADABLE (issue #2374), or this
-        # restore just found its archive unreadable or missing and recorded that
-        # (issues #3230, #4824): its archive could not be read back, so no
+        # The backup's recorded verdict is UNREADABLE, or this
+        # restore just found its archive unreadable or missing and recorded that:
+        # its archive could not be read back, so no
         # override can restore it. A conflict with the backup's state, not a fault
         # of this request — and not retryable unchanged: only a sweep that reads
         # the archive back revises the verdict. Or the platform keys would take
-        # its server.properties past 4 MiB (issue #5115), which nothing marks.
+        # its server.properties past 4 MiB, which nothing marks.
         await _record_failure(
             recorder,
             ops.BACKUP_RESTORE,
@@ -786,7 +783,7 @@ async def restore_backup(
             target_type=ops.TARGET_BACKUP,
         )
         if exc.refusal is not None:
-            # The causes the answer names (issues #5065, #5115): fixed text,
+            # The causes the answer names: fixed text,
             # never the store's own words.
             raise problem(
                 status.HTTP_409_CONFLICT,
@@ -796,7 +793,7 @@ async def restore_backup(
         raise _conflict("backup_unreadable") from exc
     except ServerBusyError as exc:
         # A concurrent lifecycle op held the per-server lock past the acquire
-        # budget (issue #876): a transient 409 the caller retries.
+        # budget: a transient 409 the caller retries.
         await _record_failure(
             recorder,
             ops.BACKUP_RESTORE,
@@ -808,7 +805,7 @@ async def restore_backup(
         )
         raise _conflict("server_busy") from exc
     except LifecycleLockLostError as exc:
-        # The lifecycle lock was lost before the store published (issue #3927):
+        # The lifecycle lock was lost before the store published:
         # nothing was restored, and a retry takes the lock afresh.
         await _record_failure(
             recorder,
@@ -822,8 +819,8 @@ async def restore_backup(
         raise _service_unavailable("lifecycle_lock_lost") from exc
     except BackupCorruptError as exc:
         # The backup's extracted working set is structurally corrupt and force was
-        # not set (#743): the restore was refused and the backup quarantined. Like
-        # the create-direction gate (#749), this is a server-side data fault, not a
+        # not set: the restore was refused and the backup quarantined. Like
+        # the create-direction gate, this is a server-side data fault, not a
         # client error -> 500 with a machine-readable reason; the refusal is logged
         # and audited with the corrupt-file count.
         _logger.warning(
@@ -844,7 +841,7 @@ async def restore_backup(
         )
         raise _integrity_error("working_set_corrupt") from exc
     except BackupStorageUnavailableError as exc:
-        # The store could not serve the archive read back (issue #2378). No verdict
+        # The store could not serve the archive read back. No verdict
         # about the backup — unlike BackupCorruptError above, nothing is quarantined
         # — so it is a transient 503 the caller retries, not a generic 500.
         await _record_failure(
@@ -858,7 +855,7 @@ async def restore_backup(
         )
         raise _service_unavailable("storage_unavailable") from exc
     except BackupRestoreIncompleteError as exc:
-        # The archive published, then a later step failed (issue #3269). The
+        # The archive published, then a later step failed. The
         # restored working set stands, so the audit keeps the restore's identity:
         # a forced corrupt publish is recorded as the force-restore it was.
         await _record_post_publication_failure(
@@ -871,7 +868,7 @@ async def restore_backup(
         )
         if isinstance(exc.cause, WorkingSetSeedFailedError):
             # Re-applying the platform-managed server.properties keys to the
-            # restored file failed (issue #2621). The world data IS restored; what
+            # restored file failed. The world data IS restored; what
             # is missing is the DB's own port / RCON / resource-pack values, so the
             # file may bind a stale port. Same posture as the create and port-PATCH
             # seeding failures: a mapped 503 the caller retries (re-running the
@@ -880,45 +877,45 @@ async def restore_backup(
         if isinstance(exc.cause, PluginReconcileIncompleteError):
             # The restored plugin directory, or a jar in it, could not be read, so
             # the plugin rows were left as they were instead of being reconciled
-            # against it (issues #3221, #3269). Answering 204 would claim rows that
+            # against it. Answering 204 would claim rows that
             # may describe the pre-restore working set are current, so it is a
             # mapped 503 the caller retries (the reconciliation is idempotent;
             # re-running the restore completes it).
             raise _service_unavailable("plugin_reconcile_incomplete") from exc
         if isinstance(exc.cause, PortRangeExhaustedError):
             # The restored plugins hold Geyser and the Bedrock UDP window has no
-            # free port (issue #4823): the plugin rows were rolled back with the
+            # free port: the plugin rows were rolled back with the
             # allocation. The install routes' answer; a re-run of the restore
             # completes it once a port is free.
             raise _service_unavailable("bedrock_port_range_exhausted") from exc
         if isinstance(exc.cause, PortAlreadyTakenError):
-            # The UNIQUE(bedrock_port) backstop fired on a concurrent allocation
-            # (issue #4823), as on an install: a re-run re-picks a free port.
+            # The UNIQUE(bedrock_port) backstop fired on a concurrent allocation,
+            # as on an install: a re-run re-picks a free port.
             raise _conflict("bedrock_port_taken") from exc
         if isinstance(exc.cause, BackupRestorePublicationUnknownError):
-            # The store's flip failed and no read could confirm it (issue #3564):
+            # The store's flip failed and no read could confirm it:
             # the backup may be live. A mapped 503 the caller retries; a re-run of
             # the restore settles it either way.
             raise _service_unavailable("publish_unknown") from exc
         if isinstance(exc.cause, BackupRestorePartiallyPublishedError) and isinstance(
             exc.cause.cause, BackupStorageUnavailableError
         ):
-            # The store failed after it had published the backup (issue #3564).
+            # The store failed after it had published the backup.
             # Unlike ``storage_unavailable``, which publishes nothing, the restored
             # working set is live: a mapped 503 the caller retries, since a
             # re-run of the restore completes it.
             raise _service_unavailable("publish_incomplete") from exc
         if isinstance(exc.cause, LifecycleLockLostError):
-            # The lock was lost after the publish (issue #3927), so the steps
+            # The lock was lost after the publish, so the steps
             # after it were skipped. Unlike ``lifecycle_lock_lost``, which
             # publishes nothing, the restored working set is live: a mapped 503
             # the caller retries, since a re-run of the restore completes it.
             raise _service_unavailable("restore_incomplete") from exc
-        # Any other failure stays the unmapped 500 it was, now audited.
+        # Any other failure is an unmapped 500, and audited.
         raise
     if result.forced_corrupt:
-        # An operator forced the restore of a known-corrupt backup over the gate
-        # (#703): it published. Log and audit the deliberate corrupt restore under a
+        # An operator forced the restore of a known-corrupt backup over the gate:
+        # it published. Log and audit the deliberate corrupt restore under a
         # distinct operation so it is queryable apart from a routine restore.
         _log_force_restore(authorized, server_id, backup_id, result.corrupt_count)
         await _record(
@@ -963,10 +960,10 @@ async def delete_backup(
         raise _not_found() from exc
     except ServerBusyError as exc:
         # A concurrent lifecycle op held the per-server lock past the acquire
-        # budget (issue #876): a transient 409 the caller retries.
+        # budget: a transient 409 the caller retries.
         raise _conflict("server_busy") from exc
     except BackupStorageUnavailableError as exc:
-        # The store could not take the archive delete (issue #2378). The row is left
+        # The store could not take the archive delete. The row is left
         # in place, so the delete is safe to retry once the store is back.
         raise _service_unavailable("storage_unavailable") from exc
     await _record(recorder, ops.BACKUP_DELETE, authorized, community_id, backup_id)
@@ -975,7 +972,7 @@ async def delete_backup(
 @router.get(
     _DOWNLOAD_PATH,
     response_class=StreamingResponse,
-    # Not a problem+json body, so the 206 is declared here (issue #2883).
+    # Not a problem+json body, so the 206 is declared here.
     responses={
         status.HTTP_200_OK: binary_openapi_response(_BACKUP_MEDIA_TYPE),
         status.HTTP_206_PARTIAL_CONTENT: {
@@ -1030,7 +1027,7 @@ async def download_backup(
     """
 
     try:
-        # Resolve the backup row ONCE (issue #2456), then read its size. Both the
+        # Resolve the backup row ONCE, then read its size. Both the
         # size probe and the stream below read the same immutable ``storage_ref``
         # off this row, so it is loaded a single time while the status is still
         # choosable and carried to both — never re-read per operation.
@@ -1050,13 +1047,13 @@ async def download_backup(
         raise _not_found() from exc
     except BackupStorageUnavailableError as exc:
         # The size probe runs before any byte is on the wire, so a store outage here
-        # can still choose the status: 503 the client retries (issue #2378). An
+        # can still choose the status: 503 the client retries. An
         # outage that only strikes mid-stream cannot — the status is already
         # committed — and stays the short body the route's byte count already fails.
         raise _service_unavailable("storage_unavailable") from exc
     etag = _archive_etag(backup_id, size_bytes)
     if request.method == "HEAD":
-        # Returning before the open is what the probe is for (issue #2383): it
+        # Returning before the open is what the probe is for: it
         # must not make the store locate the archive — nor, on the filesystem
         # backend, hold a descriptor to it — for a caller that asked for no bytes.
         #
@@ -1077,29 +1074,28 @@ async def download_backup(
             byte_range=served,
         )
         # Begin the stream here, so the archive is located while the status can
-        # still be chosen (issue #2415). The size probe and the stream resolve the
+        # still be chosen. The size probe and the stream resolve the
         # archive independently against the store, and the stream resolves it on its
         # FIRST iteration — the open stays inside the generator so a stream that is
-        # never consumed holds no descriptor (issues #2341, #2390) — while Starlette
-        # writes the status and Content-Length before it touches the body iterator.
-        # A delete landing after the probe was therefore answered as a 200 declaring
-        # a length the body could never deliver. Beginning the stream makes it the
-        # plain 404 the comment below always claimed it was. Past that first read
-        # the filesystem backend is serving an open descriptor, which a later
-        # unlink cannot shorten, so the declared length and the body agree.
+        # never consumed holds no descriptor — while Starlette
+        # writes the status and Content-Length before it touches the body iterator. So a
+        # delete landing after the probe is a plain 404, not a 200 declaring a length
+        # the body cannot deliver. Past that first read the filesystem backend is
+        # serving an open descriptor, which a later unlink cannot shorten, so the
+        # declared length and the body agree.
         stream = await started(stream)
     except BackupNotFoundError as exc:
         # Deleted between the size read and the open: the archive is removed before
-        # the row (archive-first, epic #649), so the store miss surfaces on the
-        # stream's first iteration — still nothing on the wire (issues #2415, #2456).
+        # the row (archive-first), so the store miss surfaces on the
+        # stream's first iteration — still nothing on the wire.
         raise _not_found() from exc
     except BackupStorageUnavailableError as exc:
-        # The open reaches the store too, and now runs before any byte is on the
-        # wire, so an outage that begins after the size probe can still choose the
-        # same retryable 503 that probe answers with (issue #2378).
+        # The open reaches the store too, before any byte is on the wire, so an outage
+        # that begins after the size probe can still choose the same retryable 503 that
+        # probe answers with.
         raise _service_unavailable("storage_unavailable") from exc
     # Only the GET reaches here, and deliberately so: a HEAD returned above
-    # unrecorded (issue #2383). A metadata probe is not a download, and recording
+    # unrecorded. A metadata probe is not a download, and recording
     # one identically would inflate the backup:download count.
     try:
         await _record(
@@ -1108,7 +1104,7 @@ async def download_backup(
     except BaseException:
         # No response will consume the stream now, and a begun stream holds what
         # it opened — a store client or a descriptor. Close it here rather than
-        # leave it to be collected (issue #4263).
+        # leave it to be collected.
         await aclose_stream(stream)
         raise
     # The declared value is the archive size from the store, or — for a 206 — the
@@ -1118,21 +1114,15 @@ async def download_backup(
     headers = _download_headers(backup_id, declared=declared, etag=etag)
     if served is not None:
         headers["Content-Range"] = f"bytes {served.start}-{served.end}/{size_bytes}"
-    # Fail the response if the body ends below the declared length (issue #2318).
-    # That guard is now earned by the OBJECT backend: its length comes from a HEAD
-    # and its bytes from a separate GET, so a store serving fewer bytes than it
-    # reported ends the body cleanly short, with no exception to notice it by (a
-    # body torn mid-read does raise, and aborts). The filesystem case #2318 named —
-    # a concurrent DeleteBackup or the retention prune removing the archive under
-    # the open stream — no longer reaches here: started() opened the descriptor
-    # above, and unlinking the path cannot shorten what that descriptor serves
-    # (issue #2415). Counting names any remaining mismatch with both numbers,
-    # rather than leaving it to whichever HTTP layer is underneath. A partial
-    # response is guarded the same way, against the range's length.
+    # Fail the response if the body ends below the declared length.
+    # The object backend's length comes from a HEAD and its bytes from a separate GET,
+    # so a store serving fewer bytes than it reported ends the body cleanly short, with
+    # no exception to notice it by. Counting names the mismatch with both numbers,
+    # rather than leaving it to whichever HTTP layer is underneath. A partial response
+    # is guarded the same way, against the range's length.
     #
     # The closing response closes the stream, and the client or descriptor it
-    # holds, on every way out, a client that goes away mid-download included
-    # (issue #3318).
+    # holds, on every way out, a client that goes away mid-download included.
     return ClosingStreamingResponse(
         counted(stream, declared),
         status_code=(
@@ -1209,8 +1199,7 @@ async def issue_backup_download_grant(
     grant = tokens.issue_download_grant(
         IdentityUserId(authorized.user_id.value), _grant_resource(request)
     )
-    # The body hands back a credential-bearing URL, so no cache may keep it
-    # (issue #2491).
+    # The body hands back a credential-bearing URL, so no cache may keep it.
     response.headers["Cache-Control"] = "no-store"
     return BackupDownloadGrantResponse(
         download_url=(
@@ -1221,7 +1210,7 @@ async def issue_backup_download_grant(
     )
 
 
-# The upload's multipart form (issue #5056), under the component name FastAPI
+# The upload's multipart form, under the component name FastAPI
 # gave it.
 class _BackupUploadForm(BaseModel):
     model_config = ConfigDict(
@@ -1343,7 +1332,7 @@ async def upload_backup(
     except FileTooLargeError as exc:
         raise _too_large() from exc
     except InvalidBackupArchiveError as exc:
-        # The refusal rides as the RFC 9457 ``detail`` (issue #3586) so the
+        # The refusal rides as the RFC 9457 ``detail`` so the
         # operator can find the member to fix. Every message is built only from
         # the upload's own member names and fixed reasons, never a server path.
         raise problem(
@@ -1353,17 +1342,17 @@ async def upload_backup(
         ) from exc
     except InvalidFilePathError as exc:
         # A member refused by PATH rather than by archive structure: one that would
-        # stand a directory at the root server.properties name on restore (issue
-        # #2869). exc.reason carries platform_managed_path, so the Web UI's switch
+        # stand a directory at the root server.properties name on restore.
+        # exc.reason carries platform_managed_path, so the Web UI's switch
         # on ``reason`` sees the same contract here as on the files-API doors.
         raise _unprocessable(exc.reason) from exc
     except ServerBusyError as exc:
         # A concurrent lifecycle op held the per-server lock past the acquire
-        # budget (issue #876, #3219): a transient 409 the caller retries.
+        # budget: a transient 409 the caller retries.
         raise _conflict("server_busy") from exc
     except BackupStorageUnavailableError as exc:
-        # The archive validated but the store could not take the write (issue
-        # #2378): a transient backend fault, so 503 tells the client the upload is
+        # The archive validated but the store could not take the write:
+        # a transient backend fault, so 503 tells the client the upload is
         # worth retrying unchanged. The other upload failures here are verdicts
         # about the submitted body and stay 4xx.
         raise _service_unavailable("storage_unavailable") from exc
@@ -1401,7 +1390,7 @@ async def server_backup_statistics(
     except ServerNotFoundError as exc:
         raise _not_found() from exc
     except BackupStorageUnavailableError as exc:
-        # Statistics shares the listing's backfill, so it shares its answer (#2405).
+        # Statistics shares the listing's backfill, so it shares its answer.
         raise _service_unavailable("storage_unavailable") from exc
     return BackupStatisticsResponse.from_stats(stats)
 
@@ -1449,10 +1438,10 @@ def _download_headers(
     """The archive download's headers, shared by the GET and its HEAD probe.
 
     One source for both, so a probe cannot come to answer with a different header
-    set than the download it is probing (issue #2383).
+    set than the download it is probing.
 
     Starlette populates no ``Content-Length`` for a streaming body, so without the
-    explicit header the response would be chunked (issue #2312).
+    explicit header the response would be chunked.
     """
 
     return {
@@ -1465,7 +1454,7 @@ def _download_headers(
 
 
 def _archive_etag(backup_id: uuid.UUID, size_bytes: int) -> str:
-    """A strong entity-tag for one backup archive (issue #2372).
+    """A strong entity-tag for one backup archive.
 
     ``If-Range`` is compared with the strong function (RFC 9110 Section 13.1.5),
     so a weak validator would make every resume fall back to a full transfer —
@@ -1523,8 +1512,8 @@ async def _record(
 ) -> None:
     """Record a successful backup operation (FR-AUD-1), fire-after-commit.
 
-    Most operations target the backup; the retention policy writes (issue
-    #1841) target the server the policy hangs on.
+    Most operations target the backup; the retention policy writes
+    target the server the policy hangs on.
     """
 
     await recorder.record(
@@ -1549,7 +1538,7 @@ async def _record_failure(
     *,
     target_type: str = ops.TARGET_SERVER,
 ) -> None:
-    """Record a failed privileged backup operation (issue #131; FR-AUD-1).
+    """Record a failed privileged backup operation (FR-AUD-1).
 
     A refused attempt (``DENIED`` — server unsettled / not stopped / dispatch
     refused) or a transient fleet failure (``ERROR`` — worker unreachable). A
@@ -1597,7 +1586,7 @@ async def _record_post_publication_failure(
     """Audit a restore that published, then failed a follow-up step.
 
     A forced corrupt backup is published whatever failed after it, so who forced
-    it is recorded under ``backup:force_restore`` (issue #3269); any other restore
+    it is recorded under ``backup:force_restore``; any other restore
     under ``backup:restore``. Either way the outcome is the request's ``error``.
     """
 
@@ -1622,7 +1611,7 @@ def _service_unavailable(reason: str) -> ProblemException:
 
 def _integrity_error(reason: str) -> ProblemException:
     # A structurally corrupt working set is a server-side data fault, not a client
-    # error (issue #739): a 500 with a machine-readable reason, not a 4xx.
+    # error: a 500 with a machine-readable reason, not a 4xx.
     return problem(status.HTTP_500_INTERNAL_SERVER_ERROR, reason)
 
 
@@ -1631,8 +1620,8 @@ def _conflict(reason: str) -> ProblemException:
 
 
 def _not_found() -> ProblemException:
-    # Keep the no-existence-signal posture (Section 6.4): a server/backup outside
-    # this community 404s the same as a wholly unknown one.
+    # Keep the no-existence-signal posture (REQUIREMENTS.md Section 6.4): a
+    # server/backup outside this community 404s the same as a wholly unknown one.
     return problem(status.HTTP_404_NOT_FOUND, "not_found")
 
 
