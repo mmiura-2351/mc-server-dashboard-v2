@@ -40,7 +40,7 @@ class _Subscription(EventSubscription):
 
     Registered (with a per-server topic or the firehose set) by the owning
     :class:`InProcessRealTimeEvents` and deregistered by :meth:`aclose` via the
-    ``deregister`` callback (client disconnect / GC) — deterministically, not via
+    ``deregister`` callback — deterministically, not via
     generator finalisation, so a never-iterated subscription that is closed still
     releases its slot (no leak).
     """

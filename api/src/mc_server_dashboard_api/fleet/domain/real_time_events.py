@@ -220,7 +220,7 @@ class RealTimeEvents(abc.ABC):
         Each subscriber gets its own bounded buffer; iterating drains it in
         order. Events of a stream not in ``streams`` are not delivered (the GAP
         marker is always delivered). The subscription is cleaned up when it is
-        closed (client disconnect / GC), leaving no leaked buffer.
+        closed, leaving no leaked buffer.
         """
 
     @abc.abstractmethod
