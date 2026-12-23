@@ -408,17 +408,19 @@ class ServerNotRunningError(ServerError):
 
 
 class CommandDispatchError(ServerError):
-    """A dispatched lifecycle/RCON command was refused by the Worker.
+    """A command to the Worker failed, or a console line was not sent.
 
-    The Worker returned a ``CommandResult`` failure (CONTROL_PLANE.md Section 7).
-    For a start, the use case compensates the desired/assignment write before
-    raising. The edge maps this to a typed 409.
+    The dispatch of a lifecycle, console, snapshot or file command returned a failure
+    (CONTROL_PLANE.md Section 7), or a stored console line is over the length limit. The
+    edge maps this to 409, but the lifecycle, console and backup-create routes answer
+    503 when ``reason`` is ``worker_unavailable``.
 
     ``reason`` optionally names a sanitized failure category (e.g.
-    ``"port_conflict"``, ``"image_missing"``) the edge renders as the
-    409 body reason instead of the generic ``command_failed``. It stays ``None``
-    for ordinary dispatch failures. The raw Worker message is never the reason:
-    it can leak Worker host paths, so it is logged, not returned.
+    ``"port_conflict"``, ``"image_missing"``) those routes render as the body's reason
+    instead of the generic ``command_failed``; the file routes always answer
+    ``command_failed``. It stays ``None`` for ordinary dispatch failures. The raw Worker
+    message is never the reason: it can leak Worker host paths, so it is logged, not
+    returned.
 
     ``status`` is the outcome's status, for a caller inside the API that acts on
     the refusal itself rather than on what the edge renders: the reconciler does
