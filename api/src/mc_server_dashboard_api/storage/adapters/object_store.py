@@ -3236,8 +3236,9 @@ async def _snapshot_file_members(
     its path or below it, in either order: the store would publish
     both keys, or the file alone. The walk keeps the path of every file and
     directory member (``MemberPaths``) and looks once it has passed the last, so
-    its memory grows with the member count. A link or other special member is
-    left out, its target never looked up.
+    its memory grows with the member count. A link, FIFO, device or other
+    member that is not a regular file or directory is refused too, as the fs
+    ingest and restore refuse one.
 
     The walk must end at the end-of-archive marker, with only zeros after it, or
     it raises ``ReadError``: ``tarfile`` takes a header it cannot
@@ -3278,8 +3279,11 @@ async def _snapshot_file_members(
                 )
             if (reason := member_name_reason(member)) is not None:
                 raise PathTraversalError(f"tar member {member.name!r} {reason}")
-            if member.isfile() or member.isdir():
-                paths.add(member.name, is_dir=member.isdir())
+            if not (member.isfile() or member.isdir()):
+                raise PathTraversalError(
+                    f"tar member {member.name!r} is not a regular file or directory"
+                )
+            paths.add(member.name, is_dir=member.isdir())
             if member.isfile():
                 yield (
                     member.name,
