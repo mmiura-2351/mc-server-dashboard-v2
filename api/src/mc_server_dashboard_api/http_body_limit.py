@@ -27,18 +27,24 @@ read, by FastAPI or, on an upload route, by the route class itself
 there at the first body read (issue #3562). A request no route matched carries
 none, and has the default.
 
-It bounds what a route **reads**, and nothing else. A body the route never asks
-for is never buffered (uvicorn applies flow control and discards it). ``GET``,
-``HEAD`` and ``OPTIONS`` requests — which no route reads a body for — are neither
-classified nor limited here: their routes include the streaming downloads, and a
-streaming response calls ``receive`` itself, to watch for the client going away,
-before its first byte is sent — a call that cannot be told from a route reading
-its body. Once a response has started the middleware stands aside.
+It bounds what a route **reads**. A body the route never asks for is never
+buffered (uvicorn applies flow control and discards it). No route reads a body
+on a ``GET``, ``HEAD`` or ``OPTIONS`` request, and their ``receive`` calls are
+neither classified nor limited here: their routes include the streaming
+downloads, and a streaming response calls ``receive`` itself, to watch for the
+client going away, for as long as it streams — a call that cannot be told from
+a route reading its body, and one that reads and drops whatever body the request
+carries. So such a request that carries a body (a ``Transfer-Encoding``, or a
+``Content-Length`` above zero) is answered 413 ``request_too_large`` before the
+app runs, and none of the body is read. Once a response has started the
+middleware stands aside.
 
-It is the innermost middleware (``app.py``), and it refuses by raising: the
-exception surfaces in the route's own body read, and the problem handlers render
-it like any other error, so the 413 leaves through every other middleware with
-the headers every response carries.
+It is the innermost middleware (``app.py``), and it refuses a body past a limit
+by raising: the exception surfaces in the route's own body read, and the problem
+handlers render it like any other error, so the 413 leaves through every other
+middleware with the headers every response carries. The 413 of a body on a
+``GET``, ``HEAD`` or ``OPTIONS`` comes before any route, so the middleware sends
+that problem response itself, and it leaves the same way.
 
 **A body without a credential is held to a small limit** (issues #3365, #3561).
 Routes check their caller in their own dependencies, and FastAPI solves those
@@ -62,7 +68,7 @@ the body is read, and never this 413. So a caller without
 a credential cannot make the API read more than the anonymous limit, and no
 route changes how it receives its request or keeps a list of public routes.
 
-**An answer given before the body was read through** (issue #3365) -- either
+**An answer given before the body was read through** (issue #3365) -- any
 refusal above, or any response to a request whose body was not read: a route
 that declares none, a request no route matched, any method -- finds the client
 possibly still sending. The server would go on reading and
@@ -76,12 +82,11 @@ So, when a response starts:
   finishes its request, receives the answer, and the connection stays usable;
 * a longer rest, one of undeclared length (a transfer-encoded body), one that
   did not arrive in that time, one the client is holding back for a
-  ``100 Continue``, or any rest at all on a ``GET``, ``HEAD`` or ``OPTIONS``
-  (reading it here would race the streaming response's own watch on ``receive``)
-  is not read: the response carries ``Connection: close`` and the server closes
-  once it is sent. A client still writing then may see a reset before it reads
-  the answer; that is the price of not reading the body, and it is paid only by
-  bodies past the discard budget.
+  ``100 Continue``, or the body of a ``GET``, ``HEAD`` or ``OPTIONS`` (its 413
+  above) is not read: the response carries ``Connection: close`` and the server
+  closes once it is sent. A client still writing then may see a reset before it
+  reads the answer; that is the price of not reading the body, and it is paid
+  only by bodies past the discard budget and by bodies on those three methods.
 
 A request with no body -- neither ``Content-Length`` nor ``Transfer-Encoding``,
 or a length of zero -- has nothing unread, and its response is never touched.
@@ -116,7 +121,11 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from mc_server_dashboard_api.http_problem import problem, problem_reason
+from mc_server_dashboard_api.http_problem import (
+    problem,
+    problem_reason,
+    problem_response,
+)
 from mc_server_dashboard_api.http_request_text import refusing_unstorable_text
 from mc_server_dashboard_api.http_upload import reading_upload_form
 
@@ -166,7 +175,7 @@ STATE_ATTRIBUTE = "request_body_limit"
 
 # Methods no route reads a body for (module docstring): a ``receive`` call on
 # them is not a body read, so it is neither classified nor limited, and a body
-# they do carry is never read and dropped.
+# they do carry is refused before the app runs, unread.
 _BODYLESS_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 _Endpoint = TypeVar("_Endpoint", bound=Callable[..., Any])
@@ -396,4 +405,12 @@ class RequestBodyLimitMiddleware:
                     }
             await send(message)
 
+        # A body no route reads (module docstring): refused before a streaming
+        # response's watch on ``receive`` could read and drop it.
+        if not reads_a_body and (declared or b"transfer-encoding" in headers):
+            too_large = status.HTTP_413_CONTENT_TOO_LARGE
+            await problem_response(too_large, DEFAULT_REASON)(
+                scope, receive, tracking_send
+            )
+            return
         await self._app(scope, limited_receive, tracking_send)

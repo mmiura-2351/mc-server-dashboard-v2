@@ -514,6 +514,15 @@ snapshot route answers `401 worker_credential_rejected` even to a length past
 its own 50 GiB cap. The unread body is then read and dropped, or the connection
 closes, as after any early answer (the last item below).
 
+A `GET`, `HEAD` or `OPTIONS` request that carries a body (a `Transfer-Encoding`,
+or a `Content-Length` above zero) is answered `413 request_too_large` by the
+body-limit middleware before any route runs, so before that 401 and with or
+without a credential. None of the body is read, and the connection closes once
+the answer is sent. No route reads such a body, but a streaming download
+watches the request for the client going away for as long as it streams, and
+that watch would read and drop the body, bounded only by how long the download
+lasts.
+
 On a route that reads the body first, the API bounds how much a caller without
 a credential can make it read (issues #3365, #3561):
 
