@@ -34,10 +34,15 @@ neither classified nor limited here: their routes include the streaming
 downloads, and a streaming response calls ``receive`` itself, to watch for the
 client going away, for as long as it streams — a call that cannot be told from
 a route reading its body, and one that reads and drops whatever body the request
-carries. So such a request that carries a body (a ``Transfer-Encoding``, or a
-``Content-Length`` above zero) is answered 413 ``request_too_large`` before the
-app runs, and none of the body is read. Once a response has started the
-middleware stands aside.
+carries. So such a request that carries a body is answered 413
+``request_too_large`` before the app runs. A ``Content-Length`` above zero says
+so by itself, and none of the body is read. A ``Transfer-Encoding`` does not: a
+proxy in front can forward a bodiless HTTP/2 request as chunked with an empty
+body, when the end of the HTTP/2 stream comes late (Go's ``http.Transport`` does,
+and so cloudflared on its HTTP/2 transport). So a transfer-encoded body is read
+until its first bytes, which are refused with nothing read past the message that
+brought them, or until its end, and then the request goes on as one without a
+body. Once a response has started the middleware stands aside.
 
 It is the innermost middleware (``app.py``), and it refuses a body past a limit
 by raising: the exception surfaces in the route's own body read, and the problem
@@ -82,14 +87,17 @@ So, when a response starts:
   finishes its request, receives the answer, and the connection stays usable;
 * a longer rest, one of undeclared length (a transfer-encoded body), one that
   did not arrive in that time, one the client is holding back for a
-  ``100 Continue``, or the body of a ``GET``, ``HEAD`` or ``OPTIONS`` (its 413
-  above) is not read: the response carries ``Connection: close`` and the server
-  closes once it is sent. A client still writing then may see a reset before it
-  reads the answer; that is the price of not reading the body, and it is paid
-  only by bodies past the discard budget and by bodies on those three methods.
+  ``100 Continue``, or the rest of a body refused on a ``GET``, ``HEAD`` or
+  ``OPTIONS`` (its 413 above) is not read: the response carries
+  ``Connection: close`` and the server closes once it is sent. A client still
+  writing then may see a reset before it reads the answer; that is the price of
+  not reading the body, and it is paid only by bodies past the discard budget and
+  by bodies on those three methods.
 
 A request with no body -- neither ``Content-Length`` nor ``Transfer-Encoding``,
-or a length of zero -- has nothing unread, and its response is never touched.
+or a length of zero -- has nothing unread, and its response is never touched. Nor
+is that of a ``GET``, ``HEAD`` or ``OPTIONS`` whose transfer-encoded body was
+empty.
 
 **An upload route's refusals are logged** (issue #3365). A route that declares
 its limit with ``upload=True`` -- the six multipart upload routes -- leaves one
@@ -175,7 +183,7 @@ STATE_ATTRIBUTE = "request_body_limit"
 
 # Methods no route reads a body for (module docstring): a ``receive`` call on
 # them is not a body read, so it is neither classified nor limited, and a body
-# they do carry is refused before the app runs, unread.
+# they do carry is refused before the app runs.
 _BODYLESS_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 _Endpoint = TypeVar("_Endpoint", bound=Callable[..., Any])
@@ -354,6 +362,7 @@ class RequestBodyLimitMiddleware:
         ended = False
         limit: RequestBodyLimit | None = None
         responding = False
+        replayed: Message | None = None
 
         def unread() -> int | None:
             """How much body is still to come; ``None`` when that is not to be read."""
@@ -371,7 +380,10 @@ class RequestBodyLimitMiddleware:
             return declared - received
 
         async def limited_receive() -> Message:
-            nonlocal received, ended, limit
+            nonlocal received, ended, limit, replayed
+            if replayed is not None:
+                message, replayed = replayed, None
+                return message
             if responding:
                 return await receive()
             if reads_a_body:
@@ -406,11 +418,23 @@ class RequestBodyLimitMiddleware:
             await send(message)
 
         # A body no route reads (module docstring): refused before a streaming
-        # response's watch on ``receive`` could read and drop it.
-        if not reads_a_body and (declared or b"transfer-encoding" in headers):
-            too_large = status.HTTP_413_CONTENT_TOO_LARGE
-            await problem_response(too_large, DEFAULT_REASON)(
-                scope, receive, tracking_send
-            )
-            return
+        # response's watch on ``receive`` could read and drop it. Only reading a
+        # transfer-encoded one tells whether it is empty; the message that ends an
+        # empty one is then the app's to receive.
+        if not reads_a_body:
+            has_body = bool(declared)
+            if b"transfer-encoding" in headers:
+                message = await receive()
+                while not message.get("body") and message.get("more_body", False):
+                    message = await receive()
+                has_body = bool(message.get("body"))
+                if not has_body:
+                    ended = True
+                    replayed = message
+            if has_body:
+                too_large = status.HTTP_413_CONTENT_TOO_LARGE
+                await problem_response(too_large, DEFAULT_REASON)(
+                    scope, receive, tracking_send
+                )
+                return
         await self._app(scope, limited_receive, tracking_send)
