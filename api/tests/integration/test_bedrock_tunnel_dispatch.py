@@ -826,3 +826,46 @@ async def test_register_returns_when_its_reopen_runs_out_of_time(
     await restarted.relay_registers()
 
     _assert_reopened_with_fresh_token(restarted, server_id, old_token)
+
+
+async def test_registers_whose_reopens_run_out_of_time_open_every_server(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # While the database stays slow, each Register's reopen gets through one
+    # server and then runs out of the time Register gives it. Successive
+    # Registers must still send the open of every running server, not the
+    # open of the same first server each time.
+    worker_id = uuid.uuid4()
+    server_ids = [
+        await _create_running_server(engine, bedrock_port=port, worker_id=worker_id)
+        for port in (_BEDROCK_PORT, _BEDROCK_PORT + 1, _BEDROCK_PORT + 2)
+    ]
+    for server_id in server_ids:
+        await _add_plugin(engine, _geyser_plugin(server_id, enabled=True))
+    harness = _Harness(engine, worker_id=worker_id)
+    restarted = await harness.restart()
+    for server_id in server_ids:
+        await restarted.record(server_id=server_id, state="running")
+    assert restarted.queue_empty()
+
+    read = SqlAlchemyServerRepository.get_by_id
+    reads_left = [0]
+
+    async def one_read_per_register(
+        self: SqlAlchemyServerRepository, server_id: ServerId
+    ) -> Server | None:
+        if not reads_left[0]:
+            await asyncio.Event().wait()
+        reads_left[0] -= 1
+        return await read(self, server_id)
+
+    monkeypatch.setattr(SqlAlchemyServerRepository, "get_by_id", one_read_per_register)
+    monkeypatch.setattr(relay_server, "_REOPEN_BUDGET_SECONDS", 0.5)
+    opened: set[str] = set()
+    for _ in range(len(server_ids) + 2):
+        reads_left[0] = 1
+        await asyncio.wait_for(restarted.relay_registers(), 5)
+        while not restarted.queue_empty():
+            opened.add(restarted.queue.get_nowait().api_command.server_id)
+
+    assert opened == {str(server_id.value) for server_id in server_ids}
