@@ -36,7 +36,7 @@ class EventStream(enum.Enum):
     API-originated: an operator-facing notice about a server (e.g. a scheduled
     action failed), published by API-side producers rather than relayed from a
     Worker; :func:`notification_event` builds its canonical payload. ``SERVERS``
-    is API-originated too: a change of a community's server set (issue #3308),
+    is API-originated too: a change of a community's server set,
     which :func:`server_set_event` builds and only the community stream carries.
     ``GAP`` is an adapter-synthesised marker telling a subscriber that buffered
     events were dropped because it fell behind (best-effort delivery,
@@ -52,7 +52,7 @@ class EventStream(enum.Enum):
 
 
 class ServerSetChange(enum.Enum):
-    """How a ``SERVERS`` event changed its community's server set (issue #3308)."""
+    """How a ``SERVERS`` event changed its community's server set."""
 
     CREATED = "created"
     DELETED = "deleted"
@@ -66,18 +66,18 @@ class RealTimeEvent:
     change carries ``state``/``detail``; a log line carries ``line``/``stream``);
     the adapter maps the proto to this shape at the transport edge. A STATUS
     event the API publishes for a change of a server's intent carries
-    ``desired_state`` (issue #3428), one for a change of its assignment
-    ``assigned_worker_id`` (issue #3818), one for a change of the refusal of
-    its stop's final snapshot ``final_snapshot_refusal`` (issue #4054), which a
+    ``desired_state``, one for a change of its assignment
+    ``assigned_worker_id``, one for a change of the refusal of
+    its stop's final snapshot ``final_snapshot_refusal``, which a
     release also clears, one for a final snapshot that failed or no longer counts
-    as failed ``final_snapshot_failure`` with ``final_snapshot_failed_worker_id``
-    (issue #3977), one for a snapshot publish the data plane refused for its
-    working set, or the publish that ends that, ``working_set_condition``
-    (issue #900), one for a write of its backup retention policy
-    ``backup_retention`` (issue #4169), one for the end of its creation
-    ``creation_incomplete: false`` (issue #4068), and one for the mark of a
+    as failed ``final_snapshot_failure`` with ``final_snapshot_failed_worker_id``,
+    one for a snapshot publish the data plane refused for its
+    working set, or the publish that ends that, ``working_set_condition``,
+    one for a write of its backup retention policy
+    ``backup_retention``, one for the end of its creation
+    ``creation_incomplete: false``, and one for the mark of a
     working set a Worker holds torn, or its clear,
-    ``working_set_torn_worker_id`` (issue #3204); each event carries only the
+    ``working_set_torn_worker_id``; each event carries only the
     fields its write changed. A
     ``GAP`` event carries an empty payload.
 
@@ -116,7 +116,7 @@ def notification_event(
 
     ``kind`` is a stable machine-readable discriminator a client routes on
     (e.g. ``schedule_failed``). The payload carries fields, not text, and a UI
-    words the notice from them in its own language (issue #3909): ``action``
+    words the notice from them in its own language: ``action``
     is the scheduled action it is about, and ``outcome``, which only a notice
     that has one carries, how that action ended. ``detail`` is the API's own
     sanitized text, which a UI shows as it is. The server the notice is about is
@@ -138,7 +138,7 @@ def notification_event(
 
 
 def server_set_event(*, change: ServerSetChange, community_id: str) -> RealTimeEvent:
-    """Build a SERVERS event with the canonical ``{change}`` payload (issue #3308).
+    """Build a SERVERS event with the canonical ``{change}`` payload.
 
     The server it is about is publish-time context, as for a notification, and
     reaches the community frame as its ``server_id``. ``community_id`` is the
@@ -164,8 +164,8 @@ class EventSubscription(AsyncIterator[RealTimeEvent], abc.ABC):
         """Drop the buffered, not yet consumed events of ``streams``.
 
         Events of other streams keep their order, and a pending GAP marker is
-        kept. Used when a status snapshot supersedes the buffered status events
-        (#1795): they were published, hence committed, before the snapshot was
+        kept. Used when a status snapshot supersedes the buffered status events:
+        they were published, hence committed, before the snapshot was
         read, so delivering them after it could only roll the client back.
         """
 
@@ -175,7 +175,7 @@ class EventSubscription(AsyncIterator[RealTimeEvent], abc.ABC):
 
         Resets the record. Called right after a GAP marker is consumed, it names
         what that gap (and any drop since) cost — only a gap that dropped status
-        events needs a fresh status snapshot (#1795). A
+        events needs a fresh status snapshot. A
         :meth:`discard_buffered` discard is not a drop.
         """
 
@@ -201,7 +201,7 @@ class RealTimeEvents(abc.ABC):
     def publish_turn(
         self, server_ids: Collection[str]
     ) -> contextlib.AbstractAsyncContextManager[None]:
-        """Hold the publish turn of each of ``server_ids`` for the block (#3307).
+        """Hold the publish turn of each of ``server_ids`` for the block.
 
         A committer of state writes holds the turns of the servers it wrote
         from just before its commit until it has published their events, so

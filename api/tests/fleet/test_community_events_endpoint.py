@@ -1,10 +1,10 @@
-"""Endpoint tests for the community-scoped operator events WebSocket (#288).
+"""Endpoint tests for the community-scoped operator events WebSocket.
 
-``WS /communities/{community_id}/events`` streams server status-change events for
-*all* servers of one community as typed JSON frames. Authorization is the same
+``WS /communities/{community_id}/events`` streams operator events for *all* servers of
+one community as typed JSON frames. Authorization is the same
 two-layer gate as the per-server stream but at community level (``server:read``
 with no specific resource), enforced *before* the upgrade so the Layer-1
-no-existence-signal posture holds during the handshake (Section 6.4).
+no-existence-signal posture holds during the handshake (REQUIREMENTS.md Section 6.4).
 
 Exercised in-process via FastAPI's TestClient with the auth/authorization Ports,
 the server->community lookup, and the real-time bus faked (NFR-TEST-1, no DB / no
@@ -145,7 +145,7 @@ class _FakeListServers:
 
 
 class _Account:
-    """The account behind a socket, as each re-authentication finds it (#3227).
+    """The account behind a socket, as each re-authentication finds it.
 
     Stands in for the per-request user load REST performs: ``None`` once the
     account is deactivated, else the account's current row.
@@ -217,16 +217,13 @@ def _url(community: uuid.UUID) -> str:
 
 
 def _skip_snapshot(ws: object) -> None:
-    """Consume the status snapshot every community stream opens with (#1795).
+    """Consume the status snapshot every community stream opens with.
 
     The snapshot is sent only after the subscription is registered, so receiving
     it is also the barrier after which a publish is guaranteed to be delivered.
     """
 
     assert ws.receive_json()["stream"] == "snapshot"  # type: ignore[attr-defined]
-
-
-# --- auth / authorization before the upgrade -------------------------------
 
 
 def _assert_rejected(app: object, code: int) -> None:
@@ -250,7 +247,7 @@ def test_member_without_permission_is_closed() -> None:
 
 
 def test_database_failure_in_the_gate_refuses_1013() -> None:
-    """An outage is no denial code and no unhandled error (#3313)."""
+    """An outage is no denial code and no unhandled error."""
 
     class _UnreachableChecker(PermissionChecker):
         async def can(
@@ -261,9 +258,6 @@ def test_database_failure_in_the_gate_refuses_1013() -> None:
     app = _app()
     app.dependency_overrides[get_permission_checker] = _UnreachableChecker  # type: ignore[attr-defined]
     _assert_rejected(app, 1013)
-
-
-# --- frame shape + fan-out -------------------------------------------------
 
 
 def test_status_event_is_delivered_with_server_id() -> None:
@@ -378,9 +372,6 @@ def test_log_and_metrics_events_are_not_streamed() -> None:
     assert frame["stream"] == "status"
 
 
-# --- notification stream (#1836) --------------------------------------------
-
-
 def test_notification_event_is_delivered_with_server_id() -> None:
     bus = InProcessRealTimeEvents()
     community, server = uuid.uuid4(), uuid.uuid4()
@@ -445,15 +436,11 @@ def test_other_communitys_notification_never_appears() -> None:
     }
 
 
-# --- frame encoding: exact wire bytes (#1701) -------------------------------
-
-
 def test_community_frame_wire_text_is_the_exact_compact_json() -> None:
     """Pins the wire bytes of the community shape (``server_id`` appended last).
 
-    The frame used to be serialized by Starlette's ``send_json``
-    (``json.dumps(..., separators=(",", ":"), ensure_ascii=False)``); encoding
-    once per event must keep the bytes identical for existing clients.
+    The bytes are those of Starlette's ``send_json`` (``json.dumps(..., separators=(",",
+    ":"), ensure_ascii=False)``).
     """
 
     bus = InProcessRealTimeEvents()
@@ -480,14 +467,11 @@ def test_community_frame_wire_text_is_the_exact_compact_json() -> None:
     )
 
 
-# --- status snapshot on subscribe (#1795) ----------------------------------
-
-
 def test_stream_opens_with_a_snapshot_of_every_community_server() -> None:
-    # Each entry carries the desired state (#3428), the assigned Worker
-    # (#3818), the last crash (#3281), the final-snapshot refusal (#4054), the
-    # backup retention policy (#4169) and whether the creation has yet to
-    # finish (#4068) beside the observed state, so a client that missed an
+    # Each entry carries the desired state, the assigned Worker,
+    # the last crash, the final-snapshot refusal, the
+    # backup retention policy and whether the creation has yet to
+    # finish beside the observed state, so a client that missed an
     # intent change, a release, a crash, a refusal, a policy or a creation's
     # end converges on it too.
     bus = InProcessRealTimeEvents()
@@ -739,9 +723,6 @@ def test_gap_that_dropped_no_status_reads_no_snapshot() -> None:
     assert servers.reads == 1  # the subscribe snapshot only
 
 
-# --- session lifetime tied to the access token (#1862) ---------------------
-
-
 def test_socket_closes_4419_when_the_access_token_expires() -> None:
     # Re-authz is a minute away: the close comes from the token's own expiry.
     community = uuid.uuid4()
@@ -786,9 +767,6 @@ def test_token_expiry_during_a_membership_lookup_closes_without_the_frame() -> N
     assert exc.value.code == 4419
 
 
-# --- mid-stream re-authorization (#3227) -----------------------------------
-
-
 def test_deactivated_user_is_closed_4401_at_the_next_reauthorization(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -822,9 +800,6 @@ def test_deactivated_user_is_closed_4401_at_the_next_reauthorization(
             account.deactivate()
             ws.receive_json()
     assert exc.value.code == 4401
-
-
-# --- client gone during the membership lookup (#3225) ----------------------
 
 
 class _GoneDuringLookupSocket:
@@ -904,9 +879,6 @@ async def test_client_gone_during_the_membership_lookup_ends_the_relay_quietly()
     assert [json.loads(text)["stream"] for text in socket.sent] == ["snapshot"]
 
 
-# --- one deadline for the whole handshake (#3440) ---------------------------
-
-
 def test_a_gate_answering_at_the_deadline_is_refused_before_accept(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -934,9 +906,6 @@ def test_a_gate_answering_at_the_deadline_is_refused_before_accept(
     records = [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert len(records) == 1, [r.getMessage() for r in records]
     assert records[0].exc_info is None
-
-
-# --- a membership lookup the database cannot answer (#3426) ----------------
 
 
 async def _no_answer(*_args: object, **_kwargs: object) -> NoReturn:
@@ -1002,9 +971,6 @@ def test_a_membership_lookup_bug_is_not_masked_as_transient() -> None:
         _deliver_through_lookup(_bug)
 
 
-# --- connection lifecycle --------------------------------------------------
-
-
 def test_disconnect_cleans_up_subscription() -> None:
     bus = InProcessRealTimeEvents()
     community = uuid.uuid4()
@@ -1024,8 +990,8 @@ def test_disconnect_cleans_up_subscription() -> None:
 def test_disconnect_on_quiet_stream_releases_subscription() -> None:
     """A client gone from a community with no status traffic is cleaned up.
 
-    The TestClient context exit *cancels* the handler task, which runs the
-    cleanup regardless of the bug (#1695); the disconnect is therefore sent
+    The TestClient context exit *cancels* the handler task, which runs the cleanup
+    whether or not the relay reads the socket; the disconnect is therefore sent
     while the session is still alive — as under uvicorn, only reading the
     socket can surface it on a stream that never publishes.
     """

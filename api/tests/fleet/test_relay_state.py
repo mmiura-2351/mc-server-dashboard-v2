@@ -1,11 +1,11 @@
-"""Unit tests for the relay in-memory state (issue #956, #1544).
+"""Unit tests for the relay in-memory state.
 
 The relay registration is last-writer-wins (one relay per deployment); the join
 token table mints single-use 128-bit tokens. Single-use/TTL enforcement lives
 relay-side (tokens.go) — the API only mints a fresh, unguessable value to carry
 into ``TunnelDial`` and never validates it back (RELAY.md Sections 5, 6).
 
-The Bedrock tunnel table (issue #1544) is the opposite shape: the API mints
+The Bedrock tunnel table is the opposite shape: the API mints
 *and keeps* the per-server credential, because the relay asks it to confirm the
 token rather than matching it locally (RelayService.ValidateBedrockTunnel).
 """
@@ -82,14 +82,14 @@ def test_bedrock_tunnel_validate_rejects_wrong_token() -> None:
 
 def test_bedrock_tunnel_validate_rejects_non_ascii_token() -> None:
     # A proto string carries any UTF-8, so a presented token can be non-ASCII; it
-    # is compared as UTF-8 bytes and rejected, not raised (issue #3695).
+    # is compared as UTF-8 bytes and rejected, not raised.
     table = BedrockTunnelTable()
     table.open(server_id="s1", bedrock_port=19132)
     assert table.validate(server_id="s1", bedrock_port=19132, token="\u00e9") is False
 
 
 def test_bedrock_tunnel_validate_rejects_unencodable_token() -> None:
-    # A lone surrogate has no UTF-8 encoding: it matches nothing (issue #3695).
+    # A lone surrogate has no UTF-8 encoding: it matches nothing.
     table = BedrockTunnelTable()
     table.open(server_id="s1", bedrock_port=19132)
     assert table.validate(server_id="s1", bedrock_port=19132, token="\udcff") is False
@@ -113,9 +113,9 @@ def test_bedrock_tunnel_close_is_idempotent() -> None:
 
 
 def test_bedrock_tunnel_open_is_idempotent_returns_same_token() -> None:
-    # Get-or-create (issue #1544): a repeat open for a still-open tunnel re-sends
+    # Get-or-create: a repeat open for a still-open tunnel re-sends
     # the SAME token rather than rotating it, so a resync-driven re-Open cannot
-    # silently invalidate a live credential the Worker's QUIC redial (#1546) holds.
+    # silently invalidate a live credential the Worker's QUIC redial holds.
     table = BedrockTunnelTable()
     first = table.open(server_id="s1", bedrock_port=19132)
     second = table.open(server_id="s1", bedrock_port=19132)
@@ -124,7 +124,7 @@ def test_bedrock_tunnel_open_is_idempotent_returns_same_token() -> None:
 
 
 def test_bedrock_tunnel_open_after_close_mints_fresh_token() -> None:
-    # Rotation happens only through close (stop / crash): the next open then mints
+    # After a close, the next open then mints
     # a fresh token, and the pre-close token no longer validates.
     table = BedrockTunnelTable()
     first = table.open(server_id="s1", bedrock_port=19132)
@@ -136,12 +136,9 @@ def test_bedrock_tunnel_open_after_close_mints_fresh_token() -> None:
 
 
 def test_bedrock_tunnel_open_with_changed_port_mints_fresh_token() -> None:
-    # A lost terminal report can leave the server at observed=unknown (at-rest),
-    # so a Geyser uninstall+reinstall may re-allocate a DIFFERENT bedrock_port
-    # WITHOUT an intervening close. The get-or-create hit path is keyed on the
-    # port, so a changed port mints a fresh token bound to the new pair rather
-    # than returning the stale one (which would pin the old port and fail every
-    # ValidateBedrockTunnel).
+    # The get-or-create hit path is keyed on the port, so a changed port mints a fresh
+    # token bound to the new pair rather than returning the stale one (which would pin
+    # the old port and fail every ValidateBedrockTunnel).
     table = BedrockTunnelTable()
     first = table.open(server_id="s1", bedrock_port=19132)
     second = table.open(server_id="s1", bedrock_port=19200)
