@@ -62,8 +62,8 @@ def test_snapshot_command_defaults_final_false_in_proto() -> None:
 
 
 def test_stop_command_carries_force_in_proto() -> None:
-    # The force flag must reach the wire StopServer message so the Worker takes
-    # the immediate-kill path.
+    # The force flag must reach the wire StopServer message so the Worker skips
+    # the flush and the RCON stop.
     api = _to_api_command("cmd-3", "server-3", StopServerCommand(force=True))
     assert api.WhichOneof("command") == "stop"
     assert api.stop.force is True
