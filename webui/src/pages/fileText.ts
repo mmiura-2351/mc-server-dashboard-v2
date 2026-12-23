@@ -23,7 +23,7 @@
  * text files (server.properties, JSON, YAML, logs) never contain a NUL byte,
  * while compiled/compressed binaries (region files, JARs, images) reliably do
  * near the start. A NUL in the first {@link SNIFF_BYTES} bytes ⇒ binary
- * (download only); otherwise the file opens in the editor. This is a content
+ * (no editor); otherwise the file opens in the editor. This is a content
  * sniff rather than an extension allowlist so an unknown-extension text file
  * still edits and a `.txt`-named blob still does not.
  */

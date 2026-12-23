@@ -1384,7 +1384,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - Text files open in an editor (save = versioned write); binary → no editor.
   The viewer's head downloads and deletes the open file. Its Delete reaches a
   file the listing leaves out, such as a `.dir` file on the fs backend that a
-  search finds (`STORAGE.md` Section 3.4). Path breadcrumbs; upload, mkdir,
+  search finds (`STORAGE.md` Section 3.4), and drops the file from the search
+  results until the next search. Path breadcrumbs; upload, mkdir,
   rename, delete; search box (`files/search`). An upload is never extracted:
   the context menu of a file whose name ends in `.zip` has an "Extract here"
   item, which extracts it into the current folder

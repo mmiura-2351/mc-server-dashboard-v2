@@ -692,7 +692,7 @@ describe("ServerFilesTab viewer / editor", () => {
     expect(screen.getByRole("button", { name: t("files.save") })).toBeEnabled();
   });
 
-  it("offers download only for a binary file (no editor) and shows metadata", async () => {
+  it("opens a binary file with no editor and shows metadata", async () => {
     const binary = btoa(String.fromCharCode(0x50, 0x4b, 0x03, 0x04, 0x00));
     routeGet({
       detail: server(),
@@ -2074,6 +2074,8 @@ describe("ServerFilesTab search", () => {
       ),
     );
     await waitFor(() => expect(fileViewer()).toBeNull());
+    // The deleted file leaves the hits: none is left to open.
+    expect(screen.queryByText("/folder/.dir")).toBeNull();
   });
 });
 

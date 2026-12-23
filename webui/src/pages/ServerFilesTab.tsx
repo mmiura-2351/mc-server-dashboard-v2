@@ -1161,6 +1161,9 @@ export function ServerFilesTab({
   // is held from the click, so a Back or Forward while the confirm is open
   // does not change what it deletes.
   const [viewerDeleting, setViewerDeleting] = useState<string | null>(null);
+  // What the viewer deleted since the last search, left out of its hits: a
+  // hit the viewer opened and deleted would only open a missing file.
+  const [deletedHits, setDeletedHits] = useState<string[]>([]);
   const viewerDelete = useMutation({
     mutationFn: (path: string) =>
       api.delete(
@@ -1169,6 +1172,7 @@ export function ServerFilesTab({
     onSuccess: (_data, path) => {
       showToast(t("files.deleted"), "success");
       setViewerDeleting(null);
+      setDeletedHits((paths) => [...paths, path]);
       refetchList();
       closeIfTaken([path]);
     },
@@ -1432,6 +1436,8 @@ export function ServerFilesTab({
       <SearchBox
         communityId={communityId}
         serverId={server.id}
+        deleted={deletedHits}
+        onSearch={() => setDeletedHits([])}
         onOpen={openHit}
         onError={onError}
       />
@@ -1802,11 +1808,17 @@ function ContentDirNotice({
 function SearchBox({
   communityId,
   serverId,
+  deleted,
+  onSearch,
   onOpen,
   onError,
 }: {
   communityId: string;
   serverId: string;
+  /** Paths deleted since the last search, left out of the hits. */
+  deleted: string[];
+  /** A new search starts: its hits are read afresh. */
+  onSearch: () => void;
   onOpen: (path: string) => void;
   onError: (error: unknown) => void;
 }) {
@@ -1828,6 +1840,7 @@ function SearchBox({
   });
 
   const results = search.data;
+  const hits = (results?.paths ?? []).filter((path) => !deleted.includes(path));
 
   return (
     <div className="files-search">
@@ -1835,6 +1848,7 @@ function SearchBox({
         className="files-search-row"
         onSubmit={(e) => {
           e.preventDefault();
+          onSearch();
           search.mutate();
         }}
       >
@@ -1876,7 +1890,7 @@ function SearchBox({
         <p className="field-error">{t("files.search.error")}</p>
       )}
       {results !== undefined &&
-        (results.paths.length === 0 ? (
+        (hits.length === 0 ? (
           <p className="sub">{t("files.search.empty")}</p>
         ) : (
           <>
@@ -1884,7 +1898,7 @@ function SearchBox({
               <p className="field-hint">{t("files.search.truncated")}</p>
             )}
             <ul className="files-search-results">
-              {results.paths.map((path) => (
+              {hits.map((path) => (
                 <li key={path}>
                   <button
                     type="button"
@@ -2694,9 +2708,9 @@ function Viewer({
     content.error instanceof ApiError &&
     content.error.status === 404;
   // A read refused for its size, the first or a refetch, says the file is over
-  // the 4 MiB the API reads (#5044). The head stays, for its Download and
-  // History, and the cached content, from before a rollback to a version over
-  // 4 MiB say, is neither shown nor offered to a Save. A draft keeps the
+  // the 4 MiB the API reads (#5044). The head stays, for its Download, History
+  // and Delete, and the cached content, from before a rollback to a version
+  // over 4 MiB say, is neither shown nor offered to a Save. A draft keeps the
   // editor, as for a file gone. A refetch of a read that left no data forgets
   // its error, so the last settled read's verdict is kept: the head and an
   // open History drawer stay through a rollback or a focus refetch.
