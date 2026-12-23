@@ -196,20 +196,19 @@ async def upload_resource_pack(
         ArchiveUploadAdmission, Depends(get_plugin_and_pack_upload_admission)
     ],
 ) -> ResourcePackResponse:
-    """Upload a resource pack (server:update in any community, issue #1176).
+    """Upload a resource pack (server:update in any community).
 
     The display name is stored stripped. Stripped, one that is empty or shows as
-    empty (no character outside Unicode ``Cf``, ``Zs``, ``Zl`` and ``Zp``, issue
-    #4002), over 200 characters, or carries a control character, a line or
-    paragraph separator or a lone surrogate is 422 ``invalid_display_name``
-    (issues #3922, #3988).
+    empty (no character outside Unicode ``Cf``, ``Zs``, ``Zl`` and ``Zp``), over 200
+    characters, or carries a control character, a line or paragraph separator or a lone
+    surrogate is 422 ``invalid_display_name``.
 
-    **Only a few at a time (issue #3917).** The pack is validated on the small
-    pool the archive uploads validate on. This route and the plugin upload admit
-    at most four uploads at a time between them, apart from the archive uploads'
-    four. One past that is 503 ``upload_busy``, refused after the filename and
-    the display name are checked and before the upload is read, with nothing
-    stored; sending it again shortly is the remedy.
+    **Only a few at a time.** The pack is validated on the small pool the archive
+    uploads validate on. This route and the plugin upload admit at most four uploads at
+    a time between them, apart from the archive uploads' four. One past that is 503
+    ``upload_busy``, refused after the filename and the display name are checked and
+    before the upload is read, with nothing stored; sending it again shortly is the
+    remedy.
     """
 
     # The name goes into the object key, the public download URL and the GC's
@@ -267,7 +266,7 @@ async def list_resource_packs(
     use_case: Annotated[ListResourcePacks, Depends(get_list_resource_packs)],
     base_url: Annotated[str, Depends(_public_base_url)],
 ) -> ResourcePackListResponse:
-    """List all resource packs (authenticated, issue #1176)."""
+    """List all resource packs (authenticated)."""
 
     packs = await use_case()
     return ResourcePackListResponse(
@@ -287,12 +286,11 @@ async def delete_resource_pack(
     use_case: Annotated[DeleteResourcePack, Depends(get_delete_resource_pack)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> None:
-    """Delete a resource pack (uploader or platform admin, issue #1176).
+    """Delete a resource pack (uploader or platform admin).
 
-    A store outage does not fail this route (issue #2458): the pack row is deleted
-    and committed before the blob is touched, so the pack is gone either way and
-    the blob cleanup is best-effort. A 503 here would ask for a retry that could
-    only be answered 404.
+    A store outage does not fail this route: the pack row is deleted and committed
+    before the blob is touched, so the pack is gone either way and the blob cleanup is
+    best-effort. A 503 here would ask for a retry that could only be answered 404.
     """
 
     try:
@@ -343,15 +341,14 @@ async def download_resource_pack(
     use_case: Annotated[DownloadResourcePack, Depends(get_download_resource_pack)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> StreamingResponse:
-    """Download a resource pack (authenticated, issue #1176).
+    """Download a resource pack (authenticated).
 
     The response declares the pack's exact size as ``Content-Length``, so a client
     can show download progress and refuse an over-cap pack up front.
 
-    **Probe** (issue #2560): a ``HEAD`` answers with the ``GET``'s status and
-    headers and no body, so a client learns the size — from the store's size probe
-    below — without starting a transfer. The route offers no ``Accept-Ranges``, so
-    the probe reports the size but not resumption.
+    **Probe**: a ``HEAD`` answers with the ``GET``'s status and headers and no body, so
+    a client learns the size without starting a transfer. The route offers no
+    ``Accept-Ranges``, so the probe reports the size but not resumption.
     """
 
     try:
@@ -504,23 +501,19 @@ async def public_download_resource_pack(
     filename: str,
     use_case: Annotated[DownloadResourcePack, Depends(get_download_resource_pack)],
 ) -> StreamingResponse:
-    """Public download endpoint for Minecraft clients (no auth, issue #1176).
+    """Public download endpoint for Minecraft clients (no auth).
 
-    Validates that ``filename`` matches the stored filename (404 otherwise). It is
-    the rest of the path, so a stored name with a ``/`` matches too, escaped or not
-    (issue #3922). The response declares the pack's exact size as
-    ``Content-Length``, which the game client shows as download progress.
+    Validates that ``filename`` matches the stored filename (404 otherwise). It is the
+    rest of the path, so a stored name with a ``/`` matches too, escaped or not. The
+    response declares the pack's exact size as ``Content-Length``, which the game client
+    shows as download progress.
 
-    **Probe** (issue #2632): a ``HEAD`` answers with the ``GET``'s status and
-    headers and no body, so a resumable-download client — this is the
-    unauthenticated URL a Minecraft client fetches at join time, and it declares a
-    ``Content-Length``, so it has a real reason to probe first — learns the size,
-    from the store's size probe below, without starting a transfer. The route
-    offers no ``Accept-Ranges``, so the probe reports the size but not resumption.
+    **Probe**: a ``HEAD`` answers with the ``GET``'s status and headers and no body, so
+    a client learns the size without starting a transfer. The route offers no
+    ``Accept-Ranges``, so the probe reports the size but not resumption.
     The ``200`` carries the same ``public, max-age=3600, immutable`` the ``GET``
-    declares, and the size-probe ``404`` its ``no-store``, so an edge (the one URL
-    a shared cache demonstrably stores, issues #2588 / #2589) does not cache a
-    probe differently from the download.
+    declares, and the size-probe ``404`` its ``no-store``, so a shared cache does not
+    cache a probe differently from the download.
     """
 
     # Starlette populates no Content-Length for a streaming body, so the header is
@@ -708,20 +701,19 @@ async def assign_resource_pack(
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
     base_url: Annotated[str, Depends(_public_base_url)],
 ) -> ResourcePackAssignmentResponse:
-    """Assign a resource pack to a server (server:update, issue #1177).
+    """Assign a resource pack to a server (server:update).
 
     A ``server.properties`` the pack keys would take past 4 MiB, the most the
     Worker reads at start, as written or once the server's next start writes
     its port and RCON settings over it, is 413 ``file_too_large``, before the
-    assignment changes (issue #5125).
+    assignment changes.
 
-    A ``server.properties`` that a Java the server may run on would read, once
-    its next start writes its port and RCON settings over it, with a pack key
-    other than the one the assign writes, or with another platform-managed key
-    otherwise than before, is 422 ``platform_managed_key`` naming the key,
-    before the assignment changes (issues #5120, #5128). Java 7 and 8 read some
-    crafted lines otherwise than later Javas do; the files API repairs such a
-    file.
+    A ``server.properties`` that a Java the server may run on would read, once its next
+    start writes its port and RCON settings over it, with a pack key other than the one
+    the assign writes, or with another platform-managed key otherwise than before, is
+    422 ``platform_managed_key`` naming the key, before the assignment changes. Java 7
+    and 8 read some crafted lines otherwise than later Javas do; the files API repairs
+    such a file.
     """
 
     from mc_server_dashboard_api.servers.domain.value_objects import (
@@ -828,20 +820,19 @@ async def unassign_resource_pack(
     use_case: Annotated[UnassignResourcePack, Depends(get_unassign_resource_pack)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> None:
-    """Unassign the resource pack from a server (server:update, issue #1177).
+    """Unassign the resource pack from a server (server:update).
 
-    A ``server.properties`` past 4 MiB once its pack keys are cleared, as written
-    or once the server's next start writes its port and RCON settings over it,
-    is 413 ``file_too_large``, before the file or the assignment changes (issue
-    #5125). A file the server reads the same once cleared is not written, so
-    the assignment is removed whatever the file's size.
+    A ``server.properties`` past 4 MiB once its pack keys are cleared, as written or
+    once the server's next start writes its port and RCON settings over it, is 413
+    ``file_too_large``, before the file or the assignment changes. A file the server
+    reads the same once cleared is not written, so the assignment is removed whatever
+    the file's size.
 
     A ``server.properties`` that a Java the server may run on would still read
     a pack key from, once its next start writes its port and RCON settings over
     it, or would read another platform-managed key from otherwise than before,
     is 422 ``platform_managed_key`` naming the key, before the file or the
-    assignment changes, whether or not the clear writes the file (issues
-    #5120, #5128).
+    assignment changes, whether or not the clear writes the file.
     """
 
     from mc_server_dashboard_api.servers.domain.value_objects import (
@@ -919,11 +910,10 @@ async def get_resource_pack_assignment(
     ],
     base_url: Annotated[str, Depends(_public_base_url)],
 ) -> ResourcePackAssignmentResponse | None:
-    """Get the resource pack assignment for a server (server:read, issue #1177).
+    """Get the resource pack assignment for a server (server:read).
 
-    "No pack assigned" is a normal state of a valid server, so it returns 200
-    with a null body rather than 404; 404 is reserved for an unknown or
-    forbidden server (issue #2238).
+    "No pack assigned" is a normal state of a valid server, so it returns 200 with a
+    null body rather than 404; 404 is reserved for an unknown or forbidden server.
     """
 
     from mc_server_dashboard_api.servers.domain.value_objects import (

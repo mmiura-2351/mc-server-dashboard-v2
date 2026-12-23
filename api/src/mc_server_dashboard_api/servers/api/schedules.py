@@ -100,7 +100,7 @@ _SERVER_RESOURCE_TYPE = "server"
 
 
 class WarningStepBody(BaseModel):
-    """A pre-action player-warning step for a stop/restart schedule (#1839)."""
+    """A pre-action player-warning step for a stop/restart schedule."""
 
     offset_minutes: int
     message: WarningMessage = Field(min_length=1)
@@ -152,7 +152,7 @@ class WarningStepResponse(BaseModel):
 
 
 class ScheduleResponse(BaseModel):
-    """Public view of a schedule (issue #1837)."""
+    """Public view of a schedule."""
 
     id: str
     server_id: str
@@ -207,7 +207,7 @@ class ScheduleResponse(BaseModel):
 
 
 class ScheduleRunResponse(BaseModel):
-    """Public view of one recorded schedule execution (issue #1837)."""
+    """Public view of one recorded schedule execution."""
 
     id: str
     schedule_id: str
@@ -343,10 +343,10 @@ async def list_schedules(
 
 
 class PreviewScheduleRequest(BaseModel):
-    """Cadence + timezone for a dry-run next-runs computation (issue #1867).
+    """Cadence + timezone for a dry-run next-runs computation.
 
     ``schedule_id`` names the schedule being edited, so an interval preview is
-    that schedule's exact grid, jitter included (issue #4796).
+    that schedule's exact grid, jitter included.
     """
 
     cron: str | None = Field(default=None, max_length=MAX_CRON_LENGTH)

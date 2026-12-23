@@ -334,7 +334,7 @@ class UpdateServerRequest(BaseModel):
 
 
 class ServerWorkerBody(BaseModel):
-    """The Worker the server is pinned to, or ``null`` for automatic (#4096).
+    """The Worker the server is pinned to, or ``null`` for automatic.
 
     The key is required: ``null`` is a choice, automatic placement, so a body
     that leaves it out is a 422 rather than a clear.
@@ -401,14 +401,14 @@ def get_join_hostname_config(
 
 
 class MissingRegionDirectoryResponse(BaseModel):
-    """The lost region files of one region directory (issue #900)."""
+    """The lost region files of one region directory."""
 
     directory: str
     missing: list[str]
 
 
 class WorkingSetConditionResponse(BaseModel):
-    """The snapshot last refused for the server's working set (issue #900).
+    """The snapshot last refused for the server's working set.
 
     ``working_set_incomplete`` carries the body of the data plane's ``422``
     (STORAGE.md Section 4.5): ``directories`` names the lost region files, both
@@ -620,14 +620,14 @@ async def create_server(
 ) -> ServerResponse:
     """Create a server in the community.
 
-    **A name is at most 100 characters (issue #3915).** They are counted as code
-    points, once the name is trimmed. A longer name is 422
-    ``invalid_server_name``, the reason the rest of the server-name rule gives.
+    **A name is at most 100 characters.** They are counted as code points, once the name
+    is trimmed. A longer name is 422 ``invalid_server_name``, the reason the rest of the
+    server-name rule gives.
 
-    **A null config (issue #3063).** ``config`` is ``{}`` when left out, and
-    whatever is sent is checked as the blob, so ``"config": null`` is refused
-    with 422 ``config_invalid_shape``. The update PATCH reads the same ``null``
-    as ``config`` left out (DATABASE.md Section 7).
+    **A null config.** ``config`` is ``{}`` when left out, and whatever is sent is
+    checked as the blob, so ``"config": null`` is refused with 422
+    ``config_invalid_shape``. The update PATCH reads the same ``null`` as ``config``
+    left out (DATABASE.md Section 7).
     """
 
     config = _validated_config(body.config)
@@ -776,181 +776,160 @@ async def import_server(
     admission: Annotated[ArchiveUploadAdmission, Depends(get_archive_upload_admission)],
 ) -> ServerResponse:
     """Import a whole server from a ZIP export, or from a ZIP of a server folder
-    or a world (server:create, issues #274, #4988).
+    or a world (server:create).
 
-    Multipart: the ``file`` is the zip; ``name`` comes from the request (the
-    name is NOT taken from the metadata, so the usual uniqueness 409 applies). The
-    archive's ``export_metadata.json`` is parsed and validated (wrong/missing format
-    or malformed -> 422 ``invalid_export_metadata``; the server_type/version run the
-    SAME create-path validator). A row is created with an auto-assigned game port
-    (#243); ``accept_eula`` is never implied. The archive contents then publish as
-    the initial working set through the hardened extraction (zip-slip / size / entry
-    caps -> 413 / 422). A publish failure after the row commits is 503
-    ``seed_failed``: the row cannot start, as its working set is only what was
-    written (issue #4065); delete it and import again. The 503 carries a
-    ``server_id`` only while the row still exists: once the import's lifecycle
-    lock is lost, a delete can remove the server, which leaves nothing to delete
-    (issue #4416).
+    Multipart: the ``file`` is the zip; ``name`` comes from the request (the name is NOT
+    taken from the metadata, so the usual uniqueness 409 applies). The archive's
+    ``export_metadata.json`` is parsed and validated (wrong/missing format or malformed
+    -> 422 ``invalid_export_metadata``; the server_type/version run the SAME create-path
+    validator). A row is created with an auto-assigned game port; ``accept_eula`` is
+    never implied. The archive contents then publish as the initial working set through
+    the hardened extraction (zip-slip / size / entry caps -> 413 / 422). A publish
+    failure after the row commits is 503 ``seed_failed``: the row cannot start, as its
+    working set is only what was written; delete it and import again. The 503 carries a
+    ``server_id`` only while the row still exists: once the import's lifecycle lock is
+    lost, a delete can remove the server, which leaves nothing to delete.
 
-    **Where the server is in the archive (issue #4988).** It is read from R:
-    the archive's root, or its single top-level directory when the root holds
-    no file and exactly one directory other than ``__MACOSX`` (a directory
-    entry counts). Members outside R are left out, and every member below it is
-    written at its path relative to R. The descriptor is the
-    ``export_metadata.json`` at R, so an export extracted and zipped again
-    inside a folder still imports as an export, and is never written.
+    **Where the server is in the archive.** It is read from R: the archive's root, or
+    its single top-level directory when the root holds no file and exactly one directory
+    other than ``__MACOSX`` (a directory entry counts). Members outside R are left out,
+    and every member below it is written at its path relative to R. The descriptor is
+    the ``export_metadata.json`` at R, so an export extracted and zipped again inside a
+    folder still imports as an export, and is never written.
 
-    **An archive with no descriptor (issue #4988).** It is a server folder or a
-    world from elsewhere, and the optional ``server_type`` and ``mc_version``
-    fields name what it is: the edition is ``java``, and both pass the create's
-    validators (422 ``invalid_server_type``, 422 ``unknown_version``, 503
-    ``catalog_unavailable``). A field left out is detected from the archive,
-    and passes the same validators: the type from the names of a server
-    folder's files below R (forge, fabric or paper by the files their
-    installers or first start write, vanilla with no jar in ``mods/`` or
-    ``plugins/``; a world, and a NeoForge or Quilt folder, give none), and the
-    version from ``Data.Version.Name`` in the ``level.dat`` of the world
-    ``level-name`` names (``world`` without one), read within bounds: 16 MiB,
-    512 levels of nesting and 1,000,000 tags. A field sent is used as it is.
-    One neither sent nor detected is 422 ``missing_server_type`` or 422
-    ``missing_mc_version``. An archive with a descriptor sent with either field
-    is 422 ``descriptor_present``: the descriptor names them. With
-    ``server.properties`` at R it is a server folder, written as it is; else
-    with ``level.dat`` at R a world, each member written under ``world/``, the
-    default ``level-name``; else 422 ``unrecognized_archive_layout``. Either
-    way a root ``__MACOSX/`` is left out. The server.properties gets this
-    server's port and RCON keys as an export's does, and a world gets one that
-    holds only the platform keys. Each ``.jar`` or ``.jar.disabled`` directly in
-    the type's content directory gets a plugin row from its own bytes, as a
-    backup restore gives one, and one over 512 MiB, the plugin upload's cap, is
-    413 ``file_too_large``. An empty field is taken as an absent one. Each of
-    these is refused before the row is created. The answers come in this
-    order: an archive that does not read, the descriptor and the fields, the
-    layout, the type, every member, then the version, which is read from the
-    members once they are judged.
+    **An archive with no descriptor.** It is a server folder or a world from elsewhere,
+    and the optional ``server_type`` and ``mc_version`` fields name what it is: the
+    edition is ``java``, and both pass the create's validators (422
+    ``invalid_server_type``, 422 ``unknown_version``, 503 ``catalog_unavailable``). A
+    field left out is detected from the archive, and passes the same validators: the
+    type from the names of a server folder's files below R (forge, fabric or paper by
+    the files their installers or first start write, vanilla with no jar in ``mods/`` or
+    ``plugins/``; a world, and a NeoForge or Quilt folder, give none), and the version
+    from ``Data.Version.Name`` in the ``level.dat`` of the world ``level-name`` names
+    (``world`` without one), read within bounds: 16 MiB, 512 levels of nesting and
+    1,000,000 tags. A field sent is used as it is. One neither sent nor detected is 422
+    ``missing_server_type`` or 422 ``missing_mc_version``. An archive with a descriptor
+    sent with either field is 422 ``descriptor_present``: the descriptor names them.
+    With ``server.properties`` at R it is a server folder, written as it is; else with
+    ``level.dat`` at R a world, each member written under ``world/``, the default
+    ``level-name``; else 422 ``unrecognized_archive_layout``. Either way a root
+    ``__MACOSX/`` is left out. The server.properties gets this server's port and RCON
+    keys as an export's does, and a world gets one that holds only the platform keys.
+    Each ``.jar`` or ``.jar.disabled`` directly in the type's content directory gets a
+    plugin row from its own bytes, as a backup restore gives one, and one over 512 MiB,
+    the plugin upload's cap, is 413 ``file_too_large``. An empty field is taken as an
+    absent one. Each of these is refused before the row is created. The answers come in
+    this order: an archive that does not read, the descriptor and the fields, the
+    layout, the type, every member, then the version, which is read from the members
+    once they are judged.
 
-    **The caps (issue #4988).** An archive whose members decompress to more than
-    8 GiB in all, the size a backup is held to, or that holds more than 10,000
-    members, directories and ``export_metadata.json`` included, is 413
-    ``file_too_large``, refused before the row is created. So is a file part over
-    8,618,803,200 bytes, which is what the export writes of a working set at both
-    caps whose data deflate cannot shrink: 8 GiB, plus 8 MiB, plus 2 KiB for each
-    member. The request body limit is that plus 1 MiB of multipart envelope. A
-    zip directory larger than 10,000 members' (2 KiB each) is refused the same
-    way, before the archive is opened, and so is a root ``server.properties``
-    over 4 MiB, the most the Worker reads, or one the platform keys would take
-    over 4 MiB, as the import and the server's first start write them (issue
-    #5115).
+    **The caps.** An archive whose members decompress to more than 8 GiB in all, the
+    size a backup is held to, or that holds more than 10,000 members, directories and
+    ``export_metadata.json`` included, is 413 ``file_too_large``, refused before the row
+    is created. So is a file part over 8,618,803,200 bytes, which is what the export
+    writes of a working set at both caps whose data deflate cannot shrink: 8 GiB, plus 8
+    MiB, plus 2 KiB for each member. The request body limit is that plus 1 MiB of
+    multipart envelope. A zip directory larger than 10,000 members' (2 KiB each) is
+    refused the same way, before the archive is opened, and so is a root
+    ``server.properties`` over 4 MiB, the most the Worker reads, or one the platform
+    keys would take over 4 MiB, as the import and the server's first start write them.
 
-    **The source's settings (issue #4988).** The metadata's ``config`` and
-    ``backup_retention`` become the new server's; an archive without them gets
-    this deployment's defaults. A ``config`` that is not an object, breaks the
-    bounds a create's is held to (64 KiB, 8 levels, no ``null``, finite
-    numbers) or carries a NUL or a lone surrogate, and a ``backup_retention``
-    that is no retention policy, are 422 ``invalid_export_metadata``, refused
-    before the row is created. The keys only a start writes
-    (``resolved_jar_sha256``, ``resolved_jar_source``,
-    ``delivered_jar_sha256``) are dropped, as a create drops them. A value a
-    create would refuse with 422 -- ``backup_interval_hours``, and a
-    ``snapshot_interval_seconds``, ``memory_limit_mb`` or ``cpu_millis`` of a
-    bad shape or out of range, such as a memory limit over this deployment's
-    ``memory_limit.max_mb`` -- is dropped instead, with a ``WARNING`` naming
-    the key, and this deployment's default applies. So is a
-    ``backup_retention`` with a count over 10,000, which leaves no policy.
+    **The source's settings.** The metadata's ``config`` and ``backup_retention`` become
+    the new server's; an archive without them gets this deployment's defaults. A
+    ``config`` that is not an object, breaks the bounds a create's is held to (64 KiB, 8
+    levels, no ``null``, finite numbers) or carries a NUL or a lone surrogate, and a
+    ``backup_retention`` that is no retention policy, are 422
+    ``invalid_export_metadata``, refused before the row is created. The keys only a
+    start writes (``resolved_jar_sha256``, ``resolved_jar_source``,
+    ``delivered_jar_sha256``) are dropped, as a create drops them. A value a create
+    would refuse with 422 -- ``backup_interval_hours``, and a
+    ``snapshot_interval_seconds``, ``memory_limit_mb`` or ``cpu_millis`` of a bad shape
+    or out of range, such as a memory limit over this deployment's
+    ``memory_limit.max_mb`` -- is dropped instead, with a ``WARNING`` naming the key,
+    and this deployment's default applies. So is a ``backup_retention`` with a count
+    over 10,000, which leaves no policy.
 
-    **The source's schedules (issue #4988).** Each of the metadata's
-    ``schedules`` becomes one of the new server's, created **disabled**, so the
-    copy runs nothing on the source's timetable until someone enables it. Each
-    is held to every rule a schedule create holds its request to: the cadence,
-    the cron expression in its timezone, the action and its payload, the
-    name's length, and no two with one name. An entry that fails, or more than
-    1,000 entries, is 422 ``invalid_export_metadata``, refused before the row is
-    created. The schedules are added in the transaction that adds the row, so
-    a failure leaves neither. An entry's ``enabled``, and any id, author or run
-    time it carries, are not read. The caller needs ``server:create`` only: the
-    schedules are the new server's own, and disabled.
+    **The source's schedules.** Each of the metadata's ``schedules`` becomes one of the
+    new server's, created **disabled**, so the copy runs nothing on the source's
+    timetable until someone enables it. Each is held to every rule a schedule create
+    holds its request to: the cadence, the cron expression in its timezone, the action
+    and its payload, the name's length, and no two with one name. An entry that fails,
+    or more than 1,000 entries, is 422 ``invalid_export_metadata``, refused before the
+    row is created. The schedules are added in the transaction that adds the row, so a
+    failure leaves neither. An entry's ``enabled``, and any id, author or run time it
+    carries, are not read. The caller needs ``server:create`` only: the schedules are
+    the new server's own, and disabled.
 
-    **An archive that does not read (issue #3769).** A body the zip reader fails
-    on — not a zip at all, cut short, damage the reader detects in a member, or an
-    encrypted member, the metadata included — is 422 ``invalid_archive``, refused
-    before the row is created, so nothing is left behind.
+    **An archive that does not read.** A body the zip reader fails on — not a zip at
+    all, cut short, damage the reader detects in a member, or an encrypted member, the
+    metadata included — is 422 ``invalid_archive``, refused before the row is created,
+    so nothing is left behind.
 
-    **No directory may stand at the root ``server.properties`` path (issue
-    #2869).** A member named ``server.properties/…`` would publish that name as a
-    directory, which the platform's own writes cannot survive; it is 422
-    ``platform_managed_path``, the same answer the files-API doors give. Like every
-    other archive rejection it fires before the row is created, so nothing is left
-    behind. Only the ROOT name is guarded: a nested
+    **No directory may stand at the root ``server.properties`` path.** A member named
+    ``server.properties/…`` would publish that name as a directory, which the platform's
+    own writes cannot survive; it is 422 ``platform_managed_path``, the same answer the
+    files-API doors give. Like every other archive rejection it fires before the row is
+    created, so nothing is left behind. Only the ROOT name is guarded: a nested
     ``backups/server.properties/…`` member is ordinary user data.
 
-    **The generation marker's name is reserved (issue #3433).** A member at a
-    root name starting ``.mcsd_generation`` — the Worker's generation marker — or
-    under one is 422 ``reserved_name``, refused before the row is created rather
-    than dropped. A same-named member deeper in the tree is ordinary user data.
+    **The generation marker's name is reserved.** A member at a root name starting
+    ``.mcsd_generation`` — the Worker's generation marker — or under one is 422
+    ``reserved_name``, refused before the row is created rather than dropped. A
+    same-named member deeper in the tree is ordinary user data.
 
-    **The member-name rule (issue #3973).** A member more than 128 directory
-    levels deep (the root is level 0 and only directories count) is 422
-    ``path_too_deep``, one with a component past 255 bytes in UTF-8
-    ``name_too_long`` and one with a path past 847 bytes ``path_too_long``,
-    refused before the row is created. The characters the files-API writes refuse
-    are not refused here: an export carries the names its working set held,
-    except that it leaves out a file or directory whose own name carries a C0
-    control character or DEL, and a name that is not UTF-8 (a directory with
-    everything below it, either way), and logs a ``WARNING`` naming each
-    (issues #4814, #4991, #4586). A
-    member whose name carries a C0 control character or DEL, which the write that
-    publishes the member refuses (STORAGE.md Section 6), is 422
-    ``invalid_archive``, refused before the row is created too (issue #4008),
-    and so is a member that names the working-set
-    root, ``.`` say (issue #4002), or one below a path another member is the file
-    at, ``a/b`` beside ``a`` (issue #4255).
+    **The member-name rule.** A member more than 128 directory levels deep (the root is
+    level 0 and only directories count) is 422 ``path_too_deep``, one with a component
+    past 255 bytes in UTF-8 ``name_too_long`` and one with a path past 847 bytes
+    ``path_too_long``, refused before the row is created. The characters the files-API
+    writes refuse are not refused here: an export carries the names its working set
+    held, except that it leaves out a file or directory whose own name carries a C0
+    control character or DEL, and a name that is not UTF-8 (a directory with everything
+    below it, either way), and logs a ``WARNING`` naming each. A member whose name
+    carries a C0 control character or DEL, which the write that publishes the member
+    refuses (STORAGE.md Section 6), is 422 ``invalid_archive``, refused before the row
+    is created too, and so is a member that names the working-set root, ``.`` say, or
+    one below a path another member is the file at, ``a/b`` beside ``a``.
 
-    A racer taking the auto-assigned game port between the assignment and the
-    commit that inserts the row makes the import pick a port again, once (issue
-    #4544); a second loss is 409 ``port_taken``. A racer taking the slug there is
-    409 ``slug_taken``, and an exhausted slug retry budget is 503
-    ``slug_exhausted`` (issue #3022) — the same answers create gives for the same
-    conditions.
+    A racer taking the auto-assigned game port between the assignment and the commit
+    that inserts the row makes the import pick a port again, once; a second loss is 409
+    ``port_taken``. A racer taking the slug there is 409 ``slug_taken``, and an
+    exhausted slug retry budget is 503 ``slug_exhausted`` — the same answers create
+    gives for the same conditions.
 
-    **Only a few archive uploads at a time (issue #3912).** This route reads the
-    archive on the small pool the backup upload, the files upload's extract and
-    the creation from a modpack validate on, and counts toward the limit they
-    share: at most four archive uploads at a time across the four routes. One
-    past that is 503
-    ``upload_busy``, refused before its body is read, with no server
-    created; sending it again shortly is the remedy.
+    **Only a few archive uploads at a time.** This route reads the archive on the small
+    pool the backup upload, the files upload's extract and the creation from a modpack
+    validate on, and counts toward the limit they share: at most four archive uploads at
+    a time across the four routes. One past that is 503 ``upload_busy``, refused before
+    its body is read, with no server created; sending it again shortly is the remedy.
 
-    **A full temporary directory (issue #5056).** The upload is spooled to the
-    API's temporary directory, and the archive's members are decompressed
-    there before the server is created. When that directory fills
-    (``ENOSPC``, or ``EDQUOT`` for a quota) at either step, the import is 507
-    ``insufficient_storage``, with no server created, and the API logs a
-    WARNING naming the errno and the directory. Freeing space is the remedy.
+    **A full temporary directory.** The upload is spooled to the API's temporary
+    directory, and the archive's members are decompressed there before the server is
+    created. When that directory fills (``ENOSPC``, or ``EDQUOT`` for a quota) at either
+    step, the import is 507 ``insufficient_storage``, with no server created, and the
+    API logs a WARNING naming the errno and the directory. Freeing space is the remedy.
 
-    **The name is checked first (issue #3988).** A ``name`` the server-name rule
-    refuses, one over 100 characters included (issue #3915), is 422
-    ``invalid_server_name``, before a slot is taken or the archive is read.
+    **The name is checked first.** A ``name`` the server-name rule refuses, one over 100
+    characters included, is 422 ``invalid_server_name``, before a slot is taken or the
+    archive is read.
 
-    **Plugin entries are checked (issue #3988).** A plugin entry of the metadata
-    whose ``filename`` the plugin upload's rule refuses once sanitized, such as
-    one over 246 bytes in UTF-8 (issue #4232), or whose ``rel_path`` is no safe
-    relative path, is 422 ``invalid_export_metadata``, refused before the row is
-    created. So is one whose ``rel_path`` is not ``<content dir>/<name>`` for the
-    archive's server type (``mods/`` or ``plugins/``; a vanilla archive carries
-    none), whose ``<name>``, less the ``.disabled`` a disabled plugin's carries,
-    is over 246 bytes (issue #4232), whose ``rel_path`` is another entry's, whose
-    ``loader_type``, ``source`` or ``side`` is not one of its values, or which
-    carries a NUL or a lone surrogate in a field stored as it is given, at any
-    depth (issue #4002); the file name and the display name are made to fit
-    instead. An entry's ``"display_name": null`` is taken as a missing one. An
-    entry whose ``size_bytes`` is neither ``null`` nor a 64-bit integer, whose
-    ``sha256`` is over 64 characters, whose ``checksum_sha512`` is over 2,692 bytes
-    in UTF-8, or which carries a NaN or an infinity in a JSON field, at any depth,
-    is refused the same way (issue #4262), and so is one with a field nested more
-    than 8 levels deep, a scalar counted as one level and each list or object
-    around it as one more (issue #4332). So is one whose ``source_project_id``,
-    or a ``project_id`` in its ``catalog_dependencies`` or ``dependencies``, is
-    over 64 characters, the most a catalog route takes (issue #5108).
+    **Plugin entries are checked.** A plugin entry of the metadata whose ``filename``
+    the plugin upload's rule refuses once sanitized, such as one over 246 bytes in
+    UTF-8, or whose ``rel_path`` is no safe relative path, is 422
+    ``invalid_export_metadata``, refused before the row is created. So is one whose
+    ``rel_path`` is not ``<content dir>/<name>`` for the archive's server type
+    (``mods/`` or ``plugins/``; a vanilla archive carries none), whose ``<name>``, less
+    the ``.disabled`` a disabled plugin's carries, is over 246 bytes, whose ``rel_path``
+    is another entry's, whose ``loader_type``, ``source`` or ``side`` is not one of its
+    values, or which carries a NUL or a lone surrogate in a field stored as it is given,
+    at any depth; the file name and the display name are made to fit instead. An entry's
+    ``"display_name": null`` is taken as a missing one. An entry whose ``size_bytes`` is
+    neither ``null`` nor a 64-bit integer, whose ``sha256`` is over 64 characters, whose
+    ``checksum_sha512`` is over 2,692 bytes in UTF-8, or which carries a NaN or an
+    infinity in a JSON field, at any depth, is refused the same way, and so is one with
+    a field nested more than 8 levels deep, a scalar counted as one level and each list
+    or object around it as one more. So is one whose ``source_project_id``, or a
+    ``project_id`` in its ``catalog_dependencies`` or ``dependencies``, is over 64
+    characters, the most a catalog route takes.
     """
 
     form = uploaded_form(request, _ImportServerForm)
@@ -1277,62 +1256,57 @@ async def export_server(
     checker: Annotated[PermissionChecker, Depends(get_permission_checker)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> StreamingResponse:
-    """Export a whole server as a streamed ZIP at rest (issue #274).
+    """Export a whole server as a streamed ZIP at rest.
 
-    Gated by ``file:read``: an export is a bulk read of the whole working set, so
-    it reuses the file-read permission (and the per-resource grant) rather than a
-    dedicated code -- the same permission the directory download uses. At rest only
-    (Section 6.9): a running server is 409 ``server_unsettled`` (the authoritative
-    copy is only well-defined at rest). A server whose create seed or import did
-    not finish is 409 ``creation_incomplete`` (issue #4069): its archive would
-    import as a whole server that can start. The zip carries the working set plus
-    an ``export_metadata.json`` descriptor, which holds the server's ``config``,
-    less the keys only a start writes, and its ``backup_retention`` (issue
-    #4988). It holds the server's schedules, which an import creates disabled,
-    only when the caller also holds ``schedule:read`` on the server: they carry
-    console commands and warning text. Without it the descriptor has none, and
-    the import creates none (issue #4988). One the import
-    would refuse as past its 2 MiB cap is 409 ``export_metadata_too_large``,
-    before any byte is sent (issue #5025), and one of more than the 1,000
-    schedules an import re-creates is 409 ``export_too_many_schedules`` (issue
-    #4988). So is a zip past the import's archive caps (issue #4988): more
-    than 10,000 members, the descriptor among them, so more than 9,999 files, is
-    409 ``export_too_many_files``, and members that decompress to more than 8 GiB,
-    the descriptor's bytes included, are 409 ``export_too_large``. The working set
-    is listed to count them, and no file is read. Recorded under
-    ``server:export``.
+    Gated by ``file:read``: an export is a bulk read of the whole working set, so it
+    reuses the file-read permission (and the per-resource grant) rather than a dedicated
+    code -- the same permission the directory download uses. At rest only (Section 6.9):
+    a running server is 409 ``server_unsettled`` (the authoritative copy is only
+    well-defined at rest). A server whose create seed or import did not finish is 409
+    ``creation_incomplete``: its archive would import as a whole server that can start.
+    The zip carries the working set plus an ``export_metadata.json`` descriptor, which
+    holds the server's ``config``, less the keys only a start writes, and its
+    ``backup_retention``. It holds the server's schedules, which an import creates
+    disabled, only when the caller also holds ``schedule:read`` on the server: they
+    carry console commands and warning text. Without it the descriptor has none, and the
+    import creates none. One the import would refuse as past its 2 MiB cap is 409
+    ``export_metadata_too_large``, before any byte is sent, and one of more than the
+    1,000 schedules an import re-creates is 409 ``export_too_many_schedules``. So is a
+    zip past the import's archive caps: more than 10,000 members, the descriptor among
+    them, so more than 9,999 files, is 409 ``export_too_many_files``, and members that
+    decompress to more than 8 GiB, the descriptor's bytes included, are 409
+    ``export_too_large``. The working set is listed to count them, and no file is read.
+    Recorded under ``server:export``.
 
-    The zip is built incrementally, so it carries no ``Content-Length`` and a
-    browser cannot cap it up front; a multi-GB export is therefore fetched as a
-    plain navigation to a URL carrying a short-lived ``?grant=`` minted by
-    ``POST .../export/download-grant`` instead of being buffered into a Blob to
-    attach a Bearer header (issue #2352). Redeeming a grant also sets an httpOnly
-    download cookie, which authenticates the browser's retry of an interrupted
-    transfer once the grant's own window has closed (issue #2373). Every
-    credential runs the same ``file:read`` gate, and the response is identical.
+    The zip is built incrementally, so it carries no ``Content-Length`` and a browser
+    cannot cap it up front; a multi-GB export is therefore fetched as a plain navigation
+    to a URL carrying a short-lived ``?grant=`` minted by ``POST
+    .../export/download-grant`` instead of being buffered into a Blob to attach a Bearer
+    header. Redeeming a grant also sets an httpOnly download cookie, which authenticates
+    the browser's retry of an interrupted transfer once the grant's own window has
+    closed. Every credential runs the same ``file:read`` gate, and the response is
+    identical.
 
     A file of 2 GiB or more is written in zip64 form, and so is one up to about
-    a twentieth smaller, which deflate could take past 2 GiB; every smaller one
-    is written as before. Without it the zip broke off once such a file was
-    sent (issue #4988).
+    a twentieth smaller, which deflate could take past 2 GiB. Without it the zip would
+    break off once such a file was sent.
 
-    The response names itself ``{server name}.zip`` via ``Content-Disposition``
-    (issue #2357), so a client that navigates the URL without supplying a filename
-    -- a pasted grant link, a CLI fetch -- does not save the last path segment,
-    ``export``. A server name is free-form, so the header is built by the shared
-    hardened helper (RFC 5987 ``filename*``, no traversal, no injection).
+    The response names itself ``{server name}.zip`` via ``Content-Disposition``, so a
+    client that navigates the URL without supplying a filename -- a pasted grant link, a
+    CLI fetch -- does not save the last path segment, ``export``. A server name is
+    free-form, so the header is built by the shared hardened helper (RFC 5987
+    ``filename*``, no traversal, no injection).
 
-    **Probe** (issue #2383): a ``HEAD`` answers with the ``GET``'s status and
-    headers and no body -- notably *no* ``Content-Length``, since the ``GET``
-    declares none either. It is the same endpoint behind the same gate; only the
-    zip stream and the audit record are skipped.
+    **Probe**: a ``HEAD`` answers with the ``GET``'s status and headers and no body --
+    notably *no* ``Content-Length``, since the ``GET`` declares none either. It is the
+    same endpoint behind the same gate; only the zip stream and the audit record are
+    skipped.
 
-    **Status before bytes** (issue #3317): the ``GET`` begins its zip stream
-    before the response headers are written, so a storage outage is a 503
-    ``storage_unavailable``, not a 200 whose body never arrives. The count of the
-    archive's members runs before that, and answers the same 503 (issue #4988).
-    A failure once the body is flowing closes the connection with the body
-    unfinished (issue #3321).
+    **Status before bytes**: the ``GET`` begins its zip stream before the response
+    headers are written, so a storage outage is a 503 ``storage_unavailable``, not a 200
+    whose body never arrives. The count of the archive's members runs before that, and
+    answers the same 503. A failure once the body is flowing closes the connection with
+    the body unfinished.
     """
 
     probing = request.method == "HEAD"
@@ -1456,7 +1430,7 @@ async def export_server(
 
 
 class ServerExportDownloadGrantResponse(BaseModel):
-    """A short-lived, self-authenticating server-export download URL (issue #2352).
+    """A short-lived, self-authenticating server-export download URL.
 
     ``download_url`` is same-origin relative (WEBUI_SPEC.md Section 7.7) and
     already carries the grant, so a client hands it straight to ``<a download>``.
@@ -1488,7 +1462,7 @@ async def issue_export_download_grant(
     tokens: Annotated[TokenService, Depends(get_token_service)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> ServerExportDownloadGrantResponse:
-    """Mint a self-authenticating download URL for a server export (file:read, #2352).
+    """Mint a self-authenticating download URL for a server export (file:read).
 
     A multi-GB export cannot be buffered into a Blob just to attach a Bearer
     header, so the browser needs a URL that authenticates itself. The grant is
@@ -1497,22 +1471,19 @@ async def issue_export_download_grant(
     export re-runs the full ``file:read`` gate on redemption.
 
     The pre-flight is not optional: an export at rest is the *precondition*, and a
-    running server is the common failure. Minting regardless would have the
-    browser save the download's ``problem+json`` under the export filename, so the
-    same 404 / 409 the download returns is returned here instead, and the 409
-    records the DENIED ``server:export`` row the download would have recorded —
-    once the Web UI mints first the download is never reached, and the denial
-    would otherwise vanish from the audit log. The pre-flight also builds the
-    descriptor, so one the import would refuse is the download's 409
-    ``export_metadata_too_large`` (issue #5025), and one of more schedules
-    than the import re-creates is the download's 409
-    ``export_too_many_schedules`` (issue #4988). It holds the schedules, as the
-    download's does, only when the caller holds ``schedule:read`` on the server.
-    It also counts the zip's
-    members, so one past the import's archive caps is the download's 409
-    ``export_too_many_files`` or ``export_too_large`` (issue #4988). The count
-    lists the working set, which the zip does first, so a store outage is the
-    download's 503 ``storage_unavailable`` (issue #4758).
+    running server is the common failure. Minting regardless would have the browser save
+    the download's ``problem+json`` under the export filename, so the same 404 / 409 the
+    download returns is returned here instead, and the 409 records the DENIED
+    ``server:export`` row the download would have recorded — once the Web UI mints first
+    the download is never reached, and the denial would otherwise vanish from the audit
+    log. The pre-flight also builds the descriptor, so one the import would refuse is
+    the download's 409 ``export_metadata_too_large``, and one of more schedules than the
+    import re-creates is the download's 409 ``export_too_many_schedules``. It holds the
+    schedules, as the download's does, only when the caller holds ``schedule:read`` on
+    the server. It also counts the zip's members, so one past the import's archive caps
+    is the download's 409 ``export_too_many_files`` or ``export_too_large``. The count
+    lists the working set, which the zip does first, so a store outage is the download's
+    503 ``storage_unavailable``.
 
     Nothing is audited on success: bytes leave the system at redemption, which
     records ``server:export`` with this same subject as actor.
@@ -1619,67 +1590,61 @@ async def update_server(
     """Edit a server's name/config/game port.
 
     **Permission gate.** Every edit requires ``server:update`` (a missing
-    permission is 403 carrying it in the ``permission`` member, #425/#555;
-    Layer-1 membership is checked at the edge — non-member -> 404). The former
-    per-key branch (issue #458) that routed a ``backup_interval_hours`` edit to
-    ``backup:schedule`` is gone: the backup cadence moved to the general
-    scheduler (its own ``schedule:*`` surface), so that config key is retired
-    (#1840).
+    permission is 403 carrying it in the ``permission`` member; Layer-1 membership is
+    checked at the edge, non-member -> 404). The backup cadence is not edited here: it
+    belongs to the general scheduler (its own ``schedule:*`` surface), and
+    ``backup_interval_hours`` is a retired config key.
 
-    **A name is at most 100 characters (issue #3915)**, counted as create counts
-    them; a longer one is 422 ``invalid_server_name``. The check is on the name
-    sent, even when it equals the stored one: a server stored with a longer name
-    keeps it, and a PATCH that leaves ``name`` out still edits the rest.
+    **A name is at most 100 characters**, counted as create counts them; a longer one is
+    422 ``invalid_server_name``. The check is on the name sent, even when it equals the
+    stored one: a server stored with a longer name keeps it, and a PATCH that leaves
+    ``name`` out still edits the rest.
 
-    **A null field is not sent (issue #3063).** Every field of this PATCH reads
-    ``null`` as left out, so ``"config": null`` leaves the stored config
-    unchanged; beside it, ``memory_limit_mb`` is 422
-    ``memory_limit_requires_config``. A sent ``config`` replaces the stored one,
-    so ``"config": {}`` clears every key except the system-written
-    ``resolved_jar_*`` ones, which keep the row's values (DATABASE.md Section 7).
+    **A null field is not sent.** Every field of this PATCH reads ``null`` as left out,
+    so ``"config": null`` leaves the stored config unchanged; beside it,
+    ``memory_limit_mb`` is 422 ``memory_limit_requires_config``. A sent ``config``
+    replaces the stored one, so ``"config": {}`` clears every key except the
+    system-written ``resolved_jar_*`` ones, which keep the row's values (DATABASE.md
+    Section 7).
 
-    **Error precedence (issue #115).** Validation runs first: config-bounds
-    (``config_too_large`` / ``config_invalid_shape`` / ``config_null_value``),
-    a retired config key (``retired_config_key``), the cadence-override
-    floor/maximum/shape (``invalid_snapshot_interval``; the maximum is one year,
-    31536000 seconds, issue #4940), and the game-port range
-    (``port_out_of_range``) are 422 and are evaluated before any state gating.
-    Only then does the state gate apply: an edit that requires the server to be at
-    rest but finds it running is 409 (``server_not_stopped``). So a below-floor
-    override (or an out-of-range port) on a running server is a 422, not a 409. A
-    PATCH still carrying the retired ``backup_interval_hours`` key is
-    ``retired_config_key`` (422).
+    **Error precedence.** Validation runs first: config-bounds (``config_too_large`` /
+    ``config_invalid_shape`` / ``config_null_value``), a retired config key
+    (``retired_config_key``), the cadence-override floor/maximum/shape
+    (``invalid_snapshot_interval``; the maximum is one year, 31536000 seconds), and the
+    game-port range (``port_out_of_range``) are 422 and are evaluated before any state
+    gating. Only then does the state gate apply: an edit that requires the server to be
+    at rest but finds it running is 409 (``server_not_stopped``). So a below-floor
+    override (or an out-of-range port) on a running server is a 422, not a 409. A PATCH
+    still carrying the retired ``backup_interval_hours`` key is ``retired_config_key``
+    (422).
 
-    **Cadence-knob split (issue #115).** A config update that touches only the
+    **Cadence-knob split.** A config update that touches only the
     operationally-safe ``snapshot_interval_seconds`` key bypasses the at-rest gate
     and is accepted while the server runs; the snapshot scheduler picks up the new
     value on its next tick. Any other config change — a name change, or a
     game-port change — keeps the at-rest requirement.
 
-    **Game port (issue #311).** A new ``game_port`` is at rest only, validated
-    like create (422 ``port_out_of_range`` / 409 ``port_taken``), and rewrites
-    ``server-port`` in the at-rest ``server.properties`` so the DB and bind port
-    stay in sync. The rewrite preserves every other key in the file, so a server
-    with no ``server.properties`` at all is refused with 409
-    ``server_properties_missing`` before the commit (issue #2623) — republishing a
-    port-only file would drop ``rcon.password`` and leave the control plane unable
-    to quiesce, stop, query, or send commands to the server. If the file vanishes
-    after that check, the deferred write answers the same 409 over a committed
-    port change, which is audited as a success (issue #3448). A storage failure
-    during the rewrite itself is 503 ``seed_failed``; that write is deferred to
-    after the commit (#1705), so the row carries the new port while the file may
-    not.
+    **Game port.** A new ``game_port`` is at rest only, validated like create (422
+    ``port_out_of_range`` / 409 ``port_taken``), and rewrites ``server-port`` in the
+    at-rest ``server.properties`` so the DB and bind port stay in sync. The rewrite
+    preserves every other key in the file, so a server with no ``server.properties`` at
+    all is refused with 409 ``server_properties_missing`` before the commit —
+    republishing a port-only file would drop ``rcon.password`` and leave the control
+    plane unable to quiesce, stop, query, or send commands to the server. If the file
+    vanishes after that check, the deferred write answers the same 409 over a committed
+    port change, which is audited as a success. A storage failure during the rewrite
+    itself is 503 ``seed_failed``; that write is deferred to after the commit, so the
+    row carries the new port while the file may not.
 
-    **Size (issue #5125).** The Worker reads at most 4 MiB of
-    ``server.properties`` at start. An edit whose rewrite would leave the file
-    past that, as written or once the next start writes its port and RCON
-    settings over it (before and after the file's other lines, with a
-    43-character password), is 413
-    ``file_too_large``, before the commit, so nothing changes. It is measured
-    with the new port for a port change. A store outage on that read, before
-    the commit, is 503 ``storage_unavailable``, with nothing changed.
+    **Size.** The Worker reads at most 4 MiB of ``server.properties`` at start. An edit
+    whose rewrite would leave the file past that, as written or once the next start
+    writes its port and RCON settings over it (before and after the file's other lines,
+    with a 43-character password), is 413 ``file_too_large``, before the commit, so
+    nothing changes. It is measured with the new port for a port change. A store outage
+    on that read, before the commit, is 503 ``storage_unavailable``, with nothing
+    changed.
 
-    **Platform keys (issue #5128).** Java 7 and 8 read some crafted lines of
+    **Platform keys.** Java 7 and 8 read some crafted lines of
     ``server.properties`` otherwise than later Javas do, so rewriting or
     removing an override's line can change which line they read as a key the
     platform manages. An edit whose rewrite would leave a file that a Java the
@@ -1689,19 +1654,18 @@ async def update_server(
     ``platform_managed_key`` naming the key, before the commit, so nothing
     changes. The files API repairs such a file.
 
-    **Repair (issue #2825).** On a server at rest that no Worker holds, an edit
-    rewrites ``server.properties`` to what the row says for what the edit
-    carries, wherever the file says otherwise, changed or not: a ``game_port``
-    or a ``config`` the tracked port, and a ``config`` the overrides when it
-    changes them or equals the stored config. A ``config`` that changes only
-    other keys, such as the memory limit, leaves the file's overrides alone.
-    So re-sending the request that answered 503 ``seed_failed`` writes what it
-    did not, unless a ``config`` edit in between changed only such other keys:
-    the re-sent ``config`` then neither changes the overrides nor equals the
-    stored config, so it writes no overrides into ``server.properties``, though
-    it still commits and undoes that edit. Send the stored config then. An
-    override the failed request removed stays in the file, where the files API
-    can remove it.
+    **Repair.** On a server at rest that no Worker holds, an edit rewrites
+    ``server.properties`` to what the row says for what the edit carries, wherever the
+    file says otherwise, changed or not: a ``game_port`` or a ``config`` the tracked
+    port, and a ``config`` the overrides when it changes them or equals the stored
+    config. A ``config`` that changes only other keys, such as the memory limit, leaves
+    the file's overrides alone. So re-sending the request that answered 503
+    ``seed_failed`` writes what it did not, unless a ``config`` edit in between changed
+    only such other keys: the re-sent ``config`` then neither changes the overrides nor
+    equals the stored config, so it writes no overrides into ``server.properties``,
+    though it still commits and undoes that edit. Send the stored config then. An
+    override the failed request removed stays in the file, where the files API can
+    remove it.
     """
 
     authorized = authz.auth_user
@@ -1856,7 +1820,7 @@ async def read_server_worker(
     ],
     use_case: Annotated[ReadServerWorker, Depends(get_read_server_worker)],
 ) -> ServerWorkerBody:
-    """The Worker the server is pinned to, or `null` for automatic (issue #4096).
+    """The Worker the server is pinned to, or `null` for automatic.
 
     Needs `server:read` and `worker:manage`, which only the platform-admin flag
     gives: a member without it gets 403 naming the permission it lacks. A
@@ -1894,7 +1858,7 @@ async def set_server_worker(
     use_case: Annotated[SetServerWorker, Depends(get_set_server_worker)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> ServerWorkerBody:
-    """Pin the server to a Worker, or back to automatic with `null` (issue #4096).
+    """Pin the server to a Worker, or back to automatic with `null`.
 
     A pinned server is placed only on that Worker: a start it cannot take is
     409 `pinned_worker_unavailable`, with `worker_state` `not_connected`,
@@ -2175,14 +2139,15 @@ async def release_server_without_snapshot(
         EnabledBackupSchedules, Depends(get_enabled_backup_schedules)
     ],
 ) -> ServerResponse:
-    """Release a server its Worker holds after refusing the final snapshot (#4055).
+    """Release a server its Worker holds after refusing the final snapshot.
 
     Or one whose final snapshot keeps meeting the end of the Worker's session
-    (``final_snapshot_failure`` = ``session_ended``, #4007).
+    (``final_snapshot_failure`` = ``session_ended``).
 
-    Not a ``/stop`` parameter: ``force`` means "kill now" only, and this gives up
-    the progression since the last snapshot, so it has its own route, audit
-    operation and confirmation. It sends the Worker nothing.
+    Not a ``/stop`` parameter: ``force`` only cuts the shutdown short (it skips the
+    flush and the RCON stop), while this gives up the progression since the last
+    snapshot, so it has its own route, audit operation and confirmation. It sends the
+    Worker nothing.
     """
 
     try:
@@ -2300,17 +2265,16 @@ async def send_server_command(
 class AdminServerResponse(BaseModel):
     """What a platform admin sees of a server: enough to stop and delete it.
 
-    ``name`` identifies the server to the admin and is the delete's typed
-    confirmation. The two states and ``worker_assigned`` decide whether a stop or
-    a delete applies: a delete needs the server at rest (``desired_state``
-    ``stopped``, ``observed_state`` stopped, crashed or unknown) with no Worker
-    still holding it, and under a stopped intent a stop applies only while one
-    does. ``final_snapshot_refusal`` is the member read's: it says a refused
-    final snapshot holds the server, so a stop that finds its Worker gone is
-    worded as one that releases nothing (#4344). ``working_set_torn_worker_id``
-    names the Worker that holds the server's working set torn, which holds the
-    server until the admin clears it (#3204). Nothing of the server's content
-    (configuration, join address, crash detail, backups) is here.
+    ``name`` identifies the server to the admin and is the delete's typed confirmation.
+    The two states and ``worker_assigned`` decide whether a stop or a delete applies: a
+    delete needs the server at rest (``desired_state`` ``stopped``, ``observed_state``
+    stopped, crashed or unknown) with no Worker still holding it, and under a stopped
+    intent a stop applies only while one does. ``final_snapshot_refusal`` is the member
+    read's: it says a refused final snapshot holds the server, so a stop that finds its
+    Worker gone is worded as one that releases nothing. ``working_set_torn_worker_id``
+    names the Worker that holds the server's working set torn, which holds the server
+    until the admin clears it. Nothing of the server's content (configuration, join
+    address, crash detail, backups) is here.
     """
 
     id: str
@@ -2348,7 +2312,7 @@ async def admin_list_servers(
     _admin: Annotated[User, Depends(require_platform_admin)],
     use_case: Annotated[ListServers, Depends(get_list_servers)],
 ) -> list[AdminServerResponse]:
-    """List a community's servers for a platform admin, member or not (#3275).
+    """List a community's servers for a platform admin, member or not.
 
     A read, so it records no audit event, like the other admin reads.
     """
@@ -2358,7 +2322,7 @@ async def admin_list_servers(
 
 
 class AdminServerStatisticsResponse(BaseModel):
-    """The servers across every community, for the admin Overview (#4805).
+    """The servers across every community, for the admin Overview.
 
     ``running`` counts the servers whose observed state is ``running``: what the
     Workers reported, not the placement load.
@@ -2372,7 +2336,7 @@ async def admin_server_statistics(
     _admin: Annotated[User, Depends(require_platform_admin)],
     use_case: Annotated[CountRunningServers, Depends(get_count_running_servers)],
 ) -> AdminServerStatisticsResponse:
-    """Count the servers observed running, in every community (#4805).
+    """Count the servers observed running, in every community.
 
     A read, so it records no audit event, like the other admin reads.
     """
@@ -2388,7 +2352,7 @@ async def admin_stop_server(
     use_case: Annotated[StopServer, Depends(get_stop_server)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> AdminServerResponse:
-    """Stop a community's server for a platform admin, member or not (#3275).
+    """Stop a community's server for a platform admin, member or not.
 
     The member route's graceful stop, with its answers and its stop budget: one
     server per request, recorded as ``server:admin_stop``.
@@ -2417,7 +2381,7 @@ async def admin_delete_server(
     use_case: Annotated[DeleteServer, Depends(get_delete_server)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> None:
-    """Delete a community's server for a platform admin, member or not (#3275).
+    """Delete a community's server for a platform admin, member or not.
 
     The member route's ``DeleteServer``, so the at-rest check and the storage
     retention of STORAGE.md Section 2.1 apply unchanged; recorded as
@@ -2452,7 +2416,7 @@ async def admin_clear_torn_working_set(
     use_case: Annotated[ClearTornWorkingSet, Depends(get_clear_torn_working_set)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> None:
-    """Clear the mark that holds a server whose working set is torn (#3204).
+    """Clear the mark that holds a server whose working set is torn.
 
     For a platform admin, member or not, once the set is recovered (STORAGE.md
     Section 4.7). Idempotent; recorded as ``server:admin_clear_torn_working_set``.
