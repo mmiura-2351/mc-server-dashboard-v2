@@ -55,11 +55,12 @@ Divergence matrix (per candidate, after a grace window has lapsed):
   cannot tell). Connected Worker -> redispatch the stop. Disconnected Worker ->
   clear the assignment (DB-only).
 - ``desired=stopped``, observed ``stopping``, still assigned (a stop that failed
-  after the Worker emitted ``stopping``, with no later report). The same split as
-  ``unknown``: a redispatched stop retries the stop for real, and the disconnected
-  leg also converges ``observed`` to ``unknown``, so the released row is at rest.
-  Until then file, backup, restore and delete are all refused. ``starting`` under a
-  stop intent is excluded: that launch settles into ``running`` or ``crashed``.
+  after the Worker emitted ``stopping``; the Worker, which retries a stop it could
+  not confirm, has not reported yet how it ended). The same split as ``unknown``: a
+  redispatched stop retries the stop for real, and the disconnected leg also
+  converges ``observed`` to ``unknown``, so the released row is at rest. Until then
+  file, backup, restore and delete are all refused. ``starting`` under a stop intent
+  is excluded: that launch settles into ``running`` or ``crashed``.
 - Disconnected Worker -> skip (``desired=running`` side only):
   ``observed=unknown`` is expected while the Worker is gone, and the reconnect
   assignment rebuild owns that case (FR-WRK-4). For a Worker that never

@@ -254,7 +254,8 @@ class FleetControlPlaneAdapter(ControlPlane):
         # A snapshot gets its own (longer) command budget for the same reason: the
         # dispatch must span a full working-set upload. A stop holds the assignment
         # until its final snapshot settles, and a dispatch that times out sooner keeps
-        # that hold until the late answer arrives. ``None`` keeps the default.
+        # that hold until a late answer releases it or, after its grace, the reconciler
+        # does. ``None`` keeps the default.
         self._snapshot_timeout_seconds = snapshot_timeout_seconds
         # The graceful-stop command's worker round-trip gets its own (longer) command
         # budget: the worker's save and its escalation to a kill can outlast the general
@@ -299,9 +300,9 @@ class FleetControlPlaneAdapter(ControlPlane):
         ]
         if pinned_worker_id is not None:
             # A pinned server is placed only on its Worker, decided in this same section
-            # so the pin cannot reopen that race. The candidate list is read first: the
-            # registry lookup below reads the clock again, so it only names why the pin
-            # is not a candidate.
+            # so the pin cannot reopen the oversubscription above. The candidate list is
+            # read first: the registry lookup below reads the clock again, so it only
+            # names why the pin is not a candidate.
             pin = _fleet_worker(pinned_worker_id)
             candidates = [c for c in candidates if c.worker_id == pin]
             if not candidates:

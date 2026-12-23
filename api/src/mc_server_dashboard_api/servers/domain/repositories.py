@@ -731,8 +731,8 @@ class ServerRepository(abc.ABC):
           on its own under a stop intent; ``crashed`` is terminal, so no further report
           follows);
         - ``desired=stopped``, ``observed=stopping``, still assigned (a stop that
-          failed after the Worker emitted ``stopping``, with no later report, as when
-          the Worker is gone or its stream is down).
+          failed after the Worker emitted ``stopping``; the Worker, which retries a
+          stop it could not confirm, has not reported yet how it ended).
 
         The remaining observed states under a stopped intent are deliberately NOT
         candidates:
