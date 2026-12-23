@@ -1110,14 +1110,17 @@ describe("ServerFilesTab operations", () => {
   );
 
   // A dialog opened in plugins/ acts on plugins/a.yml after a Back to the
-  // root, which shows another a.yml and clears the selection.
-  const rowMenu = (item: keyof typeof en) => {
+  // root, which shows another a.yml and clears the selection. The menu, whose
+  // items read the folder shown, closes.
+  const openRowMenu = () =>
     fireEvent.contextMenu(
       screen
         .getByRole("checkbox", { name: "a.yml" })
         .closest("li") as HTMLElement,
       { clientX: 100, clientY: 200 },
     );
+  const rowMenu = (item: keyof typeof en) => {
+    openRowMenu();
     fireEvent.click(screen.getByRole("menuitem", { name: t(item) }));
   };
   const selectA = () =>
@@ -1137,6 +1140,12 @@ describe("ServerFilesTab operations", () => {
       body: JSON.stringify({ from: "plugins/a.yml", to }),
     });
   it.each<[string, () => unknown, () => void, () => void]>([
+    [
+      "the row menu",
+      openRowMenu,
+      () => {},
+      () => expect(screen.queryByRole("menu")).toBeNull(),
+    ],
     [
       "the row delete",
       () => rowMenu("files.contextMenu.delete"),

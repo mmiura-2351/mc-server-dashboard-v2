@@ -1991,6 +1991,13 @@ function Listing({
     x: number;
     y: number;
   } | null>(null);
+  // A Back or Forward closes the menu: its items act on the folder shown, and
+  // the row it was opened on is not in the next one.
+  const [menuDir, setMenuDir] = useState(dir);
+  if (menuDir !== dir) {
+    setMenuDir(dir);
+    setContextMenu(null);
+  }
 
   const remove = useMutation({
     mutationFn: (path: string) =>
