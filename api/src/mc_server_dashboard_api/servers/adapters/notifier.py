@@ -1,12 +1,12 @@
-"""Bind the servers ``ServerNotifier`` Port to the fleet real-time bus (#1838).
+"""Bind the servers ``ServerNotifier`` Port to the fleet real-time bus.
 
 The servers application layer publishes operator notifications through the
-``ServerNotifier`` Port; this adapter fulfils it by translating each notice into
-the canonical ``NOTIFICATION`` payload (``notification_event``, issue #1836) and
-publishing it on the fleet ``RealTimeEvents`` bus — the same in-process bus the
-gRPC session relays Worker events onto. The cross-context import lives here at
-the edge (adapters may reach into another context; the domain/application may
-not), mirroring ``FleetControlPlaneAdapter``.
+``ServerNotifier`` Port; this adapter fulfils it by translating each notice into the
+canonical ``NOTIFICATION`` payload (``notification_event``) and publishing it on the
+fleet ``RealTimeEvents`` bus — the same in-process bus the gRPC session relays Worker
+events onto. The cross-context import lives here at the edge (adapters may reach into
+another context; the domain/application may not), mirroring
+``FleetControlPlaneAdapter``.
 """
 
 from __future__ import annotations

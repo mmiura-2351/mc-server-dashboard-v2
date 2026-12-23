@@ -122,7 +122,7 @@ def _to_server(row: ServerModel) -> Server:
 
 
 def _to_working_set_condition(row: ServerModel) -> WorkingSetCondition | None:
-    """The row's working-set condition (issue #900), or ``None``.
+    """The row's working-set condition, or ``None``.
 
     A refusal that named no files, as a corrupt set's does, has no
     ``working_set_missing_regions``.
@@ -150,8 +150,8 @@ def _to_working_set_condition(row: ServerModel) -> WorkingSetCondition | None:
 def _working_set_condition_columns(
     condition: WorkingSetCondition | None,
 ) -> dict[str, Any]:
-    """The two columns of a working-set condition (issue #900): the reason, and
-    what the refusal named of the lost region files, if it named any."""
+    """The two columns of a working-set condition: the reason, and what the refusal
+    named of the lost region files, if it named any."""
 
     if condition is None:
         return {"working_set_condition": None, "working_set_missing_regions": None}
@@ -165,7 +165,7 @@ def _working_set_condition_columns(
 
 
 def _failure_columns(failure: FinalSnapshotFailure | None) -> dict[str, Any]:
-    """The two columns of a recorded final-snapshot failure (issue #3977)."""
+    """The two columns of a recorded final-snapshot failure."""
 
     return {
         "final_snapshot_failure": None if failure is None else failure.reason,
@@ -176,7 +176,7 @@ def _failure_columns(failure: FinalSnapshotFailure | None) -> dict[str, Any]:
 
 
 def _failure_payload(failure: FinalSnapshotFailure | None) -> dict[str, object]:
-    """What a status frame says of the same record (issue #3977)."""
+    """What a status frame says of the same record."""
 
     return {
         "final_snapshot_failure": None if failure is None else failure.reason,
@@ -189,16 +189,15 @@ def _failure_payload(failure: FinalSnapshotFailure | None) -> dict[str, object]:
 class StatusEventsNotWiredError(RuntimeError):
     """A state write is about to commit with no bus to publish it on.
 
-    An observed-state write, a ``desired_state`` change (issue #3428), a
-    change of the assignment (issue #3818), a server's creation or deletion
-    (issue #3308), a write of its backup retention policy (issue #4169), the
-    end of its creation (issue #4068), or a write of one of its backup
-    schedules (issue #4167).
+    An observed-state write, a ``desired_state`` change, a change of the assignment, a
+    server's creation or deletion, the end of its creation, a write of its backup
+    retention policy or of one of its backup schedules, or a write of its final-snapshot
+    refusal or failure, its working-set condition or its torn mark.
 
-    A programming error at the composition root, not a runtime condition: the
-    owner of the commit was built without the real-time event bus, so the
-    write would land and leave every connected client on the old state (issue
-    #3212). Raised before the commit, so nothing is made durable silently.
+    A programming error at the composition root, not a runtime condition: the owner of
+    the commit was built without the real-time event bus, so the write would land and
+    leave every connected client on the old state. Raised before the commit, so nothing
+    is made durable silently.
     """
 
 
@@ -207,9 +206,9 @@ def require_status_events_wired(
 ) -> None:
     """Refuse to commit staged status events that nobody could publish.
 
-    Called right before the commit by :func:`commit_and_publish`. An owner that
-    writes neither observed nor desired state stages nothing and needs no bus;
-    one that does must have been given a bus — a real one with no subscribers
+    Called right before the commit by :func:`commit_and_publish`. An owner that makes
+    none of the writes :class:`StatusEventsNotWiredError` lists stages nothing and needs
+    no bus; one that does must have been given a bus — a real one with no subscribers
     where none are wanted.
     """
 
@@ -236,22 +235,20 @@ async def commit_and_publish(
     ``publish`` neither blocks nor awaits a subscriber, so no transaction and
     no caller is held up by it.
 
-    The publish turns of the servers written are held from just before the
-    commit until their events are published (issue #3307), so two writes of
-    one server publish in commit order, whichever commit returns first. Every
-    write that stages a server's event has locked its row (an UPDATE or DELETE
-    that matched it, ``FOR UPDATE``, or the ``FOR NO KEY UPDATE`` of
-    :meth:`SqlAlchemyServerRepository.lock`; a new row is seen by no other
-    writer before its commit), so a later writer of that server stages it, and
-    asks for its turn, only after this commit has landed in the database, when
-    this committer holds the turn already. One exception is a backup
-    schedule write that the server's deletion commits ahead of (issue #4167):
-    its lock matches no row, and it stages its ``{has_enabled_backup_schedule}``
-    frame anyway. No later writer of that server remains to order it against.
-    The community events relay drops the frame when its membership lookup
-    finds no row; a socket that cached the server as a member still delivers
-    it, and the dashboard answers a frame for a server not in its list with
-    one list refetch. Nothing is staged: a plain commit.
+    The publish turns of the servers written are held from just before the commit until
+    their events are published, so two writes of one server publish in commit order,
+    whichever commit returns first. Every write that stages a server's event has locked
+    its row (an UPDATE or DELETE that matched it, ``FOR UPDATE``, or the ``FOR NO KEY
+    UPDATE`` of :meth:`SqlAlchemyServerRepository.lock`; a new row is seen by no other
+    writer before its commit), so a later writer of that server stages it, and asks for
+    its turn, only after this commit has landed in the database, when this committer
+    holds the turn already. One exception is a backup schedule write that the server's
+    deletion commits ahead of: its lock matches no row, and it stages its
+    ``{has_enabled_backup_schedule}`` frame anyway. No later writer of that server
+    remains to order it against. The community events relay drops the frame when its
+    membership lookup finds no row; a socket that cached the server as a member still
+    delivers it, and the dashboard answers a frame for a server not in its list with one
+    list refetch. Nothing is staged: a plain commit.
 
     A commit that raises publishes nothing and leaves the events staged, for
     the rollback to discard. :func:`require_status_events_wired` refuses the
@@ -275,15 +272,10 @@ class SqlAlchemyServerRepository(ServerRepository):
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
-        # The status events of the observed-state writes, the desired-state
-        # and assignment changes, the retention writes (issue #4169), the
-        # ends of creations (issue #4068) and the backup schedule writes
-        # (issue #4167) this repository has executed and its
-        # session has not committed yet, and the server-set events of its
-        # creations and deletions (issue #3308), as (server id, event).
-        # Whoever commits the session publishes them through
-        # :func:`commit_and_publish`; a rollback hands them to nobody (issue
-        # #3212).
+        # The status events staged by the writes this repository has executed and its
+        # session has not committed yet (StatusEventsNotWiredError lists those writes),
+        # as (server id, event). Whoever commits the session publishes them through
+        # :func:`commit_and_publish`; a rollback hands them to nobody.
         self._staged_status_events: list[tuple[str, RealTimeEvent]] = []
 
     async def add(self, server: Server) -> None:
@@ -325,8 +317,8 @@ class SqlAlchemyServerRepository(ServerRepository):
                 creation_incomplete=server.creation_incomplete,
             )
         )
-        # The community stream's frame for the new server, published by whoever
-        # commits the session (issue #3308).
+        # The community stream's frame for the new server, published by whoever commits
+        # the session.
         self._staged_status_events.append(
             (
                 str(server.id.value),
@@ -379,11 +371,11 @@ class SqlAlchemyServerRepository(ServerRepository):
             .where(ServerModel.id == server.id.value)
             .values(
                 name=server.name.value,
-                # The system JAR keys are left as the row holds them when this
-                # runs (issue #4801): a start records its delivered JAR outside
-                # the edit's lock, between its read and this write. A key the row
-                # lacks reads SQL NULL, which ``jsonb_strip_nulls`` drops; the
-                # keys hold strings only, so it drops nothing else.
+                # The system JAR keys are left as the row holds them when this runs: a
+                # start records its delivered JAR outside the edit's lock, between its
+                # read and this write. A key the row lacks reads SQL NULL, which
+                # ``jsonb_strip_nulls`` drops; the keys hold strings only, so it drops
+                # nothing else.
                 config=literal(
                     {
                         key: value
@@ -402,16 +394,15 @@ class SqlAlchemyServerRepository(ServerRepository):
                         )
                     )
                 ),
-                # Persist the (possibly changed) game port (issue #311); a no-op
-                # write for name/config-only edits that leave it unchanged. The
-                # deployment-wide UNIQUE(game_port) backstops a concurrent racer.
+                # Persist the (possibly changed) game port; a no-op write for
+                # name/config-only edits that leave it unchanged. The deployment-wide
+                # UNIQUE(game_port) backstops a concurrent racer.
                 game_port=server.game_port,
-                # Persist the (possibly allocated/released) Bedrock port (issue
-                # #1541); a no-op write when unchanged. UNIQUE(bedrock_port)
-                # backstops a concurrent racer.
+                # Persist the (possibly allocated/released) Bedrock port; a no-op write
+                # when unchanged. UNIQUE(bedrock_port) backstops a concurrent racer.
                 bedrock_port=server.bedrock_port,
-                # Persist the (possibly renamed) slug (issue #955); a no-op write
-                # for non-slug edits. The deployment-wide UNIQUE(slug) backstops.
+                # Persist the (possibly renamed) slug; a no-op write for non-slug edits.
+                # The deployment-wide UNIQUE(slug) backstops.
                 slug=server.slug,
                 updated_at=server.updated_at,
             )
@@ -434,28 +425,26 @@ class SqlAlchemyServerRepository(ServerRepository):
         *,
         only_if_unset: bool = False,
     ) -> bool:
-        # A narrow single-column write (issue #1841): the retention policy is
-        # deliberately not part of update() so a concurrent name/config edit
-        # built from a stale entity can never clobber it. A missing id matches
-        # no row — a harmless no-op.
+        # A narrow single-column write: the retention policy is deliberately not part of
+        # update() so a concurrent name/config edit built from a stale entity can never
+        # clobber it. A missing id matches no row — a harmless no-op.
         stmt = (
             update(ServerModel)
             .where(ServerModel.id == server_id.value)
             .values(backup_retention=retention)
         )
         if only_if_unset:
-            # No policy is a SQL NULL or a JSON null: the JSONB column binds
-            # None as JSON null, so the rows the API wrote hold that (#4168).
+            # No policy is a SQL NULL or a JSON null: the JSONB column binds None as
+            # JSON null, so the rows the API wrote hold that.
             stmt = stmt.where(
                 func.coalesce(func.jsonb_typeof(ServerModel.backup_retention), "null")
                 == "null"
             )
         result = await self._session.execute(stmt)
         written = cast("CursorResult[Any]", result).rowcount == 1
-        # The frame that tells live subscribers the policy (issue #4169),
-        # published by whoever commits the session. Every write announces it,
-        # one that rewrites the policy the row holds too: the frame is an
-        # idempotent set.
+        # The frame that tells live subscribers the policy, published by whoever commits
+        # the session. Every write announces it, one that rewrites the policy the row
+        # holds too: the frame is an idempotent set.
         if written:
             self._staged_status_events.append(
                 (
@@ -471,8 +460,8 @@ class SqlAlchemyServerRepository(ServerRepository):
     async def update_pinned_worker(
         self, server_id: ServerId, worker_id: WorkerId | None
     ) -> None:
-        # A narrow single-column write, as update_backup_retention is, and
-        # staging no status frame (issue #4096).
+        # A narrow single-column write, as update_backup_retention is, and staging no
+        # status frame.
         await self._session.execute(
             update(ServerModel)
             .where(ServerModel.id == server_id.value)
@@ -492,9 +481,8 @@ class SqlAlchemyServerRepository(ServerRepository):
             .values(creation_incomplete=False)
         )
         result = await self._session.execute(stmt)
-        # The frame that tells live subscribers the creation ended (issue
-        # #4068), published by whoever commits the session: a list read during
-        # the creation showed the flag set.
+        # The frame that tells live subscribers the creation ended, published by whoever
+        # commits the session: a list read during the creation showed the flag set.
         if cast("CursorResult[Any]", result).rowcount == 1:
             self._staged_status_events.append(
                 (
@@ -555,12 +543,11 @@ class SqlAlchemyServerRepository(ServerRepository):
         expected_assigned_worker_id: WorkerId | None,
         write_config: bool = False,
     ) -> bool:
-        # Compare-and-set: the WHERE clause carries the desired state and the
-        # assignment the caller read, so a concurrent transition that already
-        # moved either matches no row and returns rowcount 0 (the lost-race
-        # signal). IS NOT DISTINCT FROM lets an expected NULL (a start, which
-        # requires that nothing has placed the server yet) match only NULL
-        # (issue #3792).
+        # Compare-and-set: the WHERE clause carries the desired state and the assignment
+        # the caller read, so a concurrent transition that already moved either matches
+        # no row and returns rowcount 0 (the lost-race signal). IS NOT DISTINCT FROM
+        # lets an expected NULL (a start, which requires that nothing has placed the
+        # server yet) match only NULL.
         values: dict[str, Any] = {
             "desired_state": server.desired_state.value,
             "assigned_worker_id": (
@@ -571,17 +558,16 @@ class SqlAlchemyServerRepository(ServerRepository):
             "updated_at": server.updated_at,
         }
         if write_config:
-            # A start's resolved-JAR reference (issue #118) lands atomically with
-            # its flip. No other transition owns the config: writing back the one
-            # it read would undo an edit committed since (issue #3792).
+            # A start's resolved-JAR reference lands atomically with its flip. No other
+            # transition owns the config: writing back the one it read would undo an
+            # edit committed since.
             values["config"] = server.config
         if server.assigned_worker_id != expected_assigned_worker_id:
-            # A placement owes the Worker its hydrate, and a release owes nothing
-            # (issue #3890). Written only where the assignment changes, so a
-            # transition built from a stale read cannot restore a mark a hydrate
-            # has cleared since.
+            # A placement owes the Worker its hydrate, and a release owes nothing.
+            # Written only where the assignment changes, so a transition built from a
+            # stale read cannot restore a mark a hydrate has cleared since.
             values["awaiting_hydrate"] = server.assigned_worker_id is not None
-            # A refusal is about the assignment it was answered under (#4054).
+            # A refusal is about the assignment it was answered under.
             values["final_snapshot_refusal"] = None
         stmt = (
             update(ServerModel)
@@ -600,13 +586,12 @@ class SqlAlchemyServerRepository(ServerRepository):
         # An UPDATE returns a CursorResult, whose rowcount is the matched count;
         # the compare-and-set matched a row iff it equals 1 (the lost race is 0).
         applied = cast("CursorResult[Any]", result).rowcount == 1
-        # The one place ``desired_state`` changes (issue #3428), and where a
-        # start places a server and a failed one is undone (issue #3818): stage
-        # the frame that tells live subscribers what changed, published by
-        # whoever commits the session, like an observed-state write's. The
-        # compare-and-set matched ``expected_*``, so they are the row's values
-        # before the write. A write that changes neither (a restart) has
-        # nothing to announce.
+        # The one place ``desired_state`` changes, and where a start places a server and
+        # a failed one is undone: stage the frame that tells live subscribers what
+        # changed, published by whoever commits the session, like an observed-state
+        # write's. The compare-and-set matched ``expected_*``, so they are the row's
+        # values before the write. A write that changes neither (a restart) has nothing
+        # to announce.
         payload: dict[str, object] = {}
         if server.desired_state is not expected_from:
             payload["desired_state"] = server.desired_state.value
@@ -641,43 +626,40 @@ class SqlAlchemyServerRepository(ServerRepository):
         retry: bool = False,
     ) -> bool:
         values: dict[str, Any] = {}
-        # On a CONFIRMED stop, clear the assignment in the same write so a later
-        # start can re-place under the unassigned-only CAS (issue #206).
+        # On a CONFIRMED stop, clear the assignment in the same write so a later start
+        # can re-place under the unassigned-only CAS.
         if unassign:
             values["assigned_worker_id"] = None
             values["final_snapshot_refusal"] = None
-        # A release owes no hydrate, and a running instance's working set is the
-        # one its snapshots will capture, whatever the store holds (issue #3890).
-        # A report is stamped as it reaches the API, so one residue is accepted (r2
-        # review, question 3): the Worker's event channel outlives a session, and a
-        # ``running`` queued while it was disconnected, for an instance that has
-        # ended since, is delivered after the reconnect, ahead of its terminal
-        # event. It clears the mark of a placement on that Worker only if the
-        # placement commits between the registration and the drain of that
-        # queue, a window of milliseconds.
+        # A release owes no hydrate, and a running instance's working set is the one its
+        # snapshots will capture, whatever the store holds. A report is stamped as it
+        # reaches the API, so one residue is accepted: the Worker's event channel
+        # outlives a session, and a ``running`` queued while it was disconnected, for an
+        # instance that has ended since, is delivered after the reconnect, ahead of its
+        # terminal event. It clears the mark of a placement on that Worker only if the
+        # placement commits between the registration and the drain of that queue, a
+        # window of milliseconds.
         if unassign or observed_state is ObservedState.RUNNING:
             values["awaiting_hydrate"] = False
-        # The server has started since that snapshot failed (issue #3977).
+        # The server has started since that snapshot failed.
         if observed_state is ObservedState.RUNNING:
             values |= _failure_columns(None)
-        # Monotonic guard (issue #216): drop a write stamped no later than the row's
-        # current observed_at, so a stale convergence write (stop SERVER_NOT_FOUND,
+        # Monotonic guard: drop a write stamped no later than the row's current
+        # observed_at, so a stale convergence write (stop SERVER_NOT_FOUND,
         # redispatch_start INVALID_STATE) cannot clobber a fresher StatusChange that
         # already landed. All observed-state writers stamp the API clock: a Worker
-        # report with the instant the API read it (issue #4118), a convergence of
-        # the Worker's answer with the instant the API read that answer (issue
-        # #4117), a kept placement's ``unknown`` with the placement's own stamp
-        # (issue #3890), a disconnect's bulk ``unknown`` with the session's end,
-        # and any other write as it is made. A never-observed row has observed_at
-        # IS NULL and must still accept its first write. Strict ``<`` (not ``<=``)
-        # is right here: observed_at is timestamptz with microsecond resolution and
-        # every writer uses the same API clock, so equal timestamps mean a genuine
+        # report with the instant the API read it, a convergence of the Worker's answer
+        # with the instant the API read that answer, a kept placement's ``unknown`` with
+        # the placement's own stamp, a disconnect's bulk ``unknown`` with the session's
+        # end, and any other write as it is made. A never-observed row has observed_at
+        # IS NULL and must still accept its first write. Strict ``<`` (not ``<=``) is
+        # right here: observed_at is timestamptz with microsecond resolution and every
+        # writer uses the same API clock, so equal timestamps mean a genuine
         # same-instant duplicate that is safe to drop. A retry is the exception: it
-        # carries its first attempt's stamp, and that attempt may have committed
-        # with its answer lost (issue #4062), so a row at that very stamp holds the
-        # attempt's own write, which the retry makes again. The guard and the
-        # unassign live in one UPDATE, so a stale write's unassign decision is
-        # dropped atomically with the state write.
+        # carries its first attempt's stamp, and that attempt may have committed with
+        # its answer lost, so a row at that very stamp holds the attempt's own write,
+        # which the retry makes again. The guard and the unassign live in one UPDATE, so
+        # a stale write's unassign decision is dropped atomically with the state write.
         conditions = [
             ServerModel.id == server_id.value,
             or_(
@@ -687,16 +669,15 @@ class SqlAlchemyServerRepository(ServerRepository):
                 else ServerModel.observed_at < observed_at,
             ),
         ]
-        # Ownership condition (issue #1708), mirroring
-        # clear_assignment_after_final_snapshot's guard: when the caller asserts
-        # the reporting worker, the write lands only while that worker is STILL
-        # the assigned one — an unassigned row never matches. This closes the
-        # sink's read-then-write race (a reassignment committing between its
-        # ownership snapshot and this UPDATE) atomically, where the snapshot
-        # check alone cannot.
+        # Ownership condition, mirroring clear_assignment_after_final_snapshot's guard:
+        # when the caller asserts the reporting worker, the write lands only while that
+        # worker is STILL the assigned one — an unassigned row never matches. This
+        # closes the sink's read-then-write race (a reassignment committing between its
+        # ownership snapshot and this UPDATE) atomically, where the snapshot check alone
+        # cannot.
         if expected_worker is not None:
             conditions.append(ServerModel.assigned_worker_id == expected_worker.value)
-        # An unassign is a release, which needs a stopped intent (issue #3766), as
+        # An unassign is a release, which needs a stopped intent, as
         # clear_assignment_after_final_snapshot's guard does.
         if unassign:
             conditions.append(ServerModel.desired_state == DesiredState.STOPPED.value)
@@ -710,10 +691,10 @@ class SqlAlchemyServerRepository(ServerRepository):
             emitted_at=emitted_at,
             retry=retry,
         )
-        # Report whether the guard accepted the write (one row written) so a
-        # convergence caller can keep its returned entity honest (issue #292):
-        # when the guard drops the write (0 rows; a same-instant or fresher write
-        # already landed) the caller must not optimistically mutate the entity.
+        # Report whether the guard accepted the write (one row written) so a convergence
+        # caller can keep its returned entity honest: when the guard drops the write (0
+        # rows; a same-instant or fresher write already landed) the caller must not
+        # optimistically mutate the entity.
         return written == 1
 
     async def _write_observed_state(
@@ -730,40 +711,36 @@ class SqlAlchemyServerRepository(ServerRepository):
     ) -> int:
         """Write ``observed_state`` to the rows matching ``conditions``; stage frames.
 
-        The one place the column is updated (issue #3212), so that every change
-        of it reaches live subscribers: each written row whose state changed
-        stages a status event, published by whoever commits the session
-        (:func:`commit_and_publish`). ``values`` are further columns set in
-        the same UPDATE; a release among them (``assigned_worker_id``) rides the
-        row's frame too (issue #3818), with the refusal it clears (issue #4054),
-        and so does a failed final snapshot it clears (issue #3977).
-        Returns the number of rows written.
+        The one place the column is updated, so that every change of it reaches live
+        subscribers: each written row whose state changed stages a status event,
+        published by whoever commits the session (:func:`commit_and_publish`).
+        ``values`` are further columns set in the same UPDATE; a release among them
+        (``assigned_worker_id``) rides the row's frame too, with the refusal it clears,
+        and so does a failed final snapshot it clears. Returns the number of rows
+        written.
 
-        The rows are locked and read first because the previous state and
-        assignment decide whether there is anything to announce, and an UPDATE
-        cannot return them.
-        ``FOR UPDATE`` re-evaluates ``conditions`` against the latest committed
-        row version once the lock is granted, so the guards a caller passes are
-        as atomic as they were inside a single UPDATE, and the row cannot move
-        between the read and the write.
+        The rows are locked and read first because the previous state and assignment
+        decide whether there is anything to announce, and an UPDATE cannot return them.
+        ``FOR UPDATE`` re-evaluates ``conditions`` against the latest committed row
+        version once the lock is granted, so the guards a caller passes are as atomic as
+        inside a single UPDATE, and the row cannot move between the read and the write.
 
-        A row already at ``observed_state`` stages no state unless the write
-        carries a ``detail`` or ``reason``: the frame would tell a subscriber
-        nothing it does not hold. That keeps the bulk invalidations quiet for
-        rows they do not change, while a Worker report that explains itself is
-        always relayed. A release of such a row stages the release alone: the
-        assignment and the refusal it clears. A ``retry`` stages the state
-        anyway (issue #4062): the attempt it retries may have committed with its
-        answer lost, so the row's state may be that attempt's, whose frame no
-        subscriber received. For the same reason it stages the failed final
-        snapshot it clears even when the row holds none (issue #4314).
+        A row already at ``observed_state`` stages no state unless the write carries a
+        ``detail`` or ``reason``: the frame would tell a subscriber nothing it does not
+        hold. That keeps the bulk invalidations quiet for rows they do not change, while
+        a Worker report that explains itself is always relayed. A release of such a row
+        stages the release alone: the assignment and the refusal it clears. A ``retry``
+        stages the state anyway: the attempt it retries may have committed with its
+        answer lost, so the row's state may be that attempt's, whose frame no subscriber
+        received. For the same reason it stages the failed final snapshot it clears even
+        when the row holds none.
 
-        The same UPDATE stores the last crash (issue #3281): ``reason`` and
-        ``detail`` when ``observed_state`` is ``crashed``, NULL for every other
-        state, so the stored crash never outlives the state it explains and is
-        written or kept under exactly the guards the state is. ``detail`` is
-        bounded once (:func:`bound_status_detail`) for both the column and the
-        frame, so a page loaded later reads what a live one was told.
+        The same UPDATE stores the last crash: ``reason`` and ``detail`` when
+        ``observed_state`` is ``crashed``, NULL for every other state, so the stored
+        crash never outlives the state it explains and is written or kept under exactly
+        the guards the state is. ``detail`` is bounded once
+        (:func:`bound_status_detail`) for both the column and the frame, so a page
+        loaded later reads what a live one was told.
         """
 
         detail = bound_status_detail(detail)
@@ -858,13 +835,13 @@ class SqlAlchemyServerRepository(ServerRepository):
     async def clear_assignment_after_final_snapshot(
         self, server_id: ServerId, worker_id: WorkerId, *, retry: bool = False
     ) -> bool:
-        # Guarded so the late unassign only clears OUR held assignment (issue #847):
-        # match only a still desired=stopped row still assigned to worker_id. A start
-        # cannot have re-placed during the snapshot window (its unassigned-only CAS
-        # saw the held assignment), so the guard normally matches; it makes the clear
-        # a no-op rather than a clobber if the row moved by any other path. A retry
-        # also matches the row already released, perhaps by the attempt it retries,
-        # whose commit landed unanswered (issue #4062), so the release is announced.
+        # Guarded so the late unassign only clears OUR held assignment: match only a
+        # still desired=stopped row still assigned to worker_id. A start cannot have
+        # re-placed during the snapshot window (its unassigned-only CAS saw the held
+        # assignment), so the guard normally matches; it makes the clear a no-op rather
+        # than a clobber if the row moved by any other path. A retry also matches the
+        # row already released, perhaps by the attempt it retries, whose commit landed
+        # unanswered, so the release is announced.
         held = ServerModel.assigned_worker_id == worker_id.value
         if retry:
             held = or_(held, ServerModel.assigned_worker_id.is_(None))
@@ -895,9 +872,9 @@ class SqlAlchemyServerRepository(ServerRepository):
         observed_at: dt.datetime | None,
         observe_unknown_at: dt.datetime | None = None,
     ) -> bool:
-        # clear_assignment_after_final_snapshot's guard, plus the observed_at the
-        # caller read (issue #3766): a Worker report since then matches no row. IS
-        # NOT DISTINCT FROM lets an expected NULL match a never-observed row only.
+        # clear_assignment_after_final_snapshot's guard, plus the observed_at the caller
+        # read: a Worker report since then matches no row. IS NOT DISTINCT FROM lets an
+        # expected NULL match a never-observed row only.
         conditions = [
             ServerModel.id == server_id.value,
             ServerModel.desired_state == DesiredState.STOPPED.value,
@@ -910,7 +887,7 @@ class SqlAlchemyServerRepository(ServerRepository):
             "final_snapshot_refusal": None,
         }
         if observe_unknown_at is not None:
-            # The state write stages the one frame, the release with it (#3850).
+            # The state write stages the one frame, the release with it.
             written = await self._write_observed_state(
                 conditions, ObservedState.UNKNOWN, observe_unknown_at, released
             )
@@ -946,8 +923,8 @@ class SqlAlchemyServerRepository(ServerRepository):
         *,
         updated_at: dt.datetime,
     ) -> None:
-        # ``jsonb || jsonb`` sets the one key and keeps every other config key as
-        # the row holds it (issue #3891).
+        # ``jsonb || jsonb`` sets the one key and keeps every other config key as the
+        # row holds it.
         stmt = (
             update(ServerModel)
             .where(
@@ -996,9 +973,9 @@ class SqlAlchemyServerRepository(ServerRepository):
         *,
         retry: bool = False,
     ) -> bool:
-        # A release's guard (issue #847): only a stop still holding worker_id
-        # takes its answer. Only a change is written and announced, except on a
-        # retry, whose earlier attempt may have written it unannounced (#4104).
+        # A release's guard: only a stop still holding worker_id takes its answer. Only
+        # a change is written and announced, except on a retry, whose earlier attempt
+        # may have written it unannounced.
         value = refusal.value
         conditions = [
             ServerModel.id == server_id.value,
@@ -1043,7 +1020,7 @@ class SqlAlchemyServerRepository(ServerRepository):
     async def record_held_final_snapshot_failure(
         self, server_id: ServerId, failure: FinalSnapshotFailure
     ) -> bool:
-        # The stop still held by the Worker the failure names (issue #4007).
+        # The stop still held by the Worker the failure names.
         return await self._write_final_snapshot_failure(
             [
                 ServerModel.id == server_id.value,
@@ -1142,8 +1119,8 @@ class SqlAlchemyServerRepository(ServerRepository):
         )
         result = await self._session.execute(stmt)
         changed = cast("CursorResult[Any]", result).rowcount == 1
-        # The frame that tells live subscribers the condition (issue #900),
-        # published by whoever commits the session.
+        # The frame that tells live subscribers the condition, published by whoever
+        # commits the session.
         if changed:
             self._staged_status_events.append(
                 (
@@ -1210,8 +1187,8 @@ class SqlAlchemyServerRepository(ServerRepository):
         return changed
 
     def _stage_torn(self, server_id: ServerId, worker_id: WorkerId | None) -> None:
-        """Stage the frame that tells live subscribers the mark (issue #3204),
-        published by whoever commits the session."""
+        """Stage the frame that tells live subscribers the mark, published by whoever
+        commits the session."""
 
         self._staged_status_events.append(
             (
@@ -1228,12 +1205,12 @@ class SqlAlchemyServerRepository(ServerRepository):
         )
 
     def _stage_release(self, server_id: ServerId) -> None:
-        """Stage the frame of a release that ends a stop (issue #3818).
+        """Stage the frame of a release that ends a stop.
 
-        The guard matched a row still assigned, or one a retry's earlier attempt
-        may have released unannounced (issue #4062), so live subscribers learn
-        the server is free to start again. The release changes nothing else but
-        the refusal it clears with the assignment (issue #4054).
+        The guard matched a row still assigned, or one a retry's earlier attempt may
+        have released unannounced, so live subscribers learn the server is free to start
+        again. The release changes nothing else but the refusal it clears with the
+        assignment.
         """
 
         self._staged_status_events.append(
@@ -1252,38 +1229,34 @@ class SqlAlchemyServerRepository(ServerRepository):
     async def mark_worker_servers_unknown(
         self, worker_id: WorkerId, observed_at: dt.datetime
     ) -> int:
-        # A row observed later than this write's stamp is left alone (issue #4092):
-        # the disconnected session's own reports, and the writes that converge its
-        # answers, carry the instant the API read them (issues #4117, #4118), all
-        # before it, so a later stamp is a report of the Worker's next session,
-        # which this write, landing late, must not overwrite. Only a backwards
-        # step of the wall clock between the session's last read and this stamp
-        # leaves one of the session's own later. An equal stamp is still marked,
-        # as a report stamped at the same instant is not newer. The condition sits
-        # in the locking read, which re-checks it once a lock is granted, so it holds
-        # against a report that commits while this write waits; and it covers both
-        # writes below, so the crashed row's stamp never moves back either.
-        # A row this write leaves in its state (unknown, or crashed under a stopped
-        # intent) is written only to move its stamp, so at this very stamp it is
-        # not written again (issue #4144): the reconciler repeats the
-        # write on every tick while a row it keeps leaves the Worker selected. At
-        # an earlier stamp it still takes this one: a report read before the
-        # disconnect that lands after this write is then dropped by the
-        # monotonic guard, not applied over the unknown (issue #4118).
-        # A crashed row keeps its state (issue #3885), as the startup reset leaves
-        # it: the Worker has already forgotten the crashed instance, so the row
-        # stays truthful, and its stored crash keeps explaining it.
-        # Under a stopped intent the crashed row still takes the new stamp, and
-        # only the stamp: its release then waits a full grace from the
-        # disconnect, so a Worker back within it can still take the final
-        # snapshot. Not through _write_observed_state, which would clear the
-        # stored crash; and not under a running intent, where a newer stamp
-        # would hold back a restart a later write re-armed
-        # (Server.crash_not_restarted). The state is unchanged, so no frame.
-        # Every row either write touches is locked first, in one statement in id
-        # order. Two id-ordered sweeps could still deadlock with another
-        # id-ordered locker (mark_sync_pending's FOR KEY SHARE), as the second
-        # would ask for a lower id after a higher one.
+        # A row observed later than this write's stamp is left alone: the disconnected
+        # session's own reports, and the writes that converge its answers, carry the
+        # instant the API read them, all before it, so a later stamp is a report of the
+        # Worker's next session, which this write, landing late, must not overwrite.
+        # Only a backwards step of the wall clock between the session's last read and
+        # this stamp leaves one of the session's own later. An equal stamp is still
+        # marked, as a report stamped at the same instant is not newer. The condition
+        # sits in the locking read, which re-checks it once a lock is granted, so it
+        # holds against a report that commits while this write waits; and it covers both
+        # writes below, so the crashed row's stamp never moves back either. A row this
+        # write leaves in its state (unknown, or crashed under a stopped intent) is
+        # written only to move its stamp, so at this very stamp it is not written again:
+        # the reconciler repeats the write on every tick while a row it keeps leaves the
+        # Worker selected. At an earlier stamp it still takes this one: a report read
+        # before the disconnect that lands after this write is then dropped by the
+        # monotonic guard, not applied over the unknown. A crashed row keeps its state,
+        # as the startup reset leaves it: the Worker has already forgotten the crashed
+        # instance, so the row stays truthful, and its stored crash keeps explaining it.
+        # Under a stopped intent the crashed row still takes the new stamp, and only the
+        # stamp: its release then waits a full grace from the disconnect, so a Worker
+        # back within it can still take the final snapshot. Not through
+        # _write_observed_state, which would clear the stored crash; and not under a
+        # running intent, where a newer stamp would hold back a restart a later write
+        # re-armed (Server.crash_not_restarted). The state is unchanged, so no frame.
+        # Every row either write touches is locked first, in one statement in id order.
+        # Two id-ordered sweeps could still deadlock with another id-ordered locker
+        # (mark_sync_pending's FOR KEY SHARE), as the second would ask for a lower id
+        # after a higher one.
         crashed = ObservedState.CRASHED.value
         kept_states = [ObservedState.UNKNOWN.value, crashed]
         locked = (
@@ -1338,12 +1311,11 @@ class SqlAlchemyServerRepository(ServerRepository):
         return {WorkerId(row) for row in rows if row is not None}
 
     async def reset_unverifiable_observed_states(self, observed_at: dt.datetime) -> int:
-        # Assigned rows whose observed state is non-terminal (an in-flight cache
-        # of a worker report). Terminal/cache-stable states (stopped, crashed,
-        # unknown) stay truthful across a restart, so they are excluded.
-        # No monotonic guard (issue #216): this is a bulk cache-invalidation marking
-        # state LESS certain (-> unknown) on API restart, and must always win
-        # regardless of the row's observed_at.
+        # Assigned rows whose observed state is non-terminal (an in-flight cache of a
+        # worker report). Terminal/cache-stable states (stopped, crashed, unknown) stay
+        # truthful across a restart, so they are excluded. No monotonic guard: this is a
+        # bulk cache-invalidation marking state LESS certain (-> unknown) on API
+        # restart, and must always win regardless of the row's observed_at.
         return await self._write_observed_state(
             [
                 ServerModel.assigned_worker_id.is_not(None),
@@ -1363,10 +1335,10 @@ class SqlAlchemyServerRepository(ServerRepository):
     async def running_assignment_ids_for_worker(
         self, worker_id: WorkerId, *, max_memory_limit_mb: int | None
     ) -> dict[str, int]:
-        # Also read each server's config blob so the rebuild restores committed
-        # memory, not just the count (#843); the limit is derived as the placement
-        # path derives it: capped at the operator's max (issue #5042), that max for
-        # a server with none of its own (issue #4772), 0 when neither is set.
+        # Also read each server's config blob so the rebuild restores committed memory,
+        # not just the count; the limit is derived as the placement path derives it:
+        # capped at the operator's max, that max for a server with none of its own, 0
+        # when neither is set.
         stmt = select(ServerModel.id, ServerModel.config).where(
             ServerModel.assigned_worker_id == worker_id.value,
             ServerModel.desired_state == DesiredState.RUNNING.value,
@@ -1426,57 +1398,50 @@ class SqlAlchemyServerRepository(ServerRepository):
                     ServerModel.desired_state == stopped,
                     ServerModel.observed_state == ObservedState.RUNNING.value,
                 ),
-                # desired=stopped, observed=stopped, still assigned (issue #847,
-                # bug 2): a stop wedged because its deferred unassign never ran (an
-                # API crash or HTTP-task cancellation mid final-snapshot). No other
-                # path converges this triple — StartServer's unassigned-only CAS
-                # 409s before flipping desired, and the sink no longer unassigns —
-                # so the reconciler's stale-stop arm releases the assignment.
+                # desired=stopped, observed=stopped, still assigned: a stop whose
+                # deferred unassign never ran (an API crash mid final-snapshot, for
+                # one). StartServer refuses the row with a 409 while a Worker holds it,
+                # and the sink never unassigns, so the reconciler's stale-stop arm
+                # releases the assignment.
                 and_(
                     ServerModel.desired_state == stopped,
                     ServerModel.observed_state == ObservedState.STOPPED.value,
                     ServerModel.assigned_worker_id.is_not(None),
                 ),
-                # desired=stopped, observed=unknown, still assigned (issue #1599):
-                # a stop interrupted mid-flight (API restart maps STOPPING->unknown,
-                # or worker disconnect sets unknown without unassigning) wedges the
-                # row — no other path recovers it. The reconciler routes this to
-                # redispatch_stop (connected worker) or clear_stale_assignment
-                # (disconnected worker).
+                # desired=stopped, observed=unknown, still assigned: a stop interrupted
+                # mid-flight (API restart maps STOPPING->unknown, or worker disconnect
+                # sets unknown without unassigning) wedges the row. The reconciler
+                # routes this to redispatch_stop (connected worker) or
+                # clear_stale_assignment (disconnected worker).
                 and_(
                     ServerModel.desired_state == stopped,
                     ServerModel.observed_state == ObservedState.UNKNOWN.value,
                     ServerModel.assigned_worker_id.is_not(None),
                 ),
-                # desired=stopped, observed=crashed, still assigned (issue #2439):
-                # the process died on its own under a stop intent (typically a stop
-                # whose dispatch failed, leaving (stopped, running, assigned), with
-                # the process then exiting before the reconciler's grace lapsed).
-                # This one WEDGES without this arm: crashed is terminal, so the
-                # worker sends no further StatusChange and
-                # reset_unverifiable_observed_states (API restart) deliberately
-                # leaves it alone as still-truthful. Nothing else flags the row
-                # either — is_at_rest() reads true — so the assignment stands and
-                # every later start 409s on the unassigned-only CAS. A disconnect
-                # does not rescue it either: it keeps a crashed row crashed (issue
-                # #3885).
+                # desired=stopped, observed=crashed, still assigned: the process died on
+                # its own under a stop intent (typically a stop whose dispatch failed,
+                # leaving (stopped, running, assigned), with the process then exiting
+                # before the reconciler's grace lapsed). Without this arm the row stays
+                # held until an operator stops the server again: crashed is terminal, so
+                # the worker sends no further StatusChange,
+                # reset_unverifiable_observed_states (API restart) deliberately leaves
+                # it alone as still-truthful, and a disconnect keeps a crashed row
+                # crashed. is_at_rest() reads true, but while the assignment stands
+                # every start 409s.
                 and_(
                     ServerModel.desired_state == stopped,
                     ServerModel.observed_state == ObservedState.CRASHED.value,
                     ServerModel.assigned_worker_id.is_not(None),
                 ),
-                # desired=stopped, observed=stopping, still assigned (issue #2452):
-                # a stop whose dispatch failed AFTER the worker emitted stopping on
-                # entry to its Stop. Both of the worker's Stop failure paths (the
-                # kill call erroring, and the container surviving the kill) restore
-                # the pre-stop state WITHOUT emitting, so no terminal report ever
-                # follows and observed sticks at stopping. This WEDGES the row
-                # completely: is_at_rest() is false so file/backup/restore/delete all
-                # 409 "unsettled", StopServer and RestartServer raise
+                # desired=stopped, observed=stopping, still assigned: a stop whose
+                # dispatch failed AFTER the worker emitted stopping on entry to its
+                # Stop. The worker keeps retrying a stop it could not confirm and
+                # reports how it ends. Until such a report lands or an operator stops
+                # the server again, is_at_rest() is false, so file/backup/restore/delete
+                # all 409 "unsettled", RestartServer raises
                 # InvalidLifecycleTransitionError (desired is already stopped) and
-                # StartServer 409s on the unassigned-only CAS. The reconciler routes
-                # this to redispatch_stop (connected worker) or
-                # clear_stale_assignment (disconnected worker).
+                # StartServer 409s. The reconciler routes this to redispatch_stop
+                # (connected worker) or clear_stale_assignment (disconnected worker).
                 and_(
                     ServerModel.desired_state == stopped,
                     ServerModel.observed_state == ObservedState.STOPPING.value,
@@ -1490,8 +1455,8 @@ class SqlAlchemyServerRepository(ServerRepository):
     async def existing_ids(self, server_ids: list[ServerId]) -> set[ServerId]:
         if not server_ids:
             return set()
-        # One uuid[] parameter, not one per id: asyncpg caps a statement at 32767
-        # bind parameters, and a registration can list more ids than that (#3807).
+        # One uuid[] parameter, not one per id: asyncpg caps a statement at 32767 bind
+        # parameters, and a registration can list more ids than that.
         ids = bindparam(
             "server_ids",
             [sid.value for sid in server_ids],
@@ -1509,9 +1474,9 @@ class SqlAlchemyServerRepository(ServerRepository):
         )
         community_id = (await self._session.execute(stmt)).scalar_one_or_none()
         if community_id is not None:
-            # The community stream's frame for the deleted server, published by
-            # whoever commits the session (issue #3308). It carries the
-            # community the row named: once the row is gone, no lookup can.
+            # The community stream's frame for the deleted server, published by whoever
+            # commits the session. It carries the community the row named: once the row
+            # is gone, no lookup can.
             self._staged_status_events.append(
                 (
                     str(server_id.value),
