@@ -1,15 +1,7 @@
-"""Endpoint tests for the community routers (Section 6.2, 6.4).
+"""Endpoint tests for the community routers (REQUIREMENTS.md Section 6.2, 6.4).
 
 The HTTP boundary is exercised in-process via FastAPI's TestClient with the use
-cases and authorization Ports faked (NFR-TEST-1, no database). Verifies:
-
-- provisioning is platform-admin only (403 otherwise) and maps domain errors;
-- read/update/delete apply the two-layer gate: non-member -> 404,
-  member-without-permission -> 403, authorized member -> 200/204;
-- a platform admin who is not a member still gets 404 on read (the admin axis
-  governs provisioning, not community internals — FR-AUTHZ-5 + FR-COMM-3);
-- list-my-communities returns the requesting user's communities;
-- a grant/role in community A does not open community B's routes.
+cases and authorization Ports faked (NFR-TEST-1, no database).
 """
 
 from __future__ import annotations
@@ -131,10 +123,7 @@ def _client(app: object) -> TestClient:
 
 # The app-building helpers below reuse the per-worker shared app and clear its
 # dependency overrides on entry, so a helper called twice in one test starts
-# clean (the shared_app wrapper clears between tests).
-
-
-# --- provisioning (platform-admin axis) ------------------------------------
+# clean.
 
 
 def _provision_app(
@@ -196,7 +185,7 @@ def test_provision_duplicate_name_returns_409() -> None:
     assert resp.status_code == 409
 
 
-# A community's name follows the server-name rule (issue #3988): the route
+# A community's name follows the server-name rule: the route
 # answers the use case's refusal with the existing reason.
 _REFUSED_NAMES = [
     pytest.param("a\x1bb", id="esc"),
@@ -228,9 +217,6 @@ def test_provision_invalid_owner_id_returns_422() -> None:
         json={"name": "guild", "owner_user_id": "not-a-uuid"},
     )
     assert resp.status_code == 422
-
-
-# --- read/update/delete two-layer gate -------------------------------------
 
 
 def _managed_app(
@@ -285,7 +271,7 @@ def test_read_authorized_member_gets_200() -> None:
 
 def test_read_concurrent_delete_gets_404() -> None:
     # The community vanished between the visibility check and the read: keep the
-    # no-existence-signal posture (404), matching rename/delete (Section 6.4).
+    # no-existence-signal posture (404), matching rename/delete.
     app = _managed_app(
         member=True,
         allow=True,
@@ -297,7 +283,7 @@ def test_read_concurrent_delete_gets_404() -> None:
 
 
 def test_read_platform_admin_non_member_still_gets_404() -> None:
-    # The admin axis governs provisioning, not community internals (FR-AUTHZ-5).
+    # The admin axis does not open a community to read (FR-AUTHZ-5).
     app = _managed_app(
         member=False, allow=True, platform_admin=True, read_uc=_FakeUseCase()
     )
@@ -349,10 +335,9 @@ def test_delete_authorized_returns_204() -> None:
 
 
 def test_delete_204_carries_no_content_type() -> None:
-    # A 204 No Content must not advertise an entity body (issue #633): the
-    # default JSONResponse otherwise stamps Content-Type: application/json onto
-    # the empty body. Asserted on the representative community delete; the strip
-    # is centralized so it covers every 204 route.
+    # A 204 No Content must not advertise an entity body: the default
+    # JSONResponse otherwise stamps Content-Type: application/json onto the empty
+    # body. The strip is centralized, so one route stands for every 204.
     app = _managed_app(member=True, allow=True, delete_uc=_FakeUseCase())
     client = _client(app)
     resp = client.delete(f"/api/communities/{uuid.uuid4()}")
@@ -362,7 +347,7 @@ def test_delete_204_carries_no_content_type() -> None:
 
 
 def test_delete_community_holding_servers_gets_409() -> None:
-    # A community that still holds servers is not deleted (issue #3218); the
+    # A community that still holds servers is not deleted; the
     # reason tells the client that the servers have to be deleted first.
     app = _managed_app(
         member=True,
@@ -382,9 +367,6 @@ def test_delete_non_member_gets_404() -> None:
     assert resp.status_code == 404
 
 
-# --- list-my-communities (FR-MEM-4) ----------------------------------------
-
-
 def test_list_my_communities_returns_user_communities() -> None:
     community = _community()
     use_case = _FakeUseCase(result=[community])
@@ -398,11 +380,8 @@ def test_list_my_communities_returns_user_communities() -> None:
     assert resp.json() == [{"id": str(community.id.value), "name": "guild"}]
 
 
-# --- delete: platform-admin bypass (issue #489) ----------------------------
-
-
 def test_delete_platform_admin_non_member_returns_204() -> None:
-    # The admin axis pierces isolation for deletion only: a platform admin who is
+    # The admin axis pierces isolation for deletion: a platform admin who is
     # NOT a member can delete any community (orphan cleanup), unlike read/rename.
     app = _managed_app(
         member=False, allow=False, platform_admin=True, delete_uc=_FakeUseCase()
@@ -418,9 +397,6 @@ def test_delete_non_admin_non_member_still_gets_404() -> None:
     client = _client(app)
     resp = client.delete(f"/api/communities/{uuid.uuid4()}")
     assert resp.status_code == 404
-
-
-# --- list-all-communities (platform-admin axis, issue #489) ----------------
 
 
 def _summary(name: str, *, members: int = 0, servers: int = 0) -> CommunitySummary:
@@ -484,9 +460,6 @@ def test_list_all_communities_rejects_out_of_range_limit() -> None:
     client = _client(app)
     assert client.get("/api/admin/communities?limit=0").status_code == 422
     assert client.get("/api/admin/communities?limit=101").status_code == 422
-
-
-# --- cross-community isolation ---------------------------------------------
 
 
 def test_grant_in_one_community_does_not_open_another() -> None:

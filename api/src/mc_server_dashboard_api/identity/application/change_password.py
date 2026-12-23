@@ -1,21 +1,15 @@
 """ChangePassword use case: the authenticated user changes their own password.
 
-Verifies the supplied current password against the stored hash, enforces the
-full registration password policy on the new password (SECURITY.md Section 1,
-same reason codes), re-hashes, and revokes *all* of the user's refresh tokens so
-every outstanding session is invalidated — the in-flight access token may ride
-out its short TTL (documented at the route). All writes happen atomically through
-the :class:`UnitOfWork`. The verify and the re-hash run between the read and the
-write transactions, never inside one (#3861), and the write replaces the hash
-only if it is still the one verified.
+Verifies the current password against the stored hash, enforces the registration
+password policy on the new one (SECURITY.md Section 1), and revokes *all* of the
+user's refresh tokens; an outstanding access token stays valid until it expires.
+The verify and the re-hash run between the read and the write transactions, never
+inside one, and the write replaces the hash only if it is still the one verified.
 
-A wrong current password raises :class:`InvalidCredentialsError`, the same error
-login raises, so the edge maps it to the same uniform 401 and a caller cannot use
-this endpoint as a password-confirmation oracle. The current-password check is
-*not* fed into the FR-AUTH-4 brute-force counters: those defend the unauthenticated
-login surface against username enumeration, whereas this operation already sits
-behind a valid access token, so it is not an enumeration oracle. The plaintext
-never leaves this call.
+A wrong current password raises :class:`InvalidCredentialsError`, which the edge
+maps to the same uniform 401 as login. The check is *not* fed into the FR-AUTH-4
+brute-force counters: those defend the unauthenticated login surface, whereas this
+operation sits behind a valid access token.
 """
 
 from __future__ import annotations
@@ -46,7 +40,7 @@ class ChangePassword:
         self, *, user_id: UserId, current_password: str, new_password: str
     ) -> None:
         # The KDF runs outside any transaction: it is slow and memory-hard, and
-        # no pooled connection or lock may wait on it (#3861).
+        # no pooled connection or lock may wait on it.
         async with self.uow:
             user = await self.uow.users.get_by_id(user_id)
         if user is None:
@@ -58,7 +52,7 @@ class ChangePassword:
 
         now = self.clock.now()
         async with self.uow:
-            # Compare against the hash just verified (#3214): a password changed
+            # Compare against the hash just verified: a password changed
             # concurrently since the read makes ``current_password`` stale, so
             # the change is refused like a wrong current password.
             if not await self.uow.users.change_password_hash(

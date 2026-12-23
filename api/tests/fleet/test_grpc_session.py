@@ -6,7 +6,7 @@ a real client channel, so the full stream lifecycle is exercised end to end
 
 - register -> RegisterAck{heartbeat_interval};
 - a wrong/missing credential is rejected with UNAUTHENTICATED, as is a
-  non-ASCII presented one or a configured one with no UTF-8 encoding (#3695);
+  non-ASCII presented one or a configured one with no UTF-8 encoding;
 - a non-Register first message is rejected with FAILED_PRECONDITION;
 - Event{Heartbeat} refreshes liveness in the shared registry;
 - closing the stream marks the Worker offline (FR-WRK-4).
@@ -92,7 +92,7 @@ _TIMEOUT = dt.timedelta(seconds=30)
 _TRANSFER_DEADLINE = dt.timedelta(seconds=660)
 _CREDENTIAL = "shared-worker-secret"
 # The API persists assigned_worker_id as a UUID column, so a Worker must
-# register with a UUID-format id (CONFIGURATION.md Section 6.1, issue #99).
+# register with a UUID-format id (CONFIGURATION.md Section 6.1).
 _WORKER_ID = "22222222-2222-2222-2222-222222222222"
 
 
@@ -145,7 +145,7 @@ class _Harness:
         self.clock = clock
         # The servicer derives its watchdog poll interval from this (timeout/3),
         # so it must match the registry's timeout for the poll cadence to track
-        # the liveness window it polls (issue #1732). Defaults to the production
+        # the liveness window it polls. Defaults to the production
         # 30 s used by most tests; the shared-clock tests pass _SHORT_TIMEOUT so
         # the watchdog polls at ~0.1 s instead of 10 s.
         self.heartbeat_timeout = heartbeat_timeout
@@ -182,15 +182,14 @@ class _Harness:
         """Open a fresh channel to the running server and return a stub on it.
 
         A fresh connection per call keeps a previous channel's teardown (or a
-        connection-level GOAWAY) from racing a new call (issue #181). Every
+        connection-level GOAWAY) from racing a new call. Every
         channel is tracked and closed in ``stop``.
 
         The channel is awaited to READY before the stub is handed out: under
         full-suite load the server's listening socket can still be coming up
-        when the client dials, so issuing the first RPC eagerly raced the bind
-        and surfaced a transient UNAVAILABLE / "Connection refused" (issue
-        #667). Waiting for readiness removes that race without masking any
-        per-call status.
+        when the client dials, so issuing the first RPC eagerly can surface a transient
+        UNAVAILABLE / "Connection refused". Waiting for readiness removes that race
+        without masking any per-call status.
         """
 
         assert self._port is not None, "start() must run before new_stub()"
@@ -208,7 +207,7 @@ class _Harness:
         test's loop, and the completion reaches the process-wide grpc.aio poller
         later, from whichever test runs it next: that test's loop logs
         ``Exception in callback PollerCompletionQueue._handle_events`` with
-        ``RuntimeError: Event loop is closed`` (issue #4189). The calls end from
+        ``RuntimeError: Event loop is closed``. The calls end from
         the server's side first, so their channels have none left to cancel.
         """
 
@@ -246,7 +245,7 @@ def _auth(credential: str | None) -> list[tuple[str, str]]:
 # Connection-level statuses that mean "the transport went away", not "the
 # server made a per-call decision". Under full-suite load a channel can emit a
 # GOAWAY (surfacing as INTERNAL/UNAVAILABLE) before the per-call abort's
-# trailing status is read, masking the real rejection code (issue #181).
+# trailing status is read, masking the real rejection code.
 _GOAWAY_CODES = frozenset({grpc.StatusCode.INTERNAL, grpc.StatusCode.UNAVAILABLE})
 
 
@@ -280,7 +279,7 @@ async def _terminal_code(
     """Return the terminal status of a rejected ``Session``, GOAWAY-tolerant.
 
     The server's per-call abort is authoritative, but a connection-level GOAWAY
-    can race it and surface as INTERNAL/UNAVAILABLE instead (issue #181). That
+    can race it and surface as INTERNAL/UNAVAILABLE instead. That
     is a transport artifact, not the rejection: retry once on a *fresh* channel,
     which cannot inherit the prior connection's teardown. One retry is enough —
     two independent GOAWAYs back-to-back would itself be a real bug worth a
@@ -304,7 +303,7 @@ async def test_register_returns_ack(harness: _Harness) -> None:
 
     assert response.WhichOneof("payload") == "register_ack"
     assert response.register_ack.heartbeat_interval.ToTimedelta() == _TIMEOUT / 3
-    # The ack advertises the Worker-side per-transfer deadline (issue #874).
+    # The ack advertises the Worker-side per-transfer deadline.
     assert response.register_ack.transfer_deadline.ToTimedelta() == _TRANSFER_DEADLINE
     assert response.correlation_id == "reg-1"
     snapshots = harness.registry.list_workers()
@@ -315,7 +314,7 @@ async def test_register_returns_ack(harness: _Harness) -> None:
 
 async def test_register_records_held_servers(harness: _Harness) -> None:
     # The register intake records the working sets the Worker reports it already
-    # holds, with the generation each is at (issue #763), so the lifecycle layer can
+    # holds, with the generation each is at, so the lifecycle layer can
     # skip the destructive hydrate on a same-worker restart only when fresh enough.
     stub = await harness.start()
     call = stub.Session(metadata=_auth(_CREDENTIAL))
@@ -350,7 +349,7 @@ async def test_wrong_credential_is_rejected(harness: _Harness) -> None:
 async def test_unencodable_configured_credential_rejects_every_session() -> None:
     # A configured credential with no UTF-8 encoding (a lone surrogate, as an
     # undecodable environment byte becomes) matches nothing: the session is
-    # rejected as unauthenticated rather than raised (issue #3695).
+    # rejected as unauthenticated rather than raised.
     h = _Harness(
         InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT),
         FakeClock(_T0),
@@ -433,7 +432,7 @@ async def test_no_register_within_deadline_is_rejected(
     harness: _Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # A credentialed client that opens the stream and never sends Register must
-    # not hold the RPC forever (issue #1700): the pre-registration wait is
+    # not hold the RPC forever: the pre-registration wait is
     # bounded, and expiry aborts the stream with DEADLINE_EXCEEDED before any
     # registration state exists.
     import mc_server_dashboard_api.fleet.adapters.grpc_server as grpc_server_module
@@ -451,8 +450,8 @@ async def test_no_register_within_deadline_is_rejected(
 
 async def test_half_close_before_register_is_rejected(harness: _Harness) -> None:
     # A client that half-closes without ever sending Register is rejected with
-    # FAILED_PRECONDITION ("stream closed before Register"). Pinned alongside
-    # issue #1700: the bounded pre-registration wait wraps the first __anext__
+    # FAILED_PRECONDITION ("stream closed before Register"): the bounded
+    # pre-registration wait wraps the first __anext__
     # in a task, and StopAsyncIteration must still propagate through it.
     stub = await harness.start()
 
@@ -466,7 +465,7 @@ async def test_half_close_before_register_is_rejected(harness: _Harness) -> None
 
 async def test_non_uuid_worker_id_is_rejected(harness: _Harness) -> None:
     # assigned_worker_id is a UUID column, so a non-UUID worker id is rejected
-    # at registration (issue #99) instead of silently breaking downstream.
+    # at registration instead of silently breaking downstream.
     stub = await harness.start()
     call = stub.Session(metadata=_auth(_CREDENTIAL))
     await call.write(_register_message(worker_id="worker-1"))
@@ -478,7 +477,7 @@ async def test_non_uuid_worker_id_is_rejected(harness: _Harness) -> None:
     assert harness.registry.list_workers() == []
 
 
-# A hand-configured worker id may spell its UUID non-canonically (issue #3542); the
+# A hand-configured worker id may spell its UUID non-canonically; the
 # API keys the Worker by the canonical lowercase-hyphenated form, the form every
 # stored reference (assigned_worker_id, drain) carries.
 _CANONICAL_ID = "abcdef01-2345-6789-abcd-ef0123456789"
@@ -588,8 +587,8 @@ async def test_disconnect_marks_offline(harness: _Harness) -> None:
 async def test_stale_session_teardown_keeps_reconnected_worker_online(
     harness: _Harness,
 ) -> None:
-    # Session A registers the worker; a real client reconnect (PR #84 backoff)
-    # re-registers the same id on Session B while A's teardown is still pending.
+    # Session A registers the worker; a reconnect re-registers the same id on Session B
+    # while A's teardown is still pending.
     stub = await harness.start()
     call_a = stub.Session(metadata=_auth(_CREDENTIAL))
     await call_a.write(_register_message())
@@ -614,7 +613,7 @@ async def test_superseded_session_heartbeat_leaves_the_dropped_worker_offline() 
     # Session A is superseded by Session B, and B's stream ends. A's reader runs
     # until A's watchdog next polls (timeout/3), so a heartbeat still arrives on
     # A. It must not revive the record B's teardown marked disconnected, nor move
-    # the drop instant the reconciler's grace runs from (issue #3983).
+    # the drop instant the reconciler's grace runs from.
     clock = FakeClock(_T0)
     h = _Harness(InMemoryWorkerRegistry(clock=clock, heartbeat_timeout=_TIMEOUT), clock)
     try:
@@ -678,7 +677,7 @@ async def test_status_change_reconciles_observed_state(harness: _Harness) -> Non
 async def test_status_change_unknown_is_ingested_not_dropped(
     harness: _Harness,
 ) -> None:
-    # Issue #2474: a Worker that cannot confirm an instance's fate reports
+    # A Worker that cannot confirm an instance's fate reports
     # SERVER_STATE_UNKNOWN rather than guessing running or stopped. The ingest must
     # carry it to the sink as "unknown" -- the value the sink parses into
     # ObservedState.UNKNOWN -- instead of dropping it as an unmapped state.
@@ -700,8 +699,8 @@ async def test_status_change_unknown_is_ingested_not_dropped(
 
 def test_every_wire_server_state_has_an_ingest_mapping() -> None:
     # The ingest silently DROPS a StatusChange whose state it cannot map, so a wire
-    # value added without a _STATE_BY_PROTO entry discards a Worker's report --
-    # exactly how SERVER_STATE_UNKNOWN was lost before issue #2474. Only UNSPECIFIED
+    # value added without a _STATE_BY_PROTO entry discards a Worker's report. Only
+    # UNSPECIFIED
     # stays unmapped: it is the proto zero value, not a state a Worker asserts.
     unmapped = set(pb.ServerState.values()) - set(_STATE_BY_PROTO)
     assert unmapped == {pb.SERVER_STATE_UNSPECIFIED}
@@ -723,10 +722,10 @@ async def test_disconnect_marks_worker_servers_unknown(harness: _Harness) -> Non
 async def test_stale_session_teardown_does_not_mark_servers_unknown(
     harness: _Harness,
 ) -> None:
-    # Session A registers the worker; the worker reconnects on Session B (PR #84
-    # backoff) before A's teardown runs. A's delayed teardown must NOT stamp the
+    # Session A registers the worker; the worker reconnects on Session B before A's
+    # teardown runs. A's delayed teardown must NOT stamp the
     # live worker's servers observed=unknown, or it clobbers Session B's state
-    # (issue #775, CONTROL_PLANE.md Section 4.4).
+    # (CONTROL_PLANE.md Section 4.4).
     stub = await harness.start()
     call_a = stub.Session(metadata=_auth(_CREDENTIAL))
     await call_a.write(_register_message())
@@ -742,8 +741,8 @@ async def test_stale_session_teardown_does_not_mark_servers_unknown(
         pass
 
     # The stale teardown must not have marked the live worker's servers unknown.
-    # B's registration did, before its ack, stamped at its own instant (issue
-    # #4463); a teardown's write would carry no stamp.
+    # B's registration did, before its ack, stamped at its own instant;
+    # a teardown's write would carry no stamp.
     assert harness.state_sink.unknown_stamps == [_T0]
     await call_b.done_writing()
 
@@ -751,7 +750,7 @@ async def test_stale_session_teardown_does_not_mark_servers_unknown(
 async def test_poison_status_change_does_not_end_session(harness: _Harness) -> None:
     # A handler failure on ONE StatusChange must not tear down the whole worker
     # session; the bad event is logged-and-skipped and a later StatusChange is
-    # still reconciled (issue #776).
+    # still reconciled.
     bad_server = "33333333-3333-3333-3333-333333333333"
     good_server = "11111111-1111-1111-1111-111111111111"
     h = _Harness(
@@ -791,7 +790,7 @@ async def _drain_to_eof(call: aio.StreamStreamCall) -> None:
 
 async def test_consecutive_handler_failures_end_session(harness: _Harness) -> None:
     # A permanently poisoned sink makes every StatusChange handler raise. The
-    # per-message log-and-continue (issue #776) is bounded (issue #807): after the
+    # per-message log-and-continue is bounded: after the
     # cap of consecutive failures, the next failure ends the session, so teardown
     # marks the worker disconnected and writes its servers unknown.
     server = "11111111-1111-1111-1111-111111111111"
@@ -822,7 +821,7 @@ async def test_consecutive_handler_failures_end_session(harness: _Harness) -> No
 
 async def test_success_resets_consecutive_failure_counter(harness: _Harness) -> None:
     # A success mid-streak resets the consecutive-failure counter, so transient
-    # blips never accumulate to the cap (issue #807). Drive the sink to the brink
+    # blips never accumulate to the cap. Drive the sink to the brink
     # (cap-1 failures), let one succeed, then fail again: the session must stay
     # alive because the streak was reset rather than continuing toward the cap.
     good_server = "11111111-1111-1111-1111-111111111111"
@@ -883,10 +882,9 @@ async def test_success_resets_consecutive_failure_counter(harness: _Harness) -> 
 async def test_cancelled_session_cancels_pending_outbound_get() -> None:
     # When the Session generator is cancelled mid-await (an abrupt RPC cancel),
     # the finally must cancel the pending outbound.get() task so it does not
-    # await an orphaned queue forever (issue #788). The generator is iterated by
-    # a background task so it reaches and parks on outbound.get(); cancelling
-    # that task drives the cancel into the await, and an empty waiter deque on
-    # the queue after teardown proves the pending get() was cancelled.
+    # await an orphaned queue forever. The generator is iterated by
+    # a background task so it reaches and parks on outbound.get(); cancelling that task
+    # drives the cancel into the await.
     async def _requests() -> AsyncIterator[pb.WorkerMessage]:
         yield _register_message()
         # Keep the inbound stream open so the generator parks on outbound.get().
@@ -924,7 +922,7 @@ async def test_cancelled_session_cancels_pending_outbound_get() -> None:
     # Wait until the generator has opened its outbound queue and parked on the
     # body's outbound.get(). The queue's presence in the control plane plus a
     # settle sleep is enough to know the body has reached the await — we do not
-    # inspect CPython-private queue internals (issue #807).
+    # inspect CPython-private queue internals.
     for _ in range(200):
         if control_plane.outbound_for(WorkerId(_WORKER_ID)) is not None:
             break
@@ -941,9 +939,9 @@ async def test_cancelled_session_cancels_pending_outbound_get() -> None:
 
     # The pending outbound.get() must have been cancelled by the generator's
     # finally: an uncancelled get() would leak a Task awaiting the orphaned
-    # queue forever (issue #788). Observe that by the absence of leftover tasks
+    # queue forever. Observe that by the absence of leftover tasks
     # rather than the queue's private waiter deque — settle the loop, then diff
-    # the task set; a leaked get() would still be pending here (issue #807).
+    # the task set; a leaked get() would still be pending here.
     await asyncio.sleep(0.05)
     leaked = {
         task
@@ -989,7 +987,7 @@ async def test_reregister_rebuilds_assignment_count_from_tally() -> None:
 
 
 async def test_rebuild_keeps_a_confirm_that_lands_during_the_tally_read() -> None:
-    # #844: _rebuild_assignments reads the DB tally across an await; a placement that
+    # _rebuild_assignments reads the DB tally across an await; a placement that
     # commits AND confirms in that window must not be overwritten by the stale tally.
     # The servicer snapshots the confirm epoch BEFORE the await, so set_assignment
     # keeps the just-confirmed row even though it is absent from the (empty) tally.
@@ -1044,7 +1042,7 @@ class _GatedTallySink(FakeServerStateSink):
 
 
 async def test_a_reregistering_worker_is_no_candidate_until_its_rebuild_lands() -> None:
-    # Issue #4799: the registration resets the Worker's load to zero, and the
+    # The registration resets the Worker's load to zero, and the
     # rebuild puts it back one database read later. A placement in between must
     # not find the full Worker with a free slot.
     sink = _GatedTallySink()
@@ -1132,7 +1130,7 @@ _SERVER_ID = "11111111-1111-1111-1111-111111111111"
 async def test_status_change_hands_its_live_frame_to_the_sink(
     harness: _Harness,
 ) -> None:
-    """The sink relays a status change, after its commit (issue #3212).
+    """The sink relays a status change, after its commit.
 
     The servicer hands the frame over with the state and publishes nothing
     itself: a status event published here could not be ordered against the
@@ -1173,7 +1171,7 @@ async def test_status_change_hands_its_live_frame_to_the_sink(
 async def test_crash_reason_rides_the_live_frame_beside_the_detail(
     harness: _Harness, crash_reason: "pb.CrashReason.ValueType", expected: str
 ) -> None:
-    """A crash the Worker classified reaches subscribers by name (issue #1093).
+    """A crash the Worker classified reaches subscribers by name.
 
     The reason rides the live status frame exactly as the detail does; an
     unclassified crash carries the empty string, never a missing key.
@@ -1269,7 +1267,7 @@ async def test_metrics_is_published_to_real_time_events(
     harness: _Harness, names: list[str] | None, expected: list[str] | None
 ) -> None:
     """The frame carries ``player_names``: a list when the Worker set the field,
-    ``[]`` when it is set and empty, and ``null`` when it is unset (#4985)."""
+    ``[]`` when it is set and empty, and ``null`` when it is unset."""
 
     stub = await harness.start()
     call = stub.Session(metadata=_auth(_CREDENTIAL))
@@ -1297,10 +1295,6 @@ async def test_metrics_is_published_to_real_time_events(
     }
     await call.done_writing()
 
-
-# ---------------------------------------------------------------------------
-# Heartbeat-timeout enforcement (issue #1600)
-# ---------------------------------------------------------------------------
 
 # A short timeout keeps the watchdog poll (timeout/3) under ~0.1 s so the
 # session-end detection is fast enough for a test. The shared clock between
@@ -1359,7 +1353,7 @@ async def test_refreshed_heartbeats_keep_session_alive() -> None:
         # polls at ~0.1 s (timeout/3), so wait for each heartbeat to be recorded
         # before advancing again: that keeps now - last_heartbeat at one 0.2 s
         # step (< the 0.3 s timeout) at every poll, so the test is deterministic
-        # regardless of scheduling under -n auto load (issue #1732).
+        # regardless of scheduling under -n auto load.
         for i in range(1, 4):
             at = _T0 + dt.timedelta(seconds=0.2 * i)
             h.clock.set(at)
@@ -1398,7 +1392,7 @@ async def test_watchdog_ends_superseded_session() -> None:
 
         # Session B's worker must stay ONLINE: the stale watchdog exited
         # without marking disconnected or marking servers unknown. The only
-        # mark is B's registration's, stamped at its instant (issue #4463).
+        # mark is B's registration's, stamped at its instant.
         snapshot = h.registry.list_workers()[0]
         assert snapshot.status is WorkerStatus.ONLINE
         assert h.state_sink.unknown_stamps == [_T0]
@@ -1419,7 +1413,7 @@ def test_keepalive_options_derive_from_heartbeat_timeout() -> None:
 def test_keepalive_options_permit_worker_client_pings() -> None:
     """The server must permit the Worker's client-side keepalive cadence.
 
-    The Worker dials with keepalive Time=20s (issue #1709); C-core's default
+    The Worker dials with keepalive Time=20s; C-core's default
     ping-strike enforcement (min interval 5 min, 2 strikes) would answer that
     cadence with GOAWAY ENHANCE_YOUR_CALM. The permitted floor stays at half
     the Worker's cadence for timing-skew margin, and pings are permitted
@@ -1429,8 +1423,6 @@ def test_keepalive_options_permit_worker_client_pings() -> None:
     assert options_dict["grpc.http2.min_ping_interval_without_data_ms"] == 10_000
     assert options_dict["grpc.keepalive_permit_without_calls"] == 1
 
-
-# ---- unknown held server ids (issue #924) --------------------------------
 
 _SERVER_A = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 _SERVER_B = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
@@ -1460,7 +1452,7 @@ async def test_register_ack_carries_unknown_held_server_ids() -> None:
 
 
 async def test_register_ack_carries_an_unknown_unheld_scratch_server_id() -> None:
-    """A deleted id the Worker lists as an unheld scratch is in the ack (#3794).
+    """A deleted id the Worker lists as an unheld scratch is in the ack.
 
     Its scratch dir holds no working set, so the Worker lists it apart from the
     held ones. The API checks it for a delete like a held id, but never records it
@@ -1559,9 +1551,8 @@ async def test_register_ack_no_held_servers_yields_empty_unknown() -> None:
 async def test_register_ack_unparseable_held_id_treated_as_existing() -> None:
     """An unparseable (non-UUID) held ID must NOT be classified as deleted.
 
-    ScanHeldServers advertises any content-bearing dir in the scratch root, so
-    a safety copy like '<id>.bak' could appear. Misclassifying it as deleted
-    would cause the worker to RemoveAll it.
+    The Worker advertises only UUID-named scratch dirs, so one arriving is an invariant
+    violation. Misclassifying it as deleted would tell the Worker to remove its dir.
     """
     # "not-a-uuid" is unparseable; _SERVER_A is a valid UUID-shaped id that
     # is known. Neither should appear in the unknown list.
@@ -1589,7 +1580,7 @@ async def test_register_ack_unparseable_held_id_treated_as_existing() -> None:
 
 async def test_a_delete_reported_during_the_held_lookup_reaches_the_worker() -> None:
     """A delete that commits while a registration looks up the held servers is
-    still reported to that Worker (issue #3679).
+    still reported to that Worker.
 
     The lookup read the server before the delete committed, so the ack does not
     list it as deleted. The delete's report to the connected Workers is then the
@@ -1648,8 +1639,7 @@ async def test_a_delete_reported_during_the_held_lookup_reaches_the_worker() -> 
 async def test_a_session_superseded_during_the_held_lookup_ends_like_a_later_one() -> (
     None
 ):
-    """A session a reconnect supersedes during its held lookup is not aborted
-    (issue #3679).
+    """A session a reconnect supersedes during its held lookup is not aborted.
 
     The lookup runs after ``open_session``, so by then the session owns the
     Worker's queue the way any open session does, and a supersede there is handled
@@ -1717,7 +1707,7 @@ async def test_a_session_superseded_during_the_held_lookup_ends_like_a_later_one
         assert await asyncio.wait_for(call_a.code(), timeout=5) == grpc.StatusCode.OK
 
         # C stays current, the Worker online, and its servers marked unknown only
-        # by C's registration, stamped at its instant (issue #4463), not by A's
+        # by C's registration, stamped at its instant, not by A's
         # teardown; and a later report reaches the Worker on C.
         assert state.outbound_for(worker) is queue_c
         assert h.registry.list_workers()[0].status is WorkerStatus.ONLINE
@@ -1739,17 +1729,12 @@ async def test_a_session_superseded_during_the_held_lookup_ends_like_a_later_one
         await h.stop()
 
 
-# ---------------------------------------------------------------------------
-# Reconnect-race regression (issue #1694)
-# ---------------------------------------------------------------------------
-
-
 async def test_superseded_registration_cannot_divorce_control_plane_from_registry() -> (
     None
 ):
     """A stale session that resumes its DB awaits after a newer session's
     open_session must be aborted, leaving the current session's outbound queue
-    intact (issue #1694).
+    intact.
 
     The race: session B registers (gets a registry token), then stalls in its
     DB awaits. Session C registers (gets a higher token), finishes its awaits
@@ -1838,7 +1823,7 @@ async def test_superseded_rebuild_does_not_overwrite_the_newer_sessions_tally() 
     # fresher tally. When B's stale tally returns, it must not replace C's
     # assignments: C's register reset the confirms and decrements the rebuild
     # guards rely on, so a stale tally written then can count a stopped server
-    # or lose a confirmed one until the next reconnect (issue #3983).
+    # or lose a confirmed one until the next reconnect.
     gate = asyncio.Event()
     stopped_since = "33333333-3333-3333-3333-333333333333"
 
@@ -1888,17 +1873,12 @@ async def test_superseded_rebuild_does_not_overwrite_the_newer_sessions_tally() 
         await h.stop()
 
 
-# ---------------------------------------------------------------------------
-# Rebuild-failure teardown regression (issue #1958)
-# ---------------------------------------------------------------------------
-
-
 async def test_rebuild_failure_tears_down_registration() -> None:
     """A DB error in _rebuild_assignments must not leave a phantom ONLINE worker.
 
     After register succeeds but the subsequent running_assignment_ids raises,
     the session must abort with UNAVAILABLE, the worker must read OFFLINE (not
-    placeable), and no outbound queue should exist (issue #1958).
+    placeable), and no outbound queue should exist.
     """
 
     class _FailingRebuildSink(FakeServerStateSink):
@@ -1939,7 +1919,7 @@ async def test_reconnect_after_rebuild_failure_succeeds() -> None:
 
     The first call raises in running_assignment_ids; the second completes
     normally: RegisterAck is returned, the worker is ONLINE, and load reflects
-    the rebuilt assignments (issue #1958).
+    the rebuilt assignments.
     """
 
     class _FailOnceSink(FakeServerStateSink):
@@ -1991,7 +1971,7 @@ async def test_stale_rebuild_failure_does_not_offline_newer_session() -> None:
 
     Session B's rebuild stalls then raises AFTER session C has registered and
     opened successfully. Because mark_disconnected is token-guarded, C stays
-    ONLINE and its outbound queue is intact (issue #1958).
+    ONLINE and its outbound queue is intact.
     """
 
     gate = asyncio.Event()
@@ -2064,10 +2044,6 @@ async def test_stale_rebuild_failure_does_not_offline_newer_session() -> None:
     finally:
         await h.stop()
 
-
-# ---------------------------------------------------------------------------
-# Registration deadline (issue #4050)
-# ---------------------------------------------------------------------------
 
 _REGISTRATION_DEADLINE_SECONDS = 0.2
 _LIMITS_PATH = (
@@ -2248,10 +2224,6 @@ async def test_the_rebuild_and_the_held_lookup_answer_within_one_deadline(
     assert _SHARED_DEADLINE_SECONDS <= elapsed < 1.4
 
 
-# ---------------------------------------------------------------------------
-# The teardown write of a refused registration (issue #4091)
-# ---------------------------------------------------------------------------
-
 _ABANDONED_MARK = (
     "the database did not answer the refused registration's mark-unknown "
     "within 0.2s; abandoning it"
@@ -2347,13 +2319,8 @@ async def test_a_closed_sessions_mark_unknown_outlasting_the_deadline_still_land
     assert _logged(caplog, _ABANDONED_MARK) == []
 
 
-# ---------------------------------------------------------------------------
-# Heartbeat fast-path (issue #1698)
-# ---------------------------------------------------------------------------
-
-
 async def test_heartbeat_survives_slow_status_write() -> None:
-    """A slow DB write must not starve heartbeat liveness (issue #1698).
+    """A slow DB write must not starve heartbeat liveness.
 
     Heartbeats bypass the processing queue entirely, so even when the
     processor is blocked on a DB-bound StatusChange the watchdog still sees
@@ -2391,9 +2358,9 @@ async def test_heartbeat_survives_slow_status_write() -> None:
         # Send a StatusChange that will park in the slow sink.
         await call.write(_status_message(server_id, pb.SERVER_STATE_RUNNING))
 
-        # Repeatedly advance the clock and heartbeat, staying under the
-        # timeout each step. With the old serial design these heartbeats
-        # would queue behind the blocked StatusChange and be missed.
+        # Repeatedly advance the clock and heartbeat, staying under the timeout each
+        # step. Queued behind the blocked StatusChange, these heartbeats would be
+        # missed.
         for i in range(1, 5):
             at = _T0 + dt.timedelta(seconds=0.2 * i)
             h.clock.set(at)
@@ -2504,10 +2471,6 @@ async def test_clean_eof_drains_queued_messages() -> None:
         await h.stop()
 
 
-# ---------------------------------------------------------------------------
-# Teardown under a late RPC cancel (issue #3555)
-# ---------------------------------------------------------------------------
-
 _GRPC_SERVER_LOGGER = "mc_server_dashboard_api.fleet.adapters.grpc_server"
 _SERVER_ID = "11111111-1111-1111-1111-111111111111"
 
@@ -2569,9 +2532,9 @@ async def _cancel_rpc_mid_teardown(h: _Harness, sink: _BlockingUnknownSink) -> N
 async def test_rpc_cancel_mid_teardown_still_marks_servers_unknown(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Issue #3555: the cancel used to interrupt the mark-unknown write and skip
-    # the log line, and gRPC logged the CancelledError only at DEBUG. The
-    # Worker's servers then kept their last observed state while it was down.
+    # Unshielded, the cancel would interrupt the mark-unknown write and skip the log
+    # line, and the Worker's servers would keep their last observed state while it is
+    # down.
     caplog.set_level(logging.INFO, logger=_GRPC_SERVER_LOGGER)
     sink = _BlockingUnknownSink()
     h = _Harness(
@@ -2624,10 +2587,10 @@ async def test_drain_teardowns_waits_for_a_teardown_its_rpc_left_behind() -> Non
 async def test_cancelled_stale_teardown_does_not_mark_servers_unknown(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # The teardown that survives the RPC cancel must still apply the issue #775
+    # The teardown that survives the RPC cancel must still apply the current-session
     # guard, and at the point it writes rather than when the RPC ended: Session
-    # A is still current when its RPC is cancelled, and Worker B replaces it
-    # while A's teardown is still settling its reader.
+    # A is still current when its RPC is cancelled, and Session B replaces it while A's
+    # teardown is still settling its reader.
     caplog.set_level(logging.INFO, logger=_GRPC_SERVER_LOGGER)
     entered = asyncio.Event()
     unwinding = asyncio.Event()
@@ -2680,7 +2643,7 @@ async def test_cancelled_stale_teardown_does_not_mark_servers_unknown(
             await asyncio.sleep(0.01)
 
         assert len(_disconnect_logs(caplog)) == 1, "A's teardown should finish"
-        # Only B's registration marked, stamped at its instant (issue #4463).
+        # Only B's registration marked, stamped at its instant.
         assert sink.unknown_stamps == [_T0]
         assert h.registry.list_workers()[0].status is WorkerStatus.ONLINE
         await call_b.done_writing()
@@ -2695,9 +2658,9 @@ async def test_failed_mark_unknown_is_logged_and_the_teardown_finishes(
 ) -> None:
     # The teardown catches and logs its own write failure: once the RPC's cancel
     # has broken the shield, nothing else awaits the teardown's outcome, so a
-    # raised error would vanish (issue #3555). A TimeoutError of the sink's own
+    # raised error would vanish. A TimeoutError of the sink's own
     # is such a failure too: only a refused registration's bound running out is
-    # the skip (issue #4216).
+    # the skip.
     caplog.set_level(logging.INFO, logger=_GRPC_SERVER_LOGGER)
 
     class _FailingUnknownSink(FakeServerStateSink):
@@ -2784,7 +2747,7 @@ class _TurnProbeSink(FakeServerStateSink):
 async def test_a_teardown_enters_its_write_before_anything_else_runs_after_its_check(
     monkeypatch: pytest.MonkeyPatch, ending: str
 ) -> None:
-    # Issue #4092: the sink stamps the write as it is entered, and the write
+    # The sink stamps the write as it is entered, and the write
     # leaves every server observed later than that stamp. A newer session's
     # reports are stamped later only if nothing, its registration included,
     # can run between the teardown's current-session check and that entry.
@@ -2813,10 +2776,10 @@ async def test_a_teardown_enters_its_write_before_anything_else_runs_after_its_c
 
 
 async def test_shutdown_drain_waits_for_a_live_session_to_tear_down() -> None:
-    # PR #3566 review: the gRPC stop does not wait for the Python handlers, so a
+    # The gRPC stop does not wait for the Python handlers, so a
     # live Session may not have reached its teardown when the drain starts. The
-    # drain must still return only after that teardown's write. Repeated because
-    # the ordering is a race (it lost about half the runs before the fix).
+    # drain must still return only after that teardown's write. Repeated because the
+    # ordering is a race.
     for _ in range(20):
         h = _Harness(
             InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT),
@@ -2849,8 +2812,8 @@ def _pending_teardowns() -> list[asyncio.Task[Any]]:
 async def test_drain_cancels_a_stalled_teardown_after_its_budget(
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A mark-unknown write that never returns (a held row lock; the engine sets
-    # no statement timeout) must not block shutdown: past the budget the drain
+    # A mark-unknown write that never returns (a held row lock; the engine's statement
+    # bound is far longer) must not block shutdown: past the budget the drain
     # logs the worker, cancels the teardown and waits for it to settle.
     monkeypatch.setattr(grpc_server, "_TEARDOWN_DRAIN_SECONDS", 0.2)
     cancelled = asyncio.Event()
@@ -2903,7 +2866,7 @@ async def test_drain_gives_up_on_a_teardown_that_ignores_its_cancel(
 ) -> None:
     # A driver that swallows the cancel cannot hang shutdown either: the settle
     # wait is bounded too, and the drain logs that it proceeded without it.
-    # Run at the shipped bounds (issue #4185): the drain's whole wait has to fit
+    # Run at the shipped bounds: the drain's whole wait has to fit
     # in the api's stop grace (Docker's 10 s default, since compose.yaml sets
     # none), after the default schedule drain, the up to 5 s a backup that drain
     # cancels may spend deleting its archive, and uvicorn's own steps before the
@@ -2956,9 +2919,9 @@ async def test_drain_gives_up_on_a_teardown_that_ignores_its_cancel(
 
 
 async def test_rpc_cancel_during_assignment_rebuild_still_tears_down() -> None:
-    # Issue #3555, same class: a cancel that lands after the registry write but
-    # before the stream is serving (here, in the assignment rebuild) used to skip
-    # the teardown, leaving the Worker ONLINE with no session behind it.
+    # A cancel that lands after the registry write but before the stream is serving
+    # (here, in the assignment rebuild) must still run the teardown, or the Worker would
+    # stay ONLINE with no session behind it.
     entered = asyncio.Event()
 
     class _BlockingRebuildSink(FakeServerStateSink):
@@ -3040,7 +3003,7 @@ class _ShutdownRaceSink(FakeServerStateSink):
 async def test_drain_settles_a_teardown_handed_off_after_its_budget(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # PR #3566 round 2: the budget can expire while a handler is still
+    # The budget can expire while a handler is still
     # unwinding the stop's cancel, with no teardown registered yet. The
     # teardown it hands off later must still be cancelled and settled before
     # the drain returns, or it writes after the engine is disposed.
@@ -3076,7 +3039,7 @@ async def test_drain_settles_a_teardown_handed_off_after_its_budget(
 async def test_drain_cancels_a_teardown_handed_off_while_settling(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # PR #3566 round 2: Worker A's stalled teardown is being cancelled (its
+    # Worker A's stalled teardown is being cancelled (its
     # cleanup takes a while) when Worker B's handler, still unwinding the stop's
     # cancel in its rebuild, hands off a teardown. The settle phase must pick B
     # up, cancel it and wait for it too.
@@ -3115,10 +3078,6 @@ async def test_drain_cancels_a_teardown_handed_off_while_settling(
             task.cancel()
         await h.stop()
 
-
-# ---------------------------------------------------------------------------
-# Holding a report through a database outage (issue #3614)
-# ---------------------------------------------------------------------------
 
 _SERVER_A = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 _SERVER_B = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
@@ -3275,7 +3234,7 @@ class _ClockedOutageSink(_OutageSink):
 async def test_a_long_hold_warns_about_once_a_minute(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # Issue #4216: past its first WARNING, a hold that lasts minutes says it is
+    # Past its first WARNING, a hold that lasts minutes says it is
     # still holding, at most once a minute, with its age, its attempts and the
     # last error's class. Each failed write takes 7 s on the servicer's clock, a
     # step that does not divide a minute, so the first failure past a minute since
@@ -3368,7 +3327,7 @@ async def test_a_held_report_is_lost_when_its_session_ends(
 
 @pytest.mark.usefixtures("fast_hold")
 async def test_only_failures_that_are_not_an_outage_count_toward_the_cap() -> None:
-    # An outage's failures are held and never count toward #807's cap, however
+    # An outage's failures are held and never count toward the failure cap, however
     # many there are. Any other failure is dropped at once, without a retry, and
     # counts: one more than the cap of them ends the session. The outage outlasts
     # enough doublings that only a capped backoff retries it in time.
@@ -3414,7 +3373,7 @@ async def test_an_outage_the_database_ping_contradicts_is_dropped_and_counted(
     # A write that fails as if the database were down while the database answers
     # its ping fails for the message's own reason, and holding it would block the
     # queue for good. It is dropped after one confirming retry, logged at ERROR,
-    # and counts toward #807's cap: one more than the cap of them ends the session.
+    # and counts toward the failure cap: one more than the cap of them ends the session.
     sink = _OutageSink(down=True)
     h = _Harness(
         InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT),
@@ -3590,7 +3549,7 @@ async def test_a_held_report_whose_retry_fails_otherwise_is_dropped_and_counted(
     None
 ):
     # A retry that fails for a reason other than an outage drops the held report
-    # and counts toward #807's cap, so one bad message cannot hold the queue
+    # and counts toward the failure cap, so one bad message cannot hold the queue
     # until the session ends.
     reports = _MAX_CONSECUTIVE_HANDLER_FAILURES + 1
     sink = _OutageSink(errors={_SERVER_A: [_OUTAGE, _BUG] * reports})
@@ -3623,7 +3582,7 @@ async def test_a_held_report_whose_retry_fails_otherwise_is_dropped_and_counted(
 async def test_after_a_clean_close_an_outage_failure_is_dropped_and_counted() -> None:
     # Once the Worker closes the stream nothing is held: the held report and each
     # report queued behind it get one attempt, and an outage failure drops the
-    # report and counts toward #807's cap, so the drain stays bounded.
+    # report and counts toward the failure cap, so the drain stays bounded.
     sink = _OutageSink(down=True)
     h = _Harness(
         InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT),
@@ -3763,7 +3722,7 @@ class _RetryFlagSink(_OutageSink):
 
 @pytest.mark.usefixtures("fast_hold")
 async def test_a_held_report_tells_the_sink_its_retries_are_retries() -> None:
-    # Issue #4062: an attempt that failed as an outage may have committed, its
+    # An attempt that failed as an outage may have committed, its
     # answer lost with the connection. Its retry then finds the row already at
     # the reported state, and must say it is a retry for the sink to publish the
     # frame anyway. A first attempt is none, so a repeated report stays quiet.
@@ -3794,7 +3753,7 @@ class _OutageLateSnapshotSink(LateSnapshotResultSink):
     With ``clock``, each attempt moves that clock a second on, so a stamp taken
     at a later attempt differs from the one taken as the result was read. With
     ``releases`` False, an attempt that does not fail releases nothing, as one
-    the stop-convergence guard refuses (issue #3491).
+    the stop-convergence guard refuses.
     """
 
     def __init__(
@@ -3837,7 +3796,7 @@ class _OutageLateSnapshotSink(LateSnapshotResultSink):
 
 @pytest.mark.usefixtures("fast_hold")
 async def test_a_held_late_final_snapshot_result_releases_on_its_retry() -> None:
-    # Issue #4023: the release a late final-snapshot result drives fails while
+    # The release a late final-snapshot result drives fails while
     # the database is down, so the result is held like any report. Its retry
     # must apply the release, rather than find nothing to release.
     sink = _OutageLateSnapshotSink()
@@ -3875,7 +3834,7 @@ async def test_a_held_late_final_snapshot_result_releases_on_its_retry() -> None
 async def test_a_held_late_final_snapshot_result_tells_the_sink_its_retry_is_one() -> (
     None
 ):
-    # Issue #4062: the release the first attempt wrote may have committed, its
+    # The release the first attempt wrote may have committed, its
     # answer lost with the connection. The retry must say it is one, for the
     # sink to announce a release it finds already made.
     sink = _OutageLateSnapshotSink()
@@ -3905,7 +3864,7 @@ async def test_a_held_late_final_snapshot_result_tells_the_sink_its_retry_is_one
 async def test_a_held_late_final_snapshot_results_retry_keeps_its_receipt_stamp() -> (
     None
 ):
-    # The retry is the same result, read once (issue #4117): the reconciler's
+    # The retry is the same result, read once: the reconciler's
     # record of its refusal, or of a release it fails to write, must not move
     # past a report read after it.
     clock = FakeClock(_T0)
@@ -3936,9 +3895,9 @@ async def test_a_held_late_final_snapshot_results_retry_keeps_its_receipt_stamp(
 async def test_a_held_late_final_snapshot_result_releasing_nothing_is_not_applied(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Issue #4039: the retry of a held late final-snapshot result can release
+    # The retry of a held late final-snapshot result can release
     # nothing, refused because another flow's final snapshot of the server is in
-    # flight (issue #3491). The servicer cannot tell, so the line that ends the
+    # flight. The servicer cannot tell, so the line that ends the
     # hold claims only that the message was handled; the sink's own line says
     # what the result did.
     caplog.set_level(logging.INFO, logger=_GRPC_SERVER_LOGGER)
@@ -3971,7 +3930,7 @@ async def test_a_held_late_final_snapshot_result_releasing_nothing_is_not_applie
 async def test_a_dropped_held_late_final_snapshot_result_releases_nothing_later() -> (
     None
 ):
-    # Issue #4039: the retry of a held late final-snapshot result fails as an
+    # The retry of a held late final-snapshot result fails as an
     # outage while the database answers both pings, so the servicer drops the
     # result as failing for its own reason. Its record goes with it: a
     # duplicate of the result on the session that stays up releases nothing.
@@ -4002,10 +3961,6 @@ async def test_a_dropped_held_late_final_snapshot_result_releases_nothing_later(
     finally:
         await h.stop()
 
-
-# ---------------------------------------------------------------------------
-# Log lines and metrics read while a report is held (issue #4028)
-# ---------------------------------------------------------------------------
 
 # A short server id keeps a flood well inside the stream's flow-control window,
 # so the Worker's writes complete even when the reader stops reading.
@@ -4229,7 +4184,7 @@ async def test_a_slow_first_attempt_is_held_while_the_session_lives(
 ) -> None:
     # A database that stops answering fails a statement only at its bound, long
     # after a busy log stream has filled the queue and stopped the reader, which
-    # ends the session (issue #4042). The hold starts at the first attempt's
+    # ends the session. The hold starts at the first attempt's
     # deadline instead and purges the queue while the session lives. The
     # attempt itself goes on, and the reports land in order once it answers.
     monkeypatch.setattr(grpc_server, "_FIRST_ATTEMPT_TIMEOUT_SECONDS", 0.2)
@@ -4307,7 +4262,7 @@ async def test_a_message_done_before_the_deadline_leaves_no_hold_behind(
     settled: str,
     holds: int,
 ) -> None:
-    # Every message arms the first attempt's deadline (review r2 of #4049). One
+    # Every message arms the first attempt's deadline. One
     # that settles before it, however it settles, must disarm it: a deadline
     # left armed would start a hold nothing ends, and the reader would drop the
     # Worker's log lines from then on.
@@ -4371,7 +4326,7 @@ async def test_a_first_attempt_that_fails_after_its_hold_started_logs_why(
 ) -> None:
     # The deadline starts the hold with no error to show, so the first
     # attempt's failure, which comes later, is logged on its own, with its
-    # traceback: which bound ran out (review r2 of #4049). The hold is not
+    # traceback: which bound ran out. The hold is not
     # started a second time: one WARNING that it started, one purge.
     caplog.set_level(logging.INFO, logger=_GRPC_SERVER_LOGGER)
     monkeypatch.setattr(grpc_server, "_FIRST_ATTEMPT_TIMEOUT_SECONDS", 0.2)
@@ -4440,8 +4395,8 @@ class _LateAnswerSink(FakeServerStateSink):
 async def test_a_first_attempt_past_its_deadline_still_publishes_its_frame(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # A commit that lands but answers after the deadline (review r1 of #4049):
-    # cut there, the attempt would publish nothing, and its retry, finding the
+    # A commit that lands but answers after the deadline: cut there, the attempt would
+    # publish nothing, and its retry, finding the
     # row already at the state, would stage no frame. The attempt is awaited
     # instead, so its frame reaches subscribers once its answer comes.
     caplog.set_level(logging.INFO, logger=_GRPC_SERVER_LOGGER)
@@ -4633,7 +4588,7 @@ async def test_a_report_that_times_out_while_the_database_answers_stays_held(
     # A database stalled on its disk answers a ping, which only reads, while its
     # writes time out. A timeout is never the message's own error, so the pings
     # answering both sides of a retry do not drop the report: it stays held and
-    # lands once its write goes through (issue #4042).
+    # lands once its write goes through.
     caplog.set_level(logging.INFO, logger=_GRPC_SERVER_LOGGER)
     monkeypatch.setattr(grpc_server, "_FIRST_ATTEMPT_TIMEOUT_SECONDS", 0.2)
     sink = _TimingOutSink(timeout, timeouts=3, slow_first=slow_first)
@@ -4816,10 +4771,6 @@ async def test_without_a_hold_log_lines_queue_in_order_and_back_pressure_the_rea
         await h.stop()
 
 
-# ---------------------------------------------------------------------------
-# Stamping a report as it is read (issue #4118)
-# ---------------------------------------------------------------------------
-
 _SERVER_C = "cccccccc-cccc-cccc-cccc-cccccccccccc"
 
 
@@ -4955,7 +4906,7 @@ async def test_a_report_waiting_to_be_handled_keeps_its_receipt_stamp(
 
 
 async def test_a_command_result_carries_the_instant_it_was_read() -> None:
-    # Issue #4117: the answer waits behind a slow write before it is handled,
+    # The answer waits behind a slow write before it is handled,
     # and the write that converges from it is stamped with the instant it was
     # read, as a report is. So the result the dispatch returns carries that
     # instant, not the one it was handled or resumed at.

@@ -3385,7 +3385,8 @@ docker compose stop api worker seaweedfs &&
       cd /data
       aside=.pre-restore-<time>
       test -d "$aside"
-      find . -mindepth 1 -maxdepth 1 ! -name "$aside" -exec rm -rf {} +
+      find . -mindepth 1 -maxdepth 1 -not -samefile "$aside" \
+        -exec rm -rf {} +
       find "$aside" -mindepth 1 -maxdepth 1 -exec mv -t . {} +
       rmdir "$aside"' &&
   docker compose start seaweedfs &&
@@ -3476,8 +3477,8 @@ docker compose stop api worker &&
       cd /scratch
       aside=.pre-restore-<time>
       test -d "$aside"
-      find . -mindepth 1 -maxdepth 1 ! -name "$aside" ! -name lost+found \
-        -exec rm -rf {} +
+      find . -mindepth 1 -maxdepth 1 -not -samefile "$aside" \
+        -not -name lost+found -exec rm -rf {} +
       find "$aside" -mindepth 1 -maxdepth 1 -exec mv -t . {} +
       rmdir "$aside"' &&
   echo "old contents back"

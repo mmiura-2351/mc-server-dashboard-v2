@@ -65,7 +65,7 @@ Notable contract points, each verifiable in the router:
   the uniform `401`. Because restore never rotates, a re-presented rotated
   predecessor is just an invalid token here — it does **not** trip
   reuse-detection and does **not** revoke the family (that responsibility stays on
-  `/auth/refresh`; see Section 4). Worker / CLI clients do not use this endpoint;
+  `/auth/refresh`; see Section 4). Non-browser clients do not use this endpoint;
   they use `/auth/refresh`, which rotates the refresh token they hold.
 - **`POST /auth/refresh`** with an empty / `{}` body **and** no cookie returns
   `401` *without invoking the use case* — a uniform `401`, not the `422` a missing
@@ -272,7 +272,7 @@ emitted outside `/auth/*` by the user-management endpoints (registration
 
 ## 3. Token transport: body vs cookie
 
-The refresh token rides two transports: the JSON body that worker / CLI clients
+The refresh token rides two transports: the JSON body that non-browser clients
 use, and an httpOnly cookie for the Web UI session
 ([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 7.1). Login returns only the access
 token in the body and delivers the refresh token solely via the cookie. Refresh
@@ -582,9 +582,9 @@ token without revoking or re-issuing the refresh token, so it can never create a
 torn rotation in the first place — which is exactly why the Web UI bootstrap uses
 it instead of `/auth/refresh`. Rotation and reuse-detection are entirely on
 `/auth/refresh`, the periodic in-session path: against an *active* victim a
-stolen refresh token is invalidated the moment the legitimate holder's next
-*refresh* rotates it (which revokes the stolen cookie), and re-presenting a
-rotated token to `/auth/refresh` trips the family revoke above. The gap is
+stolen refresh token is revoked when the legitimate holder's next *refresh*
+rotates it, and re-presenting it to `/auth/refresh` after the grace window trips
+the family revoke above. The gap is
 the *idle* victim: a thief who replays the cookie **exclusively** against
 `/auth/session` never collides with a rotation, so it raises no reuse signal and
 can quietly mint access tokens until the refresh TTL expires.
@@ -593,7 +593,7 @@ That *detection* gap is closed by making the signal **explicit** rather than
 incidental: every successful restore emits an `auth:session_restore` SUCCESS
 audit row attributed to the session's user (see Section 6). The eviction model is
 untouched — restore never revokes — but the gap is not *invisible*: a thief
-minting access tokens against an idle victim leaves a per-family restore trail an
+minting access tokens against an idle victim leaves a per-user restore trail an
 operator can review, and an anomalous burst (or restores while the legitimate
 user believes they are logged out) is observable. This is proportionate to the
 minor severity (the cookie is httpOnly, so the threat boundary is host/network
@@ -626,13 +626,11 @@ refreshes are easy to trigger. Within the grace window they are safe:
 
 Baseline: `SameSite=Strict` + `Path=/api/auth` on the refresh cookie.
 `SameSite=Strict` keeps the browser from attaching the cookie to
-cross-site requests; `Path=/api/auth` confines it to the auth endpoints. Refresh
-returns the rotated tokens in the response body and performs no state change on
-behalf of an ambient session, so it is not a useful CSRF target. The residual
-surface is logout-by-forced-request, whose only effect is to end the victim's own
-session. A stricter posture — require a custom `X-Requested-With` header that
-cross-origin callers cannot set without a CORS preflight — is recorded in the
-router docstring as an optional upgrade; it is not provided.
+cross-site requests; `Path=/api/auth` confines it to the auth endpoints. The
+residual surface is a forced same-site request: a refresh rotates the victim's own
+session, and a logout ends it. A stricter posture — require a custom
+`X-Requested-With` header that cross-origin callers cannot set without a CORS
+preflight — is not provided.
 
 The **download cookie** (Section 3) is the second ambient credential
 and adds no CSRF surface worth mitigating. It carries the same `SameSite=Strict`,
@@ -673,7 +671,7 @@ token-theft signal, so auditing it would be noise. `/auth/session` follows the
 same rule on failure: a missing, unknown, or revoked cookie stays a silent `401`
 with no row (no enumeration signal). A *successful* restore, however, **is**
 audited (`auth:session_restore`): restore never rotates, so it lacks the
-incidental reuse signal `/auth/refresh` carries, and this explicit per-family
+incidental reuse signal `/auth/refresh` carries, and this explicit per-user
 SUCCESS row stands in for it — it lets operators see session-restore activity
 against an idle victim's cookie even though restore never revokes the family
 (Section 4).

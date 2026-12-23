@@ -1,11 +1,8 @@
 """SQLAlchemy ORM model for the ``audit_log`` table (DATABASE.md Section 9).
 
-The activity trail: actor, Community, operation, target, outcome, timestamp.
 ``actor_id``, ``community_id``, and ``target_id`` are plain nullable UUIDs with
 **no foreign keys** -- soft references, by design, so the row outlives the entities
-it describes (Section 9). ``outcome`` is the CHECK-constrained enum. The three
-indexes back the member-scoped, per-actor, and platform-admin query paths
-(FR-AUD-3). Append-only: no update/delete mappings.
+it describes. The table is append-only.
 """
 
 from __future__ import annotations
@@ -38,7 +35,7 @@ class AuditLogModel(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
-    # No FKs: soft references so the trail outlives its subjects (Section 9).
+    # No FKs: soft references so the trail outlives its subjects.
     actor_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
     )

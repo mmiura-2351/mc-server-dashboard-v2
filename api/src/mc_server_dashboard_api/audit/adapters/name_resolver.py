@@ -1,14 +1,12 @@
-"""Async-SQLAlchemy adapter for the :class:`NameResolver` Port (issue #682).
+"""Async-SQLAlchemy adapter for the :class:`NameResolver` Port.
 
 Resolves the audit page's soft-referenced ids to display names against the live
-``user``/``server``/``community`` tables. Read-only: opens its own session and
-never writes, mirroring :class:`SqlAlchemyAuditQuery`. Each lookup is a single
-batched ``WHERE id IN (...)`` over the distinct ids — never per row. An id with no
-matching row (the subject was deleted) is simply absent from the returned map.
+``user``/``server``/``community`` tables, one ``WHERE id IN (...)`` per kind.
+Read-only: opens its own session and never writes. An id with no matching row
+(the subject was deleted) is absent from the returned map.
 
-Crossing into the other contexts' ORM models is an *adapter* detail (the audit
-domain stays unaware of identity/servers/community, DATABASE.md Section 9), the
-same edge-only cross-context pattern as ``IdentityUserDirectory``.
+Reaching the other contexts' ORM models is an *adapter* detail: the audit domain
+stays unaware of identity, servers and community (DATABASE.md Section 9).
 """
 
 from __future__ import annotations

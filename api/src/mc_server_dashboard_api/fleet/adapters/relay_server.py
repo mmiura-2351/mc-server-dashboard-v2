@@ -1,10 +1,10 @@
-"""The ``RelayService`` gRPC servicer (RELAY.md Sections 4, 6; issue #956).
+"""The ``RelayService`` gRPC servicer (RELAY.md Sections 4, 6).
 
 Served on the API's existing gRPC listener (``server.grpc_port``) alongside
 ``WorkerService``, only when ``relay.enabled``. Transport posture mirrors the
 Worker (CONTROL_PLANE.md Section 2): server-side TLS plus a shared-secret
 credential in call metadata — but a *separate* credential (``relay.credential``)
-so relay and Worker credentials rotate independently. All three RPCs are unary
+so relay and Worker credentials rotate independently. All four RPCs are unary
 and relay-initiated; the relay has no command inbox.
 
 - ``Register`` stores the relay's tunnel endpoint + CA PEM (last-writer-wins, one
@@ -17,11 +17,9 @@ and relay-initiated; the relay has no command inbox.
   TUNNEL). On TUNNEL it mints a single-use token, dispatches a ``TunnelDial`` to
   the assigned Worker fire-and-forget, and returns ``{TUNNEL, token, server_id}``.
 - ``ReportSessions`` persists batched session lifecycle events through the
-  ``SessionSink`` Port: idempotent start (insert-or-ignore) and end (set
-  ``ended_at``) upserts keyed on the relay-minted ``session_id`` (issue #957).
-
-Only this module (and the wiring) touches grpcio / the generated stubs; the
-domain stays transport-free (ARCHITECTURE.md Section 2.1).
+  ``SessionSink`` Port: idempotent start (insert-or-fill) and end (set
+  ``ended_at``) upserts keyed on the relay-minted ``session_id``.
+- ``ValidateBedrockTunnel`` confirms the credential of a Worker's Bedrock dial-out.
 """
 
 from __future__ import annotations
@@ -139,7 +137,7 @@ class RelayServicer(RelayServiceServicer):
         # rows the relay no longer tracks — sessions a relay crash dropped without
         # a SessionEnd. The registration's active set is authoritative.
         #
-        # The relay holds a flush barrier across Register (issue #1718), so a
+        # The relay holds a flush barrier across Register, so a
         # live session cannot be closed here: any session started after the
         # active-set snapshot has its start event still buffered and will not be
         # flushed until the RPC completes. The remaining case is sessions that
@@ -235,7 +233,7 @@ class RelayServicer(RelayServiceServicer):
         request: pb.ValidateBedrockTunnelRequest,
         context: aio.ServicerContext,
     ) -> pb.ValidateBedrockTunnelResponse:
-        """Confirm a Worker's Bedrock QUIC dial-out credential (issue #1544).
+        """Confirm a Worker's Bedrock QUIC dial-out credential.
 
         Called by the relay when it accepts a Worker's QUIC dial-out, carrying
         the ``(server_id, bedrock_port, token)`` the Worker presented. Unlike
@@ -345,7 +343,7 @@ def _to_datetime(ts: Timestamp) -> dt.datetime:
 
 
 # The relay ingress path a session was accepted on, mapped from the proto enum
-# to the string the game_session.source column stores (issue #1912). UNSPECIFIED
+# to the string the game_session.source column stores. UNSPECIFIED
 # (the proto3 default, e.g. an older relay predating the field) maps to None so
 # it is stored as the legacy/unspecified source (a NULL column).
 _SESSION_SOURCE_BY_PROTO = {
@@ -388,7 +386,7 @@ def register_relay_service(
     clock: Clock,
     bedrock_tunnel_reopener: BedrockTunnelReopener,
 ) -> None:
-    """Add the RelayService servicer to an existing gRPC server (RELAY.md 6).
+    """Add the RelayService servicer to an existing gRPC server (RELAY.md Section 6).
 
     Called only when ``relay.enabled``; the relay shares the Worker's listener
     (``server.grpc_port``) so a deployment opens one gRPC port for both.

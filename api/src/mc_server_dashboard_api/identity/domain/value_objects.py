@@ -1,15 +1,12 @@
 """Value objects for the identity context: ids and validated credentials.
 
 Pure, immutable, standard-library only. Ids wrap a UUID (the application-
-generated primary key, DATABASE.md Section 2). ``Username`` and ``EmailAddress``
-enforce the minimal invariants the schema relies on and carry the
-case-insensitive uniqueness rule (DATABASE.md Section 4) into the domain so two
-spellings of the same identity compare equal.
+generated primary key, DATABASE.md Section 2).
 
-Each also carries a length cap (issue #3689) that applies to a value being
-written -- created, or changed to -- and is checked by ``ensure_writable``, not
-by the constructor: the constructor also builds lookups and rows stored before
-the caps existed, which may be longer and must keep working.
+``Username`` and ``EmailAddress`` each carry a length cap that applies to a value
+being written -- created, or changed to -- and is checked by ``ensure_writable``,
+not by the constructor: the constructor also builds lookups and rows stored
+before the caps existed, which may be longer and must keep working.
 """
 
 from __future__ import annotations
@@ -60,7 +57,7 @@ class RotationChainId:
     """The rotation chain a :class:`~.entities.RefreshToken` belongs to.
 
     Login starts a chain; every refresh token rotated from it inherits the
-    chain, so the chain is one sign-in session across its rotations (#3249).
+    chain, so the chain is one sign-in session across its rotations.
     """
 
     value: uuid.UUID
@@ -77,8 +74,8 @@ class Username:
     """A user's login name.
 
     Surrounding whitespace is trimmed and a blank name is rejected. Equality and
-    hashing use a case-folded key so uniqueness is case-insensitive
-    (DATABASE.md Section 4) while ``value`` preserves the display spelling.
+    hashing use a case-folded key, so names compare case-insensitively, while
+    ``value`` preserves the display spelling.
     """
 
     value: str = field(compare=False)
@@ -105,8 +102,7 @@ class EmailAddress:
     """A user's email address, normalized to lowercase.
 
     A minimal structural check (a single ``@`` with non-empty local and domain
-    parts) keeps the value object honest without re-implementing full RFC 5322;
-    deeper validation, if needed, belongs at the registration edge.
+    parts), not full RFC 5322 validation.
     """
 
     value: str

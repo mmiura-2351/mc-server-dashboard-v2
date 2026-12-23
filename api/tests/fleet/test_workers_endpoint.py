@@ -150,7 +150,7 @@ def test_set_drain_marks_worker_draining_in_listing() -> None:
 
 
 def test_listing_reports_drain_of_offline_worker() -> None:
-    # Issue #4804: liveness wins in `status`, so a drained Worker that has
+    # Liveness wins in `status`, so a drained Worker that has
     # disconnected reads offline; the drain flag beside it still says drained,
     # which is what lets the Workers page offer Undrain for it.
     app, registry = _app(platform_admin=True, seed=False)
@@ -194,7 +194,7 @@ def test_clear_drain_unknown_worker_is_404() -> None:
 
 
 def test_drain_with_non_canonical_spelling_hits_the_registered_worker() -> None:
-    # Issue #3542: the path id is canonicalised like the registration id, so any
+    # The path id is canonicalised like the registration id, so any
     # spelling of the same UUID names the same Worker.
     app, registry = _app(platform_admin=True, seed=False)
     registry.register(make_worker(worker_id=_WORKER_UUID, at=_T0))

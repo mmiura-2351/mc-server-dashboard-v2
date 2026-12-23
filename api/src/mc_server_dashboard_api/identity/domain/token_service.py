@@ -1,28 +1,22 @@
 """The ``TokenService`` Port: issue and verify session tokens (FR-AUTH-2).
 
-A Port so the domain never depends on a concrete token technology; the JWT
-adapter lives in ``identity.adapters`` and is parameterised by
-``auth.token.*`` at the edge (CONFIGURATION.md Section 5.3). Three token kinds
-with different shapes (ARCHITECTURE.md Section 5.1):
+The domain never depends on a concrete token technology. Four token kinds with
+different shapes:
 
-- **Access token** — a short-lived, self-describing JWT carrying the user id.
+- **Access token** — a short-lived, self-describing token carrying the user id.
   It is verified by signature/expiry alone; nothing is persisted.
 - **Refresh token** — a long-lived opaque random secret. Only its *hash* is
-  persisted (DATABASE.md Section 4); the Port mints the secret and exposes a
-  deterministic hash so a presented token can be checked against the stored row.
-- **Download grant** — a very short-lived JWT that authenticates *one* GET of
-  *one* resource, so a browser can stream a large archive straight to disk from
-  a plain URL (issue #2313). ``resource`` is an opaque caller-composed string:
-  the identity Port binds the grant to it without knowing what it names.
-- **Download cookie** — the same resource-scoped authority as a grant, on a
-  longer TTL, minted when a grant is redeemed so an interrupted transfer can be
-  retried after the grant's query-string window has closed (issue #2373). It is
-  a separate kind because its transport is different: it rides an ``HttpOnly``
-  cookie and must never be accepted in a URL, where the grant's short TTL is the
-  whole exposure bound.
-
-The grant and cookie kinds live on this Port rather than on ones of their own so
-the system keeps a single JWT adapter and a single signing key.
+  persisted (DATABASE.md Section 4); the hash is deterministic so a presented
+  token can be checked against the stored row.
+- **Download grant** — a very short-lived token that authenticates *one*
+  resource, so a browser can stream a large archive straight to disk from a plain
+  URL. ``resource`` is an opaque caller-composed string: this Port binds the grant
+  to it without knowing what it names.
+- **Download cookie** — the same resource-scoped authority as a grant, on its own
+  TTL, minted when a grant is redeemed so an interrupted transfer can be retried
+  after the grant has expired. It is a separate kind because its transport is
+  different: it rides an ``HttpOnly`` cookie and must never be accepted in a URL,
+  where the grant's short TTL is the whole exposure bound.
 """
 
 from __future__ import annotations
@@ -51,9 +45,8 @@ class IssuedRefreshToken:
 class VerifiedAccessToken:
     """A verified access token: its subject and the instant it stops verifying.
 
-    ``expires_at`` is reported so a consumer that outlives a single request (an
-    events WebSocket, #1862) can end its session exactly when the token would be
-    rejected, without knowing the token format or the configured TTL.
+    ``expires_at`` lets a consumer that outlives a single request (an events
+    WebSocket) end its session exactly when the token would be rejected.
     """
 
     user_id: UserId
@@ -64,9 +57,8 @@ class VerifiedAccessToken:
 class IssuedDownloadGrant:
     """A freshly minted download grant and the instant it stops verifying.
 
-    ``expires_at`` is returned rather than recomputed by the caller so the TTL has
-    exactly one source of truth: the caller can advertise the deadline without
-    knowing the configured TTL or re-reading the clock.
+    ``expires_at`` lets the caller advertise the deadline without knowing the
+    configured TTL or re-reading the clock.
     """
 
     token: str
@@ -74,7 +66,7 @@ class IssuedDownloadGrant:
 
 
 class TokenService(abc.ABC):
-    """Port: mint short-lived access tokens and opaque refresh-token secrets."""
+    """Port: mint and verify the four token kinds."""
 
     @abc.abstractmethod
     def issue_access_token(self, user_id: UserId) -> str:
