@@ -16,10 +16,10 @@ refusal that is not a failure is the Worker's working_set_absent answer: it hold
 nothing for this id, so nothing was lost. It is not retried until the Worker
 reports the server again, since only a start puts a working set back.
 
-Two skips do not advance next-due: the Worker is not connected, or it is not known
-to hold its server's working set (``awaiting_hydrate``). Nothing is dispatched or
-logged there, and the snapshot is taken as soon as the Worker reconnects or the
-hydrate lands.
+A due server is skipped, without advancing its next-due, while its Worker holds
+nothing for it (``nothing_held``), is not known to hold its working set
+(``awaiting_hydrate``) or is not connected. Nothing is dispatched or logged there,
+and the first tick after that ends takes the snapshot.
 
 A tick takes each Worker's servers in turn, and the Workers side by side: at most
 one periodic snapshot is in flight per Worker, and within a tick a server's

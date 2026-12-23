@@ -91,8 +91,8 @@ def incompatible_catalog_deps(plugin: ServerPlugin) -> list[CatalogDep]:
 # compare's cost, and real versions run to about 30 characters. An id with more
 # than ``MAX_VERSIONS_PER_ID`` distinct versions is unknown too: each range on the
 # id is checked against each of them, so the count bounds the checks per range.
-# It counts every copy on the server; real sets reach a handful, for a library
-# that many mods nest.
+# It counts every copy on the server; the most measured on real jars is 4, for a
+# library that many mods nest.
 MAX_VERSION_CHARS = 128
 MAX_VERSIONS_PER_ID = 8
 

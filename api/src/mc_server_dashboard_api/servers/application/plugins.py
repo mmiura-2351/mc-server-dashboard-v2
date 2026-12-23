@@ -121,7 +121,6 @@ async def _reconcile_working_set(
 ) -> None:
     """Drive the working-set file from its current location to the desired one.
 
-
     * desired absent, currently present -> remove.
     * desired present, currently absent -> materialize the cached bytes.
     * desired present elsewhere         -> rename (no content buffering).

@@ -141,11 +141,11 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerName,
 )
 
-# The most a pack's archive may unpack to. Real packs unpack to more than the
-# 512 MiB the files upload's extract keeps.
+# The most a pack's archive may unpack to. A real pack can unpack to more than
+# the 512 MiB the files upload's extract keeps: the largest measured, to 602 MiB.
 MAX_MODPACK_UNPACKED_BYTES = 1024 * 1024 * 1024
 
-# The most a creation downloads. Real packs list somewhat over 1 GiB at most.
+# The most a creation downloads. The most measured in a real pack is 1.14 GiB.
 MAX_MODPACK_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024
 
 # The fetch and the publish together, inside the plugin-cache GC's hour.

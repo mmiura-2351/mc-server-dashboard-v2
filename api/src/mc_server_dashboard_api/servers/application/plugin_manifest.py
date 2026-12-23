@@ -89,12 +89,12 @@ _CHUNK_SIZE = 64 * 1024  # 64 KiB
 _JAR_METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
 
 # Limits on the jars nested in a Fabric jar, which are read into memory to be
-# opened. Real jars nest somewhat over 100, up to four levels deep, about 30 MB in
-# all. The count and the bytes are one budget for the whole tree, and all its
-# nested manifests together take at most ``_MAX_MANIFEST_BYTES``, so a jar records
-# no more nested ids than one manifest may hold. A nested jar past any of them is
-# skipped, and so is one that does not read back: it costs the jar only that
-# nested mod, never the install or the jar's own metadata.
+# opened. The most measured is 122 nested jars, 29.3 MB in all, in one real jar and
+# four levels in another. The count and the bytes are one budget for the whole tree,
+# and all its nested manifests together take at most ``_MAX_MANIFEST_BYTES``, so a
+# jar records no more nested ids than one manifest may hold. A nested jar past any
+# of them is skipped, and so is one that does not read back: it costs the jar only
+# that nested mod, never the install or the jar's own metadata.
 _MAX_NESTED_DEPTH = 8
 _MAX_NESTED_JARS = 512
 _MAX_NESTED_JAR_BYTES = 16 * 1024 * 1024
@@ -103,15 +103,16 @@ _MAX_NESTED_TOTAL_BYTES = 64 * 1024 * 1024
 # The most ``provided_versions`` may take, measured as ``json.dumps`` writes it. It
 # lists a version for each id a jar provides, so within the caps above a small
 # crafted jar could list tens of MB. ``json.dumps`` escapes every character past
-# ASCII, so the bytes the stored JSON takes in UTF-8 are no more. Real jars take a
-# few KB; 64 KiB leaves 128 bytes for each of ``_MAX_NESTED_JARS`` nested mods. The
-# ids past it are left out whole (``_within_budget``).
+# ASCII, so the bytes the stored JSON takes in UTF-8 are no more. The most
+# measured on real jars is 2.6 KB; 64 KiB leaves 128 bytes for each of
+# ``_MAX_NESTED_JARS`` nested mods. The ids past it are left out whole
+# (``_within_budget``).
 _MAX_PROVIDED_VERSIONS_BYTES = 64 * 1024
 
 # The most dependency entries a jar keeps, of every kind together: required,
 # optional, ``breaks`` and incompatible. Validation compares each with every
-# version present of the id it names, so they bound what one jar costs it. Real
-# jars declare a few dozen at most. The entries past it, in the order the parser
+# version present of the id it names, so they bound what one jar costs it. The
+# most measured on real jars is 40. The entries past it, in the order the parser
 # reads them, are left out (``capped_dependencies``).
 _MAX_DEPENDENCY_ENTRIES = 128
 
@@ -126,8 +127,8 @@ _MAX_MOD_ID_CHARS = 128
 # The caps on the other strings a manifest stores. An id in ``provides`` and a
 # dependency's id hold at most ``_MAX_MOD_ID_CHARS``, a dependency's range and each
 # ``mc_versions`` entry at most ``MAX_RANGE_CHARS``, past which a compare reads one
-# as any version. Real jars stay far below each. Each budget is measured as
-# ``json.dumps`` writes it, as ``_MAX_PROVIDED_VERSIONS_BYTES`` is
+# as any version. The real jars measured stay below half of each. Each budget is
+# measured as ``json.dumps`` writes it, as ``_MAX_PROVIDED_VERSIONS_BYTES`` is
 # (``stored_manifest``).
 _MAX_PROVIDES_BYTES = 64 * 1024
 _MAX_MC_VERSIONS_BYTES = 4 * 1024

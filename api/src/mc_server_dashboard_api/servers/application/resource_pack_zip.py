@@ -164,7 +164,7 @@ def _validate_and_normalize(
 
 
 def _validate_pack_mcmeta(raw: bytes) -> None:
-    """Refuse ``raw`` unless it is a ``pack.mcmeta`` the game builds a pack from."""
+    """Refuse ``raw`` when it is not a ``pack.mcmeta`` with the fields a pack needs."""
     # ``ValueError`` covers a decode error, bytes that are not text, and an
     # integer past the digit limit; ``RecursionError`` covers deep nesting.
     try:

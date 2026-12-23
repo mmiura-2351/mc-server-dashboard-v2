@@ -1,7 +1,7 @@
 """Content-addressed cache ingest helper for plugin and mod jars.
 
 A jar's cache key is its SHA-256, so servers with the same jar share one cached
-blob. The jar still lands in each server's working set.
+blob.
 """
 
 from __future__ import annotations

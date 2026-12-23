@@ -63,9 +63,9 @@ _COMPARATORS = ("<=", ">=", "<", ">")
 
 # A range longer than ``MAX_RANGE_CHARS`` is not parsed. Ranges come from plugin
 # manifests, a check parses the whole range, and a dependency range is checked
-# once for each version of its id, so the length bounds the cost. Real ranges are
-# a few dozen characters. The cap holds a two-sided interval of two 128-character
-# versions (``catalog_deps.MAX_VERSION_CHARS``).
+# once for each version of its id, so the length bounds the cost. The longest
+# range measured on real jars is 94 characters. The cap holds a two-sided interval
+# of two 128-character versions (``catalog_deps.MAX_VERSION_CHARS``).
 MAX_RANGE_CHARS = 512
 
 

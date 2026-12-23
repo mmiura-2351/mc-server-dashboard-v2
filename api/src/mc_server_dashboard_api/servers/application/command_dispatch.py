@@ -21,8 +21,8 @@ from mc_server_dashboard_api.servers.domain.value_objects import ServerId
 
 _LOG = logging.getLogger(__name__)
 
-# The start of a command can fail in ways the Worker names. Each such status maps
-# error body, in place of the generic ``command_failed``.
+# A command can fail in ways the Worker names. Each such status maps to the reason
+# in the error body, in place of the generic ``command_failed``.
 #
 # ``worker_busy``: the Worker refused the command without applying it, because
 # another mutating command for the server is running there or a failed-stop orphan
@@ -45,11 +45,11 @@ _LOG = logging.getLogger(__name__)
 # ``command_failed`` means "may have been".
 #
 # ``worker_unavailable``: the Worker answered, but its execution backend did not,
-# so the command did not complete. A start cut short may still have run its
-# container, which the Worker then removes or records as a leftover. A Worker
-# that did not answer at all gets the same reason (``WorkerUnavailableError``),
-# and the edge renders both 503. No other command holds the server, so nothing
-# promises that the next attempt succeeds.
+# so the command did not complete successfully. A start cut short may still have
+# run its container, which the Worker then removes or records as a leftover. A
+# Worker that did not answer at all gets the same reason
+# (``WorkerUnavailableError``), and the edge renders both 503. No other command
+# holds the server, so nothing promises that the next attempt succeeds.
 #
 # ``working_set_torn``: the Worker refused a hydrate or a launch because the
 # server's working set at rest holds a corrupt region file. The set may be the

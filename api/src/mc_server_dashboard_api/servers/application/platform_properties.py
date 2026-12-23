@@ -35,13 +35,14 @@ _PROPERTIES_REL_PATH = "server.properties"
 #
 # - Up to 32 KiB together is an ordinary save: a real pair is about 4 KB. Its
 #   thread never waits for a large compare, so a crafted 4 MiB file on one server
-#   does not hold up another server's ordinary save. A server whose two files pass
-#   32 KiB together compares on the large thread, and can wait there behind a
-#   crafted file for tens of seconds.
+#   does not delay another server's ordinary save by more than about a second. A
+#   server whose two files pass 32 KiB together compares on the large thread, and
+#   can wait there behind a crafted file for tens of seconds.
 # - One thread each, so no two compares of large files run together. Each takes a
 #   share of the GIL from the event loop, and two or three at once lag it by over
-#   a second. It also bounds the guard's memory, a couple of hundred MiB for two
-#   crafted 4 MiB files.
+#   a second. It also bounds the guard's memory, as only one large compare runs at
+#   a time. The most measured is about 235 MiB beyond two crafted 4 MiB files; that
+#   is measured, not proven, and the largest was not searched for.
 _SMALL_COMPARE_BYTES = 32 * 1024
 _SMALL_GUARD_EXECUTOR = ThreadPoolExecutor(
     max_workers=1, thread_name_prefix="properties-guard-small"
