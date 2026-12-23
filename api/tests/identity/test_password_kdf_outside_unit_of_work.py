@@ -1,6 +1,6 @@
-"""The password KDF never runs while a unit of work is open (#3861).
+"""The password KDF never runs while a unit of work is open.
 
-An argon2 hash or verify takes about a second and 64 MiB. A unit of work holds a
+An argon2 hash or verify is slow and takes 64 MiB. A unit of work holds a
 pooled database connection from its first statement until it ends, and any row
 or advisory lock it took, so a KDF call inside one ties both up for the whole
 computation. Every identity use case that hashes or verifies a password is
