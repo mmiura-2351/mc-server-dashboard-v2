@@ -582,9 +582,9 @@ token without revoking or re-issuing the refresh token, so it can never create a
 torn rotation in the first place — which is exactly why the Web UI bootstrap uses
 it instead of `/auth/refresh`. Rotation and reuse-detection are entirely on
 `/auth/refresh`, the periodic in-session path: against an *active* victim a
-stolen refresh token is invalidated the moment the legitimate holder's next
-*refresh* rotates it (which revokes the stolen cookie), and re-presenting a
-rotated token to `/auth/refresh` trips the family revoke above. The gap is
+stolen refresh token is revoked when the legitimate holder's next *refresh*
+rotates it, and re-presenting it to `/auth/refresh` after the grace window trips
+the family revoke above. The gap is
 the *idle* victim: a thief who replays the cookie **exclusively** against
 `/auth/session` never collides with a rotation, so it raises no reuse signal and
 can quietly mint access tokens until the refresh TTL expires.
