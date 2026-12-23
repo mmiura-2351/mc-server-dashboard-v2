@@ -1,8 +1,8 @@
 """Tests that a request without a valid credential cannot make the API read more
 than the anonymous body limit.
 
-FastAPI reads the declared body of a route that takes one -- buffers the JSON,
-spools the multipart form to disk -- before it solves the route's dependencies,
+A route's declared body is read -- the JSON buffered, the multipart form spooled
+to disk -- before FastAPI solves the route's dependencies,
 the authentication among them. So the body-limit middleware judges, at a request's
 first body read and from its headers alone, whether the request carries a valid
 credential: one that

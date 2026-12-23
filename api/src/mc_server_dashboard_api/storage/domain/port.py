@@ -390,8 +390,8 @@ class WorkingSetStore(abc.ABC):
 
         ``expected_base`` closes the upload-window clobber the pre-stream guard
         cannot. The data-plane publish guard evaluates the
-        base-generation claim ONCE, before the (multi-minute) upload stream; an
-        at-rest edit or a backup restore can advance the store AFTER the guard
+        base-generation claim ONCE, before the (multi-minute) upload stream; another
+        publish, a restore or an at-rest edit can advance the store AFTER the guard
         passed. ``expected_base`` is the authoritative generation the guard observed
         (what ``current`` was at guard time); the commit re-reads the generation
         under the same per-server serialization the bump uses and raises

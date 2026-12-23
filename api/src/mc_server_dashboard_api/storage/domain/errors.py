@@ -294,8 +294,8 @@ class StaleGenerationError(StorageError):
     (another publish, a restore or an at-rest edit landed AFTER the guard passed),
     publishing the just-uploaded staging would silently clobber that newer
     authoritative copy with stale progression. The commit refuses fail-closed — the
-    staging is
-    discarded and ``current`` keeps the newer copy — so the Worker re-bases on its
+    staging is discarded and ``current`` keeps the newer copy — so the Worker
+    re-bases on its
     next start (the same convergence as the pre-stream refusal). The re-check runs
     under the same per-server serialization the generation bump uses, so an edit
     cannot interleave between the re-check and the pointer flip.

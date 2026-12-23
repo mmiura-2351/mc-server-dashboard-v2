@@ -50,6 +50,7 @@ first key is :data:`ACCOUNT_WRITE_LOCK_CLASS`, the second a 32-bit fold of the
 user id. PostgreSQL keeps the two-key space apart from the single ``bigint`` key
 space, which every other advisory lock of this codebase uses, so this lock cannot
 collide with any of them. A
+new two-key lock must take a different class. Two accounts whose folds collide
 share one lock, which only makes them wait for each other: no transaction takes
 this lock for more than one account (a role assignment or a grant creation takes
 its recipient's, never also its actor's), so a collision cannot close a wait

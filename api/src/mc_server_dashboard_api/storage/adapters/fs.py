@@ -2144,6 +2144,7 @@ class FsStorage(Storage):
         """Bump the generation in place and stamp ``publisher``.
 
         An authoritative file edit (``write_file`` / ``delete_file`` / ``delete_dir``
+        / ``make_dir`` / ``rename_file`` / ``rename_dir``) mutates ``current/``
         directly rather than flipping a fresh
         snapshot, but it still replaces the published world, so it MUST advance the
         generation exactly like ``_publish_and_bump`` does. Otherwise a same-worker

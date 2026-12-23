@@ -1053,8 +1053,8 @@ class ObjectStorage(Storage):
             # Take the server lock for the stale re-check, the
             # missing-region prior read, the generation bump, and the pointer flip —
             # the same lock an in-place edit takes for its bump+mutate. Holding it
-            # across these steps closes the upload-window clobber: an at-rest edit or a
-            # backup restore cannot land between the commit's re-check and its pointer
+            # across these steps closes the upload-window clobber: no other publish,
+            # edit or restore can land between the commit's re-check and its pointer
             # flip. The bulk copy ran before the lock and the old-prefix GC runs after
             # it; only the bump + atomic flip (+ the gates that must be atomic with the
             # flip) are inside.
@@ -1840,7 +1840,8 @@ class ObjectStorage(Storage):
                         # (RESTORE_PUBLISHER) has the publish-time guard refuse a
                         # later publish on an older base, unless its Worker is the
                         # assigned one and does not await a hydrate. Bumped BEFORE
-                        # the flip:
+                        # the flip: no Worker holds the restored world, so a flip
+                        # without
                         # its bump is that same rollback, while a bump whose flip fails
                         # only makes holders hydrate the prior world again.
                         server_prefix = self._server_prefix(community_id, server_id)
