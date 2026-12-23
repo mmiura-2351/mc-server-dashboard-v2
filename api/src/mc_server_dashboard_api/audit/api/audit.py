@@ -7,6 +7,7 @@ Two read endpoints over the :class:`ListAuditLog` use case:
   ``operation``, ``actor``, and a ``since``/``until`` time range.
 - ``GET /communities/{community_id}/audit`` -- the Community-scoped view, gated by
   ``audit:read`` through the two-layer check (non-member -> 404 with no existence
+  signal; member without the permission -> 403). The query is
   forced to the path Community, so a member can never read another Community's
   trail whatever filters they pass.
 

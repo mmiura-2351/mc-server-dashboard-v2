@@ -1,17 +1,14 @@
-"""Read the caller's own effective permission set in a community (issue #354).
+"""Read the caller's own effective permission set in a community.
 
-The UI needs to know what the caller may do to scope its controls; server-side
-enforcement stays authoritative (FR-AUTHZ-6), this is rendering convenience only.
+The UI scopes its controls with it; server-side enforcement stays authoritative
+(FR-AUTHZ-6).
 
 :class:`ReadMyEffectivePermissions` runs *after* the route's Layer-1 visibility
-check has admitted the caller (non-member -> 404, no existence signal; Section
-6.4), so it assumes a member and only does the data work. It reads the SAME
-stores the ``PermissionChecker`` reads — the union of the member's role
-permission sets and the caller's own resource grants (FR-AUTHZ-2) — so the
-introspected set cannot drift from what enforcement actually allows. The
-platform-admin flag carries no community-scoped bypass in enforcement
-(``RoleGrantPermissionChecker.can`` only bypasses on the platform-admin axis),
-so an admin member is computed exactly like any other member.
+check has admitted the caller, so it assumes a member. It reads the same stores
+the ``PermissionChecker`` reads: the member's role permission sets and the
+caller's own resource grants (FR-AUTHZ-2). An admin member is computed exactly
+like any other member: enforcement gives the platform-admin flag no bypass on a
+community-scoped code.
 """
 
 from __future__ import annotations
