@@ -1,4 +1,4 @@
-"""Unit tests for the scrape-time gauge refresh (issue #282)."""
+"""Unit tests for the scrape-time gauge refresh."""
 
 from __future__ import annotations
 

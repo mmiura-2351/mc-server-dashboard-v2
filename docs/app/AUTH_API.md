@@ -218,7 +218,8 @@ branches on exactly one contract:
   JSON body, or an upload route sent `multipart/form-data`. The data-plane
   snapshot route, a route that requires a credential and declares no body, and
   an upload route sent another content type answer their `401` first, at any
-  size. A body past the
+  size; a body that is not empty on a `GET`, `HEAD` or `OPTIONS` is
+  `413 request_too_large` before any route runs. A body past the
   route's own cap is a different `413` reason (`request_too_large`,
   `file_too_large`, ...) and does not ask for a refresh. So is a request
   that would leave a file past its cap, such as a settings `PATCH` or a

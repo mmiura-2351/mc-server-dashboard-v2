@@ -237,8 +237,13 @@ spooled to disk past its route's limit. The limits are constants:
 
 Each listed limit is the route's own cap plus room for its envelope, so the
 route's own check still decides at the cap and the answer is the same reason
-however far past it the body was. `GET`, `HEAD` and `OPTIONS` requests are not
-read at all. A request that carries `Transfer-Encoding` has no declared length,
+however far past it the body was. No route reads a body on a `GET`, `HEAD` or
+`OPTIONS` request: one that carries a body is answered `413 request_too_large`
+before any route runs, credential or not. With a `Content-Length` above zero,
+none of the body is read. With `Transfer-Encoding`, the body is read until its
+first bytes arrive and no further, and one that ends without any is no body: the
+request gets its route's answer. A request that carries
+`Transfer-Encoding` has no declared length,
 whatever `Content-Length` it also carries (the server frames it as chunked and
 ignores the length): it is bounded by streamed size only. An edit's `content_base64` longer than 5,592,408 characters is
 refused 413 `file_too_large` before it is decoded; one that decodes to more than
@@ -258,7 +263,8 @@ route that checks the caller before it reads any body answers its `401` first
 instead, whatever the body's size, and the route reads none of it: the snapshot
 route above, an upload route sent a request whose `Content-Type` is not
 `multipart/form-data`, and every route that requires a credential and takes no
-body, such as a server's start. The
+body, such as a server's start (on a `GET` or `HEAD`, a body gets the `413`
+above first). The
 routes that take a body without a credential are `POST /users`, `POST
 /auth/login`, `/auth/refresh` and `/auth/logout`, and their bodies are far below
 the limit. A caller with a valid credential whom the route refuses gets its
@@ -275,11 +281,12 @@ server reads and drops it (for at most 10 seconds) and then answers, so the
 client finishes sending, receives the answer, and the connection stays usable.
 Otherwise — a longer rest, a transfer-encoded body (no declared length, even
 beside a `Content-Length`), a rest that does not arrive in time, a body the
-client is holding back for `100 Continue`, or any unread body at all on a `GET`,
-`HEAD` or `OPTIONS` — nothing more is read: the response carries
+client is holding back for `100 Continue`, or the rest of a body refused on a
+`GET`, `HEAD` or `OPTIONS` (its `413` above) — nothing more is read: the response carries
 `Connection: close` and the connection is closed once it is sent, so a client
 does not decide how long it stays open. A request with no body (neither header,
-or a length of zero) is never affected. A client still writing a large body at that moment may see
+or a length of zero) is never affected, nor is a `GET`, `HEAD` or `OPTIONS` whose
+transfer-encoded body was empty. A client still writing a large body at that moment may see
 the connection reset before it reads the answer; a client that must have the
 answer for a large upload sends `Expect: 100-continue`, or reads while it writes.
 

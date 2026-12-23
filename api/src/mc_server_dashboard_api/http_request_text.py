@@ -1,9 +1,9 @@
-"""Refuse a request string that cannot be stored or encoded (issue #4520).
+"""Refuse a request string that cannot be stored or encoded.
 
 PostgreSQL refuses a NUL (U+0000) in a ``text`` column and in a JSON value, and
 a lone surrogate (U+D800 to U+DFFF, unpaired) has no UTF-8 encoding at all. A
-request string carrying either one used to reach a query or an ``encode`` and
-answer 500. :func:`refusing_unstorable_text` refuses it first, with the 422
+request string carrying either one would fail in a query or an ``encode``, a
+500. :func:`refusing_unstorable_text` refuses it first, with the 422
 ``validation_error`` every other malformed request gets, for every route: the
 route class every router is built with
 (:class:`~mc_server_dashboard_api.http_body_limit.RequestBodyLimitRoute`)
@@ -20,7 +20,7 @@ What is checked:
 
 A multipart or binary body is never parsed as JSON, so it is never checked: an
 upload's bytes, an archive to extract, and an edit's ``content_base64`` (base64
-text, which has neither character) pass as before.
+text, which has neither character) pass.
 
 Each refusal names the place in its ``loc`` (``["body", "config", "motd"]``,
 ``["query", "operation"]``); a bad object key is named by the object holding
@@ -46,8 +46,8 @@ _Handler = Callable[[Request], Coroutine[Any, Any, Response]]
 
 _LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 
-# The thread a large JSON body is parsed and walked on (issue #4572). A pool of
-# its own, as the password KDF's is (issue #1696), so a storm of large bodies
+# The thread a large JSON body is parsed and walked on. A pool of
+# its own, as the password KDF's is, so a storm of large bodies
 # queues only behind itself: asyncio's default executor runs the fs Storage and
 # the sweep, and anyio's limiter every route's sync dependencies, a login's
 # included. One thread, so the storm cannot take more of the GIL than one body

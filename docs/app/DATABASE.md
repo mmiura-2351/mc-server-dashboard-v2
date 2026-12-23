@@ -260,7 +260,8 @@ Constraints: `UNIQUE(token_hash)`. Index on `(user_id)` for "revoke all sessions
 and an index on `(chain_id)` for logout and the session endpoints. A token is
 valid iff `revoked_at IS NULL AND expires_at > now()`.
 
-**Expiry sweep.** A lifespan task on every API process deletes the rows whose
+**Expiry sweep.** A lifespan task of the API, run with the control plane
+disabled too, deletes the rows whose
 `expires_at` has passed, revoked or not, once an hour (the first pass within ten
 minutes of start), in batches of 10,000 rows, each in its own transaction. No
 endpoint's answer depends on it: a token past its `expires_at` is an unknown

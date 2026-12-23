@@ -26,7 +26,7 @@ class RecordingSleep:
     A call past them raises ``AssertionError``. With ``park``, it parks until its
     task is cancelled instead, and sets ``parked``, for a test that stops a loop
     at its next sleep. Parking is opt-in: a park inside a ``TestClient`` request
-    outlived pytest-timeout's signal, and the run had to be killed (issue #4112).
+    outlived pytest-timeout's signal, and the run had to be killed.
     """
 
     def __init__(self, *, returns: int, park: bool = False) -> None:
@@ -54,7 +54,8 @@ class RecordingSleep:
 DBAPI = make_url("postgresql+asyncpg://").get_dialect().import_dbapi()
 
 # The dialect's error class for each SQLSTATE class the tests raise. Since
-# SQLAlchemy 2.1.10 (#13636) it maps an SQLSTATE class to the PEP 249 class
+# SQLAlchemy 2.1.10 (sqlalchemy/sqlalchemy#13636) it maps an SQLSTATE class to
+# the PEP 249 class
 # psycopg uses, and a real server gives these
 # (tests/integration/test_transient_database_error.py): a connection exception
 # (08), a refused login (28), a rolled-back transaction (40), a full server (53)
@@ -102,7 +103,7 @@ def wrap_dialect_error(
 def dialect_error(error: asyncpg.PostgresError) -> Exception:
     """What the 2.1 dialect makes of ``error`` before SQLAlchemy wraps it.
 
-    Built the way the dialect builds it (#3995): asyncpg's error becomes the
+    Built the way the dialect builds it: asyncpg's error becomes the
     dialect's error class for its SQLSTATE's class (``_DIALECT_ERRORS``), which
     has asyncpg's error as its cause and its driver exception.
     """
@@ -133,8 +134,8 @@ def interface_error(
     """What SQLAlchemy over asyncpg raises when the driver itself refuses ``error``.
 
     The 2.1 dialect maps asyncpg's ``InterfaceError`` to its own, which has no
-    SQLSTATE, and SQLAlchemy wraps that in ``sqlalchemy.exc.InterfaceError``
-    (#4010). "another operation is in progress" on a live connection is a
+    SQLSTATE, and SQLAlchemy wraps that in ``sqlalchemy.exc.InterfaceError``.
+    "another operation is in progress" on a live connection is a
     concurrency bug; "connection is closed" comes with ``invalidated``.
     """
 
@@ -145,7 +146,7 @@ def interface_error(
     return wrapped
 
 
-# How long a stalled-server test waits before it gives up (#4042): far below the
+# How long a stalled-server test waits before it gives up: far below the
 # driver's own 60 s connect timeout, so a bound that is not applied fails the test
 # in seconds rather than hanging it for a minute.
 _STALL_GUARD_SECONDS = 3.0
@@ -172,7 +173,7 @@ async def first_failure(
 
 @contextlib.contextmanager
 def black_hole_database() -> Iterator[str]:
-    """The URL of a server that accepts a connection and never answers it (#4042).
+    """The URL of a server that accepts a connection and never answers it.
 
     The socket listens but never accepts: the kernel completes the TCP handshake
     from the backlog, and the driver then waits for an answer to its startup that
@@ -233,7 +234,7 @@ class _SilentHandler(socketserver.BaseRequestHandler):
 
 @contextlib.contextmanager
 def silent_database() -> Iterator[str]:
-    """The URL of a server that completes the startup, then answers no query (#4042).
+    """The URL of a server that completes the startup, then answers no query.
 
     A connection that went silent, as one to a frozen server does: the startup
     succeeds, and every query after it waits for an answer that never comes. A
@@ -266,7 +267,7 @@ class RecordingEngines:
         return engine
 
     def pool_timeouts(self) -> list[object]:
-        """Each engine's wait for a free connection (issue #4051), in order.
+        """Each engine's wait for a free connection, in order.
 
         The ``pool_timeout`` it was built with: ``create_engine`` hands it to
         SQLAlchemy (tests/core/test_create_engine_pool.py), which documents no

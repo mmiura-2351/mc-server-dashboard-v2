@@ -1,7 +1,7 @@
-"""The ``offset`` query parameter of a paginated list (issue #4521).
+"""The ``offset`` query parameter of a paginated list.
 
 PostgreSQL reads a query's ``OFFSET`` as a ``bigint``, so an offset past the
-largest one used to reach the query and answer 500. :data:`QueryOffset` refuses
+largest one would fail in the query, a 500. :data:`QueryOffset` refuses
 it first, with the 422 ``validation_error`` any other malformed query gets.
 """
 
