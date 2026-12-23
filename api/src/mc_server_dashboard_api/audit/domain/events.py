@@ -8,7 +8,7 @@ writer stamps an id and the event time and persists it, and an
 outlives the entities it describes (no foreign keys).
 
 The HTTP edges that record events import this module, and so do the servers
-context's ``application`` and ``adapters``; the import contracts bar the
+context's ``application``; the import contracts bar the
 other contexts' inward layers from it.
 """
 
