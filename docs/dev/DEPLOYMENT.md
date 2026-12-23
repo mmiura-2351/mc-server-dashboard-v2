@@ -3349,8 +3349,17 @@ back with that `<time>` (below). If there is none, the block stopped before
 the name.
 
 When the block stops before it prints the `.pre-restore-<time>` name, it has
-changed nothing in the volume: free space and run it again, or put the old
-database back (above). When it printed the name but not `storage restored`, or
+changed nothing in the volume, but it leaves the API, the Worker and, for the
+object backend, SeaweedFS stopped. Free space and run it again, or start them
+again as below. After a database restore that printed `database restored`, put
+the old database back first (above), so that the backup's database does not
+start over the current store. For the `fs` backend, leave out `seaweedfs`:
+
+```sh
+docker compose start seaweedfs api worker
+```
+
+When it printed the name but not `storage restored`, or
 the restored store is not the one you want, put the old contents back before
 anything starts. This removes everything else in the volume and
 moves the contents of `.pre-restore-<time>` back. It stops unless that
