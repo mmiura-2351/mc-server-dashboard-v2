@@ -310,8 +310,9 @@ _HYDRATE_REFUSALS_BEFORE_THE_SWAP = _HYDRATE_REFUSALS_KEEPING_THE_WORKER | {
 #
 # Releasing on either would let the next start place the server on another
 # Worker, or an at-rest write advance the store, and the progression the
-# snapshot still owes would be lost. Every other answer releases, once the data plane
-# commits no upload of the server from that Worker: holding on a failure such as a
+# snapshot still owes would be lost. Every other answer releases: at once when the
+# snapshot published or found no working set, and otherwise once the data plane
+# commits no upload of the server from that Worker. Holding on a failure such as a
 # storage outage would refuse a same-Worker start that loses nothing.
 _FINAL_SNAPSHOT_REFUSALS_KEEPING_THE_WORKER = {
     CommandStatus.BUSY: FinalSnapshotRefusal.BUSY,
@@ -731,7 +732,8 @@ def stopped_intent_action(server: Server, control_plane: ControlPlane) -> str | 
     if server.observed_state in (ObservedState.UNKNOWN, ObservedState.STOPPING):
         # unknown: an API restart or Worker disconnect interrupted a stop
         # mid-flight, or the Worker cannot tell how a failed stop ended. stopping:
-        # the stop failed after the Worker emitted stopping, with no later report.
+        # the stop failed after the Worker emitted stopping, and the Worker, which
+        # retries a stop it could not confirm, has not reported yet how it ended.
         # If the Worker is connected, redispatch the stop, which retries it for
         # real. If the Worker is gone there is nobody to command, so clear the
         # assignment (DB-only), which also converges stopping to unknown, so the
@@ -3501,7 +3503,7 @@ class StopServer:
         or a cancellation between the observed=stopped commit and the post-snapshot
         clear, an API restart or a Worker disconnect mid-stop (observed=unknown), a
         process that died on its own under a stop intent (crashed), or a stop that
-        failed after the Worker emitted stopping. Without it such a row would stay
+        failed after the Worker emitted stopping. Without it such a row could stay
         assigned: ``StartServer`` 409s on the unassigned-only CAS before flipping
         desired, and the sink does not unassign from a status report.
 
