@@ -36,7 +36,7 @@ def test_create_engine_forwards_max_overflow() -> None:
 
 
 def test_create_engine_forwards_pool_timeout() -> None:
-    # The wait for a free connection (issue #4051).
+    # The wait for a free connection.
     with patch(
         "mc_server_dashboard_api.core.adapters.database.create_async_engine",
         wraps=create_async_engine,
@@ -63,7 +63,7 @@ def test_create_engine_uses_defaults_when_not_supplied() -> None:
 def test_the_pool_logs_under_sqlalchemys_namespace(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # The engines' pool subclass (issue #4042) logs as the stock pool does, so
+    # The engines' pool subclass logs as the stock pool does, so
     # its INFO lines stay under SQLAlchemy's quiet logger rather than the app's.
     # Disposing of a pool logs at INFO.
     engine = create_engine("postgresql+asyncpg://u:p@h/db")

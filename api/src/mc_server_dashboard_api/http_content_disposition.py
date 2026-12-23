@@ -2,7 +2,7 @@
 
 Every download edge that names its payload needs the same header, built the same
 hardened way, so the construction lives here once rather than once per route
-module (issue #2357).
+module.
 
 A filename reaching this function is attacker-influenced -- a server name, an
 uploaded resource-pack name, a path segment inside the working set -- so it is
