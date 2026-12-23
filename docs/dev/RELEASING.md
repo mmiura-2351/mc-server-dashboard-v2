@@ -284,9 +284,9 @@ release"). Run it when the servers may be down.
    Section 9 that are newer than that build, the commit `.last-deploy-sha`
    names.
 2. Back up with the commands of [`DEPLOYMENT.md`](DEPLOYMENT.md) Section 10,
-   into a `BACKUP_DIR` of its own for this upgrade. Keep the backup until the
-   release has passed step 4. A rollback across a migration restores it
-   (Section 4.6).
+   and note down the run directory its `backup complete` line names. Keep that
+   run until the release has passed step 4. A rollback across a migration
+   restores it (Section 4.6).
 3. Deploy the tag, from the repo root:
 
    ```sh
