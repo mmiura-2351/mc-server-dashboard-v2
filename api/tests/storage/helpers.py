@@ -118,7 +118,9 @@ async def drain(stream: AsyncIterator[bytes]) -> bytes:
 def malicious_tar_with_escape() -> bytes:
     """A tar stream whose member tries to escape via ``../``.
 
-    Used to prove the extractor sandboxes staging (``filter="data"`` refuses it).
+    Used to prove the member is refused before anything is extracted: snapshot
+    ingest, restore and the health probe judge it by
+    ``archive_member.traversal_reason``, on both backends.
     """
 
     buf = io.BytesIO()
