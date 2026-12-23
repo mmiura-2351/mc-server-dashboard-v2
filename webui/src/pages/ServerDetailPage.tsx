@@ -456,8 +456,8 @@ function Header({
     server.working_set_condition?.reason === "working_set_corrupt";
 
   return (
-    <div className="page-head">
-      <div>
+    <div className="page-head detail-head">
+      <div className="detail-head-main">
         <div className="breadcrumbs">
           <Link to={dashboardPath(communityId)}>
             {t("serverDetail.breadcrumb")}

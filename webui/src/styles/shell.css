@@ -1067,6 +1067,36 @@ body.col-resizing {
 .detail-title .detail-name {
   margin: 0;
 }
+/* The server page's head, whose actions grow with the state: a stop that
+ * still holds the server adds the release note and the release button beside
+ * Start. Where the title, at its narrowest, and the actions do not fit on one
+ * row, the actions take a row of their own under it, and wrap there when they
+ * are wider still. The title takes what the actions leave, and is never
+ * wider than the head. Its narrowest is the name's longest word beside the
+ * state pills, which keep to one line, so a word of the name breaks only where
+ * it is wider than the head itself, as a long name without a space can be. */
+.detail-head {
+  flex-wrap: wrap;
+}
+.detail-head-main {
+  flex: 1 1 0;
+  max-width: 100%;
+}
+.detail-head .actions {
+  flex-shrink: 1;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.detail-head .breadcrumbs,
+.detail-head .detail-name {
+  overflow-wrap: break-word;
+}
+.detail-head .detail-name {
+  min-width: 0;
+}
+.detail-head .detail-title .pill {
+  white-space: nowrap;
+}
 .crash-detail {
   font-size: 12px;
   color: var(--pill-crashed-fg);
