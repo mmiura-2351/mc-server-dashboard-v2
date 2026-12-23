@@ -692,7 +692,7 @@ describe("ServerFilesTab viewer / editor", () => {
     expect(screen.getByRole("button", { name: t("files.save") })).toBeEnabled();
   });
 
-  it("offers download only for a binary file (no editor) and shows metadata", async () => {
+  it("opens a binary file with no editor and shows metadata", async () => {
     const binary = btoa(String.fromCharCode(0x50, 0x4b, 0x03, 0x04, 0x00));
     routeGet({
       detail: server(),
@@ -2056,6 +2056,60 @@ describe("ServerFilesTab search", () => {
         { signal: expect.any(AbortSignal) },
       ),
     );
+  });
+
+  // The listing leaves a `.dir` file out, so the hit has no row to delete it
+  // from: the viewer it opens in deletes it.
+  it("deletes a hit the listing leaves out from the viewer", async () => {
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("path=folder") && path.includes("list=")) {
+        return Promise.resolve(
+          listing([{ name: "random.bin", kind: "file", size: 16 }]),
+        );
+      }
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        return Promise.resolve({ path: "folder/.dir", content_base64: "" });
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(
+          listing([{ name: "folder", kind: "directory" }]),
+        );
+      }
+      return Promise.resolve(server());
+    });
+    mockApi.post.mockResolvedValue({
+      paths: ["folder/.dir"],
+      truncated: false,
+    });
+    mockApi.delete.mockResolvedValue(undefined);
+    renderPage();
+    await openFiles();
+    await screen.findByText(/folder/);
+
+    fireEvent.change(screen.getByLabelText(t("files.search.label")), {
+      target: { value: ".dir" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.search.submit") }),
+    );
+    fireEvent.click(await screen.findByText("/folder/.dir"));
+    await screen.findByRole("checkbox", { name: "random.bin" });
+    const viewer = within(fileViewer() as HTMLElement);
+    fireEvent.click(
+      await viewer.findByRole("button", { name: t("files.delete") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.delete.confirm") }),
+    );
+
+    await waitFor(() =>
+      expect(mockApi.delete).toHaveBeenCalledWith(
+        `${FILES_BASE}?path=folder%2F.dir`,
+      ),
+    );
+    await waitFor(() => expect(fileViewer()).toBeNull());
+    // The deleted file leaves the hits: none is left to open.
+    expect(screen.queryByText("/folder/.dir")).toBeNull();
   });
 });
 
