@@ -1,14 +1,12 @@
-"""Use-case test for the startup observed-state reset (issue #224).
+"""Use-case test for the startup observed-state reset.
 
 After a full-stack restart the API never observed the workers' heartbeat lapse,
 so rows can persist as ``(desired=running, observed=running, assigned)`` with no
-instance — phantom running forever. On startup, before the reconciler begins,
+instance. On startup, before the reconciler begins,
 :class:`ResetUnverifiableObservedStates` marks every assigned server whose
 observed state is non-terminal as ``observed=unknown`` (keeping the assignment),
 so the reconciler converges truthfully. Terminal/cache-stable observed states
 (``stopped``, ``crashed``, ``unknown``) and unassigned rows are left untouched.
-
-Driven against in-memory fakes with a faked clock.
 """
 
 from __future__ import annotations
@@ -84,7 +82,6 @@ async def test_non_terminal_assigned_marked_unknown_keeping_assignment(
     assert loaded is not None
     assert loaded.observed_state is ObservedState.UNKNOWN
     assert loaded.observed_at == _NOW
-    # Assignment is kept (stickiness): only the observed cache is invalidated.
     assert loaded.assigned_worker_id == _WORKER
     assert uow.commits == 1
 

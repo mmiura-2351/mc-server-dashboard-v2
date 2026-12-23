@@ -1,9 +1,8 @@
 """Catalog-backed create-path version validation (FR-VER-1).
 
 The servers ``VersionValidator`` maps the persisted ``server_type`` onto the
-version catalog. ``vanilla`` / ``paper`` / ``fabric`` / ``forge`` are catalogued
-and validated against the catalog. A catalogued type whose version is not
-offered is the unknown-version case.
+version catalog and validates the version against it. A catalogued type whose version is
+not offered is the unknown-version case.
 """
 
 from __future__ import annotations
@@ -72,7 +71,7 @@ async def test_unknown_version_rejected() -> None:
 
 @pytest.mark.asyncio
 async def test_version_without_a_server_download_rejected() -> None:
-    """The manifest lists 1.2.4, which has no server JAR to start (issue #4747)."""
+    """The manifest lists 1.2.4, which has no server JAR to start."""
     with pytest.raises(UnknownVersionError):
         await _validator().validate(server_type="vanilla", version="1.2.4")
 
@@ -91,7 +90,7 @@ async def test_unknown_forge_version_rejected() -> None:
 @pytest.mark.asyncio
 async def test_malformed_catalog_payload_raises_catalog_unavailable() -> None:
     """Versions-domain UnknownVersionError from a malformed upstream body
-    translates to the servers-domain CatalogUnavailableError (issue #1991)."""
+    translates to the servers-domain CatalogUnavailableError."""
     catalog = CompositeCatalog(
         by_type={
             ServerType.FORGE: ForgeCatalog(

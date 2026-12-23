@@ -1,18 +1,15 @@
-"""Resource-pack orphan GC (issue #3277).
+"""Resource-pack orphan GC.
 
-The pack row is the source of truth, so a stored blob no row names is never
-served -- and nothing removed it. Each orphan here is made the way production
-makes it, by the use case that leaves it behind, and stored through the real
-:class:`ObjectResourcePackStore` over the in-memory S3 stub, whose store clock
+The pack row is the source of truth, so a stored blob no row names is never served, and
+the GC reclaims it. The first tests make their orphan the way production does, by the
+use case that leaves it behind; the rest store blobs with no row. All go through the
+real :class:`ObjectResourcePackStore` over the in-memory S3 stub, whose store clock
 stamps each blob with the time the GC's safety window reads.
 
-The two guards are pinned the same way: an upload in flight has stored its blob
+Two guards are pinned: an upload in flight has stored its blob
 but not yet committed its row, and is spared by the safety window; a row that
 commits after the GC read the rows is caught by the re-read just before the
 delete.
-
-A failing delete is the stub's outage on that one pack's key, so it raises what
-production raises (issue #3871).
 """
 
 from __future__ import annotations
@@ -62,8 +59,7 @@ _FILENAME = "pack.zip"
 
 def _resume_point() -> ResumePoint:
     """A resume point whose pass without a mark starts at the first key in key
-    order and walks up, so a pass meets the keys in the order a test seeds them
-    (issues #3934, #3965)."""
+    order and walks up, so a pass meets the keys in the order a test seeds them."""
 
     return ResumePoint(start=lambda count: 0, descending=lambda: False)
 
@@ -89,7 +85,7 @@ class _Bucket:
         )
         self.rows = FakeResourcePackRepository()
         # The GC's one resume point, which every pass below shares, as the
-        # loop's passes do (issue #3934).
+        # loop's passes do.
         self.resume_point = _resume_point()
 
     def blob_keys(self) -> list[str]:
@@ -161,7 +157,7 @@ class _CommitFailsUnitOfWork(FakeUnitOfWork):
 
 async def test_reclaims_the_blob_a_failed_delete_left() -> None:
     # DeleteResourcePack commits the row's delete first and removes the blob
-    # best-effort (issue #1962): a store outage there answers 204 and leaves the
+    # best-effort: a store outage there answers 204 and leaves the
     # blob, and a repeated DELETE is a 404 that never reaches the store.
     bucket = _Bucket()
     pack = await bucket.upload()
@@ -179,7 +175,7 @@ async def test_reclaims_the_blob_a_failed_delete_left() -> None:
 
 
 async def test_reclaims_the_blob_a_failed_commit_left() -> None:
-    # UploadResourcePack stores the blob before it commits the row (issue #2458).
+    # UploadResourcePack stores the blob before it commits the row.
     bucket = _Bucket()
     with pytest.raises(RuntimeError, match="commit failed"):
         await bucket.upload(_CommitFailsUnitOfWork(resource_packs=bucket.rows))
@@ -193,7 +189,7 @@ async def test_reclaims_the_blob_a_failed_commit_left() -> None:
 
 async def test_reclaims_the_blob_an_unacknowledged_upload_left() -> None:
     # The store completed the upload and the response was lost: the upload answers
-    # 503 with no row, and the completed blob stays (issue #2458).
+    # 503 with no row, and the completed blob stays.
     bucket = _Bucket()
     bucket.faults.lose_response = lambda op, key: op == "upload_multipart"
     with pytest.raises(ResourcePackStorageUnavailableError):
@@ -236,7 +232,7 @@ async def test_a_pass_that_reclaims_nothing_logs_its_summary_at_debug(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # A daily pass over packs that all have rows is the common case; it must not
-    # leave an INFO line every time (issue #3871).
+    # leave an INFO line every time.
     bucket = _Bucket()
     await bucket.upload()
 
@@ -250,8 +246,8 @@ async def test_a_pass_that_reclaims_nothing_logs_its_summary_at_debug(
 async def test_a_failing_delete_skips_that_pack_and_the_pass_reclaims_the_rest(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # One pack whose delete keeps failing must not starve the ones after it
-    # (issue #3871). It is the first the pass meets, so a pass that stopped at the
+    # One pack whose delete keeps failing must not starve the ones after it.
+    # It is the first the pass meets, so a pass that stopped at the
     # failure would reclaim nothing.
     bucket = _Bucket()
     failing, *others = await bucket.orphans(3)
@@ -276,7 +272,7 @@ async def test_a_pass_whose_every_delete_failed_logs_its_summary_at_info(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # Nothing was reclaimed, but the pass is not empty: the summary is the one
-    # line that counts the failures, so it stays visible (issue #3871).
+    # line that counts the failures, so it stays visible.
     bucket = _Bucket()
     (failing,) = await bucket.orphans(1)
     bucket.faults.when = lambda op, key: op == "delete_object"
@@ -295,7 +291,7 @@ async def test_five_failed_deletes_in_a_row_end_the_pass(
 ) -> None:
     # A store that fails every delete costs each one its retries and a WARNING
     # with a traceback. Five in a row end the pass, which still logs its summary,
-    # at WARNING with the reason; the pack after them is not tried (issue #3906).
+    # at WARNING with the reason; the pack after them is not tried.
     bucket = _Bucket()
     keys = await bucket.orphans(6)
     failing = keys[:5]
@@ -316,7 +312,7 @@ async def test_a_reclaimed_pack_restarts_the_count_of_failed_deletes(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # Four failures, one success, four more: never five in a row, so the pass
-    # reaches every pack and ends as usual (issue #3906).
+    # reaches every pack and ends as usual.
     bucket = _Bucket()
     keys = await bucket.orphans(9)
     reclaimed = keys.pop(4)
@@ -333,7 +329,7 @@ async def test_a_reclaimed_pack_restarts_the_count_of_failed_deletes(
     assert "reason" not in vars(summary)
 
 
-# A pack stored before the upload refused such a name (issue #3907): logged raw,
+# A pack stored before the upload refused such a name: logged raw,
 # its newline would start a line that reads as a record of its own, and its
 # escape sequence would clear the terminal tailing the log.
 _FORGED_FILENAME = "x\nINFO mc_server_dashboard_api forged\x1b[2J.zip"
@@ -381,7 +377,7 @@ async def test_logs_a_failed_delete_key_escaped(
 async def test_a_store_that_gives_no_answer_ends_the_pass(operation: str) -> None:
     # A delete the store never answered says nothing about this pack: every later
     # delete would wait out the same timeouts. The pass ends instead of skipping
-    # each pack in turn (issue #3871). A pack's delete lists its prefix before it
+    # each pack in turn. A pack's delete lists its prefix before it
     # deletes, so either call can be the one that gets no answer.
     bucket = _Bucket()
     keys = await bucket.orphans(2)
@@ -397,7 +393,7 @@ async def test_a_store_that_gives_no_answer_ends_the_pass(operation: str) -> Non
 
 async def test_a_cancelled_delete_ends_the_pass() -> None:
     # Shutdown cancels the loop's task mid-pass; the cancellation must reach the
-    # loop, not be counted as one failed pack (issue #3871).
+    # loop, not be counted as one failed pack.
     bucket = _Bucket()
     keys = await bucket.orphans(2)
     bucket.faults.when = lambda op, key: op == "delete_object" and key == keys[0]
@@ -481,8 +477,7 @@ class _ReReadFails(FakeResourcePackRepository):
 async def test_a_failed_re_read_ends_the_pass_and_is_not_a_failed_delete() -> None:
     # The re-read before each delete sits outside the per-pack ``try``: a re-read
     # that fails says nothing about the pack, and without it no pack may be
-    # deleted. It leaves the pass rather than being counted as a failed delete
-    # (issue #3906).
+    # deleted. It leaves the pass rather than being counted as a failed delete.
     bucket = _Bucket()
     keys = await bucket.orphans(2)
     bucket.rows = _ReReadFails()
@@ -514,8 +509,7 @@ async def test_a_skipped_pack_leaves_the_count_of_failed_deletes_alone() -> None
     # A real bucket mixes live and young packs among the orphans. A pack the pass
     # skips says nothing about the store, so it neither adds to the count nor
     # restarts it: five failures with a live, a young and a re-read-spared pack
-    # between them still end the pass, and the pack after them is not tried
-    # (issue #3906).
+    # between them still end the pass, and the pack after them is not tried.
     bucket = _Bucket()
     ids = sorted(
         (ResourcePackId(uuid.uuid4()) for _ in range(9)), key=lambda p: str(p.value)
@@ -551,7 +545,7 @@ async def test_refuses_a_bucket_another_database_owns(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # A pack another database uploaded has no row here, so it looks orphaned:
-    # the pass must refuse before it deletes the only copy (issue #3870).
+    # the pass must refuse before it deletes the only copy.
     bucket = _Bucket()
     pack_id = ResourcePackId(uuid.uuid4())
 
@@ -574,10 +568,10 @@ async def test_refuses_a_bucket_another_database_owns(
 
 
 async def test_a_pack_the_store_gives_no_answer_for_starves_no_other() -> None:
-    # A delete that gets no answer ends the pass (issue #3871). When that failure
+    # A delete that gets no answer ends the pass. When that failure
     # is in fact tied to one pack, the next pass starts after it and comes round to
     # it last, so every other orphan is reclaimed within two passes, and the pack
-    # is still tried (issue #3934).
+    # is still tried.
     bucket = _Bucket()
     keys = await bucket.orphans(5)
     bad = keys[1]
@@ -595,7 +589,7 @@ async def test_a_pack_the_store_gives_no_answer_for_starves_no_other() -> None:
 async def test_a_store_that_answers_no_delete_ends_each_pass_at_its_first() -> None:
     # A store that is truly down still ends each pass at once. Each pass starts
     # after the pack the last one ended at, so the passes take the packs in turn,
-    # and the resume point is only ever that one pack's key (issue #3934).
+    # and the resume point is only ever that one pack's key.
     bucket = _Bucket()
     keys = await bucket.orphans(3)
     attempted = bucket.answer_no_delete()
@@ -611,7 +605,7 @@ async def test_a_store_that_answers_no_delete_ends_each_pass_at_its_first() -> N
 
 async def test_a_pass_that_comes_round_clears_the_resume_point() -> None:
     # A pass that walks the whole listing without a store failure leaves no resume
-    # point, so the pass after it starts at the beginning (issue #3934).
+    # point, so the pass after it starts at the beginning.
     bucket = _Bucket()
     keys = await bucket.orphans(3)
     bucket.faults.when = lambda op, key: op == "delete_object" and key == keys[1]
@@ -629,8 +623,8 @@ async def test_a_pass_that_comes_round_clears_the_resume_point() -> None:
 async def test_a_resumed_pass_logs_where_it_starts_at_debug(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Where a pass starts is worth a line only when debugging (issue #3934). The
-    # key ends in the upload's filename, so it is logged escaped (issue #3907).
+    # Where a pass starts is worth a line only when debugging. The
+    # key ends in the upload's filename, so it is logged escaped.
     bucket = _Bucket()
     (key,) = await bucket.orphans(1, filename=_FORGED_FILENAME)
     bucket.faults.when = lambda op, k: op == "delete_object"
@@ -653,7 +647,7 @@ async def test_a_resumed_pass_logs_where_it_starts_at_debug(
 async def test_a_pass_five_failures_in_a_row_end_resumes_after_the_fifth() -> None:
     # A pass that stops after five failed deletes in a row ends early too, so the
     # next pass starts after the pack whose failure ended it, wherever the last
-    # pass started (issue #3934).
+    # pass started.
     bucket = _Bucket()
     keys = await bucket.orphans(6)
     bucket.faults.when = lambda op, key: op == "delete_object" and key == keys[0]
@@ -672,7 +666,7 @@ async def test_a_pass_five_failures_in_a_row_end_resumes_after_the_fifth() -> No
 async def test_ten_standing_failures_in_a_row_starve_no_pack_after_them() -> None:
     # Ten packs whose deletes keep failing, next to each other in key order: each
     # pass stops after five of them. Each starts after the last, so the third pass
-    # reaches the pack above them (issue #3934).
+    # reaches the pack above them.
     bucket = _Bucket()
     keys = await bucket.orphans(11)
     failing = keys[:10]
