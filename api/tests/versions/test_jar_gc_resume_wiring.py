@@ -1,7 +1,7 @@
 """The JAR-pool GC's periodic pass and its manual trigger share one resume point.
 
 A pass that ends on an unreachable store records the JAR it ended at, and the
-next pass starts after it (issue #3934). The manual trigger must start there too,
+next pass starts after it. The manual trigger must start there too,
 so these drive the real ``create_app`` lifespan and build the trigger's use case
 the way its route does.
 """

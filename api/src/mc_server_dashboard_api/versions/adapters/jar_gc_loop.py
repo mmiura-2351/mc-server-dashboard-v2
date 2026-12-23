@@ -1,4 +1,4 @@
-"""Lifespan driver for the periodic JAR-pool GC (D4, issue #293).
+"""Lifespan driver for the periodic JAR-pool GC.
 
 Runs :class:`RunJarPoolGc` on a fixed cadence as an asyncio task on the FastAPI
 event loop, mirroring the snapshot/schedule loops. Kept out of the application layer

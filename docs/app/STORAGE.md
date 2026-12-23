@@ -413,11 +413,10 @@ as its resolved JAR (`resolved_jar_sha256`, Section 8) — the authoritative
 reference set is that bounded DB scan. Snapshots and backups do **not** pin pool
 JARs: the hydrate endpoint *injects* the resolved JAR into the working-set tar at
 transfer time (Section 8), so the Worker's working dir carries `server.jar` and a
-snapshot/backup of it **embeds the JAR inside its own tar** (the Worker excludes
-nothing when packing). A restore therefore needs no pool copy, and deleting
-a server (which removes its rows, working set, and backups together) drops the
-only reference pinning its JAR. Everything in the pool referenced by no row is an
-orphan to reclaim.
+snapshot/backup of it **embeds the JAR inside its own tar**. A start after a restore
+pools the JAR again if it is gone. Deleting a server removes its row, and with it
+that server's reference. Everything in the pool referenced by no row is an orphan
+to reclaim.
 
 *Safety window.* `StartServer` ensures (downloads + stores) the resolved JAR into
 the pool **before** it commits the server row carrying that JAR's key

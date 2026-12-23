@@ -1,18 +1,18 @@
 """Ensure a resolved server JAR is present in the content-addressed pool (FR-VER-3).
 
-The ensure-on-start use case (the issue's PM ruling): server CREATE only validates
-the version exists (cheap, no download); START ensures the JAR is in the pool.
-Given a ``(server_type, version)`` it resolves the :class:`JarSource` via the
-catalog, downloads the bytes, verifies them against the source's published digest
-(SHA-1 for vanilla, SHA-256 for Paper), and stores them content-addressed —
-returning an :class:`EnsuredJar` carrying the pool content key (SHA-256) and the
-source fingerprint used for update detection (issue #1676).
+Server CREATE only validates that the version exists (cheap, no download); START ensures
+the JAR is in the pool. Given a ``(server_type, version)`` the use case resolves the
+:class:`JarSource` via the catalog, downloads the bytes, verifies them against the
+source's published digest (SHA-1 for vanilla and Forge, SHA-256 for Paper; Fabric
+publishes none), and stores them content-addressed — returning an :class:`EnsuredJar`
+carrying the pool content key (SHA-256) and the source fingerprint used for update
+detection.
 
-On each start the catalog is resolved to obtain the latest build's fingerprint.
-The download is skipped when the recorded ``known_source`` fingerprint matches, or
-when a SHA-256 shortcut proves identity (Paper). When the catalog or the download
-fails and a ``known_key`` is still pooled, the existing JAR is reused with a
-warning so the server still starts.
+On each start the catalog is resolved to obtain the latest build's fingerprint. With the
+``known_key`` JAR still pooled, the download is skipped when the recorded
+``known_source`` fingerprint matches, or when a published SHA-256 proves identity
+(Paper). When the resolve, the download or its verification fails and ``known_key`` is
+still pooled, the existing JAR is reused with a warning so the server still starts.
 """
 
 from __future__ import annotations
@@ -91,7 +91,7 @@ class EnsureJar:
         try:
             source = await self.catalog.resolve(server_type, version)
         except VersionError:
-            # Catalog unavailable: fall back to the existing JAR if pooled.
+            # Resolve failed: fall back to the existing JAR if pooled.
             if known_key is not None and await self.pool.has(known_key):
                 _LOG.warning(
                     "catalog resolve failed for %s %s; falling back to pooled JAR %s",
@@ -105,13 +105,12 @@ class EnsureJar:
         fingerprint = source_fingerprint(source)
 
         if known_key is not None and await self.pool.has(known_key):
-            # The existing JAR is still pooled.  Skip the download when the
-            # source fingerprint matches (same build) OR when we can prove
-            # identity via SHA-256 (Paper back-compat shortcut: the pool key IS
-            # the published sha256, so no recorded fingerprint is needed).
-            # Defense-in-depth (#1965): when the source publishes a SHA-256
-            # digest, additionally verify that known_key matches the expected
-            # hash, so a tampered key cannot hijack the fingerprint fast path.
+            # The existing JAR is still pooled. Skip the download when the source
+            # fingerprint matches (same build) OR when the pool key IS the published
+            # SHA-256 (Paper), which needs no recorded fingerprint. Defense-in-depth:
+            # when the source publishes a SHA-256 digest, a matching fingerprint also
+            # needs known_key to match the expected hash, so a tampered key cannot
+            # hijack the fingerprint fast path.
             if known_source == fingerprint and not (
                 source.hash_algorithm is HashAlgorithm.SHA256
                 and source.expected_hash is not None
@@ -124,7 +123,8 @@ class EnsureJar:
                 and known_key.lower() == source.expected_hash.lower()
             ):
                 return EnsuredJar(known_key, fingerprint)
-            # Fingerprint differs: a newer build is available upstream.
+            # No match: a different build upstream, no recorded fingerprint, or a key
+            # that is not the published SHA-256.
             _LOG.info(
                 "upstream JAR updated for %s %s (old fingerprint: %s, "
                 "new: %s); downloading new build",
