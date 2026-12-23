@@ -1,4 +1,4 @@
-"""HTTP edge for creating a server from a Modrinth modpack (issue #4987).
+"""HTTP edge for creating a server from a Modrinth modpack.
 
 ``POST /communities/{community_id}/servers/modpack`` takes an uploaded
 ``.mrpack``, and ``POST …/servers/modpack/catalog`` a pack's version on
@@ -157,7 +157,7 @@ class ModpackCatalogCreateRequest(BaseModel):
     memory_limit_mb: int | None = None
 
 
-# The upload's multipart form (issue #5056), under the component name FastAPI
+# The upload's multipart form, under the component name FastAPI
 # gave it.
 class _ModpackUploadForm(BaseModel):
     model_config = ConfigDict(
@@ -461,7 +461,7 @@ async def _create(
     except CommunityNotFoundError as exc:
         raise _not_found() from exc
     except WorkingSetSeedFailedError as exc:
-        # The row committed (issue #3483), so it is audited as a success is.
+        # The row committed, so it is audited as a success is.
         await _record(
             recorder,
             ops.SERVER_CREATE,
@@ -479,7 +479,7 @@ async def _create(
             server,
             join_config,
             has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
-            # A server just created has no schedule (issue #4167).
+            # A server just created has no schedule.
             has_enabled_backup_schedule=False,
         ),
         modpack=_summary(created),

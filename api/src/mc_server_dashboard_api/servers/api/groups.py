@@ -1,9 +1,9 @@
-"""HTTP edge for player-group management (issue #276).
+"""HTTP edge for player-group management.
 
 Routes live under ``/communities/{community_id}/groups`` (+ ``/{group_id}``), with
 the player sub-collection at ``.../players`` and the server attachments at
 ``.../servers/{server_id}``. The add-player form's username lookup is
-``/communities/{community_id}/player-profiles/{username}`` (issue #4984). All
+``/communities/{community_id}/player-profiles/{username}``. All
 routes are gated by the *community-level*
 ``group:read`` / ``group:manage`` permissions (a group is a community-scoped
 entity, not per-server), so ``community_id`` is the path param
@@ -11,8 +11,7 @@ entity, not per-server), so ``community_id`` is the path param
 
 The router is thin: it resolves use cases via dependency injection, runs them, and
 serialises the result. Domain errors are translated to HTTP codes here, and group
-mutations are audited (FR-AUD-1). Lives in its own module (not ``servers.py``) to
-keep the new slice isolated.
+mutations are audited (FR-AUD-1).
 """
 
 from __future__ import annotations
@@ -149,7 +148,7 @@ async def create_group(
         raise _conflict("group_name_exists") from exc
     except CommunityNotFoundError as exc:
         # A racer deleted the community between the gate's membership read and
-        # the INSERT (issue #2924); answer what the gate itself would have.
+        # the INSERT; answer what the gate itself would have.
         raise _not_found() from exc
     await _record(recorder, ops.GROUP_CREATE, authorized, community_id, group.id.value)
     return GroupResponse.from_entity(group)
@@ -445,6 +444,6 @@ def _conflict(reason: str) -> ProblemException:
 
 
 def _not_found() -> ProblemException:
-    # Keep the no-existence-signal posture (Section 6.4): a group/server outside
-    # this community 404s the same as a wholly unknown one.
+    # Keep the no-existence-signal posture (REQUIREMENTS.md Section 6.4): a group/server
+    # outside this community 404s the same as a wholly unknown one.
     return problem(status.HTTP_404_NOT_FOUND, "not_found")
