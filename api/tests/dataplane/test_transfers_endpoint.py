@@ -3374,30 +3374,40 @@ def test_snapshot_that_is_not_a_tar_is_refused_and_not_published(
     assert list(tmp_path.rglob("incoming/*")) == []
 
 
+def _tar_with_a_special_member(kind: bytes) -> bytes:
+    """A tar with one regular file and a FIFO or device member of type ``kind``."""
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        level = tarfile.TarInfo("world/level.dat")
+        level.size = 3
+        tar.addfile(level, io.BytesIO(b"new"))
+        special = tarfile.TarInfo("world/special")
+        special.type = kind
+        tar.addfile(special)
+    return buf.getvalue()
+
+
 @pytest.mark.parametrize(
-    "link_type", [tarfile.LNKTYPE, tarfile.SYMTYPE], ids=["hard-link", "symlink"]
+    "make_storage", [_fs_storage, _object_storage], ids=["fs", "object"]
 )
-def test_snapshot_with_a_link_member_is_refused_and_not_published(
-    tmp_path: Path, link_type: bytes
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(tar_with_link_member(tarfile.LNKTYPE), id="hard-link"),
+        pytest.param(tar_with_link_member(tarfile.SYMTYPE), id="symlink"),
+        pytest.param(_tar_with_a_special_member(tarfile.FIFOTYPE), id="fifo"),
+        pytest.param(_tar_with_a_special_member(tarfile.CHRTYPE), id="char-device"),
+        pytest.param(_tar_with_a_special_member(tarfile.BLKTYPE), id="block-device"),
+    ],
+)
+def test_snapshot_with_a_link_or_special_member_is_refused_and_not_published(
+    tmp_path: Path, make_storage: Callable[[Path], Storage], body: bytes
 ) -> None:
-    # A link member that stays inside the working set is refused like any other
-    # member the extraction does not accept: published, it would
-    # come back in every hydrate, which the Worker refuses.
-    client, storage = _setup(tmp_path)
-    community, server = _scope()
-    asyncio.run(_publish(storage, community, server, {"keep.txt": b"prior"}))
-
-    with client:
-        resp = client.post(
-            _url(community, server, "snapshot"),
-            content=tar_with_link_member(link_type),
-            headers=_auth(),
-        )
-
-    assert resp.status_code == 422
-    assert resp.json()["reason"] == "invalid_archive"
-    assert _read_tar(_published(storage, community, server)) == {"keep.txt": b"prior"}
-    assert list(tmp_path.rglob("incoming/*")) == []
+    # A member that is not a regular file or directory is refused on both
+    # backends, as restore refuses one. The Worker packs none, and a link
+    # published would come back in every hydrate, which the Worker refuses.
+    assert _post_snapshot_over_a_prior(tmp_path, make_storage, body) == _REFUSED
 
 
 # A member long enough that its last bytes lie past what the reader decompresses
