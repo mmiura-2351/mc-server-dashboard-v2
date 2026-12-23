@@ -2111,6 +2111,131 @@ describe("ServerFilesTab search", () => {
     // The deleted file leaves the hits: none is left to open.
     expect(screen.queryByText("/folder/.dir")).toBeNull();
   });
+
+  // A hit can outlive its file whatever took it: another user, the server,
+  // or a search run before the change.
+  it("names a hit whose file is gone in the pane it opens, which closes", async () => {
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        return Promise.reject(new ApiError(404, { reason: "not_found" }));
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(listing([]));
+      }
+      return Promise.resolve(server());
+    });
+    mockApi.post.mockResolvedValue({
+      paths: ["plugins/gone.yml"],
+      truncated: false,
+    });
+    renderPage();
+    await openFiles();
+    fireEvent.change(await screen.findByLabelText(t("files.search.label")), {
+      target: { value: "gone" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.search.submit") }),
+    );
+    fireEvent.click(await screen.findByText("/plugins/gone.yml"));
+
+    const viewer = within(fileViewer() as HTMLElement);
+    expect(
+      await viewer.findByText(t("files.error.notFound")),
+    ).toBeInTheDocument();
+    expect(viewer.getByText("/plugins/gone.yml")).toBeInTheDocument();
+    fireEvent.click(
+      viewer.getByRole("button", { name: t("files.closeViewer") }),
+    );
+    await waitFor(() => expect(fileViewer()).toBeNull());
+  });
+
+  // A search lists a.txt, b.txt and world/level.dat. Whatever takes a.txt, or
+  // the folder world, takes its hits too; b.txt's stays.
+  const rowMenuOf = (name: string, item: keyof typeof en) => {
+    fireEvent.contextMenu(
+      screen.getByRole("checkbox", { name }).closest("li") as HTMLElement,
+      { clientX: 100, clientY: 200 },
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: t(item) }));
+  };
+  const click = (name: keyof typeof en) =>
+    fireEvent.click(
+      screen.getAllByRole("button", { name: t(name) }).at(-1) as HTMLElement,
+    );
+  it.each<[string, () => void, string]>([
+    [
+      "a row delete",
+      () => {
+        rowMenuOf("a.txt", "files.contextMenu.delete");
+        click("files.delete.confirm");
+      },
+      "/a.txt",
+    ],
+    [
+      "a folder's row delete",
+      () => {
+        rowMenuOf("world", "files.contextMenu.delete");
+        click("files.delete.confirm");
+      },
+      "/world/level.dat",
+    ],
+    [
+      "the Delete key",
+      () => {
+        fireEvent.click(screen.getByRole("checkbox", { name: "a.txt" }));
+        fireEvent.keyDown(document, { key: "Delete" });
+        click("files.delete.confirm");
+      },
+      "/a.txt",
+    ],
+    [
+      "the bulk delete",
+      () => {
+        fireEvent.click(screen.getByRole("checkbox", { name: "a.txt" }));
+        click("files.bulk.delete");
+        click("files.bulk.delete.confirm");
+      },
+      "/a.txt",
+    ],
+    [
+      "a rename",
+      () => {
+        rowMenuOf("a.txt", "files.contextMenu.rename");
+        fireEvent.change(screen.getByLabelText(t("files.newName")), {
+          target: { value: "z.txt" },
+        });
+        click("files.rename");
+      },
+      "/a.txt",
+    ],
+  ])("drops the hits %s takes", async (_name, take, gone) => {
+    routeGet({
+      detail: server(),
+      list: listing([
+        { name: "a.txt", kind: "file" },
+        { name: "b.txt", kind: "file" },
+        { name: "world", kind: "directory" },
+      ]),
+    });
+    mockApi.post.mockResolvedValue({
+      paths: ["a.txt", "b.txt", "world/level.dat"],
+      truncated: false,
+    });
+    mockApi.delete.mockResolvedValue(undefined);
+    renderPage();
+    await openFiles();
+    fireEvent.change(await screen.findByLabelText(t("files.search.label")), {
+      target: { value: "t" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.search.submit") }),
+    );
+    await screen.findByText(gone);
+    take();
+
+    await waitFor(() => expect(screen.queryByText(gone)).toBeNull());
+    expect(screen.getByText("/b.txt")).toBeInTheDocument();
+  });
 });
 
 // Realistic version IDs: {ns_timestamp:020d}-{random_hex8}.
