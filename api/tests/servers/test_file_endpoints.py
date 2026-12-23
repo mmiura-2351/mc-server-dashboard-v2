@@ -1973,11 +1973,11 @@ def test_download_file_returns_bytes() -> None:
 @pytest.mark.parametrize(
     "framing", [{"Content-Length": "1024"}, {"Transfer-Encoding": "chunked"}]
 )
-def test_download_of_a_request_carrying_a_body_still_streams_whole(
+def test_download_of_a_request_carrying_a_body_is_refused(
     framing: dict[str, str],
 ) -> None:
-    # A GET may carry a body nobody reads; the early-answer policy (issue #3365)
-    # then closes the connection, and must not cost the download a byte.
+    # No route reads a GET's body, but the streaming download would read and
+    # drop it while it streams; it is refused before the route runs.
     raw = bytes(range(256))
     app = _app(
         member=True, allow=True, download=_FakeDownload(is_dir=False, file_content=raw)
@@ -1990,8 +1990,9 @@ def test_download_of_a_request_carrying_a_body_still_streams_whole(
         headers={**_bearer(), **framing},
         content=iter([b"x" * 1024]),
     )
-    assert resp.status_code == 200
-    assert resp.content == raw
+    assert resp.status_code == 413
+    assert resp.json()["reason"] == "request_too_large"
+    assert resp.headers["connection"] == "close"
 
 
 def test_download_dir_returns_zip_stream() -> None:
