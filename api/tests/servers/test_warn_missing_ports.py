@@ -1,9 +1,8 @@
-"""Use-case tests for the legacy NULL-game_port startup WARN (issue #310).
+"""Use-case tests for the legacy NULL-game_port startup WARN.
 
 The check is read-only and informational: it returns the count of servers with
 no tracked game port and WARN-logs their ids so an operator can backfill them. A
-deployment with no legacy rows logs nothing. Run against in-memory fakes
-(TESTING.md Section 4).
+deployment with no legacy rows logs nothing.
 """
 
 from __future__ import annotations

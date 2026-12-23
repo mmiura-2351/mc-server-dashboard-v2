@@ -2350,11 +2350,11 @@ class StopServer:
     stop. The rest of the flow (desired flip, placement-load decrement, final
     snapshot, unassign) is identical.
 
-    No compensation on a failed dispatch. Unlike a start, there is no stop failure
-    class where the API can establish that the stop did not and will not take
-    effect: ``BUSY`` leaves the outcome unknown, ``INTERNAL`` can leave an orphan that
+    No compensation on a failed dispatch. A failed stop may still take effect:
+    ``BUSY`` leaves the outcome unknown, ``INTERNAL`` can leave an orphan that
     terminates moments later, and a timeout/disconnect may already have been applied
-    (``SERVER_NOT_FOUND`` is the success path below, not a failure). So
+    (``SERVER_NOT_FOUND`` is the success path below, not a failure). An ``EXPIRED``
+    stop was never applied, but the operator's intent holds for it too. So
     ``desired_state=stopped`` stands and the reconciler's ``redispatch_stop`` owns
     convergence. Reverting it to ``desired=running`` would do active harm: the row
     would match the reconciler's start rule as soon as ``observed`` became

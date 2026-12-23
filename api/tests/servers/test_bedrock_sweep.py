@@ -1,4 +1,4 @@
-"""Use-case tests for the Bedrock gate-flip sweep (issue #1588).
+"""Use-case tests for the Bedrock gate-flip sweep.
 
 When ``relay.bedrock_enabled`` transitions from off to on, servers that already
 have an installed, enabled Geyser plugin but no ``bedrock_port`` must receive one
@@ -226,19 +226,18 @@ async def test_sweep_sets_updated_at() -> None:
 
 
 async def test_sweep_handles_exhausted_range_gracefully() -> None:
-    """When the port range is full, partial progress is committed."""
+    """When the port range is full, the sweep allocates nothing and does not raise."""
     uow = FakeUnitOfWork()
     # Fill the single-port range with an existing server
     existing = _server(bedrock_port=19132)
     uow.servers.seed(existing)
-    # Two servers need ports but only one slot... wait, zero slots remain.
+    # A server needs a port, and none are left.
     s1 = _server()
     uow.servers.seed(s1)
     uow.plugins.seed(_geyser_plugin(server_id=s1.id))
 
     tiny_range = PortRange(start=19132, end=19132)
     sweep = SweepBedrockPorts(uow=uow, port_range=tiny_range, clock=FakeClock(_NOW))
-    # Should not raise; logs a warning and returns 0 (no allocations possible).
     count = await sweep()
 
     assert count == 0

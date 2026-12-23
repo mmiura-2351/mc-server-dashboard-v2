@@ -1,14 +1,14 @@
-"""Domain tests for the backup retention policy (issue #1841).
+"""Domain tests for the backup retention policy.
 
 Pins the :class:`RetentionPolicy` value object (keep-N XOR tiered, validated on
 construction and on the JSON round-trip) and the pure selection function
 :func:`backups_to_prune`: only ``source=scheduled`` rows are ever candidates,
 keep-N keeps the newest N, and the tiered form keeps the newest backup per UTC
 calendar day / ISO week / calendar month over the configured windows. Healthy
-rows are chosen as keepers first (issue #1864): a quarantined row keeps only a
+rows are chosen as keepers first: a quarantined row keeps only a
 slot or bucket no sized non-quarantined row is left to fill. A row with no
 recorded size, whose archive may be missing, ranks behind every sized row, a
-quarantined one included (issue #4105).
+quarantined one included.
 """
 
 from __future__ import annotations
@@ -55,9 +55,6 @@ def _backup(
         created_by=None,
         created_at=created_at,
     )
-
-
-# --- policy validation -------------------------------------------------------
 
 
 def test_keep_last_policy_is_valid() -> None:
@@ -107,9 +104,6 @@ def test_empty_policy_is_rejected() -> None:
         RetentionPolicy.from_fields()
 
 
-# --- JSON round-trip ---------------------------------------------------------
-
-
 def test_keep_last_json_round_trip() -> None:
     policy = RetentionPolicy.from_fields(keep_last=5)
     assert policy.to_json() == {"keep_last": 5}
@@ -143,9 +137,6 @@ def test_tiered_json_round_trip() -> None:
 def test_from_json_rejects_malformed_shapes(data: object) -> None:
     with pytest.raises(InvalidRetentionPolicyError):
         RetentionPolicy.from_json(data)
-
-
-# --- keep-N selection --------------------------------------------------------
 
 
 def test_keep_n_with_fewer_backups_prunes_nothing() -> None:
@@ -194,9 +185,6 @@ def test_keep_n_tie_on_created_at_is_deterministic() -> None:
     # of input order.
     assert backups_to_prune(policy, [low, high], _NOW) == [low]
     assert backups_to_prune(policy, [high, low], _NOW) == [low]
-
-
-# --- tiered selection --------------------------------------------------------
 
 
 def test_daily_keeps_newest_per_day_within_window() -> None:
@@ -270,10 +258,9 @@ def test_monthly_window_wraps_the_year_boundary() -> None:
 
 @pytest.mark.timeout(5)
 def test_a_stored_huge_monthly_window_is_computed_quickly() -> None:
-    # Issue #4519: a policy stored before the API bounded the counts can hold a
-    # monthly count no date reaches. The window stops at year 1 instead of
-    # counting months down for ever, and keeps what that count means: one
-    # backup per month back to the oldest.
+    # A stored policy can hold a monthly count no date reaches, as only the API bounds
+    # the counts. The window stops at year 1 and keeps one backup per month back to the
+    # oldest.
     policy = RetentionPolicy.from_json({"daily": 0, "weekly": 0, "monthly": 2**64})
     this_month_late = _backup(_NOW)
     this_month_early = _backup(dt.datetime(2026, 7, 1, 0, 0, tzinfo=dt.timezone.utc))
@@ -286,9 +273,9 @@ def test_a_stored_huge_monthly_window_is_computed_quickly() -> None:
 
 @pytest.mark.parametrize("tier", ["daily", "weekly"])
 def test_a_stored_huge_daily_or_weekly_window_stops_at_year_one(tier: str) -> None:
-    # Issue #4524: a stored daily or weekly count no date reaches made the window
-    # step past year 1 and raise OverflowError. The window stops at year 1 and
-    # keeps one backup per day or week back to the oldest.
+    # A stored daily or weekly count no date reaches: the window stops at year 1, where
+    # stepping past it would raise OverflowError, and keeps one backup per day or week
+    # back to the oldest.
     policy = RetentionPolicy.from_json(
         {"daily": 0, "weekly": 0, "monthly": 0, tier: 2**64}
     )
@@ -336,13 +323,10 @@ def test_tiered_same_backup_claims_multiple_buckets() -> None:
     assert pruned == [older_same_day]
 
 
-# --- health-aware selection (issue #1864) ------------------------------------
-#
-# Healthy rows are chosen as keepers first: a QUARANTINED row keeps a keep-N
-# slot only when too few other rows are left to fill the N, and a tier bucket
-# only when the bucket holds no other row. UNKNOWN (a legacy row the sweep has
-# not read yet) and UNREADABLE (a revisable verdict) rank like HEALTHY. Every
-# row here has a recorded size; NULL-size rows have their own section below.
+# Healthy rows are chosen as keepers first: a QUARANTINED row keeps a keep-N slot only
+# when too few other rows are left to fill the N, and a tier bucket only when the bucket
+# holds no other row. UNKNOWN (a legacy row the sweep has not read yet) and UNREADABLE
+# (a revisable verdict) rank like HEALTHY. Every row here has a recorded size.
 
 # One slot or one bucket each, so a single sibling can hold it.
 _SINGLE_SLOT_POLICIES = {
@@ -563,14 +547,11 @@ def test_non_scheduled_rows_are_never_pruned_whatever_their_health(
     assert pruned == [quarantined_scheduled]
 
 
-# --- rows with no recorded size (issue #4105) --------------------------------
-#
-# A row is recorded with its size once its archive exists (issue #4086), so a
-# NULL size marks a legacy row: one left dangling with no archive, or one whose
-# size was never recorded. Such a row ranks behind every row with a size, a
-# quarantined one included, whatever its own health: it keeps only a slot or
-# bucket no sized row is left to fill, and never displaces one. Among NULL-size
-# rows, age alone decides.
+# A row is recorded with its size once its archive exists, so a NULL size marks a legacy
+# row: one left dangling with no archive, or one whose size was never recorded. Such a
+# row ranks behind every row with a size, a quarantined one included, whatever its own
+# health: it keeps only a slot or bucket no sized row is left to fill, and never
+# displaces one. Among NULL-size rows, age alone decides.
 
 
 @pytest.mark.parametrize("tier", list(_SINGLE_SLOT_POLICIES))
@@ -599,9 +580,9 @@ def test_null_size_row_yields_its_slot_to_an_older_sized_row(
 def test_keep_n_gives_null_size_rows_only_the_slots_sized_rows_leave(
     keep_last: int, pruned_names: list[str]
 ) -> None:
-    # The newest rows are dangling ones, stamped healthy as the #4086 leak left
-    # them and unreadable as the sweep marks a missing archive. By age alone
-    # they would hold the slots and the prune would delete the sized rows.
+    # The newest rows are dangling ones, one stamped healthy and one unreadable, as the
+    # sweep marks a missing archive. By age alone they would hold the slots and the
+    # prune would delete the sized rows.
     rows = {
         "dangling_newest": _backup(_NOW, size_bytes=None),
         "dangling": _backup(

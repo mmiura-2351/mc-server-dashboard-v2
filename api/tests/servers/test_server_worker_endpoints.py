@@ -1,4 +1,4 @@
-"""Endpoint tests for a server's pinned Worker (issue #4096).
+"""Endpoint tests for a server's pinned Worker.
 
 ``GET`` / ``PUT …/servers/{sid}/worker`` run the real use cases over the
 in-memory unit of work, behind the real role+grant checker, so ``worker:manage``
@@ -191,8 +191,7 @@ def test_the_pin_changes_only_while_the_server_is_stopped_and_released(
 
     assert (resp.status_code, resp.json()["reason"]) == (409, reason)
     assert env.pin() is None
-    # Each refusal is audited, as at every door that refuses the server for its
-    # state (issue #5031).
+    # Each refusal is audited, as at every door that refuses the server for its state.
     assert [(e.operation, e.outcome) for e in env.recorder.events] == [
         (ops.SERVER_SET_WORKER, Outcome.DENIED)
     ]
