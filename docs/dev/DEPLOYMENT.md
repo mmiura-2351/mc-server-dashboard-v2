@@ -3289,9 +3289,11 @@ then fails, and the block stops as below. Then it moves everything in the volume
 into `.pre-restore-<time>`, which neither SeaweedFS nor the API reads, prints
 that name, and unpacks the archive as root with the owners it recorded. It
 starts SeaweedFS again and prints `storage restored` only when the unpack
-succeeded. Set `BACKUP_DIR` and `STORE` as for the backup. For the `fs`
-backend, drop `seaweedfs` from the first line and leave out the line that
-starts it:
+succeeded. Set `BACKUP_DIR` and `STORE` as for the backup. Before you run the
+block, run `date -u +%Y%m%dT%H%M%SZ` and note down, outside the session, the
+time it prints: after a drop, it tells this run's `.pre-restore-<time>` from an
+older one (below). For the `fs` backend, drop `seaweedfs` from the first line
+and leave out the line that starts it:
 
 ```sh
 docker compose stop api worker seaweedfs &&
@@ -3320,11 +3322,11 @@ session, wait until `docker ps -a --filter name=mcsd-store-restore` lists no
 container. The container may have moved the contents aside although the screen
 shows no `.pre-restore-<time>` name, so then list the volume:
 `docker run --rm -v "$STORE":/data debian:bookworm-slim ls -A /data`. A
-`.pre-restore-<time>` there is from this run when its `<time>` is later than
-the time you started the block. That `<time>` is UTC, as is the database's
-`mcsd_pre_restore_<time>`, and `date -u` prints the time now in UTC. If there
-is one, put the old contents back with that `<time>` (below). If there is none,
-the block stopped before the name.
+`.pre-restore-<time>` there is from this run when its `<time>` is the same as
+or later than the time you noted before the block. Both are UTC, as is the
+database's `mcsd_pre_restore_<time>`. If there is one, put the old contents
+back with that `<time>` (below). If there is none, the block stopped before
+the name.
 
 When the block stops before it prints the `.pre-restore-<time>` name, it has
 changed nothing in the volume: free space and run it again, or put the old
@@ -3374,7 +3376,10 @@ stops as below. Then it moves everything in the scratch root into
 `.pre-restore-<time>`, which the Worker leaves alone, prints that name, and
 unpacks the archive as root with the owners it recorded. It prints
 `scratch restored` only when the unpack succeeded. Set `BACKUP_DIR` and
-`SCRATCH` as for the backup:
+`SCRATCH` as for the backup. Before you run the block, run
+`date -u +%Y%m%dT%H%M%SZ` and note down, outside the session, the time it
+prints: after a drop, it tells this run's `.pre-restore-<time>` from an older
+one (below):
 
 ```sh
 docker compose stop api worker &&
@@ -3404,11 +3409,11 @@ dropped session, wait until `docker ps -a --filter name=mcsd-scratch-restore`
 lists no container. The container may have moved the contents aside although
 the screen shows no `.pre-restore-<time>` name, so then list the scratch root:
 `docker run --rm -v "$SCRATCH":/scratch debian:bookworm-slim ls -A /scratch`.
-A `.pre-restore-<time>` there is from this run when its `<time>` is later than
-the time you started the block. That `<time>` is UTC, as is the database's
-`mcsd_pre_restore_<time>`, and `date -u` prints the time now in UTC. If there
-is one, put the old contents back with that `<time>` (below). If there is none,
-the block stopped before the name.
+A `.pre-restore-<time>` there is from this run when its `<time>` is the same as
+or later than the time you noted before the block. Both are UTC, as is the
+database's `mcsd_pre_restore_<time>`. If there is one, put the old contents
+back with that `<time>` (below). If there is none, the block stopped before
+the name.
 
 When the block stops before it prints the `.pre-restore-<time>` name, it has
 changed nothing in the scratch dir: free space and run it again, or put the
@@ -3934,8 +3939,10 @@ time it reconnects. A tunnel whose connection drops before the new token
 arrives cannot reconnect until it does, and Bedrock players cannot join that
 server until then, up to about 60 s after the API is back
 ([`../app/BEDROCK_TUNNEL.md`](../app/BEDROCK_TUNNEL.md) Section 3). If the
-relay's first registration with the new API process fails part way, the token
-can instead wait for the server's next restart or its worker's next reconnect.
+new API process cannot send the tokens at the relay's first registration, for
+instance when the database fails or is slow, it sends them at the relay's next
+one: within about 30 s when that registration failed, and 60 s later when it
+succeeded.
 
 The grace is per-action:
 

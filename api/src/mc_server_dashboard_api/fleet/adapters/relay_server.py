@@ -10,8 +10,9 @@ and relay-initiated; the relay has no command inbox.
 - ``Register`` stores the relay's tunnel endpoint + CA PEM (last-writer-wins, one
   relay per deployment), closes any open ``game_session`` rows absent from the
   registration's active set (orphan healing, RELAY.md Sections 6, 10), re-sends
-  the open of every running Bedrock tunnel when the stored registration changed,
-  and returns ``base_domain``.
+  the open of every running Bedrock tunnel until that completes for the stored
+  registration, within a time budget under the relay's deadline, and returns
+  ``base_domain``.
 - ``ResolveJoin`` maps a slug to a routing decision (NOT_FOUND / STOPPED /
   TUNNEL). On TUNNEL it mints a single-use token, dispatches a ``TunnelDial`` to
   the assigned Worker fire-and-forget, and returns ``{TUNNEL, token, server_id}``.
@@ -25,6 +26,7 @@ domain stays transport-free (ARCHITECTURE.md Section 2.1).
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import logging
 
@@ -37,6 +39,7 @@ from mc_server_dashboard_api.fleet.adapters.credential import credential_matches
 from mc_server_dashboard_api.fleet.adapters.relay_state import (
     BedrockTunnelTable,
     JoinTokenTable,
+    RegisteredRelay,
     RelayRegistration,
 )
 from mc_server_dashboard_api.fleet.domain.bedrock_tunnel_reopener import (
@@ -73,6 +76,15 @@ _LOG = logging.getLogger(__name__)
 _AUTH_METADATA_KEY = "authorization"
 _BEARER_PREFIX = "Bearer "
 
+# How long after a Register starts its reopen of the running Bedrock tunnels is
+# cut short, so that the Register still answers. It must stay under the relay's
+# deadline for each Register (registerTimeout, 10 s, in
+# relay/internal/relaysvc/relaysvc.go): the relay counts a Register that runs
+# past it as failed, and a reopen that a slow database keeps stretching would
+# then fail every Register, leaving a relay that has just started without the
+# base_domain it needs to serve Java players.
+_REOPEN_BUDGET_SECONDS = 5.0
+
 
 class RelayServicer(RelayServiceServicer):
     """Servicer for the relay-to-API contract (RELAY.md Section 6)."""
@@ -103,14 +115,20 @@ class RelayServicer(RelayServiceServicer):
         self._session_sink = session_sink
         self._clock = clock
         self._bedrock_tunnel_reopener = bedrock_tunnel_reopener
+        # The registration the last completed reopen of the running Bedrock
+        # tunnels served; None until one completes, and again from each change
+        # of the stored registration until one completes for the new one.
+        self._reopened_for: RegisteredRelay | None = None
 
     async def Register(  # noqa: N802 (gRPC-generated method name)
         self, request: pb.RegisterRequest, context: aio.ServicerContext
     ) -> pb.RegisterResponse:
         await self._authenticate(context)
-        changed = self._registration.set(
+        reopen_deadline = asyncio.get_running_loop().time() + _REOPEN_BUDGET_SECONDS
+        if self._registration.set(
             endpoint=request.tunnel_endpoint, ca_pem=request.tunnel_ca_pem
-        )
+        ):
+            self._reopened_for = None
         # Orphan healing (RELAY.md Sections 6, 10): close any open game_session
         # rows the relay no longer tracks — sessions a relay crash dropped without
         # a SessionEnd. The registration's active set is authoritative.
@@ -132,22 +150,35 @@ class RelayServicer(RelayServiceServicer):
                 "orphan_sessions_closed": closed,
             },
         )
-        # A changed registration is this process's first, or a new relay
-        # endpoint or CA. Either way no Worker holds an open of the running
-        # Bedrock tunnels that this process can vouch for: after an API restart
-        # a resync that came first opened nothing, since there was no
-        # registration to send. So re-send every open now. A
-        # failure there must not fail the registration the relay depends on.
-        if changed:
+        # Until a reopen completes for the stored registration (this process's
+        # first, or a new relay endpoint or CA), no Worker holds an open of the
+        # running Bedrock tunnels that this process can vouch for: after an API
+        # restart a resync that came first opened nothing, since there was no
+        # registration to send. So re-send every open. Only a reopen that
+        # returns counts: one that failed, ran out of _REOPEN_BUDGET_SECONDS,
+        # or was cancelled with this call by the relay's deadline runs again
+        # at the relay's next Register. Neither a failure nor the budget may
+        # fail the registration the relay depends on.
+        registered = self._registration.current()
+        if registered != self._reopened_for:
             try:
-                await self._bedrock_tunnel_reopener.reopen_running()
+                async with asyncio.timeout_at(reopen_deadline):
+                    await self._bedrock_tunnel_reopener.reopen_running()
+            except TimeoutError:
+                _LOG.error(
+                    "the reopen of the running Bedrock tunnels timed out; the "
+                    "relay's next Register runs it again",
+                    extra={"budget_seconds": _REOPEN_BUDGET_SECONDS},
+                )
             except Exception:
                 _LOG.error(
-                    "could not reopen the running Bedrock tunnels for the "
-                    "relay's new registration; each reopens at its server's "
-                    "next running report",
+                    "could not reopen every running Bedrock tunnel for the "
+                    "relay's registration; the relay's next Register tries "
+                    "again",
                     exc_info=True,
                 )
+            else:
+                self._reopened_for = registered
         return pb.RegisterResponse(base_domain=self._base_domain)
 
     async def ResolveJoin(  # noqa: N802 (gRPC-generated method name)
