@@ -39,7 +39,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from mc_server_dashboard_api.fleet.adapters.control_plane import GrpcControlPlane
 from mc_server_dashboard_api.fleet.adapters.relay_state import (
     BedrockTunnelTable,
-    RegisteredRelay,
     RelayRegistration,
 )
 from mc_server_dashboard_api.fleet.domain.bedrock_tunnel_reopener import (
@@ -88,12 +87,6 @@ class BedrockTunnelSyncer(BedrockTunnelSync, BedrockTunnelReopener):
         self._bedrock_tunnel_port = bedrock_tunnel_port
         # One lock per server, made on first use (see the module docstring).
         self._locks: dict[ServerId, asyncio.Lock] = {}
-        # The servers the reopen has handled for the registration in
-        # _handled_for while it has not yet handled them all: a call that
-        # raised or was cut short leaves them here, and the next call for the
-        # same registration skips them.
-        self._handled_for: RegisteredRelay | None = None
-        self._handled: set[ServerId] = set()
 
     # -- Port method (issue #1602) -------------------------------------------
 
@@ -156,7 +149,7 @@ class BedrockTunnelSyncer(BedrockTunnelSync, BedrockTunnelReopener):
 
     # -- Fleet Port method ----------------------------------------------------
 
-    async def reopen_running(self) -> None:
+    async def reopen_running(self, handled: set[str]) -> None:
         """Re-send the open of every server observed running with a Bedrock port.
 
         Each server's row is read again under its lock, in a session of its
@@ -164,24 +157,16 @@ class BedrockTunnelSyncer(BedrockTunnelSync, BedrockTunnelReopener):
         same Worker and port as listed: the write that changed it drives its
         own open or close. A failure on one server is logged, the others
         still get their open, and the call then raises, so that the caller
-        runs the reopen again. The next call for the same registration skips
-        the servers that a call which raised or was cut short had handled,
-        so that successive calls cut short each get further.
+        runs the reopen again. A server whose id is in ``handled`` is
+        skipped, and each server's id is added to it once the server is
+        handled, so that the caller's next call goes on from there.
         """
 
-        registered = self._relay_registration.current()
-        if registered != self._handled_for:
-            self._handled_for = registered
-            self._handled = set()
-        # Add to this call's set, not to self._handled: a call for a newer
-        # registration replaces that one, and a server opened here for the
-        # older registration is not done for the newer.
-        handled = self._handled
         async with self._session_factory() as session:
             listed = await SqlAlchemyServerRepository(
                 session
             ).list_observed_running_bedrock()
-        pending = [server for server in listed if server.id not in handled]
+        pending = [server for server in listed if str(server.id.value) not in handled]
         _LOG.info(
             "reopening the Bedrock tunnels of running servers for the relay's "
             "registration",
@@ -199,13 +184,12 @@ class BedrockTunnelSyncer(BedrockTunnelSync, BedrockTunnelReopener):
                     exc_info=True,
                 )
             else:
-                handled.add(server.id)
+                handled.add(str(server.id.value))
         if failed:
             raise RuntimeError(
                 f"the Bedrock tunnels of {failed} of {len(pending)} running "
                 "servers were not reopened"
             )
-        handled.clear()
 
     async def _reopen_one(self, server: Server) -> None:
         async with self._lock(server.id), self._session_factory() as session:

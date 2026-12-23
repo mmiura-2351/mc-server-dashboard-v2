@@ -132,9 +132,10 @@ the two that follow the restart:
   server `running`, and the API answers it with an `OpenBedrockTunnel` that
   carries a new token.
 - **The resync comes first.** The API cannot open a tunnel then, as it has no
-  relay endpoint yet. When the relay's `Register` changes the stored
+  relay endpoint yet. Each time the relay's `Register` changes the stored
   registration, the API sends the open of every server observed running with
-  a Bedrock port (RELAY.md Section 6).
+  a Bedrock port, those sent an open before the change included (RELAY.md
+  Section 6).
 
 An `OpenBedrockTunnel` that differs from the Worker's tunnel only in its token
 replaces the token. A connected tunnel keeps its connection and its flows, so

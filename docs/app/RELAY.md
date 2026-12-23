@@ -327,12 +327,13 @@ service RelayService {
   relay instance simply replaces the stored endpoint (last-writer-wins).
   A `Register` that changes the stored registration (the API process's first,
   or a new endpoint or CA) also makes the API send `OpenBedrockTunnel` for
-  every server observed running with a Bedrock port, so a tunnel whose open a
-  restarted API could not send without an endpoint gets one
-  (BEDROCK_TUNNEL.md Section 3). A failure there does not fail the `Register`.
-  Later `Register` calls send the opens still missing until all are sent, so
-  a `Register` that fails or runs past its deadline, or an open that fails,
-  delays them only to the relay's next `Register`. The API gives the
+  every server observed running with a Bedrock port, those sent an open before
+  the change included, so a tunnel whose open a restarted API could not send
+  without an endpoint gets one (BEDROCK_TUNNEL.md Section 3). A failure there
+  does not fail the `Register`. Later `Register` calls send the opens still
+  missing since that change until all are sent, so a `Register` that fails or
+  runs past its deadline, or an open that fails, delays them only to the
+  relay's next `Register`. The API gives the
   opens 5 s from the start of the `Register`, half the relay's 10 s deadline,
   and then stops them and answers: a database too slow to send them all must
   not fail every `Register` and leave a relay that has just started without

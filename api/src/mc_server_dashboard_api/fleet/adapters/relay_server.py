@@ -119,6 +119,11 @@ class RelayServicer(RelayServiceServicer):
         # tunnels served; None until one completes, and again from each change
         # of the stored registration until one completes for the new one.
         self._reopened_for: RegisteredRelay | None = None
+        # The ids of the servers the reopens since the last change of the
+        # stored registration have handled, which the next reopen skips. Each
+        # change starts a new set: a server handled before it may since have
+        # been sent another registration's endpoint and CA.
+        self._reopen_handled: set[str] = set()
 
     async def Register(  # noqa: N802 (gRPC-generated method name)
         self, request: pb.RegisterRequest, context: aio.ServicerContext
@@ -129,6 +134,7 @@ class RelayServicer(RelayServiceServicer):
             endpoint=request.tunnel_endpoint, ca_pem=request.tunnel_ca_pem
         ):
             self._reopened_for = None
+            self._reopen_handled = set()
         # Orphan healing (RELAY.md Sections 6, 10): close any open game_session
         # rows the relay no longer tracks — sessions a relay crash dropped without
         # a SessionEnd. The registration's active set is authoritative.
@@ -161,10 +167,13 @@ class RelayServicer(RelayServiceServicer):
         # Neither a failure nor the budget may fail the registration the relay
         # depends on.
         registered = self._registration.current()
+        # Read with the registration, with no await between them, so that the
+        # set is the one of that registration's change.
+        handled = self._reopen_handled
         if registered != self._reopened_for:
             try:
                 async with asyncio.timeout_at(reopen_deadline):
-                    await self._bedrock_tunnel_reopener.reopen_running()
+                    await self._bedrock_tunnel_reopener.reopen_running(handled)
             except TimeoutError:
                 _LOG.error(
                     "the reopen of the running Bedrock tunnels timed out; the "
