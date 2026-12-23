@@ -596,18 +596,24 @@ def adds_approved(args: list[str], command: list[int]) -> bool:
     if words[:1] == ["api"]:
         for value in api_call(args, command[0])[1]:
             key, _, label = value.partition("=")
-            if field_root(key) == "labels" and label.strip().lower() == APPROVED:
+            # The shell may drop what follows ``labels`` in a key that holds an
+            # expansion, so such a key counts as a ``labels`` field too.
+            expands = "$" in key or SUBSTITUTION in key or "`" in key
+            labels_key = field_root(key) == "labels" or (
+                expands and key.startswith("labels")
+            )
+            if labels_key and label.strip().lower() == APPROVED:
                 return True
     return False
 
 
 def field_root(key: str) -> str:
-    """The top-level key of the JSON body under which gh's field parser puts a
-    ``gh api`` field whose key is ``key``: the first of its keys that is not
-    empty, so ``labels``, ``labels[]``, ``[labels][]`` and ``[][labels]`` all
-    give ``labels``. As in gh, the keys are the text before the first ``[``, each
-    text that a ``]`` ends, from just after the last ``[`` before it or from the
-    start, and, when there is no ``[``, the whole key.
+    """The top-level key under which gh's field parser puts a ``gh api`` field
+    whose key is ``key``: the first of its keys that is not empty, so ``labels``,
+    ``labels[]``, ``[labels][]`` and ``[][labels]`` all give ``labels``. As in gh,
+    the keys are the text before the first ``[``, each text that a ``]`` ends,
+    from just after the last ``[`` before it or from the start, and, when there
+    is no ``[``, the whole key.
     """
     keys = []
     start = 0
