@@ -62,9 +62,6 @@ def test_blank_worker_id_is_rejected() -> None:
         WorkerId("   ")
 
 
-# --- offline_since: the instant a Worker first read offline (issue #3963) ---
-
-
 def test_a_live_worker_is_not_offline() -> None:
     worker = make_worker(at=_T0)
     assert worker.offline_since(now=_T0 + _TIMEOUT, timeout=_TIMEOUT) is None

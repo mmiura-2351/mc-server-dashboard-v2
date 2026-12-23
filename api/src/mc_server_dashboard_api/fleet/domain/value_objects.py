@@ -38,7 +38,7 @@ class WorkerId:
         Every stored reference to a Worker (``assigned_worker_id`` is a uuid column)
         reads back lowercase-hyphenated, so an id arriving from outside — the
         Register message, a REST path — is canonicalised once at that edge; any
-        spelling of the same UUID then names the same Worker (issue #3542).
+        spelling of the same UUID then names the same Worker.
         """
 
         try:

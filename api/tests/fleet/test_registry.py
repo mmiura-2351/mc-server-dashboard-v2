@@ -118,7 +118,7 @@ def test_is_current_session_tracks_the_latest_registration() -> None:
     clock = FakeClock(_T0)
     registry = _registry(clock)
     # A reconnect supersedes the prior Session: only the latest token is current,
-    # so a stale teardown's bulk observed=unknown write is suppressed (issue #775).
+    # so a stale teardown's bulk observed=unknown write is suppressed.
     session_a = registry.register(make_worker(at=_T0))
     assert registry.is_current_session(WorkerId("worker-1"), session_a) is True
 
@@ -140,7 +140,7 @@ def test_heartbeat_for_unknown_worker_is_ignored() -> None:
 
 def test_a_superseded_sessions_heartbeat_leaves_the_record_disconnected() -> None:
     # A superseded session's reader runs until its watchdog's next poll, so it can
-    # read a heartbeat after the newer session's stream ended (issue #3983).
+    # read a heartbeat after the newer session's stream ended.
     clock = FakeClock(_T0)
     registry = _registry(clock)
     superseded = registry.register(make_worker(at=_T0))
@@ -194,9 +194,6 @@ def test_heartbeat_on_the_current_session_refreshes_beside_a_newer_workers() -> 
     assert snapshot.last_heartbeat_at == later
 
 
-# --- drain state (FR-WRK-5) ------------------------------------------------
-
-
 def test_set_draining_makes_worker_report_draining() -> None:
     clock = FakeClock(_T0)
     registry = _registry(clock)
@@ -243,8 +240,8 @@ def test_drain_survives_reregistration() -> None:
     registry.set_draining(WorkerId("worker-1"), True)
     registry.mark_disconnected(WorkerId("worker-1"), first)
 
-    # The Go agent reconnects automatically; the operator's drain intent must
-    # not evaporate on the re-registration.
+    # The Worker reconnects automatically; the operator's drain intent must survive the
+    # re-registration.
     register_rebuilt(registry, make_worker(at=_T0))
 
     assert registry.list_workers()[0].status is WorkerStatus.DRAINING
@@ -265,8 +262,8 @@ def test_cleared_drain_does_not_resurrect_on_reregistration() -> None:
 
 
 def test_restored_drain_applies_on_first_registration() -> None:
-    # The wiring seeds the registry with the persisted drained set at startup
-    # (issue #3535), so a Worker registering for the first time after an API
+    # The wiring seeds the registry with the persisted drained set at startup,
+    # so a Worker registering for the first time after an API
     # restart comes back DRAINING and stays out of placement.
     registry = InMemoryWorkerRegistry(
         clock=FakeClock(_T0),
@@ -308,9 +305,6 @@ def test_draining_survives_heartbeat() -> None:
     assert registry.list_workers()[0].status is WorkerStatus.DRAINING
 
 
-# --- assignment tracking (load) --------------------------------------------
-
-
 def test_new_worker_starts_with_zero_assigned() -> None:
     clock = FakeClock(_T0)
     registry = _registry(clock)
@@ -324,7 +318,7 @@ def test_increment_and_decrement_assignment() -> None:
     registry = _registry(clock)
     registry.register(make_worker(at=_T0))
 
-    # The reservation -> confirm lifecycle (#778): reserve then increment commits.
+    # The reservation -> confirm lifecycle: reserve then increment commits.
     registry.reserve(WorkerId("worker-1"), "server-a", 0)
     registry.increment_assignment(WorkerId("worker-1"), "server-a")
     registry.reserve(WorkerId("worker-1"), "server-b", 0)
@@ -347,12 +341,9 @@ def test_reregistration_resets_assignment_count() -> None:
     assert registry.list_workers()[0].assigned_count == 0
 
 
-# --- placement reservations (#778) ------------------------------------------
-
-
 def test_reservation_counts_toward_load_before_commit() -> None:
     # A reservation made at placement time counts as load immediately, so a
-    # concurrent placement sees the slot taken (#778).
+    # concurrent placement sees the slot taken.
     clock = FakeClock(_T0)
     registry = _registry(clock)
     register_rebuilt(registry, make_worker(at=_T0, max_servers=4))
@@ -388,7 +379,7 @@ def test_release_reservation_frees_the_slot() -> None:
 
 def test_increment_confirms_a_reservation_without_changing_load() -> None:
     # Confirming a reservation moves it from reserved to committed; load (the sum)
-    # is unchanged because the reservation already counted it (#778).
+    # is unchanged because the reservation already counted it.
     clock = FakeClock(_T0)
     registry = _registry(clock)
     registry.register(make_worker(at=_T0))
@@ -403,7 +394,7 @@ def test_increment_confirms_a_reservation_without_changing_load() -> None:
 
 def test_increment_without_reservation_is_a_no_op() -> None:
     # A reconnect rebuild (set_assignment) that already counted the committed row
-    # drops the reservation; the now-stale confirm must NOT double-count (#778).
+    # drops the reservation; the now-stale confirm must NOT double-count.
     clock = FakeClock(_T0)
     registry = _registry(clock)
     registry.register(make_worker(at=_T0))
@@ -414,7 +405,7 @@ def test_increment_without_reservation_is_a_no_op() -> None:
 
 
 def test_rebuild_drops_committed_reservation_so_later_confirm_no_ops() -> None:
-    # The re-register double-count variant (#778): a reservation made, then the
+    # The re-register double-count variant: a reservation made, then the
     # worker re-registers and the rebuild tally already includes the committed row;
     # the pending confirm must become a no-op, not add a second count.
     clock = FakeClock(_T0)
@@ -435,7 +426,7 @@ def test_rebuild_drops_committed_reservation_so_later_confirm_no_ops() -> None:
 
 def test_rebuild_keeps_uncommitted_reservation_pending() -> None:
     # A reservation whose commit is not yet in the tally survives the rebuild so its
-    # later confirm still counts (no undercount) (#778).
+    # later confirm still counts (no undercount).
     clock = FakeClock(_T0)
     registry = _registry(clock)
     registry.register(make_worker(at=_T0))
@@ -452,12 +443,9 @@ def test_rebuild_keeps_uncommitted_reservation_pending() -> None:
     assert registry.list_workers()[0].assigned_count == 1
 
 
-# --- committed-memory axis (#843) -------------------------------------------
-
-
 def test_committed_memory_tracks_confirmed_assignments() -> None:
     # A confirmed reservation carries its declared memory into the committed-memory
-    # axis (#843), read in the same synchronous section as the load count.
+    # axis, read in the same synchronous section as the load count.
     clock = FakeClock(_T0)
     registry = _registry(clock)
     registry.register(make_worker(at=_T0))
@@ -472,7 +460,7 @@ def test_committed_memory_tracks_confirmed_assignments() -> None:
 
 def test_candidate_committed_memory_sums_committed_and_reserved() -> None:
     # The placement candidate carries committed + reserved declared memory, read
-    # registry-side so the memory gate cannot be raced across an await (#843).
+    # registry-side so the memory gate cannot be raced across an await.
     clock = FakeClock(_T0)
     registry = _registry(clock)
     register_rebuilt(registry, make_worker(at=_T0))
@@ -484,7 +472,7 @@ def test_candidate_committed_memory_sums_committed_and_reserved() -> None:
 
 
 def test_decrement_sheds_committed_memory() -> None:
-    # Decrement drops the per-server committed row AND its declared memory (#843).
+    # Decrement drops the per-server committed row AND its declared memory.
     clock = FakeClock(_T0)
     registry = _registry(clock)
     registry.register(make_worker(at=_T0))
@@ -498,7 +486,7 @@ def test_decrement_sheds_committed_memory() -> None:
 
 
 def test_rebuild_restores_committed_memory_from_the_tally() -> None:
-    # The reconnect rebuild restores committed memory, not just the count (#843).
+    # The reconnect rebuild restores committed memory, not just the count.
     clock = FakeClock(_T0)
     registry = _registry(clock)
     session = registry.register(make_worker(at=_T0))
@@ -509,11 +497,8 @@ def test_rebuild_restores_committed_memory_from_the_tally() -> None:
     assert registry.committed_memory_mb(WorkerId("worker-1")) == 1024
 
 
-# --- rebuild epoch guard (#844) ---------------------------------------------
-
-
 def test_rebuild_keeps_a_confirm_that_landed_after_the_tally_snapshot() -> None:
-    # #844: the rebuild reads its DB tally one await before calling set_assignment; a
+    # The rebuild reads its DB tally one await before calling set_assignment; a
     # commit+confirm landing in that window is not yet in the tally. Without the epoch
     # guard the stale tally would overwrite the +1, undercounting until the next
     # reconnect. The snapshot epoch is read BEFORE the (here-empty) tally; the confirm
@@ -537,7 +522,7 @@ def test_rebuild_keeps_a_confirm_that_landed_after_the_tally_snapshot() -> None:
 def test_rebuild_drops_a_committed_row_confirmed_before_the_snapshot() -> None:
     # The mirror of the epoch guard: a row confirmed BEFORE the snapshot that the
     # authoritative tally omits (the server has since stopped) is dropped, not
-    # spuriously preserved (#844). Otherwise a stopped server would inflate load.
+    # spuriously preserved. Otherwise a stopped server would inflate load.
     clock = FakeClock(_T0)
     registry = _registry(clock)
     session = registry.register(make_worker(at=_T0))
@@ -552,10 +537,11 @@ def test_rebuild_drops_a_committed_row_confirmed_before_the_snapshot() -> None:
 
 
 def test_rebuild_does_not_resurrect_a_decrement_that_landed_in_the_window() -> None:
-    # #862 asymmetry: a decrement that fires BETWEEN the tally snapshot and
+    # A decrement that fires BETWEEN the tally snapshot and
     # set_assignment would be "resurrected" by the stale tally (the server was
     # running when the tally was read, so it appears in assignments).  Without the
-    # tombstone guard the rebuild restores the row, over-counting load and committed
+    # tombstone guard the rebuild would restore the row, over-counting load and
+    # committed
     # memory until the next reconnect.
     clock = FakeClock(_T0)
     registry = _registry(clock)
@@ -603,11 +589,10 @@ def test_rebuild_keeps_tally_row_whose_decrement_preceded_the_snapshot() -> None
 
 
 def test_rebuild_does_not_eat_fresh_reservation_for_tombstoned_server() -> None:
-    # Regression for the reservation-drop loop bug (#877): when a tombstoned id is
-    # still in the raw `assignments` (the tally was read before the decrement), the
-    # loop iterated `assignments` instead of `filtered_assignments` and popped the
-    # fresh reservation that a re-start placed in the window.  After the fix, the
-    # reservation survives so the subsequent increment_assignment counts correctly.
+    # A tombstoned id can still be in the raw `assignments` (the tally was read before
+    # the decrement). Reservations are dropped for `filtered_assignments` only, so the
+    # fresh reservation a re-start placed in the window survives and the subsequent
+    # increment_assignment counts.
     #
     # Interleaving:
     #   1. server-a running + confirmed;
@@ -642,7 +627,7 @@ def test_rebuild_does_not_eat_fresh_reservation_for_tombstoned_server() -> None:
     # Step 6: start lifecycle DB commit confirms; increment must find the reservation.
     registry.increment_assignment(WorkerId("worker-1"), "server-a")
 
-    # The re-started server must be counted — not in neither committed nor reserved.
+    # The re-started server must be counted.
     assert registry.list_workers()[0].assigned_count == 1
     assert registry.committed_memory_mb(WorkerId("worker-1")) == 512
 
@@ -651,7 +636,8 @@ def test_rebuild_keeps_row_when_decrement_then_reconfirm_both_in_window() -> Non
     # KEEP-case: decrement fires in the window, then the same server is re-confirmed
     # (re-started) also in the window before set_assignment.  The re-confirm must win
     # because `preserved` (confirmed_seq ≥ epoch) is merged last and overrides the
-    # tombstone filter.  Pins the merge order at registry.py:226 and the fact that
+    # tombstone filter.  Pins the merge order in InMemoryWorkerRegistry.set_assignment
+    # and the fact that
     # decrement_assignment pops _confirmed_seq so the re-confirm re-stamps it.
     clock = FakeClock(_T0)
     registry = _registry(clock)
@@ -684,7 +670,7 @@ def test_rebuild_keeps_row_when_decrement_then_reconfirm_both_in_window() -> Non
 def test_a_superseded_sessions_rebuild_is_ignored() -> None:
     # A superseded session's tally read can return after the newer session's
     # rebuild; the newer register reset the confirms and decrements that the
-    # epoch guards rely on, so the stale tally must not land (issue #3983).
+    # epoch guards rely on, so the stale tally must not land.
     clock = FakeClock(_T0)
     registry = _registry(clock)
     superseded = registry.register(make_worker(at=_T0))
@@ -739,9 +725,6 @@ def test_rebuild_for_an_unknown_worker_is_ignored() -> None:
     assert registry.committed_memory_mb(WorkerId("worker-1")) == 0
 
 
-# --- per-id lookup (#322) --------------------------------------------------
-
-
 def test_get_returns_registered_worker_snapshot() -> None:
     clock = FakeClock(_T0)
     registry = _registry(clock)
@@ -771,9 +754,6 @@ def test_get_reflects_disconnected_worker() -> None:
     snapshot = registry.get(WorkerId("worker-1"))
     assert snapshot is not None
     assert snapshot.status is WorkerStatus.OFFLINE
-
-
-# --- placement candidates ---------------------------------------------------
 
 
 def test_candidates_include_online_worker_with_load() -> None:
@@ -813,7 +793,7 @@ def test_candidates_exclude_offline_worker() -> None:
 
 def test_held_generation_reflects_reported_servers() -> None:
     # The registry records the held working sets a Worker reports on Register with
-    # the generation each is at (issue #763) and answers the generation per id.
+    # the generation each is at and answers the generation per id.
     clock = FakeClock(_T0)
     registry = _registry(clock)
     registry.register(make_worker(at=_T0), held_servers={"server-a": 5, "server-b": 0})
@@ -833,7 +813,7 @@ def test_held_generation_none_for_unknown_worker() -> None:
 def test_register_replaces_held_working_set() -> None:
     # A re-registration REPLACES the held map (the control plane keeps no
     # cross-stream session state): a reconnect whose scratch was wiped/GC'd reports
-    # fewer ids, so a stale "held" claim never survives (issue #763).
+    # fewer ids, so a stale "held" claim never survives.
     clock = FakeClock(_T0)
     registry = _registry(clock)
     registry.register(make_worker(at=_T0), held_servers={"server-a": 5})
@@ -844,7 +824,7 @@ def test_register_replaces_held_working_set() -> None:
 
 def test_register_without_held_servers_holds_nothing() -> None:
     # The default (an older Worker that does not report) holds nothing, so the
-    # lifecycle layer hydrates as before (issue #763).
+    # lifecycle layer hydrates.
     clock = FakeClock(_T0)
     registry = _registry(clock)
     registry.register(make_worker(at=_T0))
@@ -854,7 +834,7 @@ def test_register_without_held_servers_holds_nothing() -> None:
 
 def test_record_held_generation_adds_a_server_placed_after_registration() -> None:
     # A server placed AFTER the Worker registered was not in its advertisement, so it
-    # read back as "nothing held" for the whole session (issue #2477). Recording the
+    # would read back as "nothing held" for the whole session. Recording the
     # generation a hydrate/snapshot established makes it visible.
     clock = FakeClock(_T0)
     registry = _registry(clock)
@@ -890,7 +870,7 @@ def test_record_held_generation_ignored_for_unknown_worker() -> None:
 def test_register_replaces_recorded_held_generations() -> None:
     # The Worker's own on-disk scan always wins over the recorded mirror: a reconnect
     # whose scratch was wiped reports fewer ids, and anything recorded on the prior
-    # session is discarded with it (issue #2477 keeps #763's replace semantics).
+    # session is discarded with it.
     clock = FakeClock(_T0)
     registry = _registry(clock)
     registry.register(make_worker(at=_T0))
@@ -899,9 +879,6 @@ def test_register_replaces_recorded_held_generations() -> None:
     registry.register(make_worker(at=_T0))
 
     assert registry.held_generation(WorkerId("worker-1"), "server-a") is None
-
-
-# --- offline_since: the instant a Worker first read offline (issue #3963) ---
 
 
 def test_a_connected_worker_is_not_offline() -> None:
