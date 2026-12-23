@@ -1973,7 +1973,7 @@ def test_download_file_returns_bytes() -> None:
 @pytest.mark.parametrize(
     "framing", [{"Content-Length": "1024"}, {"Transfer-Encoding": "chunked"}]
 )
-def test_download_of_a_request_carrying_a_body_is_refused_unread(
+def test_download_of_a_request_carrying_a_body_is_refused(
     framing: dict[str, str],
 ) -> None:
     # No route reads a GET's body, but the streaming download would read and

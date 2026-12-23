@@ -94,6 +94,7 @@ from tests.identity.fakes import (
     make_user,
 )
 from tests.test_http_body_limit import (
+    _CHUNK,
     _endless,
     _exactly,
     _exchange,
@@ -1245,7 +1246,8 @@ async def test_a_caller_the_route_allows_has_the_body_read(
     ("method", "path", "status"),
     [
         # An authenticated route, a public one, and a path nothing matches. A
-        # body on a GET, HEAD or OPTIONS is refused before any route runs.
+        # body on a GET, HEAD or OPTIONS is refused before any route runs, a
+        # chunked one at its first bytes.
         ("GET", "/api/users/me", 413),
         ("GET", "/api/healthz", 413),
         ("OPTIONS", "/api/users/me", 413),
@@ -1264,7 +1266,8 @@ async def test_an_unread_body_on_any_request_closes_the_connection(
     result = await _request(live_app, method, path, _endless(), headers=framing)
 
     assert result.status == status
-    assert result.consumed == 0
+    first_bytes_read = status == 413 and "transfer-encoding" in framing
+    assert result.consumed == (_CHUNK if first_bytes_read else 0)
     assert result.headers["connection"] == "close"
 
 

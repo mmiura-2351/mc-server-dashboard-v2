@@ -641,8 +641,10 @@ async def test_a_length_beside_a_transfer_encoding_does_not_refuse_the_body() ->
 # GET, HEAD and OPTIONS can carry a body too. No route reads one, but a
 # streaming download watches ``receive`` for the client going away for as long
 # as it streams, and that watch reads and drops whatever body comes. So a body
-# on them is refused before any route runs, none of it read, and the connection
-# closes. One with no body, which is all ordinary traffic, is untouched.
+# on them is refused before any route runs, and the connection closes. A declared
+# length refuses it unread; a chunked body is read up to its first bytes, because
+# it may be empty: a proxy in front can send a bodiless GET that way. One with no
+# body, which is all ordinary traffic, is untouched.
 
 _UNREAD = [
     ("GET", "/plain", 200),
@@ -658,7 +660,7 @@ _CHUNKED_BODY = {"transfer-encoding": "chunked"}
 
 @pytest.mark.parametrize(("method", "path"), [(m, p) for m, p, _ in _UNREAD])
 @pytest.mark.parametrize("headers", [_LARGE, _SMALL, _CHUNKED_BODY, _BOTH])
-async def test_a_body_on_a_method_that_reads_none_is_refused_unread(
+async def test_a_body_on_a_method_that_reads_none_is_refused(
     method: str, path: str, headers: dict[str, str]
 ) -> None:
     result = await _request(_small_app(), method, path, _endless(), headers=headers)
@@ -666,7 +668,7 @@ async def test_a_body_on_a_method_that_reads_none_is_refused_unread(
     assert result.status == 413
     assert result.json() == _problem("request_too_large")
     assert result.headers["connection"] == "close"
-    assert result.consumed == 0
+    assert result.consumed == (_CHUNK if "transfer-encoding" in headers else 0)
 
 
 @pytest.mark.parametrize(
@@ -696,12 +698,19 @@ async def test_an_unread_body_meets_the_policy_whatever_route_answered(
 
 
 @pytest.mark.parametrize(("method", "path", "status"), _UNREAD)
+@pytest.mark.parametrize(
+    ("headers", "chunks"),
+    [({}, []), (_CHUNKED_BODY, []), (_CHUNKED_BODY, [b""])],
+    ids=["no-framing", "empty-chunked", "empty-chunked-in-two-messages"],
+)
 async def test_a_request_without_a_body_is_answered_as_before(
-    method: str, path: str, status: int
+    method: str, path: str, status: int, headers: dict[str, str], chunks: list[bytes]
 ) -> None:
-    result = await _request(_small_app(), method, path, iter([]))
+    result = await _request(_small_app(), method, path, iter(chunks), headers=headers)
 
     assert result.status == status
+    if path == "/ignores-body":
+        assert result.body == b"ok"
     assert "connection" not in result.headers
     assert result.consumed == 0 or path == "/ignores-body"
 
