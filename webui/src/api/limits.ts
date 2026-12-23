@@ -19,8 +19,9 @@ export const MAX_EDIT_BYTES = 4 * 1024 * 1024;
 
 /**
  * The most body the API reads of a request without a valid credential, an
- * expired access token included (SECURITY.md Section 5): past it the request is
- * refused 413 `credential_required_for_body`. The client refreshes an expiring
+ * expired access token included (SECURITY.md Section 5): past it, on a route
+ * that reads the body before it checks the caller, the request is refused 413
+ * `credential_required_for_body`. The client refreshes an expiring
  * token before it sends a larger body. It mirrors the API's
  * `ANONYMOUS_MAX_REQUEST_BODY_BYTES` (`http_body_limit.py`), which is not in
  * the OpenAPI document; `api/tests/test_http_body_credential.py` pins the two
