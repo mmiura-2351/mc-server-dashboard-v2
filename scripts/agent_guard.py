@@ -888,6 +888,8 @@ CASES = [
     ("gh issue edit 12 --add-label 'approved", False, True),
     # The fallback for a quote left open finds the label wherever flags stand.
     ("gh -R o/r issue edit 3 --add-label approved\necho 'x", False, True),
+    # A backslash-newline joins two lines into one command there too.
+    ("gh issue edit 5 \\\n  --add-label approved\necho 'x", False, True),
     ("gh issue create --title t --label bug,low-priority", True, True),
     ("gh api repos/o/r/issues -f title=t -f body=b", True, True),
     # gh sends the endpoint without its ``#`` fragment.
