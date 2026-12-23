@@ -1,14 +1,12 @@
-"""Overlapping stop convergence for one server (issue #3491).
+"""Overlapping stop convergence for one server.
 
 An operator stop of a still-assigned desired-stopped server skips the reconciler's
-grace, so two snapshot-then-release flows for the same server can now meet: the
+grace, so two snapshot-then-release flows for the same server can meet: the
 original stop's, another operator stop's, the reconciler's, and the late result of
 an abandoned snapshot. The release's compare-and-set cannot tell whose snapshot
 the hold is waiting on, so one flow's outcome must never release while another
-flow's upload is still in flight. Each test holds one flow's final snapshot open,
-drives a second flow into it, and pins that the second neither dispatches nor
-releases. The flows are separate ``StopServer`` instances, each with its own unit
-of work over one shared repository, as in production.
+flow's upload is still in flight. The flows are separate ``StopServer`` instances, each
+with its own unit of work over one shared repository, as in production.
 """
 
 from __future__ import annotations
@@ -304,7 +302,7 @@ async def test_late_result_does_not_release_while_another_flow_snapshots() -> No
 
 async def test_late_result_releases_when_no_flow_is_converging() -> None:
     # The exclusion only defers to a flow in flight; with none, the late result
-    # still releases the held row at once (issue #891).
+    # releases the held row at once.
     server = _server(desired=DesiredState.STOPPED, observed=ObservedState.STOPPED)
     repo = FakeServerRepository()
     repo.seed(server)
@@ -547,7 +545,7 @@ async def test_a_lost_final_snapshot_result_still_converges() -> None:
     # Stop A is abandoned and its result never arrives: the Worker's session ends
     # instead. While the snapshot is outstanding the reconciler leaves the row
     # alone; once the session's end drops the record, its stale-stop arm releases,
-    # a grace after the session ended (issue #3963).
+    # a grace after the session ended.
     server = _server(desired=DesiredState.STOPPED, observed=ObservedState.STOPPED)
     repo = FakeServerRepository()
     repo.seed(server)
@@ -616,7 +614,7 @@ async def test_reconnect_before_the_old_callers_timeout_does_not_hold_for_good()
     # session stays up. Its old session can never answer, so the snapshot must
     # not stay outstanding past A's deadline: the row has to converge without
     # another reconnect. A keeps the row, since the Worker is back with the
-    # working set (issue #3963), and the next final snapshot, sent on the new
+    # working set, and the next final snapshot, sent on the new
     # session, releases it.
     server = _server(desired=DesiredState.STOPPED, observed=ObservedState.STOPPED)
     repo = FakeServerRepository()
@@ -683,8 +681,8 @@ async def test_a_reconnect_that_retires_a_stops_final_snapshot_keeps_the_row(
 ) -> None:
     # The Worker answers the stop, then reconnects while the stop's final
     # snapshot is in flight. The new session retires the old one's commands, so
-    # the snapshot fails though the Worker is back with the working set (issue
-    # #3981). The row is kept, and the reconciler's final snapshot on the new
+    # the snapshot fails though the Worker is back with the working set.
+    # The row is kept, and the reconciler's final snapshot on the new
     # session releases it. An operator's stop answers with the server stopped;
     # the reconciler's replay (a drain's, say) raises.
     server = _server(
@@ -744,11 +742,11 @@ class _FailingClears(FakeServerRepository):
 
 
 async def test_a_held_retry_of_a_late_result_releases_at_once() -> None:
-    # Issue #4023: the release a late final-snapshot result drives fails because
-    # the database is down, so the servicer holds the result and retries it in
-    # place (issue #3614). The retry must apply the release at once, rather than
-    # leave the row to the reconciler's grace. Meanwhile the server is not in
-    # flight: its snapshot has settled, so nothing is outstanding.
+    # The release a late final-snapshot result drives fails because the database is
+    # down, so the servicer holds the result and retries it in place. The retry must
+    # apply the release at once, rather than leave the row to the reconciler's grace.
+    # Meanwhile the server is not in flight: its snapshot has settled, so nothing is
+    # outstanding.
     server = _server(desired=DesiredState.STOPPED, observed=ObservedState.STOPPED)
     repo = _FailingClears(ConnectionRefusedError)
     repo.seed(server)
@@ -773,11 +771,10 @@ async def test_a_held_retry_of_a_late_result_releases_at_once() -> None:
 async def test_a_late_result_whose_release_fails_otherwise_is_dropped(
     errors: list[type[Exception]],
 ) -> None:
-    # A release that fails with an error that is not an outage is dropped, with
-    # the late result, on a first attempt or on a held retry: the servicer does
-    # not hold it, so its record goes too. The server is then not in flight, the
-    # reconciler converges the row (issue #3441), and the result applies nothing
-    # if it is delivered again.
+    # A release that fails with an error that is not an outage is dropped, with the late
+    # result, on a first attempt or on a held retry: the servicer does not hold it, so
+    # its record goes too. The server is then not in flight, the reconciler converges
+    # the row, and the result applies nothing if it is delivered again.
     server = _server(desired=DesiredState.STOPPED, observed=ObservedState.STOPPED)
     repo = _FailingClears(*errors)
     repo.seed(server)
@@ -829,11 +826,10 @@ def _late_releases(caplog: pytest.LogCaptureFixture, server: Server) -> list[str
 async def test_a_late_result_finding_its_release_made_announces_it_only_on_retry(
     caplog: pytest.LogCaptureFixture, retry: bool, releases: int
 ) -> None:
-    # Issue #4062: the release committed, but its answer was lost with the
-    # connection, so the attempt failed as an outage and logged nothing. Its held
-    # retry finds the row already released, and still releases it, which
-    # announces the release and logs it, once. A delivery that is no retry finds
-    # nothing to do, as before.
+    # The release committed, but its answer was lost with the connection, so the attempt
+    # failed as an outage and logged nothing. Its held retry finds the row already
+    # released, and still releases it, which announces the release and logs it, once. A
+    # delivery that is no retry finds nothing to do.
     caplog.set_level(logging.INFO, logger=_LIFECYCLE_LOGGER)
     server = _server(desired=DesiredState.STOPPED, observed=ObservedState.STOPPED)
     repo = _ReleasedThenLost()
@@ -858,7 +854,7 @@ async def test_a_late_result_finding_its_release_made_announces_it_only_on_retry
 async def test_a_held_retry_finding_the_row_released_says_so(
     caplog: pytest.LogCaptureFixture, succeeded: bool
 ) -> None:
-    # Issue #4062: a retry that finds the server already released did not make
+    # A retry that finds the server already released did not make
     # the release it logs, for a successful or a failed result alike: its
     # earlier attempt or another flow did. Its release line says so.
     caplog.set_level(logging.INFO, logger=_LIFECYCLE_LOGGER)
@@ -891,7 +887,7 @@ async def test_a_held_retry_finding_the_row_released_says_so(
 async def test_a_held_retry_leaves_a_row_another_worker_holds(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Issue #4062: a retry also takes an unassigned row as released, and no
+    # A retry also takes an unassigned row as released, and no
     # other. The retried late result finds the server held at (stopped,
     # stopped) by another Worker, whose release waits on that Worker's own final
     # snapshot: that Worker keeps the row, and nothing is logged.

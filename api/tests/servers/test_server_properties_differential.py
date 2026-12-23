@@ -1,15 +1,13 @@
 """Differential test of the ``server.properties`` reader against a frozen copy.
 
-Issue #3406 replaced the byte-at-a-time Python scan in
-:func:`server_properties._parse` with bytes-level operations. The parity corpus
-pins the Java behavior case by case; this pins the WHOLE behavior of the reader
-it replaced, including what it did in corners no table names, by running both
-over a generated corpus of structure-dense inputs and requiring identical
-output -- key, value and byte span of every property.
+:func:`server_properties._parse` works on bytes-level operations. The parity corpus pins
+the Java behavior case by case; this pins the WHOLE behavior of the reader against a
+byte-at-a-time scan of the same rules, corners no table names included, by running both
+over a generated corpus of structure-dense inputs and requiring identical output: key,
+value and byte span of every property.
 
-The ``_frozen_*`` functions below are the reader exactly as it stood before
-#3406, kept here as the reference. They are deliberately not maintained: if
-the reader's semantics ever change on purpose, this file changes with them.
+The ``_frozen_*`` functions below are that scan, the reference. They change only when
+the reader's semantics change on purpose.
 """
 
 from __future__ import annotations
@@ -19,8 +17,6 @@ import random
 import pytest
 
 from mc_server_dashboard_api.servers.domain import server_properties
-
-# --- the reader before issue #3406, frozen ------------------------------------
 
 _FROZEN_BLANKS = b" \t\f"
 _FROZEN_HEX_DIGITS = "0123456789abcdefABCDEF"
@@ -137,8 +133,6 @@ def _frozen_parse(content: bytes) -> list[tuple[str, str, int, int]]:
         props.append((key, value, start, offset))
     return props
 
-
-# --- the generated corpus -------------------------------------------------------
 
 # Every byte and multi-byte token the grammar gives meaning to, weighted toward
 # the structural ones so a short input still crosses many rules: terminators in
