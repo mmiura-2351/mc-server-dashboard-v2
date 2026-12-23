@@ -1390,9 +1390,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   item, which extracts it into the current folder
   (`…/files/upload?extract=true`).
 - A file over 4 MiB does not open, running or stopped: both reads are capped
-  there (Section 2.3, #5044). The viewer keeps its head, with the path and
-  its buttons, and in place of the editor says to download
-  the file instead, and, while the server is not at rest, to stop the server
+  there (Section 2.3, #5044). The viewer keeps its head, with the path,
+  Download, History, Delete and close, and in place of the editor says to
+  download the file, and, while the server is not at rest, to stop the server
   first, since a download needs it stopped. The read's `413 file_too_large`
   decides, whatever size the listing shows. One that answers a refetch drops
   the cached text as a `404` does, unless the editor holds a draft, which
@@ -1490,10 +1490,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   editor's Save and the rollback confirm show disabled with the reason, the
   viewer's Delete and the bulk delete and move are disabled with it as their
   tooltip, and the context menu, the drop zone and the Delete / F2 / paste
-  keys offer no edit. The
-  reads stay: browsing, opening, the downloads, Copy and the history. A
-  draft typed while held is kept for the save once the release frame frees
-  it.
+  keys offer no edit. The reads stay: browsing, opening, the downloads, Copy
+  and the history. A draft typed while held is kept for the save once the
+  release frame frees it.
 - Every delete, rename or move closes the open file only when it is among the
   targets or inside a target directory, and asks first when the file has
   unsaved changes, as other navigation does: the context menu's delete,

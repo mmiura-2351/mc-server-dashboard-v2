@@ -1157,8 +1157,10 @@ export function ServerFilesTab({
   });
 
   // The viewer's delete of the open file. A file the listing leaves out, a
-  // `.dir` file found by a search say, has no row to delete it from.
-  const [viewerDeleteOpen, setViewerDeleteOpen] = useState(false);
+  // `.dir` file found by a search say, has no row to delete it from. The path
+  // is held from the click, so a Back or Forward while the confirm is open
+  // does not change what it deletes.
+  const [viewerDeleting, setViewerDeleting] = useState<string | null>(null);
   const viewerDelete = useMutation({
     mutationFn: (path: string) =>
       api.delete(
@@ -1166,12 +1168,12 @@ export function ServerFilesTab({
       ),
     onSuccess: (_data, path) => {
       showToast(t("files.deleted"), "success");
-      setViewerDeleteOpen(false);
+      setViewerDeleting(null);
       refetchList();
       closeIfTaken([path]);
     },
     onError: (error, path) => {
-      setViewerDeleteOpen(false);
+      setViewerDeleting(null);
       onChangeError(error, () => closeIfTaken([path]));
     },
   });
@@ -1618,7 +1620,7 @@ export function ServerFilesTab({
                 )?.size
               }
               onClose={guardedClose}
-              onDelete={() => setViewerDeleteOpen(true)}
+              onDelete={() => setViewerDeleting(openFile)}
               onError={onError}
               onChangeError={onChangeError}
               onDraftChange={setHasDraft}
@@ -1627,13 +1629,15 @@ export function ServerFilesTab({
         )}
       </div>
       <SimpleConfirmDialog
-        open={viewerDeleteOpen}
+        open={viewerDeleting !== null}
         title={t("files.delete.dialogTitle")}
         body={t("files.delete.dialogBody")}
         confirmLabel={t("files.delete.confirm")}
         busy={viewerDelete.isPending}
-        onConfirm={() => openFile !== null && viewerDelete.mutate(openFile)}
-        onClose={() => setViewerDeleteOpen(false)}
+        onConfirm={() =>
+          viewerDeleting !== null && viewerDelete.mutate(viewerDeleting)
+        }
+        onClose={() => setViewerDeleting(null)}
       />
       <SimpleConfirmDialog
         open={kbDeleteOpen}
