@@ -102,7 +102,7 @@ class LoginResult:
 
     The ``user_id`` lets the route attribute the ``auth:login`` SUCCESS audit row
     to the actor (FR-AUD-1). A login *failure* never surfaces a user id
-    (enumeration defence, SECURITY.md Section 2).
+    (enumeration defence, AUTH_API.md Section 6).
     """
 
     pair: TokenPair
@@ -291,6 +291,7 @@ class Login:
 
     async def _fail(self, attempt: _Attempt | None, reason: str) -> NoReturn:
         """Settle the attempt as a failure, delay, raise.
+
         The same exit for every failure after the password check (unknown user,
         wrong password, deactivated, refused under the session lock). The lock
         decision was made when the attempt was recorded, counting it as a failure

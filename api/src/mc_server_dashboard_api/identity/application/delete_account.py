@@ -58,7 +58,8 @@ class DeleteAccount:
             # so it does not keep the platform administrable. Decide from the
             # account as locked with the active admins, so a concurrent grant,
             # deactivation or removal either commits first and is seen, or waits
-            # for this delete; an account
+            # for this delete; an account deactivated since it authenticated no
+            # longer counts.
             user, active_admins = await self.uow.users.lock_with_active_admins(user_id)
             if user is None:
                 raise UserNotFoundError(str(user_id.value))

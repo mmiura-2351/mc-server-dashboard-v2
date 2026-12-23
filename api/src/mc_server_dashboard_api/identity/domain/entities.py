@@ -61,8 +61,9 @@ REVOKED_USER = "user_revoked"
 # takes precedence (the cookie's token alone when a refresh finds both in one
 # session). The response overwrites or clears the cookie, so no client holds the
 # token any more; revoking it keeps it from staying valid unheld. It is never
-# graced, but re-presenting it is not theft either: it is a plain invalid token
-# (``InvalidRefreshTokenError``) and revokes nothing.
+# graced, but re-presenting it to a refresh is not theft either: the refresh is
+# refused as a plain invalid token (``InvalidRefreshTokenError``) and revokes
+# nothing.
 REVOKED_SUPERSEDED = "superseded"
 
 
