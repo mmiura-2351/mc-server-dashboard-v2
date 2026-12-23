@@ -3489,7 +3489,7 @@ docker compose stop api worker &&
 Remove `.moved-<time>` once the restored servers have started as they should:
 
 ```sh
-docker run --rm -v "$SCRATCH":/scratch debian:bookworm-slim rm -r /scratch/.moved-<time>
+docker run --rm -v "$SCRATCH":/scratch debian:bookworm-slim rm -r "/scratch/.moved-<time>"
 ```
 
 ## 11. Server export / import (ZIP)
