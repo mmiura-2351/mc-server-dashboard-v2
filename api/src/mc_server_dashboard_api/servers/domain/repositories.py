@@ -738,9 +738,9 @@ class ServerRepository(abc.ABC):
         candidates:
 
         - ``starting``: the Worker's in-flight launch proceeds independently of the
-          stop intent and settles into ``running`` (or ``crashed``), whose report
-          moves the row onto one of the arms above. Acting on it would race that
-          launch.
+          stop intent and settles into ``running`` (or into ``stopped`` or
+          ``crashed`` when it fails), whose report moves the row onto one of the
+          arms above. Acting on it would race that launch.
         - ``restarting``: no Worker driver emits it, so no row can reach it.
 
         Aligned servers (``running``/``starting`` under a running intent, settled
