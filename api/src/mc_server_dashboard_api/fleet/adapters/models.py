@@ -2,7 +2,7 @@
 
 The fleet registry is in memory and has no ``worker`` table; ``worker_drain`` is
 the one durable fleet record: which Worker ids an operator has drained, so the
-intent survives an API restart (issue #3535). ``worker_id`` carries no FK, since
+intent survives an API restart. ``worker_id`` carries no FK, since
 there is no ``worker`` table to reference.
 """
 
@@ -19,7 +19,7 @@ from mc_server_dashboard_api.core.adapters.database import Base
 
 
 class WorkerDrainModel(Base):
-    """Row of the ``worker_drain`` table (DATABASE.md Section 7, issue #3535)."""
+    """Row of the ``worker_drain`` table (DATABASE.md Section 7)."""
 
     __tablename__ = "worker_drain"
 

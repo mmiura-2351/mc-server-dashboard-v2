@@ -1,14 +1,13 @@
-"""Plugin/mod content management use cases (issue #1150).
+"""Plugin/mod content management use cases.
 
 All mutations require the server at rest and hold the per-server lifecycle lock.
-The at-rest gate and lock pattern mirrors the file and backup use cases.
 
 Every mutation that changes a plugin's jar in the working set writes in one
 order: it commits the row first, then changes the working set, and takes the
-row back when that change fails (:func:`undo_on_failure`, issue #4001). A
-store outage or refusal on that change is read back first, and a change that
-landed keeps its row (issues #4231, #4817). A removal is the one exception: it
-deletes the jar first, then the row (:class:`RemovePlugin`, issue #3317).
+row back when that change fails (:func:`undo_on_failure`). A store outage or
+refusal on that change is read back first, and a change that landed keeps its
+row. A removal is the one exception: it deletes the jar first, then the row
+(:class:`RemovePlugin`).
 """
 
 from __future__ import annotations
@@ -97,7 +96,7 @@ _LOG = logging.getLogger(__name__)
 # Plugin upload size cap: same as the file upload cap (512 MiB).
 MAX_PLUGIN_BYTES = 512 * 1024 * 1024
 
-# The accepted values for a manual side override (issue #1308).
+# The accepted values for a manual side override.
 _VALID_SIDES: frozenset[str] = frozenset({"server", "client", "both"})
 
 
@@ -122,18 +121,13 @@ async def _reconcile_working_set(
 ) -> None:
     """Drive the working-set file from its current location to the desired one.
 
-    A single reconcile step (issue #1308) replaces the per-transition file ops so
-    ``TogglePlugin`` / ``SetPluginSide`` / ``UpdatePlugin`` stay consistent:
-
     * desired absent, currently present -> remove.
     * desired present, currently absent -> materialize the cached bytes.
     * desired present elsewhere         -> rename (no content buffering).
     * already at the desired path / both absent -> noop.
 
     ``current_path`` / ``desired_path`` are derived from ``(enabled, side)`` via
-    :func:`current_working_set_path` / :func:`working_set_path`, so the on-disk
-    file always matches the plugin's recorded state and the rename branch never
-    targets its own path.
+    :func:`current_working_set_path` / :func:`working_set_path`.
 
     The name a materialize or a rename creates is checked before this step
     (:func:`_reconcile_or_take_back`).
@@ -167,12 +161,9 @@ async def _reconcile_working_set(
         )
         return
 
-    # Rename within the working set (issue #1164): use rename_file to avoid
-    # reading the full JAR into memory and to skip version retention (a rename
-    # does not change the content). If the on-disk file is missing (e.g.
-    # external deletion via Files API or a backup restore), fall back to
-    # materializing from the content-addressed cache instead of 500-ing
-    # (issue #1331 defence-in-depth).
+    # A rename avoids reading the full JAR into memory and skips version retention
+    # (the content does not change). If the on-disk file is missing (e.g. deleted
+    # out of band), materialize from the content-addressed cache instead.
     try:
         await file_store.rename_file(
             community_id=community_id,
@@ -210,13 +201,13 @@ async def _reconcile_or_take_back(
     The row is committed, so a failed step takes it back with ``undo``
     (:func:`undo_on_failure`). A materialize or a rename creates
     ``desired_path``, so it checks the name first. The name must pass the
-    member-name rule, as a name a files-API door creates must (issue #4008): it
-    is the stored ``rel_path`` with or without ``.disabled``, and not every door
-    that records a row bounds that name, as a restore's ghost jar keeps the name
-    it came with. Anything at the name but a copy of the jar is refused
-    (:func:`refuse_what_is_in_the_way`, issues #4680, #4684).
+    member-name rule, as a name a files-API door creates must: it is the stored
+    ``rel_path`` with or without ``.disabled``, and not every door that records a
+    row bounds that name, as a restore's ghost jar keeps the name it came with.
+    Anything at the name but a copy of the jar is refused
+    (:func:`refuse_what_is_in_the_way`).
 
-    The check runs in an undo of its own (issue #4699). It changes nothing, so
+    The check runs in an undo of its own. It changes nothing, so
     an outage there is read back by checking the name again, and anything in
     the way is refused as without the outage. The step itself is read back by
     :func:`reconciled`, which takes what stands at the name for the jar, and
@@ -230,7 +221,7 @@ async def _reconcile_or_take_back(
         if current_path is None and sha256 is None:
             return
         # A copy of the jar at the name it moves to may also have been left by
-        # a rename stopped between its copy and its delete (issue #4680).
+        # a rename stopped between its copy and its delete.
         await refuse_what_is_in_the_way(
             file_store,
             community_id=community_id,
@@ -278,7 +269,7 @@ async def allocate_bedrock_port_if_geyser(
     port_range: PortRange | None,
     now: dt.datetime,
 ) -> None:
-    """Allocate the server's public Bedrock UDP port when Geyser arrives (#1541).
+    """Allocate the server's public Bedrock UDP port when Geyser arrives.
 
     Installing Geyser as a normal plugin is the Bedrock enablement switch: when
     the freshly ingested ``plugin`` is Geyser, the deployment gate is on
@@ -303,13 +294,12 @@ async def allocate_bedrock_port_if_geyser(
 async def release_bedrock_port_if_no_geyser(
     uow: UnitOfWork, *, server: Server, now: dt.datetime
 ) -> None:
-    """Release the server's Bedrock port once no Geyser is left (issue #1541).
+    """Release the server's Bedrock port once no Geyser is left.
 
-    Removing Geyser switches the server Bedrock-off: when none of the server's
-    plugin rows, as the transaction now holds them, is Geyser, its
-    ``bedrock_port`` is set back to NULL in the same transaction. Unconditional
-    on the deployment gate: a port allocated while the gate was on must not leak
-    if the gate is off now.
+    When none of the server's plugin rows, as the transaction now holds them, is
+    Geyser, its ``bedrock_port`` is set back to NULL in the same transaction.
+    Unconditional on the deployment gate: a port allocated while the gate was on
+    must not leak if the gate is off now.
     """
 
     if server.bedrock_port is None:
@@ -332,35 +322,33 @@ async def undo_on_failure(
 ) -> AsyncIterator[None]:
     """Take a committed plugin change back when the working-set step fails.
 
-    The one order every plugin mutation that changes a jar's file writes in
-    (issue #4001): install, catalog install, update, enable, disable and side
+    Every plugin mutation that changes a jar's file writes in this one order,
+    but for a removal: install, catalog install, update, enable, disable and side
     change. The row commits first, so a failed commit leaves no file that no row
-    describes (issues #1706, #1826). The working-set step then runs inside this
-    block: the write for an install or an update, the reconcile (a rename, a
-    write from the cache or a delete) for the others. Whenever that step raises,
-    ``undo`` writes the row back as it was before the request, which commits too,
-    still under the lifecycle lock, and the failure goes on to the caller.
+    describes. The working-set step then runs inside this block: the write for an
+    install or an update, the reconcile (a rename, a write from the cache or a
+    delete) for the others. Whenever that step raises, ``undo`` writes the row back
+    as it was before the request, which commits too, still under the lifecycle
+    lock, and the failure goes on to the caller.
 
     A store outage says nothing about whether the step was applied (the
     :class:`FileStore` port): its answer can be lost after it landed, or its last
     call can fail after the change. Nor does a refusal the store client lets
-    through, such as a 403 on a rename's delete after its copy (issue #4817).
-    So the working set is read back first (``landed``, issue #4231). A step
-    that landed keeps its row, and the block ends as on success, so the row and
-    the file agree and the request succeeds. One that did not land, or whose
-    read-back fails too, is taken back as above, so a repeat converges, and the
-    edge answers the outage ``503 storage_unavailable`` (issue #3317), or the
-    refusal as itself. An update removes its old file in a
-    block of its own, after the write's: a failure there takes the row back to
+    through, such as a 403 on a rename's delete after its copy. So the working set
+    is read back first (``landed``). A step that landed keeps its row, and the
+    block ends as on success, so the row and the file agree and the request
+    succeeds. One that did not land, or whose read-back fails too, is taken back
+    as above, so a repeat converges, and the edge answers the outage ``503
+    storage_unavailable``, or the refusal as itself. An update removes its old file
+    in a block of its own, after the write's: a failure there takes the row back to
     the old version and leaves the new file beside the old one, and a repeat
-    writes the new file again and removes the old one (issue #4472). A
-    read-back that finds a file in the jar's way, as checking a name again
-    can (issue #4699), takes the row back too, and the edge answers that
-    refusal, ``409 destination_exists``.
+    writes the new file again and removes the old one. A read-back that finds a
+    file in the jar's way, as checking a name again can, takes the row back too,
+    and the edge answers that refusal, ``409 destination_exists``.
 
-    A jar missing from the content-addressed cache as well is not undone (issue
-    #3437): no retry can bring its bytes back, so the change stands, and the edge
-    answers ``409 plugin_jar_missing``.
+    A jar missing from the content-addressed cache as well is not undone: no retry
+    can bring its bytes back, so the change stands, and the edge answers ``409
+    plugin_jar_missing``.
     """
 
     try:
@@ -413,7 +401,7 @@ async def holds_jar(
 ) -> bool:
     """Whether the working set's ``rel_path`` holds the jar ``sha256`` names.
 
-    The read-back of an install's or an update's write (issue #4231). It checks
+    The read-back of an install's or an update's write. It checks
     the bytes, not the name: an update can keep its file's name, and a file
     already at the name is not the jar.
     """
@@ -438,16 +426,15 @@ async def refuse_what_is_in_the_way(
 
     A file, a folder or a symlink at the name is refused as the files routes
     refuse an existing destination, with :class:`PluginJarNameTakenError`,
-    before a write or a move would replace it (issues #4680, #4684). A copy of
-    the jar is not in the way, and the write or the move goes on over it: a file
-    that holds the jar ``sha256`` names or, when that is not its hash, the same
-    bytes as the file at ``moved_from`` that a move takes there. A write that
-    landed but was taken back, as its read-back failed too (issue #4231), leaves
-    such a copy, and so does a move stopped between its copy and its delete.
-    At the plugin's ``own_name``, which an update that keeps its file name
-    writes the new jar to, any file is the plugin's own jar, whatever its
-    bytes, and is not read through: only a folder or a symlink is in the way
-    (issue #4679).
+    before a write or a move would replace it. A copy of the jar is not in the
+    way, and the write or the move goes on over it: a file that holds the jar
+    ``sha256`` names or, when that is not its hash, the same bytes as the file at
+    ``moved_from`` that a move takes there. A write that landed but was taken back,
+    as its read-back failed too, leaves such a copy, and so does a move stopped
+    between its copy and its delete. At the plugin's ``own_name``, which an update
+    that keeps its file name writes the new jar to, any file is the plugin's own
+    jar, whatever its bytes, and is not read through: only a folder or a symlink is
+    in the way.
     """
 
     if not await file_store.path_exists(
@@ -551,14 +538,14 @@ async def reconciled(
 ) -> bool:
     """Whether a reconcile from ``current_path`` to ``desired_path`` landed.
 
-    The read-back of an enable, a disable or a side change (issue #4231). It
+    The read-back of an enable, a disable or a side change. It
     looks at the clean path when the step creates or removes it, as that is the
     name the server loads, and otherwise at the one path the step touches. The
     step landed when that path is present exactly when it is the desired one. A
     rename stopped between its copy and its delete leaves both names, and the
     clean one decides: the ``.disabled`` copy is inert. It takes what stands at
     the desired path for the jar, so a step that creates that path is read back
-    this way only once the name has been checked (issue #4699).
+    this way only once the name has been checked.
     """
 
     touched = [path for path in (current_path, desired_path) if path is not None]
@@ -577,7 +564,7 @@ async def withdraw_install(
     bedrock_port: int | None,
     now: dt.datetime,
 ) -> None:
-    """Take back an install's row, and the Bedrock port it allocated (#1541).
+    """Take back an install's row, and the Bedrock port it allocated.
 
     ``bedrock_port`` is the server's port as it was before the install; a Geyser
     install that allocated one (:func:`allocate_bedrock_port_if_geyser`) gives it
@@ -602,19 +589,17 @@ class ListPlugins:
     ) -> list[ServerPlugin]:
         async with self.uow:
             server = await _load(self.uow, community_id, server_id)
-            # Verify this server type supports plugins (raises if not).
+            # Refuses a server type that takes no plugins.
             content_dir_for_server_type(server.server_type)
             return await self.uow.plugins.list_for_server(server_id)
 
 
 @dataclass(frozen=True)
 class ValidatePluginSet:
-    """Validate a server's installed plugin set (plugin:read, issue #1307).
+    """Validate a server's installed plugin set (plugin:read).
 
-    Loads the server (for its loader + MC version) and its installed plugins,
-    then runs the pure :func:`validate_plugin_set` phase-B checklist. Display
-    only: it never mutates the set. Runnable on demand from the WebUI and at
-    assignment time after an install/update.
+    Loads the server and its installed plugins, then runs the pure
+    :func:`validate_plugin_set`. It never changes the set.
     """
 
     uow: UnitOfWork
@@ -624,7 +609,7 @@ class ValidatePluginSet:
     ) -> PluginValidation:
         async with self.uow:
             server = await _load(self.uow, community_id, server_id)
-            # Verify this server type supports plugins (raises if not).
+            # Refuses a server type that takes no plugins.
             content_dir_for_server_type(server.server_type)
             plugins = await self.uow.plugins.list_for_server(server_id)
         return validate_plugin_set(
@@ -655,30 +640,29 @@ class GetPlugin:
 class InstallPlugin:
     """Install a local plugin jar into the server's content directory.
 
-    ``bedrock_port_range`` is the deployment's assignable Bedrock UDP window
-    (issue #1541), or ``None`` when the Bedrock deployment gate is off; a Geyser
-    jar detected at ingest allocates the server's ``bedrock_port`` from it.
+    ``bedrock_port_range`` is the deployment's assignable Bedrock UDP window, or
+    ``None`` when the Bedrock deployment gate is off; a Geyser jar allocates the
+    server's ``bedrock_port`` from it.
 
-    The jar's manifest is parsed before the lifecycle lock is taken (issue
-    #3912). Opening the jar parses its whole zip directory, seconds for a crafted
-    jar near the cap, so the parse runs on the archive-validation pool, and it
-    can wait there as long as the slowest validation ahead of it. Holding the
-    lock and an open unit of work meanwhile would pin two DB connections for that
-    wait, with nothing bounding how many installs wait. So a short unit of work
+    The jar's manifest is parsed before the lifecycle lock is taken. Opening the
+    jar parses its whole zip directory, seconds for a crafted jar near the cap, so
+    the parse runs on the archive-validation pool, and it can wait there as long as
+    the slowest validation ahead of it. Holding the lock and an open unit of work
+    meanwhile would pin two DB connections for that wait. So a short unit of work
     first loads the server (404) and makes every check :meth:`_installable_path`
     makes, so an install that would be refused is refused before its body waits
-    for the pool (issue #3936). The parse then runs holding nothing. A server's
-    type never changes after create, so the loader resolved first stays right.
-    Under the lock every check is made again on the server as it is then, since a
-    start, a delete or another install can land while the parse runs.
+    for the pool. The parse then runs holding nothing. A server's type never
+    changes after create, so the loader resolved first stays right. Under the lock
+    every check is made again on the server as it is then, since a start, a delete
+    or another install can land while the parse runs.
 
-    Both hashes of the jar run off the event loop, as each takes seconds for a
-    jar near the cap (issue #3936).
+    Both hashes of the jar run off the event loop, as each takes seconds for a jar
+    near the cap.
 
-    ``content`` is the request's spooled upload (issue #3365), which the request
-    owns. The manifest parse, the hashes, the cache and the working-set write
-    each read it a chunk at a time, so what an install holds in memory does not
-    grow with the jar's size.
+    ``content`` is the request's spooled upload, which the request owns. The
+    manifest parse, the hashes, the cache and the working-set write each read it a
+    chunk at a time, so what an install holds in memory does not grow with the
+    jar's size.
     """
 
     uow: UnitOfWork
@@ -705,8 +689,7 @@ class InstallPlugin:
             raise InvalidFilePathError(filename)
         filename = sanitize_plugin_filename(filename)
 
-        # Parse the jar manifest for dependency metadata (issue #1307), holding
-        # no lock and no unit of work (see the docstring, issues #3912, #3936).
+        # Holds no lock and no unit of work while it parses (see the docstring).
         # Tolerant of an unreadable jar (the install still proceeds).
         async with self.uow:
             server = await _load(self.uow, community_id, server_id)
@@ -722,19 +705,17 @@ class InstallPlugin:
                 rel_path = await self._installable_path(server, filename)
                 loader_type = loader_type_for_server_type(server.server_type)
 
-                # Ingest into the content-addressed cache (dedup-on-ingest). The
-                # jar is the byte source for the working set; a client-only mod is
-                # cached but never deployed (issue #1306, #1308).
+                # A client-only mod is cached but never deployed.
                 sha256 = await ingest_into_cache(self.cache, content)
 
-                # Paper plugins are always server-side only (issue #1342).
+                # Paper plugins are always server-side.
                 if server.server_type is ServerType.PAPER:
                     side: PluginSide = "server"
                 else:
                     side = manifest.side
 
                 # A file that is not this jar at the name the jar is written to
-                # is refused before the row is added (issue #4684).
+                # is refused before the row is added.
                 if working_set_present(enabled=True, side=side):
                     await refuse_what_is_in_the_way(
                         self.file_store,
@@ -775,8 +756,7 @@ class InstallPlugin:
                 )
                 bedrock_port = server.bedrock_port
                 await self.uow.plugins.add(plugin)
-                # Geyser detection (issue #1541): a Geyser jar switches the
-                # server Bedrock-on, allocating its public UDP port in the same
+                # A Geyser jar allocates the server's public UDP port in the same
                 # transaction as the plugin row.
                 await allocate_bedrock_port_if_geyser(
                     self.uow,
@@ -786,15 +766,14 @@ class InstallPlugin:
                     now=now,
                 )
                 # The row and the working-set write right behind it rely on the
-                # lifecycle lock (issue #3927).
+                # lifecycle lock.
                 await lock.ensure_held()
                 await self.uow.commit()
-                # Side-aware deploy (issue #1308): only a server-relevant,
-                # enabled jar goes into the working set; a client-only jar is
-                # tracked + cached but never written there. The write follows
-                # the commit so a commit failure cannot orphan a working-set
-                # jar with no DB row (issue #1706), and a failed write takes
-                # the row back out (issue #4001) unless the jar landed (#4231).
+                # Only a server-relevant jar goes into the working set; a
+                # client-only jar is tracked and cached but never written there.
+                # The write follows the commit so a commit failure cannot leave a
+                # working-set jar with no row, and a failed write takes the row
+                # back out unless the jar landed.
                 if working_set_present(enabled=True, side=side):
                     async with undo_on_failure(
                         self.uow,
@@ -817,7 +796,7 @@ class InstallPlugin:
                         # ``<content dir>/<filename>``: one level deep, under a
                         # name the route bounds to the plugin rule's 246 bytes,
                         # so the member-name rule admits it and its ``.disabled``
-                        # name, and this write does not ask it (issue #4008).
+                        # name, and this write does not ask it.
                         content.seek(0)
                         await self.file_store.write_file(
                             community_id=community_id,
@@ -850,18 +829,16 @@ class InstallPlugin:
 class RemovePlugin:
     """Remove an installed plugin (delete jar + DB record).
 
-    Removing Geyser switches the server Bedrock-off (issue #1541): the server's
-    ``bedrock_port`` is released (set back to NULL) in the same transaction,
-    unless another installed Geyser jar remains.
+    Removing the last Geyser jar releases the server's ``bedrock_port`` (set back
+    to NULL) in the same transaction.
 
-    The jar goes first, then the row (the owner's decision on issue #3317), so
-    a removal never leaves a jar that no row describes. A store outage on the
-    delete is read back, as a plugin change's is (issue #4231): a delete that
-    landed finishes the removal, and one that did not, or whose read-back fails
-    too, commits nothing, so the row stays, with its jar unless that delete
-    landed after all, and a repeat converges. A
-    failed commit after the delete leaves the row without its jar until a
-    repeat, which finds the jar gone and deletes the row.
+    The jar goes first, then the row, so a removal never leaves a jar that no row
+    describes. A store outage on the delete is read back, as a plugin change's is:
+    a delete that landed finishes the removal, and one that did not, or whose
+    read-back fails too, commits nothing, so the row stays, with its jar unless
+    that delete landed after all, and a repeat converges. A failed commit after the
+    delete leaves the row without its jar until a repeat, which finds the jar gone
+    and deletes the row.
     """
 
     uow: UnitOfWork
@@ -876,7 +853,7 @@ class RemovePlugin:
         server_id: ServerId,
         plugin_id: PluginId,
     ) -> None:
-        # Another community's server is not found before the lock (issue #4220).
+        # Another community's server is not found before the lock.
         async with self.uow:
             await _load(self.uow, community_id, server_id)
         async with self.lifecycle_lock.hold(server_id) as lock:
@@ -891,9 +868,9 @@ class RemovePlugin:
 
                 rel_path = plugin.rel_path
                 # The jar delete and the commit behind it rely on the lifecycle
-                # lock, as in InstallPlugin (issue #3927).
+                # lock.
                 await lock.ensure_held()
-                # The jar goes before the row (issue #3317, see the docstring).
+                # The jar goes before the row (see the docstring).
                 try:
                     await self.file_store.delete_file(
                         community_id=community_id,
@@ -921,8 +898,6 @@ class RemovePlugin:
                         extra={"server_id": str(server_id.value)},
                     )
                 await self.uow.plugins.delete(plugin_id)
-                # Release the Bedrock port when the last Geyser leaves (issue
-                # #1541).
                 if is_geyser_plugin(plugin):
                     await release_bedrock_port_if_no_geyser(
                         self.uow, server=server, now=self.clock.now()
@@ -934,13 +909,8 @@ class RemovePlugin:
 class TogglePlugin:
     """Enable or disable a plugin, reconciling the working set to the new state.
 
-    The desired on-disk state is a function of ``(enabled, side)`` (issue #1308):
-    a server/both jar lives at the clean path when enabled and the ``.disabled``
-    path when disabled; a client-only jar has no working-set file at all. The
-    reconcile step computes the right action (rename / materialize-from-cache /
-    remove / noop) from the current and desired paths, so enabling a jar that
-    became server/both while disabled materializes from the cache rather than
-    self-colliding on a no-op rename.
+    A server/both jar lives at the clean path when enabled and the ``.disabled``
+    path when disabled; a client-only jar has no working-set file at all.
     """
 
     uow: UnitOfWork
@@ -957,7 +927,7 @@ class TogglePlugin:
         plugin_id: PluginId,
         enable: bool,
     ) -> ServerPlugin:
-        # Another community's server is not found before the lock (issue #4220).
+        # Another community's server is not found before the lock.
         async with self.uow:
             await _load(self.uow, community_id, server_id)
         async with self.lifecycle_lock.hold(server_id) as lock:
@@ -994,13 +964,12 @@ class TogglePlugin:
                 plugin.rel_path = new_path if new_path is not None else clean_path
                 plugin.updated_at = self.clock.now()
                 await self.uow.plugins.update(plugin)
-                # As in InstallPlugin (issue #3927).
+                # The commit and the reconcile behind it rely on the lifecycle lock.
                 await lock.ensure_held()
                 await self.uow.commit()
-                # Reconcile the working-set file after the DB commit so a
-                # commit failure does not leave rel_path diverged (#1706), and
-                # put the row back when the reconcile fails (#4001) unless it
-                # landed (#4231).
+                # After the commit, so a commit failure does not leave the file
+                # diverged from the row; a failed reconcile puts the row back
+                # unless it landed.
                 await _reconcile_or_take_back(
                     self.uow,
                     lambda: self.uow.plugins.update(previous),
@@ -1020,16 +989,10 @@ class TogglePlugin:
 class SetPluginSide:
     """Override an installed plugin's side, re-materializing the working set.
 
-    The side (``server`` / ``client`` / ``both``) governs working-set presence
-    (issue #1308): the running server holds exactly the enabled jars with side in
-    {``server``, ``both``}. Changing the side may flip that presence:
-
-    * client -> {server, both} (and enabled): materialize the jar into the
-      working set from the content-addressed cache.
-    * {server, both} -> client: remove the working-set file.
-
-    The cache is the byte source, so no re-upload is needed. At-rest gated like
-    every other plugin mutation (409 ``server_unsettled`` while running).
+    The side (``server`` / ``client`` / ``both``) governs working-set presence: the
+    server holds exactly the enabled jars with side in {``server``, ``both``}, so
+    changing the side may materialize the jar from the content-addressed cache or
+    remove its file.
     """
 
     uow: UnitOfWork
@@ -1050,13 +1013,13 @@ class SetPluginSide:
             raise InvalidPluginSideError(side)
         new_side: PluginSide = side  # type: ignore[assignment]
 
-        # Another community's server is not found before the lock (issue #4220).
+        # Another community's server is not found before the lock.
         async with self.uow:
             await _load(self.uow, community_id, server_id)
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
                 server = await _load(self.uow, community_id, server_id)
-                # Paper plugins are always server-side only (issue #1342).
+                # Paper plugins are always server-side.
                 if server.server_type is ServerType.PAPER and new_side != "server":
                     raise InvalidPluginSideError(
                         "paper servers only support server side"
@@ -1093,13 +1056,12 @@ class SetPluginSide:
                 )
                 plugin.updated_at = self.clock.now()
                 await self.uow.plugins.update(plugin)
-                # As in InstallPlugin (issue #3927).
+                # The commit and the reconcile behind it rely on the lifecycle lock.
                 await lock.ensure_held()
                 await self.uow.commit()
-                # Reconcile the working-set file after the DB commit so a
-                # commit failure does not leave the file diverged (#1706), and
-                # put the row back when the reconcile fails (#4001) unless it
-                # landed (#4231).
+                # After the commit, so a commit failure does not leave the file
+                # diverged from the row; a failed reconcile puts the row back
+                # unless it landed.
                 await _reconcile_or_take_back(
                     self.uow,
                     lambda: self.uow.plugins.update(previous),

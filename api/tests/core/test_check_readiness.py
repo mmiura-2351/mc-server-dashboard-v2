@@ -1,4 +1,4 @@
-"""Unit tests for the CheckReadiness use case (issue #282)."""
+"""Unit tests for the CheckReadiness use case."""
 
 from __future__ import annotations
 

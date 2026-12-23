@@ -1,9 +1,6 @@
-"""Unit tests for the DeleteAccount use case (self-service, FR-COMM-4/FR-AUTH-6).
+"""Unit tests for the DeleteAccount use case.
 
-Drives the use case against in-memory fakes (TESTING.md Section 4). Verifies the
-refusals (community owner, last platform admin) and the happy path: the user row
-is deleted, their refresh tokens revoked, and the change committed. Memberships
-and grants are removed by DB cascade, so they are not asserted here.
+Memberships and grants are removed by DB cascade, so they are not asserted here.
 """
 
 from __future__ import annotations
@@ -40,7 +37,7 @@ _PASSWORD = "Wm7!qz#Lp2vT"
 
 
 def _use_case(uow: FakeUnitOfWork, ownership: FakeCommunityOwnership) -> DeleteAccount:
-    # The ownership seam is bound on the unit of work's transaction (#3217).
+    # The ownership seam is bound on the unit of work's transaction.
     uow.ownership = ownership
     return DeleteAccount(uow=uow, hasher=StubHasher(), clock=FakeClock(_NOW))
 
@@ -110,8 +107,8 @@ async def test_delete_account_allowed_when_other_admin_remains() -> None:
 
 
 async def test_delete_account_refused_when_only_other_admin_is_deactivated() -> None:
-    # A deactivated admin does not count toward the last-active-admin invariant
-    # (#278), so the active admin is still the last one and cannot self-delete.
+    # A deactivated admin does not count toward the last-active-admin invariant,
+    # so the active admin is still the last one and cannot self-delete.
     admin = make_user(username="a", email="a@example.com", now=_NOW)
     admin.is_platform_admin = True
     deactivated = make_user(username="b", email="b@example.com", now=_NOW)
@@ -129,8 +126,8 @@ async def test_delete_account_refused_when_only_other_admin_is_deactivated() -> 
 
 
 async def test_delete_account_admin_locks_active_admins() -> None:
-    # An admin self-delete reduces the active-admin set, so the FOR UPDATE lock
-    # is taken to serialize concurrent last-two-admin self-deletes (#260).
+    # An admin self-delete reduces the active-admin set, so the lock
+    # is taken to serialize concurrent last-two-admin self-deletes.
     admin = make_user(username="a", email="a@example.com", now=_NOW)
     admin.is_platform_admin = True
     other = make_user(username="b", email="b@example.com", now=_NOW)
@@ -145,7 +142,7 @@ async def test_delete_account_admin_locks_active_admins() -> None:
 
 
 async def test_delete_account_non_admin_locks_active_admins() -> None:
-    # The guard decides from the account as locked with the admin set (#3239):
+    # The guard decides from the account as locked with the admin set:
     # an unlocked read of "not an admin" may be stale by the time it deletes.
     user = make_user(now=_NOW)
     uow = FakeUnitOfWork()
@@ -158,7 +155,7 @@ async def test_delete_account_non_admin_locks_active_admins() -> None:
 
 async def test_delete_account_of_deactivated_admin_allowed() -> None:
     # An admin deactivated after authenticating no longer counts toward the
-    # active-admin invariant, so deleting the account cannot reduce it (#3239).
+    # active-admin invariant, so deleting the account cannot reduce it.
     admin = make_user(now=_NOW, is_platform_admin=True, active=False)
     uow = FakeUnitOfWork()
     uow.users.seed(admin)
@@ -177,8 +174,8 @@ async def test_delete_account_unknown_user_raises() -> None:
 
 
 async def test_delete_account_wrong_password_raises_invalid_credentials() -> None:
-    # Re-auth gates before any deletion or refusal-reason leak (issue #420): a
-    # wrong password is the same InvalidCredentialsError login raises.
+    # The password gates before any deletion or refusal-reason leak: a wrong one is
+    # the same InvalidCredentialsError login raises.
     user = make_user(now=_NOW)
     uow = FakeUnitOfWork()
     uow.users.seed(user)
@@ -192,8 +189,8 @@ async def test_delete_account_wrong_password_raises_invalid_credentials() -> Non
 
 
 async def test_delete_account_wrong_password_gates_before_owner_check() -> None:
-    # Re-auth runs before the community-owner refusal, so a wrong password never
-    # reveals whether the account would otherwise be blocked from deletion.
+    # The password is checked before the community-owner refusal, so a wrong one
+    # never reveals whether the account would otherwise be blocked from deletion.
     user = make_user(now=_NOW)
     uow = FakeUnitOfWork()
     uow.users.seed(user)
@@ -228,7 +225,7 @@ class _PasswordChangedDuringVerify(StubHasher):
 async def test_delete_account_refused_when_the_password_changed_after_the_verify(
     account: str,
 ) -> None:
-    # The password is verified outside the deletion's transaction (#3861), so a
+    # The password is verified outside the deletion's transaction, so a
     # change can commit before the account is locked. The verify is then stale
     # and the deletion is refused like a wrong password, ahead of the owner and
     # last-admin checks, and the account and its sessions survive.

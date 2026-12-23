@@ -2,15 +2,14 @@
 
 Pure, immutable, standard-library only. The versions domain is global: a
 :class:`ServerType` and an MC version string identify a downloadable JAR, with no
-community/server scope (the catalog is platform-wide — STORAGE.md Section 8.1:
+community/server scope (the catalog is platform-wide — STORAGE.md Section 9.1:
 JARs are shared across all Communities).
 
 ``ServerType`` is duplicated here rather than imported from the servers domain:
 the versions domain owns the *catalog* notion of a distribution and must not
 depend on another context (import-linter contract). The two enums share values
 on purpose (``vanilla`` / ``paper`` / ``fabric`` / ``forge``). ``forge`` resolves
-to the *installer* JAR (the worker runs ``--installServer`` on first start,
-issue #307).
+to the *installer* JAR (the worker runs ``--installServer`` on first start).
 """
 
 from __future__ import annotations
@@ -23,7 +22,7 @@ class ServerType(enum.Enum):
     """Server distributions the catalog can list/resolve.
 
     ``vanilla`` (Mojang version manifest), ``paper`` (PaperMC API), ``fabric``
-    (meta.fabricmc.net), and ``forge`` (the Forge Maven, issue #307) are
+    (meta.fabricmc.net), and ``forge`` (the Forge Maven) are
     resolvable. ``forge`` resolves to the *installer* JAR — the worker runs the
     supervised ``--installServer`` step on first start.
     """
@@ -37,8 +36,9 @@ class ServerType(enum.Enum):
 class HashAlgorithm(enum.Enum):
     """The digest algorithm an external source publishes for a JAR.
 
-    Mojang's version manifest publishes a SHA-1 for ``server.jar``; the PaperMC
-    API publishes a SHA-256 per build download. The verify step on download hashes
+    Mojang's version manifest publishes a SHA-1 for ``server.jar``; the PaperMC API
+    publishes a SHA-256 per build download; Forge publishes a SHA-1 beside the
+    installer. The verify step on download hashes
     the bytes with the matching algorithm and compares the digests.
     """
 
@@ -58,9 +58,9 @@ class VersionRef:
 class JarSource:
     """A resolved, downloadable JAR descriptor (FR-VER-1).
 
-    ``url`` is the external download URL; ``expected_hash`` is the lowercase-hex
-    digest the source published, with ``hash_algorithm`` naming how to verify it.
-    Vanilla (SHA-1) and Paper (SHA-256) both publish a hash, so the download path
+    ``url`` is the external download URL; ``expected_hash`` is the hex digest the source
+    published, with ``hash_algorithm`` naming how to verify it. Vanilla and Forge
+    (SHA-1) and Paper (SHA-256) publish a hash, so the download path
     verifies before storing content-addressed (FR-VER-2/3). Fabric does not: its
     meta API generates the server launcher JAR on demand and publishes no digest
     for it, so both fields are ``None`` and the download is stored unverified
@@ -68,7 +68,7 @@ class JarSource:
 
     ``loader_version`` is the mod loader build the JAR runs: Fabric's loader
     version, or Forge's build number without the MC version (``47.3.0``, not
-    ``1.20.1-47.3.0``), the form a ``.mrpack`` index names (issue #4990). It is
+    ``1.20.1-47.3.0``), the form a ``.mrpack`` index names. It is
     ``None`` for vanilla and Paper, which run no mod loader.
     """
 

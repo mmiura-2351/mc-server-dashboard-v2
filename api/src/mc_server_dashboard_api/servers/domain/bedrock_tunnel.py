@@ -1,16 +1,14 @@
-"""The servers-context ``BedrockTunnelCredentials`` Port: forget a tunnel token.
+"""The servers-context Ports to the Bedrock relay tunnels.
 
 The API keeps a per-server Bedrock relay tunnel credential in memory (the fleet
-``BedrockTunnelTable``) that the relay validates a Worker's QUIC dial-out
-against (issue #1544). Deleting a server must forget its credential, or the
-entry lingers as a small leak — and, because ``validate`` matches on
-``(server_id, bedrock_port, token)`` alone, a stale entry would keep answering
-valid for a server that no longer exists.
+``BedrockTunnelTable``) that the relay validates a Worker's QUIC dial-out against.
+:class:`BedrockTunnelSync` opens or closes a server's tunnel as its observed state
+changes. :class:`BedrockTunnelCredentials` forgets the credential of a deleted server:
+``validate`` matches on ``(server_id, bedrock_port, token)`` alone, so a stale entry
+would keep answering valid for a server that is gone.
 
-``DeleteServer`` is the authoritative delete, so it evicts the credential
-through this narrow Port. The servers domain/application may not import the
-fleet context (import-linter), so it depends on this abstraction; the wiring
-binds it to a fleet-backed adapter that clears the real table.
+The servers domain/application may not import the fleet context (import-linter), so they
+depend on these abstractions; the wiring binds them to fleet-backed adapters.
 """
 
 from __future__ import annotations
@@ -21,12 +19,12 @@ from mc_server_dashboard_api.servers.domain.value_objects import ServerId, Worke
 
 
 class BedrockTunnelSync(abc.ABC):
-    """Port: open/close a Bedrock tunnel to match observed state (issue #1602).
+    """Port: open/close a Bedrock tunnel to match observed state.
 
-    The lifecycle's INVALID_STATE convergence writes observed=running through
-    the repository directly, bypassing the sink's ``_sync_bedrock_tunnel``.
-    This Port lets the application layer invoke the tunnel open/close without
-    importing the adapters or fleet context (import-linter).
+    The lifecycle's convergences write the observed state through the repository
+    directly, so the control-plane sink, which syncs the tunnel for a Worker's report,
+    does not see them. This Port lets the application layer invoke the tunnel open/close
+    without importing the adapters or fleet context (import-linter).
     """
 
     @abc.abstractmethod
@@ -56,7 +54,7 @@ class NullBedrockTunnelSync(BedrockTunnelSync):
 
 
 class BedrockTunnelCredentials(abc.ABC):
-    """Port: forget a server's in-memory Bedrock tunnel credential (issue #1544)."""
+    """Port: forget a server's in-memory Bedrock tunnel credential."""
 
     @abc.abstractmethod
     def close(self, server_id: ServerId) -> None:

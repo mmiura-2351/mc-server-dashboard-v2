@@ -251,10 +251,10 @@ async def test_create_transitional_server_is_unsettled() -> None:
         )
 
 
-# A stop holds its Worker until the final snapshot settles (issue #3998): an
-# archive of ``current`` taken in that window lacks the snapshot still in flight,
-# and a restore made in it is overwritten by that snapshot. Both refuse the row
-# ``server_assigned`` in every observed state the row reads at rest.
+# A stop holds its Worker until the final snapshot settles: an archive of ``current``
+# taken in that window would lack the snapshot still in flight, and that snapshot would
+# overwrite a restore made in it. So both refuse the row ``server_assigned``, in every
+# observed state the row reads at rest.
 _AT_REST_OBSERVED = [
     ObservedState.STOPPED,
     ObservedState.CRASHED,
@@ -290,7 +290,7 @@ async def test_create_at_rest_refuses_a_server_a_worker_still_holds(
 async def test_only_a_scheduled_create_refuses_an_unchanged_store(
     source: BackupSource,
 ) -> None:
-    # Issue #4083: at the generation of the previous scheduled backup, a
+    # At the generation of the previous scheduled backup, a
     # scheduled create is refused as unchanged, and a manual or event create
     # still writes its archive.
     server = _at_rest()
@@ -323,7 +323,7 @@ async def test_only_a_scheduled_create_refuses_an_unchanged_store(
 async def test_an_unchanged_store_is_archived_again_past_an_unsound_backup(
     health: BackupHealth,
 ) -> None:
-    # Issue #4083: a newest scheduled backup found unreadable or corrupt since is
+    # A newest scheduled backup found unreadable or corrupt since is
     # no stand-in for a new one, so an unchanged store is archived again.
     server = _at_rest()
     repo = FakeServerRepository()
@@ -627,8 +627,8 @@ async def test_server_statistics_backfills_null_size_into_total() -> None:
     stats = await ServerBackupStatistics(uow=uow, backup_store=archive)(
         community_id=_COMMUNITY, server_id=server.id
     )
-    # The legacy row's size was backfilled, so it joins the total and is no
-    # longer counted as unknown.
+    # The legacy row's size was backfilled, so it joins the total and does not count as
+    # unknown.
     assert stats.total_bytes == 15
     assert stats.unknown_size_count == 0
 
@@ -643,10 +643,10 @@ async def test_server_statistics_backfills_null_size_into_total() -> None:
 async def test_a_hanging_size_probe_holds_no_unit_of_work_open(
     read: type[ListBackups] | type[ServerBackupStatistics],
 ) -> None:
-    # The backfill's size probe is a storage HEAD, which can hang for as long as
-    # the store's timeouts allow. It runs with no unit of work open, so a hanging
-    # HEAD keeps no pool connection checked out (issue #4107); the size is then
-    # written in a short unit of work of its own.
+    # The backfill's size probe is a storage HEAD, which can hang for as long as the
+    # store's timeouts allow. It runs with no unit of work open, so a hanging HEAD keeps
+    # no pool connection checked out; the size is then written in a short unit of work
+    # of its own.
     server = _at_rest()
     uow = SessionTrackingUnitOfWork()
     uow.servers.seed(server)
@@ -675,8 +675,8 @@ async def test_a_hanging_size_probe_holds_no_unit_of_work_open(
 
 
 async def test_list_fails_when_the_store_is_unavailable() -> None:
-    # The decision of issue #2405 (stated in _backfill_null_sizes' docstring): an
-    # object-store outage fails the listing instead of degrading it to null sizes.
+    # An object-store outage fails the listing instead of degrading it to null sizes
+    # (_backfill_null_sizes' docstring).
     server = _at_rest()
     repo = FakeServerRepository()
     repo.seed(server)
@@ -701,9 +701,9 @@ async def test_list_fails_when_the_store_is_unavailable() -> None:
 
 
 async def test_list_does_not_swallow_a_programming_error_in_the_backfill() -> None:
-    # The handler tolerates BackupNotFoundError and nothing else (issue #2405): a
-    # bug inside the backfill itself must surface, not hide behind a 200 whose null
-    # sizes look exactly like legitimately unrecorded ones.
+    # The handler tolerates BackupNotFoundError and nothing else: a bug inside the
+    # backfill itself must surface, not hide behind a 200 whose null sizes look like
+    # legitimately unrecorded ones.
     server = _at_rest()
     repo = FakeServerRepository()
     repo.seed(server)
@@ -722,9 +722,8 @@ async def test_list_does_not_swallow_a_programming_error_in_the_backfill() -> No
 
 
 async def test_server_statistics_fails_when_the_store_is_unavailable() -> None:
-    # The statistics endpoint shares the backfill, so it shares the decision: a
-    # partial total computed during an outage is indistinguishable from an honest
-    # one, so the outage is reported instead of averaged away (issue #2405).
+    # The statistics endpoint shares the backfill, so it fails too: a partial total
+    # computed during an outage would look like an honest one.
     server = _at_rest()
     repo = FakeServerRepository()
     repo.seed(server)
@@ -858,7 +857,7 @@ def _restore_fixture(
 
 
 async def test_restore_corrupt_backup_without_force_quarantines_and_raises() -> None:
-    """A corrupt backup without force is refused, quarantined, not published (#743).
+    """A corrupt backup without force is refused, quarantined, not published.
 
     The default restore is fail-closed: the integrity gate raises
     :class:`BackupCorruptError`, the use case marks that backup ``QUARANTINED`` so
@@ -890,11 +889,10 @@ async def test_restore_corrupt_backup_without_force_quarantines_and_raises() -> 
 
 
 async def test_restore_corrupt_backup_with_force_publishes_and_quarantines() -> None:
-    """``force=True`` publishes a known-corrupt backup and quarantines it (#743).
+    """``force=True`` publishes a known-corrupt backup and quarantines it.
 
-    The operator override (#703) proceeds despite corruption; the backup is
-    marked ``QUARANTINED`` (it IS known-corrupt) and the result flags a forced
-    corrupt restore so the edge can audit who forced it.
+    The backup is marked ``QUARANTINED`` (it IS known-corrupt) and the result flags a
+    forced corrupt restore so the edge can audit who forced it.
     """
 
     server = _at_rest()
@@ -921,7 +919,7 @@ async def test_restore_corrupt_backup_with_force_publishes_and_quarantines() -> 
 
 
 async def test_restore_healthy_backup_with_force_stays_healthy() -> None:
-    """Forcing a healthy backup restores normally and leaves it HEALTHY (#743)."""
+    """Forcing a healthy backup restores normally and leaves it HEALTHY."""
 
     server = _at_rest()
     repo = FakeServerRepository()
@@ -946,12 +944,12 @@ async def test_restore_healthy_backup_with_force_stays_healthy() -> None:
 async def test_restore_unreadable_backup_is_refused_without_reading(
     force: bool,
 ) -> None:
-    """An UNREADABLE backup cannot be restored, with or without force (#2374).
+    """An UNREADABLE backup cannot be restored, with or without force.
 
-    Its archive's bytes are gone, so the operator override (#703) that publishes a
-    corrupt world has nothing to publish. The refusal comes from the recorded
-    verdict, before the archive is read, and leaves the verdict as it was: only a
-    sweep that reads the archive back in full revises it.
+    Its archive's bytes are gone, so the operator override that publishes a corrupt
+    world has nothing to publish. The refusal comes from the recorded verdict, before
+    the archive is read, and leaves the verdict as it was: only a sweep that reads the
+    archive back in full revises it.
     """
 
     server = _at_rest()
@@ -979,11 +977,11 @@ async def test_restore_unreadable_backup_is_refused_without_reading(
 async def test_restore_that_finds_the_archive_unreadable_marks_it_unreadable(
     force: bool,
 ) -> None:
-    """A restore can be the first read to find an archive's bytes gone (#3230): a
-    backup recorded HEALTHY whose archive will not extract. It is refused with
+    """A restore can be the first read to find an archive's bytes gone: a backup
+    recorded HEALTHY whose archive will not extract. It is refused with
     :class:`BackupUnreadableError`, ``force`` or not, and the verdict it reached is
-    recorded — the same one the sweep would have written — so the next attempt is
-    refused up front instead of re-reading the archive."""
+    recorded, so the next attempt is refused up front instead of re-reading the
+    archive."""
 
     server = _at_rest()
     repo = FakeServerRepository()
@@ -1062,22 +1060,19 @@ async def test_delete_removes_archive_before_metadata_row() -> None:
     archive = FakeBackupArchiveStore()
     archive.archives.add("ref")
     uow = FakeUnitOfWork(servers=repo, backups=backups)
-    # One timeline for the archive delete and the metadata-row delete (issue
-    # #2546): both-gone is the end state a swapped implementation also reaches,
-    # so only their position on a shared timeline can pin "archive first".
+    # One timeline for the archive delete and the metadata-row delete.
     archive.events = backups.events
 
     await DeleteBackup(uow=uow, backup_store=archive)(
         community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
     )
-    # Both the archive and the metadata row are gone.
+    # Both the archive and the metadata row are gone...
     assert archive.deleted == [(server.id, "ref")]
     assert "ref" not in archive.archives
     assert await uow.backups.get_by_id(backup.id) is None
-    # ...and the archive was removed BEFORE the row: a crash between the two must
-    # leave a dangling row (re-deletable), never an orphaned archive with no row
-    # to find it by (module docstring). Endpoint-only asserts stay green under a
-    # swap; the shared timeline reddens.
+    # ...and the archive was removed BEFORE the row: a crash between the two must leave
+    # a dangling row (re-deletable), never an orphaned archive with no row to find it
+    # by.
     assert archive.events.index((server.id, "delete-archive")) < archive.events.index(
         (server.id, "delete-row")
     )
@@ -1092,9 +1087,6 @@ async def test_delete_unknown_backup_is_not_found() -> None:
         await DeleteBackup(uow=uow, backup_store=FakeBackupArchiveStore())(
             community_id=_COMMUNITY, server_id=server.id, backup_id=BackupId.new()
         )
-
-
-# --- download / upload / statistics (issue #281) ---------------------------
 
 
 def _targz(files: dict[str, bytes]) -> bytes:
@@ -1173,8 +1165,8 @@ async def test_download_streams_archive_for_known_backup() -> None:
 
 
 async def test_download_resolves_the_backup_row_once() -> None:
-    # The size probe and the stream both read the same immutable storage_ref off
-    # one row, so a full download loads the metadata row exactly once (issue #2456).
+    # The size probe and the stream both read the same immutable storage_ref off one
+    # row, so a full download loads the metadata row exactly once.
     server = _at_rest()
     repo = FakeServerRepository()
     repo.seed(server)
@@ -1198,8 +1190,8 @@ async def test_download_resolves_the_backup_row_once() -> None:
 
 
 async def test_download_streams_only_the_requested_byte_range() -> None:
-    # A resumed download asks for the archive's tail (issue #2372): the range
-    # reaches the store, which reads only those bytes.
+    # A resumed download asks for the archive's tail: the range reaches the store, which
+    # reads only those bytes.
     server = _at_rest()
     repo = FakeServerRepository()
     repo.seed(server)
@@ -1223,8 +1215,8 @@ async def test_download_streams_only_the_requested_byte_range() -> None:
 
 
 async def test_download_size_comes_from_the_archive_store_not_the_row() -> None:
-    # ``Backup.size_bytes`` is nullable (legacy rows, #661), so the declared
-    # Content-Length must come from the store instead (issue #2312).
+    # ``Backup.size_bytes`` is nullable, so the declared Content-Length comes from the
+    # store instead.
     server = _at_rest()
     repo = FakeServerRepository()
     repo.seed(server)
@@ -1356,9 +1348,6 @@ async def test_upload_over_cap_is_rejected_before_storing() -> None:
     assert archive.stored == []
 
 
-# --- hostile-member validation branches (_validate_backup_archive, #287) ----
-
-
 def _targz_with_member(info: "tarfile.TarInfo", data: bytes = b"") -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
@@ -1411,7 +1400,7 @@ def test_validate_rejects_device_member() -> None:
 
 
 def test_validate_rejects_a_root_server_properties_past_4_mib() -> None:
-    # Restore refuses one, and the Worker reads none at start (issue #5065).
+    # Restore refuses one, and the Worker reads none at start.
     cap = 4 * 1024 * 1024
     _validate_backup_archive(
         io.BytesIO(_targz({"server.properties": b"#" * cap})), max_entries=10
@@ -1439,7 +1428,7 @@ def test_validate_rejects_decompression_bomb_member() -> None:
 
 def test_validate_counts_the_zeros_past_the_end_marker_toward_the_cap() -> None:
     # The read on to the gzip end decompresses whatever follows the end-of-archive
-    # marker, so it counts toward the same cap as member data (issue #3778).
+    # marker, so it counts toward the same cap as member data.
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as tar:
         info = tarfile.TarInfo(name="server.properties")
@@ -1455,7 +1444,7 @@ def test_validate_counts_the_zeros_past_the_end_marker_toward_the_cap() -> None:
 def test_validate_accepts_safe_archive_within_caps() -> None:
     content = _targz({"server.properties": b"k=v", "world/level.dat": b"w"})
     # No raise: a benign archive within both the entry and decompressed caps. The
-    # cap covers the zeros past the end-of-archive marker too (issue #3778), and
+    # cap covers the zeros past the end-of-archive marker too, and
     # ``tarfile`` pads its archive to a 10 KiB record.
     _validate_backup_archive(
         io.BytesIO(content), max_entries=10, max_decompressed_bytes=10 * 1024
@@ -1467,7 +1456,7 @@ def test_validate_counts_what_tarfile_reads_outside_member_data(
     build: Callable[[], bytes],
 ) -> None:
     # Skipped sparse data, PAX data and a GNU long name are decompressed as much
-    # as member data is, so they count toward the same cap (issue #3810).
+    # as member data is, so they count toward the same cap.
     with pytest.raises(InvalidBackupArchiveError, match="exceeds cap"):
         _validate_backup_archive(
             io.BytesIO(build()),
@@ -1481,7 +1470,7 @@ def test_validate_refuses_extended_headers_over_the_budget(
     build: Callable[[], bytes],
 ) -> None:
     # tarfile holds an extended header's data whole, so what the walk reads
-    # between two members is bounded (issue #3810). The cap is the production
+    # between two members is bounded. The cap is the production
     # one: only that bound can refuse this archive.
     with pytest.raises(InvalidBackupArchiveError) as refused:
         _validate_backup_archive(io.BytesIO(build()), max_entries=10)
@@ -1493,7 +1482,7 @@ def test_validate_refuses_members_that_hold_too_much(
     build: Callable[[], bytes], detail: str
 ) -> None:
     # tarfile keeps every member, with its names and a copy of the global PAX
-    # records, so what they hold is bounded (issue #3810). The cap is the
+    # records, so what they hold is bounded. The cap is the
     # production one: only that bound can refuse this archive.
     with pytest.raises(InvalidBackupArchiveError) as refused:
         _validate_backup_archive(io.BytesIO(build()), max_entries=10_000)
@@ -1504,8 +1493,8 @@ def test_validate_refuses_members_that_hold_too_much(
 def test_validate_refuses_a_chain_of_extended_headers(
     build: Callable[[], bytes],
 ) -> None:
-    # tarfile recurses once per extended header, so a long chain of them raised
-    # RecursionError, a 500 (issue #3810).
+    # tarfile recurses once per extended header, so a long chain of them raises
+    # RecursionError inside it. The gate refuses it like any archive it cannot read.
     with pytest.raises(InvalidBackupArchiveError, match="not a gzip tar"):
         _validate_backup_archive(io.BytesIO(build()), max_entries=10)
 
@@ -1530,9 +1519,8 @@ def test_validate_refuses_a_chain_of_extended_headers(
     ],
 )
 def test_validate_refuses_an_unreadable_sparse_header(archive: bytes) -> None:
-    # The gate reads member headers as restore does (issue #3828): a tar cut
-    # inside an old GNU sparse extension block raised IndexError, a 500, and a
-    # sparse header no file can have was stored, then refused by restore.
+    # The gate reads member headers as restore does: a tar cut inside an old GNU sparse
+    # extension block, and a sparse header no file can have, are refused here.
     with pytest.raises(InvalidBackupArchiveError, match="not a gzip tar"):
         _validate_backup_archive(io.BytesIO(gzip.compress(archive)), max_entries=10)
 
@@ -1574,7 +1562,7 @@ def test_validate_counts_a_sparse_members_holes_toward_the_cap() -> None:
 
 def test_validate_refuses_an_archive_that_seeks_back() -> None:
     # A seek back would decompress the stream again from its start, once per
-    # sparse member here, so it is refused (issues #3798, #3810). The cap is the
+    # sparse member here, so it is refused. The cap is the
     # production one. The refusal is EndCheckedReader's: a walk that read on
     # from where it did not seek back would be refused too, later.
     with pytest.raises(InvalidBackupArchiveError, match="not a gzip tar") as refused:
@@ -1594,7 +1582,7 @@ def test_validate_counts_directory_members_toward_the_entry_cap() -> None:
 
 def test_validate_keeps_no_member_it_walked_past() -> None:
     # ``tarfile`` keeps every member it reads, with its PAX records, unless it
-    # is opened not to (issue #3931). 500 members holding 30 MiB of PAX
+    # is opened not to. 500 members holding 30 MiB of PAX
     # comments, 7.5 Mi characters within the gate's limits, are walked one
     # member at a time, in under 12 MiB.
     content = archive_cap_shapes.commented_directories(500, "\U0001f600")
@@ -1609,15 +1597,11 @@ def test_validate_keeps_no_member_it_walked_past() -> None:
     assert peak < 12 * archive_cap_shapes.MIB
 
 
-# --- no directory at the root server.properties path (issue #2869) ---------
-#
-# An uploaded archive is restorable through the SAME restore flow as a created
-# one, and the restore republishes its members verbatim as ``current/`` (member
-# names are already server-root-relative: the packer uses ``arcname=child.name``).
-# So a member named ``server.properties/x`` plants the directory #2812 describes,
-# and the restore's own platform-key re-apply is what then fails on it. The
-# extraction lives in Storage, below this seam, so the archive is refused HERE --
-# before it is stored -- the way every other hostile shape is.
+# An uploaded archive is restorable through the SAME restore flow as a created one, and
+# the restore republishes its members verbatim as ``current/``. So a member named
+# ``server.properties/x`` would plant a directory at the file's name, and the restore's
+# own platform-key re-apply would then fail on it. The archive is refused before it is
+# stored.
 
 
 def test_validate_rejects_member_under_root_properties() -> None:
@@ -1646,12 +1630,10 @@ def test_validate_accepts_a_member_under_a_nested_properties_dir() -> None:
     _validate_backup_archive(io.BytesIO(content), max_entries=10)
 
 
-# --- the generation marker's name is reserved at the root (issue #3433) -----
-#
 # A restore republishes the members verbatim, so a member at the Worker's
 # generation-marker name would plant a Worker-private entry in the store -- as a
-# directory, one that fails every hydrate. Refused before the archive is stored,
-# with the same 422 ``reserved_name`` the files-API doors give.
+# directory, one that fails every hydrate. Refused before the archive is stored, with
+# the same 422 ``reserved_name`` the files-API doors give.
 
 
 @pytest.mark.parametrize(
@@ -1720,8 +1702,6 @@ async def test_upload_rejects_decompression_bomb_before_storing() -> None:
     assert archive.stored == []
 
 
-# --- the archive is validated off the event loop (issue #3801) -------------
-#
 # Validation decompresses up to the 8 GiB cap, so on the event loop it would
 # stall every other request on the process. Each fake validator below blocks
 # until the test's own coroutine releases it: only a loop left free while
@@ -1807,7 +1787,7 @@ async def test_cancelling_an_upload_mid_validation_stores_nothing(
 
 
 async def test_upload_reads_its_spool_only_off_the_event_loop() -> None:
-    # The upload reads the request's spooled part itself (issue #3365): the
+    # The upload reads the request's spooled part itself: the
     # validation on the archive pool and the store write a chunk at a time, every
     # read on another thread, so a large part stalls no other request.
     server = _at_rest()
@@ -1831,7 +1811,7 @@ async def test_upload_reads_its_spool_only_off_the_event_loop() -> None:
 async def test_uploads_validating_together_leave_the_default_executor_free(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Validation runs on its own pool (issue #3843). On the default executor, a
+    # Validation runs on its own pool. On the default executor, a
     # few crafted uploads validating for minutes would take every worker from
     # the fs Storage calls, the sweep and everything else that runs there.
     server = _at_rest()
@@ -1857,11 +1837,8 @@ async def test_uploads_validating_together_leave_the_default_executor_free(
     assert archive.stored == [server.id] * IN_FLIGHT
 
 
-# --- gzip members and zero padding read as gzip reads them -----------------
-#
-# Concatenated gzip members, with zero padding between and after them, are part
-# of the gzip format. Issue #3835 replaces the gzip layer to bound what they cost,
-# so this pins what it must keep accepting.
+# Concatenated gzip members, with zero padding between and after them, are part of the
+# gzip format, so the gate must accept them.
 
 
 def _raw_tar(files: dict[str, bytes]) -> bytes:
@@ -1897,12 +1874,12 @@ def test_validate_accepts_a_tar_split_across_gzip_members_with_zero_padding() ->
     _validate_backup_archive(io.BytesIO(content), max_entries=10)
 
 
-# The gzip layer gives one verdict at every gzip read site (issues #3835,
-# #3847): at most 10,000 gzip members, nothing but zeros between or after them,
-# and a member header whose CRC matches and whose reserved flag bits are clear.
+# The gzip layer gives one verdict at every gzip read site: at most 10,000 gzip members,
+# nothing but zeros between or after them, and a member header whose CRC matches and
+# whose reserved flag bits are clear.
 _GZIP_ACCEPTED = gzip_shapes.accepted(_RAW_TAR)
 _GZIP_REFUSED = gzip_shapes.refused(_RAW_TAR)
-# The member cap is named, as the header limits are (issue #3918).
+# The member cap is named, as the header limits are.
 _GZIP_REFUSAL_DETAIL = {"over-the-member-cap": "more than 10000 gzip members"}
 
 
@@ -2001,14 +1978,10 @@ def _valid_tar_gz() -> bytes:
     return _targz({"server.properties": b"motd=test"})
 
 
-# --- Archive-before-row ordering (issue #4086) -------------------------------
-#
-# A backup row is recorded only once its archive exists, with its size; a failure
-# after the archive and before the row's COMMIT is sent deletes it again (the
-# tests at the end of this section pin what happens after). On 2026-10-15 a
-# create that committed its row first left 21 rows with no archive behind: the
-# store refused each archive and the database went down with it, so no row could
-# be deleted again.
+# A backup row is recorded only once its archive exists, with its size; a failure after
+# the archive and before the row's COMMIT is sent deletes it again. A row committed
+# first would be left with no archive when the store refuses it and the database goes
+# down too.
 
 
 class _FailsAndTakesTheDatabaseDown(FakeBackupArchiveStore):
@@ -2338,9 +2311,9 @@ async def test_upload_whose_row_cannot_be_recorded_deletes_its_archive() -> None
     assert archive.archives == set()
 
 
-# Once the row's COMMIT is sent, its outcome is unknown: a COMMIT can apply and
-# still raise. Deleting the archive then could leave the row without it, so the
-# archive is kept and a WARNING logged (review r1 of PR #4119).
+# Once the row's COMMIT is sent, its outcome is unknown: a COMMIT can apply and still
+# raise. Deleting the archive then could leave the row without it, so the archive is
+# kept and a WARNING logged.
 
 
 class _CommitAnswerLost(FakeUnitOfWork):
@@ -2476,12 +2449,11 @@ async def test_a_backup_cancelled_before_its_commit_is_sent_deletes_its_archive(
     assert archive.archives == set()
 
 
-# The delete of a cancelled backup's archive is shielded and bounded (issue
-# #4109): a later cancellation stops only the wait, and a store that does not
-# answer holds the backup, and the shutdown that cancelled it, no longer than
-# the bound. After any other failure the delete is awaited as before #4109,
-# with no bound. Every wait here is bounded too, so a regression fails in
-# seconds rather than at the suite's timeout.
+# The delete of a cancelled backup's archive is shielded and bounded: a later
+# cancellation stops only the wait, and a store that does not answer holds the backup,
+# and the shutdown that cancelled it, no longer than the bound. After any other failure
+# the delete is awaited with no bound. Every wait here is bounded too, so a regression
+# fails in seconds rather than at the suite's timeout.
 
 _WAIT_SECONDS = 5
 
@@ -2580,7 +2552,7 @@ async def test_a_cancelled_backup_whose_archive_delete_never_answers_ends_at_the
 async def test_a_failed_backup_waits_for_its_archive_delete_past_the_bound(
     kind: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # A slow store delays the failure's answer, as before issue #4109.
+    # A slow store delays the failure's answer.
     monkeypatch.setattr(backups_module, "_DISCARD_TIMEOUT_SECONDS", 0.01)
     backup, archive = _backup_failing_after_its_write(kind)
     await _within_seconds(archive.deleting)

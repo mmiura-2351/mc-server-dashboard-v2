@@ -1,9 +1,9 @@
-"""A listing answers from a fresh cache entry, without the source (issue #4097).
+"""A listing answers from a fresh cache entry, without the source.
 
 The real catalogs over the real :class:`RetryCachingFetcher`, for every server
 type: the version list and the create path's validation both read the listing.
 A listing the catalog cannot read, fetched by a refresh or a resolve, does not
-replace the entry (issue #4315). Nor does a listing that lists nothing (#4392).
+replace the entry. Nor does a listing that lists nothing.
 """
 
 from __future__ import annotations
@@ -170,7 +170,7 @@ async def test_a_malformed_answer_keeps_the_listing(
 async def test_an_entry_whose_id_is_not_a_non_empty_string_is_skipped(
     server_type: ServerType, url: str, listing: object
 ) -> None:
-    """An id missing (#4739), null, numeric or empty is never offered (#4863)."""
+    """An id missing, null, numeric or empty is never offered."""
     fetcher = RetryCachingFetcher(
         inner=FakeDocumentFetcher(texts={}, payloads={url: listing})
     )
@@ -209,7 +209,7 @@ _RESOLVE_PAYLOADS: dict[str, object] = {
     ("server_type", "url", "empty"),
     [
         pytest.param(ServerType.VANILLA, _MANIFEST_URL, {"versions": []}, id="vanilla"),
-        # Entries that the listing drops all count as nothing listed (#4864).
+        # Entries that the listing drops all count as nothing listed.
         pytest.param(
             ServerType.VANILLA,
             _MANIFEST_URL,

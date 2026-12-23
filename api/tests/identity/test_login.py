@@ -1,9 +1,4 @@
-"""Unit tests for the Login use case against faked Ports.
-
-Covers the success path (a pair is issued and the refresh row persisted), and
-the uniform-failure posture: unknown-user and wrong-password are the same error,
-both run the artificial-delay hook, and neither commits a token row.
-"""
+"""Unit tests for the Login use case against faked Ports."""
 
 from __future__ import annotations
 
@@ -79,8 +74,7 @@ async def test_login_success_issues_pair_and_persists_refresh() -> None:
 
 
 async def test_each_login_starts_its_own_rotation_chain() -> None:
-    # Two sign-ins are two sessions: logging one out must not reach the other
-    # (issue #3249).
+    # Two sign-ins are two sessions: logging one out must not reach the other.
     uow = FakeUnitOfWork()
     uow.users.seed(make_user(password=_PASSWORD))
     login = _login(uow, RecordingFailureDelay())
@@ -121,10 +115,7 @@ async def test_login_unknown_user_is_same_error_as_wrong_password() -> None:
 
 async def test_login_deactivated_user_is_uniform_failure() -> None:
     # A deactivated account, even with the right password, fails with the same
-    # uniform error and the same artificial delay as a wrong password -- no
-    # response/timing oracle distinguishing the two (#278). The check runs after
-    # the password verify (asserted by the delay being applied), so a deactivated
-    # account is indistinguishable from a wrong password to a probing caller.
+    # uniform error and the same artificial delay as a wrong password.
     user = make_user(password=_PASSWORD, active=False)
     uow = FakeUnitOfWork()
     uow.users.seed(user)
@@ -179,7 +170,7 @@ async def test_credentials_changed_while_verifying_refuse_the_login(
     # A password change, deactivation or deletion that commits after the
     # password verified, but before the session is stored, has already revoked
     # the user's sessions; the login re-checks under the session lock and must
-    # not store one the revocation never saw (issue #3254).
+    # not store one the revocation never saw.
     user = make_user(password=_PASSWORD)
     uow = FakeUnitOfWork()
     uow.users.seed(user)
@@ -224,11 +215,11 @@ async def test_verifier_failure_is_no_failed_attempt(
     username: str, prior: Lockout | None
 ) -> None:
     # The password was never judged, so the attempt is not a credential failure:
-    # nothing is recorded, no lockout advances, and no failure delay runs; the
-    # error propagates for the edge to answer 503 (issue #3749). "ghost" is the
+    # no record stays, no lockout advances, and no failure delay runs; the
+    # error propagates for the edge to answer 503. "ghost" is the
     # unknown-user path, which verifies against the dummy hash. One failure
-    # short of the threshold, recording the attempt locked the account before
-    # the check (#4534); the failed check puts the prior lockout state back.
+    # short of the threshold, recording the attempt locks the account before
+    # the check; the failed check puts the prior lockout state back.
     uow = FakeUnitOfWork()
     uow.users.seed(make_user(password=_PASSWORD))
     attempts = FakeLoginAttemptStore()
@@ -274,7 +265,7 @@ class _CountingHasher(StubHasher):
 @pytest.mark.parametrize("username", ["alice", "ghost"])
 async def test_dummy_hash_build_failure_is_no_failed_attempt(username: str) -> None:
     # Failing to build the dummy hash is a hasher failure like any other (a 503
-    # with nothing recorded, #3832). The known user "alice" fails too: had only
+    # with no record left). The known user "alice" fails too: had only
     # the unknown-user path needed the dummy, the status would tell them apart.
     uow = FakeUnitOfWork()
     uow.users.seed(make_user(password=_PASSWORD))
@@ -411,8 +402,8 @@ async def test_active_lockout_rejects_correct_password_uniformly() -> None:
     )
     delay = RecordingFailureDelay()
 
-    # Even the *correct* password is rejected while locked, and the delay runs —
-    # a locked account is indistinguishable from a wrong password.
+    # Even the *correct* password is refused while locked, with the same error,
+    # and the delay runs.
     with pytest.raises(InvalidCredentialsError):
         await _login(uow, delay, attempts)(
             username="alice", password=_PASSWORD, ip="198.51.100.1"
@@ -460,8 +451,7 @@ async def test_repeat_lockout_backoff_doubles() -> None:
 
 async def test_lockout_count_saturates_at_backoff_cap() -> None:
     # Past the back-off cap every further lockout already lasts lockout_max, so
-    # the persisted count must saturate there instead of growing without bound
-    # under a sustained failed-login campaign (issue #2033).
+    # the stored count must saturate there instead of growing without bound.
     cap = backoff_cap_count(base=dt.timedelta(minutes=15), maximum=dt.timedelta(days=1))
     uow = FakeUnitOfWork()
     uow.users.seed(make_user(password=_PASSWORD))
@@ -534,9 +524,8 @@ async def test_disabled_brute_force_skips_store() -> None:
 
 
 async def test_failures_across_casing_variants_aggregate_and_lock() -> None:
-    # The account exists as "alice"; an attacker spreads failures across casing
-    # variants. Because brute-force state keys on the case-folded name, the
-    # variants share one counter and the account locks at the threshold.
+    # An attacker spreads failures across casing variants of one name. They share
+    # one counter, so the account locks at the threshold.
     uow = FakeUnitOfWork()
     uow.users.seed(make_user(username="alice", password=_PASSWORD))
     attempts = FakeLoginAttemptStore()
@@ -593,8 +582,7 @@ async def test_unknown_user_and_wrong_password_both_verify() -> None:
 
 
 async def test_locked_account_raises_with_retry_after_seconds() -> None:
-    # A locked account should carry ``retry_after`` on the exception so the
-    # HTTP layer can emit a Retry-After header (RFC 9110 Section 10.2.3, issue #637).
+    # ``retry_after`` lets the HTTP layer emit a Retry-After header.
     uow = FakeUnitOfWork()
     uow.users.seed(make_user(password=_PASSWORD))
     attempts = FakeLoginAttemptStore()
@@ -612,8 +600,8 @@ async def test_locked_account_raises_with_retry_after_seconds() -> None:
 
 
 async def test_ip_throttled_raises_with_retry_after_window() -> None:
-    # When blocked by the IP threshold, ``retry_after`` is the IP window
-    # duration (the safe upper bound for when failures age out, issue #637).
+    # When blocked by the IP threshold, ``retry_after`` is the whole IP window, not
+    # the time left in it.
     uow = FakeUnitOfWork()
     uow.users.seed(make_user(password=_PASSWORD))
     attempts = FakeLoginAttemptStore()
@@ -648,9 +636,8 @@ async def test_wrong_password_raises_without_retry_after() -> None:
 
 
 async def test_ip_throttle_checked_before_username_lockout() -> None:
-    # When both an IP throttle and a username lockout are active, the IP
-    # throttle takes precedence (IP-first ordering, issue #637). Verified by
-    # the retry_after value matching the IP window, not the lockout duration.
+    # When both an IP throttle and a username lockout are active, the IP throttle
+    # takes precedence, so retry_after is the IP window, not the lockout duration.
     uow = FakeUnitOfWork()
     uow.users.seed(make_user(password=_PASSWORD))
     attempts = FakeLoginAttemptStore()
@@ -678,7 +665,7 @@ async def test_ip_throttle_checked_before_username_lockout() -> None:
 
 
 async def test_a_username_stored_past_the_write_cap_still_logs_in() -> None:
-    # The 64-character cap (issue #3689) applies to writes only: a row stored
+    # The 64-character cap applies to writes only: a row stored
     # before it keeps working.
     legacy = "a" * 100
     user = make_user(username=legacy, password=_PASSWORD)

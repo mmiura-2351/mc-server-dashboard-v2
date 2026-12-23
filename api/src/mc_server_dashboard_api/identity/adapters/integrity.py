@@ -14,9 +14,9 @@ from mc_server_dashboard_api.identity.domain.errors import (
     UsernameAlreadyExistsError,
 )
 
-# Unique constraints/indexes on ``user`` (migration 0002) mapped to the domain
-# error to raise when an insert/update violates them, so the duplicate race
-# surfaces as the same error as the use case's pre-check.
+# Unique constraints/indexes on ``user`` mapped to the domain error a violation
+# raises, so the duplicate race surfaces as the same error as the use case's
+# pre-check.
 _USERNAME_CONSTRAINTS = frozenset({"uq_user_username", "uq_user_username_lower"})
 _EMAIL_CONSTRAINTS = frozenset({"uq_user_email"})
 
@@ -40,8 +40,7 @@ def _constraint_name(exc: IntegrityError) -> str | None:
     """Extract the violated constraint name from the driver's error.
 
     SQLAlchemy documents the driver's error as ``driver_exception``. asyncpg's
-    carries the name as ``constraint_name``, which asyncpg does not document
-    (#5150).
+    carries the name as ``constraint_name``, which asyncpg does not document.
     """
 
     name = getattr(exc.driver_exception, "constraint_name", None)

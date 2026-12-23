@@ -1,9 +1,9 @@
-"""Use-case tests for player groups against in-memory fakes (issue #276).
+"""Use-case tests for player groups against in-memory fakes.
 
-Covers CRUD, the per-community/kind name-uniqueness rule, cross-community
-not-found, player upsert/remove, attach/detach, and the file-sync posture: an
-at-rest attached server gets its ops.json / whitelist.json regenerated (exact MC
-schema, union-merge by uuid), while a running server is left pending.
+Covers CRUD, the per-community/kind name-uniqueness rule, cross-community not-found,
+player upsert/remove, attach/detach, and the file sync: an at-rest attached server gets
+its ops.json / whitelist.json regenerated (exact MC schema, union-merge by uuid), while
+a running server is left pending.
 """
 
 from __future__ import annotations
@@ -161,7 +161,6 @@ async def test_list_groups_scopes_to_community() -> None:
 async def test_rename_group_rejects_clashing_name() -> None:
     uow = FakeUnitOfWork()
     a = _seed_group(uow, kind=GroupKind.OP)
-    # Second group of the same kind named "mods".
     b = PlayerGroup(
         id=GroupId.new(),
         community_id=_COMMUNITY,
@@ -266,9 +265,9 @@ async def test_running_server_is_left_pending() -> None:
     await AttachGroup(uow=uow, file_store=fs)(
         community_id=_COMMUNITY, group_id=group.id, server_id=server.id
     )
-    # No at-rest write: the Worker's live copy, and the final snapshot taken from
-    # it, would overwrite one. The regeneration is recorded as owed instead and
-    # the server's next start makes it (issue #3223).
+    # No at-rest write: the Worker's live copy, and the final snapshot taken from it,
+    # would overwrite one. The regeneration is recorded as owed instead and the server's
+    # next start makes it.
     assert fs.files == {}
     assert [p.kind for p in await uow.groups.list_sync_pending(server.id)] == [
         GroupKind.OP
@@ -352,9 +351,6 @@ async def test_failed_at_rest_write_stays_owed() -> None:
     assert [p.kind for p in await uow.groups.list_sync_pending(server.id)] == [
         GroupKind.OP
     ]
-
-
-# --- regenerating the owed files (the start-time half, issue #3223) ----------
 
 
 async def test_regenerate_writes_the_current_union_of_each_owed_kind() -> None:
@@ -512,9 +508,9 @@ async def test_delete_group_resyncs_previously_attached_server() -> None:
 async def test_at_rest_change_that_leaves_the_file_unchanged_writes_nothing(
     tmp_path: Path,
 ) -> None:
-    # Adding a player another attached group already holds leaves the union as
-    # it was. Rewriting the same bytes would retain a duplicate version and
-    # advance the generation, which makes the next start hydrate (issue #4756).
+    # Adding a player another attached group already holds leaves the union as it was.
+    # Rewriting the same bytes would retain a duplicate version and advance the
+    # generation, which makes the next start hydrate.
     uow = FakeUnitOfWork()
     pid = uuid.uuid4()
     admins = _seed_group(uow, players=[Player(pid, "alice")])

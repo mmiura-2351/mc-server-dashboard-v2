@@ -1,17 +1,11 @@
 """The ``PasswordHasher`` Port: one-way password hashing (FR-AUTH-3).
 
-A Port so the domain never depends on a concrete KDF; the argon2 / bcrypt
-adapters live in ``identity.adapters`` and are selected at the edge via
-``auth.password.hash`` (CONFIGURATION.md Section 5.3). Per-user salt is handled
-internally by the algorithm, so the Port takes only the plaintext. Verification
-(login, FR-AUTH-2) compares a candidate plaintext against a stored hash without
-the domain learning the algorithm.
+The domain never depends on a concrete KDF: ``auth.password.hash`` selects the
+adapter (CONFIGURATION.md Section 5.3). The algorithm generates and embeds the
+per-user salt itself, so the Port takes only the plaintext.
 
-The methods are ``async`` because a memory-hard KDF (argon2) is CPU-bound and
-blocks for tens of milliseconds per call; the adapters offload the work to a
-worker thread so a hash on an async route does not stall the event loop and the
-in-flight requests sharing it (issue #938). The Port surface is async so this
-offloading is invisible to callers and the domain never sees the threading.
+The methods are ``async`` because the KDF is slow and CPU-bound: the adapters run
+it on a worker thread, so it does not stall the event loop.
 """
 
 from __future__ import annotations
@@ -27,7 +21,7 @@ class PasswordHasher(abc.ABC):
         """Return a storable hash of ``plaintext`` (salt embedded by the KDF).
 
         When the hasher itself fails (e.g. out of memory), it raises
-        :class:`PasswordVerificationUnavailableError` (#3762).
+        :class:`PasswordVerificationUnavailableError`.
         """
 
     @abc.abstractmethod
@@ -37,5 +31,5 @@ class PasswordHasher(abc.ABC):
         A corrupt ``password_hash`` matches nothing, so it returns ``False``. When
         the hasher itself fails and cannot judge the password (e.g. out of
         memory), it raises :class:`PasswordVerificationUnavailableError` instead
-        of returning ``False`` (#3749).
+        of returning ``False``.
         """

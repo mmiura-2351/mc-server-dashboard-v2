@@ -1,37 +1,30 @@
-"""Pure validation for the per-server CPU allocation (per-server resources, #722).
+"""Pure validation for the per-server CPU allocation (per-server resources).
 
 Standard-library only, no I/O — kept here so the validation is deterministic and
 unit-testable in isolation (TESTING.md Section 4), mirroring the per-server
-memory-limit validator (``memory_limit.py``, #705).
+memory-limit validator (``memory_limit.py``).
 
-This is the data-model + API foundation for epic #704's CPU dimension: a single
-knob, a per-server CPU **allocation**, stored on the ``Server`` config blob
-(DATABASE.md Section 7: a per-server resource value is config, not a dedicated
-column — the ``memory_limit_mb`` precedent). The control-plane/worker wiring that
-carries it into ``InstanceSpec`` and the driver enforcement that translates it to
-a container ``CPUShares`` relative weight live in later sub-issues (#723+) and do
-not touch this module.
+The per-server CPU **allocation** is stored on the ``Server`` config blob (DATABASE.md
+Section 7: it is config, not a dedicated column). The Worker's container driver turns it
+into a relative ``CPUShares`` weight.
 
 **Soft allocation, not a hard cap.** Unlike the memory limit (a container/cgroup
-ceiling), the CPU value is a *soft, rough allocation* — a relative share of the
-host's CPU (owner decision 2026-06-09). It expresses roughly how much CPU a server
-should get under contention; it is NOT a strict quota and a server may burst above
-it when the host is idle. The enforcement mechanism (later sub-issues) is a
-relative weight (Docker ``CPUShares``), not a hard limit (``NanoCPUs``).
+ceiling), the CPU value is a *soft, rough allocation* — a relative share of the host's
+CPU. It expresses roughly how much CPU a server should get under contention; it is NOT a
+strict quota and a server may burst above it when the host is idle. Docker's
+``NanoCPUs`` would be the hard limit.
 
 **Unit: millicores.** ``1000 = one core``, matching the codebase's existing
 ``cpu_millis`` runtime-metric convention (proto ``ServerStats.cpu_millis``). The
 key name carries the unit (``cpu_millis``).
 
 **Default: unset.** An absent key means "no per-server CPU allocation" — the
-server runs with the driver's default share, so existing servers are unaffected
-and the key is never retro-written.
+server runs with the driver's default share.
 
-**Range.** Validation here is only the value's shape/range, not host capacity
-(that is the deferred placement sub-issue #710). The bounds are deliberately loose
-(this is a rough allocation, not precise admission control): a floor that keeps a
-server's main tick thread able to make progress, and a generous ceiling that only
-rejects plainly absurd/typo values.
+**Range.** Validation here is only the value's shape/range, not host capacity. The
+bounds are deliberately loose (this is a rough allocation, not precise admission
+control): a floor that keeps a server's main tick thread able to make progress, and a
+generous ceiling that only rejects plainly absurd/typo values.
 """
 
 from __future__ import annotations
@@ -43,8 +36,8 @@ from mc_server_dashboard_api.servers.domain.errors import (
 )
 
 # The key under which a per-server CPU allocation (in millicores) lives on the
-# Server config blob (DATABASE.md Section 7: the allocation is config, not a
-# dedicated column — the ``memory_limit_mb`` reserved-key precedent).
+# Server config blob (DATABASE.md Section 7: the allocation is config, not a dedicated
+# column).
 CPU_ALLOCATION_CONFIG_KEY = "cpu_millis"
 
 # The smallest allocation a server may declare, in millicores (~0.1 core). Below
@@ -53,10 +46,9 @@ CPU_ALLOCATION_CONFIG_KEY = "cpu_millis"
 # This is a loose sanity floor, not precise admission control.
 CPU_ALLOCATION_FLOOR_MILLIS = 100
 
-# The largest allocation a server may declare, in millicores (128 cores). This is
-# not a capacity check (host capacity is the deferred placement sub-issue #710) —
-# it only rejects plainly absurd values (a fat-fingered unit confusion) sized well
-# above any realistic single-host core count.
+# The largest allocation a server may declare, in millicores (128 cores). This is not a
+# host-capacity check: it only rejects plainly absurd values (a fat-fingered unit
+# confusion) sized well above any realistic single-host core count.
 CPU_ALLOCATION_CEILING_MILLIS = 128_000
 
 

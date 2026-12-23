@@ -1,8 +1,7 @@
-"""Catalog integration use cases (issue #1151).
+"""Catalog integration use cases.
 
-All use cases load the server to derive loader + game-version facets from its
-metadata. InstallFromCatalog follows the same at-rest gate, lifecycle-lock, and
-FileStore write pattern as :class:`InstallPlugin`.
+A search, a version list and an install take their loader and game-version facets
+from the server's own metadata.
 """
 
 from __future__ import annotations
@@ -89,9 +88,8 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerType,
 )
 
-# Modrinth's per-catalog-version dependency classifications we capture: required
-# (issue #1321, drives validation/resolution) and incompatible (issue #1318,
-# blocks resolution). The other types (optional/embedded) are not stored.
+# Modrinth's per-catalog-version dependency classifications we store: required
+# (drives validation and resolution) and incompatible (blocks resolution).
 _REQUIRED_DEP_TYPE = "required"
 _INCOMPATIBLE_DEP_TYPE = "incompatible"
 
@@ -111,23 +109,17 @@ _CATALOG_DEPS_CONCURRENCY = 5  # Max parallel dep-project lookups at ingest.
 async def capture_catalog_dependencies(
     catalog: CatalogProvider, version: CatalogVersion
 ) -> list[dict[str, object]]:
-    """Capture a version's REQUIRED and INCOMPATIBLE catalog deps (issues #1321, #1318).
+    """Capture a version's REQUIRED and INCOMPATIBLE catalog deps.
 
-    Returns the persisted shape, keyed by ``project_id``, for each ``required`` and
-    each ``incompatible`` catalog dependency edge of ``version``. A required edge is
-    stored as ``{"project_id", "required": True, "slug", "title"}`` (drives missing-
-    dep validation and resolution); an incompatible edge as ``{"project_id",
-    "incompatible": True, "slug", "title"}`` (blocks resolution when the target is
-    present, issue #1318). Each dep project's ``slug`` / ``title`` is fetched so the
-    WebUI can render a human label without an extra Modrinth round-trip later; a
-    failed/unavailable lookup leaves them ``None`` (best-effort, never aborts the
-    install). Optional/embedded edges are not stored.
+    Returns the persisted shape (``catalog_deps.py``). Each dep project's ``slug`` /
+    ``title`` is fetched so the WebUI can render a human label without an extra
+    Modrinth round-trip later; a failed lookup leaves them ``None`` and never
+    aborts the install. Optional/embedded edges are not stored.
 
     The title is the label the WebUI shows, and the user did not type it, so one
     the display-name rule refuses is made to fit it, as the installed project's
-    is (issue #4002). A dependency has no file to fall back to, so a title with
-    nothing left to show is stored as ``None``, and the label falls back to the
-    slug, then the project id.
+    is. A dependency has no file to fall back to, so a title with nothing left to
+    show is stored as ``None``.
     """
 
     captured = [
@@ -164,10 +156,9 @@ async def capture_catalog_dependencies(
 def _catalog_filename(file: CatalogFile) -> str:
     """The name a catalog file is installed under, or :class:`InvalidFilePathError`.
 
-    The name must end ``.jar``, and is sanitized (issues #1400, #3957). A name
-    the plugin upload's rule still refuses once sanitized, such as one over 246
-    bytes (issue #3988), is refused with the ``invalid_filename`` reason the
-    upload routes give.
+    The name must end ``.jar``, and is sanitized. A name the plugin upload's rule
+    still refuses once sanitized, such as one over 246 bytes, is refused with the
+    ``invalid_filename`` reason the upload routes give.
     """
 
     if not file.filename.lower().endswith(".jar"):
@@ -187,9 +178,8 @@ def side_from_modrinth(client_side: str, server_side: str) -> PluginSide:
     Modrinth declares each environment as ``required`` / ``optional`` /
     ``unsupported`` / ``unknown``. Only an explicit ``unsupported`` on one side
     narrows the result: server-unsupported -> ``client``, client-unsupported ->
-    ``server``. Anything else (the catalog's most common case, and any
-    ``unknown``) is ``both`` -- the safe default that is present everywhere
-    (issue #1308).
+    ``server``. Anything else is ``both``, the safe default that is present
+    everywhere.
     """
 
     if server_side == "unsupported" and client_side != "unsupported":
@@ -209,10 +199,10 @@ async def _resolve_catalog_content(
     """Return ``(jar bytes, sha256)`` for a catalog ``file``, using the cache.
 
     Verifies the downloaded bytes against whichever integrity hash the source
-    catalog publishes: Modrinth's SHA-512 or GeyserMC's SHA-256 (issue #1905).
-    Both paths reuse the content-addressed cache when the blob is present, and
-    both hash the jar off the event loop, since that takes over half a second for
-    one near the 512 MiB cap (issue #4245).
+    catalog publishes: Modrinth's SHA-512 or GeyserMC's SHA-256. Both paths reuse
+    the content-addressed cache when the blob is present, and both hash the jar
+    off the event loop, since that takes over half a second for one near the
+    512 MiB cap.
     """
 
     if file.sha256:
@@ -225,12 +215,10 @@ async def _resolve_catalog_content(
 async def _read_cached(cache: PluginCacheStore, sha256: str) -> bytes | None:
     """Return the cached blob's bytes, or ``None`` when the cache does not have them.
 
-    The cache is a cache: a miss is a control-flow branch, not a fault, and the
-    caller falls through to the download path. Reading is the presence check, so
-    a blob the GC deletes while the resolver runs cannot slip through a
-    has()-then-open() window (issue #2346). The bytes are buffered inside the
-    ``try`` so a blob that disappears mid-stream discards its partial read
-    instead of returning a truncated jar.
+    Reading is the presence check, so a blob the GC deletes while the resolver
+    runs cannot slip through a window between a check and an open. The bytes are
+    buffered inside the ``try`` so a blob that disappears mid-stream discards its
+    partial read instead of returning a truncated jar.
     """
 
     try:
@@ -245,12 +233,11 @@ async def _resolve_sha256_content(
     cache: PluginCacheStore,
     file: CatalogFile,
 ) -> tuple[bytes, str]:
-    """Resolve a file whose published integrity hash is SHA-256 (GeyserMC, #1905).
+    """Resolve a file whose published integrity hash is SHA-256 (GeyserMC).
 
     The published SHA-256 *is* the content-cache key, so the cache lookup needs no
-    SHA-512 indirection: a cached blob is served (and re-verified against the
-    published hash, guarding storage tampering per #1402); otherwise the jar is
-    downloaded, its SHA-256 verified, and the blob stored once (dedup-on-ingest).
+    SHA-512 indirection. A cached blob is re-verified against the published hash,
+    which guards against tampering in storage.
     """
 
     cached = await _read_cached(cache, file.sha256)
@@ -282,12 +269,10 @@ async def _resolve_sha512_content(
 ) -> tuple[bytes, str]:
     """Resolve a file whose published integrity hash is SHA-512 (Modrinth).
 
-    Download cache (issue #1306): if a prior install recorded this version's
-    published SHA-512 against a cached SHA-256 whose blob still exists, the bytes
-    are served from the cache and the HTTP download is skipped. Otherwise the jar
-    is downloaded, its SHA-512 verified against the catalog hash, its SHA-256
-    computed, and the blob stored once (dedup-on-ingest). With ``rewrite`` the
-    blob is written either way, which restarts its store time (issue #4987).
+    If a prior install recorded this version's published SHA-512 against a cached
+    SHA-256 whose blob still exists, the bytes are served from the cache and the
+    HTTP download is skipped. With ``rewrite`` the blob is written either way,
+    which restarts its store time.
     """
 
     if not file.sha512:
@@ -298,8 +283,8 @@ async def _resolve_sha512_content(
     if cached_sha256 is not None:
         cached = await _read_cached(cache, cached_sha256)
         if cached is not None:
-            # Re-verify integrity: the blob may have been corrupted or tampered
-            # with in object storage since it was originally cached (issue #1402).
+            # The blob may have been corrupted or tampered with in object storage
+            # since it was cached.
             cached_hash = (await asyncio.to_thread(hashlib.sha512, cached)).hexdigest()
             if cached_hash != file.sha512:
                 raise CatalogChecksumMismatchError(
@@ -377,9 +362,9 @@ class GetCatalogProject:
 class InstallFromCatalog:
     """Download a catalog version and install it into the server's content dir.
 
-    Follows the same at-rest gate, lifecycle-lock, entity-creation, and
-    UoW-commit pattern as :class:`InstallPlugin`, including Geyser detection
-    against ``bedrock_port_range`` (issue #1541, ``None`` = gate off).
+    Follows the same at-rest gate, lifecycle lock and commit order as
+    :class:`InstallPlugin`, including Geyser detection against
+    ``bedrock_port_range`` (``None`` = gate off).
     """
 
     uow: UnitOfWork
@@ -420,7 +405,6 @@ class InstallFromCatalog:
                 f"version {version_id} not found for project {project_id}"
             )
 
-        # Select primary file (fallback to first).
         primary = next((f for f in version.files if f.primary), None)
         if primary is None and version.files:
             primary = version.files[0]
@@ -433,7 +417,6 @@ class InstallFromCatalog:
         project = await self.catalog.get_project(project_id)
 
         # Phase 3: Resolve bytes from the cache or download + verify (no lock).
-        # The download cache skips the HTTP fetch when this version is cached.
         content, sha256 = await _resolve_catalog_content(
             uow=self.uow,
             catalog=self.catalog,
@@ -441,24 +424,19 @@ class InstallFromCatalog:
             file=file,
         )
 
-        # Parse the jar manifest for dependency metadata (issue #1307): the
-        # uniform source, same as a local upload. Tolerant of an unreadable jar.
-        # Opening the jar parses its whole zip directory, so the parse runs on
-        # the archive-validation pool, as the upload's does (issue #3936).
+        # Tolerant of an unreadable jar. Opening the jar parses its whole zip
+        # directory, so the parse runs on the archive-validation pool.
         manifest = await run_archive_validation(
             parse_manifest_at_ingest, content, loader=loader
         )
 
-        # Side (issue #1308): Modrinth's per-environment support is the most
-        # accurate source, so it wins over the jar manifest hint here.
-        # Paper plugins are always server-side only (issue #1342).
+        # Modrinth's per-environment support is more accurate than the jar
+        # manifest's hint, so it wins here. Paper plugins are always server-side.
         if server.server_type is ServerType.PAPER:
             side: PluginSide = "server"
         else:
             side = side_from_modrinth(project.client_side, project.server_side)
 
-        # Capture the version's required catalog deps (issue #1321), keyed by
-        # project_id with a display label -- the source manifest deps often miss.
         catalog_dependencies = await capture_catalog_dependencies(self.catalog, version)
 
         # Phase 4: At-rest gate + write (hold lock, short duration).
@@ -475,13 +453,12 @@ class InstallFromCatalog:
                 if existing is not None:
                     raise PluginAlreadyExistsError(rel_path)
 
-                # Guard: reject a second version of the same Modrinth project
-                # on this server (issue #1332). Two versions of one mod crash
-                # or produce undefined behavior at MC runtime. The request may
-                # name the project by slug, so the row stores the canonical id
-                # the catalog answered with (issue #4738). A row installed by
-                # slug before that fix holds the slug, so the guard also
-                # matches the identifier the request sent.
+                # Two versions of one mod crash or misbehave at runtime, so a
+                # second version of the same project is refused. The request may
+                # name the project by slug, so the row stores the canonical id the
+                # catalog answered with. A row may still hold the slug it was
+                # installed by, so the guard also matches the identifier the
+                # request sent.
                 for key in dict.fromkeys((project.project_id, project_id)):
                     by_project = await self.uow.plugins.get_by_source_project_id(
                         server_id, key
@@ -491,8 +468,8 @@ class InstallFromCatalog:
 
                 # Guard, for Resolve's apply only: a jar whose mod id an
                 # installed plugin already declares as its own is a second copy
-                # of that mod (issue #4742). A jar uploaded by hand records no
-                # project id, so the guard above does not see it.
+                # of that mod. A jar uploaded by hand records no project id, so
+                # the guard above does not see it.
                 if refuse_installed_mod_id and manifest.mod_identifier:
                     installed = await self.uow.plugins.list_for_server(server_id)
                     if any(
@@ -501,7 +478,7 @@ class InstallFromCatalog:
                         raise PluginAlreadyExistsError(manifest.mod_identifier)
 
                 # A file that is not this jar at the name the jar is written to
-                # is refused before the row is added (issue #4684).
+                # is refused before the row is added.
                 if working_set_present(enabled=True, side=side):
                     await refuse_what_is_in_the_way(
                         self.file_store,
@@ -518,14 +495,12 @@ class InstallFromCatalog:
                     rel_path=rel_path,
                     filename=safe_filename,
                     # The user did not type the title, so a title the
-                    # display-name rule refuses is made to fit it (issue #3988).
+                    # display-name rule refuses is made to fit it.
                     display_name=fitted_display_name(
                         project.title, filename=safe_filename
                     ),
                     description=project.description,
                     loader_type=loader_type,
-                    # Provenance follows the catalog that served the project:
-                    # Modrinth or GeyserMC (Floodgate-Spigot, issue #1905).
                     source=PluginSource(project.source),
                     source_project_id=project.project_id,
                     source_version_id=version_id,
@@ -547,9 +522,8 @@ class InstallFromCatalog:
                 )
                 bedrock_port = server.bedrock_port
                 await self.uow.plugins.add(plugin)
-                # Geyser detection (issue #1541): a Geyser install switches the
-                # server Bedrock-on, allocating its public UDP port in the same
-                # transaction as the plugin row.
+                # A Geyser install allocates the server's public UDP port in the
+                # same transaction as the plugin row.
                 await allocate_bedrock_port_if_geyser(
                     self.uow,
                     server=server,
@@ -558,15 +532,14 @@ class InstallFromCatalog:
                     now=now,
                 )
                 # The row and the working-set write right behind it rely on the
-                # lifecycle lock (issue #3927).
+                # lifecycle lock.
                 await lock.ensure_held()
                 await self.uow.commit()
-                # Side-aware deploy (issue #1308): only a server-relevant,
-                # enabled jar goes into the working set; a client-only jar is
-                # tracked + cached but never written there. The write follows
-                # the commit so a commit failure cannot orphan a working-set
-                # jar with no DB row (issue #1826), and a failed write takes
-                # the row back out (issue #4001) unless the jar landed (#4231).
+                # Only a server-relevant jar goes into the working set; a
+                # client-only jar is tracked and cached but never written there.
+                # The write follows the commit so a commit failure cannot leave a
+                # working-set jar with no row, and a failed write takes the row
+                # back out unless the jar landed.
                 if working_set_present(enabled=True, side=side):
                     async with undo_on_failure(
                         self.uow,
@@ -589,7 +562,7 @@ class InstallFromCatalog:
                         # ``<content dir>/<filename>``: one level deep, under a
                         # name ``_catalog_filename`` bounds to 246 bytes, so the
                         # member-name rule admits it and its ``.disabled`` name,
-                        # and this write does not ask it (issue #4008).
+                        # and this write does not ask it.
                         await self.file_store.write_file(
                             community_id=community_id,
                             server_id=server_id,
@@ -597,9 +570,6 @@ class InstallFromCatalog:
                             content=content,
                         )
                 return plugin
-
-
-# -- Update check & dependency value objects --
 
 
 @dataclass(frozen=True)
@@ -622,8 +592,6 @@ class PluginDependencyInfo:
     installed: bool
 
 
-# -- Update check use cases --
-
 _CATALOG_CONCURRENCY = 5  # Max parallel Modrinth API calls
 
 
@@ -635,7 +603,7 @@ async def _latest_update(
 ) -> PluginUpdateInfo:
     """Look *plugin*'s catalog project up for a newer version.
 
-    A project the catalog does not find has no update (issues #4859, #5058).
+    A project the catalog does not find has no update.
     An upstream failure propagates.
     """
     try:
@@ -674,10 +642,10 @@ async def _check_one(
 class CheckUpdates:
     """Batch check for newer catalog versions of all catalog-sourced plugins.
 
-    Covers both Modrinth- and GeyserMC-sourced plugins (issue #1916). The
-    Modrinth plugins are looked up together by their files' SHA-512 (issue
-    #4773), so the check costs a few catalog requests rather than one per
-    plugin. A failure of that lookup propagates. A plugin the lookup does not
+    Covers both Modrinth- and GeyserMC-sourced plugins. The Modrinth plugins are
+    looked up together by their files' SHA-512, so the check costs a few catalog
+    requests rather than one per plugin. A failure of that lookup propagates. A
+    plugin the lookup does not
     answer (a GeyserMC plugin, a row with no SHA-512, a file the catalog no
     longer lists, a file Modrinth knows but with no version for this server's
     loader and game version) is checked on its own through the routing catalog.
@@ -751,7 +719,7 @@ class CheckPluginUpdate:
         if plugin is None:
             raise PluginNotFoundError(str(plugin_id.value))
         # Only a catalog-sourced plugin (Modrinth or GeyserMC) has an upstream to
-        # re-resolve; a LOCAL upload never does (issue #1916).
+        # re-resolve.
         if plugin.source not in CATALOG_SOURCES:
             return PluginUpdateInfo(plugin=plugin, latest_version=None)
 
@@ -787,8 +755,8 @@ class UpdatePlugin:
             plugin = await self.uow.plugins.get_by_id(server_id, plugin_id)
         if plugin is None:
             raise PluginNotFoundError(str(plugin_id.value))
-        # Only a catalog-sourced plugin (Modrinth or GeyserMC) can be updated in
-        # place; a LOCAL upload has no upstream version to fetch (issue #1916).
+        # Only a catalog-sourced plugin (Modrinth or GeyserMC) has an upstream
+        # version to fetch.
         if plugin.source not in CATALOG_SOURCES:
             raise PluginNotFoundError(str(plugin_id.value))
 
@@ -817,7 +785,6 @@ class UpdatePlugin:
         safe_filename = _catalog_filename(file)
 
         # Phase 3: Resolve bytes from the cache or download + verify (no lock).
-        # The download cache skips the HTTP fetch when this version is cached.
         content, sha256 = await _resolve_catalog_content(
             uow=self.uow,
             catalog=self.catalog,
@@ -825,22 +792,17 @@ class UpdatePlugin:
             file=file,
         )
 
-        # Re-parse the new jar's manifest so the dependency metadata tracks the
-        # updated version (issue #1307). Tolerant of an unreadable jar. On the
-        # archive-validation pool, as in InstallFromCatalog (issue #3936).
+        # Tolerant of an unreadable jar, and on the archive-validation pool, as in
+        # InstallFromCatalog.
         manifest = await run_archive_validation(
             parse_manifest_at_ingest, content, loader=loader
         )
 
-        # Re-capture the new version's required catalog deps (issue #1321) so they
-        # track the update, same as the manifest metadata above.
         catalog_dependencies = await capture_catalog_dependencies(self.catalog, version)
 
         # Phase 4: At-rest gate + write (hold lock, short duration). The new jar's
-        # working-set path follows the (enabled, side) desired state (issue #1308):
-        # a disabled server/both jar lives at the .disabled path, a client jar has
-        # no file. Reconciling old -> new keeps rel_path and the on-disk file
-        # consistent and never orphans the prior .disabled file.
+        # working-set path follows the plugin's (enabled, side) state: a disabled
+        # server/both jar lives at the .disabled path, a client jar has no file.
         new_clean_path = f"{content_dir}/{safe_filename}"
         old_clean_path = strip_disabled_suffix(plugin.rel_path)
         old_path = current_working_set_path(plugin)
@@ -862,9 +824,9 @@ class UpdatePlugin:
                     if existing is not None and existing.id != plugin_id:
                         raise PluginAlreadyExistsError(new_path)
                 # A new name may hold a file that is not the new jar, which the
-                # write would replace (issue #4684). Under the old name the
-                # write replaces the plugin's own jar, and only a folder or a
-                # symlink there is in the way (issue #4679).
+                # write would replace. Under the old name the write replaces the
+                # plugin's own jar, and only a folder or a symlink there is in the
+                # way.
                 if new_path is not None:
                     await refuse_what_is_in_the_way(
                         self.file_store,
@@ -888,8 +850,7 @@ class UpdatePlugin:
                     source_project_id=plugin.source_project_id,
                     source_version_id=version_id,
                     version_number=version.version_number,
-                    # GeyserMC files publish no SHA-512 (empty string); store None
-                    # so the row matches the install path (issue #1916).
+                    # GeyserMC files publish no SHA-512 (empty string).
                     checksum_sha512=file.sha512 or None,
                     sha256=sha256,
                     size_bytes=len(content),
@@ -906,16 +867,15 @@ class UpdatePlugin:
                     catalog_dependencies=catalog_dependencies,
                 )
                 await self.uow.plugins.update(updated_plugin)
-                # As in InstallFromCatalog (issue #3927).
+                # As in InstallFromCatalog.
                 await lock.ensure_held()
                 await self.uow.commit()
                 # Write the fresh bytes at the desired path and remove the old
                 # file after the DB commit so a commit failure does not leave
-                # diverged files (#1826), and put the row back on its old
-                # version when the write fails (#4001): the old file is still
-                # in place then. A write that landed keeps the new version, and
-                # its old file goes as on success (#4231). A client-only jar has
-                # no working-set file.
+                # diverged files, and put the row back on its old version when the
+                # write fails: the old file is still in place then. A write that
+                # landed keeps the new version, and its old file goes as on
+                # success. A client-only jar has no working-set file.
                 if new_path is not None:
                     async with undo_on_failure(
                         self.uow,
@@ -932,7 +892,7 @@ class UpdatePlugin:
                         # ``<content dir>/<filename>``, ``.disabled`` or not: one
                         # level deep, under a name ``_catalog_filename`` bounds
                         # to 246 bytes, so the member-name rule admits it, and
-                        # this write does not ask it (issue #4008).
+                        # this write does not ask it.
                         await self.file_store.write_file(
                             community_id=community_id,
                             server_id=server_id,
@@ -940,9 +900,9 @@ class UpdatePlugin:
                             content=content,
                         )
                 # A failed delete of the old file puts the row back on its old
-                # version too (#4472), in a block of its own, as it reads back
-                # its own step: the old file gone. The new file stays beside the
-                # old one, and a repeat writes it again and deletes the old one.
+                # version too, in a block of its own, as it reads back its own
+                # step: the old file gone. The new file stays beside the old one,
+                # and a repeat writes it again and deletes the old one.
                 if old_path is not None and old_path != new_path:
                     async with undo_on_failure(
                         self.uow,
@@ -988,8 +948,8 @@ class ListPluginDependencies:
             all_plugins = await self.uow.plugins.list_for_server(server_id)
         if plugin is None:
             raise PluginNotFoundError(str(plugin_id.value))
-        # Dependency listing stays Modrinth-only: GeyserMC's Floodgate declares no
-        # catalog dependencies, so there is nothing to resolve for a GEYSER plugin.
+        # GeyserMC's Floodgate declares no catalog dependencies, so there is
+        # nothing to resolve for a GEYSER plugin.
         if plugin.source is not PluginSource.MODRINTH:
             return []
 
@@ -1003,7 +963,7 @@ class ListPluginDependencies:
 
         # The validator's match: a plugin that is the project, or that provides
         # a mod id equal to the project's id or to the slug fetched below, a
-        # hand-uploaded one too (issues #4742, #4915).
+        # hand-uploaded one too.
         provided = provided_set(all_plugins)
         sem = asyncio.Semaphore(_CATALOG_CONCURRENCY)
 

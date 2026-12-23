@@ -3250,7 +3250,7 @@ func (m *Manager) launchReserved(ctx context.Context, cmd session.Command, drive
 	// answers INVALID_STATE and an orphan/in-flight command still answers BUSY, which
 	// the API converges and retries on respectively.
 	//
-	// SERVER_NOT_FOUND, with the same "working dir absent" phrase handleSnapshot's
+	// SERVER_NOT_FOUND, with the same "working dir absent" phrase snapshotBody's
 	// sibling refusal uses: no working set is held for this id and no
 	// retry can succeed without a hydrate. The phrase is load-bearing — the API keys
 	// on it together with the code (_WORKING_SET_ABSENT_MARKER in

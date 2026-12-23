@@ -6,7 +6,7 @@ from placement, which this context owns, and marking every server assigned to it
 name for that second half, so ``SetWorkerDrain`` states the intent in fleet terms
 and the servers procedure is bound to it at the adapter layer
 (``fleet/adapters/assigned_server_stopper.py``) rather than imported inward
-(ARCHITECTURE.md Section 2.2, issue #2578).
+(DEVELOPMENT.md Section 5).
 
 The Port carries no unit of work and no clock: the transaction belongs entirely to
 the side that owns the server records.
@@ -27,8 +27,8 @@ class AssignedServerStopper(abc.ABC):
         """Mark every server assigned to ``worker_id`` ``desired=stopped``.
 
         Returns the ids of the servers this call actually moved out of running,
-        already committed, with their placement load already dropped (issue
-        #3849): the stopper drops it as its commit returns, so the load does not
+        already committed, with their placement load already dropped:
+        the stopper drops it as its commit returns, so the load does not
         depend on the call returning. The caller only counts the ids. A server
         another stop had already moved is skipped and NOT reported. An id no
         server can be assigned under, and an unknown Worker, stop nothing and

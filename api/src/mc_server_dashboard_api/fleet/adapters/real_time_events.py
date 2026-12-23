@@ -40,7 +40,7 @@ class _Subscription(EventSubscription):
 
     Registered (with a per-server topic or the firehose set) by the owning
     :class:`InProcessRealTimeEvents` and deregistered by :meth:`aclose` via the
-    ``deregister`` callback (client disconnect / GC) — deterministically, not via
+    ``deregister`` callback — deterministically, not via
     generator finalisation, so a never-iterated subscription that is closed still
     releases its slot (no leak).
     """
@@ -129,7 +129,7 @@ class InProcessRealTimeEvents(RealTimeEvents):
         # they are not keyed by server, so they live in one flat set.
         self._firehose: set[_Subscription] = set()
         # The publish turns some committer holds or awaits, by server id. One
-        # lock per server, never shared by two (issue #3307): a committer that
+        # lock per server, never shared by two: a committer that
         # waits for a server's turn holds that server's row lock, so the
         # holder has already committed and only awaits the acknowledgement. A
         # lock shared with another server could be held by a committer whose

@@ -1,11 +1,9 @@
 """Pure password-strength policy (SECURITY.md Section 1, FR-AUTH-4).
 
-Deterministic domain logic with no persistent state and no I/O: the rules and
-their knobs come from configuration (CONFIGURATION.md Section 7.1) and the
-common-password blocklist is injected as data, so the policy stays in the domain
-layer and is callable from the registration use case. The first failing rule
-raises :class:`PasswordPolicyError` carrying a stable ``reason`` code; the
-plaintext is never echoed.
+Deterministic and without I/O: the rules' knobs come from configuration
+(CONFIGURATION.md Section 7.1) and the common-password blocklist is injected as
+data. The first failing rule raises :class:`PasswordPolicyError` carrying a stable
+``reason`` code; the plaintext is never echoed.
 """
 
 from __future__ import annotations
@@ -53,9 +51,9 @@ class PolicyPreset:
 # thresholds (SECURITY.md Section 1):
 #   - low:    length-only floor (8+), still screening the common-password list
 #             and user-info so the weakest posture is not trivially bypassable.
-#   - middle: 10+ with mixed classes (2 of 4, e.g. mixed case + digits) and the
-#             simple-pattern guard; the out-of-box default.
-#   - high:   the historical fixed posture (12+, 3-of-4-or-16, every screen on).
+#   - middle: 10+ with 2 of the 4 classes (e.g. mixed case), or 16+ characters,
+#             and the simple-pattern guard; the default.
+#   - high:   12+ with 3 of the 4 classes, or 16+ characters; every screen on.
 PRESETS: dict[str, PolicyPreset] = {
     "low": PolicyPreset(
         min_length=8,
@@ -94,7 +92,8 @@ class PasswordPolicy:
     max_length: int
     # Upper bound on the UTF-8 byte length, set to 72 when the configured hasher
     # is bcrypt (which ignores bytes past 72); ``None`` for argon2, which has no
-    # such cap. Enforced here so the bcrypt adapter never truncates silently.
+    # such cap. Checked here so an overlong password is a policy refusal, not the
+    # bcrypt adapter's ``ValueError``.
     max_bytes: int | None
     require_complexity: bool
     # Minimum number of distinct character classes ({upper, lower, digit, symbol})

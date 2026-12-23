@@ -32,10 +32,9 @@ def test_role_name_trims_surrounding_whitespace() -> None:
     assert RoleName("  Owner  ").value == "Owner"
 
 
-# A community's and a role's name are shown in lists and chips, as a server's is,
-# so they follow its rule (issue #3988): no control character (Unicode ``Cc``),
-# no lone surrogate, which has no UTF-8 encoding and so could not be stored, and
-# no line or paragraph separator (``Zl``, ``Zp``).
+# A community's and a role's name follow the server name's rule: no control
+# character (Unicode ``Cc``), no lone surrogate, which has no UTF-8 encoding and so
+# could not be stored, and no line or paragraph separator (``Zl``, ``Zp``).
 _REFUSED_NAMES = [
     pytest.param("a\x00b", id="nul"),
     pytest.param("a\nb", id="lf"),
@@ -51,14 +50,14 @@ _REFUSED_NAMES = [
 _ACCEPTED_NAMES = [
     pytest.param("ギルド\u3000二", id="japanese"),
     pytest.param("\U0001f468\u200d\U0001f469 a\u202eb", id="zwj-and-bidi"),
-    # A format character inside a name stays (issue #4002).
+    # A format character inside a name stays.
     pytest.param("\U0001f468\u200d\U0001f469", id="zwj-emoji"),
     pytest.param("\u200bguild", id="u+200b-and-a-letter"),
 ]
 
 # A name with no character outside the format characters (Unicode ``Cf``, such
 # as U+200B) and the spaces and separators (``Zs``, ``Zl``, ``Zp``) renders as
-# empty, so it is refused as a blank one is (issue #4002).
+# empty, so it is refused as a blank one is.
 _EMPTY_RENDERING_NAMES = [
     pytest.param("\u200b", id="u+200b"),
     pytest.param("\u2060\ufeff", id="cf-only"),

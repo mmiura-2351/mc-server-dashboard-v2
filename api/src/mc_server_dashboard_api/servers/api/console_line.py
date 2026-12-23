@@ -1,4 +1,4 @@
-"""Request-schema types for text that becomes a console line (issue #3363).
+"""Request-schema types for text that becomes a console line.
 
 A console line is bounded in UTF-8 **bytes** (``MAX_CONSOLE_LINE_BYTES``: what
 one RCON command packet carries). A JSON schema can only state a length in

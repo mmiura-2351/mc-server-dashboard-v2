@@ -1,11 +1,11 @@
-"""Use-case tests for the desired/observed divergence reconciler (issue #101).
+"""Use-case tests for the desired/observed divergence reconciler.
 
-Drives :class:`RunReconcilerTick` against in-memory fakes with a faked clock over
-the divergence matrix: each actionable case re-dispatches the right command, the
+Drives :class:`RunReconcilerTick`, mostly against in-memory fakes with a faked clock,
+over the divergence matrix: each actionable case re-dispatches the right command, the
 non-actionable cases are skipped, the grace window suppresses a fresh divergence,
-per-server exponential backoff prevents thrash within its window, and a divergence
-on a disconnected Worker is skipped (its observed=unknown is expected; the
-reconnect rebuild owns it).
+per-server exponential backoff prevents thrash within its window, and a divergence under
+a running intent on a disconnected Worker is skipped (its observed=unknown is expected;
+the reconnect rebuild owns it).
 """
 
 from __future__ import annotations
@@ -110,21 +110,21 @@ from tests.servers.fakes import (
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 _WORKER = WorkerId(uuid.uuid4())
 _GRACE = 60
-# The short held-start grace (issue #999): well below the full grace so a test can
-# pin a divergence age BETWEEN them and prove which grace was applied.
+# The short held-start grace: well below the full grace so a test can pin a divergence
+# age BETWEEN them and prove which grace was applied.
 _HELD_GRACE = 10
-# The short refused-stop grace (issue #2478): below both of the above so a test can
-# pin a divergence age between it and the full grace and prove it was applied.
+# The short refused-stop grace: below both of the above so a test can pin a divergence
+# age between it and the full grace and prove it was applied.
 _REFUSED_GRACE = 5
-# The restart budget (issue #3209): ABOVE the full grace so a test can pin a
-# divergence age between them and prove the budget, not a grace, held the start back.
+# The restart budget: ABOVE the full grace so a test can pin a divergence age between
+# them and prove the budget, not a grace, held the start back.
 _RESTART_BUDGET = 120
-# How long a Worker reads not connected before the tick marks its servers
-# unknown itself (issue #4130).
+# How long a Worker reads not connected before the tick marks its servers unknown
+# itself.
 _HEARTBEAT_TIMEOUT = 30
 _PAST_GRACE = _NOW - dt.timedelta(seconds=_GRACE + 1)
-# This process's control-plane listener started well before every other instant
-# here, unless a test says otherwise (issue #3916).
+# This process's control-plane listener started well before every other instant here,
+# unless a test says otherwise.
 _STARTED_LONG_AGO = _NOW - dt.timedelta(days=1)
 
 
@@ -158,9 +158,9 @@ def _server(
 class _CapturingFleet(FleetControlPlane):
     """A fleet control plane that answers every dispatch OK and records the kinds.
 
-    Lets the #2477 test drive the REAL :class:`FleetControlPlaneAdapter` over a real
-    registry — so the held-working-set inventory is the production one — while the
-    hydrate/start round trips succeed without a live Worker.
+    Lets a test drive the REAL :class:`FleetControlPlaneAdapter` over a real registry —
+    so the held-working-set inventory is the production one — while the hydrate/start
+    round trips succeed without a live Worker.
     """
 
     def __init__(self) -> None:
@@ -199,8 +199,7 @@ def _reconciler(
     unrecorded_stops = unrecorded_stops or UnrecordedStops()
     # One shared reader across both seams so a test can pin what happens when the
     # generation the grace decision reads and the one redispatch_start reads are the
-    # same underlying counter (issue #2482); the default fixed-value reader makes the
-    # sharing behaviourally identical to two independent instances.
+    # same underlying counter.
     store_reader = store_reader or FakeStoreGenerationReader(
         generation=store_generation
     )
@@ -240,9 +239,6 @@ def _reconciler(
     )
 
 
-# --- actionable divergences ------------------------------------------------
-
-
 async def test_running_intent_stale_observed_redispatches_start() -> None:
     # desired=running, assigned, observed crashed past grace, worker connected:
     # re-send hydrate-then-start (no new placement / increment).
@@ -280,12 +276,11 @@ async def test_running_intent_orphan_places_and_starts() -> None:
 
 
 async def test_orphan_start_lost_response_never_replaces_on_another_worker() -> None:
-    # The double-placement bug (#101): an orphan's start is SENT but its response is
-    # lost (WorkerUnavailableError, i.e. CommandTimedOut). The Worker MAY have
-    # applied it. The reconciler MUST keep the assignment and, on the next tick,
-    # redispatch to the SAME Worker — it must NEVER place the server on a different
-    # Worker (which the per-process double-start guard would not catch -> two live
-    # instances of one server).
+    # An orphan's start is SENT but its response is lost (WorkerUnavailableError, i.e.
+    # CommandTimedOut). The Worker MAY have applied it. The reconciler MUST keep the
+    # assignment and, on the next tick, redispatch to the SAME Worker — it must NEVER
+    # place the server on a different Worker (which the per-process double-start guard
+    # would not catch -> two live instances of one server).
     class _StartLostThenOk(FakeControlPlane):
         """Place once; the first start raises (lost response), later starts succeed."""
 
@@ -345,8 +340,8 @@ async def test_stopped_intent_observed_running_redispatches_stop() -> None:
     cp = FakeControlPlane()
     clock = FakeClock(_NOW)
     await _reconciler(uow, cp, clock).tick()
-    # The confirmed stop takes the same post-stop final snapshot as a direct
-    # server:stop (issue #846, FR-DATA-7).
+    # The confirmed stop takes the same post-stop final snapshot as a direct server:stop
+    # (FR-DATA-7).
     assert [k for k, _, _ in cp.dispatched] == ["stop", "snapshot"]
     assert cp.decremented == []  # the original stop owns the decrement
 
@@ -354,12 +349,11 @@ async def test_stopped_intent_observed_running_redispatches_stop() -> None:
 async def test_wedged_stopped_stopped_assigned_clears_assignment(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Issue #847 (bug 2), issue #1004: a stop whose final-snapshot window was
-    # interrupted by an API crash or an HTTP-task cancellation leaves the row wedged
-    # at (desired=stopped, observed=stopped, assigned) — the deferred unassign never
-    # ran. The reconciler's stale-stop arm re-drives the final snapshot (when the
-    # worker is connected) then clears the assignment so a later start can re-place
-    # with the correct store generation.
+    # A stop whose final-snapshot window was interrupted by an API crash or a
+    # cancellation leaves the row at (desired=stopped, observed=stopped, assigned) — the
+    # deferred unassign never ran. The reconciler's stale-stop arm re-drives the final
+    # snapshot (when the worker is connected) then clears the assignment so a later
+    # start can re-place with the correct store generation.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.STOPPED,
@@ -371,7 +365,7 @@ async def test_wedged_stopped_stopped_assigned_clears_assignment(
     clock = FakeClock(_NOW)
     with caplog.at_level(logging.INFO):
         await _reconciler(uow, cp, clock).tick()
-    # Issue #1004: the final snapshot is re-driven before clearing.
+    # The final snapshot is re-driven before clearing.
     assert [k for k, _, _ in cp.dispatched] == ["snapshot"]
     assert uow.servers.by_id[server.id].assigned_worker_id is None
     assert any(
@@ -399,9 +393,6 @@ async def test_wedged_stopped_stopped_assigned_within_grace_is_skipped() -> None
     await _reconciler(uow, cp, clock).tick()
     assert cp.dispatched == []
     assert uow.servers.by_id[server.id].assigned_worker_id == _WORKER
-
-
-# --- non-actionable / skipped ---------------------------------------------
 
 
 async def test_aligned_running_server_is_not_touched() -> None:
@@ -451,11 +442,11 @@ async def test_divergence_within_grace_is_skipped() -> None:
 
 
 async def test_fresh_intent_on_stale_observed_is_within_grace() -> None:
-    # A fresh start commits desired=running + updated_at=now on a server last
-    # observed stopped long ago (observed_at past grace). update_lifecycle
-    # refreshes updated_at but NOT observed_at, so grace measured from
-    # observed_at alone would give zero grace and re-dispatch start concurrently
-    # with the in-flight HTTP start. Grace is measured from updated_at too (#774).
+    # A fresh start commits desired=running + updated_at=now on a server last observed
+    # stopped long ago (observed_at past grace). update_lifecycle refreshes updated_at
+    # but NOT observed_at, so grace measured from observed_at alone would give zero
+    # grace and re-dispatch start concurrently with the in-flight HTTP start. Grace is
+    # measured from updated_at too.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.RUNNING,
@@ -487,15 +478,11 @@ async def test_disconnected_worker_is_skipped() -> None:
     assert cp.dispatched == []
 
 
-# --- held-aware short start grace (issue #999) -----------------------------
-
-
 async def test_held_redispatch_start_acts_after_short_grace_not_full_grace() -> None:
     # desired=running, assigned, observed crashed, worker connected AND holding a
     # working set at least as fresh as the store (held=store=2): the start will SKIP
     # hydrate, so the SHORT held-start grace applies. A divergence aged between the
-    # short and full grace is acted on now — and would NOT have been under the old
-    # uniform full grace.
+    # short and full grace is acted on.
     uow = FakeUnitOfWork()
     aged = _NOW - dt.timedelta(seconds=_HELD_GRACE + 1)
     server = _server(
@@ -508,8 +495,7 @@ async def test_held_redispatch_start_acts_after_short_grace_not_full_grace() -> 
     uow.servers.seed(server)
     cp = FakeControlPlane(held={(_WORKER, server.id): 2})
     clock = FakeClock(_NOW)
-    # Sanity: the divergence is still WITHIN the full grace, so the old uniform
-    # grace would not have acted yet.
+    # Sanity: the divergence is WITHIN the full grace.
     assert (_NOW - aged) < dt.timedelta(seconds=_GRACE)
     await _reconciler(uow, cp, clock, store_generation=2).tick()
     assert [k for k, _, _ in cp.dispatched] == ["start"]  # command-only, no hydrate
@@ -536,9 +522,8 @@ async def test_held_redispatch_start_still_waits_within_short_grace() -> None:
 
 async def test_not_held_redispatch_start_still_waits_full_grace() -> None:
     # Worker connected but does NOT hold the working set (held absent -> None): the
-    # start will hydrate, so the FULL grace still applies. A divergence aged past the
-    # short grace but within the full grace is NOT acted on (no regression of the
-    # #822 duplicate-start floor on the hydrate path).
+    # start will hydrate, so the FULL grace applies. A divergence aged past the short
+    # grace but within the full grace is NOT acted on.
     uow = FakeUnitOfWork()
     aged = _NOW - dt.timedelta(seconds=_HELD_GRACE + 1)
     server = _server(
@@ -557,10 +542,9 @@ async def test_not_held_redispatch_start_still_waits_full_grace() -> None:
 
 
 async def test_stale_held_redispatch_start_still_waits_full_grace() -> None:
-    # Worker holds a STALE generation (held=1 < store=2): the start MUST hydrate, so
-    # the full grace still applies — the same held >= store predicate the lifecycle
-    # skip-hydrate uses (#763). Aged past the short grace but within the full grace:
-    # not acted on.
+    # Worker holds a STALE generation (held=1 < store=2): the start MUST hydrate, so the
+    # full grace applies — the same held >= store predicate the lifecycle skip-hydrate
+    # uses. Aged past the short grace but within the full grace: not acted on.
     uow = FakeUnitOfWork()
     aged = _NOW - dt.timedelta(seconds=_HELD_GRACE + 1)
     server = _server(
@@ -577,17 +561,14 @@ async def test_stale_held_redispatch_start_still_waits_full_grace() -> None:
     assert cp.dispatched == []
 
 
-# --- in-flight restart stop leg (issue #3209) -------------------------------
-
-
 async def test_restart_stop_leg_outlasting_held_grace_is_not_redispatched() -> None:
-    # A restart keeps desired=running and its stop leg reports ``stopping``, so the
-    # row reads (running, stopping) for as long as the flush and the docker-stop
-    # escalation take — which outlasts the short held-start grace. A start sent
-    # then cannot succeed: it queues behind the restart in the Worker's per-server
-    # lane until the dispatch times out (or, on a new session, is refused BUSY by
-    # the restart's reservation). So the reconciler stands back for the restart
-    # budget instead of dispatching it.
+    # A restart keeps desired=running and its stop leg reports ``stopping``, so the row
+    # reads (running, stopping) for as long as the pre-stop flush and the driver's stop
+    # escalation take — which can outlast the short held-start grace. A start sent then
+    # cannot succeed: it queues behind the restart in the Worker's per-server lane until
+    # the dispatch times out (or, on a new session, is refused BUSY by the restart's
+    # reservation). So the reconciler stands back for the restart budget instead of
+    # dispatching it.
     uow = FakeUnitOfWork()
     aged = _NOW - dt.timedelta(seconds=_HELD_GRACE + 1)
     server = _server(
@@ -628,11 +609,11 @@ async def test_restart_stop_leg_is_held_back_for_the_budget_not_the_full_grace()
 
 
 async def test_stuck_stopping_is_redispatched_once_the_restart_budget_lapses() -> None:
-    # The budget lapsing is permission to retry, not proof the Worker finished
-    # (its stop runs detached, on its own deadlines): a row still reading
-    # (running, stopping) then is re-dispatched exactly as before. The Worker keeps
-    # that safe: its per-server lane serialises the start behind a restart still
-    # running on the session, and its reservation/orphan guards refuse it BUSY.
+    # The budget lapsing is permission to retry, not proof the Worker finished (its stop
+    # runs detached, on its own deadlines): a row still reading (running, stopping) then
+    # is re-dispatched. The Worker keeps that safe: its per-server lane serialises the
+    # start behind a restart still running on the session, and its reservation/orphan
+    # guards refuse it BUSY.
     uow = FakeUnitOfWork()
     aged = _NOW - dt.timedelta(seconds=_RESTART_BUDGET + 1)
     server = _server(
@@ -661,8 +642,8 @@ async def test_stuck_stopping_is_redispatched_once_the_restart_budget_lapses() -
 async def test_restart_budget_applies_to_no_other_observed_state(
     observed: ObservedState,
 ) -> None:
-    # Only ``stopping`` marks a stop leg in flight. Every other not-running state
-    # under a running intent keeps the short held-start grace it had.
+    # Only ``stopping`` marks a stop leg in flight. Every other not-running state under
+    # a running intent keeps the short held-start grace.
     uow = FakeUnitOfWork()
     aged = _NOW - dt.timedelta(seconds=_HELD_GRACE + 1)
     server = _server(
@@ -682,11 +663,10 @@ async def test_restart_budget_applies_to_no_other_observed_state(
 class _BumpingStoreGenerationReader(StoreGenerationReader):
     """Returns ``first`` on the first read, then ``bumped`` on every read after.
 
-    Models a store bump (a restore #873 or an at-rest edit #889 — both require a
-    stopped server, exactly the interleaving issue #2482 describes) landing between
-    the reconciler's grace-decision read of the generation and ``redispatch_start``'s
-    own skip-hydrate read of it. A single shared instance is handed to both seams so
-    the two reads see the counter advance between them.
+    Models a store bump (a restore or an at-rest edit — both require a stopped server)
+    landing between the reconciler's grace-decision read of the generation and
+    ``redispatch_start``'s own skip-hydrate read of it. A single shared instance is
+    handed to both seams so the two reads see the counter advance between them.
     """
 
     def __init__(self, *, first: int, bumped: int) -> None:
@@ -712,13 +692,13 @@ class _BumpingStoreGenerationReader(StoreGenerationReader):
 
 
 async def test_held_redispatch_start_carries_grace_generation_over_a_bump() -> None:
-    # TOCTOU pin (issue #2482): the reconciler grants the SHORT held-start grace on a
-    # command-only start (held=2 >= store=2), then the store bumps to 3 (a restore /
-    # at-rest edit) before redispatch_start makes its own skip-hydrate decision.
-    # Reading the generation separately there would flip skip_hydrate off and HYDRATE
-    # under the short grace — a round trip the short grace's budget does not cover.
-    # The generation resolved for the grace decision must be CARRIED into the
-    # dispatch, so held=2 >= store=2 still holds and no hydrate runs.
+    # The reconciler grants the SHORT held-start grace on a command-only start (held=2
+    # >= store=2), then the store bumps to 3 (a restore / at-rest edit) before
+    # redispatch_start makes its own skip-hydrate decision. Reading the generation
+    # separately there would flip skip_hydrate off and HYDRATE under the short grace — a
+    # round trip the short grace's budget does not cover. The generation resolved for
+    # the grace decision must be CARRIED into the dispatch, so held=2 >= store=2 still
+    # holds and no hydrate runs.
     uow = FakeUnitOfWork()
     aged = _NOW - dt.timedelta(seconds=_HELD_GRACE + 1)
     server = _server(
@@ -740,10 +720,10 @@ async def test_held_redispatch_start_carries_grace_generation_over_a_bump() -> N
 
 
 async def test_orphan_place_and_start_uses_full_grace_despite_held() -> None:
-    # place_and_start (no assigned worker) always hydrates and may place on a
-    # DIFFERENT worker, so the full grace (the #822 cross-worker floor) always
-    # applies — even though a (now-stale) held entry exists for some worker. Aged
-    # past the short grace but within the full grace: not acted on.
+    # place_and_start (no assigned worker) always hydrates and may place on a DIFFERENT
+    # worker, so the full grace always applies — even though a (now-stale) held entry
+    # exists for some worker. Aged past the short grace but within the full grace: not
+    # acted on.
     uow = FakeUnitOfWork()
     aged = _NOW - dt.timedelta(seconds=_HELD_GRACE + 1)
     server = _server(
@@ -761,9 +741,9 @@ async def test_orphan_place_and_start_uses_full_grace_despite_held() -> None:
 
 
 async def test_redispatch_stop_uses_full_grace_despite_held() -> None:
-    # The stop side (redispatch_stop) keeps the full grace (the #847 stale-snapshot
-    # floor): even with a held entry, a stop divergence aged past the short grace but
-    # within the full grace is NOT acted on.
+    # The stop side (redispatch_stop) keeps the full grace: even with a held entry, a
+    # stop divergence aged past the short grace but within the full grace is NOT acted
+    # on.
     uow = FakeUnitOfWork()
     aged = _NOW - dt.timedelta(seconds=_HELD_GRACE + 1)
     server = _server(
@@ -781,9 +761,9 @@ async def test_redispatch_stop_uses_full_grace_despite_held() -> None:
 
 
 async def test_clear_stale_assignment_uses_full_grace_despite_held() -> None:
-    # The wedged-stop recovery (clear_stale_assignment) keeps the full grace (#847):
-    # a held entry must not shorten the window that protects an in-flight final
-    # snapshot. Aged past the short grace but within the full grace: assignment kept.
+    # The wedged-stop recovery (clear_stale_assignment) keeps the full grace: a held
+    # entry must not shorten the window that protects an in-flight final snapshot. Aged
+    # past the short grace but within the full grace: assignment kept.
     uow = FakeUnitOfWork()
     aged = _NOW - dt.timedelta(seconds=_HELD_GRACE + 1)
     server = _server(
@@ -801,9 +781,6 @@ async def test_clear_stale_assignment_uses_full_grace_despite_held() -> None:
     assert uow.servers.by_id[server.id].assigned_worker_id == _WORKER
 
 
-# --- short grace for a known-failed stop dispatch (issue #2478) -------------
-
-
 def _refused(server: Server, at: dt.datetime) -> StopDispatchRefusals:
     refusals = StopDispatchRefusals()
     refusals.record_refusal(
@@ -814,9 +791,9 @@ def _refused(server: Server, at: dt.datetime) -> StopDispatchRefusals:
 
 async def test_refused_stop_dispatch_is_redispatched_on_the_short_grace() -> None:
     # The Worker RETURNED a refusal for the previous stop dispatch, so the round trip
-    # the full grace budgets (stop_timeout_seconds, #930) has already ended and there
-    # is nothing in flight for the retry to race. A divergence aged past the
-    # refused-stop grace but well within the full grace is acted on now.
+    # the full grace budgets (stop_timeout_seconds) has ended and there is nothing in
+    # flight for the retry to race. A divergence aged past the refused-stop grace but
+    # well within the full grace is acted on now.
     uow = FakeUnitOfWork()
     aged = _NOW - dt.timedelta(seconds=_REFUSED_GRACE + 1)
     server = _server(
@@ -837,11 +814,10 @@ async def test_refused_stop_dispatch_is_redispatched_on_the_short_grace() -> Non
 
 
 async def test_possibly_unsent_stop_still_waits_the_full_grace() -> None:
-    # The distinction this issue turns on (#2478/#2442): with NO recorded refusal the
-    # row is indistinguishable from a stop committed by a process that died before it
-    # could dispatch — the command may never have been sent, or may still be in
-    # flight — so the #930 floor stands and the full grace applies. Identical row and
-    # age to the test above; only the recorded verdict differs.
+    # With NO recorded refusal the row is indistinguishable from a stop committed by a
+    # process that died before it could dispatch — the command may never have been sent,
+    # or may still be in flight — so the full grace applies. Identical row and age to
+    # the test above; only the recorded verdict differs.
     uow = FakeUnitOfWork()
     aged = _NOW - dt.timedelta(seconds=_REFUSED_GRACE + 1)
     server = _server(
@@ -881,12 +857,11 @@ async def test_refusal_older_than_the_last_worker_report_waits_the_full_grace() 
 
 
 async def test_busy_stop_refusal_does_not_shorten_the_grace() -> None:
-    # BUSY is the Worker's reservation guard saying another mutating command is
-    # already in flight for this id (issue #824), and after #2475/#2476 that is
-    # typically its own converger working a failed-stop orphan. The dispatch settled,
-    # but something else has NOT, so "nothing is in flight" — the property the short
-    # grace rests on — does not hold. Keep the full grace; the converger owns that
-    # cadence, not the reconciler (#2478).
+    # BUSY is the Worker's reservation guard saying another mutating command is in
+    # flight for this id, typically its own converger working a failed-stop orphan. The
+    # dispatch settled, but something else has NOT, so "nothing is in flight" — the
+    # property the short grace rests on — does not hold. Keep the full grace; the
+    # converger owns that cadence, not the reconciler.
     uow = FakeUnitOfWork()
     aged = _NOW - dt.timedelta(seconds=_REFUSED_GRACE + 1)
     server = _server(
@@ -908,9 +883,9 @@ async def test_busy_stop_refusal_does_not_shorten_the_grace() -> None:
 
 
 async def test_refused_stop_does_not_shorten_a_start_redispatch() -> None:
-    # The recorded verdict is about a STOP dispatch only. A running-intent divergence
-    # is re-dispatched hydrate-then-start and carries the #822 duplicate-start floor,
-    # which no stop refusal speaks to: it keeps the full grace.
+    # The recorded verdict is about a STOP dispatch only. A running-intent divergence is
+    # re-dispatched hydrate-then-start, and no stop refusal speaks to a start that may
+    # be in flight: it keeps the full grace.
     uow = FakeUnitOfWork()
     aged = _NOW - dt.timedelta(seconds=_REFUSED_GRACE + 1)
     server = _server(
@@ -928,9 +903,9 @@ async def test_refused_stop_does_not_shorten_a_start_redispatch() -> None:
 
 
 async def test_refused_stop_does_not_shorten_a_stale_assignment_clear() -> None:
-    # clear_stale_assignment carries the #847 stale-snapshot floor — it must not yank
-    # an assignment out from under a final snapshot still uploading — which a refused
-    # stop dispatch says nothing about. It keeps the full grace.
+    # clear_stale_assignment must not yank an assignment out from under a final snapshot
+    # still uploading, which a refused stop dispatch says nothing about. It keeps the
+    # full grace.
     uow = FakeUnitOfWork()
     aged = _NOW - dt.timedelta(seconds=_REFUSED_GRACE + 1)
     server = _server(
@@ -951,11 +926,11 @@ async def test_refused_stop_does_not_shorten_a_stale_assignment_clear() -> None:
 async def test_operator_stop_refused_by_the_worker_converges_on_the_short_grace() -> (
     None
 ):
-    # End to end over the SHARED journal (#2478, the user-visible half of #2442):
-    # nothing is hand-seeded here — the verdict travels from the operator's failing
-    # StopServer call to the reconciler's grace choice, which is what the wiring has
-    # to get right. A server the operator asked to stop must not keep running, and
-    # accepting players, for the full ~11-12 min after a refusal the API already has.
+    # End to end over the SHARED journal: nothing is hand-seeded here — the verdict
+    # travels from the operator's failing StopServer call to the reconciler's grace
+    # choice, which is what the wiring has to get right. A server the operator asked to
+    # stop must not keep running, and accepting players, for the full grace after a
+    # refusal the API already has.
     uow = FakeUnitOfWork()
     long_running = _NOW - dt.timedelta(seconds=3600)
     server = _server(
@@ -979,8 +954,8 @@ async def test_operator_stop_refused_by_the_worker_converges_on_the_short_grace(
             clock=clock,
             stop_refusals=refusals,
         )(community_id=server.community_id, server_id=server.id)
-    # The stop intent stands and is not compensated (#2435): the row is now the
-    # ambiguous (stopped, running, assigned) shape the reconciler owns.
+    # The stop intent stands and is not compensated: the row is now the ambiguous
+    # (stopped, running, assigned) shape the reconciler owns.
     stored = uow.servers.by_id[server.id]
     assert stored.desired_state is DesiredState.STOPPED
     assert stored.observed_state is ObservedState.RUNNING
@@ -1012,11 +987,10 @@ def _stale_stop_past_the_short_grace() -> tuple[FakeUnitOfWork, Server, dt.datet
 
 
 async def test_re_refused_replay_keeps_the_next_tick_on_the_short_grace() -> None:
-    # The replay's OWN refusal is recorded too (issue #2478), and that is behaviour,
-    # not bookkeeping: the forget() before the replay clears the operator dispatch's
-    # verdict, so without re-recording, a stop the Worker refuses AGAIN falls back to
-    # waiting the full grace — the exact regression this issue exists to prevent.
-    # With it the per-server backoff governs the retry cadence instead.
+    # The replay's OWN refusal is recorded too, and that is behaviour, not bookkeeping:
+    # the forget() before the replay clears the operator dispatch's verdict, so without
+    # re-recording, a stop the Worker refuses AGAIN would wait the full grace. With it
+    # the per-server backoff governs the retry cadence instead.
     uow, server, aged = _stale_stop_past_the_short_grace()
     cp = FakeControlPlane(
         outcomes={"stop": CommandOutcome(status=CommandStatus.INTERNAL, message="boom")}
@@ -1036,12 +1010,11 @@ async def test_re_refused_replay_keeps_the_next_tick_on_the_short_grace() -> Non
 
 
 async def test_timed_out_replay_drops_the_earlier_verdict() -> None:
-    # forget() runs before the replay dispatch, not only before the operator's
-    # (issue #2478). A replay that TIMES OUT is not the Worker answering — it may
-    # still be executing the stop — so the earlier "settled" verdict must not be
-    # inherited, or the next tick would re-send on the short grace against a command
-    # that really may be in flight (the #930 floor's own failure mode). The next tick
-    # is instead back on the full grace and waits.
+    # forget() runs before the replay dispatch, not only before the operator's. A replay
+    # that TIMES OUT is not the Worker answering — it may still be executing the stop —
+    # so the earlier "settled" verdict must not be inherited, or the next tick would
+    # re-send on the short grace against a command that really may be in flight. The
+    # next tick is instead back on the full grace and waits.
     uow, server, aged = _stale_stop_past_the_short_grace()
     cp = FakeControlPlane(unavailable_kinds={"stop"})
     clock = FakeClock(_NOW)
@@ -1058,8 +1031,6 @@ async def test_timed_out_replay_drops_the_earlier_verdict() -> None:
     assert [k for k, _, _ in cp.dispatched] == ["stop"]
 
 
-# --- an EXPIRED stop keeps the short grace past the lane's report (#3682) ---
-#
 # An in-time EXPIRED is answered when the server's lane frees, which is usually when
 # the command ahead of it reports. So a Worker report lands at about the same time as
 # the refusal and, for a plain refusal, would supersede it. EXPIRED proves the stop
@@ -1105,10 +1076,10 @@ async def test_expired_stop_replays_on_the_short_grace_past_a_running_report() -
 
 
 async def test_plain_refusal_is_superseded_by_a_newer_running_report() -> None:
-    # The exemption is EXPIRED-only. Any other refusal says the Worker answered but
-    # not that the stop was never applied, so a later ``running`` report is news
-    # about the row and the full grace returns (#2478). Identical row and timing to
-    # the test above; only the refusal's kind differs.
+    # The exemption is EXPIRED-only. Any other refusal says the Worker answered but not
+    # that the stop was never applied, so a later ``running`` report is news about the
+    # row and the full grace returns. Identical row and timing to the test above; only
+    # the refusal's kind differs.
     uow = FakeUnitOfWork()
     server = _reported_after_the_refusal(ObservedState.RUNNING)
     uow.servers.seed(server)
@@ -1169,10 +1140,10 @@ async def test_expired_refusal_is_superseded_by_a_newer_non_running_report(
 
 
 async def test_expired_refusal_does_not_shorten_a_stale_assignment_clear() -> None:
-    # A ``stopped`` report owes ``clear_stale_assignment``, which carries the #847
-    # stale-snapshot floor that no stop refusal speaks to: full grace. The refusal
-    # ties the report, so it would count as the latest thing known about the row:
-    # only the action gate in ``_grace_for`` keeps the short grace away.
+    # A ``stopped`` report owes ``clear_stale_assignment``, whose full grace protects a
+    # final snapshot that may still upload, which no stop refusal speaks to. The refusal
+    # ties the report, so it would count as the latest thing known about the row: only
+    # the action gate in ``_grace_for`` keeps the short grace away.
     uow = FakeUnitOfWork()
     server = _reported_after_the_refusal(ObservedState.STOPPED)
     uow.servers.seed(server)
@@ -1234,8 +1205,6 @@ async def test_operator_stop_answered_expired_converges_on_the_short_grace() -> 
     assert uow.servers.by_id[server.id].assigned_worker_id is None
 
 
-# --- a late EXPIRED answer to the latest stop dispatch (#3736) --------------
-#
 # The stop's dispatch times out while the server's lane is busy. Once the lane frees,
 # the Worker answers EXPIRED: the stop was never applied. The answer reaches the
 # shared journal through the production sink, and counts as an in-time EXPIRED
@@ -1338,9 +1307,8 @@ async def test_late_expired_for_the_latest_stop_dispatch_takes_the_short_grace()
 
 
 async def test_late_expired_on_a_row_not_observed_running_is_not_credited() -> None:
-    # The owner's second condition: a late EXPIRED counts only on a row still
-    # observed running. Here it is newer than every report, so the rule for a
-    # refusal that is not EXPIRED would count it.
+    # A late EXPIRED counts only on a row still observed running. Here it is newer than
+    # every report, so the rule for a refusal that is not EXPIRED would count it.
     uow = FakeUnitOfWork()
     server = _running_for_an_hour(uow)
     refusals = StopDispatchRefusals()
@@ -1359,9 +1327,6 @@ async def test_late_expired_on_a_row_not_observed_running_is_not_credited() -> N
     assert (clock.now() - report) < dt.timedelta(seconds=_GRACE)
     await _reconciler(uow, cp, clock, stop_refusals=refusals).tick()
     assert cp.dispatched == []
-
-
-# --- short grace for a finished stop whose write failed (issue #3441) -------
 
 
 class _OutageServerRepository(FakeServerRepository):
@@ -1450,8 +1415,8 @@ class _OutageServerRepository(FakeServerRepository):
             ObservedState.STOPPED,
             ["snapshot"],
         ),
-        # The Worker answers that no instance remains (issue #2448), and the same
-        # observed=stopped write fails on that release path.
+        # The Worker answers that no instance remains, and the same observed=stopped
+        # write fails on that release path.
         (
             CommandStatus.SERVER_NOT_FOUND,
             "record_observed_state",
@@ -1467,9 +1432,9 @@ async def test_confirmed_stop_whose_write_failed_converges_on_the_short_grace(
     owed_dispatches: list[str],
 ) -> None:
     # The Worker confirmed the stop, but the API's write after it failed (a database
-    # outage, issue #3441). Nothing is in flight: the stop's round trip ended (#930)
-    # and no final snapshot can still be uploading (#847). So the reconciler runs the
-    # owed action on the short grace instead of the full one.
+    # outage). Nothing is in flight: the stop's round trip ended and no final snapshot
+    # can still be uploading. So the reconciler runs the owed action on the short grace
+    # instead of the full one.
     repo = _OutageServerRepository()
     uow = FakeUnitOfWork(servers=repo)
     long_running = _NOW - dt.timedelta(seconds=3600)
@@ -1509,10 +1474,9 @@ async def test_confirmed_stop_whose_write_failed_converges_on_the_short_grace(
 
 
 async def test_failed_late_snapshot_release_converges_on_the_short_grace() -> None:
-    # The late result of an abandoned final snapshot means its upload settled, but
-    # the release it carries failed to be written (issue #3441). The control plane
-    # has already dropped the snapshot's record, so no later result can retry it.
-    # The reconciler's stale-stop arm runs on the short grace instead.
+    # The late result of an abandoned final snapshot means its upload settled, but the
+    # release it carries failed to be written. The reconciler's stale-stop arm runs on
+    # the short grace.
     repo = _OutageServerRepository()
     uow = FakeUnitOfWork(servers=repo)
     held_since = _NOW - dt.timedelta(seconds=1)
@@ -1559,9 +1523,9 @@ def _unrecorded(server: Server, at: dt.datetime) -> UnrecordedStops:
 
 async def test_recovery_whose_release_failed_retries_on_the_short_grace() -> None:
     # A short-grace recovery dispatches the final snapshot, which forgets the record,
-    # and the snapshot settles. The release after it then fails (issue #3619).
-    # Nothing is in flight, so the recovery records the finished stop again, and the
-    # next tick past the backoff retries on the short grace, not the full one.
+    # and the snapshot settles. The release after it then fails. Nothing is in flight,
+    # so the recovery records the finished stop again, and the next tick past the
+    # backoff retries on the short grace, not the full one.
     repo = _OutageServerRepository()
     uow = FakeUnitOfWork(servers=repo)
     aged = _NOW - dt.timedelta(seconds=_REFUSED_GRACE + 1)
@@ -1594,8 +1558,8 @@ async def test_recovery_whose_release_failed_retries_on_the_short_grace() -> Non
 @pytest.mark.parametrize(
     ("observed", "failing_write", "recorded"),
     [
-        # The process is gone and the Worker's session ended, so no upload survives
-        # it and no snapshot was dispatched: nothing is in flight.
+        # The process is gone and the Worker's session ended with no final snapshot
+        # dispatched: nothing is in flight.
         (ObservedState.STOPPED, "clear_stale_assignment", True),
         (ObservedState.CRASHED, "clear_stale_assignment", True),
         # The stop was interrupted, not finished, and the Worker may still be
@@ -1607,7 +1571,7 @@ async def test_recovery_whose_release_failed_retries_on_the_short_grace() -> Non
 async def test_disconnected_recovery_records_a_failed_release_only_when_finished(
     observed: ObservedState, failing_write: str, recorded: bool
 ) -> None:
-    # The recovery's release against a disconnected Worker fails (issue #3619).
+    # The recovery's release against a disconnected Worker fails.
     repo = _OutageServerRepository()
     uow = FakeUnitOfWork(servers=repo)
     server = _server(desired=DesiredState.STOPPED, observed=observed, worker=_WORKER)
@@ -1691,9 +1655,9 @@ class _SnapshotTimesOut(FakeControlPlane):
 
 
 async def test_timed_out_final_snapshot_drops_the_unrecorded_stop() -> None:
-    # The record is forgotten before every final-snapshot dispatch. One that times
-    # out may still be uploading, so releasing on the short grace would break the
-    # #847 floor. The next tick waits the full grace instead.
+    # The record is forgotten before every final-snapshot dispatch. One that times out
+    # may still be uploading, so releasing on the short grace could release the row
+    # under that upload. The next tick waits the full grace instead.
     uow = FakeUnitOfWork()
     aged = _NOW - dt.timedelta(seconds=_REFUSED_GRACE + 1)
     server = _server(
@@ -1717,9 +1681,6 @@ async def test_timed_out_final_snapshot_drops_the_unrecorded_stop() -> None:
     await reconciler.tick()
     assert [k for k, _, _ in cp.dispatched] == ["snapshot"]
     assert uow.servers.by_id[server.id].assigned_worker_id == _WORKER
-
-
-# --- a final snapshot the Worker refused is retried, holding the row (#3697) --
 
 
 class _RefusedSnapshots(FakeControlPlane):
@@ -1857,11 +1818,11 @@ async def test_a_refused_retry_whose_refusal_write_fails_is_still_a_refusal(
     refusal: FinalSnapshotRefusal,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Issue #4103: a held row whose refusal was not written, and recorded for
-    # the short grace, as a refused stop whose write failed leaves it. The
-    # retry's write fails too. The attempt is still the refusal it is, BUSY not
-    # counted and UNAVAILABLE counted, not a failed action that backs off. The
-    # row stays held, and the next refused retry records the refusal.
+    # A held row whose refusal was not written, and recorded for the short grace, as a
+    # refused stop whose write failed leaves it. The retry's write fails too. The
+    # attempt is still the refusal it is, BUSY not counted and UNAVAILABLE counted, not
+    # a failed action that backs off. The row stays held, and the next refused retry
+    # records the refusal.
     repo = RefusalWriteFailsRepository(DatabaseOutageError("database unreachable"))
     server = _server(
         desired=DesiredState.STOPPED,
@@ -1904,10 +1865,9 @@ async def test_a_refused_retry_whose_refusal_write_fails_is_still_a_refusal(
 
 
 async def test_a_refusal_is_superseded_by_a_drop_of_its_worker() -> None:
-    # A Worker that drops after it refused may be back with the working set. So
-    # the row waits a full grace from the drop, and the release without the
-    # snapshot that follows is the disconnected-Worker leg (PM ruling 2(a) on
-    # #3697).
+    # A Worker that drops after it refused may be back with the working set. So the row
+    # waits a full grace from the drop, and the release without the snapshot that
+    # follows is the disconnected-Worker leg.
     uow, server, unrecorded, clock = await _held_by_a_refused_stop(
         CommandStatus.UNAVAILABLE
     )
@@ -1927,9 +1887,6 @@ async def test_a_refusal_is_superseded_by_a_drop_of_its_worker() -> None:
     stored = uow.servers.by_id[server.id]
     assert stored.assigned_worker_id is None
     assert stored.final_snapshot_refusal is None
-
-
-# --- a final snapshot lost to a session end (#3981, #4007) ------------------
 
 
 class _SessionGoneAtSnapshot(FakeControlPlane):
@@ -1969,11 +1926,10 @@ class _SessionGoneAtSnapshot(FakeControlPlane):
 async def test_a_final_snapshot_lost_to_a_session_end_waits_by_how_it_ended(
     ending: str,
 ) -> None:
-    # A Worker back on a new session before the API read it disconnected has
-    # nothing of the snapshot in flight, since the upload died with the old
-    # session. So the snapshot is retried on the short grace (issue #4007). A
-    # Worker that is away may come back with the working set, so its row still
-    # waits a full grace from the drop (issue #3963).
+    # A Worker back on a new session before the API read it disconnected can send
+    # nothing more of the snapshot, which died with the old session. So the snapshot is
+    # retried on the short grace. A Worker that is away may come back with the working
+    # set, so its row waits a full grace from the drop.
     uow = FakeUnitOfWork()
     long_running = _NOW - dt.timedelta(seconds=3600)
     server = _server(
@@ -2019,8 +1975,8 @@ async def test_a_final_snapshot_lost_to_a_session_end_waits_by_how_it_ended(
 
 
 async def test_a_busy_stop_dispatch_refusal_still_backs_off() -> None:
-    # Only a refused final snapshot skips the backoff on BUSY. A replayed stop
-    # the Worker refuses BUSY is the converger's cadence and keeps it (#2478).
+    # Only a refused final snapshot skips the backoff on BUSY. A replayed stop the
+    # Worker refuses BUSY is the converger's cadence and keeps it.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.STOPPED, observed=ObservedState.RUNNING, worker=_WORKER
@@ -2036,13 +1992,13 @@ async def test_a_busy_stop_dispatch_refusal_still_backs_off() -> None:
 
 
 async def test_server_placed_after_registration_gets_the_short_held_grace() -> None:
-    # Issue #2477: the held inventory must reflect what the Worker holds NOW, not
-    # only what it advertised at registration. Register the Worker with an EMPTY
-    # held inventory -- the state of every server placed SINCE that registration --
-    # then let a real start hydrate the working set onto it. The Worker now
-    # demonstrably holds the hydrated generation, so a later divergence aged between
-    # the short and the full grace must be acted on under held_start_grace_seconds
-    # (command-only re-dispatch), not left waiting the full hydrate-based grace.
+    # The held inventory must reflect what the Worker holds NOW, not only what it
+    # advertised at registration. Register the Worker with an EMPTY held inventory --
+    # the state of every server placed SINCE that registration -- then let a real start
+    # hydrate the working set onto it. The Worker now demonstrably holds the hydrated
+    # generation, so a later divergence aged between the short and the full grace must
+    # be acted on under held_start_grace_seconds (command-only re-dispatch), not left
+    # waiting the full hydrate-based grace.
     fleet = _CapturingFleet()
     registry = InMemoryWorkerRegistry(
         clock=FleetFakeClock(_NOW), heartbeat_timeout=dt.timedelta(seconds=30)
@@ -2083,12 +2039,9 @@ async def test_server_placed_after_registration_gets_the_short_held_grace() -> N
 
     await _reconciler(uow, cp, clock, store_generation=2).tick()
 
-    # A second, command-only start: the short grace applied AND the re-dispatch
-    # skipped the destructive hydrate, the same held >= store predicate (#763).
+    # A second, command-only start: the short grace applied AND the re-dispatch skipped
+    # the hydrate, on the same held >= store predicate.
     assert fleet.kinds == ["hydrate", "start", "start"]
-
-
-# --- backoff ---------------------------------------------------------------
 
 
 async def test_failed_action_backs_off_then_retries() -> None:
@@ -2117,13 +2070,12 @@ async def test_failed_action_backs_off_then_retries() -> None:
 
 
 async def test_busy_start_refusal_does_not_feed_backoff() -> None:
-    # BUSY is the Worker saying the id is not free YET — a reservation held by a
-    # command from before a reconnect, or a failed-stop orphan it is converging
-    # (a start on the in-flight command's own session queues and times out
-    # instead, and that does back off) — and that this same start will be
-    # accepted once it settles (issue #3209). Nothing failed, so it must not arm a
-    # backoff that outlives the busy window and delays the recovery afterwards: the
-    # next tick retries.
+    # BUSY is the Worker saying the id is not free YET — a reservation held by a command
+    # from before a reconnect, or a failed-stop orphan it is converging (a start on the
+    # in-flight command's own session queues and times out instead, and that does back
+    # off) — and that this same start will be accepted once it settles. Nothing failed,
+    # so it must not arm a backoff that outlives the busy window and delays the recovery
+    # afterwards: the next tick retries.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.RUNNING,
@@ -2145,10 +2097,10 @@ async def test_busy_start_refusal_does_not_feed_backoff() -> None:
 
 
 async def test_expired_start_does_not_feed_backoff() -> None:
-    # Issue #3305: an EXPIRED start waited too long behind the server's lane (a
-    # restart's stop leg) and was not applied. Like BUSY it is no failure of the
-    # start itself, and the next redispatch is accepted once the lane frees, so it
-    # must not arm a backoff that keeps the server down after that.
+    # An EXPIRED start waited too long behind the server's lane (a restart's stop leg)
+    # and was not applied. Like BUSY it is no failure of the start itself, and the next
+    # redispatch is accepted once the lane frees, so it must not arm a backoff that
+    # keeps the server down after that.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.RUNNING,
@@ -2199,10 +2151,10 @@ async def test_expired_hydrate_does_not_feed_backoff() -> None:
 
 
 async def test_unavailable_start_feeds_backoff() -> None:
-    # Issue #3673: the Worker's daemon did not answer the start's create or start
-    # in time, or a leftover container of the server could not be removed. No
-    # other command holds the id, so nothing promises the next start succeeds:
-    # it is a failure like any other and backs off, unlike BUSY.
+    # The Worker's daemon did not answer the start's create or start in time, or a
+    # leftover container of the server could not be removed. No other command holds the
+    # id, so nothing promises the next start succeeds: it is a failure like any other
+    # and backs off, unlike BUSY.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.RUNNING,
@@ -2230,13 +2182,12 @@ async def test_unavailable_start_feeds_backoff() -> None:
 
 
 async def test_a_leftover_the_worker_cannot_end_backs_off_with_growing_waits() -> None:
-    # Issue #3678: a container a failed start left behind that the Worker cannot
-    # end refuses every hydrate of the server, and each hydrate first spends up to
-    # a 70 s graceful stop on it. The refusal is the one the Worker emits for
-    # {HydrateTrigger, untracked_container} (the contract table, which the
-    # Worker's contract test drives through the real instancemanager). It counts
-    # toward the backoff, so the redispatches thin out exponentially instead of
-    # hitting the Worker every tick.
+    # A container a failed start left behind that the Worker cannot end refuses every
+    # hydrate of the server, and each hydrate first spends up to a 70 s graceful stop on
+    # it. The refusal is the one the Worker emits for {HydrateTrigger,
+    # untracked_container} (the contract table, which the Worker's contract test drives
+    # through the real instancemanager). It counts toward the backoff, so the
+    # redispatches thin out exponentially instead of hitting the Worker every tick.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.RUNNING,
@@ -2272,9 +2223,8 @@ async def test_a_leftover_the_worker_cannot_end_backs_off_with_growing_waits() -
 
 
 async def test_busy_hydrate_refusal_does_not_feed_backoff() -> None:
-    # The control for the test above: a hydrate refused because another command
-    # holds the id is contention, which clears on its own, so the next tick
-    # retries it (issue #3209).
+    # The control for the test above: a hydrate refused because another command holds
+    # the id is contention, which clears on its own, so the next tick retries it.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.RUNNING,
@@ -2298,8 +2248,8 @@ async def test_busy_hydrate_refusal_does_not_feed_backoff() -> None:
 
 
 async def test_busy_start_refusal_keeps_an_existing_backoff() -> None:
-    # Not counting a BUSY refusal is not the same as clearing: a crash-looping
-    # server's damping (#343) must survive a busy window.
+    # Not counting a BUSY refusal is not the same as clearing: a crash-looping server's
+    # damping must survive a busy window.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.RUNNING,
@@ -2348,10 +2298,9 @@ class _StopLandsDuringHydrate(FakeControlPlane):
 async def test_start_overtaken_by_a_stop_intent_is_skipped_quietly(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # A stop committed while the redispatched start hydrated (issue #3737): the
-    # start answers a transition conflict without sending the start. Nothing
-    # failed — the stop intent is newer and owns the row — so the tick neither
-    # counts a failure nor warns.
+    # A stop committed while the redispatched start hydrated: the start answers a
+    # transition conflict without sending the start. Nothing failed — the stop intent is
+    # newer and owns the row — so the tick neither counts a failure nor warns.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.RUNNING,
@@ -2373,8 +2322,8 @@ async def test_start_overtaken_by_a_stop_intent_is_skipped_quietly(
 async def test_placed_start_overtaken_by_a_stop_intent_is_skipped_quietly(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # The same race on the orphan placement path (issue #3737): the row is placed,
-    # and a stop commits while the placed start hydrates.
+    # The same race on the orphan placement path: the row is placed, and a stop commits
+    # while the placed start hydrates.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.RUNNING,
@@ -2418,11 +2367,11 @@ class _IntentFlipsAfterListing(FakeServerRepository):
 async def test_start_of_an_intent_stopped_after_listing_is_skipped_quietly(
     caplog: pytest.LogCaptureFixture, worker: WorkerId | None
 ) -> None:
-    # An operator stop withdraws the start intent after the tick listed the row
-    # and before the start action reads it: an unplaced intent (issue #3815), or
-    # one whose start this tick would re-send. The action's entry guard finds no
-    # running intent and sends nothing. Nothing failed: the stop owns the row, so
-    # the tick neither counts a failure nor warns.
+    # An operator stop withdraws the start intent after the tick listed the row and
+    # before the start action reads it: an unplaced intent, or one whose start this tick
+    # would re-send. The action's entry guard finds no running intent and sends nothing.
+    # Nothing failed: the stop owns the row, so the tick neither counts a failure nor
+    # warns.
     uow = FakeUnitOfWork(servers=_IntentFlipsAfterListing(DesiredState.STOPPED))
     server = _server(
         desired=DesiredState.RUNNING,
@@ -2453,10 +2402,9 @@ async def test_start_of_an_intent_stopped_after_listing_is_skipped_quietly(
 async def test_stop_side_action_refused_by_its_entry_guard_still_backs_off(
     caplog: pytest.LogCaptureFixture, observed: ObservedState, action: str
 ) -> None:
-    # The quiet skip above is kept to the two start actions (issue #3815). A
-    # stop-side action whose entry guard refuses the row, here because a start
-    # committed after the tick listed it, is still counted and logged like any
-    # other failed action.
+    # The quiet skip above is kept to the two start actions. A stop-side action whose
+    # entry guard refuses the row, here because a start committed after the tick listed
+    # it, is counted and logged like any other failed action.
     uow = FakeUnitOfWork(servers=_IntentFlipsAfterListing(DesiredState.RUNNING))
     server = _server(desired=DesiredState.STOPPED, observed=observed, worker=_WORKER)
     uow.servers.seed(server)
@@ -2515,22 +2463,20 @@ async def test_success_clears_backoff() -> None:
     clock = FakeClock(_NOW)
     reconciler = _reconciler(uow, cp, clock)
     await reconciler.tick()
-    # One redispatch_stop action: the stop plus its post-stop final snapshot (#846).
+    # One redispatch_stop action: the stop plus its post-stop final snapshot.
     assert [k for k, _, _ in cp.dispatched] == ["stop", "snapshot"]
     assert server.id not in reconciler._attempts
 
 
 async def test_crash_loop_start_backs_off_despite_successful_dispatch() -> None:
-    # A boot-crash server (#343): desired=running, observed=crashed, every start
-    # dispatch SUCCEEDS (the Worker launches the container) but the MC process dies
-    # again, so the row stays reconcilable across ticks. The successful dispatch
-    # must NOT clear the backoff; consecutive crash restarts must space out
-    # exponentially instead of re-starting at full cadence forever.
+    # A boot-crash server: desired=running, observed=crashed, every start dispatch
+    # SUCCEEDS (the Worker launches the container) but the MC process dies again, so the
+    # row stays reconcilable across ticks. The successful dispatch must NOT clear the
+    # backoff; consecutive crash restarts must space out exponentially.
     #
-    # The dispatch shape changed deliberately in #2442/#2477: the FIRST attempt's
-    # hydrate refreshes the held-working-set inventory, so every later retry sees the
-    # Worker holding a fresh working set and is command-only. Only the first attempt
-    # hydrates now. The subject here is the backoff, and it is unchanged.
+    # Only the FIRST attempt hydrates: its hydrate refreshes the held-working-set
+    # inventory, so every later retry sees the Worker holding a fresh working set and is
+    # command-only.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.RUNNING,
@@ -2565,11 +2511,11 @@ async def test_crash_loop_start_backs_off_despite_successful_dispatch() -> None:
 async def test_first_crash_restart_logs_info_and_repeat_logs_crash_looping_warning(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Issue #3402: a server that crashed ONCE is restarted by the reconciler; that
-    # first restart is routine recovery, not a loop, so it must log at INFO worded
-    # as a restart after a crash. Only a restart that follows an earlier counted
-    # failure — the backoff state already shows repetition — is "crash-looping" at
-    # WARNING. The backoff itself is armed both times (#343), unchanged.
+    # A server that crashed ONCE is restarted by the reconciler; that first restart is
+    # routine recovery, not a loop, so it must log at INFO worded as a restart after a
+    # crash. Only a restart that follows an earlier counted failure — the backoff state
+    # already shows repetition — is "crash-looping" at WARNING. The backoff itself is
+    # armed both times.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.RUNNING,
@@ -2612,8 +2558,6 @@ async def test_first_crash_restart_logs_info_and_repeat_logs_crash_looping_warni
         f"{server.id.value}; backing off"
     )
 
-
-# --- the crash's reason (issue #3281) -----------------------------------------
 
 # The start intent, then the crash the Worker reported for it.
 _INTENT_AT = _PAST_GRACE - dt.timedelta(minutes=5)
@@ -2687,9 +2631,9 @@ async def test_crash_the_worker_may_retry_is_restarted(
 
 @pytest.mark.parametrize("worker", [None, _WORKER], ids=["unassigned", "assigned"])
 async def test_a_server_marked_torn_is_not_started(worker: WorkerId | None) -> None:
-    # Issue #3204: a Worker holds the server's working set torn. It refuses the
-    # launch, and a placement elsewhere would boot the store's copy, so the
-    # reconciler leaves the server until a platform admin clears the mark.
+    # A Worker holds the server's working set torn. It refuses the launch, and a
+    # placement elsewhere would boot the store's copy, so the reconciler leaves the
+    # server until a platform admin clears the mark.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.RUNNING, observed=ObservedState.STOPPED, worker=worker
@@ -2741,10 +2685,10 @@ async def test_start_intent_newer_than_a_crash_not_retried_is_replayed() -> None
 async def test_crash_keeps_its_restart_rule_across_a_worker_disconnect(
     reason: CrashReason | None, restarted: bool
 ) -> None:
-    # Issue #3885: the disconnect, or the teardown of a graceful API restart,
-    # keeps the crash and its reason, so once the Worker is back the reconciler
-    # treats the server as it did before: a crash the Worker does not retry is
-    # held, any other is restarted on the same Worker.
+    # The disconnect, or the teardown of a graceful API restart, keeps the crash and its
+    # reason, so once the Worker is back the reconciler treats the server as before the
+    # disconnect: a crash the Worker does not retry is held, any other is restarted on
+    # the same Worker.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.RUNNING,
@@ -2780,11 +2724,10 @@ async def test_crash_keeps_its_restart_rule_across_a_worker_disconnect(
 
 
 async def test_crash_loop_flapping_through_starting_keeps_backoff_growing() -> None:
-    # Regression for the flap (#343 review): a boot-crash server cycles
-    # observed crashed -> starting -> crashed. While observed=starting it drops out
-    # of list_reconcilable. The backoff entry must NOT be erased during that absent
-    # window (the failure count must keep GROWING across cycles), otherwise damping
-    # collapses to ~one base step forever.
+    # A boot-crash server cycles observed crashed -> starting -> crashed. While
+    # observed=starting it drops out of list_reconcilable. The backoff entry must NOT be
+    # erased during that absent window (the failure count must keep GROWING across
+    # cycles), otherwise the damping would stay at about one base step.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.RUNNING,
@@ -2897,9 +2840,9 @@ async def test_deleted_server_backoff_entry_is_dropped_at_once() -> None:
 async def test_convergence_just_before_expiry_still_needs_a_full_settled_window() -> (
     None
 ):
-    # Review of #3557: the time expiry must not cut a settled run short. A row
-    # that converges just before its entry's expiry instant and crashes again
-    # inside the window still escalates instead of starting from the base.
+    # The time expiry must not cut a settled run short. A row that converges just before
+    # its entry's expiry instant and crashes again inside the window still escalates
+    # instead of starting from the base.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.RUNNING,
@@ -2952,11 +2895,11 @@ async def test_convergence_just_before_expiry_still_needs_a_full_settled_window(
 
 
 async def test_server_settled_for_its_backoff_starts_from_the_base_again() -> None:
-    # Issue #3303: a server that converges with no reconcile action of its own (a
-    # restart completing by itself, an operator's fix) must not carry its failure
-    # count into a later, unrelated divergence. Once ticks have read it settled for
-    # as long as the window its entry last applied, the entry is gone, so the next
-    # divergence's first failure arms the base backoff, not a doubled one.
+    # A server that converges with no reconcile action of its own (a restart completing
+    # by itself, an operator's fix) must not carry its failure count into a later,
+    # unrelated divergence. Once ticks have read it settled for as long as the window
+    # its entry last applied, the entry is gone, so the next divergence's first failure
+    # arms the base backoff, not a doubled one.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.RUNNING,
@@ -3005,10 +2948,10 @@ async def test_server_settled_for_its_backoff_starts_from_the_base_again() -> No
 
 
 async def test_crash_loop_seen_running_mid_cycle_still_escalates() -> None:
-    # Issue #3303 must not undo the crash-loop damping (#343) for a server that
-    # reaches running and crashes again sooner than its backoff: one tick reading it
-    # running is not enough to forgive the history, and the crash that follows
-    # breaks the settled run, so every cycle still doubles the window.
+    # A server that reaches running and crashes again sooner than its backoff keeps its
+    # crash-loop damping: one tick reading it running is not enough to forgive the
+    # history, and the crash that follows breaks the settled run, so every cycle still
+    # doubles the window.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.RUNNING,
@@ -3039,9 +2982,9 @@ async def test_crash_loop_seen_running_mid_cycle_still_escalates() -> None:
 
 
 async def test_settled_run_restarts_when_a_tick_reads_the_row_unsettled() -> None:
-    # Issue #3303: the settled time must be one unbroken run. A tick that reads the
-    # row unsettled in between (here: back in starting) starts the count over, so
-    # two short healthy spells do not add up to the window.
+    # The settled time must be one unbroken run. A tick that reads the row unsettled in
+    # between (here: back in starting) starts the count over, so two short healthy
+    # spells do not add up to the window.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.RUNNING,
@@ -3073,10 +3016,9 @@ async def test_settled_run_restarts_when_a_tick_reads_the_row_unsettled() -> Non
 
 
 async def test_released_stopped_server_forgets_its_backoff() -> None:
-    # Issue #3303, stop side: a stop that failed and was then converged elsewhere
-    # (an operator stop releasing the row) is settled once the row is unassigned and
-    # at rest; after the entry's window its history must not survive into the
-    # server's next divergence.
+    # A stop that failed and was then converged elsewhere (an operator stop releasing
+    # the row) is settled once the row is unassigned and at rest; after the entry's
+    # window its history must not survive into the server's next divergence.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.STOPPED,
@@ -3105,8 +3047,8 @@ async def test_released_stopped_server_forgets_its_backoff() -> None:
 
 
 async def test_persistent_start_failure_still_escalates() -> None:
-    # Issue #3303 must not reset a server that never converges: a start that keeps
-    # failing is re-read diverged every tick and its backoff keeps doubling.
+    # A server that never converges is never settled: a start that keeps failing is
+    # re-read diverged every tick and its backoff keeps doubling.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.RUNNING,
@@ -3152,8 +3094,8 @@ async def test_skipped_unsettled_row_keeps_its_backoff(
     connected: bool,
     fresh_report: bool,
 ) -> None:
-    # Issue #3303 clears an entry only for a row read converged. A row the tick
-    # merely skips, or does not list, has not settled, so its count must survive.
+    # A row the tick merely skips, or does not list, has not settled, so its count must
+    # survive.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.RUNNING,
@@ -3204,13 +3146,11 @@ async def test_unknown_observed_with_connected_worker_redispatches_start() -> No
 
 
 async def test_invalid_state_convergence_stops_reselecting_the_row() -> None:
-    # The API-restart self-heal (issue #213): desired=running, assigned,
-    # observed=unknown (Register carries no instance list, steady-state instances
-    # emit no events). The first post-grace tick redispatches start; the live
-    # Worker rejects the launch with INVALID_STATE, which redispatch_start records
-    # as observed=running. That convergence must take the row out of the
-    # reconcilable set so the NEXT tick dispatches nothing -- without the observed
-    # write no StatusChange ever arrives and the reconciler hot-loops forever.
+    # desired=running, assigned, observed=unknown while the Worker runs the server. The
+    # first post-grace tick redispatches start; the live Worker rejects the launch with
+    # INVALID_STATE, which redispatch_start records as observed=running. That
+    # convergence must take the row out of the reconcilable set so the NEXT tick
+    # dispatches nothing.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.RUNNING,
@@ -3241,14 +3181,13 @@ async def test_invalid_state_convergence_stops_reselecting_the_row() -> None:
 async def test_invalid_state_convergence_from_crashed_does_not_back_off(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Re-review regression (#343): desired=running, assigned, observed=CRASHED past
-    # grace. The redispatch succeeds via INVALID_STATE -- the Worker is already
-    # running the server and rejects the double-start, so redispatch_start records
-    # observed=running on its freshly-loaded entity. That server GENUINELY converged
-    # to running; it must NOT be miscounted as a crash. The post-dispatch crash check
-    # must read the entity the lifecycle returns (observed=running), not the stale
-    # list_reconcilable snapshot (still CRASHED) -- otherwise a spurious _record_failure
-    # fires and a false "crash-looping ... backing off" WARN is logged.
+    # desired=running, assigned, observed=CRASHED past grace. The redispatch succeeds
+    # via INVALID_STATE -- the Worker is already running the server and rejects the
+    # double-start, so redispatch_start records observed=running on its freshly-loaded
+    # entity. That server GENUINELY converged to running; it must NOT be miscounted as a
+    # crash. The post-dispatch crash check must read the entity the lifecycle returns
+    # (observed=running), not the stale list_reconcilable snapshot (still CRASHED) --
+    # otherwise it would arm a backoff and log a false crash restart.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.RUNNING,
@@ -3273,7 +3212,6 @@ async def test_invalid_state_convergence_from_crashed_does_not_back_off(
     # The convergence recorded observed=running; no backoff entry was created.
     assert uow.servers.by_id[server.id].observed_state is ObservedState.RUNNING
     assert server.id not in reconciler._attempts
-    # No spurious crash-looping warning.
     assert [r for r in caplog.records if r.levelno == logging.WARNING] == []
 
 
@@ -3281,13 +3219,12 @@ async def test_invalid_state_convergence_from_crashed_does_not_back_off(
 async def test_a_placement_whose_hydrate_finds_the_server_live_is_not_re_placed(
     observed: ObservedState,
 ) -> None:
-    # Issue #3865. An unplaced running intent is placed on worker A, which refuses
-    # the hydrate because it already runs an instance of the server. Placement does
-    # not know that, so releasing A would let the next placement put the server on
-    # worker B and start a second instance of the same world there. The tick keeps
-    # A, converges observed=running, and counts no failure: a row read crashed
-    # before it is not a crash loop. The next tick past grace and any backoff then
-    # has nothing to do.
+    # An unplaced running intent is placed on worker A, which refuses the hydrate
+    # because it already runs an instance of the server. Placement does not know that,
+    # so releasing A would let the next placement put the server on worker B and start a
+    # second instance of the same world there. The tick keeps A, converges
+    # observed=running, and counts no failure: a row read crashed before it is not a
+    # crash loop. The next tick past grace and any backoff then has nothing to do.
     worker_a, worker_b = WorkerId(uuid.uuid4()), WorkerId(uuid.uuid4())
     uow = FakeUnitOfWork()
     server = _server(desired=DesiredState.RUNNING, observed=observed, worker=None)
@@ -3317,12 +3254,12 @@ async def test_a_placement_whose_hydrate_finds_the_server_live_is_not_re_placed(
 
 
 async def test_a_failed_stop_of_a_server_kept_on_its_worker_is_sent_again() -> None:
-    # Issue #3865. A user start found the server already live on its Worker and
-    # kept it there. The operator's stop then fails to dispatch, leaving the stop
-    # intent on that Worker. The reconciler sends the stop again. It must not take
-    # the final snapshot and release the row, as it would for the row's earlier
-    # observed=stopped: no start was sent, so no record of one stands in the way,
-    # and the release would leave the instance running under no Worker.
+    # A user start found the server already live on its Worker and kept it there. The
+    # operator's stop then fails to dispatch, leaving the stop intent on that Worker.
+    # The reconciler sends the stop again. It must not take the final snapshot and
+    # release the row, as it would for the row's earlier observed=stopped: no start was
+    # sent, so no record of one stands in the way, and the release would leave the
+    # instance running under no Worker.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.STOPPED, observed=ObservedState.STOPPED, worker=None
@@ -3358,7 +3295,7 @@ async def test_a_failed_stop_of_a_server_kept_on_its_worker_is_sent_again() -> N
 
 
 # The hydrate refusals that leave an instance of the server on the placed Worker
-# possible (issue #3890), as the contract table names their Worker states.
+# possible, as the contract table names their Worker states.
 _HYDRATE_REFUSALS_KEEPING_THE_WORKER = [
     pytest.param("command_in_flight", id="busy-in-flight"),
     pytest.param("orphan_pending", id="busy-orphan"),
@@ -3378,12 +3315,12 @@ def _hydrate_refused(precondition: str) -> CommandOutcome:
 async def test_a_placement_whose_hydrate_may_meet_an_instance_retries_that_worker(
     precondition: str, entry: str
 ) -> None:
-    # Issue #3890. The reconciler's placement of an unplaced running intent, or a
-    # user start, places the server on worker A, which refuses the hydrate with
-    # an answer that leaves an instance of the server there possible. A is kept,
-    # so each tick past the grace and any backoff retries A, never worker B,
-    # which the next placement would pick. Once A's reservation, orphan,
-    # leftover or queue clears, the retry hydrates and starts the server on A.
+    # The reconciler's placement of an unplaced running intent, or a user start, places
+    # the server on worker A, which refuses the hydrate with an answer that leaves an
+    # instance of the server there possible. A is kept, so each tick past the grace and
+    # any backoff retries A, never worker B, which the next placement would pick. Once
+    # A's reservation, orphan, leftover or queue clears, the retry hydrates and starts
+    # the server on A.
     worker_a, worker_b = WorkerId(uuid.uuid4()), WorkerId(uuid.uuid4())
     uow = FakeUnitOfWork()
     server = _server(
@@ -3426,12 +3363,11 @@ async def test_a_placement_whose_hydrate_may_meet_an_instance_retries_that_worke
 async def test_a_kept_placement_whose_worker_disconnects_waits_for_the_release(
     precondition: str,
 ) -> None:
-    # Issue #3890. Worker A kept the server after refusing its hydrate, then its
-    # session ended. While A is gone the reconciler places the server nowhere
-    # else. What releases it is what releases any server of a Worker that does
-    # not come back (CONTROL_PLANE.md Section 4.4): an operator stop, which
-    # cannot reach A, and the release the reconciler then owes that stop. Only a
-    # start after that places the server on worker B.
+    # Worker A kept the server after refusing its hydrate, then its session ended. While
+    # A is gone the reconciler places the server nowhere else. What releases it is what
+    # releases any server of a Worker that does not come back (CONTROL_PLANE.md Section
+    # 4.4): an operator stop, which cannot reach A, and the release the reconciler then
+    # owes that stop. Only a start after that places the server on worker B.
     worker_a, worker_b = WorkerId(uuid.uuid4()), WorkerId(uuid.uuid4())
     uow = FakeUnitOfWork()
     server = _server(
@@ -3476,11 +3412,10 @@ async def test_a_kept_placement_whose_worker_disconnects_waits_for_the_release(
 async def test_a_kept_server_that_read_running_without_a_worker_is_retried(
     entry: str,
 ) -> None:
-    # Issue #3890. A row with no Worker can still read observed=running, which no
-    # Worker reports on any more (#3740). Kept on worker A after a refused
-    # hydrate, it would then read converged, and nothing would retry the start
-    # that was never sent. The keep records observed=unknown, so the reconciler
-    # retries the start on A once the grace lapses.
+    # A row with no Worker can still read observed=running, which no Worker reports on.
+    # Kept on worker A after a refused hydrate, it would then read converged, and
+    # nothing would retry the start that was never sent. The keep records
+    # observed=unknown, so the reconciler retries the start on A once the grace lapses.
     worker_a, worker_b = WorkerId(uuid.uuid4()), WorkerId(uuid.uuid4())
     uow = FakeUnitOfWork()
     server = _server(
@@ -3515,12 +3450,11 @@ async def test_a_kept_server_that_read_running_without_a_worker_is_retried(
 
 
 async def test_a_failed_stop_after_a_refused_hydrate_is_sent_again() -> None:
-    # Issue #3890. A user start kept the server on its Worker after a hydrate
-    # refused over a failed-stop orphan, which may still be running. The
-    # operator's stop then fails to dispatch. The reconciler sends the stop again.
-    # It must not take the final snapshot and release the row, as it would for
-    # the row's earlier observed=stopped: no start was sent, and the release
-    # would leave that orphan running under no Worker.
+    # A user start kept the server on its Worker after a hydrate refused over a
+    # failed-stop orphan, which may still be running. The operator's stop then fails to
+    # dispatch. The reconciler sends the stop again. It must not take the final snapshot
+    # and release the row, as it would for the row's earlier observed=stopped: no start
+    # was sent, and the release would leave that orphan running under no Worker.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.STOPPED, observed=ObservedState.STOPPED, worker=None
@@ -3550,9 +3484,6 @@ async def test_a_failed_stop_after_a_refused_hydrate_is_sent_again() -> None:
 
     assert cp.dispatched == [("stop", _WORKER, server.id)]
     assert uow.servers.by_id[server.id].assigned_worker_id == _WORKER
-
-
-# --- concurrent dispatch (#871) --------------------------------------------
 
 
 class _GatedControlPlane(FakeControlPlane):
@@ -3591,9 +3522,9 @@ class _GatedControlPlane(FakeControlPlane):
 def _concurrent_reconciler(
     repo: FakeServerRepository, cp: FakeControlPlane, clock: FakeClock
 ) -> RunReconcilerTick:
-    # Production gives every action its OWN UnitOfWork (#871); mirror that here by
-    # minting a fresh FakeUnitOfWork over the SHARED repository per factory call,
-    # the way each production UoW shares the one database.
+    # Production gives every action its OWN UnitOfWork; mirror that here by minting a
+    # fresh FakeUnitOfWork over the SHARED repository per factory call, the way each
+    # production UoW shares the one database.
     def fresh_uow() -> FakeUnitOfWork:
         return FakeUnitOfWork(servers=repo)
 
@@ -3630,10 +3561,10 @@ def _concurrent_reconciler(
 
 
 async def test_slow_actions_for_different_servers_run_concurrently() -> None:
-    # Two servers each owe a redispatch_stop; the control plane blocks every
-    # dispatch until BOTH have started. A serial tick could only ever have one
-    # dispatch in flight, so wait_all_started would time out. Reaching two
-    # in-flight dispatches proves the per-server actions ran concurrently (#871).
+    # Two servers each owe a redispatch_stop; the control plane blocks every dispatch
+    # until BOTH have started. A serial tick could only ever have one dispatch in
+    # flight, so wait_all_started would time out. Reaching two in-flight dispatches
+    # proves the per-server actions ran concurrently.
     repo = FakeServerRepository()
     for _ in range(2):
         repo.seed(
@@ -3652,7 +3583,7 @@ async def test_slow_actions_for_different_servers_run_concurrently() -> None:
     cp.release()
     await asyncio.wait_for(tick, timeout=2.0)
 
-    # Each server completed its stop (+ post-stop final snapshot, #846).
+    # Each server completed its stop (+ post-stop final snapshot).
     assert sorted(k for k, _, _ in cp.dispatched) == [
         "snapshot",
         "snapshot",
@@ -3687,10 +3618,10 @@ async def test_concurrency_is_capped() -> None:
 
 
 async def test_failure_in_one_action_does_not_poison_others() -> None:
-    # One server's start use case is wired with a UoW that raises mid-action; the
-    # other server's action uses an independent, healthy UoW. The failure must be
-    # contained: the healthy server converges and clears its backoff, the failing
-    # server backs off — neither leaks into the other (#871 failure isolation).
+    # One server's start use case is wired with a UoW that raises mid-action; the other
+    # server's action uses an independent, healthy UoW. The failure must be contained:
+    # the healthy server converges and clears its backoff, the failing server backs off
+    # — neither leaks into the other.
     repo = FakeServerRepository()
     healthy = _server(
         desired=DesiredState.RUNNING,
@@ -3764,9 +3695,9 @@ async def test_failure_in_one_action_does_not_poison_others() -> None:
 
 
 async def test_backoff_remains_per_server_under_concurrency() -> None:
-    # Two servers fail their actions in the same concurrent tick; each must get its
-    # OWN backoff entry at failures==1 — the in-memory map stays per-server correct
-    # despite the actions interleaving at awaits (#871).
+    # Two servers fail their actions in the same concurrent tick; each must get its OWN
+    # backoff entry at failures==1 — the in-memory map stays per-server correct despite
+    # the actions interleaving at awaits.
     repo = FakeServerRepository()
     a = _server(
         desired=DesiredState.STOPPED,
@@ -3839,12 +3770,9 @@ async def test_exception_escaping_consider_is_logged_and_tick_continues(
     )
 
 
-# --- stopped/unknown/assigned wedge recovery (issue #1599) -----------------
-
-
 async def test_stopped_unknown_assigned_connected_redispatches_stop() -> None:
-    # Issue #1599: (desired=stopped, observed=unknown, assigned) with the worker
-    # still connected -> redispatch the stop to converge.
+    # (desired=stopped, observed=unknown, assigned) with the worker connected ->
+    # redispatch the stop to converge.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.STOPPED,
@@ -3861,11 +3789,10 @@ async def test_stopped_unknown_assigned_connected_redispatches_stop() -> None:
 
 
 async def test_stopped_unknown_assigned_connected_server_not_found() -> None:
-    # Issue #1599: worker connected + SERVER_NOT_FOUND (the process already exited)
-    # -> converges to stopped and unassigns. Since issue #2448 that release takes the
-    # final snapshot first, exactly as the confirmed-stop and crashed-release legs
-    # do: the process is gone but the Worker's retained scratch still holds whatever
-    # the interrupted stop never captured.
+    # Worker connected + SERVER_NOT_FOUND (the process exited) -> converges to stopped
+    # and unassigns. That release takes the final snapshot first, exactly as the
+    # confirmed-stop and crashed-release legs do: the process is gone but the Worker's
+    # retained scratch may still hold whatever the interrupted stop never captured.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.STOPPED,
@@ -3887,8 +3814,8 @@ async def test_stopped_unknown_assigned_connected_server_not_found() -> None:
 async def test_stopped_unknown_assigned_disconnected_clears_assignment(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Issue #1599: (desired=stopped, observed=unknown, assigned) with the worker
-    # DISCONNECTED -> DB-only clear (no command dispatched), with WARNING log.
+    # (desired=stopped, observed=unknown, assigned) with the worker DISCONNECTED ->
+    # DB-only clear (no command dispatched), with WARNING log.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.STOPPED,
@@ -3927,19 +3854,15 @@ async def test_stopped_unknown_assigned_within_grace_is_skipped() -> None:
     assert uow.servers.by_id[server.id].assigned_worker_id == _WORKER
 
 
-# --- stopped/crashed/assigned wedge recovery (issue #2439) -----------------
-
-
 async def test_stopped_crashed_assigned_connected_snapshots_then_clears(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Issue #2439: a stop whose dispatch failed left (stopped, running, assigned)
-    # and the process then died on its own, so the worker reported crashed. The
-    # process is gone, so the owed work is the release half of the stop path: take
-    # the final snapshot the crash never got (the worker retains the scratch), then
-    # release the assignment. No second stop dispatch — the worker has already
-    # forgotten the crashed instance, so a stop would answer SERVER_NOT_FOUND and
-    # skip the snapshot, losing the crash-window world.
+    # A stop whose dispatch failed left (stopped, running, assigned) and the process
+    # then died on its own, so the worker reported crashed. The process is gone, so the
+    # owed work is the release half of the stop path: take the final snapshot the crash
+    # never got (the worker retains the scratch), then release the assignment. No second
+    # stop dispatch — the worker has forgotten the crashed instance, so a stop would
+    # answer SERVER_NOT_FOUND and reach the same release the long way round.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.STOPPED,
@@ -3957,9 +3880,9 @@ async def test_stopped_crashed_assigned_connected_snapshots_then_clears(
 
 
 async def test_stopped_crashed_assigned_disconnected_clears_without_snapshot() -> None:
-    # Issue #2439: the same wedge with the worker GONE — the snapshot cannot run,
-    # but the assignment must still be released (DB-only), exactly as the
-    # (stopped, stopped, assigned) arm does.
+    # The same row with the worker GONE — the snapshot cannot run, but the assignment
+    # must still be released (DB-only), exactly as the (stopped, stopped, assigned) arm
+    # does.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.STOPPED,
@@ -3975,9 +3898,9 @@ async def test_stopped_crashed_assigned_disconnected_clears_without_snapshot() -
 
 
 async def test_stopped_crashed_assigned_within_grace_is_skipped() -> None:
-    # Issue #2439: the recovery only fires past grace, like every other stop-side
-    # arm — a crash report arriving while a stop is still settling must not have
-    # its assignment yanked out from under the in-flight path.
+    # The recovery only fires past grace, like every other stop-side arm — a crash
+    # report arriving while a stop is still settling must not have its assignment yanked
+    # out from under the in-flight path.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.STOPPED,
@@ -3997,11 +3920,10 @@ async def test_stopped_crashed_assigned_within_grace_is_skipped() -> None:
 async def test_stopped_crashed_clear_is_not_counted_as_a_crash_loop(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Issue #2439: the post-dispatch crash check exists to damp a boot-crash LOOP
-    # under a start intent (#343). The stop-side release leaves observed=crashed
-    # standing (it is the truth: the process died), so that check must not fire
-    # here — it would log a false "crash-looping" WARN and arm a backoff for an
-    # action that fully succeeded.
+    # The post-dispatch crash check exists to damp a boot-crash LOOP under a start
+    # intent. The stop-side release leaves observed=crashed standing (it is the truth:
+    # the process died), so that check must not fire here — it would log a false crash
+    # restart and arm a backoff for an action that fully succeeded.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.STOPPED,
@@ -4023,15 +3945,11 @@ async def test_stopped_crashed_clear_is_not_counted_as_a_crash_loop(
     ]
 
 
-# --- stopped/stopping/assigned wedge recovery (issue #2452) ----------------
-
-
 async def test_stopped_stopping_assigned_connected_redispatches_stop() -> None:
-    # Issue #2452: a stop whose dispatch failed after the worker emitted stopping
-    # leaves (stopped, stopping, assigned) and NO terminal report ever follows —
-    # both of the worker's Stop failure paths restore the pre-stop state without
-    # emitting. With the worker connected the owed work is a real retry of the
-    # stop, which is also what retires the worker-side orphan record.
+    # A stop that failed after the worker emitted stopping leaves (stopped, stopping,
+    # assigned); the worker, which retries a stop it could not confirm, has not reported
+    # yet how it ended. With the worker connected the owed work is a real retry of the
+    # stop.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.STOPPED,
@@ -4049,10 +3967,10 @@ async def test_stopped_stopping_assigned_connected_redispatches_stop() -> None:
 
 
 async def test_stopped_stopping_assigned_disconnected_clears_assignment() -> None:
-    # Issue #2452: the same wedge with the worker GONE — there is nobody to retry
-    # the stop against, so release the assignment (DB-only) exactly as the
-    # observed=unknown arm does, converging observed to unknown so the released
-    # row is at rest rather than stranded at (stopped, stopping, unassigned).
+    # The same row with the worker GONE — there is nobody to retry the stop against, so
+    # release the assignment (DB-only) exactly as the observed=unknown arm does,
+    # converging observed to unknown so the released row is at rest rather than stranded
+    # at (stopped, stopping, unassigned).
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.STOPPED,
@@ -4073,10 +3991,9 @@ async def test_stopped_stopping_assigned_disconnected_clears_assignment() -> Non
 
 
 async def test_stopped_starting_assigned_is_not_reconcilable() -> None:
-    # Issue #2452: starting stays excluded from the stopped-intent arms. Unlike
-    # stopping, it is a genuine transient — the worker's launch settles into a
-    # terminal state whose report moves the row onto the (stopped, running) or
-    # (stopped, crashed) arm — so acting on it would race the in-flight launch.
+    # starting is excluded from the stopped-intent arms. Unlike stopping, it is a
+    # genuine transient — the worker's launch settles, and its report moves the row onto
+    # another arm — so acting on it would race the in-flight launch.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.STOPPED,
@@ -4091,8 +4008,6 @@ async def test_stopped_starting_assigned_is_not_reconcilable() -> None:
     assert uow.servers.by_id[server.id].assigned_worker_id == _WORKER
 
 
-# --- a full grace for each Worker after an API start (issue #3916) ---------
-#
 # The reconciler's first tick runs as the API starts, before any Worker has
 # registered with it, so every Worker reads disconnected then. Each stopped-intent
 # row a disconnected Worker's release covers is held until a full grace has passed
@@ -4228,8 +4143,6 @@ async def test_a_row_with_no_worker_is_placed_at_the_boot_tick() -> None:
     assert uow.servers.by_id[server.id].assigned_worker_id == _WORKER
 
 
-# --- a Worker that drops while its row is released (issue #3963) -----------
-#
 # A row routed on a connected Worker takes the final snapshot before its
 # release, or the stop first for a start that may still be launching. A Worker
 # whose session ends between Step A and Step B keeps its row, which then waits
@@ -4303,8 +4216,8 @@ async def test_a_worker_back_within_a_grace_of_its_drop_is_owed_its_row(
 class _SessionEndsAsStepAOpens(FakeUnitOfWork):
     """Ends the Worker's session as the release's first unit of work opens.
 
-    That is after the tick measured the row's grace on a connected Worker, and
-    before Step A reads the row (issue #3963).
+    That is after the tick measured the row's grace on a connected Worker, and before
+    Step A reads the row.
     """
 
     def __init__(self, cp: FakeControlPlane, servers: FakeServerRepository) -> None:
@@ -4429,9 +4342,9 @@ async def test_a_drop_after_an_unrecorded_stop_waits_the_full_grace_from_it(
 async def test_a_record_made_since_the_drop_keeps_the_short_grace(
     observed: ObservedState, after: int
 ) -> None:
-    # A release of a Worker already gone, whose write failed: an operator's at
-    # once, or the reconciler's after the full grace. The record is no older than
-    # the drop, so the short grace stands (issues #3441, #3963).
+    # A release of a Worker already gone, whose write failed: an operator's at once, or
+    # the reconciler's after the full grace. The record is no older than the drop, so
+    # the short grace stands.
     dropped = _NOW
     uow = FakeUnitOfWork()
     server = _stop_side_row(observed, since=_PAST_GRACE)
@@ -4451,15 +4364,12 @@ async def test_a_record_made_since_the_drop_keeps_the_short_grace(
     assert uow.servers.by_id[server.id].assigned_worker_id is None
 
 
-# --- a finished stop's failed write is recorded at its answer or start (#3981) ---
-#
-# The record of a finished stop whose write failed carries the instant the
-# Worker's answer was read (issue #4117), or, for an outcome that carries none
-# as here, the instant the write began, by which time the Worker had answered,
-# not the instant it raised. A Worker that drops while the write fails is then
-# newer than the record, so its row waits the full grace from the drop: the
-# stop's final snapshot was never sent, and the Worker may be back with the
-# working set.
+# The record of a finished stop whose write failed carries the instant the Worker's
+# answer was read, or, for an outcome that carries none as here, the instant the write
+# began, by which time the Worker had answered, not the instant it raised. A Worker that
+# drops while the write fails is then newer than the record, so its row waits the full
+# grace from the drop: the stop's final snapshot was never sent, and the Worker may be
+# back with the working set.
 
 
 class _SlowFailingWrite(FakeServerRepository):
@@ -4636,10 +4546,9 @@ class _WriteFailsOnce(FakeServerRepository):
 async def test_a_drop_after_the_answer_a_failed_write_follows_waits_the_full_grace(
     answer: str, write: str
 ) -> None:
-    # The record carries the instant its answer was read (issue #4117), so the
-    # #3981 window starts there: a Worker that drops after the stop's or the
-    # final snapshot's answer was read, and before the write that follows it
-    # fails, is newer than the record. The row waits the full grace from the
+    # The record carries the instant its answer was read, so a Worker that drops after
+    # the stop's or the final snapshot's answer was read, and before the write that
+    # follows it fails, is newer than the record. The row waits the full grace from the
     # drop, not the short one: the Worker may be back with the working set.
     clock = FakeClock(_NOW)
     cp = _DropsAfterItsAnswer(clock, answer)
@@ -4672,8 +4581,6 @@ async def test_a_drop_after_the_answer_a_failed_write_follows_waits_the_full_gra
     assert uow.servers.by_id[server.id].assigned_worker_id is None
 
 
-# --- one reading of a row's Worker per tick (issue #3981) -------------------
-#
 # The registry derives a heartbeat lapse from the wall clock at each read, so
 # two reads with no await between them can still disagree. The tick reads the
 # Worker once per row, and the grace and the action both use that reading.
@@ -4728,14 +4635,10 @@ async def test_a_lapse_after_the_tick_reads_the_worker_keeps_the_row(
     assert uow.servers.by_id[server.id].assigned_worker_id is None
 
 
-# --- Worker-reported unknown lands on existing arms (issue #2474) -----------
-#
-# SERVER_STATE_UNKNOWN joined the wire enum, so ``unknown`` now reaches a row from a
-# Worker's StatusChange and not only from the API's own disconnect inference. Three
-# wedges of the "no arm matches this shape" kind were fixed in this cycle (#1599,
-# #2439, #2452), so the landing is pinned rather than assumed. These tests derive the
-# observed state from the INGEST MAPPING itself, so they fail if that mapping ever
-# routes the wire value onto a different state.
+# A Worker can report ``unknown`` itself, so the state reaches a row from a StatusChange
+# and not only from the API's own disconnect inference. These tests derive the observed
+# state from the INGEST MAPPING itself, so they fail if that mapping ever routes the
+# wire value onto a different state.
 
 _WORKER_REPORTED_UNKNOWN = ObservedState(_STATE_BY_PROTO[pb.SERVER_STATE_UNKNOWN])
 
@@ -4759,8 +4662,8 @@ async def test_worker_reported_unknown_under_running_intent_redispatches_start()
 
 
 async def test_worker_reported_unknown_under_stopped_intent_redispatches_stop() -> None:
-    # desired=stopped, assigned, worker connected -> the #1599 arm claims it and
-    # retries the stop (then the post-stop final snapshot).
+    # desired=stopped, assigned, worker connected -> the stopped/unknown arm claims it
+    # and retries the stop (then the post-stop final snapshot).
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.STOPPED,
@@ -4776,9 +4679,9 @@ async def test_worker_reported_unknown_under_stopped_intent_redispatches_stop() 
 
 
 async def test_worker_reported_unknown_unassigned_is_at_rest_not_wedged() -> None:
-    # The terminal shape: nothing left to release and no intent to replay, so every
-    # stopped-intent arm (each requires an assignment) correctly passes. It must be
-    # SETTLED rather than inert — at rest, so a later start can re-place it.
+    # The terminal shape: nothing left to release and no intent to replay, so no
+    # stopped-intent arm claims it. It must be SETTLED rather than inert — at rest, so a
+    # later start can re-place it.
     uow = FakeUnitOfWork()
     server = _server(
         desired=DesiredState.STOPPED,
@@ -4793,8 +4696,6 @@ async def test_worker_reported_unknown_unassigned_is_at_rest_not_wedged() -> Non
     assert await uow.servers.list_reconcilable() == []
     assert uow.servers.by_id[server.id].is_at_rest()
 
-
-# --- a gone Worker's servers its teardown did not mark (issue #4130) -------
 
 _GONE = WorkerId(uuid.uuid4())
 
@@ -4937,10 +4838,9 @@ async def test_a_gone_workers_servers_already_unknown_are_left_alone(
 async def test_a_kept_server_leaves_the_next_tick_quiet(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Issue #4144: a server observed after the session's end is kept, and
-    # keeps its Worker selected. The tick that marks the Worker's other
-    # server says so at INFO; the next one changes nothing and says so once,
-    # at DEBUG.
+    # A server observed after the session's end is kept, and keeps its Worker selected.
+    # The tick that marks the Worker's other server says so at INFO; the next one
+    # changes nothing and says so once, at DEBUG.
     ended_at = _NOW - dt.timedelta(seconds=_HEARTBEAT_TIMEOUT)
     uow = FakeUnitOfWork()
     marked = _server(
@@ -5062,8 +4962,6 @@ async def test_a_failed_mark_is_logged_and_the_tick_goes_on(
     ] == [logging.WARNING]
 
 
-# --- a record carries the instant its answer was read (issues #4117, #4118) --
-#
 # A refused stop, and a finished stop whose write failed, are recorded for the
 # reconciler with the instant the API read the Worker's answer that settled
 # them, as the observed state converged from that answer is stamped. A Worker

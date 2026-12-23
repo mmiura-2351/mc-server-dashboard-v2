@@ -1,6 +1,5 @@
 """Adapters for the ``servers`` context.
 
-Concrete async-SQLAlchemy implementations of the ``domain`` repository and
-``UnitOfWork`` Ports. Bound to Ports only in the wiring module; never imported by
-``domain`` (ARCHITECTURE.md 2.1).
+Concrete implementations of the ``domain`` Ports. Never imported by ``domain`` or
+``application`` (ARCHITECTURE.md Section 2.1).
 """

@@ -1,11 +1,8 @@
-"""Endpoint tests for the grant router (Section 6.4, issue #71).
+"""Endpoint tests for the grant router (REQUIREMENTS.md Section 6.4).
 
 The HTTP boundary is exercised in-process via FastAPI's TestClient with the use
 cases and authorization Ports faked (NFR-TEST-1, no database). Verifies the
-two-layer gate (non-member -> 404, member-without-permission -> 403, authorized
-member -> 2xx) and the domain-error -> HTTP-code mapping (non-member target 404,
-duplicate grant 409, unknown resource type 422, invalid permission 422,
-cross-community / missing grant 404).
+two-layer gate and the domain-error -> HTTP-code mapping.
 """
 
 from __future__ import annotations
@@ -109,7 +106,7 @@ def _app(
     revoke_uc: _FakeUseCase | None = None,
 ) -> object:
     # Reuse the per-worker shared app; clear overrides on entry so a helper called
-    # twice in one test starts clean (the shared_app wrapper clears between tests).
+    # twice in one test starts clean.
     app = _shared_app
     app.dependency_overrides.clear()
     app.dependency_overrides[get_current_user] = lambda: make_user()
@@ -147,9 +144,6 @@ def _create_body(user: UserId) -> dict[str, object]:
         "resource_id": str(uuid.uuid4()),
         "permissions": ["server:start"],
     }
-
-
-# --- list -------------------------------------------------------------------
 
 
 def test_list_grants_authorized_returns_200() -> None:
@@ -190,9 +184,6 @@ def test_list_grants_without_permission_gets_403() -> None:
     client = _client(app)
     resp = client.get(f"/api/communities/{uuid.uuid4()}/grants")
     assert resp.status_code == 403
-
-
-# --- create -----------------------------------------------------------------
 
 
 def test_create_grant_authorized_returns_201() -> None:
@@ -248,8 +239,8 @@ def test_create_grant_nonexistent_resource_gets_404() -> None:
 
 
 def test_create_grant_in_a_concurrently_deleted_community_gets_the_gate_404() -> None:
-    # The community's deletion committed after the gate admitted the caller
-    # (#2967): the answer is the one the gate now gives, a non-member's 404.
+    # The community's deletion committed after the gate admitted the caller:
+    # the answer is the one the gate now gives, a non-member's 404.
     url = f"/api/communities/{uuid.uuid4()}/grants"
     body = _create_body(UserId(uuid.uuid4()))
     gate = _client(_app(member=False, allow=True, create_uc=_FakeUseCase())).post(
@@ -266,7 +257,7 @@ def test_create_grant_in_a_concurrently_deleted_community_gets_the_gate_404() ->
 
 
 def test_create_grant_whose_gate_was_revoked_meanwhile_gets_the_gate_403() -> None:
-    # grant:manage was revoked after the gate admitted the caller (#3245): the
+    # grant:manage was revoked after the gate admitted the caller: the
     # answer is the one the gate now gives.
     url = f"/api/communities/{uuid.uuid4()}/grants"
     body = _create_body(UserId(uuid.uuid4()))
@@ -343,9 +334,6 @@ def test_create_grant_ceiling_exceeded_returns_403() -> None:
     body = resp.json()
     assert body["reason"] == "permission_ceiling"
     assert body["permissions"] == ["server:start"]
-
-
-# --- revoke -----------------------------------------------------------------
 
 
 def test_revoke_grant_authorized_returns_204() -> None:

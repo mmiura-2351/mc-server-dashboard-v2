@@ -1,4 +1,4 @@
-"""A download whose store fails mid-body ends as an incomplete transfer (#3321).
+"""A download whose store fails mid-body ends as an incomplete transfer.
 
 Once the ``200`` and its headers are on the wire, only the framing can still tell
 a client that the body is not the whole file: a body short of its

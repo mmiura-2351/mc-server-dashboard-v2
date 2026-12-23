@@ -7,9 +7,9 @@ retry + cache wrapper and the offline-fixture tests compose over it):
 2. the per-version JSON carries ``downloads.server`` — the ``server.jar`` URL and
    its SHA-1.
 
-Only ``release`` versions are listed (snapshots are not offered at M1), from 1.2.5
-on: the releases before it have no ``downloads.server`` in their JSON (issue
-#4747). A version whose JSON has no ``downloads.server`` is treated as
+Only ``release`` versions are listed (snapshots are not offered), from 1.2.5
+on: the releases before it have no ``downloads.server`` in their JSON.
+A version whose JSON has no ``downloads.server`` is treated as
 unresolvable.
 """
 
@@ -36,7 +36,7 @@ from mc_server_dashboard_api.versions.domain.value_objects import (
 
 _MANIFEST_URL = "https://launchermeta.mojang.com/mc/game/version_manifest_v2.json"
 # The releases whose version document has no ``downloads.server``: Mojang publishes
-# no server JAR before 1.2.5, so no start can provision them (issue #4747).
+# no server JAR before 1.2.5, so no start can provision them.
 _NO_SERVER_DOWNLOAD = frozenset({"1.0", "1.1", "1.2.1", "1.2.2", "1.2.3", "1.2.4"})
 
 
@@ -53,7 +53,7 @@ class VanillaCatalog(VersionCatalog):
                 _MANIFEST_URL, validate=_release_ids
             )
         except FetchNotFoundError as exc:
-            # The listing itself is missing: the source is unusable (#4316).
+            # The listing itself is missing: the source is unusable.
             raise CatalogUnavailableError(str(exc)) from exc
         return [
             VersionRef(server_type=ServerType.VANILLA, version=version_id)
@@ -65,7 +65,7 @@ class VanillaCatalog(VersionCatalog):
         try:
             manifest = await self.fetcher.get_json(_MANIFEST_URL, validate=_release_ids)
         except FetchNotFoundError as exc:
-            # The listing itself is missing: the source is unusable (#4378).
+            # The listing itself is missing: the source is unusable.
             raise CatalogUnavailableError(str(exc)) from exc
         entry = next(
             (e for e in _versions(manifest) if str(e.get("id")) == version), None
@@ -107,8 +107,7 @@ def _release_ids(manifest: object) -> list[str]:
     """The ids of the releases the manifest lists, which are never none.
 
     No source ever lists nothing: a manifest with no listed release, empty or
-    with every entry filtered out, is refused, so it keeps the cache (#4392,
-    #4864).
+    with every entry filtered out, is refused, so it keeps the cache.
     """
 
     ids = [
@@ -134,7 +133,7 @@ def _server_download(detail: object) -> dict[str, Any] | None:
     if not isinstance(server, dict):
         return None
     # A url or hash that is not a non-empty string is a malformed answer, as in
-    # the listings (#4863, #4992).
+    # the listings.
     url, sha1 = server.get("url"), server.get("sha1")
     if not (isinstance(url, str) and url and isinstance(sha1, str) and sha1):
         return None

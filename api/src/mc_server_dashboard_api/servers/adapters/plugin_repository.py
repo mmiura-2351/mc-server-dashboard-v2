@@ -128,10 +128,10 @@ class SqlAlchemyPluginRepository(PluginRepository):
         ids = [server_id.value for server_id in server_ids]
         if not ids:
             return set()
-        # One query for every server in ``ids`` (issue #1555), rather than a
-        # list_for_server() per server, so the servers list response gate does not
-        # add a per-row query. Rows are grouped by server_id and classified with
-        # the same has_enabled_geyser() predicate list_for_server() callers use.
+        # One query for every server in ``ids``, rather than a list_for_server() per
+        # server, so the servers list response gate does not add a per-row query. Rows
+        # are grouped by server_id and classified with the same has_enabled_geyser()
+        # predicate list_for_server() callers use.
         stmt = select(ServerPluginModel).where(ServerPluginModel.server_id.in_(ids))
         rows = (await self._session.execute(stmt)).scalars().all()
         grouped: dict[uuid.UUID, list[ServerPlugin]] = {}
@@ -150,13 +150,13 @@ class SqlAlchemyPluginRepository(PluginRepository):
     async def get_by_rel_path(
         self, server_id: ServerId, rel_path: str
     ) -> ServerPlugin | None:
-        # Normalize the .disabled suffix so a clean path and its disabled variant
-        # share the same per-server slot (issue #1316): a disabled plugin still
-        # occupies its base filename and must block a same-named install. Prefer an
-        # exact-path match so the collision guards see the row actually at the
-        # queried path rather than its (self-excluded) suffix sibling. The suffix
-        # is read in any case (issue #4566), so the rows that start with the clean
-        # path are matched to the slot here rather than in SQL.
+        # Normalize the .disabled suffix so a clean path and its disabled variant share
+        # the same per-server slot: a disabled plugin still occupies its base filename
+        # and must block a same-named install. Prefer an exact-path match so the
+        # collision guards see the row actually at the queried path rather than its
+        # (self-excluded) suffix sibling. The suffix is read in any case, so the rows
+        # that start with the clean path are matched to the slot here rather than in
+        # SQL.
         clean = strip_disabled_suffix(rel_path)
         stmt = select(ServerPluginModel).where(
             ServerPluginModel.server_id == server_id.value,
@@ -202,9 +202,9 @@ class SqlAlchemyPluginRepository(PluginRepository):
             )
         )
         # The UPDATE executes -- and violates uq_server_plugin_server_rel --
-        # immediately, so a racer that took the target rel_path between the use
-        # case's collision pre-check and this write surfaces here rather than at
-        # the translating commit (issue #2612).
+        # immediately, so a racer that took the target rel_path between the use case's
+        # collision pre-check and this write surfaces here rather than at the
+        # translating commit.
         try:
             await self._session.execute(stmt)
         except IntegrityError as exc:

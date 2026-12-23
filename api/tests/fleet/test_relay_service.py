@@ -1,4 +1,4 @@
-"""In-process integration tests for the RelayService gRPC servicer (issue #956).
+"""In-process integration tests for the RelayService gRPC servicer.
 
 Starts a real grpc.aio server on an ephemeral localhost port and dials it with a
 real RelayService client, so the relay-to-API contract is exercised end to end
@@ -10,12 +10,12 @@ real RelayService client, so the relay-to-API contract is exercised end to end
   worker offline) / TUNNEL;
 - on TUNNEL a token is minted and a TunnelDial is dispatched to the assigned
   worker carrying the registered endpoint/CA;
-- ReportSessions persists start/end events through the SessionSink (issue #957);
-- Register closes orphaned sessions absent from the active set (issue #957).
+- ReportSessions persists start/end events through the SessionSink;
+- Register closes orphaned sessions absent from the active set.
 - Register reopens the running Bedrock tunnels for a registration they were not
   yet reopened for, and returns even when that fails.
 - a non-ASCII presented credential or token, or a configured credential with no
-  UTF-8 encoding, is rejected rather than raised (issue #3695).
+  UTF-8 encoding, is rejected rather than raised.
 """
 
 from __future__ import annotations
@@ -246,7 +246,7 @@ async def test_register_rejects_unencodable_configured_credential(
 ) -> None:
     # A configured credential with no UTF-8 encoding (a lone surrogate, as an
     # undecodable environment byte becomes) matches nothing: the call is
-    # rejected as unauthenticated rather than raised (issue #3695).
+    # rejected as unauthenticated rather than raised.
     harness, stub = await _make_harness(
         resolver=FakeResolver(), registry=registry, credential="\udcff"
     )
@@ -453,7 +453,7 @@ async def test_resolve_join_stopped_when_no_relay_registered(
 ) -> None:
     # The route is TUNNEL-eligible (running, online worker) but no relay has
     # registered its tunnel endpoint, so a TunnelDial would carry nothing — the
-    # servicer answers STOPPED rather than hanging (relay_server.py STOPPED arm).
+    # servicer answers STOPPED rather than hanging.
     _register_online_worker(registry)
     control_plane = ControlPlaneState()
     control_plane.open_session(WorkerId(_WORKER_ID), session=0)
@@ -479,7 +479,7 @@ async def test_resolve_join_stopped_when_worker_not_connected(
 ) -> None:
     # The worker is online in the registry (passes the liveness check) but has no
     # open outbound session, so dispatch raises WorkerNotConnectedError — the
-    # servicer answers STOPPED in-protocol (relay_server.py WorkerNotConnected arm).
+    # servicer answers STOPPED in-protocol.
     _register_online_worker(registry)
     registration = RelayRegistration()
     registration.set(endpoint="relay:25665", ca_pem="CA")
@@ -670,7 +670,7 @@ async def test_report_sessions_omits_blank_claimed_identity(
         assert sink.starts[0].username is None
         assert sink.starts[0].player_uuid is None
         # An unset proto source (SESSION_SOURCE_UNSPECIFIED, e.g. an older relay)
-        # maps to None — stored as the legacy/unspecified source (issue #1912).
+        # maps to None — stored as the legacy/unspecified source.
         assert sink.starts[0].source is None
     finally:
         await harness.stop()
@@ -680,7 +680,7 @@ async def test_report_sessions_maps_bedrock_source(
     registry: InMemoryWorkerRegistry,
 ) -> None:
     # A Bedrock flow-session (SESSION_SOURCE_BEDROCK) is threaded to the sink as
-    # "bedrock" so the history can label it honestly (issue #1912).
+    # "bedrock" so the history can label it honestly.
     sink = _RecordingSessionSink()
     harness, stub = await _make_harness(
         resolver=FakeResolver(), registry=registry, session_sink=sink
@@ -768,7 +768,7 @@ async def test_validate_bedrock_tunnel_rejects_non_ascii_token(
     registry: InMemoryWorkerRegistry,
 ) -> None:
     # The token is a proto string, so any UTF-8 reaches the compare; a non-ASCII
-    # one answers valid=false rather than failing the call (issue #3695).
+    # one answers valid=false rather than failing the call.
     table = BedrockTunnelTable()
     table.open(server_id=_SERVER_ID, bedrock_port=19132)
     harness, stub = await _make_harness(

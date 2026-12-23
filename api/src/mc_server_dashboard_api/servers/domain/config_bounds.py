@@ -8,21 +8,19 @@ standard-library-only checks before staging:
 - a serialized-size ceiling (:data:`MAX_CONFIG_BYTES`), generous for any real
   server configuration but small enough that the column cannot be abused as bulk
   storage. It is measured so that a server's export imports again on any
-  deployment (issue #5082, :func:`check_config_size`): with each number as its
-  ``jsonb`` column reads it back, and with the memory limit counted at its
-  widest, present or not, as an import may add this deployment's default to a
-  config or drop a value this deployment refuses;
+  deployment (:func:`check_config_size`): with each number as its ``jsonb`` column reads
+  it back, and with the memory limit counted at its widest, present or not, as an import
+  may add this deployment's default to a config or drop a value this deployment refuses;
 - a shape sanity rule: the top level must be a JSON object, and the structure may
   not nest deeper than :data:`MAX_CONFIG_DEPTH` — a flat-ish settings blob never
   approaches that, while a pathologically nested payload is rejected — and every
   number must be finite: ``NaN`` and ``Infinity``, and a number too large for a
-  float such as ``1e999``, are no JSON value the column stores (issue #4521);
+  float such as ``1e999``, are no JSON value the column stores;
 - a no-null rule: a JSON ``null`` is never a meaningful ``server.properties``-style
-  value, and a null value is the shape that enabled the key-presence smuggle fixed
-  in PR #148, so any ``null`` (at any depth) is rejected.
+  value, so any ``null`` (at any depth) is rejected.
 
 Every string handed in has a UTF-8 encoding: the request rule refuses a lone
-surrogate in any request string before a route runs (issue #4520).
+surrogate in any request string before a route runs.
 
 Pure (no I/O, no framework types) so the bound is deterministic and unit-testable
 in isolation (TESTING.md Section 4). The edge maps the errors to a typed 422.
@@ -50,7 +48,7 @@ MAX_CONFIG_BYTES = 64 * 1024
 MAX_CONFIG_DEPTH = 8
 
 # The digits the memory limit is counted at, at the least: the built-in 1 TiB
-# ceiling's 7, which hold every default under 10,000,000 MiB (issue #5082).
+# ceiling's 7, which hold every default under 10,000,000 MiB.
 _WIDEST_MEMORY_LIMIT_DIGITS = len(str(MEMORY_LIMIT_CEILING_MB))
 
 
@@ -92,7 +90,7 @@ def validate_config(config: Any) -> dict[str, Any]:
 def check_config_size(config: dict[str, Any]) -> None:
     """Raise :class:`ConfigTooLargeError` when ``config``, as its ``jsonb``
     column reads it back and with its memory limit at its widest, is past
-    :data:`MAX_CONFIG_BYTES` (issue #5082).
+    :data:`MAX_CONFIG_BYTES`.
 
     ``config`` holds only finite numbers (:func:`validate_config`).
     """
