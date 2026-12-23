@@ -71,6 +71,7 @@ from mc_server_dashboard_api.archive_member import (
     GzipReader,
     HeaderCheckedTarInfo,
     is_canonical_name,
+    traversal_reason,
     without_tar_root_prefix,
 )
 from mc_server_dashboard_api.member_name import key_bytes
@@ -4906,8 +4907,11 @@ def _ingest_member_filter(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo
     """:func:`_plain_member_filter` on the member read without the tar root
     prefix; the ``./`` root entry itself is skipped.
 
-    A member the member-name rule refuses (:func:`member_name_reason`) is
-    refused first, as the Worker packs none: past its
+    A member at an absolute or ``..`` name (:func:`traversal_reason`) is refused
+    first, as the object ingest refuses one: ``data`` would take a ``..`` that
+    stays inside ``dest`` and extract the member under another name. So is a
+    member the member-name rule refuses (:func:`member_name_reason`), as the
+    Worker packs none: past its
     depth, ``tarfile`` creates a member's missing parents with the recursive
     ``os.makedirs``, which raises ``RecursionError`` about 1,000 levels down.
     """
@@ -4915,7 +4919,7 @@ def _ingest_member_filter(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo
     plain = without_tar_root_prefix(member)
     if plain is None:
         return None
-    if (reason := member_name_reason(plain)) is not None:
+    if (reason := traversal_reason(plain) or member_name_reason(plain)) is not None:
         raise tarfile.FilterError(f"{plain.name!r} {reason}")
     return _plain_member_filter(plain, dest)
 
