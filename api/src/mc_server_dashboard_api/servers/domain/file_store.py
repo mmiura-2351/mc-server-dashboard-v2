@@ -301,8 +301,8 @@ class FileStore(abc.ABC):
     ) -> None:
         """Rename/move a directory within ``current/``.
 
-        Atomic on fs; a copy then a delete of each object on object storage, which is
-        not.
+        Atomic on fs. Not atomic on object storage, which copies every object and
+        then deletes the originals.
 
         No per-file version capture (the Storage Port contract); whole-subtree
         recovery is the backups' job. Raises :class:`ServerFileNotFoundError`
