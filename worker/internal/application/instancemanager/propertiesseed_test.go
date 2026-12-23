@@ -68,8 +68,8 @@ func describeProperties(dir string) string {
 	return string(content)
 }
 
-// markerOnlyScratch makes the working set a 204 hydrate leaves: the generation
-// marker and nothing else.
+// markerOnlyScratch makes the working set a 204 hydrate leaves where no dir was
+// before it: the generation marker and nothing else.
 func markerOnlyScratch(t *testing.T, m *Manager, serverID string) string {
 	t.Helper()
 	dir := filepath.Join(m.scratchDir, serverID)
