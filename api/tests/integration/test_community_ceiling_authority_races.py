@@ -838,7 +838,8 @@ class _DeletePidServersUnitOfWork(ServersUnitOfWork):
     :class:`DeleteServer` enters its unit of work four times (a community check before
     its lifecycle lock, an at-rest check, the deletion mark, then the deleting
     transaction). The pid is read at the third entry; the fourth, the one a lock would
-    block, runs on the same pooled connection.
+    block, gets the same pooled connection unless ``await_settled`` polls before it
+    starts.
     """
 
     def __init__(
