@@ -1,28 +1,24 @@
-"""Pure validation for the per-server memory limit (per-server resources, #705).
+"""Pure validation for the per-server memory limit (per-server resources).
 
 Standard-library only, no I/O — kept here so the validation is deterministic and
 unit-testable in isolation (TESTING.md Section 4), mirroring the snapshot-cadence
-and backup-schedule config-key validators.
+validator.
 
-This is the data-model + API foundation for epic #704 sub-issue 1: a single knob,
-a per-server memory **limit** (the container/process ceiling), stored on the
-``Server`` config blob (DATABASE.md Section 7: a per-server resource value is
-config, not a dedicated column — the ``resolved_jar_sha256`` precedent). The
-control-plane/worker wiring that derives ``-Xmx`` from it and enforces it lives in
-later sub-issues (#706+) and does not touch this module.
+The per-server memory **limit** is the container ceiling, stored on the ``Server``
+config blob (DATABASE.md Section 7: it is config, not a dedicated column). The Worker
+derives ``-Xmx`` from it, and its container driver enforces it.
 
 **Unit: mebibytes (MiB).** The key name carries the unit (``memory_limit_mb``);
 MiB is the natural granularity for a container/cgroup memory ceiling.
 
 **Default: unset.** An absent key means "no limit of its own". The server then
-runs under the operator's ``memory_limit.max_mb`` when one is set (issue #4772,
-:func:`effective_memory_limit_mb`), and with no limit otherwise — the worker driver
-then picks a proportionate default via its ``InstanceSpec.MemoryLimitMB == 0``
-path. A stored limit above a later-lowered ``max_mb`` runs at ``max_mb`` (issue
-#5042). The key is never retro-written.
+runs under the operator's ``memory_limit.max_mb`` when one is set
+(:func:`effective_memory_limit_mb`), and with no limit otherwise: the container is then
+unconstrained and the JVM keeps its default heap. A stored limit above a later-lowered
+``max_mb`` runs at ``max_mb``. The key is never retro-written.
 
-**Range.** Validation here is only the value's shape/range, not host capacity
-(that is the deferred placement sub-issue #710).
+**Range.** Validation here is only the value's shape/range, not host capacity, which
+placement judges (``fleet.domain.placement``).
 """
 
 from __future__ import annotations
@@ -34,22 +30,20 @@ from mc_server_dashboard_api.servers.domain.errors import (
 )
 
 # The key under which a per-server memory limit (in mebibytes) lives on the Server
-# config blob (DATABASE.md Section 7: the limit is config, not a dedicated column —
-# the ``resolved_jar_sha256`` reserved-key precedent).
+# config blob (DATABASE.md Section 7: the limit is config, not a dedicated column).
 MEMORY_LIMIT_CONFIG_KEY = "memory_limit_mb"
 
 # The smallest limit a server may declare, in MiB. A Minecraft server needs real
 # heap plus JVM off-heap/native overhead to start at all; 512 MiB is the smallest
 # ceiling under which a small vanilla server can run with a modest heap. Below it
 # the JVM cannot start usefully, so a sub-floor value is a misconfiguration, not a
-# valid request. (The floor is on the *limit*; the derived ``-Xmx`` sits safely
-# below it — that derivation is #706, not here.)
+# valid request. (The floor is on the *limit*; the Worker derives a smaller ``-Xmx``
+# from it.)
 MEMORY_LIMIT_FLOOR_MB = 512
 
-# The largest limit a server may declare, in MiB (1 TiB). This is not a capacity
-# check (host capacity is the deferred placement sub-issue #710) — it only rejects
-# absurd values (a fat-fingered byte/MiB confusion) that are plainly a typo rather
-# than an intent.
+# The largest limit a server may declare, in MiB (1 TiB). This is not a host-capacity
+# check: it only rejects absurd values (a fat-fingered byte/MiB confusion) that are
+# plainly a typo rather than an intent.
 MEMORY_LIMIT_CEILING_MB = 1024 * 1024
 
 
@@ -64,9 +58,8 @@ def memory_limit_from_config(
     rejected) within ``[MEMORY_LIMIT_FLOOR_MB, ceiling_mb]``; anything else
     raises :class:`InvalidMemoryLimitError`.
 
-    ``ceiling_mb`` overrides the hardcoded 1 TiB ceiling when set (issue #1069:
-    operator-configurable ``MAX_MEMORY_LIMIT_MB``). ``None`` preserves the
-    default ceiling.
+    ``ceiling_mb``, the operator's ``memory_limit.max_mb``, replaces the built-in 1 TiB
+    ceiling when set. ``None`` keeps the built-in one.
     """
 
     effective_ceiling = (
@@ -86,7 +79,7 @@ def effective_memory_limit_mb(
     config: dict[str, Any],
     max_mb: int | None,
 ) -> int | None:
-    """The memory limit (MiB) a server runs under (issues #4772, #5042).
+    """The memory limit (MiB) a server runs under.
 
     The server's own ``memory_limit_mb`` when its config carries one, else the
     operator's ``memory_limit.max_mb``: a blank limit means the ceiling, not "no

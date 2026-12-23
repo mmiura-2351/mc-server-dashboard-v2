@@ -1,4 +1,4 @@
-"""HTTP edge for the general scheduler's CRUD surface (epic #649, issue #1837).
+"""HTTP edge for the general scheduler's CRUD surface.
 
 Routes live under ``/communities/{community_id}/servers/{server_id}/schedules``
 (+ ``/{schedule_id}`` and ``/{schedule_id}/runs``). A schedule is a per-server
@@ -17,7 +17,7 @@ and a denied permission is a 403 carrying the missing code in the ``permission``
 member.
 
 **Authorization is write-time only (deliberate).** The gate is checked when a
-schedule is created or edited; the runner (#1838) later executes each occurrence
+schedule is created or edited; the runner later executes each occurrence
 as the *system*. Revoking a member's permission does not stop schedules they
 already created — a caller holding ``schedule:manage`` plus the schedule's action
 permission must disable or delete them (disable and delete are writes, so the
@@ -599,7 +599,7 @@ async def _record(
     )
 
 
-# Each validation family maps to a distinct 422 reason (issue #1837). The
+# Each validation family maps to a distinct 422 reason. The
 # subclasses are checked most-specific first; the base ``InvalidScheduleError`` is
 # the catch-all for any entity-state invariant not covered above.
 _SCHEDULE_422_REASONS: tuple[tuple[type[InvalidScheduleError], str], ...] = (
@@ -628,13 +628,14 @@ def _conflict(reason: str) -> ProblemException:
 
 def _forbidden(permission: str) -> ProblemException:
     # The two-layer write gate denied a specific permission; carry its code in the
-    # ``permission`` member so the Web UI can name what is missing (#425/#555).
+    # ``permission`` member so the Web UI can name what is missing.
     return problem(
         status.HTTP_403_FORBIDDEN, "forbidden", extensions={"permission": permission}
     )
 
 
 def _not_found() -> ProblemException:
-    # No-existence-signal posture (Section 6.4): a server/schedule outside this
-    # community (or on another server) 404s the same as a wholly unknown one.
+    # No-existence-signal posture (REQUIREMENTS.md Section 6.4): a server/schedule
+    # outside this community (or on another server) 404s the same as a wholly unknown
+    # one.
     return problem(status.HTTP_404_NOT_FOUND, "not_found")
