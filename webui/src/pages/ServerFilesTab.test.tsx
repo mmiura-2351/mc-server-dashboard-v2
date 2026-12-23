@@ -4311,6 +4311,153 @@ describe("ServerFilesTab multi-select", () => {
       screen.queryByText(t("files.selectedCount", { count: 1 })),
     ).not.toBeInTheDocument();
   });
+
+  // With a.txt, b.txt and c.txt checked, a.txt goes, and leaves the
+  // selection. The Delete key's delete of b.txt fails after a.txt's: b.txt
+  // stays checked, unless its failure may have landed, and so does c.txt,
+  // which the Delete key never sent.
+  const rowMenuOfA = (item: keyof typeof en) => {
+    fireEvent.contextMenu(
+      screen
+        .getByRole("checkbox", { name: "a.txt" })
+        .closest("li") as HTMLElement,
+      { clientX: 100, clientY: 200 },
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: t(item) }));
+  };
+  const click = (name: keyof typeof en) =>
+    fireEvent.click(
+      screen.getAllByRole("button", { name: t(name) }).at(-1) as HTMLElement,
+    );
+  const deleteKey = () => {
+    fireEvent.keyDown(document, { key: "Delete" });
+    click("files.delete.confirm");
+  };
+  const failed = new ApiError(500, {});
+  const mayHaveLanded = new ApiError(503, { reason: "storage_unavailable" });
+  it.each<[string, () => unknown, ApiError, string[]]>([
+    [
+      "a row delete",
+      () => {
+        rowMenuOfA("files.contextMenu.delete");
+        click("files.delete.confirm");
+      },
+      failed,
+      ["b.txt", "c.txt"],
+    ],
+    [
+      "the viewer's Delete",
+      async () => {
+        fireEvent.click(screen.getByText(/a\.txt/));
+        const viewer = within(
+          (await screen.findByLabelText(t("files.editorLabel"))).closest(
+            ".file-viewer",
+          ) as HTMLElement,
+        );
+        fireEvent.click(
+          viewer.getByRole("button", { name: t("files.delete") }),
+        );
+        click("files.delete.confirm");
+      },
+      failed,
+      ["b.txt", "c.txt"],
+    ],
+    [
+      "a rename",
+      () => {
+        rowMenuOfA("files.contextMenu.rename");
+        fireEvent.change(screen.getByLabelText(t("files.newName")), {
+          target: { value: "z.txt" },
+        });
+        click("files.rename");
+      },
+      failed,
+      ["b.txt", "c.txt"],
+    ],
+    ["the Delete key", deleteKey, failed, ["b.txt", "c.txt"]],
+    [
+      "the Delete key, b.txt's delete maybe landing,",
+      deleteKey,
+      mayHaveLanded,
+      ["c.txt"],
+    ],
+  ])(
+    "drops a path from the selection when %s takes it",
+    async (_name, take, bError, checked) => {
+      mockApi.get.mockImplementation((url: string) => {
+        if (!url.includes("/files?path=")) return Promise.resolve(server());
+        if (!url.includes("list=")) {
+          return Promise.resolve({
+            path: "a.txt",
+            content_base64: encodeUtf8Base64("text"),
+          });
+        }
+        return Promise.resolve(
+          listing([
+            { name: "a.txt", kind: "file" },
+            { name: "b.txt", kind: "file" },
+            { name: "c.txt", kind: "file" },
+          ]),
+        );
+      });
+      mockApi.delete.mockImplementation((url: string) =>
+        url.endsWith("b.txt")
+          ? Promise.reject(bError)
+          : Promise.resolve(undefined),
+      );
+      mockApi.post.mockResolvedValue(undefined);
+      renderPage();
+      await openFiles();
+      for (const name of ["a.txt", "b.txt", "c.txt"]) {
+        fireEvent.click(await screen.findByRole("checkbox", { name }));
+      }
+      await take();
+
+      await waitFor(() =>
+        expect(
+          document.querySelector(".files-selected-count")?.textContent,
+        ).toBe(t("files.selectedCount", { count: checked.length })),
+      );
+      for (const name of ["a.txt", "b.txt", "c.txt"]) {
+        expect(
+          (screen.getByRole("checkbox", { name }) as HTMLInputElement).checked,
+          name,
+        ).toBe(checked.includes(name));
+      }
+    },
+  );
+
+  it("keeps a path in the selection when a rename leaves its name as it was", async () => {
+    mockApi.get.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.includes("/files?path=")
+          ? listing([
+              { name: "a.txt", kind: "file" },
+              { name: "b.txt", kind: "file" },
+            ])
+          : server(),
+      ),
+    );
+    mockApi.post.mockResolvedValue(undefined);
+    renderPage();
+    await openFiles();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "a.txt" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "b.txt" }));
+    rowMenuOfA("files.contextMenu.rename");
+    click("files.rename");
+
+    await waitFor(() =>
+      expect(mockApi.post).toHaveBeenCalledWith(
+        expect.stringContaining("/files/rename"),
+        { body: JSON.stringify({ from: "a.txt", to: "a.txt" }) },
+      ),
+    );
+    await screen.findByText(t("files.renamed"));
+    expect(document.querySelector(".files-selected-count")?.textContent).toBe(
+      t("files.selectedCount", { count: 2 }),
+    );
+    expect(screen.getByRole("checkbox", { name: "a.txt" })).toBeChecked();
+  });
 });
 
 describe("ServerFilesTab bulk operations", () => {
