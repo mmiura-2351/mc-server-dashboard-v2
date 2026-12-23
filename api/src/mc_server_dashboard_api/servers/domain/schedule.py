@@ -1,4 +1,4 @@
-"""Domain model for the general scheduler (epic #649, issue #1835).
+"""Domain model for the general scheduler.
 
 A :class:`Schedule` is a per-server recurring action (DATABASE.md's ``schedule``
 table): run a console command, start/stop/restart the server, or take a backup,
@@ -6,12 +6,12 @@ on a cron expression XOR a fixed interval (:class:`Cadence`), in a per-schedule
 IANA timezone. A :class:`ScheduleRun` records one execution outcome (the
 ``schedule_run`` table).
 
-Standard-library only, no I/O and no clock (TESTING.md Section 4). Cron *syntax*
-and cron next-occurrence math need a cron engine, so they live behind the
-:class:`~.next_run_calculator.NextRunCalculator` Port (cronsim, adapters only);
-interval next-occurrence math is pure and lives here, with a deterministic
-per-schedule jitter so schedules sharing an interval do not fire in lockstep
-(the :mod:`.snapshot_cadence` thundering-herd pattern).
+No I/O and no clock (TESTING.md Section 4). Cron *syntax* and cron next-occurrence math
+need a cron engine, so they live behind the
+:class:`~.next_run_calculator.NextRunCalculator` Port (cronsim, adapters only); interval
+next-occurrence math is pure and lives here, with a deterministic per-schedule jitter so
+schedules sharing an interval do not fire in lockstep (the :mod:`.snapshot_cadence`
+thundering-herd pattern).
 """
 
 from __future__ import annotations
@@ -38,42 +38,38 @@ from mc_server_dashboard_api.servers.domain.value_objects import ServerId
 
 DEFAULT_TIMEZONE = "UTC"
 
-# Warning-step bounds for stop/restart payloads (owner-confirmed, epic #649):
-# at most five steps, each a positive whole-minute offset of at most two hours.
+# Warning-step bounds for stop/restart payloads: at most five steps, each a positive
+# whole-minute offset of at most two hours.
 MAX_WARNING_STEPS = 5
 MAX_WARNING_OFFSET_MINUTES = 120
 
 # A warning step is broadcast as the console line ``say <message>``, so its
-# message may fill what that prefix leaves of the console line (issue #3363). The
+# message may fill what that prefix leaves of the console line. The
 # HTTP schema holds a new message to it; the entity does not, because a row
 # written before the bound existed must still load — its broadcast is refused
 # when it runs instead (``SendServerCommand``).
 WARNING_COMMAND_PREFIX = "say "
 MAX_WARNING_MESSAGE_BYTES = MAX_CONSOLE_LINE_BYTES - len(WARNING_COMMAND_PREFIX)
 
-# The interval-cadence floor (issue #1838 review): one minute, matching cron's
-# granularity (the other cadence form cannot go finer either). A sub-minute
-# interval would also undercut the runner's tick resolution and its fixed
-# late-run staleness gate, so occurrences could be judged stale before the loop
-# ever saw them. Validated here as the single source of truth; the CRUD layer
-# surfaces it as a 422 automatically.
+# The interval-cadence floor: one minute, matching cron's granularity (the other cadence
+# form cannot go finer either). A sub-minute interval would also undercut the runner's
+# tick resolution and its fixed late-run staleness gate, so occurrences could be judged
+# stale before the loop ever saw them.
 MIN_INTERVAL_SECONDS = 60
 
-# The interval-cadence ceiling (issue #4521): the largest value of the
+# The interval-cadence ceiling: the largest value of the
 # ``interval_seconds`` column, a PostgreSQL ``integer`` (about 68 years). The
 # HTTP schema holds a new interval to it; a stored one cannot exceed it. At it,
 # preview's five occurrences stay inside ``datetime``'s range.
 MAX_INTERVAL_SECONDS = 2**31 - 1
 
-# The cron-expression ceiling, in characters (issue #5095). Parsing a cron runs
-# on the event loop, and a 1 MiB one held it about 0.5 s. An expression that
-# names each value of each field once, in its longest spelling (every minute,
-# hour and day, ``L`` and ``LW``, the month names, and every weekday, ``#`` and
-# ``L`` form), is 627 characters; only one that repeats a value or pads it with
-# zeros is longer. At this bound a parse takes about 0.3 ms. The HTTP schema
-# holds a new cron to it, and so does a create from an import's descriptor
-# (``new_schedule``); the entity does not, so a row written before the bound
-# still loads.
+# The cron-expression ceiling, in characters. Parsing a cron runs on the event loop, and
+# a long one would hold it. An expression that names each value of each field once, in
+# its longest spelling (every minute, hour and day, ``L`` and ``LW``, the month names,
+# and every weekday, ``#`` and ``L`` form), is 627 characters; only one that repeats a
+# value or pads it with zeros is longer. The HTTP schema holds a new cron to it, and so
+# does a create from an import's descriptor (``new_schedule``); the entity does not, so
+# a row written before the bound still loads.
 MAX_CRON_LENGTH = 1024
 
 # The interval jitter is at most this fraction of the interval, so it staggers
@@ -183,7 +179,7 @@ class Cadence:
 
 @dataclass(frozen=True)
 class WarningStep:
-    """One pre-action player warning for a stop/restart schedule (issue #1839).
+    """One pre-action player warning for a stop/restart schedule.
 
     Broadcast as a fixed ``say <message>`` ``offset_minutes`` before the main
     action fires. Offsets are positive whole minutes of at most
@@ -216,7 +212,7 @@ class Schedule:
 
     The per-action payload is carried as typed fields — ``command`` (the console
     line, ``COMMAND`` only), ``warning_steps`` (``STOP`` / ``RESTART`` only,
-    optional) and ``only_when_running`` (``BACKUP`` only, issue #2236) — and
+    optional) and ``only_when_running`` (``BACKUP`` only) — and
     serialized into the ``payload`` jsonb column by the repository adapter.
     ``only_when_running`` is a ``bool`` exactly for a backup schedule (``None``
     defaults it to ``True``: a backup schedule skips an occurrence that finds
@@ -310,8 +306,8 @@ class ScheduleRun:
 def require_name_fits(name: str) -> None:
     """Refuse a sent name longer than :data:`MAX_NAME_LENGTH` once trimmed.
 
-    A create and a rename check the name they send, as a server's is checked
-    (issue #4521). :class:`Schedule` does not, so a row stored before the bound
+    A create and a rename check the name they send, as a server's is checked.
+    :class:`Schedule` does not, so a row stored before the bound
     still loads.
     """
 

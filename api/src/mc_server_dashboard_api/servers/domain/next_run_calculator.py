@@ -1,10 +1,9 @@
-"""Cron next-occurrence Port for the general scheduler (epic #649, issue #1835).
+"""Cron next-occurrence Port for the general scheduler.
 
-Cron parsing and next-occurrence math need a cron engine, which the stdlib-only
-domain must not import (ARCHITECTURE.md Section 2.1); this Port is that seam.
-The concrete adapter wraps ``cronsim``
-(``servers/adapters/cronsim_next_run_calculator.py``). Interval cadences never
-pass through here — their math is pure and lives in :mod:`.schedule`.
+Cron parsing and next-occurrence math need a cron engine, which the domain must not
+import (ARCHITECTURE.md Section 2.1); this Port is that seam. The concrete adapter wraps
+``cronsim`` (``servers/adapters/cronsim_next_run_calculator.py``). Interval cadences
+never pass through here — their math is pure and lives in :mod:`.schedule`.
 """
 
 from __future__ import annotations
@@ -26,7 +25,7 @@ class NextRunCalculator(abc.ABC):
         is persisted, so ``next_after`` only ever sees expressions that parse.
         An expression that parses can still have no occurrence: ``0 0 */30 2
         1#5`` nowhere, ``* 2 * 3 0L`` in Europe/Berlin, where that hour is
-        skipped by the change to summer time (issue #4807). ``tz`` must
+        skipped by the change to summer time. ``tz`` must
         already be a known zone, and ``after`` timezone-aware: the use case
         passes its clock's ``now``.
         """

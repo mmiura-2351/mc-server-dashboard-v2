@@ -28,7 +28,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 
 
 class SnapshotScan(enum.Enum):
-    """Why a snapshot fsck produced no corrupt-region count (issue #2377).
+    """Why a snapshot fsck produced no corrupt-region count.
 
     :meth:`BackupArchiveStore.check_current_health` returns an ``int`` when it has a
     real verdict about a published snapshot; these are the two ways it has none, and
@@ -49,12 +49,12 @@ class SnapshotScan(enum.Enum):
 
 @dataclass(frozen=True)
 class StoredArchive:
-    """One archive the store holds, and when the store last wrote it (issue #4106).
+    """One archive the store holds, and when the store last wrote it.
 
     ``modified_at`` is the store's own time for the archive, timezone-aware UTC:
     the file's mtime on fs, the object's ``LastModified`` on the object backend.
     The row-less archive reclaim ages a deleted server's archives by it; a live
-    server's it ages from when a pass first saw them with no row (issue #4171).
+    server's it ages from when a pass first saw them with no row.
     """
 
     storage_ref: str
@@ -63,7 +63,7 @@ class StoredArchive:
 
 @dataclass(frozen=True)
 class KeptArchive:
-    """The archive ``DeleteServer`` kept under a server (issue #4165).
+    """The archive ``DeleteServer`` kept under a server.
 
     ``storage_ref`` is ``None`` when the server had no backup archive to keep.
     """
@@ -73,7 +73,7 @@ class KeptArchive:
 
 @dataclass(frozen=True)
 class StoredServer:
-    """One server the store holds data for, and its kept-archive record (#4165).
+    """One server the store holds data for, and its kept-archive record.
 
     ``kept`` is ``None`` when the server holds no record that reads: a server
     never deleted, or one deleted before ``DeleteServer`` wrote the record.
@@ -91,7 +91,7 @@ class BackupArchiveStore(abc.ABC):
     async def current_generation(
         self, *, community_id: CommunityId, server_id: ServerId
     ) -> int:
-        """Return the generation of the authoritative ``current/`` (issue #4083).
+        """Return the generation of the authoritative ``current/``.
 
         The counter every publish and every at-rest write to the store advances,
         read once no publish of the server is in progress. A scheduled backup reads
@@ -106,11 +106,10 @@ class BackupArchiveStore(abc.ABC):
         """Archive the authoritative ``current/`` under the given ref (FR-BAK-1).
 
         The caller pre-generates the ref, writes the archive, and only then records
-        its metadata row (issue #4086), so no row is recorded ahead of its archive.
+        its metadata row, so no row is recorded ahead of its archive.
         Raises :class:`BackupNotFoundError` if nothing is published to archive, and
         :class:`BackupTooLargeError`, writing nothing, if the working set's archive
-        would be past the decompressed-size cap (#3859) or the backup entry cap
-        (#3932).
+        would be past the decompressed-size cap or the backup entry cap.
         """
 
     @abc.abstractmethod
@@ -121,14 +120,14 @@ class BackupArchiveStore(abc.ABC):
 
         Returns every ref that has a physical archive, regardless of whether a
         metadata row exists. Used by ``DeleteServer`` to prune orphaned archives
-        that have no row (issue #1707).
+        that have no row.
         """
 
     @abc.abstractmethod
     async def list_archives(
         self, *, community_id: CommunityId, server_id: ServerId
     ) -> list[StoredArchive]:
-        """List every archive on storage with its store time (issue #4106).
+        """List every archive on storage with its store time.
 
         The same archives :meth:`list_archive_refs` lists, each with the time
         the row-less archive reclaim ages a deleted server's archive by. Raises
@@ -143,7 +142,7 @@ class BackupArchiveStore(abc.ABC):
         server_id: ServerId,
         storage_ref: str | None,
     ) -> None:
-        """Record the archive ``DeleteServer`` keeps under the server (#4165).
+        """Record the archive ``DeleteServer`` keeps under the server.
 
         Replaces any earlier record, so a retried delete records its own choice;
         ``None`` records that it keeps none. The row-less archive reclaim reads
@@ -153,7 +152,7 @@ class BackupArchiveStore(abc.ABC):
 
     @abc.abstractmethod
     async def list_stored_servers(self) -> list[StoredServer]:
-        """List every server the store holds data for, with its record (#4165).
+        """List every server the store holds data for, with its record.
 
         Raises :class:`BackupStorageUnavailableError` when the store cannot list
         them.
@@ -170,14 +169,14 @@ class BackupArchiveStore(abc.ABC):
         fence: Callable[[], Awaitable[None]] | None = None,
         check_properties: Callable[[bytes | None], Awaitable[None]] | None = None,
     ) -> int:
-        """Atomically republish an archive into ``current/`` (FR-BAK-4, issue #743).
+        """Atomically republish an archive into ``current/`` (FR-BAK-4).
 
         Runs the restore-direction integrity gate over the extracted archive. A
-        backup predating the create gate (#749) or an uploaded one may be
+        backup predating the create gate or an uploaded one may be
         structurally corrupt; by default (``force=False``) a corrupt archive is
         refused with :class:`BackupCorruptError` and ``current`` is untouched. With
         ``force=True`` the operator override publishes the corrupt archive anyway
-        (better a deliberate corrupt restore than none, #703).
+        instead of refusing it.
 
         Returns the corrupt region-file count of the published working set (``0``
         when healthy; always ``0`` without ``force``, since a corrupt one raises)
@@ -185,21 +184,20 @@ class BackupArchiveStore(abc.ABC):
         application enforces the stop precondition; Storage enforces atomicity.
         Raises :class:`BackupNotFoundError` for an unknown ref, and
         :class:`BackupUnreadableError` — ``force`` or not, with ``current``
-        untouched — when the archive's bytes cannot be read back (issue #3230), or
+        untouched — when the archive's bytes cannot be read back, or
         hold nothing a restore can stage: an unsafe member, or members inflating
-        past the decompressed-size cap (issue #3237). A store failure after the
+        past the decompressed-size cap. A store failure after the
         archive went live raises :class:`BackupRestorePartiallyPublishedError`
         carrying the published corrupt count, and one that cannot tell whether it
-        went live its subclass :class:`BackupRestorePublicationUnknownError`
-        (issue #3564).
+        went live its subclass :class:`BackupRestorePublicationUnknownError`.
 
-        ``fence`` is the caller's lifecycle-lock check (issue #3927), awaited
+        ``fence`` is the caller's lifecycle-lock check, awaited
         under the store's per-server lock after the slow staging and before the
         first write to the live working set. What it raises propagates as it is,
         with nothing published.
 
         ``check_properties`` is the caller's check of the staged root
-        ``server.properties`` (issue #5115), awaited once with its bytes, or
+        ``server.properties``, awaited once with its bytes, or
         ``None`` when the archive holds none, after the staging and before
         ``fence``. What it raises propagates as ``fence``'s does.
         """
@@ -208,19 +206,19 @@ class BackupArchiveStore(abc.ABC):
     async def check_backup_health(
         self, *, community_id: CommunityId, server_id: ServerId, storage_ref: str
     ) -> int:
-        """Check a stored archive (the sweep probe, issue #744).
+        """Check a stored archive (the sweep probe).
 
         Read-only — ``current`` is never touched. Returns the corrupt region-file
         count (``0`` when healthy) so the sweep persists ``HEALTHY`` /
         ``QUARANTINED`` on the backup row.
 
         On the fs backend the probe extracts the archive into throwaway staging and
-        walks it for corrupt ``.mca`` region files (issue #738). On the object
+        walks it for corrupt ``.mca`` region files. On the object
         backend it instead streams the stored archive end to end to prove the store
-        can still produce it (issue #2371), returning ``0`` when it can. Either
+        can still produce it, returning ``0`` when it can. Either
         backend raises :class:`BackupUnreadableError` for an archive whose bytes
-        cannot be read back (issue #3230), or that restore would refuse for an
-        unsafe member or the decompressed-size cap (issue #3237).
+        cannot be read back, or that restore would refuse for an
+        unsafe member or the decompressed-size cap.
 
         Raises :class:`BackupNotFoundError` for an unknown ref, and
         :class:`BackupStorageUnavailableError` when the backend could not serve the
@@ -232,15 +230,15 @@ class BackupArchiveStore(abc.ABC):
     async def check_current_health(
         self, *, community_id: CommunityId, server_id: ServerId
     ) -> int | SnapshotScan:
-        """Structurally fsck the on-disk authoritative snapshot (the sweep, issue #744).
+        """Structurally fsck the on-disk authoritative snapshot (the sweep).
 
-        Read-only: walks ``current/`` for corrupt ``.mca`` region files (issue #738)
+        Read-only: walks ``current/`` for corrupt ``.mca`` region files
         in place — a published snapshot is immutable/quiesced, so no staging is
         needed and ``current`` is never mutated. Returns the corrupt region-file
         count (``0`` when healthy), or a :class:`SnapshotScan` when there is no such
         count to report: ``NOT_PUBLISHED`` when nothing has been published (the sweep
         skips the server's snapshot without erroring), and ``NOT_EXAMINED`` when the
-        backend walks no published snapshot at all (issue #2377), so the sweep can
+        backend walks no published snapshot at all, so the sweep can
         report it as unexamined instead of counting a verdict nothing produced.
         """
 
@@ -258,7 +256,7 @@ class BackupArchiveStore(abc.ABC):
         server_id: ServerId,
         fence: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
-        """Collapse the working set to one retained final-state archive (issue #777).
+        """Collapse the working set to one retained final-state archive.
 
         The DeleteServer reclaim path: pack the authoritative ``current/`` into a
         single retained ``tar.gz`` and drop the unpacked working-set tree, leaving
@@ -267,7 +265,7 @@ class BackupArchiveStore(abc.ABC):
         propagates, so a failed delete never silently loses the latest state. A
         server with no published snapshot is a no-op (nothing to pack).
 
-        ``fence`` is the caller's lifecycle-lock check (issue #3927), awaited
+        ``fence`` is the caller's lifecycle-lock check, awaited
         under the store's per-server lock after the pack and before anything is
         removed. What it raises propagates as it is, with the working set intact.
         """
@@ -281,7 +279,7 @@ class BackupArchiveStore(abc.ABC):
         storage_ref: str,
         byte_range: tuple[int, int] | None = None,
     ) -> AsyncIterator[bytes]:
-        """Open a read stream over an archive in its native format (issue #281).
+        """Open a read stream over an archive in its native format.
 
         Streams the stored bytes verbatim (no recompression) for download. Raises
         :class:`BackupNotFoundError` for an unknown ref.
@@ -289,7 +287,7 @@ class BackupArchiveStore(abc.ABC):
         ``byte_range`` is an INCLUSIVE ``(first, last)`` byte-position pair,
         already resolved against :meth:`size`: the stream then yields exactly
         ``last - first + 1`` bytes, which is what a download resumed with
-        ``Range`` needs (issue #2372). The storage side reads only those bytes —
+        ``Range`` needs. The storage side reads only those bytes —
         the tail of a multi-GB archive never pulls the head.
         """
 
@@ -302,22 +300,22 @@ class BackupArchiveStore(abc.ABC):
         stream: AsyncIterator[bytes],
         storage_ref: str,
     ) -> None:
-        """Store an uploaded archive verbatim under the given ref (issue #281).
+        """Store an uploaded archive verbatim under the given ref.
 
         The caller pre-generates the ref, stores the archive bytes, and only then
-        records its metadata row (issue #4086), as for :meth:`create_from_current`.
+        records its metadata row, as for :meth:`create_from_current`.
         """
 
     @abc.abstractmethod
     async def size(
         self, *, community_id: CommunityId, server_id: ServerId, storage_ref: str
     ) -> int:
-        """Return an archive's size in bytes (issue #281).
+        """Return an archive's size in bytes.
 
         Raises :class:`BackupNotFoundError` for an unknown ref, and
         :class:`BackupStorageUnavailableError` when the backend could not answer at
-        all (issue #2378). Both the download route's declared ``Content-Length`` and
+        all. Both the download route's declared ``Content-Length`` and
         the lazy size backfill behind the backup listing/statistics rest on that
         distinction: a missing archive is a fact about one row, an unavailable store
-        is a transient condition the caller reports as 503 (issue #2405).
+        is a transient condition the caller reports as 503.
         """

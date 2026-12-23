@@ -1,4 +1,4 @@
-"""HTTP edge for server plugin/mod content management (issue #1150).
+"""HTTP edge for server plugin/mod content management.
 
 Routes live under ``/communities/{community_id}/servers/{server_id}/plugins``
 and are *per-resource* gated (``resource_type='server'``,
@@ -7,9 +7,9 @@ grant on one server opens exactly that server's plugins (FR-AUTHZ-2). The
 catalog codes are ``plugin:read`` (list) and ``plugin:manage`` (install, remove,
 enable, disable).
 
-All mutations require the server at rest (Section 6.9); a transitional server
-is 409 ``server_unsettled``. Install accepts a multipart jar upload capped at
-512 MiB (the same cap as file uploads).
+All mutations require the server at rest (REQUIREMENTS.md Section 6.9); a transitional
+server is 409 ``server_unsettled``. Install accepts a multipart jar upload capped at 512
+MiB (the same cap as file uploads).
 """
 
 from __future__ import annotations
@@ -166,11 +166,11 @@ class PluginResponse(BaseModel):
     installed_by: uuid.UUID | None
     created_at: UtcDatetime
     updated_at: UtcDatetime
-    # The jar manifest's declared id (issue #1307), or None when the jar carried
+    # The jar manifest's declared id, or None when the jar carried
     # no recognized manifest. Surfaced so the validation checklist can map a
     # finding's mod_id back to a human-friendly plugin name.
     mod_identifier: str | None
-    # Where the content is needed (issue #1308): server / client / both.
+    # Where the content is needed: server / client / both.
     # Auto-detected at ingest and manually overridable; a client-only plugin is
     # tracked but never deployed to the running server.
     side: str
@@ -298,9 +298,6 @@ class PluginDependenciesResponse(BaseModel):
     dependencies: list[PluginDependencyResponse]
 
 
-# -- Plugin-set validation (issue #1307) --
-
-
 class MissingDependencyResponse(BaseModel):
     mod_id: str
     depends_on: str
@@ -389,9 +386,6 @@ class PluginValidationResponse(BaseModel):
                 for f in v.mc_mismatch
             ],
         )
-
-
-# -- Dependency auto-resolution (issue #1309) --
 
 
 class WillImportResponse(BaseModel):
@@ -498,7 +492,7 @@ async def list_plugins(
     return PluginListResponse(plugins=[PluginResponse.from_plugin(p) for p in plugins])
 
 
-# The upload's multipart form (issue #5056), under the component name FastAPI
+# The upload's multipart form, under the component name FastAPI
 # gave it.
 class _PluginUploadForm(BaseModel):
     model_config = ConfigDict(
@@ -588,24 +582,24 @@ async def install_plugin(
         raise _unprocessable("unsupported_server_type") from exc
     except InvalidFilePathError as exc:
         # A path the store refuses keeps the store's reason, such as
-        # name_too_long; the install is taken back by then (issue #4001).
+        # name_too_long; the install is taken back by then.
         raise _unprocessable(exc.reason) from exc
     except FileTooLargeError as exc:
         raise _too_large() from exc
     except PluginAlreadyExistsError as exc:
         raise _conflict("plugin_already_exists") from exc
     except FileAlreadyExistsError as exc:
-        # The server's content directory is a regular file (issue #4233), or
-        # something that is not the jar has its name (issue #4684): the files
+        # The server's content directory is a regular file, or
+        # something that is not the jar has its name: the files
         # routes' answer to the same conflict.
         raise _conflict("destination_exists") from exc
     except PortRangeExhaustedError as exc:
-        # A Geyser install found no free port in the Bedrock UDP window (issue
-        # #1541): transient capacity, like game-port exhaustion at create.
+        # A Geyser install found no free port in the Bedrock UDP window:
+        # transient capacity, like game-port exhaustion at create.
         raise _service_unavailable("bedrock_port_range_exhausted") from exc
     except PortAlreadyTakenError as exc:
         # The UNIQUE(bedrock_port) backstop fired on a concurrent allocation
-        # racer (issue #1541), translated by the adapter; a retry re-picks a
+        # racer, translated by the adapter; a retry re-picks a
         # free port.
         raise _conflict("bedrock_port_taken") from exc
     except ServerFilesUnsettledError as exc:
@@ -620,7 +614,7 @@ async def install_plugin(
         raise _conflict("server_unsettled") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker for the final snapshot,
-        # which would publish over the change (issue #3998).
+        # which would publish over the change.
         await _record_plugin_failure(
             recorder,
             ops.PLUGIN_INSTALL,
@@ -666,10 +660,10 @@ async def install_plugin(
         ServerFileStorageUnavailableError,
     ) as exc:
         # The jar cache is reached before the plugin row is committed, and it is
-        # content-addressed, so nothing is left for a retry to trip over (issue
-        # #3233). An outage on the working-set write that follows the commit
-        # reaches here only once the use case has taken the row back out (issues
-        # #4001, #4231), so a retry installs anew (#3317).
+        # content-addressed, so nothing is left for a retry to trip over.
+        # An outage on the working-set write that follows the commit
+        # reaches here only once the use case has taken the row back out,
+        # so a retry installs anew.
         raise _service_unavailable("storage_unavailable") from exc
     await _record_plugin(
         recorder, ops.PLUGIN_INSTALL, authorized, community_id, plugin.id.value
@@ -849,7 +843,7 @@ async def apply_plugin_resolution(
     except CatalogUpstreamFailedError as exc:
         raise _bad_gateway("catalog_upstream_failed") from exc
     except FileAlreadyExistsError as exc:
-        # The server's content directory is a regular file (issue #4233): the
+        # The server's content directory is a regular file: the
         # files routes' answer to the same conflict.
         raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
@@ -864,7 +858,7 @@ async def apply_plugin_resolution(
         raise _conflict("server_unsettled") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker for the final snapshot,
-        # which would publish over the change (issue #3998).
+        # which would publish over the change.
         await _record_plugin_failure(
             recorder,
             ops.PLUGIN_RESOLVE,
@@ -1044,18 +1038,18 @@ async def update_plugin(
         raise _bad_gateway("checksum_mismatch") from exc
     except InvalidFilePathError as exc:
         # A catalog file name the upload rule refuses even sanitized keeps its
-        # own reason (issue #3957), and a path the store refuses keeps the
-        # store's, the update taken back by then (issue #4001).
+        # own reason, and a path the store refuses keeps the
+        # store's, the update taken back by then.
         raise _unprocessable(exc.reason) from exc
     except FileTooLargeError as exc:
         raise _too_large() from exc
     except PluginAlreadyExistsError as exc:
         raise _conflict("plugin_already_exists") from exc
     except FileAlreadyExistsError as exc:
-        # The server's content directory is a regular file (issue #4233),
-        # something that is not the new jar has its new file name (issue
-        # #4684), or a folder or a symlink has the file name it keeps (issue
-        # #4679): the files routes' answer to the same conflict.
+        # The server's content directory is a regular file,
+        # something that is not the new jar has its new file name,
+        # or a folder or a symlink has the file name it keeps:
+        # the files routes' answer to the same conflict.
         raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
         await _record_plugin_failure(
@@ -1064,7 +1058,7 @@ async def update_plugin(
         raise _conflict("server_unsettled") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker for the final snapshot,
-        # which would publish over the change (issue #3998).
+        # which would publish over the change.
         await _record_plugin_failure(
             recorder, ops.PLUGIN_UPDATE, authorized, community_id, plugin_id
         )
@@ -1094,10 +1088,10 @@ async def update_plugin(
         ServerFileStorageUnavailableError,
     ) as exc:
         # Resolving the new jar reaches the cache before the row is updated, so
-        # the plugin is still on its old version and a retry starts over (issue
-        # #3233). An outage on the working-set write or on the old file's delete
+        # the plugin is still on its old version and a retry starts over.
+        # An outage on the working-set write or on the old file's delete
         # after the commit reaches here only once the row is back on its old
-        # version (issues #4001, #4472), so a retry finishes the update (#3317).
+        # version, so a retry finishes the update.
         raise _service_unavailable("storage_unavailable") from exc
     await _record_plugin(
         recorder, ops.PLUGIN_UPDATE, authorized, community_id, plugin.id.value
@@ -1201,7 +1195,7 @@ async def remove_plugin(
         raise _conflict("server_unsettled") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker for the final snapshot,
-        # which would publish over the change (issue #3998).
+        # which would publish over the change.
         await _record_plugin_failure(
             recorder, ops.PLUGIN_REMOVE, authorized, community_id, plugin_id
         )
@@ -1289,8 +1283,8 @@ async def enable_plugin(
     except PluginAlreadyExistsError as exc:
         raise _conflict("plugin_already_exists") from exc
     except FileAlreadyExistsError as exc:
-        # The server's content directory is a regular file (issue #4233), or a
-        # directory (issue #4351), a file or a symlink (issue #4680) has the
+        # The server's content directory is a regular file, or a
+        # directory, a file or a symlink has the
         # name the jar moves to: the files routes' answer to the same conflict.
         raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
@@ -1300,7 +1294,7 @@ async def enable_plugin(
         raise _conflict("server_unsettled") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker for the final snapshot,
-        # which would publish over the change (issue #3998).
+        # which would publish over the change.
         await _record_plugin_failure(
             recorder, ops.PLUGIN_ENABLE, authorized, community_id, plugin_id
         )
@@ -1326,7 +1320,7 @@ async def enable_plugin(
         )
         raise _service_unavailable("lifecycle_lock_lost") from exc
     except PluginCacheBlobNotFoundError as exc:
-        # The change is committed before the miss (issue #3437): audit it as the
+        # The change is committed before the miss: audit it as the
         # success path does, since it stands. The audit row has no detail column
         # to mark the unreconciled working set; the 409 tells the caller.
         await _record_plugin(
@@ -1338,7 +1332,7 @@ async def enable_plugin(
         ServerFileStorageUnavailableError,
     ) as exc:
         # The reconcile reads the cache and changes the working set inside
-        # the step that takes the state back (issue #4001).
+        # the step that takes the state back.
         raise _service_unavailable("storage_unavailable") from exc
     await _record_plugin(
         recorder, ops.PLUGIN_ENABLE, authorized, community_id, plugin_id
@@ -1402,8 +1396,8 @@ async def disable_plugin(
     except PluginAlreadyExistsError as exc:
         raise _conflict("plugin_already_exists") from exc
     except FileAlreadyExistsError as exc:
-        # The server's content directory is a regular file (issue #4233), or a
-        # directory (issue #4351), a file or a symlink (issue #4680) has the
+        # The server's content directory is a regular file, or a
+        # directory, a file or a symlink has the
         # name the jar moves to: the files routes' answer to the same conflict.
         raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
@@ -1413,7 +1407,7 @@ async def disable_plugin(
         raise _conflict("server_unsettled") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker for the final snapshot,
-        # which would publish over the change (issue #3998).
+        # which would publish over the change.
         await _record_plugin_failure(
             recorder, ops.PLUGIN_DISABLE, authorized, community_id, plugin_id
         )
@@ -1439,7 +1433,7 @@ async def disable_plugin(
         )
         raise _service_unavailable("lifecycle_lock_lost") from exc
     except PluginCacheBlobNotFoundError as exc:
-        # The change is committed before the miss (issue #3437): audit it as the
+        # The change is committed before the miss: audit it as the
         # success path does, since it stands. The audit row has no detail column
         # to mark the unreconciled working set; the 409 tells the caller.
         await _record_plugin(
@@ -1450,7 +1444,7 @@ async def disable_plugin(
         PluginCacheStorageUnavailableError,
         ServerFileStorageUnavailableError,
     ) as exc:
-        # As on enable (issue #3317).
+        # As on enable.
         raise _service_unavailable("storage_unavailable") from exc
     await _record_plugin(
         recorder, ops.PLUGIN_DISABLE, authorized, community_id, plugin_id
@@ -1520,9 +1514,9 @@ async def set_plugin_side(
     except PluginAlreadyExistsError as exc:
         raise _conflict("plugin_already_exists") from exc
     except FileAlreadyExistsError as exc:
-        # The server's content directory is a regular file (issue #4233), or
-        # something that is not the jar has the name it is written to (issue
-        # #4684): the files routes' answer to the same conflict.
+        # The server's content directory is a regular file, or
+        # something that is not the jar has the name it is written to:
+        # the files routes' answer to the same conflict.
         raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
         await _record_plugin_failure(
@@ -1531,7 +1525,7 @@ async def set_plugin_side(
         raise _conflict("server_unsettled") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker for the final snapshot,
-        # which would publish over the change (issue #3998).
+        # which would publish over the change.
         await _record_plugin_failure(
             recorder, ops.PLUGIN_SET_SIDE, authorized, community_id, plugin_id
         )
@@ -1557,7 +1551,7 @@ async def set_plugin_side(
         )
         raise _service_unavailable("lifecycle_lock_lost") from exc
     except PluginCacheBlobNotFoundError as exc:
-        # The change is committed before the miss (issue #3437): audit it as the
+        # The change is committed before the miss: audit it as the
         # success path does, since it stands. The audit row has no detail column
         # to mark the unreconciled working set; the 409 tells the caller.
         await _record_plugin(
@@ -1568,7 +1562,7 @@ async def set_plugin_side(
         PluginCacheStorageUnavailableError,
         ServerFileStorageUnavailableError,
     ) as exc:
-        # As on enable (issue #3317).
+        # As on enable.
         raise _service_unavailable("storage_unavailable") from exc
     await _record_plugin(
         recorder, ops.PLUGIN_SET_SIDE, authorized, community_id, plugin_id
@@ -1607,7 +1601,7 @@ async def list_client_mods(
 
 
 # Named once because two decorators register it: Starlette does not synthesize
-# HEAD from a GET route, so the probe has to be declared (issue #2560). Both
+# HEAD from a GET route, so the probe has to be declared. Both
 # registrations point at the same endpoint function, so the gate, the headers and
 # the error mapping cannot drift apart between the two methods.
 _CLIENT_MODS_DOWNLOAD_PATH = (
@@ -1672,31 +1666,29 @@ async def download_client_modpack(
     except UnsupportedPluginServerTypeError as exc:
         raise _unprocessable("unsupported_server_type") from exc
     if request.method != "HEAD":
-        # Begin the zip while a status can still be chosen (issue #3233): the
-        # first jar is opened on the stream's first iteration, which used to run
-        # after the 200 was sent, so a cache outage was an aborted download. An
-        # outage on a later jar still is — the status is committed by then.
+        # Begin the zip while a status can still be chosen: the first jar is opened on
+        # the stream's first iteration. An outage on a later jar aborts the download —
+        # the status is committed by then.
         try:
             stream = await started(stream)
         except PluginCacheBlobNotFoundError as exc:
-            # A plugin row whose cached jar is gone (issue #3323): the same 409
-            # the enable / disable / side routes answer for it. A missing later
-            # jar still aborts the transfer, as an outage there does.
+            # A plugin row whose cached jar is gone: the same 409
+            # the enable / disable / side routes answer for it. A missing later jar
+            # aborts the transfer, as an outage there does.
             raise _jar_missing() from exc
         except PluginCacheStorageUnavailableError as exc:
             raise _service_unavailable("storage_unavailable") from exc
     if request.method == "HEAD":
-        # Returning before the stream is iterated is what the probe is for (issue
-        # #2560): the generator above is obtained to decide the status but never
+        # Returning before the stream is iterated is what the probe is for:
+        # the generator above is obtained to decide the status but never
         # opened, so no jar is pulled from the content-addressed cache for a caller
         # that asked for no bytes. No audit record is skipped here because the
-        # ``GET`` records none either — the client-modpack download is unaudited
-        # (issue #1308).
+        # ``GET`` records none either — the client-modpack download is unaudited.
         return head_response(
             media_type="application/zip", headers=_client_modpack_headers()
         )
     # Closes the stream — and the cache blob it has open — on every way out,
-    # a client that disconnects mid-download included (issue #3234).
+    # a client that disconnects mid-download included.
     return ClosingStreamingResponse(
         stream,
         media_type="application/zip",
@@ -1708,17 +1700,17 @@ def _client_modpack_headers() -> dict[str, str]:
     """The client-modpack download's headers, shared by the GET and its HEAD probe.
 
     One source for both, so a probe cannot answer with a different header set than
-    the download it is probing (issue #2560).
+    the download it is probing.
     """
 
     return {
         "Content-Disposition": 'attachment; filename="mods.zip"',
-        # A per-server body declares no-store regardless of credential (issue
-        # #2491). This route is Bearer-only, so RFC 9111 Section 3.5 already bars
+        # A per-server body declares no-store regardless of credential.
+        # This route is Bearer-only, so RFC 9111 Section 3.5 already bars
         # a conforming shared cache — no-store guards the residue: a cache that
         # ignores Section 3.5, or a credential carried outside ``Authorization``
-        # (the grant/cookie transports ``require_download_access`` routes accept,
-        # not this one today) (issue #2519).
+        # (the grant/cookie transports ``require_download_access`` routes accept, not
+        # this one).
         "Cache-Control": "no-store",
     }
 
@@ -1785,11 +1777,11 @@ async def download_client_mrpack(
         raise _unprocessable("unsupported_server_type") from exc
     headers = {
         "Content-Disposition": content_disposition(f"{pack.server_name}.mrpack"),
-        # As for ``mods.zip`` (issue #2491).
+        # As for ``mods.zip``.
         "Cache-Control": "no-store",
     }
     if request.method == "HEAD":
-        # The pack's stream is never begun (issue #2560).
+        # The pack's stream is never begun.
         return head_response(media_type=MRPACK_MEDIA_TYPE, headers=headers)
     try:
         stream = await started(pack.stream)
@@ -1837,7 +1829,7 @@ async def _record_plugin_failure(
     outcome: Outcome = Outcome.DENIED,
 ) -> None:
     # A refusal (server unsettled or busy) is DENIED; a lifecycle lock lost
-    # before the write it guards (issue #3927) is an ERROR.
+    # before the write it guards is an ERROR.
     await recorder.record(
         AuditEvent(
             operation=operation,
@@ -1867,7 +1859,7 @@ def _conflict(reason: str) -> ProblemException:
 
 
 def _jar_missing() -> ProblemException:
-    """A plugin row whose jar is missing from the content-addressed cache (#3323).
+    """A plugin row whose jar is missing from the content-addressed cache.
 
     Stored state that is not what the platform expects, so the same 409 posture as
     ``server_properties_missing`` -- not a 404, which would deny a plugin that

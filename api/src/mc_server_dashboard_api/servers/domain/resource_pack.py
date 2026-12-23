@@ -34,7 +34,7 @@ class ResourcePackId:
 
 @dataclass
 class ResourcePack:
-    """Row of the ``resource_packs`` table (migration 0018).
+    """Row of the ``resource_packs`` table (DATABASE.md Section 8).
 
     ``filename`` is the original upload filename. ``sha1_hash`` and
     ``sha256_hash`` are the hex-encoded checksums of the pack bytes at upload
@@ -56,7 +56,7 @@ class ResourcePack:
 
 @dataclass
 class ResourcePackAssignment:
-    """Row of the ``server_resource_pack_assignments`` table (migration 0018).
+    """Row of the ``server_resource_pack_assignments`` table (DATABASE.md Section 8).
 
     Links a server to a resource pack. At most one assignment per server
     (``server_id`` is the PK). ``require_resource_pack`` controls whether the

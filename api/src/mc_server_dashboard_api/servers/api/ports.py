@@ -1,4 +1,4 @@
-"""HTTP edge for game-port availability reads (issue #243).
+"""HTTP edge for game-port availability reads.
 
 Two read-only endpoints over the deployment-wide game-port resource:
 
@@ -8,10 +8,8 @@ Two read-only endpoints over the deployment-wide game-port resource:
 
 **Auth choice.** A game port is a *deployment-wide* resource (unique across every
 server), not scoped to a community — the same posture as the global version
-catalog (see ``versions/api/versions.py``). There is no ``port:*`` permission to
-scope to, and inventing one would be speculative, so these require only an
-authenticated user (``get_current_user``): a read-only listing for any logged-in
-user is proportionate.
+catalog (see ``versions/api/versions.py``). There is no ``port:*`` permission, so these
+require only an authenticated user (``get_current_user``).
 
 The router is thin: resolve the read use cases via DI, run them, serialise.
 """
