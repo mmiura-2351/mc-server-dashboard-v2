@@ -995,7 +995,7 @@ async def publish_snapshot(
                 },
             ) from None
         except PublisherFencedError:
-            # The publisher stopped being the assigned worker while the commit's
+            # Another worker became the assigned one while the commit's
             # slow steps ran: the fence under the publish lock refused
             # it, and commit_snapshot already discarded the staging. The same 409
             # as the pre-commit fence.
