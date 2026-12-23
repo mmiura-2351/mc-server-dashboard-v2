@@ -1,11 +1,11 @@
-"""The integrity sweep over the real object adapter, past a dead object (#2379).
+"""The integrity sweep over the real object adapter, past a dead object.
 
-``test_integrity_sweep.py`` drives the sweep against a fake archive store; this
-wires it to :class:`StorageBackupStoreAdapter` over :class:`ObjectStorage` (on the
-in-memory S3 fake) so the probe's damage-vs-outage classification is what decides
-the row. An object whose every read delivers no byte used to classify as a store
-outage, which the sweep deliberately propagates — so one such object aborted every
-pass and no other backup in the deployment was checked again.
+``test_integrity_sweep.py`` drives the sweep against a fake archive store; this wires it
+to :class:`StorageBackupStoreAdapter` over :class:`ObjectStorage` (on the in-memory S3
+fake) so the probe's damage-vs-outage classification is what decides the row. An object
+whose every read delivers no byte must classify as damage, not as a store outage: the
+sweep deliberately propagates an outage, so one such object would abort every pass and
+leave the backups after it unchecked.
 """
 
 from __future__ import annotations
