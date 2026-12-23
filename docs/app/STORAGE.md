@@ -944,7 +944,7 @@ a real object, though: it rides the hydrate tar to the Worker (a literal
 listing leaves a `.dir` file out, running and at rest, on either backend
 (issues #5253, #5258). On fs such a file is no marker but one that a restored
 object-store backup, an import or the server's own code left; the listing
-leaves it out too, so a server lists the same names stopped and running. A
+leaves it out too, so it lists neither stopped nor running, as on object. A
 read or download by its path still returns it, and on fs a search by name
 still finds it and a folder's zip still holds it. The marker is re-packed into
 the next snapshot, and is carried into

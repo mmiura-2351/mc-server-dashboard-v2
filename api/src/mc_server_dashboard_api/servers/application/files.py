@@ -792,9 +792,10 @@ class ListDir:
     caller cannot tell them apart. Neither lists a ``.dir`` file
     (:func:`_is_dir_marker`), and the running listing also leaves out the
     Worker's generation markers at the root, which no snapshot carries to the
-    store (:func:`_is_platform_marker`), so both list the same names. A
-    disconnected worker surfaces :class:`WorkerUnavailableError` (the edge
-    returns 503), matching read/edit.
+    store (:func:`_is_platform_marker`). So both list the same names, except a
+    root entry with that prefix that a store holds from before the name was
+    reserved, which lists at rest only. A disconnected worker surfaces
+    :class:`WorkerUnavailableError` (the edge returns 503), matching read/edit.
     """
 
     uow: UnitOfWork
@@ -2614,6 +2615,8 @@ class SearchFiles:
                 # filtering here would leave the two surfaces disagreeing about
                 # the same tree, and filtering the listing instead is the #2418
                 # decision, not this one.
+                # The one name they disagree on is a ``.dir`` file on fs, which
+                # the browser leaves out (_is_dir_marker) and this returns.
                 matched = name_needle in name.lower()
             else:
                 matched = await self._content_matches(
