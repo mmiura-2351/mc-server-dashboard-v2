@@ -1,11 +1,7 @@
-"""Unit tests for the effective-permissions read use case (issue #354).
+"""Unit tests for the effective-permissions read use case.
 
 Drives :class:`ReadMyEffectivePermissions` against in-memory fakes (TESTING.md
-Section 4). The use case must read the SAME stores the ``PermissionChecker``
-reads so it cannot drift from enforcement: the community-wide ``permissions`` is
-the union of the member's role permission sets, and ``grants`` mirrors the
-caller's own resource grants. The platform-admin flag carries no community-scoped
-bypass, so an admin member is computed exactly like any other member.
+Section 4).
 """
 
 from __future__ import annotations
@@ -111,10 +107,9 @@ async def test_grant_only_member_sees_grant() -> None:
 
 
 async def test_platform_admin_gets_plain_role_union_not_catalog() -> None:
-    # The platform-admin flag carries no community-scoped bypass in enforcement
-    # (RoleGrantPermissionChecker.can only bypasses on the platform-admin axis),
-    # so an admin member is computed exactly like any other member: the union of
-    # their role permission sets, never the full catalog.
+    # Enforcement gives the platform-admin flag no bypass on a community-scoped
+    # code, so an admin member gets the union of their role permission sets, never
+    # the full catalog.
     admin = _member(admin=True)
     community = CommunityId.new()
     uow = FakeAuthzUnitOfWork()

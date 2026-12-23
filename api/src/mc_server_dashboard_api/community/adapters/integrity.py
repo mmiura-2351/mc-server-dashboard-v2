@@ -9,12 +9,14 @@ the statement: a row staged via ``session.add`` is inserted by the flush or the
 commit, so
 :class:`~mc_server_dashboard_api.community.adapters.unit_of_work.SqlAlchemyUnitOfWork`
 translates in ``flush`` and ``commit``; an UPDATE or a DELETE executes -- and
-violates -- immediately inside the transaction, so the repositories translate at
-those execute sites. The map is a module of its own because the unit of work
+violates -- immediately inside the transaction, so the community and role
+repositories translate at their ``update``, and the community one at its
+``delete``. The map is a module of its own because the unit of work
 imports the repositories, so they cannot import it back.
 
-Each context maps its own constraints: their names are disjoint, and a shared
-map would raise one context's errors into another's use cases.
+Each context maps its constraints to its own errors: a shared map would raise one
+context's errors into another's use cases, and ``fk_server_community_id_community``
+means a different error in each (below).
 
 **The unique constraints** (migration 0004) are ``uq_community_name``,
 ``uq_role_community_name``, ``uq_membership_user_community`` and

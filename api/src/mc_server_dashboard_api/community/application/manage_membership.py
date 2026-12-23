@@ -250,8 +250,8 @@ class SetMemberRoles:
       could be assigned, leaking permissions across the isolation boundary
       (FR-AUTHZ-4). A role absent from this community is reported as not-found,
       giving no signal about other communities' roles.
-    - The permissions of the roles assigned are held to the actor's ceiling
-      ceiling; those of the roles the member keeps or loses are not.
+    - The permissions of the roles assigned are held to the actor's ceiling;
+      those of the roles the member keeps or loses are not.
     - A change that assigns a role is refused unless the actor still holds
       ``role:manage`` under the ceiling's locks. One that only
       unassigns confers nothing, and relies on the route's admission.

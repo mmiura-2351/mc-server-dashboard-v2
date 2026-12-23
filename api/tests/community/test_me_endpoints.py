@@ -1,4 +1,4 @@
-"""Endpoint tests for the effective-permissions self-service route (issue #354).
+"""Endpoint tests for the effective-permissions self-service route.
 
 The HTTP boundary is exercised in-process via FastAPI's TestClient with the use
 case and the Layer-1 visibility Port faked (NFR-TEST-1, no database). Verifies
@@ -75,7 +75,7 @@ def _client(app: object) -> Iterator[TestClient]:
 
 def _app(*, member: bool, result: EffectivePermissions) -> object:
     # Reuse the per-worker shared app; clear overrides on entry so a helper called
-    # twice in one test starts clean (the shared_app wrapper clears between tests).
+    # twice in one test starts clean.
     app = _shared_app
     app.dependency_overrides.clear()
     app.dependency_overrides[get_current_user] = lambda: make_user()

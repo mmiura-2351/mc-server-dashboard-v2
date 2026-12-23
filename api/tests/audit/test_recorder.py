@@ -1,7 +1,7 @@
 """The must-not-raise recorder (FR-AUD-2).
 
-A failed audit write is logged and swallowed -- it never propagates into the
-(already committed) operation. A successful write is delegated to the writer.
+A failed audit write is logged and swallowed: it never propagates into the
+operation. A successful write is delegated to the writer.
 """
 
 from __future__ import annotations
@@ -29,7 +29,6 @@ async def test_record_delegates_to_writer_on_success() -> None:
 async def test_record_swallows_writer_failure() -> None:
     recorder = LoggingAuditRecorder(RecordingAuditWriter(fail=True))
 
-    # Must not raise: the operation already committed (FR-AUD-2).
     await recorder.record(_EVENT)
 
 
