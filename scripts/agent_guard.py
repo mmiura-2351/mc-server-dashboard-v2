@@ -623,18 +623,15 @@ def field_root(key: str) -> str:
     is no ``[``, the whole key. ``adds_approved`` counts a key that starts with
     ``labels`` too, whatever this returns, so reading the root only adds refusals.
     """
-    keys = []
     start = 0
     for index, char in enumerate(key):
         if char == "[":
-            if start == 0:
-                keys.append(key[:index])
+            if start == 0 and index:
+                return key[:index]
             start = index + 1
-        elif char == "]":
-            keys.append(key[start:index])
-    if start == 0:
-        keys.append(key)
-    return next((name for name in keys if name), "")
+        elif char == "]" and index > start:
+            return key[start:index]
+    return key if start == 0 else ""
 
 
 def state_path(session_id: object) -> Path | None:
