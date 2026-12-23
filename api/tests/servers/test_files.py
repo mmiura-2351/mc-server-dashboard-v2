@@ -3369,6 +3369,79 @@ async def test_list_dir_running_lists_a_made_folder_as_at_rest(
     assert await names() == at_rest
 
 
+async def test_list_dir_at_rest_on_fs_lists_a_dir_file_as_running(
+    tmp_path: Path,
+) -> None:
+    """On fs a stopped server's listing holds the names a running one holds.
+
+    A ``.dir`` file reaches an fs store by a snapshot of what the server wrote,
+    by an import, or by a restore of an object-store backup, which holds the
+    object store's folder markers. A directory named ``.dir`` is no marker.
+    """
+
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    cid, sid = CommunityId(community), ServerId(server_id)
+    stored = (StorageCommunityId(community), StorageServerId(server_id))
+    (tmp_path / "store").mkdir()
+    storage = build_harness("fs", tmp_path / "store").storage
+    handle = await storage.begin_snapshot(*stored)
+    await storage.write_snapshot(
+        handle,
+        tar_stream(
+            {
+                "folder/.dir": b"",
+                "folder/random.bin": b"\x00" * 16,
+                "other/.dir/level.dat": b"level",
+            }
+        ),
+    )
+    await storage.commit_snapshot(handle)
+    store = StorageFileStoreAdapter(storage=storage)
+    uow = FakeUnitOfWork()
+    _seed(
+        uow,
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.STOPPED,
+            observed=ObservedState.STOPPED,
+        ),
+    )
+    working_dir = tmp_path / "working"
+    hydrate = await drain(storage.open_hydrate_source(*stored))
+    with tarfile.open(fileobj=io.BytesIO(hydrate)) as tar:
+        tar.extractall(working_dir, filter="data")
+    list_dir = ListDir(
+        uow=uow, control_plane=_ListsAWorkingDir(working_dir), file_store=store
+    )
+
+    async def names() -> dict[str, list[str]]:
+        return {
+            path: sorted(
+                e.name
+                for e in (
+                    await list_dir(community_id=cid, server_id=sid, rel_path=path)
+                ).entries
+            )
+            for path in ("folder", "other")
+        }
+
+    at_rest = await names()
+    _seed(
+        uow,
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.RUNNING,
+            observed=ObservedState.RUNNING,
+            worker=uuid.uuid4(),
+        ),
+    )
+
+    assert at_rest == await names()
+    assert at_rest == {"folder": ["random.bin"], "other": [".dir"]}
+
+
 async def test_list_dir_running_disconnected_worker_raises_unavailable() -> None:
     community, server_id, worker = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
