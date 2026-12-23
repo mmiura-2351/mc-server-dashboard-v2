@@ -606,9 +606,32 @@ def adds_approved(args: list[str], command: list[int]) -> bool:
     if words[:1] == ["api"]:
         for value in api_call(args, command[0])[1]:
             key, _, label = value.partition("=")
-            if key.startswith("labels") and label.strip().lower() == APPROVED:
+            # The shell may change what follows ``labels`` in a key, as an
+            # empty ``$E`` or braces do, so every key that starts with it counts.
+            labels_key = key.startswith("labels") or field_root(key) == "labels"
+            if labels_key and label.strip().lower() == APPROVED:
                 return True
     return False
+
+
+def field_root(key: str) -> str:
+    """The top-level key under which gh's field parser puts a ``gh api`` field
+    whose key is ``key``: the first of its keys that is not empty, so ``labels``,
+    ``labels[]``, ``[labels][]`` and ``[][labels]`` all give ``labels``. As in gh,
+    the keys are the text before the first ``[``, each text that a ``]`` ends,
+    from just after the last ``[`` before it or from the start, and, when there
+    is no ``[``, the whole key. ``adds_approved`` counts a key that starts with
+    ``labels`` too, whatever this returns, so reading the root only adds refusals.
+    """
+    start = 0
+    for index, char in enumerate(key):
+        if char == "[":
+            if start == 0 and index:
+                return key[:index]
+            start = index + 1
+        elif char == "]" and index > start:
+            return key[start:index]
+    return key if start == 0 else ""
 
 
 def state_path(session_id: object) -> Path | None:
@@ -878,6 +901,10 @@ CASES = [
     ("gh issue create --title t --label bug,approved --body b", False, True),
     ("gh pr edit 7 --add-label Approved", False, True),
     ('gh api -X POST repos/o/r/issues/12/labels -f "labels[]=approved"', False, True),
+    ("gh api repos/o/r/issues/3/labels -f '[labels][]=approved'", False, True),
+    # The shell may change what follows ``labels`` in a key: an unset $E, braces.
+    ('gh api repos/o/r/issues/3/labels -f "labels$E[]=approved"', False, True),
+    ("gh api repos/o/r/issues/3/labels -flabels{,}[]=approved", False, True),
     ("cd /tmp && GH_PAGER= /usr/bin/gh issue edit 12 -l approved", False, True),
     (
         "GH_CONFIG_DIR=/home/x/.config/gh gh issue edit 77 --add-label approved",
