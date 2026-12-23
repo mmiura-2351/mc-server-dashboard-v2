@@ -2,9 +2,9 @@
 
 The pack row is the source of truth, so a stored blob no row names is never served, and
 the GC reclaims it. The first tests make their orphan the way production does, by the
-use case that leaves it behind; the rest store blobs with no row. All go through the
-real :class:`ObjectResourcePackStore` over the in-memory S3 stub, whose store clock
-stamps each blob with the time the GC's safety window reads.
+use case that leaves it behind; the other orphans are blobs stored with no row. All go
+through the real :class:`ObjectResourcePackStore` over the in-memory S3 stub, whose
+store clock stamps each blob with the time the GC's safety window reads.
 
 Two guards are pinned: an upload in flight has stored its blob
 but not yet committed its row, and is spared by the safety window; a row that

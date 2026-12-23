@@ -251,10 +251,10 @@ _WORKING_SET_ABSENT_MESSAGE = worker_message("working_set_absent.snapshot")
 
 
 async def test_crashed_server_is_still_snapshotted() -> None:
-    # The candidate set is every desired-running server, a crashed one included. The
-    # Worker holds no live instance of it, so the trigger takes the at-rest path over
-    # the retained directory and publishes the crash-time world, which the reconciler's
-    # restart could otherwise hydrate over.
+    # The candidate set is every desired-running server with a Worker, a crashed one
+    # included. The Worker holds no live instance of it, so the trigger takes the
+    # at-rest path over the retained directory and publishes the crash-time world, which
+    # the reconciler's restart could otherwise hydrate over.
     uow = FakeUnitOfWork()
     server = _running_server(observed=ObservedState.CRASHED)
     uow.servers.seed(server)
