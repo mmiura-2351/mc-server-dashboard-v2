@@ -1,4 +1,4 @@
-"""Use-case tests for Modrinth catalog integration (issue #1151)."""
+"""Use-case tests for the plugin catalog integration."""
 
 from __future__ import annotations
 
@@ -157,9 +157,6 @@ def _version(
     return version, file_content
 
 
-# -- Modrinth side mapping (issue #1308) --
-
-
 class TestSideFromModrinth:
     """Map Modrinth ``client_side`` / ``server_side`` to a :data:`PluginSide`."""
 
@@ -181,9 +178,6 @@ class TestSideFromModrinth:
     def test_server_when_client_optional_but_server_required(self) -> None:
         # Only an explicit ``unsupported`` on one side narrows the side.
         assert side_from_modrinth("optional", "required") == "both"
-
-
-# -- SearchCatalog --
 
 
 async def test_search_catalog_auto_facets() -> None:
@@ -245,9 +239,6 @@ async def test_search_catalog_unavailable() -> None:
         )
 
 
-# -- GetCatalogProject --
-
-
 async def test_get_catalog_project_returns_project_and_versions() -> None:
     uow = FakeUnitOfWork()
     server = _server()
@@ -281,9 +272,6 @@ async def test_get_catalog_project_not_found() -> None:
             server_id=server.id,
             project_id_or_slug="nonexistent",
         )
-
-
-# -- InstallFromCatalog --
 
 
 async def test_install_from_catalog_happy_path() -> None:
@@ -327,11 +315,10 @@ async def test_install_from_catalog_happy_path() -> None:
     assert uow.commits == 1
 
 
-# The project's title becomes the display name, which the user did not type, so
-# a title the display-name rule refuses is made to fit it rather than refused
-# (issue #3988): each character the rule refuses is replaced with ``_``, the
-# result is cut to 200 characters, and a blank one gives way to the file's name
-# less its extension.
+# The project's title becomes the display name, which the user did not type, so a title
+# the display-name rule refuses is made to fit it: each character the rule refuses is
+# replaced with ``_``, the result is cut to 200 characters, and a blank one gives way to
+# the file's name less its extension.
 @pytest.mark.parametrize(
     ("title", "stored"),
     [
@@ -345,7 +332,7 @@ async def test_install_from_catalog_happy_path() -> None:
         pytest.param("x" * 199 + " y", "x" * 199, id="cut-then-stripped"),
         pytest.param("", "fabric-api-0.92.0", id="empty"),
         pytest.param(" \t ", "fabric-api-0.92.0", id="blank"),
-        # One that renders as empty gives way the same way (issue #4002).
+        # One that renders as empty gives way the same way.
         pytest.param("\u200b\u3000\u200b", "fabric-api-0.92.0", id="renders-empty"),
     ],
 )
@@ -371,8 +358,7 @@ async def test_install_from_catalog_fits_the_title_to_the_display_name_rule(
 
 
 async def test_install_from_catalog_parses_manifest() -> None:
-    # The downloaded jar's manifest is parsed at ingest (issue #1307): the same
-    # uniform source as a local upload, populated on the Modrinth path too.
+    # The downloaded jar's manifest is parsed at ingest, as a local upload's is.
     import io
     import json
     import zipfile
@@ -426,8 +412,7 @@ async def test_install_from_catalog_parses_manifest() -> None:
 
 async def test_a_catalog_install_is_compared_by_the_jar_version() -> None:
     # Modrinth labels this LuckPerms version ``v5.4.113-fabric``; its jar
-    # declares ``5.4.113``, which is what a dependency range refers to (issue
-    # #4743).
+    # declares ``5.4.113``, which is what a dependency range refers to.
     import io
     import json
     import zipfile
@@ -498,9 +483,9 @@ async def test_a_catalog_install_is_compared_by_the_jar_version() -> None:
 
 
 async def test_install_from_catalog_captures_required_catalog_deps() -> None:
-    # The selected Modrinth version's REQUIRED catalog deps are captured at
-    # ingest (issue #1321), keyed by project_id, with the dep project's slug/title
-    # for display. Optional deps are not stored.
+    # The selected Modrinth version's REQUIRED catalog deps are captured at ingest,
+    # keyed by project_id, with the dep project's slug/title for display. Optional deps
+    # are not stored.
     uow = FakeUnitOfWork()
     server = _server()
     uow.servers.seed(server)
@@ -554,11 +539,11 @@ async def test_install_from_catalog_captures_required_catalog_deps() -> None:
     ]
 
 
-# A dependency project's title is shown as the dependency's label, and the user
-# did not type it, so a title the display-name rule refuses is made to fit it as
-# the installed project's is (issue #4002). A dependency has no file to fall
-# back to, so a title with nothing left to show is stored as no title, and the
-# label falls back to the slug, then the project id.
+# A dependency project's title is shown as the dependency's label, and the user did not
+# type it, so a title the display-name rule refuses is made to fit it as the installed
+# project's is. A dependency has no file to fall back to, so a title with nothing left
+# to show is stored as no title, and the label falls back to the slug, then the project
+# id.
 @pytest.mark.parametrize(
     ("title", "stored"),
     [
@@ -594,10 +579,9 @@ async def test_capture_fits_a_dependency_title_to_the_display_name_rule(
 
 
 async def test_install_from_catalog_captures_incompatible_catalog_deps() -> None:
-    # The selected version's INCOMPATIBLE catalog edges are captured at ingest
-    # (issue #1318), keyed by project_id and marked ``incompatible`` (distinct from
-    # the ``required`` flag), with the dep project's slug/title for display.
-    # Embedded edges are not stored.
+    # The selected version's INCOMPATIBLE catalog edges are captured at ingest, keyed by
+    # project_id and marked ``incompatible`` (distinct from the ``required`` flag), with
+    # the dep project's slug/title for display. Embedded edges are not stored.
     uow = FakeUnitOfWork()
     server = _server()
     uow.servers.seed(server)
@@ -679,7 +663,7 @@ async def test_install_from_catalog_paper_server() -> None:
 
 
 def _geyser_project() -> CatalogProject:
-    """A GeyserMC-sourced Floodgate project (issue #1905)."""
+    """A GeyserMC-sourced Floodgate project."""
     return CatalogProject(
         project_id="geysermc-floodgate",
         slug="geysermc-floodgate",
@@ -730,8 +714,8 @@ def _geyser_version(
 
 
 async def test_install_from_catalog_geyser_source_stores_provenance() -> None:
-    # A Floodgate install from GeyserMC records the GEYSER source and verifies
-    # the sha256 (Modrinth's sha512 is absent for this artifact) (issue #1905).
+    # A Floodgate install from GeyserMC records the GEYSER source and verifies the
+    # sha256 (Modrinth's sha512 is absent for this artifact).
     uow = FakeUnitOfWork()
     server = _server(server_type=ServerType.PAPER)
     uow.servers.seed(server)
@@ -914,10 +898,9 @@ async def test_install_from_catalog_duplicate() -> None:
 async def test_install_from_catalog_duplicate_project_different_version() -> None:
     """Installing the same Modrinth project at a different version is rejected.
 
-    Two versions of the same mod crash at MC runtime (issue #1332 item 1).
-    The guard checks source_project_id, not just rel_path. The row stores the
-    project's canonical id even when the install named its slug, so a later
-    install by id is the same project (issue #4738).
+    Two versions of the same mod crash at MC runtime. The guard checks
+    source_project_id, not just rel_path. The row stores the project's canonical id even
+    when the install named its slug, so a later install by id is the same project.
     """
     uow = FakeUnitOfWork()
     server = _server()
@@ -970,8 +953,8 @@ async def test_install_from_catalog_duplicate_project_different_version() -> Non
 
 
 async def test_install_from_catalog_by_slug_refused_by_a_slug_row() -> None:
-    """A row installed by slug before issue #4738 holds the slug; an install
-    by that slug at another version is still the same project."""
+    """A stored row may hold a slug as its project id; an install by that slug at
+    another version is still the same project."""
     uow = FakeUnitOfWork()
     server = _server()
     uow.servers.seed(server)
@@ -1259,26 +1242,25 @@ async def test_install_from_catalog_non_jar_filename_fails() -> None:
             project_id="proj-1",
             version_id="ver-1",
         )
-    # The catalog's name is escaped in the message (issue #3957).
+    # The catalog's name is escaped in the message.
     assert str(excinfo.value) == "catalog file is not a jar: 'fabric-api-0.92.0.zip'"
 
 
-# A catalog's file name never went through the upload rule (issue #3957): each
-# character that rule refuses is replaced, and a name still refused after that
-# is 422 ``invalid_filename``, with nothing written.
+# Each character of a catalog's file name that the upload rule refuses is replaced, and
+# a name still refused after that is 422 ``invalid_filename``, with nothing written.
 _UNSAFE_CATALOG_FILENAMES = [
     pytest.param("a\x01b.jar", id="c0"),
     pytest.param("a\x85b.jar", id="c1"),
     pytest.param("a\ud800b.jar", id="lone-surrogate"),
     pytest.param("a\uffffb.jar", id="u+ffff"),
     pytest.param("a\ufdd0b.jar", id="u+fdd0"),
-    # The line and paragraph separators (issue #3988).
+    # The line and paragraph separators.
     pytest.param("a\u2028b.jar", id="u+2028"),
     pytest.param("a\u2029b.jar", id="u+2029"),
 ]
 
 # Disabling a plugin renames its file ``<name>.disabled``, which must fit the fs
-# ``NAME_MAX`` of 255 bytes, so a jar's name holds at most 246 (issue #3988).
+# ``NAME_MAX`` of 255 bytes, so a jar's name holds at most 246.
 _LONGEST_CATALOG_FILENAME = "a" * 242 + ".jar"
 
 # 247 bytes in UTF-8: one past what a jar's name may hold.
@@ -1370,9 +1352,6 @@ async def test_install_from_catalog_refuses_an_overlong_filename(
     assert uow.commits == 0
 
 
-# -- helpers for update/dependency tests --
-
-
 def _plugin(
     *,
     server_id: ServerId,
@@ -1414,7 +1393,7 @@ def _geyser_plugin(
     source_version_id: str = "2.2.5-138",
     content: bytes = b"floodgate-jar",
 ) -> ServerPlugin:
-    """An installed GeyserMC-sourced Floodgate plugin (issues #1905, #1916).
+    """An installed GeyserMC-sourced Floodgate plugin.
 
     Paper-only, server-side, ``version-build`` version id, and no SHA-512 (the
     GeyserMC artifact publishes only a SHA-256), mirroring what InstallFromCatalog
@@ -1442,9 +1421,6 @@ def _geyser_plugin(
         updated_at=_NOW,
         side="server",
     )
-
-
-# -- CheckUpdates --
 
 
 async def test_check_updates_update_available() -> None:
@@ -1602,7 +1578,7 @@ async def test_check_updates_partial_catalog_unavailable() -> None:
 
 
 async def test_check_updates_includes_geyser() -> None:
-    """CheckUpdates covers GeyserMC-sourced plugins, not only Modrinth (#1916)."""
+    """CheckUpdates covers GeyserMC-sourced plugins, not only Modrinth."""
     uow = FakeUnitOfWork()
     server = _server(server_type=ServerType.PAPER)
     uow.servers.seed(server)
@@ -1625,8 +1601,8 @@ async def test_check_updates_includes_geyser() -> None:
 async def test_check_updates_looks_modrinth_rows_up_100_hashes_a_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The check sent one Modrinth request per row, so a few views of one large
-    # server spent the deployment's rate limit for every community (#4773).
+    # One request per row would spend the deployment's Modrinth rate limit on a few
+    # views of one large server.
     uow = FakeUnitOfWork()
     server = _server()
     uow.servers.seed(server)
@@ -1691,8 +1667,8 @@ async def test_check_updates_looks_modrinth_rows_up_100_hashes_a_request(
 async def test_check_updates_shows_a_gone_project_with_no_update(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # One row whose project Modrinth answers 404 for made the whole check raise,
-    # so the route answered 500 and no row got its update status (#4859).
+    # One row whose project Modrinth answers 404 for does not fail the whole check: the
+    # other rows still get their update status.
     uow = FakeUnitOfWork()
     server = _server()
     uow.servers.seed(server)
@@ -1745,9 +1721,6 @@ async def test_check_updates_shows_a_gone_project_with_no_update(
     } == {"Mod a": "new-a", "Mod b": "new-b", "Mod gone": None}
 
 
-# -- CheckPluginUpdate --
-
-
 async def test_check_plugin_update_happy_path() -> None:
     uow = FakeUnitOfWork()
     server = _server()
@@ -1788,7 +1761,7 @@ async def test_check_plugin_update_local_returns_none() -> None:
 
 
 async def test_check_plugin_update_unknown_source_returns_none() -> None:
-    """A provenance-unknown row cannot be update-checked; it must not crash (#2059)."""
+    """A provenance-unknown row cannot be update-checked; it must not crash."""
     uow = FakeUnitOfWork()
     server = _server()
     uow.servers.seed(server)
@@ -1818,7 +1791,7 @@ async def test_check_plugin_update_not_found() -> None:
 
 
 async def test_check_plugin_update_geyser_available() -> None:
-    """A GeyserMC Floodgate with an older build reports an in-place update (#1916).
+    """A GeyserMC Floodgate with an older build reports an in-place update.
 
     The ``version-build`` id ("2.2.5-139" != "2.2.5-138") is compared as a whole,
     so a newer resolved build is detected.
@@ -1841,7 +1814,7 @@ async def test_check_plugin_update_geyser_available() -> None:
 
 
 async def test_check_plugin_update_geyser_no_update() -> None:
-    """When the installed build is the latest, no update is offered (#1916)."""
+    """When the installed build is the latest, no update is offered."""
     uow = FakeUnitOfWork()
     server = _server(server_type=ServerType.PAPER)
     uow.servers.seed(server)
@@ -1856,9 +1829,6 @@ async def test_check_plugin_update_geyser_no_update() -> None:
     uc = CheckPluginUpdate(uow=uow, catalog=catalog)
     result = await uc(community_id=_COMMUNITY, server_id=server.id, plugin_id=plugin.id)
     assert result.latest_version is None
-
-
-# -- UpdatePlugin --
 
 
 async def test_update_plugin_same_filename() -> None:
@@ -1905,7 +1875,7 @@ async def test_update_plugin_same_filename() -> None:
 
 async def test_update_plugin_reparses_manifest() -> None:
     # The updated jar's manifest is re-parsed so the stored dependency metadata
-    # tracks the new version (issue #1307).
+    # tracks the new version.
     import io
     import json
     import zipfile
@@ -1957,7 +1927,7 @@ async def test_update_plugin_reparses_manifest() -> None:
     assert result.mod_identifier == "fabric-api"
     deps = {d["mod_identifier"]: d for d in result.dependencies}
     assert "newdep" in deps
-    # The new jar's own version, which ranges are compared with (issue #4743).
+    # The new jar's own version, which ranges are compared with.
     assert result.provided_versions == {"fabric-api": ["0.93.0"]}
 
 
@@ -1967,11 +1937,11 @@ async def test_update_plugin_reparses_manifest() -> None:
 async def test_a_catalog_jar_is_hashed_and_parsed_off_the_event_loop(
     door: str, algorithm: str, cached: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Opening the jar parses its whole zip directory, seconds for a crafted jar
-    # (issue #3936): on the event loop it would stall every other request, and
+    # Opening the jar parses its whole zip directory, seconds for a crafted jar:
+    # on the event loop it would stall every other request, and
     # on the default executor it would hold a worker the fs Storage calls need.
     # Verifying the jar against its published digest hashes all of it, so that
-    # would stall them too (issue #4245).
+    # would stall them too.
     threads: list[str] = []
     hash_threads: list[int] = []
 
@@ -2154,9 +2124,9 @@ async def test_update_plugin_refuses_an_overlong_filename(filename: str) -> None
 
 
 async def test_update_disabled_plugin_keeps_disabled_path_no_orphan() -> None:
-    """Updating a DISABLED server/both plugin must keep the .disabled invariant:
-    the new bytes land at the new .disabled path, the old .disabled file is
-    removed, and rel_path stays suffixed (issue #1308 reconcile)."""
+    """Updating a DISABLED server/both plugin must keep the .disabled invariant: the new
+    bytes land at the new .disabled path, the old .disabled file is removed, and
+    rel_path stays suffixed."""
 
     uow = FakeUnitOfWork()
     server = _server()
@@ -2250,8 +2220,8 @@ async def test_a_catalog_door_refuses_a_server_a_worker_still_holds(
     door: str, observed: ObservedState
 ) -> None:
     # A stop holds its Worker until the final snapshot settles, and that snapshot
-    # publishes over the store (issue #3998). ApplyPluginResolution installs
-    # through InstallFromCatalog, so it is refused the same way.
+    # publishes over the store. ApplyPluginResolution installs through
+    # InstallFromCatalog, so it is refused the same way.
     uow = FakeUnitOfWork()
     server = _server(observed_state=observed)
     server.assigned_worker_id = WorkerId(uuid.uuid4())
@@ -2364,7 +2334,7 @@ async def test_update_plugin_local_raises() -> None:
 
 
 async def test_update_plugin_geyser_reresolves_latest() -> None:
-    """Updating a GeyserMC Floodgate downloads the newer build in place (#1916).
+    """Updating a GeyserMC Floodgate downloads the newer build in place.
 
     The GeyserMC artifact carries a SHA-256 (no SHA-512), so the update verifies
     against it and stores ``checksum_sha512=None``, matching the install path.
@@ -2459,9 +2429,6 @@ async def test_update_plugin_rel_path_collision() -> None:
             plugin_id=plugin_b.id,
             version_id="ver-11",
         )
-
-
-# -- ListPluginDependencies --
 
 
 async def test_list_plugin_dependencies_happy_path() -> None:
@@ -2598,7 +2565,7 @@ async def test_list_plugin_dependencies_counts_a_local_jar_whose_id_is_the_slug(
 ):
     """A jar uploaded by hand whose mod id is the dependency's slug is installed.
 
-    It has no project id, so only the slug can match it (issue #4742).
+    It has no project id, so only the slug can match it.
     """
     uow = FakeUnitOfWork()
     server = _server()
@@ -2651,7 +2618,7 @@ async def test_list_plugin_dependencies_counts_a_jar_that_provides_the_project_i
     """A jar whose mod id or ``provides`` is the dependency's project id is installed.
 
     Neither is the project's slug, so only the project id can match it. The
-    checklist finds the project there too, so the two agree (issue #4915).
+    checklist finds the project there too, so the two agree.
     """
     uow = FakeUnitOfWork()
     server = _server()
@@ -2700,9 +2667,6 @@ async def test_list_plugin_dependencies_counts_a_jar_that_provides_the_project_i
 
     assert [(d.project_id, d.installed) for d in deps] == [("dep-1", True)]
     assert checklist.missing_catalog_deps == []
-
-
-# -- Content-addressed cache + download cache (issue #1306) --
 
 
 async def test_install_from_catalog_stores_sha256_and_caches_blob() -> None:
@@ -2836,9 +2800,8 @@ async def test_install_from_catalog_cache_hit_skips_download_when_url_dead() -> 
 async def test_cache_hit_verifies_sha512_rejects_corrupted_blob() -> None:
     """A cache hit re-hashes the blob and rejects it when SHA-512 no longer matches.
 
-    If the cached blob is corrupted or tampered with in object storage, the
-    cache-hit path must detect the mismatch instead of silently serving bad data
-    (issue #1402).
+    If the cached blob is corrupted or tampered with in object storage, the cache-hit
+    path must detect the mismatch instead of silently serving bad data.
     """
     uow = FakeUnitOfWork()
     server = _server()
@@ -2880,12 +2843,11 @@ async def test_cache_hit_verifies_sha512_rejects_corrupted_blob() -> None:
 
 
 async def test_cache_hit_does_not_reupload_blob() -> None:
-    """A cache hit skips the upload; GC protection is in the GC re-check (#1404).
+    """A cache hit skips the upload.
 
-    The real object-store adapter's ``put`` skips the upload when the blob
-    already exists (dedup-on-ingest), so re-putting would be a no-op anyway.
-    The GC race is handled by re-checking live() before each delete in
-    ``RunPluginCacheGc`` instead.
+    The real object-store adapter's ``put`` skips the upload when the blob already
+    exists (dedup-on-ingest), so a put would not protect the blob from the GC.
+    ``RunPluginCacheGc`` re-checks live() before each delete instead.
     """
     uow = FakeUnitOfWork()
     server = _server()
@@ -2927,9 +2889,9 @@ async def test_cache_hit_does_not_reupload_blob() -> None:
 async def test_cache_blob_deleted_after_lookup_falls_back_to_download() -> None:
     """A blob the GC deleted under the resolver installs via the download path.
 
-    The download-cache index resolves the version's sha512 to a cached sha256,
-    but the blob is gone by the time it is read. The miss is a cache miss, not a
-    500: the jar is downloaded, verified, and re-ingested (issue #2346).
+    The download-cache index resolves the version's sha512 to a cached sha256, but the
+    blob is gone by the time it is read. The miss is a cache miss, not a 500: the jar is
+    downloaded, verified, and re-ingested.
     """
     uow = FakeUnitOfWork()
     server = _server()
@@ -2942,8 +2904,8 @@ async def test_cache_blob_deleted_after_lookup_falls_back_to_download() -> None:
     catalog.seed_file(version.files[0].url, content)
 
     sha256 = hashlib.sha256(content).hexdigest()
-    # Models the GC race: the index resolves the content key, but the cache holds
-    # no blob, so the read raises the modelled miss (issue #2346).
+    # Models the GC race: the index resolves the content key, but the cache holds no
+    # blob, so the read raises the modelled miss.
     cache = FakePluginCacheStore()
     # Seed the download-cache index: a prior install on another server.
     prior = _plugin(
@@ -2967,9 +2929,8 @@ async def test_cache_blob_deleted_after_lookup_falls_back_to_download() -> None:
         version_id="ver-1",
     )
     assert plugin.sha256 == sha256
-    # The race was actually run: the index resolved and the cache was read. The
-    # download below happens on the no-index path too, so without this the test
-    # would stay green even if the cache branch stopped being entered (#2462).
+    # The race was actually run: the index resolved and the cache was read. The download
+    # below happens on the no-index path too, so it does not show that.
     assert cache.opens == [sha256]
     # Recovered by downloading once and re-ingesting the blob once.
     assert catalog.downloads == [version.files[0].url]
@@ -2977,7 +2938,7 @@ async def test_cache_blob_deleted_after_lookup_falls_back_to_download() -> None:
 
 
 async def test_geyser_cache_blob_deleted_after_lookup_falls_back_to_download() -> None:
-    """The sha256-keyed resolver recovers from the same GC race (issue #2346)."""
+    """The sha256-keyed resolver recovers from the same GC race."""
     uow = FakeUnitOfWork()
     server = _server(server_type=ServerType.PAPER)
     uow.servers.seed(server)
@@ -2987,8 +2948,8 @@ async def test_geyser_cache_blob_deleted_after_lookup_falls_back_to_download() -
     catalog = FakeCatalogProvider()
     catalog.seed_project(project, [version])
     catalog.seed_file(version.files[0].url, content)
-    # Models the GC race: the published sha256 is the content key, but the cache
-    # holds no blob, so the read raises the modelled miss (issue #2346).
+    # Models the GC race: the published sha256 is the content key, but the cache holds
+    # no blob, so the read raises the modelled miss.
     cache = FakePluginCacheStore()
 
     uc = InstallFromCatalog(
@@ -3006,15 +2967,11 @@ async def test_geyser_cache_blob_deleted_after_lookup_falls_back_to_download() -
     )
     expected_sha256 = hashlib.sha256(content).hexdigest()
     assert plugin.sha256 == expected_sha256
-    # The race was actually run: the cache was read for the published sha256.
-    # The download below happens on either path, so this is what keeps the test
-    # honest if the cache branch stops being entered (#2462).
+    # The race was actually run: the cache was read for the published sha256. The
+    # download below happens on either path, so it does not show that.
     assert cache.opens == [expected_sha256]
     assert catalog.downloads == [version.files[0].url]
     assert cache.puts == [expected_sha256]
-
-
-# -- Bedrock port on Geyser detection via catalog install (issue #1541) --
 
 
 def _geyser_manifest_jar() -> bytes:
@@ -3172,9 +3129,6 @@ async def test_install_from_catalog_geyser_exhausted_window_aborts_install() -> 
     assert fs.files == {}
 
 
-# -- Commit-before-file-ops ordering (issue #1826) --
-
-
 class _FailingCommitUoW(FakeUnitOfWork):
     """A UoW whose commit always raises, simulating a DB commit failure."""
 
@@ -3183,7 +3137,7 @@ class _FailingCommitUoW(FakeUnitOfWork):
 
 
 async def test_install_from_catalog_failed_commit_leaves_no_orphan_jar() -> None:
-    """A failed DB commit must not leave a working-set jar behind (#1826)."""
+    """A failed DB commit must not leave a working-set jar behind."""
     uow = _FailingCommitUoW()
     server = _server()
     uow.servers.seed(server)
@@ -3214,7 +3168,7 @@ async def test_install_from_catalog_failed_commit_leaves_no_orphan_jar() -> None
 
 
 async def test_update_plugin_failed_commit_leaves_files_unchanged() -> None:
-    """A failed DB commit must not write/delete working-set files (#1826)."""
+    """A failed DB commit must not write/delete working-set files."""
     uow = _FailingCommitUoW()
     server = _server()
     uow.servers.seed(server)
@@ -3253,9 +3207,6 @@ async def test_update_plugin_failed_commit_leaves_files_unchanged() -> None:
     # The old jar must still exist and the new jar must NOT have been written.
     assert "mods/fabric-api-0.92.0.jar" in fs.files
     assert "mods/fabric-api-0.93.0.jar" not in fs.files
-
-
-# -- A lost lifecycle lock (issue #3927) --
 
 
 def _lost_lock() -> FakeLifecycleLock:

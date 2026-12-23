@@ -1,4 +1,4 @@
-"""Unit tests for the pure config-bounds validator (issue #94)."""
+"""Unit tests for the pure config-bounds validator."""
 
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ def test_beyond_depth_cap_is_invalid_shape() -> None:
 
 def test_at_size_bound_passes() -> None:
     # One key whose value pads the serialization to exactly the ceiling, with
-    # the widest memory limit counted in (issue #5082).
+    # the widest memory limit counted in.
     widest = f', "{MEMORY_LIMIT_CONFIG_KEY}": {MEMORY_LIMIT_CEILING_MB}'
     overhead = len('{"k": ""}') + len(widest)
     value = "a" * (MAX_CONFIG_BYTES - overhead)
@@ -63,8 +63,6 @@ def test_over_size_bound_is_too_large() -> None:
 
 
 def test_top_level_null_value_is_rejected() -> None:
-    # A null value is the shape that enabled the key-presence smuggle (issue #140,
-    # PR #148); the bounds validator rejects it outright.
     with pytest.raises(ConfigNullValueError):
         validate_config({"motd": None})
 

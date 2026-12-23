@@ -1,58 +1,47 @@
-"""API side of the cross-language contract guard (issue #204).
+"""API side of the cross-language contract guard.
 
 The API's convergence / special-case logic matches a command outcome on specific
-``CommandStatus`` values and treats them differently from a plain dispatch
-failure (e.g. an ``INVALID_STATE`` start outcome is read as "already running").
-Each such match is only safe if the Worker *actually emits* that code for that
-command kind. The #202 incident slipped through because the API matched
-``INVALID_STATE`` for a stop-of-not-running while the Worker emits
-``SERVER_NOT_FOUND`` -- both suites green because the API test hand-fed the
-fabricated status to a fake control plane.
+``CommandStatus`` values and treats them differently from a plain dispatch failure (e.g.
+an ``INVALID_STATE`` start outcome is read as "already running"). Each such match is
+only safe if the Worker *actually emits* that code for that command kind, which a test
+that hand-feeds a status to a fake control plane cannot show.
 
-Since issue #2472 the shared table
-(``proto/contract/command_error_contract.json``) carries the API's handling on
-every row, and this module DERIVES its expectations from that column instead of
-maintaining its own list and count:
+The shared table (``proto/contract/command_error_contract.json``) carries the API's
+handling on every row, and this module derives its expectations from that column:
 
 * the table names, per row, the sites that match the row's ``(kind, code)`` --
-  ``module.py:qualname`` inside ``servers/application/``, or ``api/module.py`` in
-  the HTTP edge ``servers/api/`` -- or says the outcome is
-  absorbed by the catch-all (``command_failed``) or never read at all
-  (``fire_and_forget``);
-* :func:`test_declared_api_sites_match_the_source` asserts the
-  ``(module, qualname, CommandStatus)`` triples the table declares are EXACTLY the
-  triples an ``ast`` scan finds in the application layer and the HTTP edge.
+  ``module.py:qualname`` inside ``servers/application/``, or ``api/module.py`` in the
+  HTTP edge ``servers/api/`` -- or says the outcome is absorbed by the catch-all
+  (``command_failed``) or never read at all (``fire_and_forget``);
+* :func:`test_declared_api_sites_match_the_source` asserts the ``(module, qualname,
+  CommandStatus)`` triples the table declares are EXACTLY the triples an ``ast`` scan
+  finds in the application layer and the HTTP edge.
 
-That makes both directions consequences of the table rather than thresholds
-somebody can nudge: a new match on a ``(kind, code)`` the Worker never emits has
-no row to be declared on (the #202 class), a declared site deleted from the source
-fails here, and a match added in source without a row fails here too. The Worker's
-``TestCommandErrorContract`` and ``TestContractTableIsExhaustive`` hold the other
-direction -- that every row is what the instancemanager really emits, and that
-every (kind, precondition) cell HAS a row.
+So a new match on a ``(kind, code)`` the Worker never emits has no row to be declared
+on, a declared site deleted from the source fails here, and a match added in source
+without a row fails here too. The Worker's ``TestCommandErrorContract`` and
+``TestContractTableIsExhaustive`` hold the other direction -- that every row is what the
+instancemanager really emits, and that every (kind, precondition) cell HAS a row.
 
-Since issue #2843 the table also carries the refusal MESSAGES the API
-discriminates on by text, and :func:`test_the_declared_phrase_is_the_api_discriminator`
-pins the API's marker to the phrase they declare -- the half of the same contract
-that lived in two hand copies of a Go literal.
+The table also carries the refusal MESSAGES the API discriminates on by text, and
+:func:`test_the_declared_phrase_is_the_api_discriminator` pins the API's marker to the
+phrase they declare.
 
-Granularity note: a site is ``(module, enclosing qualname, status)``. Two
-references to the same status inside one function are one site; the qualname is
-class-qualified, so ``StartServer.__call__`` and ``StopServer.__call__`` are
-distinct. Only ``servers/application/`` and the HTTP edge ``servers/api/`` are
-scanned: ``servers/adapters/control_plane.py`` also names every ``CommandStatus``,
-but that is the wire translation building the outcome, not a match on one.
+Granularity note: a site is ``(module, enclosing qualname, status)``. Two references to
+the same status inside one function are one site; the qualname is class-qualified, so
+``StartServer.__call__`` and ``StopServer.__call__`` are distinct. Only
+``servers/application/`` and the HTTP edge ``servers/api/`` are scanned:
+``servers/adapters/control_plane.py`` also names every ``CommandStatus``, but that is
+the wire translation building the outcome, not a match on one.
 
-A site can also match a status by the reason ``dispatch_failure`` gives it, as
-the reconciler matches a busy start on ``WORKER_BUSY_REASON`` (issue #3808). So a
-read of a ``command_dispatch`` reason constant counts as a reference to the
-status ``_SANITIZED_REASONS`` maps to it.
+A site can also match a status by the reason ``dispatch_failure`` gives it, as the
+reconciler matches a busy start on ``WORKER_BUSY_REASON``. So a read of a
+``command_dispatch`` reason constant counts as a reference to the status
+``_SANITIZED_REASONS`` maps to it.
 
-Known gap: a reason is seen only as a read of that constant by its plain name. A
-literal (``"worker_busy"``), an attribute access (``command_dispatch.X``) or an
-aliased import matches the same status unseen, so a match site must read the
-constant. The lifecycle routes' ``_SERVICE_UNAVAILABLE_REASONS`` held the literal
-until issue #3808.
+Known gap: a reason is seen only as a read of that constant by its plain name. A literal
+(``"worker_busy"``), an attribute access (``command_dispatch.X``) or an aliased import
+matches the same status unseen, so a match site must read the constant.
 """
 
 from __future__ import annotations
@@ -77,18 +66,18 @@ _APPLICATION = _SERVERS / "application"
 _EDGE = _SERVERS / "api"
 
 # Codes that carry no API handling: a success, and the marker for a cell whose
-# precondition determines no emission for that kind (issue #2472).
+# precondition determines no emission for that kind.
 _NO_HANDLING_CODES = frozenset({"ok", "unaffected"})
 
 # The two non-site handlings a row may declare instead of a list.
 _CATCH_ALL = "command_failed"
 _FIRE_AND_FORGET = "fire_and_forget"
 
-# Prefix marking an api entry that CONSUMES a discriminator declared on the same
-# row rather than matching the status itself (the periodic snapshot scheduler
-# reading ``is_working_set_absent_refusal``, issue #2480). It holds no
-# ``CommandStatus`` reference, so the source scan cannot see it; it is recorded so
-# the row names every place the refusal is acted on, and skipped by the check.
+# Prefix marking an api entry that CONSUMES a discriminator declared on the same row
+# rather than matching the status itself (the periodic snapshot scheduler reading
+# ``is_working_set_absent_refusal``). It holds no ``CommandStatus`` reference, so the
+# source scan cannot see it; it is recorded so the row names every place the refusal is
+# acted on, and skipped by the check.
 _VIA = "via "
 
 Triple = tuple[str, str, str]
@@ -131,11 +120,9 @@ def _declared_triples() -> dict[Triple, set[str]]:
 def _modules() -> list[tuple[str, ast.Module]]:
     """Every application-layer and HTTP-edge module, keyed by its path.
 
-    ``rglob`` rather than ``glob``: a use case moved into a subpackage would
-    otherwise drop out of the scan silently, and a match site nobody scans is a
-    match site nobody checks — the drift this module exists to end. A nested module
-    keys as ``sub/mod.py``, so the key stays unique and an api entry naming it says
-    where it is. An edge module keys from ``servers/``, as ``api/backups.py``.
+    ``rglob`` rather than ``glob``, so a use case in a subpackage stays in the scan. A
+    nested module keys as ``sub/mod.py``. An edge module keys from ``servers/``, as
+    ``api/backups.py``.
     """
 
     application = [
@@ -257,12 +244,9 @@ def _defined_qualnames() -> set[tuple[str, str]]:
 def test_declared_api_sites_match_the_source() -> None:
     """The table's api column and the scanned source name the same sites.
 
-    Both directions matter. A ``CommandStatus`` match in source that no row
-    declares is the #202 class of bug -- the API acting on a code for a kind the
-    Worker may never emit -- and it has nowhere to be declared unless the Worker
-    really emits it, because the api column lives ON the row that pins the
-    emission. A declared site the source no longer has is stale self-description,
-    the drift issue #2472 set out to end.
+    Both directions matter. A ``CommandStatus`` match in source that no row declares is
+    the API acting on a code for a kind the Worker may never emit. A declared site the
+    source no longer has is a stale entry.
     """
 
     declared = _declared_triples()
@@ -288,16 +272,13 @@ def test_declared_api_sites_match_the_source() -> None:
 
 
 def test_declared_via_sites_exist_in_the_source() -> None:
-    """A ``via`` entry names a real place too, or it rots unnoticed.
+    """A ``via`` entry names a real place too.
 
-    A ``via`` entry is a consumer of a discriminator declared on the same row — it
-    holds no ``CommandStatus`` reference of its own, so
-    :func:`test_declared_api_sites_match_the_source` cannot see it and, until this
-    test, nothing checked it at all: the entry could name a function that was
-    renamed or deleted and the suite stayed green, which is exactly the stale
-    self-description issue #2472 set out to end. Existence is all this can check
-    (whether that function really consumes the discriminator is not visible to an
-    ``ast`` scan), and it is what catches the rot.
+    It is a consumer of a discriminator declared on the same row and holds no
+    ``CommandStatus`` reference of its own, so
+    :func:`test_declared_api_sites_match_the_source` cannot see it. Existence is all
+    this can check: whether that function really consumes the discriminator is not
+    visible to an ``ast`` scan.
     """
 
     defined = _defined_qualnames()
@@ -321,27 +302,18 @@ def test_declared_via_sites_exist_in_the_source() -> None:
 
 
 def test_the_declared_phrase_is_the_api_discriminator() -> None:
-    """The phrase the table declares IS what the API matches on (issue #2843).
+    """The phrase the table declares IS what the API matches on.
 
-    ``is_working_set_absent_refusal`` tells the Worker's "I hold no working set for
-    this id" refusal from any other ``SERVER_NOT_FOUND`` by a phrase inside the
-    message, and until this test nothing tied that phrase to the Go literal: the
-    marker and the fixtures feeding it were hand copies, so a Worker-side reword
-    that dropped the phrase left the match dead with both suites green. It is not a
-    cosmetic drift -- ``StopServer._final_snapshot`` downgrades a data-loss ERROR to
-    a benign-duplicate INFO on exactly this (code, phrase) pair, and the periodic
-    scheduler reads it as "nothing left to capture" (issue #2480), so the silent
-    outcome is the wrong one in both.
+    ``is_working_set_absent_refusal`` tells the Worker's "I hold no working set for this
+    id" refusal from any other ``SERVER_NOT_FOUND`` by a phrase inside the message.
+    ``_log_failed_final_snapshot`` downgrades a data-loss ERROR to a benign-duplicate
+    INFO on exactly this (code, phrase) pair, and the periodic scheduler reads it as
+    "nothing left to capture". ``TestCommandErrorContract`` asserts the Worker really
+    emits the messages, and this asserts the API keys on a phrase they contain.
 
-    The table now carries the messages; ``TestCommandErrorContract`` asserts the
-    Worker really emits them, and this asserts the API keys on a phrase they
-    contain. A reword therefore reddens the Worker test, and accepting it in the
-    table reddens this one until the API constant follows.
-
-    Every declared message names the same phrase today, so this compares them all
-    to the one marker rather than inventing a lookup for a second discriminator
-    that does not exist. A message with a different phrase fails here -- loudly,
-    which is the point: it needs its own API constant and its own line below.
+    Every declared message names the same phrase, so this compares them all to the one
+    marker. A message with a different phrase fails here: it needs its own API constant
+    and its own line below.
     """
 
     for message in _messages():
@@ -355,7 +327,7 @@ def test_the_declared_phrase_is_the_api_discriminator() -> None:
 
 
 def test_every_error_row_declares_its_api_handling() -> None:
-    """Each row with a real error code says how the API treats it (issue #2472)."""
+    """Each row with a real error code says how the API treats it."""
 
     for row in _rows():
         where = f"({row['kind']}, {row['precondition']})"
@@ -413,28 +385,21 @@ def test_rows_sharing_a_kind_and_code_declare_the_same_api() -> None:
 
 
 def test_invalid_state_has_a_single_meaning_on_the_start_and_hydrate_paths() -> None:
-    """Pin INVALID_STATE to one meaning on the reserve()-gated paths (issue #2496).
+    """Pin INVALID_STATE to one meaning on the reserve()-gated paths.
 
-    ``StartServer.__call__`` and ``redispatch_start`` read an ``INVALID_STATE``
-    outcome on a start (or a hydrate) as "the instance is already running" and
-    CONVERGE ``observed=running`` off it, keeping the assignment and the running
-    intent (#213/#773/#774). ``redispatch_start``'s arm is deliberately NOT gated
-    on whether the start leg was actually reached, so ``_launch`` returning the
-    outcome of a REFUSED HYDRATE lands in that same arm. That is sound only while
-    ``INVALID_STATE`` carries exactly ONE meaning on both reserve()-gated kinds:
-    ``instance_running`` (an instance is demonstrably live). A refused hydrate then
-    still proves the instance is up, whichever leg produced the code.
+    ``StartServer.__call__`` and ``redispatch_start`` read an ``INVALID_STATE`` outcome
+    on a start (or a hydrate) as "the instance is already running" and CONVERGE
+    ``observed=running`` off it, keeping the assignment and the running intent. That is
+    sound only while ``INVALID_STATE`` carries exactly ONE meaning on both
+    reserve()-gated kinds: ``instance_running`` (an instance is demonstrably live). A
+    refused hydrate then still proves the instance is up, whichever leg produced the
+    code.
 
-    Nothing but this pin and a reader's vigilance enforces that uniqueness. If a
-    second precondition were later routed to ``invalid_state`` on ``StartServer``
-    or ``HydrateTrigger`` -- the mistake ``reserve()`` originally made by answering
-    it for a pending failed-stop orphan as well, which #2467 spent four PRs
-    unwinding and #2476 fixed by moving that case to ``busy`` -- the convergence arm
-    would silently manufacture a false ``observed=running`` from a leg that never
-    started a process, reopening the #2467 wedge. Assert the uniqueness against the
-    contract table so adding a second meaning turns THIS red first, instead of the
-    wedge reappearing in production. The already-running row itself is load-bearing
-    (the convergence exists for it), so its removal reddens this too.
+    If a second precondition were routed to ``invalid_state`` on ``StartServer`` or
+    ``HydrateTrigger``, such as a pending failed-stop orphan (which answers ``busy``),
+    the convergence arm would record a false ``observed=running`` from a leg that never
+    started a process. The already-running row itself is load-bearing (the convergence
+    exists for it), so its removal reddens this too.
     """
 
     rows = _rows()

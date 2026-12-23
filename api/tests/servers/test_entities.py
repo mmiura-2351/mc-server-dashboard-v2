@@ -86,7 +86,7 @@ _AT_REST_OBSERVED = (
 def test_quiescent_only_at_rest_and_unassigned(
     desired: DesiredState, observed: ObservedState, assigned: bool
 ) -> None:
-    # Issue #3998: a stop keeps its Worker assigned until the final snapshot
+    # A stop keeps its Worker assigned until the final snapshot
     # settles, and that snapshot publishes over the store, so a server is quiescent
     # (nothing can publish over it) only once it is at rest AND released.
     server = _server(desired=desired, observed=observed)
@@ -176,7 +176,7 @@ def test_crash_not_restarted(
     observed_at: dt.datetime | None,
     expected: bool,
 ) -> None:
-    # Issue #3281: the crash the reconciler leaves alone, as the read model
+    # The crash the reconciler leaves alone, as the read model
     # reports it.
     server = _server(desired=DesiredState.RUNNING, observed=observed)
     server.observed_at = observed_at
@@ -186,9 +186,9 @@ def test_crash_not_restarted(
 
 
 def test_crash_not_restarted_only_under_a_running_intent() -> None:
-    # Issue #3281: a crash that lands after a stop commit is newer than the row's
-    # last write, but no restart is owed under a stopped intent, so the read model
-    # does not report one as withheld.
+    # A crash that lands after a stop commit is newer than the row's last write, but no
+    # restart is owed under a stopped intent, so the read model does not report one as
+    # withheld.
     server = _server(desired=DesiredState.STOPPED, observed=ObservedState.CRASHED)
     server.observed_at = _LATER
     server.crash_reason = CrashReason.FORGE_INSTALL_OUT_OF_MEMORY
@@ -197,11 +197,10 @@ def test_crash_not_restarted_only_under_a_running_intent() -> None:
 
 
 def test_the_web_ui_holds_the_same_not_restarted_reasons() -> None:
-    # Issue #3281: no status frame carries ``crash_not_restarted``, so the Web UI
-    # derives it from a crashed frame's reason with its own copy of the set. A
-    # reason added here only would leave its live flag false, and "applying..."
-    # shown on a server nothing converges. The set is not in the OpenAPI
-    # document, so the client mirrors it.
+    # No status frame carries ``crash_not_restarted``, so the Web UI derives it from a
+    # crashed frame's reason with its own copy of the set. A reason added here only
+    # would leave its live flag false, and "applying..." shown on a server nothing
+    # converges. The set is not in the OpenAPI document, so the client mirrors it.
     state = (
         pathlib.Path(__file__).resolve().parents[3] / "webui/src/pages/serverState.ts"
     )
