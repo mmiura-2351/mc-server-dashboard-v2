@@ -269,7 +269,8 @@ def test_the_command_expiry_margin_is_the_fleets() -> None:
 async def test_snapshot_carries_the_snapshot_timeout_override() -> None:
     # The stop's final snapshot dispatches with the longer snapshot budget so a
     # large-world upload does not time out under the general command deadline, which
-    # would hold the assignment until the late answer.
+    # would hold the assignment until the late answer or the reconciler's stale-stop
+    # arm.
     fleet = _CapturingFleetControlPlane()
     adapter = FleetControlPlaneAdapter(
         # A success forgets the held entry it declared nothing for.
@@ -362,14 +363,13 @@ class _DeadlineFleetControlPlane(FleetControlPlane):
 
 
 async def test_restart_with_a_full_flush_completes_within_the_wired_budget() -> None:
-    # A restart of a responsive server runs its pre-stop flush and, at worst, the whole
-    # stop escalation after it: about 250 s of stop leg before the relaunch begins.
-    # Wired with the stock settings, it still resolves with the Worker's answer, where
-    # the 30 s command budget would abandon the dispatch mid-stop.
+    # A restart runs the pre-stop flush and may run the stop escalation after it, which
+    # can take far longer than the 30 s command budget. Wired with the stock settings, a
+    # 250 s stop leg still resolves with the Worker's answer.
     control = ControlSettings()
     fleet = _DeadlineFleetControlPlane(
         default_timeout=control.command_timeout_seconds,
-        worker_seconds=250 + 10,  # worst-case stop leg + a relaunch
+        worker_seconds=250 + 10,  # a long stop leg + a relaunch
     )
     adapter = FleetControlPlaneAdapter(
         registry=None,  # type: ignore[arg-type]  # unused by restart
