@@ -2346,9 +2346,9 @@ class StartServer:
 class StopServer:
     """Stop a running server (server:stop, FR-SRV-2).
 
-    Graceful by default; ``force`` skips the Worker's graceful (RCON) path and
-    takes the immediate-kill path. The rest of the flow (desired flip,
-    placement-load decrement, final snapshot, unassign) is identical.
+    Graceful by default; with ``force`` the Worker skips the flush and the RCON
+    stop. The rest of the flow (desired flip, placement-load decrement, final
+    snapshot, unassign) is identical.
 
     No compensation on a failed dispatch. Unlike a start, there is no stop failure
     class where the API can establish that the stop did not and will not take
