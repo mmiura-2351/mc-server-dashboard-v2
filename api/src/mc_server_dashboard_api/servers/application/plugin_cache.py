@@ -1,13 +1,7 @@
-"""Content-addressed cache ingest helper (issue #1306).
+"""Content-addressed cache ingest helper for plugin and mod jars.
 
-Plugin/mod install use cases ingest the jar bytes into the content-addressed
-cache before (or instead of) deploying them to the server's working set. Ingest
-computes the SHA-256 content address and stores the blob once — identical
-content across servers reuses the cached blob (dedup-on-ingest, in the store).
-
-This is invisible to the user: the jar still materializes in each server's
-working set through the :class:`FileStore` seam. The cache only deduplicates the
-at-rest copy and feeds the Modrinth download cache.
+A jar's cache key is its SHA-256, so servers with the same jar share one cached
+blob. The jar still lands in each server's working set.
 """
 
 from __future__ import annotations
@@ -27,8 +21,6 @@ from mc_server_dashboard_api.servers.domain.plugin_cache_store import (
 
 
 async def _bytes_stream(data: bytes) -> ByteStream:
-    """Wrap ``bytes`` into an ``AsyncIterator[bytes]``."""
-
     yield data
 
 
@@ -38,12 +30,10 @@ async def ingest_into_cache(
     """Store jar ``content`` in the cache and return its SHA-256 content address.
 
     ``content`` is the jar's bytes, or a binary file holding it, such as an
-    upload's spool, which is hashed and stored a chunk at a time from its start
-    (issue #3365). The store dedups on its content key, so a second install of
-    identical bytes skips the upload and reuses the cached blob. The hash runs off
-    the event loop, since it takes seconds for a jar near the 512 MiB cap (issue
-    #3936). With ``rewrite``, a blob already cached is written again, which
-    restarts its store time (:meth:`PluginCacheStore.put`, issue #4987).
+    upload's spool, which is hashed and stored a chunk at a time from its start.
+    The hash runs off the event loop, since it takes seconds for a jar near the
+    512 MiB cap. With ``rewrite``, a blob already cached is written again, which
+    restarts its store time (:meth:`PluginCacheStore.put`).
     """
 
     if isinstance(content, bytes):

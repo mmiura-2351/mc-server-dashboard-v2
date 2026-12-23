@@ -1,4 +1,4 @@
-"""Create a server from a Modrinth modpack, a ``.mrpack`` (issue #4987).
+"""Create a server from a Modrinth modpack, a ``.mrpack``.
 
 :class:`CreateServerFromModpack` reads the pack's index (:mod:`.mrpack`),
 fetches its files and composes :class:`CreateServer`, as :class:`ImportServer`
@@ -13,19 +13,16 @@ wins: ``files`` of the index, then ``overrides/``, then ``server-overrides/``.
 A jar directly in the content directory becomes a plugin row, wherever it came
 from; everything else is a plain file of the working set. Each file of the
 index and each override jar is looked up on the catalog by its SHA-512, in
-bulk, 100 a request: the largest pack measured, with 615 such files, takes 7
-hash lookups. The projects of the files found are then looked up in bulk too,
-100 a request, and with them, for each jar found that becomes a plugin row, the
-projects its version requires or marks incompatible. A file found anywhere
-else, such as one under ``config/`` or a jar below ``mods/sub/``, adds no such
-project. An install one file at a time would make three or more calls a file.
+bulk, 100 a request. The projects of the files found are then looked up in bulk
+too, 100 a request, and with them, for each jar found that becomes a plugin row,
+the projects its version requires or marks incompatible.
 
 A file is client-only when the pack's ``env`` or the catalog's project marks it
-unsupported on a server (decision D4). A client-only jar is a row with ``side =
-client``, fetched and cached but not placed in the working set; a client-only
-file that is not a jar is not fetched. The pack's loader build is not applied:
-the server runs the build the platform resolves (decision D3). Files are
-downloaded from ``cdn.modrinth.com`` only (decision D5).
+unsupported on a server. A client-only jar is a row with ``side = client``,
+fetched and cached but not placed in the working set; a client-only file that is
+not a jar is not fetched. The pack's loader build is not applied: the server runs
+the build the platform resolves. Files are downloaded from ``cdn.modrinth.com``
+only.
 
 The rows commit last, minutes after the first jar is cached, and the
 plugin-cache GC reclaims a blob no row names once it is an hour old. So each
@@ -144,12 +141,11 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerName,
 )
 
-# The most a pack's archive may unpack to. The 512 MiB the files upload's
-# extract keeps would refuse one of the 14 packs measured, whose largest unpacks
-# to 602 MiB.
+# The most a pack's archive may unpack to. Real packs unpack to more than the
+# 512 MiB the files upload's extract keeps.
 MAX_MODPACK_UNPACKED_BYTES = 1024 * 1024 * 1024
 
-# The most a creation downloads. The 14 packs measured list at most 1.14 GiB.
+# The most a creation downloads. Real packs list somewhat over 1 GiB at most.
 MAX_MODPACK_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024
 
 # The fetch and the publish together, inside the plugin-cache GC's hour.
@@ -238,8 +234,7 @@ class CreateServerFromModpack:
        file is added to the spill.
     7. The pack's ``server.properties``, with the keys the publish writes and
        once the server's first start has written its seed over it, must stay
-       at most 4 MiB, as the import's must (issue #5125). One that does not is
-       :class:`FileTooLargeError`.
+       at most 4 MiB, as the import's must, or it is :class:`FileTooLargeError`.
 
     Then :class:`CreateServer` creates the row, with ``new_server_defaults``,
     publishes the working set in ``populate`` and adds the plugin rows in
@@ -384,7 +379,7 @@ class CreateServerFromModpack:
             raise FileTooLargeError(str(size))
 
         # The zip directory is judged before the archive is opened, as the
-        # import judges it (issue #4988).
+        # import judges it.
         await run_archive_validation(
             _refuse_a_costly_directory, content, max_entries=self.max_entries
         )
@@ -507,8 +502,8 @@ class CreateServerFromModpack:
             elif working_set_present(enabled=True, side=row_jar.side):
                 writes.append((path, row_jar.member or row_jar.sha256))
         # The keys the publish writes, and the server's first start, must not
-        # take the pack's server.properties past 4 MiB (issue #5125), judged
-        # before the row, as the import judges it, with the password it gets.
+        # take the pack's server.properties past 4 MiB, judged before the row, as
+        # the import judges it, with the password it gets.
         rcon_password = self.create_server.token_generator()
         await run_archive_validation(
             _refuse_oversized_properties,
@@ -712,7 +707,7 @@ class CreateServerFromModpack:
 
 @dataclass(frozen=True)
 class SearchModpacks:
-    """Search the catalog for modpacks to create a server from (issue #4987).
+    """Search the catalog for modpacks to create a server from.
 
     Only a modpack with a version for the loader of a server type a pack can
     make is offered.
@@ -734,7 +729,7 @@ class SearchModpacks:
 
 @dataclass(frozen=True)
 class GetModpackProject:
-    """A modpack project and every version of it (issue #4987).
+    """A modpack project and every version of it.
 
     A version for a loader no server type runs is listed too, so the user sees
     it; a creation from it is refused as for an uploaded pack.

@@ -1,55 +1,41 @@
-"""One-shot fsck/quarantine sweep of existing backups & snapshots (issue #744).
+"""One-shot check of existing backups and snapshots.
 
-The create/restore integrity gates (#749/#743) only check *new* artifacts; the
-2026-06-09 destructive test left corrupt snapshots and backups that predate them.
-This sweep is the explicitly-invoked maintenance pass that re-checks the existing
-artifacts of every server (or a single server) and persists/surfaces the result:
+The create and restore integrity gates check an artifact as it is written or
+restored. This sweep is the maintenance pass an operator runs to re-check the
+artifacts of every server (or of one) and record the result:
 
-- **Backups** (DB-tracked): for each backup row, run the read-only
-  ``check_backup_health`` Storage probe and write the verdict to the ``health``
-  column via ``update_health`` (#743) — ``HEALTHY`` for a sound archive,
-  ``QUARANTINED`` for a structurally corrupt one, ``UNREADABLE`` for one whose
-  bytes cannot be read back or are missing (#2374). What the probe does is
-  backend-specific: the fs adapter extracts the archive under the decompressed-byte
-  cap and fscks the region files; the object adapter streams the stored archive end
-  to end and proves the store can still produce it (#2371). Every row is re-read
-  whatever its current health, so no verdict sticks past a sweep that contradicts
-  it: a ``QUARANTINED`` or ``UNREADABLE`` row whose archive now reads back sound
-  returns to ``HEALTHY``, and rows quarantined before ``UNREADABLE`` existed are
-  re-classified.
+- **Backups**: for each backup row, run the read-only ``check_backup_health``
+  probe and write the verdict to the ``health`` column: ``HEALTHY`` for a sound
+  archive, ``QUARANTINED`` for a structurally corrupt one, ``UNREADABLE`` for one
+  whose bytes cannot be read back or are missing. What the probe does is
+  backend-specific: the fs adapter extracts the archive under the
+  decompressed-byte cap and fscks the region files; the object adapter streams the
+  stored archive end to end and proves the store can still produce it. Every row
+  is re-read whatever its current health, so a condemned row whose archive now
+  reads back sound returns to ``HEALTHY``.
 - **Snapshots** (no DB row): fsck the published ``current`` world in place and
-  **log/audit** its health — there is no snapshot model to update, so surfacing is
-  report/audit-only. This half is fs-only: the object backend materializes no
-  working set to walk (the #926 limitation), so it examines nothing and the sweep
-  reports its snapshots as **not examined** rather than counting them scanned and
-  clean (#2377).
+  log and audit its health. This half is fs-only: the object backend materializes
+  no working set to walk, so the sweep reports its snapshots as **not examined**
+  rather than counting them scanned and clean.
 
-A backup's row is recorded only once its archive exists (issue #4086), but a
-delete removes the archive before the row, so a row can be visible while its
+A delete removes the archive before the row, so a row can be visible while its
 archive is already gone. The backup half checks each backup under the server's
-lifecycle lock (issue #3220), which a delete holds across both removals: the sweep
-waits out a delete in flight instead of condemning its archive as missing. The
-lock is taken per backup, not per server, so a heavy pass never blocks a start,
-restore or backup for more than one archive check; inside it the row is re-read,
-since it may have been deleted since the listing. A backup whose lock stays busy
-past the lock's wait budget is skipped for this run — no verdict, no audit — and
-counted as ``backups_skipped_busy`` so the operator knows to re-run the sweep; the
-server's other backups and its snapshot are still checked. The snapshot half takes
-no lifecycle lock: it has no window like a delete's, between an archive's removal
-and its row's, since ``current`` is published by an atomic swap. A publish in the
-API process can still reclaim the snapshot under the CLI's walk, since the fsck's
-reader lease is per process (#1702); the fsck then re-reads ``current`` and walks
-the snapshot a publish moved it to, so it never reports a reclaimed one (#3537).
+lifecycle lock, which a delete holds across both removals: the sweep waits out a
+delete in flight instead of condemning its archive as missing. The lock is taken
+per backup, not per server, so a heavy pass never blocks a start, restore or
+backup for more than one archive check; inside it the row is re-read, since it may
+have been deleted since the listing. A backup whose lock stays busy past the
+lock's wait budget is skipped for this run, with no verdict and no audit, and
+counted as ``backups_skipped_busy``; the server's other backups and its snapshot
+are still checked. The snapshot half takes no lifecycle lock, since ``current`` is
+published by an atomic swap. A publish in the API process can still reclaim the
+snapshot under the CLI's walk, since the fsck's reader lease is per process; the
+fsck then re-reads ``current`` and walks the snapshot a publish moved it to.
 
 A quarantined backup, an unreadable backup and a flagged snapshot each emit an
-audit entry. The pass is
-heavy (a full read per archive), so it logs per-backup progress. It is idempotent:
-re-running re-checks the same bytes and yields the same classification, with no
-on-disk or summary state that drifts.
-
-This is an application use case, not an edge route: it owns its own post-commit
-audit point (the sweep has no HTTP request behind it). The actor is the operator
-who invoked it (``None`` when run headless).
+audit entry, after the verdict's commit. The actor is the operator who ran the
+sweep (``None`` when run headless). Re-running it is safe: the same bytes yield the
+same verdict.
 """
 
 from __future__ import annotations
@@ -104,22 +90,20 @@ class SweepSummary:
     ``snapshots_flagged`` is how many of those were structurally corrupt.
 
     ``snapshots_not_examined`` counts servers whose snapshot the backend never
-    looked at (issue #2377) — on the object backend that is every server, published
-    or not, since it reads nothing that would tell the two apart. Keeping it out of
-    ``snapshots_scanned`` is the point: "scanned: N, flagged: 0" is a verdict, and
-    a backend that examines nothing must not be able to produce one.
+    looked at. On the object backend that is every server, published or not, since
+    it reads nothing that would tell the two apart. It is kept out of
+    ``snapshots_scanned`` because "scanned: N, flagged: 0" is a verdict.
 
     ``backups_skipped_busy`` counts backups left unexamined because another
-    lifecycle operation held their server's lock past its wait budget (issue
-    #3220); they got no verdict, and re-running the sweep checks them.
+    lifecycle operation held their server's lock past its wait budget; they got no
+    verdict, and re-running the sweep checks them.
 
     The three condemned-backup counts are kept apart because an operator acts on
     them differently: ``backups_quarantined`` is a structurally corrupt world
     (``QUARANTINED``, still force-restorable), ``backups_unreadable`` is an archive
-    the store can no longer produce (#2371) and ``backups_dangling`` is a row with
-    no archive at all. The last two are both "the bytes are gone" rather than "the
-    world is corrupt" and both write ``UNREADABLE`` (#2374); they stay counted apart
-    because a missing object and a damaged one point at different storage faults.
+    the store cannot produce or a restore may not take, and ``backups_dangling`` is
+    a row with no archive at all. The last two both write ``UNREADABLE``, but a
+    missing object and a damaged one point at different storage faults.
     """
 
     servers_scanned: int
@@ -145,13 +129,10 @@ class _BackupOutcome(enum.Enum):
 
 @dataclass(frozen=True)
 class IntegritySweep:
-    """Re-fsck and quarantine existing backups & snapshots (issue #744).
+    """Re-check existing backups and snapshots (see the module docstring).
 
-    Enumerates servers via the repository (all servers, or one when ``server_id`` is
-    passed), and for each: re-checks its backups into the ``health`` column and
-    fscks its published snapshot (audit/log only). ``actor_id`` attributes the audit
-    entries to the operator who ran the command. Each backup check runs under its
-    server's ``lifecycle_lock`` (issue #3220).
+    Covers all servers, or one when ``server_id`` is passed. ``actor_id``
+    attributes the audit entries to the operator who ran the command.
     """
 
     uow: UnitOfWork
@@ -218,10 +199,8 @@ class IntegritySweep:
             backups = await self.uow.backups.list_for_server(server.id)
         outcomes = Counter[_BackupOutcome]()
         for listed in backups:
-            # The lifecycle lock per backup (issue #3220): a delete holds it from
-            # its archive removal to its row removal, so under it a row is never
-            # seen mid-delete. Per backup rather than per server, so the lock is
-            # never held across more than one archive check.
+            # Per backup rather than per server, so the lock is never held across
+            # more than one archive check.
             try:
                 async with self.lifecycle_lock.hold(server.id) as lock:
                     # Re-read under the lock: the row may have been deleted (or
@@ -261,7 +240,7 @@ class IntegritySweep:
     ) -> _BackupOutcome:
         """Probe one backup's archive and persist (and audit) its verdict.
 
-        A verdict is written only while ``lock`` still holds (issue #3927): a lock
+        A verdict is written only while ``lock`` still holds: a lock
         lost during the probe may have let a delete of this backup begin.
         """
 
@@ -273,8 +252,8 @@ class IntegritySweep:
             )
         except BackupNotFoundError:
             # No archive at all: nothing to restore, override or not, so it
-            # gets the same verdict as bytes the store cannot produce (#2374).
-            # Each verdict line is logged once its verdict is written (#4216).
+            # gets the same verdict as bytes the store cannot produce. Each
+            # verdict line is logged once its verdict is written.
             await self._condemn(lock, server, backup, BackupHealth.UNREADABLE, actor_id)
             _LOG.warning(
                 "integrity sweep: backup %s has no archive (dangling row); "
@@ -283,12 +262,11 @@ class IntegritySweep:
             )
             return _BackupOutcome.DANGLING
         except BackupUnreadableError as exc:
-            # The archive exists but the store cannot produce its bytes (#2371),
-            # or they hold nothing a restore may take: a member the store will
-            # not extract, or more than the decompressed-size cap (#3237).
-            # UNREADABLE, not QUARANTINED (#2374) — neither can be force-restored
-            # the way a corrupt world can. The store's own words say which
-            # (#3975).
+            # The archive exists but the store cannot produce its bytes, or they
+            # hold nothing a restore may take: a member the store will not
+            # extract, or more than the decompressed-size cap. UNREADABLE, not
+            # QUARANTINED: neither can be force-restored the way a corrupt world
+            # can. The store's own words say which.
             await self._condemn(lock, server, backup, BackupHealth.UNREADABLE, actor_id)
             _LOG.warning(
                 "integrity sweep: backup %s archive cannot be restored (%s); "
@@ -298,17 +276,11 @@ class IntegritySweep:
             )
             return _BackupOutcome.UNREADABLE
         except BackupStorageUnavailableError:
-            # An outage is no verdict about THIS archive (#2371), and re-running
-            # the pass against a down store would quarantine nothing correctly.
-            # Stop instead of misclassifying, naming the row the pass died on so
-            # the operator can resume from a known point; the CLI turns this into
-            # a clean failure rather than a traceback.
-            # ``exc_info`` is load-bearing, not decoration: the object client
-            # translates ANY body-read failure to a storage error, so the
-            # aiohttp/botocore error naming the actual fault survives only in the
-            # ``__cause__`` chain. Without the traceback here an operator sees
-            # "the store could not serve the read" at every surface and never
-            # why — which is what would make that broad catch a black hole.
+            # An outage is no verdict about this archive. Stop, naming the row the
+            # pass died on so the operator knows where it ended; the CLI turns this
+            # into a clean failure rather than a traceback. ``exc_info`` matters:
+            # the storage error hides the client error that names the actual fault,
+            # which survives only in the ``__cause__`` chain.
             _LOG.error(
                 "integrity sweep: aborting at backup %s on server %s — the "
                 "object store could not serve the archive read. No verdict was "
@@ -328,8 +300,8 @@ class IntegritySweep:
                 await self.uow.backups.update_health(backup.id, health)
                 await self.uow.commit()
             outcome = _BackupOutcome.HEALTHY
-        # Logged once written (issue #4216): a sweep that stops at a lost lock
-        # leaves no line for a verdict it did not write.
+        # Logged once written, so a sweep that stops at a lost lock leaves no
+        # line for a verdict it did not write.
         _LOG.info(
             "integrity sweep: backup %s -> %s (%d corrupt region files)",
             backup.id.value,
@@ -348,10 +320,8 @@ class IntegritySweep:
     ) -> None:
         """Persist a QUARANTINED / UNREADABLE verdict on a backup row and audit it.
 
-        Every reason a backup is condemned — a corrupt world, a missing archive, an
-        archive the store cannot produce — goes through this one write, so the
-        verdict and its audit entry cannot drift apart. The audit operation follows
-        the verdict, keeping the two remedies queryable apart in the trail.
+        Every condemned backup goes through this one write, so the verdict and its
+        audit entry cannot drift apart. The audit operation follows the verdict.
         """
 
         await lock.ensure_held()
@@ -378,9 +348,7 @@ class IntegritySweep:
         if outcome is SnapshotScan.NOT_PUBLISHED:
             return 0, 0, 0  # no published snapshot: nothing to fsck.
         if outcome is SnapshotScan.NOT_EXAMINED:
-            # The backend walked nothing (issue #2377). Say so instead of logging a
-            # health verdict it never established: a "healthy" line here is exactly
-            # the vacuous reassurance this counter exists to withdraw.
+            # Say so rather than log a "healthy" verdict nothing established.
             _LOG.info(
                 "integrity sweep: snapshot for server %s not examined (this storage "
                 "backend does not fsck published snapshots at rest)",

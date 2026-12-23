@@ -1,14 +1,12 @@
-"""Parse a jar's embedded manifest into structured metadata (issue #1307).
+"""Parse a jar's embedded manifest into structured metadata.
 
 A plugin/mod ``.jar`` is a zip that carries a loader-specific descriptor at a
 known path. This module reads that descriptor and returns a uniform
-:class:`ParsedManifest` -- the single dependency-metadata source for both local
-uploads and Modrinth installs. It is pure parsing: no storage, no DB, no network.
+:class:`ParsedManifest`, for local uploads and catalog installs alike. It is pure
+parsing: no storage, no DB, no network.
 
-Unlike the global-library variant this was ported from (#1271), the per-server
-model already knows the loader family at ingest (from the server's
-``ServerType``), so the caller tells the parser which family to look for and the
-result needs no ``loader_type`` field. Manifest files per family:
+The caller tells the parser which loader family to look for, which it knows from
+the server's ``ServerType``. Manifest files per family:
 
 ============  ==============================  ==========================
 Family        File                            Format
@@ -23,12 +21,11 @@ paper         ``paper-plugin.yml`` / ``plugin.yml``  YAML subset
 (A ``fabric`` server runs Fabric or Quilt mods; a ``forge`` server runs Forge or
 NeoForge mods, so each family tries both of its descriptors.)
 
-The ids a jar provides beyond its own (issue #4745) are read from three places:
-the mods nested in a Fabric jar, which its ``fabric.mod.json`` lists under
-``jars`` and each of which carries a ``fabric.mod.json`` of its own, at every
-level; a ``plugin.yml``'s ``provides``; and the ``[[mods]]`` entries of a Forge
-or NeoForge descriptor after the first (issue #4889). A Forge or NeoForge jar's
-nested jars are not read.
+The ids a jar provides beyond its own are read from three places: the mods nested
+in a Fabric jar, which its ``fabric.mod.json`` lists under ``jars`` and each of
+which carries a ``fabric.mod.json`` of its own, at every level; a ``plugin.yml``'s
+``provides``; and the ``[[mods]]`` entries of a Forge or NeoForge descriptor after
+the first. A Forge or NeoForge jar's nested jars are not read.
 
 Robustness contract:
 
@@ -41,19 +38,18 @@ Robustness contract:
   succeeds (the loader is known from the server type); the jar simply carries no
   dependency metadata.
 * A manifest whose own id is longer than ``_MAX_MOD_ID_CHARS`` is identity-less,
-  with a warning that gives the id's length and first characters (issue #5010).
-  The id is never cut, since a cut id could name another mod.
+  with a warning that gives the id's length and first characters. The id is never
+  cut, since a cut id could name another mod.
 * A nested jar that does not read back, or that a cap on nested jars skips
   (``_MAX_NESTED_DEPTH`` and the limits beside it), costs the jar only the mods
   in it: it never raises.
-* ``provided_versions`` takes at most ``_MAX_PROVIDED_VERSIONS_BYTES`` (issue
-  #4901). The ids past it have an unknown version, and stay in ``provides``.
+* ``provided_versions`` takes at most ``_MAX_PROVIDED_VERSIONS_BYTES``. The ids
+  past it have an unknown version, and stay in ``provides``.
 * ``dependencies`` keeps its first ``_MAX_DEPENDENCY_ENTRIES`` entries, in the
-  order its parser reads them (issue #4994). The rest are left out, with a
-  warning.
+  order its parser reads them. The rest are left out, with a warning.
 * ``provides``, a dependency's id and range, and ``mc_versions`` are held to the
-  caps beside ``_MAX_PROVIDES_BYTES`` (issue #5020), with a warning that gives
-  counts, never a value (:func:`stored_manifest`).
+  caps beside ``_MAX_PROVIDES_BYTES``, with a warning that gives counts, never a
+  value (:func:`stored_manifest`).
 """
 
 from __future__ import annotations
@@ -81,7 +77,6 @@ from mc_server_dashboard_api.servers.domain.plugin import PluginSide
 
 _LOG = logging.getLogger(__name__)
 
-# Safety limits (resource_pack_zip.py precedent, plugin upload hardening).
 _MAX_MANIFEST_BYTES = 2 * 1024 * 1024  # 2 MiB (manifests are typically a few KB)
 _MAX_ENTRY_COUNT = 50_000
 _CHUNK_SIZE = 64 * 1024  # 64 KiB
@@ -89,81 +84,65 @@ _CHUNK_SIZE = 64 * 1024  # 64 KiB
 # The compression methods an entry is read in. A JVM's ``java.util.zip`` reads
 # only these, so a jar whose descriptor is compressed in another does not load.
 # ``zipfile`` inflates a bzip2 or LZMA entry with no limit on one read, which
-# can pass the size cap many times over before it is checked (issue #4893), so
-# an entry in another method is refused before it is opened.
+# can pass the size cap many times over before it is checked, so an entry in
+# another method is refused before it is opened.
 _JAR_METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
 
-# Limits on the jars nested in a Fabric jar (issue #4745), which are read into
-# memory to be opened. Measured on real jars (2026-12): Fabric API nests 50 jars
-# of 2.6 MB in all; Create nests 122 of 29.3 MB in all, three levels deep, and
-# Polymer nests four levels deep; the largest nested jar seen, 4.1 MB, is in
-# Create. The count and the bytes are one budget for the whole tree, and all
-# its nested manifests together take at most ``_MAX_MANIFEST_BYTES``, so a jar
-# records no more nested ids than one manifest may hold, and no version is
-# compared while they are collected (``_with_nested``). A nested jar past
-# any of them is skipped, and so is one that does not read back: it costs the
-# jar only that nested mod, never the install or the jar's own metadata.
+# Limits on the jars nested in a Fabric jar, which are read into memory to be
+# opened. Real jars nest somewhat over 100, up to four levels deep, about 30 MB in
+# all. The count and the bytes are one budget for the whole tree, and all its
+# nested manifests together take at most ``_MAX_MANIFEST_BYTES``, so a jar records
+# no more nested ids than one manifest may hold. A nested jar past any of them is
+# skipped, and so is one that does not read back: it costs the jar only that
+# nested mod, never the install or the jar's own metadata.
 _MAX_NESTED_DEPTH = 8
 _MAX_NESTED_JARS = 512
 _MAX_NESTED_JAR_BYTES = 16 * 1024 * 1024
 _MAX_NESTED_TOTAL_BYTES = 64 * 1024 * 1024
 
-# The most ``provided_versions`` may take, measured as ``json.dumps`` writes it
-# (issue #4901). It lists a version for each id a jar provides, so within the
-# caps above a crafted 0.4 MB jar listed 27 MB. ``json.dumps`` escapes every
-# character past ASCII, so the bytes the stored JSON takes in UTF-8 are no more.
-# The most measured on real jars (2026-12) is 2.6 KB, for Fabric API's 52 ids;
-# Create's 42 ids at 68 versions take 2.2 KB. 64 KiB leaves 128 bytes for each of
-# ``_MAX_NESTED_JARS`` nested mods: an id and one version of 118 characters
-# together. The ids past it are left out whole (``_within_budget``).
+# The most ``provided_versions`` may take, measured as ``json.dumps`` writes it. It
+# lists a version for each id a jar provides, so within the caps above a small
+# crafted jar could list tens of MB. ``json.dumps`` escapes every character past
+# ASCII, so the bytes the stored JSON takes in UTF-8 are no more. Real jars take a
+# few KB; 64 KiB leaves 128 bytes for each of ``_MAX_NESTED_JARS`` nested mods. The
+# ids past it are left out whole (``_within_budget``).
 _MAX_PROVIDED_VERSIONS_BYTES = 64 * 1024
 
 # The most dependency entries a jar keeps, of every kind together: required,
-# optional, ``breaks`` and incompatible (issue #4994). Validation compares each
-# with every version present of the id it names, so they bound what one jar
-# costs it. A crafted 6 KB Quilt jar declared 3,189 entries, which took 25.8 s to
-# validate with that id at 8 versions of 127 characters; 128 take about 1 s. The
-# most measured on real jars (2026-12) is Create's 40. The entries past it, in
-# the order the parser reads them, are left out (``capped_dependencies``).
+# optional, ``breaks`` and incompatible. Validation compares each with every
+# version present of the id it names, so they bound what one jar costs it. Real
+# jars declare a few dozen at most. The entries past it, in the order the parser
+# reads them, are left out (``capped_dependencies``).
 _MAX_DEPENDENCY_ENTRIES = 128
 
-# The most characters a jar's own mod id may hold (issue #5010). Fabric requires
-# its ``id`` to match ``^[a-z][a-z0-9-_]{1,63}$`` and Forge its ``modId``
+# The most characters a jar's own mod id may hold. Fabric requires its ``id`` to
+# match ``^[a-z][a-z0-9-_]{1,63}$`` and Forge its ``modId``
 # ``^[a-z][a-z0-9_]{1,63}$``, at most 64 characters, so twice that costs no jar
-# either loader accepts. Only ``_MAX_MANIFEST_BYTES`` bounded it before: a crafted
-# 2.3 KB jar stored an id of 2,096,491 characters, which every plugin list answer
-# carried and the compatibility checklist repeated once per finding (67 MB for
-# 32), and its server's export no longer imported (``kept_mod_identifier``).
+# either loader accepts. Every plugin list answer carries the id, the
+# compatibility checklist repeats it once per finding, and an export holds it
+# (``kept_mod_identifier``).
 _MAX_MOD_ID_CHARS = 128
 
-# The caps on the other strings a manifest stores (issue #5020), which only
-# ``_MAX_MANIFEST_BYTES`` bounded before: a crafted jar of 0.5 to 57 KB stored
-# 2 MiB of any one of them, and its server's export no longer imported. An id
-# in ``provides`` and a dependency's id hold at most ``_MAX_MOD_ID_CHARS``, a
-# dependency's range and each ``mc_versions`` entry at most ``MAX_RANGE_CHARS``,
-# past which a compare already read one as any version (issue #4902). On the 388
-# most-downloaded server-side jars on Modrinth (2026-12) the most measured are a
-# ``provides`` id of 52 characters and 1,482 bytes of ``provides`` (Distant
-# Horizons' 56 ids), a dependency id of 30 characters and a range of 94
-# (FancyMenu), and 124 bytes of ``mc_versions`` (Packet Fixer's 13 entries) with
-# none longer than 18. Each budget is measured as ``json.dumps`` writes it, as
-# ``_MAX_PROVIDED_VERSIONS_BYTES`` is (``stored_manifest``).
+# The caps on the other strings a manifest stores. An id in ``provides`` and a
+# dependency's id hold at most ``_MAX_MOD_ID_CHARS``, a dependency's range and each
+# ``mc_versions`` entry at most ``MAX_RANGE_CHARS``, past which a compare reads one
+# as any version. Real jars stay far below each. Each budget is measured as
+# ``json.dumps`` writes it, as ``_MAX_PROVIDED_VERSIONS_BYTES`` is
+# (``stored_manifest``).
 _MAX_PROVIDES_BYTES = 64 * 1024
 _MAX_MC_VERSIONS_BYTES = 4 * 1024
 
-# What ``zipfile`` raises when a jar's own bytes do not read back (issue #3779),
-# each reproduced with a jar that still opens as a zip: ``BadZipFile``,
-# ``zlib.error`` for damaged member data, ``OSError`` for a seek before the start
-# of the jar's file, ``EOFError`` for member data that runs past the end,
-# ``RuntimeError`` for an encrypted member (and, as its ``NotImplementedError``
-# subclass, an unsupported version), ``ValueError`` for a corrupt offset or a name
-# flagged UTF-8 that is not (``UnicodeDecodeError``), and ``OverflowError`` for a
-# zip64 offset of 2**63 or more. The read's own refusals are
-# ``InvalidModJarError`` s, never one of these. An uploaded jar is read from the
-# request's spool (issue #3365), and a fault reading that file is kept apart from
-# these (``file_faults_kept_apart``): it fails the install, where taken for an
-# unreadable jar it installed one with no manifest, a client-only mod on the
-# server among them.
+# What ``zipfile`` raises when a jar's own bytes do not read back, though it still
+# opens as a zip: ``BadZipFile``, ``zlib.error`` for damaged member data,
+# ``OSError`` for a seek before the start of the jar's file, ``EOFError`` for
+# member data that runs past the end, ``RuntimeError`` for an encrypted member
+# (and, as its ``NotImplementedError`` subclass, an unsupported version),
+# ``ValueError`` for a corrupt offset or a name flagged UTF-8 that is not
+# (``UnicodeDecodeError``), and ``OverflowError`` for a zip64 offset of 2**63 or
+# more. The read's own refusals are ``InvalidModJarError`` s, never one of these.
+# An uploaded jar is read from the request's spool, and a fault reading that file
+# is kept apart from these (``file_faults_kept_apart``): it fails the install,
+# rather than install the jar as one with no manifest.
 _ZIP_READ_ERRORS: tuple[type[Exception], ...] = (
     zipfile.BadZipFile,
     zlib.error,
@@ -217,26 +196,26 @@ class ParsedManifest:
     defaults ``False`` for ordinary deps. ``mod_identifier`` is ``""`` when no
     usable manifest was found.
 
-    ``side`` (issue #1308) is where the content is needed -- detected from the
+    ``side`` is where the content is needed -- detected from the
     Fabric ``environment`` field; Forge/NeoForge and Paper side hints are
     unreliable, so they default to ``both`` (present everywhere).
 
     ``provides`` are the ids the jar provides beyond its own: the aliases its
     descriptor declares (Fabric/Quilt and ``plugin.yml`` ``provides``), then the
-    id and the aliases of each mod nested in a Fabric jar (issue #4745), or the
-    id of each Forge/NeoForge ``[[mods]]`` entry after the first (issue #4889),
-    whose ``[[dependencies.<id>]]`` join the first's in ``dependencies``.
+    id and the aliases of each mod nested in a Fabric jar, or the id of each
+    Forge/NeoForge ``[[mods]]`` entry after the first, whose
+    ``[[dependencies.<id>]]`` join the first's in ``dependencies``.
 
-    ``provided_versions`` (issue #4743) maps the jar's own id and each id in
-    ``provides`` to the versions declared for it: Fabric ``version``, Quilt
-    ``quilt_loader.version``, the Forge/NeoForge ``[[mods]]`` entry's
-    ``version``, whose ``${file.jarVersion}`` is read from the jar's
-    ``Implementation-Version``. A nested mod's ids take the version that mod
-    declares, and an id that the jar and its nested mods provide more than once
-    lists each copy's version once (issue #4745). An id that is not in it has an
-    unknown version: a copy declared none, or left it to a manifest attribute the
-    jar does not carry, or declared one past the bounds :func:`add_copy` keeps. A
-    Paper plugin's dependencies carry no range, so its version is not read.
+    ``provided_versions`` maps the jar's own id and each id in ``provides`` to the
+    versions declared for it: Fabric ``version``, Quilt ``quilt_loader.version``,
+    the Forge/NeoForge ``[[mods]]`` entry's ``version``, whose
+    ``${file.jarVersion}`` is read from the jar's ``Implementation-Version``. A
+    nested mod's ids take the version that mod declares, and an id that the jar and
+    its nested mods provide more than once lists each copy's version once. An id
+    that is not in it has an unknown version: a copy declared none, or left it to a
+    manifest attribute the jar does not carry, or declared one past the bounds
+    :func:`add_copy` keeps. A Paper plugin's dependencies carry no range, so its
+    version is not read.
     """
 
     mod_identifier: str
@@ -257,7 +236,7 @@ def parse_manifest(jar: bytes | BinaryIO, *, server_type: str) -> ParsedManifest
     """Parse a jar's manifest into :class:`ParsedManifest` for ``server_type``.
 
     ``jar`` is the jar's bytes, or a binary file holding it, such as an upload's
-    spool (issue #3365), which is read where it lies and never whole.
+    spool, which is read where it lies and never whole.
     ``server_type`` selects which loader descriptors to read (``fabric`` ->
     fabric/quilt, ``forge`` -> forge/neoforge, ``paper`` -> paper/bukkit). Raises
     :class:`InvalidModJarError` if the jar is not a readable, bounded zip, and
@@ -306,7 +285,7 @@ def parse_manifest(jar: bytes | BinaryIO, *, server_type: str) -> ParsedManifest
         if raw is None:
             continue
         result = _PARSERS[manifest_name](raw)
-        # An id past its cap leaves the manifest with no identity (issue #5010).
+        # An id past its cap leaves the manifest with no identity.
         if result is not None and kept_mod_identifier(result.mod_identifier):
             if server_type == "forge":
                 result = _with_jar_version(result, jar_manifest)
@@ -317,14 +296,14 @@ def parse_manifest(jar: bytes | BinaryIO, *, server_type: str) -> ParsedManifest
 
 
 def parse_manifest_at_ingest(jar: bytes | BinaryIO, *, loader: str) -> ParsedManifest:
-    """Parse a jar at install time, never raising (issue #1307).
+    """Parse a jar at install time; an unreadable jar gives the empty result.
 
     ``loader`` is the Modrinth family string for the server's type
-    (``fabric``/``forge``/``paper``). The install path has already validated the
-    ``.jar`` and bounded the upload size, and the loader is known from the server
-    type regardless of the manifest -- so a jar that is not a readable zip (an
-    :class:`InvalidModJarError`) must not block the install. Such a jar simply
-    carries no parsed dependency metadata (empty result).
+    (``fabric``/``forge``/``paper``). The loader is known from the server type
+    regardless of the manifest, so a jar that is not a readable zip (an
+    :class:`InvalidModJarError`) must not block the install: it carries no parsed
+    dependency metadata. An ``OSError`` reading the file is raised, as
+    :func:`parse_manifest` raises it.
     """
 
     try:
@@ -433,10 +412,9 @@ def _implementation_version(jar_manifest: str | None) -> str | None:
     return None
 
 
-# --- nested jars -------------------------------------------------------------
 # A Fabric jar lists the jars nested in it under ``jars`` in its
 # ``fabric.mod.json`` (Jar-in-Jar), and Fabric Loader loads each one's mod beside
-# the jar's own (issue #4745). Fabric API ships its modules so.
+# the jar's own. Fabric API ships its modules so.
 
 
 @dataclass
@@ -563,13 +541,12 @@ def _with_nested(
     )
 
 
-# --- per-manifest parsers --------------------------------------------------
 # Each returns None when its manifest is garbled or lacks an identity, so the
 # caller can fall through to the next descriptor for the family.
 
 # What ``json.loads`` / ``tomllib.loads`` raise for a garbled manifest:
 # ``ValueError`` covers a decode error and an integer past the digit limit;
-# ``RecursionError`` covers deep nesting (issue #4502).
+# ``RecursionError`` covers deep nesting.
 _UNPARSABLE = (ValueError, RecursionError)
 
 
@@ -681,7 +658,7 @@ def _parse_forge_like(raw: str) -> ParsedManifest | None:
         return None
 
     # The first [[mods]] entry is the jar's own mod; each further one is a mod
-    # the jar provides beside it, at the version that entry declares (#4889).
+    # the jar provides beside it, at the version that entry declares.
     provides: list[str] = []
     listed = {mod_id}
     provided_versions = _versions(first.get("version"), mod_id, [])
@@ -767,10 +744,8 @@ _PARSERS = {
 }
 
 
-# --- minimal plugin.yml parsing --------------------------------------------
-# A Bukkit/Paper plugin.yml is flat YAML; we extract only the handful of keys we
-# need (name, version, api-version, depend, softdepend). A targeted parser avoids
-# adding a YAML dependency for these few scalar/list fields.
+# A Bukkit/Paper plugin.yml is flat YAML, and only a few scalar and list fields of
+# it are needed, so a small parser takes the place of a YAML dependency.
 
 
 def _parse_plugin_yaml(raw: str) -> dict[str, object]:
@@ -863,9 +838,6 @@ def _unquote(value: str) -> str:
     return value
 
 
-# --- small helpers ---------------------------------------------------------
-
-
 def _dep(
     mod_identifier: str,
     version_range: str,
@@ -898,10 +870,10 @@ def stored_manifest(manifest: ParsedManifest) -> ParsedManifest:
     """``manifest`` as a plugin row stores it.
 
     An ingest's :func:`parse_manifest` ends with it, and an import stores each
-    exported entry through it (issue #5020), so both keep the same: nothing but
-    :meth:`ParsedManifest.empty` for an own id past ``_MAX_MOD_ID_CHARS`` (issue
-    #5010), and otherwise ``provides``, ``dependencies`` and ``mc_versions``
-    within their caps (:func:`_kept_provides`, :func:`_kept_dependencies`,
+    exported entry through it, so both keep the same: nothing but
+    :meth:`ParsedManifest.empty` for an own id past ``_MAX_MOD_ID_CHARS``, and
+    otherwise ``provides``, ``dependencies`` and ``mc_versions`` within their caps
+    (:func:`_kept_provides`, :func:`_kept_dependencies`,
     :func:`capped_dependencies`, :func:`_kept_mc_versions`), and
     ``provided_versions`` within its budget (:func:`_within_budget`), with no
     entry for an id left out of ``provides``.
@@ -976,11 +948,11 @@ def _kept_dependencies(
     """``dependencies`` without an id past ``_MAX_MOD_ID_CHARS`` or a long range.
 
     An entry whose id is past the cap is left out, since a cut id could name
-    another mod. A range past ``MAX_RANGE_CHARS`` is never compared (issue
-    #4902), so a ``breaks`` with it is left out, and any other entry keeps its
-    id with the range ``""``, which any version meets as it met that one. An
-    imported entry may hold other values than strings, which are kept as they
-    are. A warning says how many of each.
+    another mod. A range past ``MAX_RANGE_CHARS`` is never compared, so a
+    ``breaks`` with it is left out, and any other entry keeps its id with the range
+    ``""``, which any version meets as it met that one. An imported entry may hold
+    other values than strings, which are kept as they are. A warning says how many
+    of each.
     """
 
     kept: list[dict[str, object]] = []
@@ -1022,7 +994,7 @@ def _kept_mc_versions(mc_versions: list[str], *, jar: str) -> list[str]:
     A list with an entry longer than ``MAX_RANGE_CHARS``, or that takes more
     than ``_MAX_MC_VERSIONS_BYTES``, is left out whole, with a warning. A jar
     that declares no Minecraft version covers any server version, as an entry
-    past ``MAX_RANGE_CHARS`` already did (issue #4902).
+    past ``MAX_RANGE_CHARS`` does.
     """
 
     if all(len(entry) <= MAX_RANGE_CHARS for entry in mc_versions) and (
@@ -1043,7 +1015,7 @@ def _kept_mc_versions(mc_versions: list[str], *, jar: str) -> list[str]:
 def kept_mod_identifier(mod_identifier: str | None) -> str | None:
     """``mod_identifier``, or ``None`` when it is longer than ``_MAX_MOD_ID_CHARS``.
 
-    An id past the cap is dropped whole (issue #5010), with a warning that gives
+    An id past the cap is dropped whole, with a warning that gives
     its length and its first 16 characters.
     """
 
@@ -1062,7 +1034,7 @@ def kept_mod_identifier(mod_identifier: str | None) -> str | None:
 def capped_dependencies(
     dependencies: list[dict[str, object]], *, mod_identifier: str | None
 ) -> list[dict[str, object]]:
-    """The first ``_MAX_DEPENDENCY_ENTRIES`` of a jar's ``dependencies`` (#4994).
+    """The first ``_MAX_DEPENDENCY_ENTRIES`` of a jar's ``dependencies``.
 
     The entries past them are left out, with a warning that names the jar by
     ``mod_identifier`` and says how many.
@@ -1081,7 +1053,7 @@ def capped_dependencies(
 
 
 def _within_budget(manifest: ParsedManifest) -> ParsedManifest:
-    """``manifest`` with ``provided_versions`` cut to its budget (issue #4901).
+    """``manifest`` with ``provided_versions`` cut to its budget.
 
     Its ids are kept in order, the jar's own first, while their entries together
     take at most ``_MAX_PROVIDED_VERSIONS_BYTES``. The first id past it and every
@@ -1104,7 +1076,7 @@ def _within_budget(manifest: ParsedManifest) -> ParsedManifest:
 
 
 def _fabric_side(environment: object) -> PluginSide:
-    """Map a Fabric ``environment`` value to a :data:`PluginSide` (issue #1308).
+    """Map a Fabric ``environment`` value to a :data:`PluginSide`.
 
     ``client``/``server`` map to the corresponding side; ``*``, a missing field,
     or anything unrecognized falls back to ``both`` (the safe default -- a

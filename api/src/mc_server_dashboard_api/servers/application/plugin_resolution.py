@@ -1,11 +1,8 @@
-"""Auto-resolve a server's missing required dependencies (issue #1309, phase C).
+"""Auto-resolve a server's missing required dependencies.
 
-Turns the phase-B validation checklist (:mod:`plugin_validation`) into
-auto-resolution. Where mod-management (#1258) resolved against a global mod
-**library** + an assigned subset, the per-server model has **no library**: the
-"set" the deps are resolved against is the server's **own installed plugin
-set**. So a required dependency is either already satisfied by an installed
-plugin, or it must be imported from Modrinth.
+The set the deps are resolved against is the server's own installed plugin set:
+a required dependency is either satisfied by an installed plugin, or it must be
+imported from Modrinth.
 
 The result is a **plan** -- a classification of every required dependency in the
 transitive closure -- that the edge can either show
@@ -16,51 +13,33 @@ via :class:`InstallFromCatalog`).
 Classification of each required dependency:
 
 * ``already_satisfied`` -- the installed set already provides the id at a version
-  in range, or at a version the jar did not record (issue #4743) (the dep is
-  not a finding). A catalog dependency, keyed by project
-  id, is satisfied by an installed plugin with that ``source_project_id``, or by
-  one whose manifest id is the project's slug, as a jar uploaded by hand has
-  (issue #4742). Re-running after apply yields this, so apply is idempotent.
+  in range, or at a version the jar did not record. A catalog dependency, keyed by
+  project id, is satisfied by an installed plugin with that ``source_project_id``,
+  or by one whose manifest id is the project's slug, as a jar uploaded by hand has.
 * ``needs_enable`` -- an enabled plugin, or an import, requires the dep, and
-  only disabled plugins provide it (issue #4744). A disabled jar is
-  ``<name>.jar.disabled``, which the loader does not load. The entry names
-  those plugins (``disabled_providers``); the user enables one, and apply never
-  imports the dep. A disabled plugin's own requirements are judged against
-  every plugin, enabled or not, as the validator judges them.
+  only disabled plugins provide it. A disabled jar is ``<name>.jar.disabled``,
+  which the loader does not load. The entry names those plugins
+  (``disabled_providers``); the user enables one, and apply never imports the dep.
+  A disabled plugin's own requirements are judged against every plugin, enabled or
+  not, as the validator judges them.
 * ``needs_import`` -- the id is missing from (or unsatisfiable by) the installed
   set, and Modrinth has a version compatible with the server's loader, MC
-  version, and the required range. The concrete ``will_import``
-  (project@version) is resolved by the catalog enrichment and installed on apply.
+  version, and the required range (``will_import``), which apply installs.
 * ``unresolvable`` -- the id is missing and Modrinth has nothing compatible.
-* ``depth_exceeded`` -- the dep sits past :data:`MAX_RESOLUTION_DEPTH` in the
-  transitive walk; reported rather than recursed so a pathological graph can
-  never loop or blow the stack.
+* ``depth_exceeded`` -- the dep sits at :data:`MAX_RESOLUTION_DEPTH` in the
+  transitive walk and nothing installed satisfies it. It is reported rather than walked.
 
 Transitive closure (:func:`resolve_closure`):
 
 * The walk is breadth-first from the installed set. A resolved ``needs_import``
-  dep's OWN required deps -- the catalog dependency edges of the selected version
-  -- are walked at the next depth, so the plan covers transitively-required mods.
-* It is cycle-safe and bounded: each dep is classified at most once (a cycle
-  A->B->A terminates), and the walk stops expanding past
-  :data:`MAX_RESOLUTION_DEPTH`. Each entry carries its ``depth`` and
-  ``required_by`` so the transitive chain is visible.
+  dep's own required deps -- the catalog dependency edges of the selected version
+  -- are walked at the next depth.
+* Each dep is classified at most once, so a cycle terminates. Each entry carries
+  its ``depth`` and ``required_by`` so the transitive chain is visible.
 * Conflict detection spans the whole closure: a resolved dep whose mod would
   break -- or be broken by -- a plugin present or being added is marked
-  ``blocked``, and the subtree that exists *only* because a blocked mod required
-  it is pruned (also ``blocked``). Apply never installs a blocked entry.
-
-Per-server catalog re-fit: mod-management expanded a Modrinth pick through a
-``get_version`` call; the per-server :class:`CatalogProvider` has no such method,
-so a ``will_import``'s transitive deps are walked through ``list_versions`` (the
-selected version's ``dependencies`` carry the depended-on ``project_id``). A
-catalog dependency edge is keyed by that ``project_id`` and resolved at the next
-level by a direct project lookup.
-
-Pure: :func:`resolve_dependencies` does no I/O.
-:func:`resolve_imports_from_catalog` and :func:`resolve_closure` do read-only
-catalog I/O. The use cases load the data and, for apply, delegate the mutation to
-:class:`InstallFromCatalog`.
+  ``blocked``, and so is the subtree that exists *only* because a blocked mod
+  required it. Apply never installs a blocked entry.
 """
 
 from __future__ import annotations
@@ -131,13 +110,13 @@ ResolutionStatus = Literal[
 #: Section 7).
 DependencyKind = Literal["manifest", "catalog"]
 
-#: How deep the transitive dependency walk recurses before it stops expanding
-#: the frontier. A deeper-than-this dep is reported ``depth_exceeded`` rather
-#: than resolved, so a pathological graph can never loop or blow the stack.
+#: How deep the transitive dependency walk goes before it stops expanding the
+#: frontier. A dep at this depth that nothing installed satisfies is reported
+#: ``depth_exceeded`` rather than looked up.
 MAX_RESOLUTION_DEPTH = 10
 
 # Modrinth's per-catalog-version dependency classifications: required (resolved)
-# and incompatible (blocks resolution, issue #1318).
+# and incompatible (blocks resolution).
 _REQUIRED_DEP_TYPE = "required"
 _INCOMPATIBLE_DEP_TYPE = "incompatible"
 
@@ -173,8 +152,7 @@ class ResolutionEntry:
     kind: DependencyKind
     """Whether ``dep_identifier`` is a manifest mod id or a catalog project id.
 
-    A manifest and a catalog dependency with one id are two entries (issue
-    #5019)."""
+    A manifest and a catalog dependency with one id are two entries."""
     will_import: WillImport | None = None
     """The Modrinth project@version a ``needs_import`` dep resolves to.
 
@@ -184,17 +162,16 @@ class ResolutionEntry:
     """How far from the installed set this dep sits in the transitive walk.
 
     ``0`` is a direct required dep of an installed plugin; ``1`` is a dep of a
-    plugin resolved at depth 0; and so on. The walk stops expanding past
+    plugin resolved at depth 0; and so on. The walk stops at
     :data:`MAX_RESOLUTION_DEPTH`."""
     required_by: str | None = None
     """The id whose resolution surfaced this dep, or ``None`` for a depth-0 dep."""
     blocked: bool = False
     """Whether apply skips this entry: it is ``conflicting``, or it is in the
-    plan only because blocked imports require it (#1304).
-
-    Apply skips a blocked entry: the user must resolve the conflict by hand."""
+    plan only because blocked imports require it. The user must resolve the
+    conflict by hand."""
     conflicting: bool = False
-    """Whether this entry is blocked by its own conflict (issue #5028).
+    """Whether this entry is blocked by its own conflict.
 
     A ``needs_import`` entry conflicts when the mod it would add breaks -- or is
     broken by -- a plugin already present or being added elsewhere in the
@@ -202,7 +179,7 @@ class ResolutionEntry:
     conflicting."""
     disabled_providers: tuple[str, ...] = ()
     """For a ``needs_enable`` dep, the display names of the disabled plugins that
-    provide it: enabling one meets the dep (issue #4744)."""
+    provide it: enabling one meets the dep."""
 
 
 @dataclass(frozen=True)
@@ -267,11 +244,10 @@ def resolve_dependencies(
 ) -> ResolutionPlan:
     """Classify each direct required dep of the installed set (pure, no I/O).
 
-    Without a library, a dep is either ``already_satisfied`` by the installed set
-    or ``needs_import`` (the catalog enrichment then resolves a concrete
-    ``will_import`` or downgrades it to ``unresolvable``). The validation block is
-    the same :func:`validate_plugin_set` the edge already shows, recomputed here
-    so the plan echoes the current findings.
+    A dep is either ``already_satisfied`` by the installed set or ``needs_import``
+    (the catalog enrichment then resolves a concrete ``will_import`` or downgrades
+    it to ``unresolvable``). The plan also carries the set's current
+    :func:`validate_plugin_set` findings.
     """
 
     loader = _loader_dialect(server_type)
@@ -300,11 +276,6 @@ def resolve_dependencies(
     return ResolutionPlan(entries=entries, validation=validation)
 
 
-# ---------------------------------------------------------------------------
-# Modrinth catalog enrichment
-# ---------------------------------------------------------------------------
-
-
 def _select_import_version(
     versions: list[CatalogVersion],
     *,
@@ -320,9 +291,9 @@ def _select_import_version(
     ``None`` when no version qualifies.
 
     The range is checked against the catalog's ``version_number`` label, not the
-    version the jar declares, which an installed plugin is compared by (issue
-    #4743): a candidate's jar is not downloaded until it is installed. A label
-    such as ``v5.4.113-fabric`` can therefore miss a range its jar meets.
+    version the jar declares, which an installed plugin is compared by: a
+    candidate's jar is not downloaded until it is installed. A label such as
+    ``v5.4.113-fabric`` can therefore miss a range its jar meets.
     """
 
     candidates = [
@@ -474,11 +445,6 @@ def _dep_project_ids(plugins: list[ServerPlugin]) -> dict[str, str]:
     return projects
 
 
-# ---------------------------------------------------------------------------
-# Transitive closure walk + conflict detection
-# ---------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class _FrontierDep:
     """One dependency edge queued for resolution at a given depth."""
@@ -501,7 +467,7 @@ class _FrontierDep:
 
     @property
     def kind(self) -> DependencyKind:
-        """The namespace the edge's id is in (issue #5019)."""
+        """The namespace the edge's id is in."""
 
         return "catalog" if self.is_catalog_edge else "manifest"
 
@@ -545,23 +511,21 @@ def _catalog_frontier(
     provided: ProvidedSet,
     manifest_frontier: list[_FrontierDep],
 ) -> list[_FrontierDep]:
-    """Depth-0 frontier entries for installed Modrinth plugins' catalog deps (#1321).
+    """Depth-0 frontier entries for installed Modrinth plugins' catalog deps.
 
-    Each required catalog dep is keyed by ``project_id`` -- the same key the
-    transitive walk (:func:`_frontier_from_will_import`) uses -- so the closure
-    machinery resolves and imports it by a direct project lookup, dedups it
-    against a transitive dep on the same project, and the slug≠id orphan-pruning
-    keeps working unchanged.
+    Each required catalog dep is keyed by ``project_id``, the same key the
+    transitive walk (:func:`_frontier_from_will_import`) uses, so it is resolved by
+    a direct project lookup and deduped against a transitive dep on the same
+    project.
 
-    Dedup against the manifest frontier and the installed set: a dep whose
-    project is already installed (by ``source_project_id``, or by a manifest id
-    equal to its stored slug, issue #4742) or already queued by a manifest dep
-    that captured the same ``project_id`` is skipped, so a project needed via
-    both a manifest dep and a catalog dep is planned/imported once. For an
-    enabled plugin's dep, only an enabled plugin counts as installed (issue
-    #4744): one only disabled plugins have is queued, and the walk classifies it
-    ``needs_enable`` by the slugs it carries. A project is matched by every slug
-    any plugin stored for it, so which plugin comes first changes nothing.
+    A dep whose project is already installed (by ``source_project_id``, or by a
+    manifest id equal to its stored slug) or already queued by a manifest dep that
+    captured the same ``project_id`` is skipped, so a project needed via both a
+    manifest dep and a catalog dep is planned once. For an enabled plugin's dep,
+    only an enabled plugin counts as installed: one only disabled plugins have is
+    queued, and the walk classifies it ``needs_enable`` by the slugs it carries. A
+    project is matched by every slug any plugin stored for it, so which plugin
+    comes first changes nothing.
     """
 
     slugs = catalog_dep_slugs(plugins)
@@ -596,10 +560,10 @@ def _catalog_frontier(
 def _enabled_requirements(
     plugins: list[ServerPlugin],
 ) -> set[tuple[DependencyKind, str]]:
-    """The deps an enabled plugin requires, in both namespaces (issue #4744).
+    """The deps an enabled plugin requires, in both namespaces.
 
     Manifest deps by mod id, catalog deps by project id, each with its kind:
-    the keys the walk classifies them by (issue #5019).
+    the keys the walk classifies them by.
     """
 
     keys: set[tuple[DependencyKind, str]] = set()
@@ -616,11 +580,11 @@ def _enabled_requirements(
 
 
 def _only_disabled_provide(provided: ProvidedSet, dep: _FrontierDep) -> bool:
-    """Whether ``dep`` is installed, but only on disabled plugins (issue #4744).
+    """Whether ``dep`` is installed, but only on disabled plugins.
 
     A catalog edge is found as :func:`provides_dependency` finds it. A manifest
     edge is found among the manifest ids alone, as the checklist finds it: a
-    plugin's catalog project id is not a mod id it provides (issue #5014).
+    plugin's catalog project id is not a mod id it provides.
     """
 
     if dep.is_catalog_edge:
@@ -655,10 +619,9 @@ def _installed_incompatible_edges(
 ) -> list[tuple[str, str]]:
     """``(declaring_project_id, target_project_id)`` for installed incompatible edges.
 
-    A Modrinth catalog ``incompatible`` edge (issue #1318) is keyed by
-    ``project_id``: the declaring plugin's own ``source_project_id`` is incompatible
-    with the dep's ``project_id``. Only the installed set's captured edges are read
-    here; an import candidate's edges are collected during the closure walk.
+    A Modrinth catalog ``incompatible`` edge is keyed by ``project_id``: the
+    declaring plugin's own ``source_project_id`` is incompatible with the dep's.
+    An import candidate's edges are collected during the closure walk.
     """
 
     edges: list[tuple[str, str]] = []
@@ -680,50 +643,35 @@ async def resolve_closure(
     """Resolve the full transitive closure of a server's required deps.
 
     Walks deps-of-deps breadth-first from the installed set: at each level every
-    unvisited required dep is classified against the closure-so-far, and a missing
-    one is enriched with a Modrinth ``will_import`` (:func:`_resolve_will_import`).
-    A resolved import's own required deps -- the selected catalog version's
-    dependency edges -- are queued at the next depth, so the plan covers
-    transitively-required mods.
-
-    Bounded and cycle-safe: a dep is classified at most once, so a cycle
-    (A->B->A) terminates; the walk stops expanding past
-    :data:`MAX_RESOLUTION_DEPTH`, beyond which a frontier dep is reported
-    ``depth_exceeded``.
-
-    After the walk, :func:`_block_and_prune` runs conflict detection over the
-    closure: a resolved entry whose mod would break -- or be broken by -- another
-    plugin present or added is marked ``blocked``, and the orphaned subtree that
-    exists only because a blocked mod required it is pruned (``blocked`` too).
+    unvisited required dep is classified, and a missing one is enriched with a
+    Modrinth ``will_import`` (:func:`_resolve_will_import`), whose own required deps
+    are queued at the next depth. A dep is classified at most once, and the walk
+    stops expanding at :data:`MAX_RESOLUTION_DEPTH`. After the walk,
+    :func:`_block_and_prune` runs conflict detection over the closure.
     """
 
     loader = modrinth_loader_for_server_type(ServerType(server_type))
     range_loader = _loader_dialect(server_type)
 
     entries: list[ResolutionEntry] = []
-    # Each dep is classified at most once: a cycle (A->B->A) terminates, and a
-    # dep required by two plugins is resolved once. A dep is keyed by its kind
-    # and id, so a manifest dep and a catalog dep with one id are classified
-    # apart (issue #5019). ``provided`` (the installed set's ids and project ids)
-    # is the only already-satisfied source -- an import resolved this run is not
-    # re-required by a deeper dep without going through ``visited``.
+    # A dep is keyed by its kind and id, so a manifest dep and a catalog dep with
+    # one id are classified apart. ``provided`` (the installed set's ids and
+    # project ids) is the only already-satisfied source: an import resolved this
+    # run is not re-required by a deeper dep without going through ``visited``.
     visited: set[tuple[DependencyKind, str]] = set()
     # Every requirer (by added-id, or ``None`` for an installed root) that pulled
     # in each dep; drives orphan-of-blocked pruning.
     requirers: dict[tuple[DependencyKind, str], set[str | None]] = {}
     # ``(import_project_id, target_project_id)`` incompatible edges declared by the
-    # imports walked this run, threaded into conflict detection (issue #1318).
+    # imports walked this run, threaded into conflict detection.
     import_incompatible_edges: list[tuple[str, str]] = []
-    # A transitive dep keyed by ``project_id`` (depth >= 1) is already satisfied
-    # when an installed ``source_project_id`` matches -- the same recognition
-    # #1321 applies to the depth-0 catalog-dep seeding (issue #1325) -- or when
-    # the project's slug, known once the lookup below has fetched the project,
-    # is a manifest id the set provides (issue #4742).
+    # A catalog dep is already satisfied when an installed ``source_project_id``
+    # matches, or when the project's slug, known once the lookup below has fetched
+    # the project, is a manifest id the set provides.
     provided = provided_set(plugins)
     # A dep an enabled plugin requires, or an import (enabled once installed),
-    # is not met by disabled plugins alone: a disabled plugin's jar is not loaded
-    # (issue #4744). Decided per dep before the walk, since the walk classifies a
-    # dep once, whichever requirer it meets first.
+    # is not met by disabled plugins alone. Decided per dep before the walk, since
+    # the walk classifies a dep once, whichever requirer it meets first.
     enabled_required = _enabled_requirements(plugins)
 
     frontier: list[_FrontierDep] = []
@@ -868,13 +816,11 @@ async def _frontier_from_will_import(
 ) -> tuple[list[_FrontierDep], list[tuple[str, str]]]:
     """A ``will_import`` version's required deps (as frontier) and incompatible edges.
 
-    The per-server :class:`CatalogProvider` has no ``get_version``, so the
-    selected version's catalog dependency edges are read from a re-list of the
-    project's versions. Each required edge carries a ``project_id`` (the
-    depended-on project): the next level resolves it through the same Modrinth
-    path. Each ``incompatible`` edge is returned as an
-    ``(import_project_id, target_project_id)`` pair for conflict detection (issue
-    #1318). A catalog failure yields no expansion -- the rest of the closure still
+    The selected version's catalog dependency edges are read from a re-list of the
+    project's versions. Each required edge carries the depended-on ``project_id``,
+    which the next level resolves by a direct lookup. Each ``incompatible`` edge is
+    returned as an ``(import_project_id, target_project_id)`` pair for conflict
+    detection. A catalog failure yields no expansion; the rest of the closure still
     resolves.
     """
 
@@ -920,18 +866,17 @@ def _block_and_prune(
     * **Conflict** -- the mod it would add either declares a manifest ``conflict``
       edge against an id present/added, or is itself the target of such an edge
       from another present/added plugin; or it sits on a Modrinth catalog
-      ``incompatible`` edge (issue #1318, keyed by ``project_id``) whose other
-      endpoint is present/being-imported.
+      ``incompatible`` edge (keyed by ``project_id``) whose other endpoint is
+      present/being-imported.
     * **Orphan-of-blocked** -- it exists in the closure *only* because a blocked
       mod required it: none of its requirers is an installed root or a surviving
-      (non-blocked) import. This applies to all entry types, including
-      non-import entries (``unresolvable``, ``depth_exceeded``,
-      ``already_satisfied``) that would otherwise be cosmetic noise (#1304).
+      (non-blocked) import. This applies to every entry, one that imports nothing
+      included.
 
     Blocking one mod and pruning its subtree changes which ids are present, which
     can change conflict detection for other mods, so this iterates to a fixpoint.
     Returns the entries with ``blocked`` set on every conflicting/orphaned one,
-    and ``conflicting`` on every conflicting one (#5028).
+    and ``conflicting`` on every conflicting one.
     """
 
     installed_ids = set(provided.versions)
@@ -969,7 +914,6 @@ def _block_and_prune(
                 continue
             added_id = _entry_added_id(entry)
             if added_id is not None:
-                # Import entries: check conflicts first.
                 if added_id in conflict_ids:
                     new_blocked.add(idx)
                     conflicting.add(idx)
@@ -982,10 +926,8 @@ def _block_and_prune(
                     new_blocked.add(idx)
                     conflicting.add(idx)
                     continue
-            # Orphan check: applies to all entries (import and non-import).
-            # A non-import entry (unresolvable, depth_exceeded,
-            # already_satisfied) that exists only because a blocked mod
-            # required it is noise and should also be blocked (#1304).
+            # The orphan check applies to every entry, one that imports nothing
+            # included.
             edge_requirers = requirers.get(
                 (entry.kind, entry.dep_identifier), {entry.required_by}
             )
@@ -1104,11 +1046,6 @@ def _replace_entry_blocked(
     )
 
 
-# ---------------------------------------------------------------------------
-# Use cases
-# ---------------------------------------------------------------------------
-
-
 async def _load_resolution_inputs(
     uow: UnitOfWork, community_id: CommunityId, server_id: ServerId
 ) -> tuple[str, str, list[ServerPlugin]]:
@@ -1126,12 +1063,8 @@ async def _load_resolution_inputs(
 class ResolvePluginDependencies:
     """Plan a server's dependency resolution against its set + Modrinth.
 
-    Walks the full transitive closure of the installed set's required deps: each
-    dep is classified ``already_satisfied`` (present in range) or, when missing,
-    enriched with a concrete Modrinth ``will_import`` candidate; a resolved
-    import's own deps are then walked too (bounded, cycle-safe). A resolution that
-    would introduce a conflict is marked ``blocked``. Read-only end to end: it
-    only queries the catalog -- no install.
+    Plans the full transitive closure (:func:`resolve_closure`). Read-only: it only
+    queries the catalog and installs nothing.
     """
 
     uow: UnitOfWork
@@ -1157,24 +1090,19 @@ class ApplyPluginResolution:
 
     Plans against the current set and Modrinth, then installs each non-blocked
     ``needs_import`` ``will_import`` version onto the server via
-    :class:`InstallFromCatalog` (which holds the lifecycle lock, is at-rest gated
-    -- a running server raises ``ServerFilesUnsettledError`` -- parses the jar
-    manifest, and dedups on the content-addressed cache).
-
-    Idempotent: with nothing newly resolvable the picks come back
-    ``already_satisfied`` and nothing is installed.
+    :class:`InstallFromCatalog`. Idempotent: with nothing newly resolvable the
+    picks come back ``already_satisfied`` and nothing is installed.
 
     A dep whose jar declares, as its own id, a mod id an installed plugin
     already has is not installed beside it: the install is refused and the dep
-    listed in ``failed`` (issue #4742). The plan matches a jar uploaded by hand
-    only by its project's slug, so where the slug differs from the mod id the
-    plan still says ``needs_import`` and this refusal is what keeps one copy.
+    listed in ``failed``. The plan matches a jar uploaded by hand only by its
+    project's slug, so where the slug differs from the mod id the plan still says
+    ``needs_import`` and this refusal is what keeps one copy.
 
     A per-dep Modrinth lookup/install failure is isolated: that dep's id is added
     to the returned ``failed`` list and the remaining deps still apply. The
-    lifecycle/at-rest gate is NOT swallowed -- a running server aborts the whole
-    apply (it raises ``ServerFilesUnsettledError`` from the gated install, which
-    the edge maps to 409). A ``blocked`` entry is reported but never installed.
+    lifecycle/at-rest gate is not swallowed: a server that is not at rest aborts
+    the whole apply. A ``blocked`` entry is reported but never installed.
     """
 
     uow: UnitOfWork
@@ -1210,16 +1138,15 @@ class ApplyPluginResolution:
             seen_versions.add(wi.version_id)
             # Per-dep isolation covers install failures (catalog unreachable,
             # bad/oversized/tampered jar, an id already installed at this path,
-            # a jar whose mod id an installed plugin has, issue #4742,
-            # something that is not the dep's jar at its name, issue #4684).
+            # a jar whose mod id an installed plugin has, something that is not
+            # the dep's jar at its name).
             # The lifecycle gate errors (``ServerFilesUnsettledError`` /
             # ``ServerAssignedError`` / ``ServerBusyError``) from the install are
             # NOT swallowed -- they must abort the whole apply with a 409.
             # Nor is any other ``FileAlreadyExistsError``: the content directory
-            # is a regular file, in the way of every jar written there (issue
-            # #4233). Nor is a store outage, which every dep would meet too: each
-            # dep before it is installed whole or taken back, so a repeat
-            # re-plans (issue #3317).
+            # is a regular file, in the way of every jar written there. Nor is a
+            # store outage, which every dep would meet too: each dep before it is
+            # installed whole or taken back, so a repeat re-plans.
             try:
                 plugin = await self.install_from_catalog(
                     community_id=community_id,

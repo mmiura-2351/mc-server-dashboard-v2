@@ -1,4 +1,4 @@
-"""Clear the mark that holds a server whose working set is torn (issue #3204).
+"""Clear the mark that holds a server whose working set is torn.
 
 A Worker that finds a server's working set torn keeps it, and refuses to launch
 it or to hydrate over it. The API marks the server with that Worker
@@ -21,10 +21,10 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 
 @dataclass(frozen=True)
 class ClearTornWorkingSet:
-    """Clear the server's torn working-set mark, a platform admin's (#3204).
+    """Clear the server's torn working-set mark. For a platform admin only.
 
     Idempotent: a server with no mark is left as it is. The mark alone is
-    written, so the working-set condition the page shows (#900) stays.
+    written, so the working-set condition the server's page shows stays.
     """
 
     uow: UnitOfWork

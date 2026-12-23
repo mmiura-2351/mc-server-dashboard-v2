@@ -1,4 +1,4 @@
-"""Validate and normalize a Minecraft resource pack zip (issue #1192).
+"""Validate and normalize a Minecraft resource pack zip.
 
 Minecraft requires ``pack.mcmeta`` at the zip root. Common user-created zips
 wrap everything under a subdirectory. This module detects the structure and
@@ -6,7 +6,7 @@ normalizes it so the pack works when served to clients.
 
 The pack is read from a file, the upload's spool, and a pack nested in it or
 repacked is written to a temporary file, each a chunk at a time, so no entry is
-ever held whole (issue #3365).
+ever held whole.
 """
 
 from __future__ import annotations
@@ -26,7 +26,6 @@ from mc_server_dashboard_api.servers.application.zip_entries import (
 )
 from mc_server_dashboard_api.servers.domain.errors import InvalidResourcePackError
 
-# Safety limits.
 _MAX_DECOMPRESSED_BYTES = 512 * 1024 * 1024  # 512 MiB
 _MAX_ENTRY_COUNT = 10_000
 _MAX_ZIP_IN_ZIP_DEPTH = 3
@@ -34,15 +33,14 @@ _CHUNK_SIZE = 64 * 1024  # 64 KiB
 
 # The most ``pack.mcmeta`` may hold, read whole to be parsed. It is a small JSON
 # descriptor, a few hundred bytes to a few KB even with overlays and filters,
-# so this leaves ample room; past it the pack is refused, where a 200 KB pack
-# whose descriptor inflated to 200 MiB was read whole (issue #4993).
+# so this leaves ample room.
 _MAX_PACK_MCMETA_BYTES = 1024 * 1024  # 1 MiB
 
 # The compression methods a member is read in. The game reads a pack with
 # ``java.util.zip``, which reads only these, so a pack with a member in another
-# never loaded. ``zipfile`` inflates a bzip2 or LZMA member with no limit on one
-# read, which can pass the size cap many times over before it is checked (issue
-# #4993), so a member in another method is refused before it is opened.
+# never loads. ``zipfile`` inflates a bzip2 or LZMA member with no limit on one
+# read, which can pass the size cap many times over before it is checked, so a
+# member in another method is refused before it is opened.
 _PACK_METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
 
 
@@ -87,7 +85,7 @@ def validate_and_normalize(content: BinaryIO, *, _depth: int = 0) -> BinaryIO:
     its ``pack.mcmeta`` is there already, and otherwise a new temporary file,
     which the caller closes. Raises :class:`InvalidResourcePackError` on
     validation failure, and the ``OSError`` itself when reading a file fails: a
-    fault reading the spool is no sign the pack is not a zip (issue #3365).
+    fault reading the spool is no sign the pack is not a zip.
     """
     if _depth > _MAX_ZIP_IN_ZIP_DEPTH:
         raise InvalidResourcePackError("zip-in-zip depth limit exceeded")
@@ -101,17 +99,15 @@ def _validate_and_normalize(
 ) -> BinaryIO:
     """:func:`validate_and_normalize`, reading ``content`` as ``archive``."""
 
-    # Step 1: Ensure it's a valid zip.
     if not zipfile.is_zipfile(archive):
         raise InvalidResourcePackError("not a valid zip")
 
-    # Safety: entry count, before the zip is opened, which builds an entry per
-    # directory record (issue #3936).
+    # Before the zip is opened, which builds an entry per directory record.
     if has_more_entries_than(archive, _MAX_ENTRY_COUNT):
         raise InvalidResourcePackError("too many entries")
 
     # Every member is read back here, so a pack the zip reader cannot read is
-    # refused here (issue #4289). A fault reading the spool is none of these errors
+    # refused here. A fault reading the spool is none of these errors
     # (``file_faults_kept_apart``). The steps below stay outside: they read again
     # only what was read here, and an ``OSError`` there is a fault of a temporary
     # file of the API's own.
@@ -119,10 +115,9 @@ def _validate_and_normalize(
         zf = zipfile.ZipFile(archive)
         infos = zf.infolist()
 
-        # Safety: path traversal and decompressed size.
-        # Count actual decompressed bytes via chunked reads so a single
-        # entry with an extreme compression ratio cannot allocate beyond
-        # the cap before the check fires (#1252).
+        # The decompressed bytes are counted as they are read, whatever size the
+        # directory declares, so an entry with an extreme compression ratio
+        # cannot allocate past the cap.
         total_size = 0
         for info in infos:
             name = info.filename
@@ -134,12 +129,11 @@ def _validate_and_normalize(
         raise InvalidResourcePackError("corrupt zip") from exc
 
     with zf:
-        # Step 2: Check for zip-in-zip (single entry that is a .zip file).
+        # A zip that holds only another zip: the pack is the inner one.
         non_dir = [i for i in infos if not i.is_dir()]
         if len(non_dir) == 1 and non_dir[0].filename.lower().endswith(".zip"):
             return _validate_nested(zf, non_dir[0].filename, depth + 1)
 
-        # Step 3: Find pack.mcmeta entries.
         mcmeta_paths = [
             i.filename
             for i in infos
@@ -148,7 +142,6 @@ def _validate_and_normalize(
         if not mcmeta_paths:
             raise InvalidResourcePackError("pack.mcmeta not found")
 
-        # Step 4: Pick the shallowest pack.mcmeta.
         mcmeta_paths.sort(key=lambda p: p.count("/"))
         shallowest_depth = mcmeta_paths[0].count("/")
         tied = [p for p in mcmeta_paths if p.count("/") == shallowest_depth]
@@ -158,26 +151,22 @@ def _validate_and_normalize(
             )
         target = tied[0]
 
-        # Step 5: Validate pack.mcmeta content, read to a cap of its own.
+        # Read to a cap of its own.
         mcmeta = io.BytesIO()
         _read_entry_chunked(zf, target, 0, mcmeta, limit=_MAX_PACK_MCMETA_BYTES)
         _validate_pack_mcmeta(mcmeta.getvalue())
 
-        # Step 6: Determine prefix to strip.
         prefix = os.path.dirname(target)
         if not prefix:
-            # Already at root — return as-is.
             return content
 
-        # Step 7: Repack with prefix stripped.
         return _repack_stripping_prefix(zf, prefix)
 
 
 def _validate_pack_mcmeta(raw: bytes) -> None:
-    """Validate that raw bytes are a valid pack.mcmeta."""
+    """Refuse ``raw`` unless it is a ``pack.mcmeta`` the game builds a pack from."""
     # ``ValueError`` covers a decode error, bytes that are not text, and an
-    # integer past the digit limit; ``RecursionError`` covers deep nesting
-    # (issue #4336).
+    # integer past the digit limit; ``RecursionError`` covers deep nesting.
     try:
         data = json.loads(raw)
     except (ValueError, RecursionError):
@@ -194,7 +183,7 @@ def _validate_pack_mcmeta(raw: bytes) -> None:
     # ``min_format`` and ``max_format``, and ``pack_format`` is optional unless
     # the pack also supports resource pack formats below 65 (minecraft.wiki
     # "Pack.mcmeta"). A pack is accepted with an integer ``pack_format``, or with
-    # both of the others; the game decides compatibility (issue #4736).
+    # both of the others; the game decides compatibility.
     if not _is_integer(pack.get("pack_format")) and not (
         _is_format(pack.get("min_format")) and _is_format(pack.get("max_format"))
     ):
@@ -203,8 +192,7 @@ def _validate_pack_mcmeta(raw: bytes) -> None:
             " and max_format, each an integer, [major] or [major, minor]"
         )
 
-    # The game builds no pack from a ``pack`` object without ``description``
-    # (issue #4835).
+    # The game builds no pack from a ``pack`` object without ``description``.
     if "description" not in pack:
         raise InvalidResourcePackError("invalid pack.mcmeta: missing 'description'")
 
@@ -262,7 +250,7 @@ def _repack_stripping_prefix(zf: zipfile.ZipFile, prefix: str) -> BinaryIO:
                     continue  # skip the directory entry for the prefix itself
                 # The name is written as UTF-8, and a zip header holds its length
                 # in 16 bits. A cp437 name read under that bound can grow past it
-                # in UTF-8 (issue #4341).
+                # in UTF-8.
                 if len(new_name.encode("utf-8")) > 0xFFFF:
                     raise InvalidResourcePackError("member name too long")
                 if info.is_dir():
