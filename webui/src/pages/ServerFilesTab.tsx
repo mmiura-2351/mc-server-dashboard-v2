@@ -658,23 +658,24 @@ export function ServerFilesTab({
     refresh?.();
   };
 
-  // Close the open file when a delete or rename took it away: when it is one
-  // of `paths`, or lies inside one of them. Through guardedClose, so an
-  // unsaved draft asks first; a change to another file leaves it open (#4490).
+  // A delete, rename or move took `paths` away. What is one of them, or lies
+  // inside one, leaves the selection, and the open file closes. Through
+  // guardedClose, so an unsaved draft asks first; a change to another file
+  // leaves it open (#4490).
   // A change finishes renders after it began, and the user may have opened
   // another file, typed a draft or entered another folder meanwhile. Its
   // caller holds the closure of the render it began in, so this reads the
   // latest render's state through a ref (#4492).
-  const closeIfTakenRef = useRef((_paths: string[]) => {});
-  closeIfTakenRef.current = (paths: string[]) => {
-    if (
-      openFile !== null &&
-      paths.some((path) => openFile === path || openFile.startsWith(`${path}/`))
-    ) {
+  const onTakenRef = useRef((_paths: string[]) => {});
+  onTakenRef.current = (paths: string[]) => {
+    const taken = (p: string) =>
+      paths.some((path) => p === path || p.startsWith(`${path}/`));
+    setSelected((current) => new Set([...current].filter((p) => !taken(p))));
+    if (openFile !== null && taken(openFile)) {
       guardedClose();
     }
   };
-  const closeIfTaken = (paths: string[]) => closeIfTakenRef.current(paths);
+  const onTaken = (paths: string[]) => onTakenRef.current(paths);
 
   const serverId = server.id;
 
@@ -761,7 +762,7 @@ export function ServerFilesTab({
       refetchList();
       setSelected(new Set());
     }
-    closeIfTaken(taken);
+    onTaken(taken);
   };
 
   // Stable refs for callbacks used in onDrop to avoid re-creating the handler
@@ -1148,11 +1149,14 @@ export function ServerFilesTab({
       setKbDeleteOpen(false);
       setSelected(new Set());
       refetchList();
-      closeIfTaken(paths);
+      onTaken(paths);
     },
     onError: (error, paths) => {
       setKbDeleteOpen(false);
-      onChangeError(error, () => closeIfTaken(paths));
+      // The paths before the one that failed are gone, so the selection goes,
+      // as the bulk delete's does.
+      setSelected(new Set());
+      onChangeError(error, () => onTaken(paths));
       refetchList();
     },
   });
@@ -1175,11 +1179,11 @@ export function ServerFilesTab({
       setViewerDeleting(null);
       setDeletedHits((paths) => [...paths, path]);
       refetchList();
-      closeIfTaken([path]);
+      onTaken([path]);
     },
     onError: (error, path) => {
       setViewerDeleting(null);
-      onChangeError(error, () => closeIfTaken([path]));
+      onChangeError(error, () => onTaken([path]));
     },
   });
 
@@ -1451,7 +1455,7 @@ export function ServerFilesTab({
         held={held}
         heldReason={heldReason}
         onChanged={refetchList}
-        onTaken={closeIfTaken}
+        onTaken={onTaken}
         onError={onError}
         onChangeError={onChangeError}
         selected={selected}
@@ -1547,7 +1551,7 @@ export function ServerFilesTab({
               openFile={openFile}
               onEnter={enter}
               onChanged={refetchList}
-              onTaken={closeIfTaken}
+              onTaken={onTaken}
               onError={onError}
               onChangeError={onChangeError}
               selected={selected}
@@ -1669,11 +1673,11 @@ export function ServerFilesTab({
           onRenamed={() => {
             setKbRenameEntry(null);
             refetchList();
-            closeIfTaken([joinPath(dir, kbRenameEntry.name)]);
+            onTaken([joinPath(dir, kbRenameEntry.name)]);
           }}
           onError={(error) =>
             onChangeError(error, () =>
-              closeIfTaken([joinPath(dir, kbRenameEntry.name)]),
+              onTaken([joinPath(dir, kbRenameEntry.name)]),
             )
           }
         />
@@ -1957,7 +1961,8 @@ function Listing({
   openFile: string | null;
   onEnter: (entry: DirEntry) => void;
   onChanged: () => void;
-  /** These paths were deleted or renamed: close the open file if among them. */
+  /** These paths were deleted or renamed: they leave the selection, and the
+   * open file closes if among them. */
   onTaken: (paths: string[]) => void;
   onError: (error: unknown) => void;
   /** A failed delete or rename: it may have landed (#3317). */
@@ -3502,7 +3507,8 @@ function Toolbar({
   /** Why it is held, the held bulk edits' tooltip. */
   heldReason: TranslationKey;
   onChanged: () => void;
-  /** These paths were deleted or moved: close the open file if among them. */
+  /** These paths were deleted or moved: they leave the selection, and the
+   * open file closes if among them. */
   onTaken: (paths: string[]) => void;
   onError: (error: unknown) => void;
   /** A failed bulk delete or move: it may have landed (#3317). */
