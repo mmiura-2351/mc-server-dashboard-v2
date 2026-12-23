@@ -1,26 +1,25 @@
-"""HTTP edge for the global version catalog (FR-VER-1, issue #286).
+"""HTTP edge for the global version catalog (FR-VER-1).
 
-Read-only catalog endpoints plus two platform-admin operational windows:
+Read-only catalog endpoints plus the platform-admin operational ones:
 
-- ``GET /versions`` — the server types the catalog can resolve at M1.
+- ``GET /versions`` — the server types the catalog can resolve.
 - ``GET /versions/{server_type}`` — the versions offered for a type.
-- ``POST /versions/refresh[?server_type=]`` — invalidate the in-process manifest
-  cache (all types or one), so the next listing asks the source (platform admin).
-- ``GET /versions/jar-pool/stats`` — count + total bytes of the pooled JARs
-  (platform admin).
-- ``POST /versions/jar-pool/gc`` — reference-counted garbage collection of the
-  pool; returns {scanned, deleted, freed_bytes} (audited, platform admin).
+- ``POST /versions/refresh[?server_type=]`` — invalidate the in-process manifest cache
+  (all types or one), so the next listing asks the source (audited, platform admin).
+- ``GET /versions/jar-pool/stats`` — count + total bytes of the pooled JARs (platform
+  admin).
+- ``POST /versions/jar-pool/gc`` — reference-counted garbage collection of the pool;
+  returns {scanned, deleted, freed_bytes, failed} (audited, platform admin).
 
 **Auth choice.** The catalog is *global* — it carries no community/server scope
-(STORAGE.md Section 8.1: JARs are shared platform-wide). There is no
-``version:*`` permission code in the authorization catalog (Appendix A), and
-adding one would be speculative. So the read-only listing endpoints require only
-an authenticated user (``get_current_user``); the operational windows are gated by
-the cross-cutting platform-admin axis (``require_platform_admin``), the same
-posture as the /workers and admin-user surfaces.
+(STORAGE.md Section 9.1: JARs are shared platform-wide), and the authorization catalog
+(REQUIREMENTS.md Appendix A) has no ``version:*`` permission code. So the read-only
+listing endpoints require only an authenticated user (``get_current_user``); the
+operational endpoints are gated by the cross-cutting platform-admin axis
+(``require_platform_admin``), the same posture as the /workers and admin-user surfaces.
 
-The router is thin: resolve the use cases via DI, run them, serialise, and map
-the catalog's domain errors to HTTP codes here.
+The router is thin: resolve the use cases via DI, run them, serialise, and map the
+catalog's domain errors to HTTP codes here.
 """
 
 from __future__ import annotations
@@ -194,13 +193,12 @@ async def jar_pool_gc(
         ) from exc
     except StorageUnavailableError as exc:
         # The owner marker read or the JAR listing found the store down; the
-        # pass deleted nothing (issue #4395).
+        # pass deleted nothing.
         raise _storage_unavailable() from exc
     except JarPoolUnreachableError as exc:
-        # A delete got no answer and ended the pass (issue #3871). The JARs it
-        # reclaimed before stay reclaimed, and a repeat goes on from there. A
-        # store that gave no answer is the same 503 as one that failed: no route
-        # answers it apart (issue #4395).
+        # A delete got no answer and ended the pass. The JARs it reclaimed before stay
+        # reclaimed, and a repeat goes on from there. A store that gave no answer is the
+        # same 503 as one that failed.
         raise _storage_unavailable() from exc
     await recorder.record(
         AuditEvent(
@@ -230,7 +228,7 @@ async def list_versions(
         versions = await use_case(server_type=parsed)
     except UnknownVersionError as exc:
         # A listing the source answered in a shape the catalog cannot read: the
-        # source is unusable, as the create validator also holds (issue #4509).
+        # source is unusable, as the create validator also holds.
         raise _service_unavailable() from exc
     except CatalogUnavailableError as exc:
         raise _service_unavailable() from exc
@@ -255,6 +253,5 @@ def _service_unavailable() -> ProblemException:
 
 
 def _storage_unavailable() -> ProblemException:
-    # The store holding the JAR pool did not answer: the same 503 every store
-    # read answers (issue #4395).
+    # The store holding the JAR pool failed or did not answer.
     return problem(status.HTTP_503_SERVICE_UNAVAILABLE, "storage_unavailable")

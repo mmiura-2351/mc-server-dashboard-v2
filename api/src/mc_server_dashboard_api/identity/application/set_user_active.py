@@ -1,17 +1,15 @@
 """SetUserActive use case: a platform admin deactivates / reactivates an account.
 
-Deactivation (``active=False``) keeps the user row -- so audit history and the
-username/email uniqueness survive -- but makes the account unusable: every
-outstanding refresh token is revoked here, and outstanding access tokens are
-rejected by :class:`AuthenticateRequest` on their next request (it re-checks the
-``active`` flag it already loads). The guards refuse:
+Deactivation (``active=False``) keeps the user row, and with it the username and
+email, but makes the account unusable: every refresh token is revoked here, and
+:class:`AuthenticateRequest` rejects outstanding access tokens on their next
+request. It refuses:
 
-- deactivating yourself -> :class:`SelfTargetError` (use the self-service routes);
+- deactivating yourself -> :class:`SelfTargetError`;
 - deactivating the last ACTIVE platform admin -> :class:`LastPlatformAdminError`.
 
-Reactivation (``active=True``) simply clears the flag; it has no last-admin or
-self guard (re-enabling an account never reduces the administrable set, and an
-admin cannot reach this route while their own account is deactivated anyway).
+Reactivation (``active=True``) has neither guard: it never reduces the set of
+active admins.
 """
 
 from __future__ import annotations
@@ -43,15 +41,15 @@ class SetUserActive:
 
         async with self.uow:
             if active:
-                # Reactivation never reduces the active-admin set, so it stays
-                # lock-free.
+                # Reactivation never reduces the active-admin set, so it does not
+                # lock it.
                 user = await self.uow.users.get_by_id(target_id)
                 if user is None:
                     raise UserNotFoundError(str(target_id.value))
             else:
                 # Decide from the target as locked with the active admins, so a
                 # concurrent grant or removal either commits first and is seen,
-                # or waits for this deactivation (#260, #3239).
+                # or waits for this deactivation.
                 user, active_admins = await self.uow.users.lock_with_active_admins(
                     target_id
                 )
@@ -60,15 +58,14 @@ class SetUserActive:
                 if user.is_platform_admin and user.active and active_admins <= 1:
                     raise LastPlatformAdminError(str(target_id.value))
 
-            # A reactivation's read holds no lock, so its row may be gone by now
-            # (#3247).
+            # A reactivation's read holds no lock, so its row may be gone by now.
             if not await self.uow.users.set_active(
                 user.id, active=active, updated_at=self.clock.now()
             ):
                 raise UserNotFoundError(str(target_id.value))
             if not active:
-                # Revoke every session so the deactivation takes effect on the
-                # refresh path immediately, not only on access-token expiry.
+                # The refresh path is cut off at once, not on access-token
+                # expiry.
                 await self.uow.refresh_tokens.revoke_all_for_user(
                     user.id, revoked_at=self.clock.now()
                 )

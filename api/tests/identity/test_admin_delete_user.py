@@ -1,10 +1,4 @@
-"""Unit tests for the AdminDeleteUser use case (admin delete, issue #278).
-
-Mirrors the self-service DeleteAccount refusals (community owner, last active
-admin) and adds the admin-route guard that an admin cannot delete themselves
-through this route. Drives the use case against in-memory fakes (TESTING.md
-Section 4).
-"""
+"""Unit tests for the AdminDeleteUser use case."""
 
 from __future__ import annotations
 
@@ -40,7 +34,7 @@ _NOW = dt.datetime(2026, 6, 4, tzinfo=dt.timezone.utc)
 def _use_case(
     uow: FakeUnitOfWork, ownership: FakeCommunityOwnership
 ) -> AdminDeleteUser:
-    # The ownership seam is bound on the unit of work's transaction (#3217).
+    # The ownership seam is bound on the unit of work's transaction.
     uow.ownership = ownership
     return AdminDeleteUser(uow=uow, clock=FakeClock(_NOW))
 
@@ -134,8 +128,8 @@ async def test_delete_admin_allowed_when_other_active_admin_remains() -> None:
 
 
 async def test_delete_admin_locks_active_admins() -> None:
-    # Deleting an active admin reduces the set, so the FOR UPDATE lock is taken
-    # to serialize concurrent last-two-admin deletes (#260).
+    # Deleting an active admin reduces the set, so the lock is taken
+    # to serialize concurrent last-two-admin deletes.
     actor = make_user(username="actor", is_platform_admin=True)
     target = make_user(username="t", email="t@example.com", is_platform_admin=True)
     uow = FakeUnitOfWork()
@@ -150,7 +144,7 @@ async def test_delete_admin_locks_active_admins() -> None:
 
 
 async def test_delete_non_admin_locks_active_admins() -> None:
-    # The guard decides from the target as locked with the admin set (#3239):
+    # The guard decides from the target as locked with the admin set:
     # an unlocked read of "not an admin" may be stale by the time it writes.
     admin = make_user(username="admin", is_platform_admin=True)
     target = make_user(username="bob", email="bob@example.com")

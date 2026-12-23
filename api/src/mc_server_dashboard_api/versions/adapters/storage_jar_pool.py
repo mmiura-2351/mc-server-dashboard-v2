@@ -1,11 +1,9 @@
 """Bind the versions :class:`JarPool` seam to the storage :class:`JarStore`.
 
-An adapter-layer composition across bounded contexts (mirroring the servers
-control-plane adapter binding to the fleet): the versions *domain*/*application*
-never import the storage context, so this adapter — bound only in the wiring
-module — translates the storage ``JarStore`` slice into the narrow ``JarPool`` the
-ensure-on-start use case depends on. The content key crosses the seam as a plain
-SHA-256 string; the storage ``JarKey`` is constructed/unwrapped here.
+The versions *domain*/*application* may not import the storage context, so this adapter
+translates the storage ``JarStore`` slice into the narrow ``JarPool`` that the
+ensure-on-start, stats and GC use cases depend on. The content key crosses the seam as a
+plain SHA-256 string; the storage ``JarKey`` is constructed/unwrapped here.
 """
 
 from __future__ import annotations
@@ -58,6 +56,6 @@ class StorageJarPool(JarPool):
         try:
             await self.jars.delete_jar(JarKey(sha256))
         except StorageUnreachableError as exc:
-            # The one storage outcome the versions side acts on: the GC ends its
-            # pass on it (issue #3871). Any other failure passes through.
+            # The one delete failure the GC ends its pass on at once. Any other failure
+            # passes through.
             raise JarPoolUnreachableError(str(exc)) from exc

@@ -47,7 +47,7 @@ async def test_wires_gc_and_interval_to_periodic_runner(
 async def test_a_refused_pass_is_logged_as_an_error_with_the_reason(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # A JAR-pool GC pass on a store another database owns raises (issue #3870);
+    # A JAR-pool GC pass on a store another database owns raises;
     # the loop's error handler is what reports it, on every pass.
     reason = "the store owner marker names installation x, not y"
 

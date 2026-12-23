@@ -11,10 +11,9 @@ Resolution walks the Fabric meta API through the injected :class:`JsonFetcher`
 3. ``/v2/versions/loader`` and ``/v2/versions/installer`` give the loader and
    installer versions; the newest *stable* of each is chosen.
 4. The downloadable server launcher JAR is the meta API's generated artifact at
-   ``/v2/versions/loader/{game}/{loader}/{installer}/server/jar`` (verified
-   empirically: 200, ``content-type: application/java-archive``).
+   ``/v2/versions/loader/{game}/{loader}/{installer}/server/jar``.
 
-Unlike vanilla/paper, the Fabric meta API publishes **no checksum** for the
+Unlike the other sources, the Fabric meta API publishes **no checksum** for the
 generated launcher JAR, so the resolved :class:`JarSource` carries no expected
 hash (the ensure-on-start path stores the bytes unverified but still
 content-addressed by their own SHA-256).
@@ -73,7 +72,7 @@ class FabricCatalog(VersionCatalog):
                 _GAME_URL, validate=_stable_games
             )
         except FetchNotFoundError as exc:
-            # The listing itself is missing: the source is unusable (#4316).
+            # The listing itself is missing: the source is unusable.
             raise CatalogUnavailableError(str(exc)) from exc
         return [
             VersionRef(server_type=ServerType.FABRIC, version=game)
@@ -94,7 +93,7 @@ class FabricCatalog(VersionCatalog):
             loaders = await self.fetcher.get_json(_LOADER_URL, validate=_listing)
             installers = await self.fetcher.get_json(_INSTALLER_URL, validate=_listing)
         except FetchNotFoundError as exc:
-            # A listing itself is missing: the source is unusable (#4378).
+            # A listing itself is missing: the source is unusable.
             raise CatalogUnavailableError(str(exc)) from exc
         loader = _newest_stable(loaders, f"fabric {version}: no stable loader")
         installer = _newest_stable(installers, f"fabric {version}: no stable installer")
@@ -123,8 +122,7 @@ def _stable_games(payload: object) -> list[str]:
     """The stable game versions the game listing lists, which are never none.
 
     No source ever lists nothing: a listing with no stable game version, empty or
-    with every entry filtered out, is refused, so it keeps the cache (#4392,
-    #4864).
+    with every entry filtered out, is refused, so it keeps the cache.
     """
 
     games = [
@@ -142,7 +140,7 @@ def _stable_games(payload: object) -> list[str]:
 def _listing(payload: object) -> list[dict[str, Any]]:
     """The entries of a loader or installer listing, which is never empty.
 
-    No source ever lists nothing: refuse it, so it keeps the cache (#4392). The
+    No source ever lists nothing: refuse it, so it keeps the cache. The
     per-game loader list is not one of these: there ``[]`` is an unknown game.
     """
 
@@ -155,7 +153,7 @@ def _listing(payload: object) -> list[dict[str, Any]]:
 def _newest_stable(payload: object, missing: str) -> str:
     # The meta API lists loader/installer versions newest-first, so the first
     # stable entry is the newest stable one. An entry whose version is not a
-    # non-empty string is skipped, as the listings skip it (#4863, #4880).
+    # non-empty string is skipped, as the listings skip it.
     for entry in _entries(payload):
         version = entry.get("version")
         if entry.get("stable") is True and isinstance(version, str) and version:
