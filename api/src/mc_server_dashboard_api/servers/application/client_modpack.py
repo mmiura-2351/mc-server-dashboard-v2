@@ -1,12 +1,10 @@
-"""Client modpack use cases (issue #1308).
+"""Client modpack use cases.
 
 Players only need the *client* mods of a server's set. These read-only use cases
-expose them per server: :class:`ListClientMods` lists the enabled plugins whose
-side is client-relevant ({``client``, ``both``}),
-:class:`DownloadClientModpack` streams those jars as a single zip from the
-content-addressed cache (the same blobs the install path stored), and
-:class:`DownloadClientMrpack` streams them as a Modrinth modpack (issue #4990).
-All are ``plugin:read``; none mutates the working set.
+(``plugin:read``) expose them per server: :class:`ListClientMods` lists the
+enabled plugins whose side is ``client`` or ``both``,
+:class:`DownloadClientModpack` streams their cached jars as a single zip, and
+:class:`DownloadClientMrpack` as a Modrinth modpack.
 """
 
 from __future__ import annotations
@@ -54,7 +52,7 @@ async def _client_mods(
     server = await uow.servers.get_by_id(server_id)
     if server is None or server.community_id != community_id:
         raise ServerNotFoundError(str(server_id.value))
-    # Verify this server type supports plugins (raises if not).
+    # Refuses a server type that takes no plugins.
     content_dir_for_server_type(server.server_type)
     plugins = await uow.plugins.list_for_server(server_id)
     return server, [p for p in plugins if _is_client_mod(p)]
@@ -62,7 +60,7 @@ async def _client_mods(
 
 @dataclass(frozen=True)
 class ListClientMods:
-    """List a server's enabled client-relevant plugins (plugin:read, issue #1308)."""
+    """List a server's enabled client-relevant plugins (``plugin:read``)."""
 
     uow: UnitOfWork
 
@@ -76,11 +74,7 @@ class ListClientMods:
 
 @dataclass(frozen=True)
 class DownloadClientModpack:
-    """Stream a server's client mods as a zip (plugin:read, issue #1308).
-
-    Resolves the enabled client-relevant plugins, then streams their jars from
-    the content-addressed cache into a single zip with bounded memory.
-    """
+    """Stream a server's client mods as a zip (``plugin:read``)."""
 
     uow: UnitOfWork
     cache: PluginCacheStore
@@ -104,7 +98,7 @@ class ClientMrpack:
 
 @dataclass(frozen=True)
 class DownloadClientMrpack:
-    """Stream a server's client mods as a Modrinth modpack (plugin:read, #4990).
+    """Stream a server's client mods as a Modrinth modpack (``plugin:read``).
 
     The pack holds the client mods ``mods.zip`` holds, under the same names. A
     server whose type the format names no loader for, Paper, is
@@ -156,7 +150,7 @@ class DownloadClientMrpack:
             hosted={sha512: match.file for sha512, match in matches.items()},
         )
         # Closed with this stream: ``async for`` does not forward a close, and
-        # the zip may hold a jar's blob open (issue #3234).
+        # the zip may hold a jar's blob open.
         async with aclosing(
             stream_zip(self.cache, pack.embedded, [(INDEX_FILENAME, pack.index)])
         ) as archive:

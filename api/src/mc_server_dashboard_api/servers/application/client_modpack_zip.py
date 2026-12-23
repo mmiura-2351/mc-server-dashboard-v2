@@ -1,12 +1,10 @@
 """Stream a server's client mod jars into a single zip with bounded memory.
 
-The client modpack download (issue #1308) bundles a server's client-needed jars
-into one zip. Jars can be large (up to the 512 MiB upload cap each), so the
-archive is built incrementally: each jar is pulled from the content-addressed
+Jars can be large (up to the 512 MiB upload cap each), so the archive is built
+incrementally: each jar is read from the content-addressed
 :class:`PluginCacheStore` in chunks and written through
-:meth:`zipfile.ZipFile.open` (streaming write mode), and the zip bytes produced
-are yielded as they accumulate. At no point is a whole jar -- or the whole
-archive -- held in memory at once.
+:meth:`zipfile.ZipFile.open`, and the zip bytes produced are yielded as they
+accumulate. No whole jar, and no whole archive, is held in memory.
 
 The archive is written into a **non-seekable** sink (:class:`_StreamSink`).
 A seekable sink cannot be drained mid-write: ``ZipFile`` writes a placeholder
@@ -24,12 +22,8 @@ Identical entry names would silently corrupt the archive, so colliding names are
 de-duplicated by inserting a counter before the extension
 (``sodium.jar`` -> ``sodium (1).jar``).
 
-The ``.mrpack`` download (issue #4990) names its jars the same way and streams
-the ones it embeds, with its index, through :func:`stream_zip` too.
-
-(Ported from the global-library variant in #1284, re-fit to the per-server
-``ServerPlugin`` + content-addressed cache: the byte source is the
-:class:`PluginCacheStore`, keyed by each plugin's ``sha256``.)
+The ``.mrpack`` download names its jars the same way and streams the ones it
+embeds, with its index, through :func:`stream_zip` too.
 """
 
 from __future__ import annotations
@@ -120,7 +114,7 @@ def client_jars(plugins: list[ServerPlugin]) -> list[ClientJar]:
     """The jar of each of ``plugins``, at the path the client modpack gives it.
 
     The name is the plugin's (collision-deduplicated) ``filename``, so the zip and
-    the ``.mrpack`` (issue #4990) name each jar alike. A plugin with no cached
+    the ``.mrpack`` name each jar alike. A plugin with no cached
     content address is skipped.
     """
 
@@ -167,8 +161,7 @@ async def stream_zip(
         for name, sha256 in jars:
             # Closed explicitly: ``async for`` does not forward a close, so a
             # download closed while a jar is open would otherwise leave that
-            # blob's stream — and its store client — to the garbage collector
-            # (issue #3234).
+            # blob's stream — and its store client — to the garbage collector.
             blob = cast("AsyncGenerator[bytes, None]", cache.open(sha256))
             async with aclosing(blob):
                 with zf.open(name, "w") as entry:

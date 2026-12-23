@@ -1,5 +1,5 @@
-"""The Modrinth modpack format, ``.mrpack``, as a creation reads it (issue #4987)
-and the client modpack writes it (issue #4990).
+"""The Modrinth modpack format, ``.mrpack``, as a creation reads it and the
+client modpack writes it.
 
 A ``.mrpack`` is a ZIP with ``modrinth.index.json`` at its root. The index
 names the game version and the loader in ``dependencies``, and lists the files
@@ -46,12 +46,12 @@ INDEX_FILENAME = "modrinth.index.json"
 # later one's file replaces an earlier one's at the same path.
 OVERRIDE_FOLDERS = ("overrides", "server-overrides")
 
-# The index is read in chunks, and refused once past this: the import reads its
-# descriptor so. The largest index of the 14 packs measured took 0.3 MiB.
+# The index is read in chunks, and refused once past this. The largest
+# measured in a real pack took 0.3 MiB.
 MAX_INDEX_BYTES = 2 * 1024 * 1024
 _INDEX_CHUNK_BYTES = 16 * 1024
 
-# The most files an index may list. The 14 packs measured list at most 546.
+# The most files an index may list. The most measured in a real pack is 546.
 MAX_INDEX_FILES = 2000
 
 # The dependency ids of a loader the platform runs a server for, with its type.
@@ -62,8 +62,7 @@ LOADER_SERVER_TYPES = {
     "forge": ServerType.FORGE,
 }
 
-# The host a file may be downloaded from (decision D5 of issue #4987): every
-# file of the 14 packs measured was on it.
+# The host a file may be downloaded from: the CDN Modrinth serves its files on.
 ALLOWED_DOWNLOAD_HOST = "cdn.modrinth.com"
 
 # The longest download URL taken. A CDN URL is under 1,000 characters even for
@@ -100,8 +99,8 @@ class MrpackIndex:
     """A checked index: the pack, the server it needs, and its files.
 
     ``loader`` is the pack's dependency id for its loader and
-    ``loader_version`` the build it names, which the server does not run
-    (decision D3 of issue #4987).
+    ``loader_version`` the build it names, which the server does not run: it runs
+    the build the platform resolves.
     """
 
     name: str
@@ -251,7 +250,7 @@ def is_download_url(url: str) -> bool:
     A URL over :data:`MAX_DOWNLOAD_URL_CHARS`, one with a control character, or
     one whose host or port does not parse, is not: the download could not send
     it. A pack this module writes lists a file only at such a URL, so the
-    creation can read it back (issue #4990).
+    creation can read it back.
     """
 
     if len(url) > MAX_DOWNLOAD_URL_CHARS or _CONTROL.search(url):
@@ -305,7 +304,7 @@ def _text(value: object, what: str) -> str:
     return value
 
 
-# --- Writing a client's pack (issue #4990) ---------------------------------
+# Writing a client's pack.
 
 MEDIA_TYPE = "application/x-modrinth-modpack+zip"
 

@@ -1,20 +1,8 @@
-"""Shared reads behind the platform half of ``server.properties`` (issue #2810).
+"""Shared pieces behind the platform-managed keys of ``server.properties``.
 
-Several write paths publish what the DB says about a server into its
-``server.properties``: the restore re-applies every platform-managed key
-(:class:`RestoreBackup`, #2621), a config-overrides ``PATCH`` seeds them when the
-file is absent (:class:`UpdateServer`), and the resource-pack assign does the same
-(:class:`AssignResourcePack`). Each composes its own write — they differ in what
-else they apply and in how a storage failure is surfaced — but the two reads they
-share live here once rather than once per call site:
-
-- :func:`read_properties` — the file, or ``None`` when there is none to rewrite.
-- :func:`assigned_resource_pack` — the assignment row as properties values.
-
-:func:`pack_download_url` lives here too, because it is what turns the assignment
-row into the ``resource-pack`` line every one of those paths writes. So does
-:func:`refuse_platform_key_change`, the check the files API runs on a write of
-the file and a settings edit and a resource-pack change run on theirs.
+The backup restore, a config edit that finds no file, and the resource-pack
+changes write what the database says about a server into its
+``server.properties``. Each composes its own write; what they share lives here.
 """
 
 from __future__ import annotations
@@ -41,28 +29,20 @@ from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, Se
 _PROPERTIES_REL_PATH = "server.properties"
 
 # The two threads :func:`refuse_platform_key_change` compares on, picked by the
-# size of the two files together (issue #5143). Each is a pool of its own, as a
-# large request body's parse has (http_request_text), so a storm of crafted
-# files, each seconds of parsing for every Java the guard reads it as (issue
-# #5050), never fills asyncio's default executor, which the fs Storage and the
-# sweep run on.
+# size of the two files together. Each is a pool of its own, so a storm of crafted
+# files, each seconds of parsing for every Java the guard reads it as, never fills
+# asyncio's default executor, which the fs Storage and the sweep run on.
 #
-# - Up to 32 KiB together is an ordinary save: a real pair is about 4 KB, and
-#   the worst such compare took 0.17 s. Its thread never waits for a large
-#   compare, so a crafted 4 MiB file on one server does not delay another
-#   server's ordinary save by more than about a second. That bound is for
-#   ordinary saves only: a server whose two files pass 32 KiB together
-#   compares on the large thread, and waits there behind a crafted file's 30
-#   to 45 s.
-# - One thread each, so no two walks of large files run together. Each walk
-#   takes a share of the GIL from the event loop, and two or three at once
-#   lagged it by over a second. It also bounds the guard's memory, as only one
-#   large compare runs at a time. A compare's peak grows with the files: the
-#   guard holds a long platform value once for each reading of each file. For
-#   two 4 MiB files the most measured was about 235 MiB beyond them, for a long
-#   platform value of escapes and non-ASCII characters, and main measured within
-#   about 10 MiB of it on the same files. Measured, not proven, and the largest
-#   was not searched for.
+# - Up to 32 KiB together is an ordinary save: a real pair is about 4 KB. Its
+#   thread never waits for a large compare, so a crafted 4 MiB file on one server
+#   does not delay another server's ordinary save by more than about a second. A
+#   server whose two files pass 32 KiB together compares on the large thread, and
+#   can wait there behind a crafted file for tens of seconds.
+# - One thread each, so no two compares of large files run together. Each takes a
+#   share of the GIL from the event loop, and two or three at once lag it by over
+#   a second. It also bounds the guard's memory, as only one large compare runs at
+#   a time. The most measured is about 235 MiB beyond two crafted 4 MiB files; that
+#   is measured, not proven, and the largest was not searched for.
 _SMALL_COMPARE_BYTES = 32 * 1024
 _SMALL_GUARD_EXECUTOR = ThreadPoolExecutor(
     max_workers=1, thread_name_prefix="properties-guard-small"
@@ -89,9 +69,9 @@ async def refuse_platform_key_change(
     *seeded* that the server has an assigned port, so each of its starts
     writes its seed over the file first, and *written* names the keys a
     settings edit or a resource-pack change sets or clears, which every Java
-    must read as written (issues #5120, #5128). The comparison parses both
-    files, seconds at 4 MiB of short lines, so it runs on a thread of its own,
-    one for ordinary files and one for large ones (:data:`_SMALL_COMPARE_BYTES`).
+    must read as written. The comparison parses both files, seconds at 4 MiB of
+    short lines, so it runs on a thread of its own, one for ordinary files and one
+    for large ones (:data:`_SMALL_COMPARE_BYTES`).
     """
 
     small = len(current) + len(incoming) <= _SMALL_COMPARE_BYTES
@@ -124,12 +104,10 @@ async def read_properties(
 ) -> bytes | None:
     """Return the at-rest ``server.properties``, or ``None`` when it is absent.
 
-    Absent is kept distinct from empty on purpose. A caller that rewrites keys in
-    an existing file must instead seed the whole platform half when there is no
-    file to rewrite (issue #2810) — treating absent as ``b""`` is exactly the bug:
-    it publishes a file holding only the keys that caller writes, with no
-    ``rcon.password`` for the worker to reach the server with and no
-    ``server-port``, so the server silently binds Mojang's 25565.
+    Absent is kept distinct from empty. A caller that rewrites keys in an existing
+    file must instead write the whole platform half when there is no file: one
+    holding only that caller's keys has no ``rcon.password`` for the Worker to
+    reach the server with and no ``server-port``, so the server would bind 25565.
 
     Only a genuinely missing file is reported as ``None``; every other storage
     failure propagates, so each caller keeps its own posture on those.
@@ -150,7 +128,7 @@ async def assigned_resource_pack(
 ) -> ResourcePackProperties | None:
     """The server's currently assigned pack as properties values, or ``None``.
 
-    ``None`` — no assignment row, or a row whose pack has gone — means the server
+    ``None`` (no assignment row, or a row whose pack has gone) means the server
     has no pack, which :func:`apply_platform_properties` writes by clearing all
     four resource-pack keys.
     """
