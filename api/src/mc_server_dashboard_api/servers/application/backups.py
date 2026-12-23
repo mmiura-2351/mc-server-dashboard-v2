@@ -642,11 +642,11 @@ class RestoreBackup:
     current union. A kind with no group attached gets no mark.
 
     After a successful restore, plugin rows are reconciled against the restored
-    filesystem: orphan DB rows are dropped, ghost files are ingested, and shifted
-    checksums are updated. The server's Bedrock port follows the reconciled rows:
-    allocated for a Geyser, freed when none is left. The reconciliation and the
-    properties re-apply both need ``file_store``; without one (``None``) both are
-    skipped.
+    filesystem: orphan DB rows are dropped, unless client-only, ghost files are
+    ingested, and shifted checksums are updated. The server's Bedrock port follows the
+    reconciled rows: allocated for a Geyser, freed when none is left. The reconciliation
+    and the properties re-apply both need ``file_store``; without one (``None``) both
+    are skipped.
 
     The post-publication steps run for EVERY restore that published, a forced corrupt
     one included: a corrupt world region says nothing about the jars beside it. A
@@ -1053,11 +1053,12 @@ async def _reconcile_plugins(
        holds none, and a held port is freed when no Geyser is left. A server that keeps
        Geyser keeps its port. The port commits with the rows.
 
-    A ghost whose ingestion fails is logged and skipped, and a shifted row whose
-    manifest cannot be parsed keeps its old manifest fields (the restore must not fail
-    for a bad jar). A listed jar gone by its read (the typed miss) is skipped too.
-    Opening a jar parses its whole zip directory, so each manifest is parsed on the
-    archive-validation pool. Each jar's SHA-512 runs off the event loop too.
+    A ghost whose ingestion fails is logged and skipped, and a jar whose manifest cannot
+    be read, a ghost or a shifted one, leaves its row with empty manifest fields (the
+    restore must not fail for a bad jar). A listed jar gone by its read (the typed miss)
+    is skipped too. Opening a jar parses its whole zip directory, so each manifest is
+    parsed on the archive-validation pool. Each jar's SHA-512 runs off the event loop
+    too.
 
     The listing of the content directory is the evidence every step above rests on, so
     only the typed miss (:class:`ServerFileNotFoundError`) reads as "no jars". Any other

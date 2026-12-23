@@ -39,8 +39,8 @@ unmapped 500. A failed write pass leaves a row that cannot start or be exported,
 working set is only what was written: delete it and create or import it again. A failed
 plugin set leaves a startable row, as its working set is whole.
 
-Exports in the legacy metadata shape are not read. The format is documented in
-DEPLOYMENT.md Section 11.
+Exports in the legacy metadata shape are not read. The current format is documented
+in DEPLOYMENT.md Section 11.
 """
 
 from __future__ import annotations
