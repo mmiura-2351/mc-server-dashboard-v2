@@ -1816,7 +1816,8 @@ function SearchBox({
 }: {
   communityId: string;
   serverId: string;
-  /** Paths deleted since the last search, left out of the hits. */
+  /** Paths the viewer's Delete removed since the last search, left out of the
+   * hits. A delete from the listing does not add to them. */
   deleted: string[];
   /** A new search starts: its hits are read afresh. */
   onSearch: () => void;
