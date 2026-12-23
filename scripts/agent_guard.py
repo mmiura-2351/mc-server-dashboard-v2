@@ -218,10 +218,16 @@ ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 # comma, a line break or the end of the text follows it.
 CSV_FIELD = re.compile(r'"((?:[^"]|"")*)"(?=[,\n]|\Z)|([^,"\n]*)(?=[,\n]|\Z)')
 
-# Used only when the command cannot be tokenised (unbalanced quotes).
+# Used only when the command cannot be tokenised (unbalanced quotes): a word
+# ``gh``, then ``issue`` or ``pr``, then a verb, with any words before or between
+# them, and a label flag with ``approved`` anywhere after the ``gh``, all before
+# the next line break, ``;``, ``|`` or ``&``. Only the first ``gh`` of a command
+# and the first ``issue`` or ``pr`` after it need be tried, so atomic groups keep
+# those and the search stays linear in the command's length.
 FALLBACK_LABEL = re.compile(
-    r"\bgh\s+(?:issue|pr)\s+(?:create|new|edit)\b[^\n;|&]*?"
-    r"(?:--add-label|--label|-l)[=\s]+[\"']?[\w,-]*\bapproved\b",
+    r"(?:^|[\n;|&])(?>[^\n;|&]*?\bgh\s)"
+    r"(?=[^\n;|&]*?(?:--add-label|--label|-l)[=\s]+[\"']?[\w,-]*\bapproved\b)"
+    r"(?>[^\n;|&]*?\b(?:issue|pr)\s)[^\n;|&]*?\b(?:create|new|edit)\b",
     re.IGNORECASE,
 )
 
