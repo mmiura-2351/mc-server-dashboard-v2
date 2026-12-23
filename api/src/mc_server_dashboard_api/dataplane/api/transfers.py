@@ -592,25 +592,29 @@ async def publish_snapshot(
     cross the boundary, so a misdeclared length cannot spool the whole body to disk
     before the mismatch is caught.
 
-    A publish-time generation guard (issue #847) refuses, BEFORE staging, a publish
-    whose declared base generation (the store generation this Worker hydrated from)
-    is OLDER than the store's current generation AND whose current was published by a
-    DIFFERENT Worker: the set it holds was hydrated from a now-superseded state that
-    another Worker has already advanced past, so committing it would clobber that
-    newer authoritative copy with stale progression (the A->B->A stale-scratch case).
+    A publish-time generation guard refuses, BEFORE staging, a publish whose
+    declared base generation (the store generation the Worker's generation marker
+    records) is OLDER than the store's current generation, when the publish names
+    its Worker, the store records a DIFFERENT publisher for that generation (a
+    Worker, or the API itself after a restore or an at-rest edit), and the
+    publishing Worker is not the assigned one or awaits a hydrate (409
+    ``stale_generation``): committing it would clobber that newer authoritative
+    copy with stale progression (the A->B->A stale-scratch case among them).
 
-    Publisher identity is what keeps the guard from wedging a lost publish-response
-    (issue #847 bug 3): a Worker that published generation N+1 but lost the HTTP
+    Publisher identity is what keeps the guard from wedging a lost
+    publish-response: a Worker that published generation N+1 but lost the HTTP
     response keeps its local marker at base N, so its next publish declares base
-    N < current N+1 — but it is the SAME Worker that produced current, so the guard
-    ALLOWS it and the publish self-heals (advancing the store again) instead of
-    refusing forever. An absent base-generation header (never hydrated / older
-    Worker), a base at or ahead of current, or an unknown current-publisher (an older
-    publish that recorded no id) all skip the refusal — the guard stays permissive,
-    and #847's primary fix (the API holds the assignment across the final snapshot)
-    already prevents the genuine stale cross-worker publish from arising. The guard is
-    defense-in-depth on the data plane, where the only prior protection was the
-    Worker-side per-stream ctx cancel.
+    N < current N+1 — but it is the SAME Worker that produced current, so the
+    stale-base refusal lets it through and the publish self-heals (advancing the
+    store again) instead of refusing forever. An absent base-generation header (a
+    marker that reads 0), a base at or ahead of current, a publish that names no
+    Worker, or a store marker that records no publisher (nothing published yet, a
+    publish that sent no ``X-Worker-Id``, or a prune) all skip the stale-base
+    refusal. The checks below still apply: the awaiting-hydrate refusal to each of
+    them, the commit-time assignment fence to each that names its Worker, and the
+    commit's re-check of the generation to all. The API holding the assignment
+    across the final snapshot already prevents the genuine stale cross-worker
+    publish from arising, so the guard is defense-in-depth on the data plane.
 
     The pre-stream guard runs ONCE, before the (multi-minute) upload stream, so an
     at-rest edit (issue #889) or a backup restore (issue #873) can land AFTER it
@@ -631,7 +635,8 @@ async def publish_snapshot(
 
     An assignment-aware fence (issue #1703) adds a second input: the server's
     currently-assigned worker id. The pre-stream guard ALLOWS a stale-base publish
-    from a different publisher when that publisher IS the assigned worker. Its
+    from a different publisher when that publisher IS the assigned worker and does
+    not await a hydrate. Its
     original case, an old worker's late final snapshot advancing the store behind a
     re-placed one, is closed by the fences below (issue #3544) and by the start's
     settled read of the generation (issue #3552). The live case is adoption (issue
@@ -645,13 +650,14 @@ async def publish_snapshot(
     then adopts a live instance from before it, which a start whose own hydrate
     is refused records as a ``server:adopt_instance`` audit row (issue #4004). A
     commit-time fence re-reads the assignment AFTER the
-    upload stream and refuses when the publisher is NOT the currently-assigned worker
-    (409 ``publisher_not_assigned``): this prevents a late commit from a re-placed
-    worker from wedging the new session. The commit runs the same fence again under
-    the per-server publish lock, immediately before the publish (issue #3544), so a
+    upload stream and refuses a publish that names its Worker while another worker
+    is assigned (409 ``publisher_not_assigned``): this prevents a late commit from
+    a re-placed worker from wedging the new session. The commit runs the same fence
+    again under the per-server publish lock, immediately before the publish, so a
     commit that stalls past a release and re-placement is refused there too. The
-    fence is permissive when no worker is assigned (``None``): the held-assignment
-    final-snapshot window and the post-clear no-replacement case must still land.
+    fence passes when the publisher is the assigned worker, the held-assignment
+    final-snapshot window included, and when no worker is assigned (``None``), the
+    post-clear no-replacement case: both must still land.
 
     A placement whose Worker is not known to hold the store's working set
     (``awaiting_hydrate``: it has not hydrated the server under this assignment,
@@ -745,12 +751,14 @@ async def publish_snapshot(
             if base_generation < current:
                 # The publisher's generation marker records
                 # ``base_generation``, but the store has since
-                # moved to ``current``. Refuse ONLY when the store's marker
-                # names a DIFFERENT Worker as publisher -- that is the A->B->A
-                # stale-scratch case where committing would clobber
-                # another Worker's newer authoritative copy. When it names
-                # the SAME Worker (or an unknown publisher), the publish is
-                # allowed. For the same Worker that is
+                # moved to ``current``. Refuse ONLY when the publish names its
+                # Worker, the store's marker names a DIFFERENT publisher (a
+                # Worker, or the API after a restore or an at-rest edit) -- the
+                # A->B->A stale-scratch case among them, where committing would
+                # clobber a newer authoritative copy -- and, checked below, the
+                # publisher is not the assigned, hydrated Worker. When the
+                # marker names the SAME Worker, or either side names none, this
+                # refusal lets the publish through. For the same Worker that is
                 # safe while its scratch descends from the world current/
                 # holds, which holds unless a hydrate of an older generation
                 # replaced the scratch since. The lags that
@@ -988,7 +996,7 @@ async def publish_snapshot(
                 },
             ) from None
         except PublisherFencedError:
-            # The publisher stopped being the assigned worker while the commit's
+            # Another worker became the assigned one while the commit's
             # slow steps ran: the fence under the publish lock refused
             # it, and commit_snapshot already discarded the staging. The same 409
             # as the pre-commit fence.
