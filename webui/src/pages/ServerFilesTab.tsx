@@ -1136,27 +1136,32 @@ export function ServerFilesTab({
   const [kbDeleteOpen, setKbDeleteOpen] = useState(false);
   const [kbRenameEntry, setKbRenameEntry] = useState<DirEntry | null>(null);
 
+  // Each path is taken as its delete lands, so one that fails part way takes
+  // the paths before it and leaves the rest, the failed one and those never
+  // sent. A failure that may have landed takes the failed path with the
+  // refresh.
   const kbDelete = useMutation({
     mutationFn: async (paths: string[]) => {
       for (const path of paths) {
-        await api.delete(
-          `${filesBase(communityId, serverId)}?path=${encodeURIComponent(path)}` as never,
-        );
+        try {
+          await api.delete(
+            `${filesBase(communityId, serverId)}?path=${encodeURIComponent(path)}` as never,
+          );
+        } catch (error) {
+          onChangeError(error, () => onTaken([path]));
+          throw error;
+        }
+        onTaken([path]);
       }
     },
-    onSuccess: (_data, paths) => {
+    onSuccess: () => {
       showToast(t("files.deleted"), "success");
       setKbDeleteOpen(false);
       setSelected(new Set());
       refetchList();
-      onTaken(paths);
     },
-    onError: (error, paths) => {
+    onError: () => {
       setKbDeleteOpen(false);
-      // The paths before the one that failed are gone, so the selection goes,
-      // as the bulk delete's does.
-      setSelected(new Set());
-      onChangeError(error, () => onTaken(paths));
       refetchList();
     },
   });
@@ -1670,16 +1675,12 @@ export function ServerFilesTab({
           communityId={communityId}
           serverId={serverId}
           onClose={() => setKbRenameEntry(null)}
-          onRenamed={() => {
+          onRenamed={(taken) => {
             setKbRenameEntry(null);
             refetchList();
-            onTaken([joinPath(dir, kbRenameEntry.name)]);
+            onTaken(taken);
           }}
-          onError={(error) =>
-            onChangeError(error, () =>
-              onTaken([joinPath(dir, kbRenameEntry.name)]),
-            )
-          }
+          onError={(error, taken) => onChangeError(error, () => onTaken(taken))}
         />
       )}
       <SimpleConfirmDialog
@@ -2249,14 +2250,12 @@ function Listing({
           communityId={communityId}
           serverId={serverId}
           onClose={() => setRenaming(null)}
-          onRenamed={() => {
+          onRenamed={(taken) => {
             setRenaming(null);
             onChanged();
-            onTaken([joinPath(dir, renaming.name)]);
+            onTaken(taken);
           }}
-          onError={(error) =>
-            onChangeError(error, () => onTaken([joinPath(dir, renaming.name)]))
-          }
+          onError={(error, taken) => onChangeError(error, () => onTaken(taken))}
         />
       )}
       <SimpleConfirmDialog
@@ -4008,33 +4007,34 @@ function RenameDialog({
   communityId: string;
   serverId: string;
   onClose: () => void;
-  onRenamed: () => void;
-  onError: (error: unknown) => void;
+  /** `taken`: the renamed path, or none for a name left as it was. */
+  onRenamed: (taken: string[]) => void;
+  /** `taken`: what the rename takes if it landed, as for `onRenamed`. */
+  onError: (error: unknown, taken: string[]) => void;
 }) {
   const { showToast } = useToast();
   const [name, setName] = useState(entry.name);
 
+  // A name left as it was renames the path onto itself: the API answers 204
+  // and nothing is taken.
+  const taken = ({ from, to }: { from: string; to: string }) =>
+    from === to ? [] : [from];
   const rename = useMutation({
-    mutationFn: () =>
+    mutationFn: (move: { from: string; to: string }) =>
       api.post(
         apiPath(
           "/api/communities/{community_id}/servers/{server_id}/files/rename",
           { community_id: communityId, server_id: serverId },
         ),
-        {
-          body: JSON.stringify({
-            from: joinPath(dir, entry.name),
-            to: joinPath(dir, name.trim()),
-          }),
-        },
+        { body: JSON.stringify(move) },
       ),
-    onSuccess: () => {
+    onSuccess: (_data, move) => {
       showToast(t("files.renamed"), "success");
-      onRenamed();
+      onRenamed(taken(move));
     },
-    onError: (error) => {
+    onError: (error, move) => {
       onClose();
-      onError(error);
+      onError(error, taken(move));
     },
   });
 
@@ -4046,7 +4046,12 @@ function RenameDialog({
       onChange={setName}
       confirmLabel={t("files.rename")}
       busy={rename.isPending}
-      onConfirm={() => rename.mutate()}
+      onConfirm={() =>
+        rename.mutate({
+          from: joinPath(dir, entry.name),
+          to: joinPath(dir, name.trim()),
+        })
+      }
       onClose={onClose}
     />
   );
