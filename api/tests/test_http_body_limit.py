@@ -1,9 +1,8 @@
-"""Tests for the request-body size limit (issue #3363).
+"""Tests for the request-body size limit.
 
-Nothing in front of a route bounded how much request body it would read: uvicorn
-has no limit, and the routes' own caps apply only once the whole body has been
-buffered (JSON) or spooled to disk (multipart). ``RequestBodyLimitMiddleware``
-bounds what a route can read; these tests pin
+uvicorn does not bound a request body, and the routes' own caps apply only once the
+whole body has been buffered (JSON) or spooled to disk (multipart).
+``RequestBodyLimitMiddleware`` bounds what a route can read; these tests pin
 
 - the mechanism, on a small app: the default and a per-route override, exactly at
   the limit and one byte past it, refused by ``Content-Length`` before a byte is
@@ -183,8 +182,6 @@ def _problem(reason: str) -> dict[str, object]:
     }
 
 
-# --- the mechanism ----------------------------------------------------------
-
 _OVERRIDE = 3 * DEFAULT_MAX_REQUEST_BODY_BYTES
 
 
@@ -337,9 +334,9 @@ async def test_a_json_body_past_the_limit_is_413_not_a_parse_error() -> None:
 async def test_a_json_body_past_the_anonymous_limit_is_parsed_off_the_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # A storm of large bodies parsed on the loop held every other request, a
-    # login included, for seconds (issue #4572): the route class parses a body
-    # past the anonymous limit on the request-text thread instead.
+    # A storm of large bodies parsed on the loop would hold every other request, a login
+    # included, for seconds: the route class parses a body past the anonymous limit on
+    # the request-text thread instead.
     parsed_on: list[str] = []
     loads = json.loads
 
@@ -406,13 +403,11 @@ async def test_a_multipart_upload_past_its_limit_stops_being_spooled() -> None:
     assert result.consumed <= _OVERRIDE + _CHUNK
 
 
-# --- an answer given before the body was read through --------------------------
-#
-# A refusal -- over-size, or the route's own answer given before it read its
-# body (issue #3365) -- leaves the rest of the body unread, with the client
-# possibly still sending it. Either the rest is small enough to read and drop,
-# so the client finishes and sees the answer on a connection that stays usable,
-# or the answer says the connection is closing and nothing more is read.
+# A refusal, over-size or the route's own answer given before it read its body, leaves
+# the rest of the body unread, with the client possibly still sending it. Either the
+# rest is small enough to read and drop, so the client finishes and sees the answer on a
+# connection that stays usable, or the answer says the connection is closing and nothing
+# more is read.
 
 _REST = 4 * DEFAULT_MAX_REQUEST_BODY_BYTES
 
@@ -565,9 +560,9 @@ async def _served(app: Any) -> AsyncIterator[int]:
 
 
 async def test_a_client_that_closes_after_its_request_receives_the_refusal() -> None:
-    # The lost 413 of the issue: a ``Connection: close`` client still writing
-    # its body when the server answered and closed was reset, and never saw the
-    # answer. The rest of this body is within what the server reads and drops.
+    # A ``Connection: close`` client still writing its body when the server answers and
+    # closes would be reset, and never see the answer. The rest of this body is within
+    # what the server reads and drops.
     async with _served(_small_app()) as port:
         reader, writer = await asyncio.open_connection("127.0.0.1", port)
         writer.write(
@@ -587,8 +582,8 @@ async def test_a_client_that_closes_after_its_request_receives_the_refusal() -> 
 
 
 async def test_a_refusal_of_a_large_declared_body_closes_the_connection() -> None:
-    # The connection used to stay open for as long as the client took to send
-    # the length it had declared, all of it read and thrown away.
+    # Else the connection would stay open for as long as the client took to send the
+    # length it declared, all of it read and thrown away.
     async with _served(_small_app()) as port:
         reader, writer = await asyncio.open_connection("127.0.0.1", port)
         writer.write(
@@ -607,8 +602,6 @@ async def test_a_refusal_of_a_large_declared_body_closes_the_connection() -> Non
     assert json.loads(body) == _problem("request_too_large")
 
 
-# --- framing: a transfer-encoded body has no declared length ---------------------
-#
 # The server frames a request that carries ``Transfer-Encoding`` as chunked
 # whatever ``Content-Length`` it also carries (h11 lets the former win), so that
 # length says nothing about the body and is not believed anywhere.
@@ -640,8 +633,6 @@ async def test_a_length_beside_a_transfer_encoding_does_not_refuse_the_body() ->
     assert result.json() == {"read": 1}
 
 
-# --- every method: a body nobody reads -----------------------------------------
-#
 # GET, HEAD and OPTIONS can carry a body too. No route reads one, but a
 # streaming download watches ``receive`` for the client going away for as long
 # as it streams, and that watch reads and drops whatever body comes. So a body
@@ -843,8 +834,8 @@ async def _exchange(port: int, request: bytes) -> tuple[bytes, bytes]:
 async def test_a_large_body_declared_on_a_bodiless_method_closes_the_connection(
     method: str, path: str
 ) -> None:
-    # The round-1 review's probes: these used to leave the connection open for
-    # as long as the client took over the 16 MiB + 1 it had declared.
+    # Else the connection would stay open for as long as the client took over the
+    # 16 MiB + 1 it declared.
     async with _served(_small_app()) as port:
         head, _ = await _exchange(
             port,
@@ -857,8 +848,8 @@ async def test_a_large_body_declared_on_a_bodiless_method_closes_the_connection(
 
 
 async def test_a_chunked_body_with_a_length_beside_it_closes_the_connection() -> None:
-    # The round-1 review's probe: ``Content-Length: 0`` beside the transfer
-    # encoding was believed, so the refusal neither closed nor timed out.
+    # ``Content-Length: 0`` beside the transfer encoding is not believed: a refusal that
+    # took the body for empty would neither close nor time out.
     async with _served(_small_app()) as port:
         head, body = await _exchange(
             port,
@@ -875,13 +866,11 @@ def test_a_limit_must_be_positive() -> None:
         request_body_limit(0)
 
 
-# --- the wiring: every body-accepting route's limit ---------------------------
-
 # The routes whose limit is not the default, as (method, path) -> (bytes, reason,
 # upload). Each is the route's own cap plus what its envelope adds, so the route's
 # own check still decides at the cap; the limit only stops a body far past it from
 # being buffered or spooled first. The six multipart upload routes are uploads,
-# whose refusals are logged (issue #3365).
+# whose refusals are logged.
 _API = "/api/communities/{community_id}/servers"
 _UPLOAD_LIMIT = MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES
 _IMPORT_LIMIT = MAX_IMPORT_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES
@@ -1026,9 +1015,9 @@ class _Checker(PermissionChecker):
 def _sign_in(app: FastAPI, *, member: bool = True, allow: bool = True) -> None:
     """Make every request to ``app`` an authenticated one, allowed as given.
 
-    A test of what a route does with a body has to get past the route's own
-    checks of its caller. Over the anonymous body limit it also needs a
-    credential the body limit counts (``body_credential``, issue #3561).
+    A test of what a route does with a body has to get past the route's own checks of
+    its caller. Over the anonymous body limit it also needs a credential the body limit
+    counts (``body_credential``).
     """
 
     app.dependency_overrides[get_current_user] = make_user
@@ -1050,8 +1039,8 @@ def test_the_write_body_limit_carries_a_file_at_the_edit_cap() -> None:
 async def test_the_real_app_refuses_an_endless_file_write_within_its_limit(
     shared_app: FastAPI, body_credential: dict[str, str]
 ) -> None:
-    # The memory-shaped case of the issue: PUT .../files used to buffer and parse
-    # whatever it was sent before checking MAX_EDIT_BYTES.
+    # PUT .../files must not buffer and parse whatever it is sent before it checks
+    # MAX_EDIT_BYTES.
     _sign_in(shared_app)
     path = (
         "/api/communities/00000000-0000-0000-0000-000000000001"
@@ -1072,7 +1061,6 @@ async def test_the_real_app_refuses_an_endless_file_write_within_its_limit(
     assert result.headers["content-type"] == "application/problem+json"
     assert result.json() == _problem("file_too_large")
     assert result.consumed <= MAX_WRITE_BODY_BYTES + _CHUNK
-    # An ordinary response: it went out through every middleware.
     assert result.headers["x-correlation-id"]
     assert result.headers["x-content-type-options"] == "nosniff"
 
@@ -1091,9 +1079,9 @@ async def test_the_real_app_reads_an_import_declared_at_its_limit(
     status: int,
     reason: str,
 ) -> None:
-    # The import takes an export of up to 8 GiB (issue #4988). A body declared
-    # at its limit is read, and answered by the import itself, which finds no
-    # zip in it; one byte past is refused before a byte is read.
+    # The import takes an export of up to 8 GiB. A body declared at its limit is read,
+    # and answered by the import itself, which finds no zip in it; one byte past is
+    # refused before a byte is read.
     _sign_in(shared_app)
     boundary = "import-limit"
     body = (

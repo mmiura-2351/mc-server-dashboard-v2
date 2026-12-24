@@ -1,25 +1,22 @@
 """Each context's "imports no other context" contract keeps up with the contexts.
 
 Every bounded context's domain and application carry a contract in
-``api/pyproject.toml`` that forbids the other contexts, and each one names
-those contexts by hand, so a new context is unguarded until someone remembers
-to add it to every list (issue #3954). These tests hold each list to the
-packages under ``src/mc_server_dashboard_api/``, less the omissions the
-contracts' comments document.
+``api/pyproject.toml`` that forbids the other contexts, and each one names those
+contexts by hand, so a new context is unguarded until someone remembers to add it to
+every list. These tests hold each list to the packages under
+``src/mc_server_dashboard_api/``, less the omissions the contracts' comments document.
 
-The contracts' ``source_modules`` are listed by hand too: each context's own,
-and the root-level-module contract's, which names every context's inward
-layers at once. A context's new ``domain`` or ``application`` package is
-unguarded until someone adds it to both (issue #3968), so these tests hold
-each list to the packages on disk, plus the extra inward packages the
-contracts' comments document.
+The contracts' ``source_modules`` are listed by hand too: each context's own, and the
+root-level-module contract's, which names every context's inward layers at once. A
+context's new ``domain`` or ``application`` package is unguarded until someone adds it
+to both, so these tests hold each list to the packages on disk, plus the extra inward
+packages the contracts' comments document.
 
-So are each context's layered contract's ``layers`` and its adapters
-contract's ``source_modules`` and ``forbidden_modules`` (issue #3991). These
-tests hold them to the packages on disk as well: the layers are whichever of
-``api``, ``application`` and ``domain`` the context has, and the adapters
-contract covers its inward packages and forbids only the context's own
-``adapters``. Everywhere here, a package exists when its directory has an
+So are each context's layered contract's ``layers`` and its adapters contract's
+``source_modules`` and ``forbidden_modules``. These tests hold them to the packages on
+disk as well: the layers are whichever of ``api``, ``application`` and ``domain`` the
+context has, and the adapters contract covers its inward packages and forbids only the
+context's own ``adapters``. Everywhere here, a package exists when its directory has an
 ``__init__.py``.
 """
 
@@ -52,8 +49,8 @@ def _contexts() -> set[str]:
 
 
 def _is_package(context: str, name: str) -> bool:
-    # A package exists when its directory has an `__init__.py`: a directory
-    # without one (say, a removed package's leftover `__pycache__`) is none.
+    # A directory without an `__init__.py` (say, a removed package's leftover
+    # `__pycache__`) is no package.
     return (SOURCE / context / name / "__init__.py").is_file()
 
 

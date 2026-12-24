@@ -15,7 +15,7 @@ from mc_server_dashboard_api.core.adapters.database import (
 
 
 async def test_is_reachable_false_when_unconnectable() -> None:
-    # A port nothing listens on: the adapter must report False, not raise.
+    # A port nothing listens on.
     engine = create_engine("postgresql+asyncpg://u:p@127.0.0.1:5/none")
     try:
         ping = SqlAlchemyDatabasePing(engine)

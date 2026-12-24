@@ -1,17 +1,13 @@
-"""The bundled deployment forwards every service's log knobs (issue #2794).
+"""The bundled deployment forwards every service's log knobs.
 
-``log.level`` / ``log.format`` are declared, typed and documented settings for
-all three runtime processes (CONFIGURATION.md Sections 5.10 and 6.4, RELAY.md
-Section 13), read at startup by ``configure_logging`` on the API and by
-``newLogger`` on the Worker and the Relay. ``compose.yaml`` forwarded none of
-them, so on the only way this project is deployed setting
-``MCD_API_LOG__LEVEL=debug`` in ``.env`` produced no error, no warning and no
-effect — the same defect class as issue #2585, on the setting an operator is
-most likely to reach for during an incident.
+``log.level`` / ``log.format`` are documented settings of all three runtime processes
+(CONFIGURATION.md Sections 5.10 and 6.4, RELAY.md Section 13). Under Compose they reach
+a process only if ``compose.yaml`` forwards them; otherwise setting
+``MCD_API_LOG__LEVEL=debug`` in ``.env`` does nothing, with no error or warning.
 
 These guards live here rather than in ``worker/`` or ``relay/`` because the
 artifact under test is ``compose.yaml``, a repo-root deployment file owned by no
-module; the api suite is already where its forwarding is pinned
+module, whose forwarding the api suite pins elsewhere too
 (``test_serve_entrypoint``, ``fleet/test_control_plane_config``).
 """
 
@@ -30,10 +26,8 @@ _API_LOG_DEFAULTS = LogSettings()
 def _compose_service(name: str) -> str:
     """The ``name`` service block of the shipped ``compose.yaml``.
 
-    Scoped to one service so a same-named key under another service can never be
-    picked up by a whole-file search (the reason given in issue #2596) — which
-    matters more here than usual, since the three services carry keys that differ
-    only in their prefix.
+    Scoped to one service so a same-named key under another service cannot be
+    picked up: the three services carry keys that differ only in their prefix.
     """
 
     lines = _COMPOSE_FILE.read_text().splitlines(keepends=True)

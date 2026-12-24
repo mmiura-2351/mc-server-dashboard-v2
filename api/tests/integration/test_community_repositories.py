@@ -109,7 +109,7 @@ async def _insert_server(
 
 
 async def _seed_grant_parents(engine: AsyncEngine, *grants: ResourceGrant) -> None:
-    """Insert the membership and server each grant references (issue #3216 FKs).
+    """Insert the membership and server each grant references (its foreign keys).
 
     A membership the test already added is left as it is.
     """
@@ -151,9 +151,6 @@ def _role(community_id: CommunityId, name: str = "Owner") -> Role:
         updated_at=_NOW,
         is_preset=True,
     )
-
-
-# --- round-trips -----------------------------------------------------------
 
 
 async def test_add_community_and_read_back(engine: AsyncEngine) -> None:
@@ -318,9 +315,6 @@ async def test_resource_grant_on_another_communitys_server_is_refused(
         assert await uow.resource_grants.get_by_id(grant.id) is None
 
 
-# --- UnitOfWork semantics --------------------------------------------------
-
-
 async def test_rollback_when_block_not_committed(engine: AsyncEngine) -> None:
     factory = create_session_factory(engine)
     community = _community()
@@ -330,9 +324,6 @@ async def test_rollback_when_block_not_committed(engine: AsyncEngine) -> None:
 
     async with SqlAlchemyUnitOfWork(factory) as uow:
         assert await uow.communities.get_by_id(community.id) is None
-
-
-# --- uniqueness constraints ------------------------------------------------
 
 
 async def test_duplicate_community_name_raises(engine: AsyncEngine) -> None:
@@ -363,8 +354,8 @@ async def test_role_rename_onto_an_existing_name_raises(engine: AsyncEngine) -> 
     """``roles.update`` translates ``uq_role_community_name`` at its own execute.
 
     A rename UPDATE violates at statement end, inside the transaction — before the
-    translating ``commit`` is ever reached — so without a wrap at the execute site
-    this raises a raw ``IntegrityError`` (issue #2611).
+    translating ``commit`` is ever reached — so without a wrap at the execute site this
+    would raise a raw ``IntegrityError``.
     """
 
     factory = create_session_factory(engine)
@@ -389,8 +380,7 @@ async def test_community_rename_onto_an_existing_name_raises(
 ) -> None:
     """``communities.update`` translates ``uq_community_name`` at its own execute.
 
-    ``RenameCommunity`` pre-checks the name, so only a racer reaches this — but it
-    reaches the same unwrapped UPDATE the role rename does (issue #2611).
+    ``RenameCommunity`` pre-checks the name, so only a racer reaches this.
     """
 
     factory = create_session_factory(engine)
@@ -488,9 +478,6 @@ async def test_duplicate_resource_grant_triple_raises(engine: AsyncEngine) -> No
             await uow.commit()
 
 
-# --- cascade behavior (DATABASE.md Section 10) -----------------------------
-
-
 async def test_deleting_community_cascades_to_all_dependents(
     engine: AsyncEngine,
 ) -> None:
@@ -530,8 +517,8 @@ async def test_deleting_community_cascades_to_all_dependents(
         await uow.memberships.assign_role(membership.id, role.id)
         await uow.commit()
 
-    # A community is deleted only once its servers are gone (issue #3218), and
-    # the grant on a server goes with that server.
+    # A community is deleted only once its servers are gone, and the grant on a server
+    # goes with that server.
     async with engine.begin() as conn:
         await conn.execute(
             text("DELETE FROM server WHERE id = :id"), {"id": resource_id}
@@ -596,9 +583,9 @@ async def test_deleting_membership_removes_only_membership_role_rows(
 async def test_lock_by_ids_locks_no_role_of_another_community(
     engine: AsyncEngine,
 ) -> None:
-    # The permission ceiling's role pass names the community, so a role a request
-    # named in another community is neither returned nor locked, shared or as the
-    # update target (issue #4027).
+    # The permission ceiling's role pass names the community, so a role a request named
+    # in another community is neither returned nor locked, shared or as the update
+    # target.
     factory = create_session_factory(engine)
     community, stranger = _community(), _community("strangers")
     shared, target = _role(community.id, "Editor"), _role(community.id, "Viewer")
@@ -651,8 +638,8 @@ async def test_update_role_persists_name_and_permissions(engine: AsyncEngine) ->
 async def test_lock_by_id_locks_no_role_of_another_community(
     engine: AsyncEngine,
 ) -> None:
-    # A request whose path names another community gets no role back, and takes
-    # no lock on the role it named (issue #4027).
+    # A request whose path names another community gets no role back, and takes no lock
+    # on the role it named.
     factory = create_session_factory(engine)
     community, stranger = _community(), _community("strangers")
     role = _role(community.id, "Editor")
@@ -817,9 +804,6 @@ async def test_resource_checker_rejects_unknown_and_cross_community(
         # Absent id, and a server that exists only in another community, both miss.
         assert await uow.resources.exists(community.id, "server", uuid.uuid4()) is False
         assert await uow.resources.exists(community.id, "server", server_id) is False
-
-
-# --- admin-wide listing with counts (issue #489) ---------------------------
 
 
 async def test_list_summaries_page_counts_members_and_servers(

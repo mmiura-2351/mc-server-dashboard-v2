@@ -1,4 +1,4 @@
-"""Identity repository contracts against PostgreSQL (#3135)."""
+"""Identity repository contracts against PostgreSQL."""
 
 from __future__ import annotations
 

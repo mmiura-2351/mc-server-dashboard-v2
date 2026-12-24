@@ -1,4 +1,4 @@
-"""Regression guard: error bodies stay RFC 9457 problem+json (issue #371).
+"""Regression guard: error bodies stay RFC 9457 problem+json.
 
 Routes must raise through the central :mod:`mc_server_dashboard_api.http_problem`
 mechanism, never build an ad-hoc ``HTTPException(detail=...)`` body. A bare
@@ -25,15 +25,13 @@ _SRC = Path(__file__).resolve().parent.parent / "src" / "mc_server_dashboard_api
 _ALLOWED = {_SRC / "http_problem.py"}
 
 # Modules whose ``detail=`` is a *data field*, not an HTTP error body: the
-# schedule repository maps the ``schedule_run.detail`` column (issue #1835), the
-# schedule router serialises it into the run-history response (issue #1837), and
-# the schedule runner + its notifier adapter carry the same sanitized
-# ``schedule_run.detail`` / notification ``detail`` through the run history and
-# the real-time bus (issue #1838). The gRPC servicer, the state sink and the
-# servers repository hand a Worker's ``StatusChange.detail`` on to the status
-# frame published once the observed-state write commits (issue #3212). Exempt
-# from the keyword scan only; the HTTPException-construction scan below still
-# covers them.
+# schedule repository maps the ``schedule_run.detail`` column, the schedule router
+# serialises it into the run-history response, and the schedule runner and its notifier
+# adapter carry the same sanitized ``detail`` through the run history and the real-time
+# bus. The gRPC servicer, the state sink and the servers repository hand a Worker's
+# ``StatusChange.detail`` on to the status frame published once the observed-state write
+# commits. Exempt from the keyword scan only; the HTTPException-construction scan below
+# still covers them.
 _DETAIL_FIELD_ALLOWED = {
     _SRC / "servers" / "adapters" / "schedule_repository.py",
     _SRC / "servers" / "api" / "schedules.py",

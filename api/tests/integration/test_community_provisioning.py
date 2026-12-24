@@ -1,11 +1,11 @@
 """Integration tests for community provisioning + delete cascade on PostgreSQL.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service); skipped
-otherwise (TESTING.md Section 5). Exercises the ProvisionCommunity use case end to
-end with the real SqlAlchemy UnitOfWork and the IdentityUserDirectory against the
-0004 schema, verifying the Owner role / membership / assignment are seeded
-atomically (FR-COMM-4), that an unknown owner leaves nothing behind, and that
-deleting the community cascades to every dependent (DATABASE.md Section 10).
+otherwise (TESTING.md Section 5). Exercises the ProvisionCommunity use case end to end
+with the real SqlAlchemy UnitOfWork against the migrated schema, verifying the Owner
+role / membership / assignment are seeded atomically (FR-COMM-4), that an unknown owner
+leaves nothing behind, and that deleting the community cascades to its dependents
+(DATABASE.md Section 10).
 """
 
 from __future__ import annotations
@@ -162,9 +162,6 @@ async def test_delete_community_cascades_to_dependents(engine: AsyncEngine) -> N
     assert count == 1
 
 
-# --- a community that still holds a server (issue #3218) ----------------------
-
-
 async def _insert_server(
     engine: AsyncEngine, community_id: CommunityId, *, running: bool
 ) -> uuid.UUID:
@@ -243,9 +240,6 @@ async def test_delete_community_succeeds_once_its_servers_are_gone(
         assert await uow.communities.get_by_id(community.id) is None
 
 
-# --- a write on a community a racer deleted (issue #2613) ---------------------
-
-
 class _DeleteOnLoadCommunityRepository(SqlAlchemyCommunityRepository):
     """A community repository that deletes the row right after handing it back.
 
@@ -287,11 +281,10 @@ class _RacingCommunityUnitOfWork(SqlAlchemyUnitOfWork):
 async def test_rename_community_reports_a_concurrent_delete_as_not_found(
     engine: AsyncEngine,
 ) -> None:
-    # ``RenameCommunity`` losing to ``DeleteCommunity`` used to return 200
-    # carrying the new name for a row that no longer existed: the UPDATE matched
-    # zero rows and nothing looked at the count. The rowcount is now the existence
-    # assertion, so the racer gets the same 404 the use case's own pre-read would
-    # have raised had the delete landed a moment earlier.
+    # ``RenameCommunity`` losing to ``DeleteCommunity``: the UPDATE matches zero rows,
+    # and the repository reads the rowcount as the existence assertion, so the racer
+    # gets the same 404 the use case's own pre-read would have raised had the delete
+    # landed a moment earlier.
     owner_id = uuid.uuid4()
     await _insert_user(engine, owner_id, "alice")
     community = await _provision(engine)(name="guild", owner_user_id=UserId(owner_id))

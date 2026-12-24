@@ -1,7 +1,7 @@
-"""Benchmark: pure domain logic (issue #1122).
+"""Benchmark: pure domain logic.
 
-Measures ``Server.is_at_rest()`` — a predicate evaluated on every
-config-edit and delete gate.
+Measures ``Server.is_at_rest()``, a predicate the at-rest write gates evaluate
+through ``Server.is_quiescent()``.
 
 To add a new domain-logic benchmark, add a ``test_bench_<function>`` that
 calls ``benchmark(callable, *args)``.
@@ -47,6 +47,5 @@ def _make_server(
 
 
 def test_bench_is_at_rest(benchmark: Any) -> None:
-    """Server.is_at_rest() evaluation."""
     server = _make_server()
     benchmark(server.is_at_rest)
