@@ -53,6 +53,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidFilePathError,
     PluginAlreadyExistsError,
     PluginCacheBlobNotFoundError,
+    PluginClientOnlyError,
     PluginNotFoundError,
     ServerFileNotFoundError,
     ServerFilesUnsettledError,
@@ -384,6 +385,7 @@ class InstallFromCatalog:
         version_id: str,
         installed_by: uuid.UUID | None = None,
         refuse_installed_mod_id: bool = False,
+        on_server: bool = False,
     ) -> ServerPlugin:
         # Phase 1: Read server metadata (no lock needed).
         async with self.uow:
@@ -436,6 +438,13 @@ class InstallFromCatalog:
             side: PluginSide = "server"
         else:
             side = side_from_modrinth(project.client_side, project.server_side)
+        # Guard, for Resolve's apply only: a dependency of a plugin on the server
+        # has to be on the server too. A loader skips a jar that says it is for
+        # clients only, so that one is refused.
+        if on_server and side == "client":
+            if manifest.side == "client":
+                raise PluginClientOnlyError(project.project_id)
+            side = "both"
 
         catalog_dependencies = await capture_catalog_dependencies(self.catalog, version)
 

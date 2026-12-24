@@ -230,6 +230,7 @@ function Loaded({
   serverId: string;
 }) {
   const can = useCan();
+  const queryClient = useQueryClient();
   // The header's incomplete-creation notice, which Start and both Exports name
   // as their reason.
   const creationNoticeId = useId();
@@ -261,7 +262,18 @@ function Loaded({
   // A deleted server, or one of a community the user is no longer in, whatever
   // is cached of it. A read during a delete from this page may find the server
   // gone first: the page then stays as it is until the delete leaves it.
-  if (gone && !deleting) {
+  const notFound = gone && !deleting;
+  // Drop the cached copy, so a later visit does not show it either. A live
+  // frame patches only a cached server, so it brings none back.
+  useEffect(() => {
+    if (!notFound) return;
+    queryClient
+      .getQueryCache()
+      .find({ queryKey: serverKey(communityId, serverId) })
+      ?.setState({ data: undefined });
+  }, [notFound, queryClient, communityId, serverId]);
+
+  if (notFound) {
     return (
       <div className="empty">
         <div className="big">{t("serverDetail.notFound.title")}</div>
