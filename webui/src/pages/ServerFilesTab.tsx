@@ -415,8 +415,8 @@ export function ServerFilesTab({
     | null;
   const pendingActionRef = useRef<PendingAction>(null);
   // The open file, once its content changed under its draft, until the user
-  // says whether to discard the draft. It is asked while no other question is
-  // open, and Save waits for the answer.
+  // says whether to discard the draft. It is asked while no other dialog of the
+  // tab is open, and Save waits for the answer.
   const [changedUnderDraft, setChangedUnderDraft] = useState<string | null>(
     null,
   );
@@ -1252,6 +1252,9 @@ export function ServerFilesTab({
   const [renaming, setRenaming] = useState<{ path: string } | null>(null);
   const [mkdirIn, setMkdirIn] = useState<{ dir: string } | null>(null);
   const [moving, setMoving] = useState<string | null>(null);
+  // The toolbar's bulk delete and move: the selection each acts on.
+  const [bulkDeleting, setBulkDeleting] = useState<string[] | null>(null);
+  const [bulkMoving, setBulkMoving] = useState<string[] | null>(null);
 
   // Each path is taken as its delete lands, so one that fails part way takes
   // the paths before it and leaves the rest, the failed one and those never
@@ -1588,6 +1591,10 @@ export function ServerFilesTab({
         }}
         onDeselectAll={() => setSelected(new Set())}
         onClearSelection={() => setSelected(new Set())}
+        bulkDeleting={bulkDeleting}
+        setBulkDeleting={setBulkDeleting}
+        bulkMoving={bulkMoving}
+        setBulkMoving={setBulkMoving}
       />
       <div className="file-nav">
         <button
@@ -1841,11 +1848,18 @@ export function ServerFilesTab({
       {changedUnderDraft !== null &&
         !discardConfirmOpen &&
         blocker.state !== "blocked" &&
-        overwritePrompt === null && (
+        overwritePrompt === null &&
+        deleting === null &&
+        kbDeleting === null &&
+        renaming === null &&
+        mkdirIn === null &&
+        moving === null &&
+        bulkDeleting === null &&
+        bulkMoving === null && (
           <SimpleConfirmDialog
             open
-            title={t("files.unsaved.title")}
-            body={t("files.unsaved.body")}
+            title={t("files.changed.title")}
+            body={t("files.changed.body")}
             confirmLabel={t("files.unsaved.discard")}
             onConfirm={() => discardOverChange(changedUnderDraft)}
             onClose={() => keepOverChange(changedUnderDraft)}
@@ -3635,6 +3649,10 @@ function Toolbar({
   onSelectAll,
   onDeselectAll,
   onClearSelection,
+  bulkDeleting,
+  setBulkDeleting,
+  bulkMoving,
+  setBulkMoving,
 }: {
   communityId: string;
   serverId: string;
@@ -3661,14 +3679,18 @@ function Toolbar({
   onSelectAll: () => void;
   onDeselectAll: () => void;
   onClearSelection: () => void;
+  /**
+   * The selection a bulk delete or move acts on, held from the click that
+   * opened its dialog: a Back or Forward while it is open clears the
+   * selection, and does not change what the dialog acts on.
+   */
+  bulkDeleting: string[] | null;
+  setBulkDeleting: (paths: string[] | null) => void;
+  bulkMoving: string[] | null;
+  setBulkMoving: (paths: string[] | null) => void;
 }) {
   const { showToast } = useToast();
   const nextDownloadSignal = useDownloadSignal();
-  // The selection a bulk delete or move acts on, held from the click that
-  // opened its dialog: a Back or Forward while it is open clears the
-  // selection, and does not change what the dialog acts on.
-  const [bulkDeleting, setBulkDeleting] = useState<string[] | null>(null);
-  const [bulkMoving, setBulkMoving] = useState<string[] | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkProgress, setBulkProgress] = useState<string | null>(null);
 

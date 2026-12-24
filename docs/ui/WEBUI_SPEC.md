@@ -1548,8 +1548,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   written on, the tab asks whether to discard the draft: Discard shows the new
   content, Cancel keeps the draft in the editor, also when the new content is
   not text, and a Save then writes it over the new content (#5460, #5485). The
-  question waits while another discard or overwrite question is open, and Save
-  waits for its answer (#5528).
+  question says that the file changed on the server, in other words than the
+  one for closing or leaving a file. It waits while another dialog of the tab
+  is open, and Save waits for its answer (#5528).
 - "Move to…" and the bulk move take the destination as a path from the
   server's top-level folder, with or without a leading `/`. A `/` alone is that
   folder, and both dialogs say so under the field (#5462). An item already in

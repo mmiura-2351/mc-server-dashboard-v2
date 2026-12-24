@@ -6571,7 +6571,7 @@ describe("ServerFilesTab overwrite confirmation", () => {
     fireEvent.change(editor, { target: { value: "DRAFT" } });
     await pickReadme();
 
-    await screen.findByText(t("files.unsaved.title"));
+    await screen.findByText(t("files.changed.title"));
     expect(editor).toHaveValue("DRAFT");
     fireEvent.click(
       screen.getByRole("button", { name: t("files.unsaved.discard") }),
@@ -6612,13 +6612,13 @@ describe("ServerFilesTab overwrite confirmation", () => {
     await dropTwo();
 
     expect(
-      await screen.findByText(t("files.unsaved.title")),
+      await screen.findByText(t("files.changed.title")),
     ).toBeInTheDocument();
   });
 
-  // Type a draft, start an upload of its file, ask to close the file, and let
-  // the upload end.
-  async function askToCloseDuringUpload() {
+  // Type a draft, start an upload of its file, open another dialog, and let the
+  // upload end.
+  async function openDuringUpload(open: () => unknown) {
     const { editor, queryClient } = await openReadme();
     const store = mockPostFormWithProgress.getMockImplementation();
     let finish = () => {};
@@ -6631,8 +6631,8 @@ describe("ServerFilesTab overwrite confirmation", () => {
     fireEvent.change(editor, { target: { value: "DRAFT" } });
     await pickReadme();
     await waitFor(() => expect(mockPostFormWithProgress).toHaveBeenCalled());
-    fireEvent.click(screen.getByLabelText(t("files.closeViewer")));
-    await screen.findByText(t("files.unsaved.title"));
+    open();
+    await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(1));
     finish();
     // The file is read again.
     await waitFor(() =>
@@ -6641,11 +6641,15 @@ describe("ServerFilesTab overwrite confirmation", () => {
       ).toMatchObject({ content_base64: encodeUtf8Base64("new") }),
     );
     await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
-    expect(screen.getAllByText(t("files.unsaved.title"))).toHaveLength(1);
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(screen.queryByText(t("files.changed.title"))).toBeNull();
   }
+  const closeFile = () =>
+    fireEvent.click(screen.getByLabelText(t("files.closeViewer")));
 
   it("closes the file on Discard though it was replaced meanwhile (#5528)", async () => {
-    await askToCloseDuringUpload();
+    await openDuringUpload(closeFile);
+    expect(screen.getByText(t("files.unsaved.title"))).toBeInTheDocument();
     fireEvent.click(
       screen.getByRole("button", { name: t("files.unsaved.discard") }),
     );
@@ -6653,20 +6657,65 @@ describe("ServerFilesTab overwrite confirmation", () => {
     await waitFor(() =>
       expect(document.querySelector(".file-viewer")).toBeNull(),
     );
-    expect(screen.queryByText(t("files.unsaved.title"))).toBeNull();
+    expect(screen.queryByText(t("files.changed.title"))).toBeNull();
   });
 
-  it("asks about the replaced file once the user keeps it open (#5528)", async () => {
-    await askToCloseDuringUpload();
-    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
-    const save = screen.getByRole("button", { name: t("files.save") });
-    expect(save).toBeDisabled();
+  it.each<[string, () => unknown]>([
+    ["the discard confirm", closeFile],
+    [
+      "the confirm for leaving the tab",
+      () =>
+        fireEvent.click(
+          screen.getByRole("tab", { name: t("serverDetail.tab.console") }),
+        ),
+    ],
+    ["Rename", () => menuItem("a.zip", "files.contextMenu.rename")],
+    ["Delete", () => menuItem("a.zip", "files.contextMenu.delete")],
+    [
+      "the Delete key's confirm",
+      () => {
+        fireEvent.click(screen.getByRole("checkbox", { name: "a.zip" }));
+        fireEvent.keyDown(document.querySelector(".file-tree") as HTMLElement, {
+          key: "Delete",
+        });
+      },
+    ],
+    ["New folder", () => menuItem("a.zip", "files.contextMenu.newFolder")],
+    ["Move to…", () => menuItem("a.zip", "files.contextMenu.moveTo")],
+    [
+      "the bulk delete",
+      () => {
+        fireEvent.click(screen.getByRole("checkbox", { name: "a.zip" }));
+        fireEvent.click(
+          screen.getByRole("button", { name: t("files.bulk.delete") }),
+        );
+      },
+    ],
+    [
+      "the bulk move",
+      () => {
+        fireEvent.click(screen.getByRole("checkbox", { name: "a.zip" }));
+        fireEvent.click(
+          screen.getByRole("button", { name: t("files.bulk.move") }),
+        );
+      },
+    ],
+  ])(
+    "asks about the replaced file after a Cancel of %s, in its own words (#5528)",
+    async (_name, open) => {
+      await openDuringUpload(open);
+      fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+      const save = screen.getByRole("button", { name: t("files.save") });
+      expect(save).toBeDisabled();
 
-    await screen.findByText(t("files.unsaved.title"));
-    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
-    expect(save).toBeEnabled();
-    expect(screen.queryByText(t("files.unsaved.title"))).toBeNull();
-  });
+      await screen.findByText(t("files.changed.title"));
+      expect(screen.getByText(t("files.changed.body"))).toBeInTheDocument();
+      expect(screen.getAllByRole("dialog")).toHaveLength(1);
+      fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+      expect(save).toBeEnabled();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    },
+  );
 
   it("does not ask about a draft written on the dropped content (#5485)", async () => {
     const { queryClient } = await openReadme();
@@ -6682,7 +6731,7 @@ describe("ServerFilesTab overwrite confirmation", () => {
     await finish();
 
     await screen.findByText(t("files.bulk.upload.done", { done: 2 }));
-    expect(screen.queryByText(t("files.unsaved.title"))).toBeNull();
+    expect(screen.queryByText(t("files.changed.title"))).toBeNull();
   });
 
   it("does not ask about a draft of a file first read during an extract that left it alone (#5485)", async () => {
@@ -6720,14 +6769,14 @@ describe("ServerFilesTab overwrite confirmation", () => {
         screen.getByRole("button", { name: t("files.save") }),
       ).toBeEnabled(),
     );
-    expect(screen.queryByText(t("files.unsaved.title"))).toBeNull();
+    expect(screen.queryByText(t("files.changed.title"))).toBeNull();
   });
 
   it("keeps the draft in the editor on Cancel when the new content is not text (#5460)", async () => {
     const { editor } = await openReadme("\0binary");
     fireEvent.change(editor, { target: { value: "DRAFT" } });
     await pickReadme();
-    await screen.findByText(t("files.unsaved.title"));
+    await screen.findByText(t("files.changed.title"));
     fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
 
     expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue("DRAFT");
@@ -8081,7 +8130,7 @@ describe("ServerFilesTab reads while a stop holds the server (#5482)", () => {
     expect(save).toBeDisabled();
 
     await act(async () => answer());
-    await screen.findByText(t("files.unsaved.title"));
+    await screen.findByText(t("files.changed.title"));
     fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
     expect(save).toBeEnabled();
   });
@@ -8116,7 +8165,7 @@ describe("ServerFilesTab reads while a stop holds the server (#5482)", () => {
 
     api.content = "after";
     await enter({});
-    await screen.findByText(t("files.unsaved.title"));
+    await screen.findByText(t("files.changed.title"));
     expect(await editor()).toHaveValue("DRAFT");
     fireEvent.click(
       screen.getByRole("button", { name: t("files.unsaved.discard") }),
