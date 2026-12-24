@@ -870,7 +870,7 @@ export interface paths {
          *     **Only a few archive uploads at a time.** This route reads the archive on the small
          *     pool the backup upload, the files upload's extract and the creation from a modpack
          *     validate on, and counts toward the limit they share: at most four archive uploads at
-         *     a time across the four routes. One past that is 503 ``upload_busy``, refused before
+         *     a time between them. One past that is 503 ``upload_busy``, refused before
          *     its body is read, with no server created; sending it again shortly is the remedy.
          *
          *     **A full temporary directory.** The upload is spooled to the API's temporary
@@ -3814,7 +3814,8 @@ export interface components {
         };
         /**
          * AddMemberRequest
-         * @description Identify the user to add by *exactly one* of id or exact username.
+         * @description Identify the user to add by *exactly one* of id or username
+         *     (whole name, any case).
          *
          *     ``username`` lets a community owner who lacks the platform-admin user listing
          *     name the account directly. Supplying both or neither is a 422 validation error,

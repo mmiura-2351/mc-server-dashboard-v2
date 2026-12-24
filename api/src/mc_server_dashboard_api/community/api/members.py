@@ -61,7 +61,8 @@ router = APIRouter(route_class=RequestBodyLimitRoute)
 
 
 class AddMemberRequest(BaseModel):
-    """Identify the user to add by *exactly one* of id or exact username.
+    """Identify the user to add by *exactly one* of id or username
+    (whole name, any case).
 
     ``username`` lets a community owner who lacks the platform-admin user listing
     name the account directly. Supplying both or neither is a 422 validation error,
