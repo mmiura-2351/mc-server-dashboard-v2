@@ -1071,11 +1071,17 @@ export function ServerFilesTab({
   // The paths of the copied files. They outlive a directory change.
   const [clipboard, setClipboard] = useState<string[]>([]);
 
-  // The delete and rename the keys open. Each holds the paths it acts on from
-  // the key press, so a Back or Forward while its dialog is open, which can
-  // clear the selection, does not change them.
+  // Each dialog holds the paths it acts on, or the folder it creates in, from
+  // the click or key press that opened it, so a Back or Forward while it is open
+  // does not change its target. The state lives here and not in the listing,
+  // which unmounts while a folder loads.
+  //
+  // The Delete key's paths.
   const [kbDeleting, setKbDeleting] = useState<string[] | null>(null);
-  const [kbRenaming, setKbRenaming] = useState<string | null>(null);
+  // The menu's rename and F2's.
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [mkdirIn, setMkdirIn] = useState<string | null>(null);
+  const [moving, setMoving] = useState<string | null>(null);
 
   // Each path is taken as its delete lands, so one that fails part way takes
   // the paths before it and leaves the rest, the failed one and those never
@@ -1107,24 +1113,23 @@ export function ServerFilesTab({
     },
   });
 
-  // The viewer's delete of the open file. A file the listing leaves out, a
-  // `.dir` file found by a search say, has no row to delete it from. The path
-  // is held from the click, so a Back or Forward while the confirm is open
-  // does not change what it deletes.
-  const [viewerDeleting, setViewerDeleting] = useState<string | null>(null);
-  const viewerDelete = useMutation({
+  // The menu's delete, and the viewer's of the open file. A file the listing
+  // leaves out, a `.dir` file found by a search say, has no row to delete it
+  // from.
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const remove = useMutation({
     mutationFn: (path: string) =>
       api.delete(
         `${filesBase(communityId, serverId)}?path=${encodeURIComponent(path)}` as never,
       ),
     onSuccess: (_data, path) => {
       showToast(t("files.deleted"), "success");
-      setViewerDeleting(null);
+      setDeleting(null);
       refetchList();
       onTaken([path]);
     },
     onError: (error, path) => {
-      setViewerDeleting(null);
+      setDeleting(null);
       onChangeError(error, () => onTaken([path]));
     },
   });
@@ -1248,7 +1253,7 @@ export function ServerFilesTab({
           const name = selectedPath.split("/").at(-1) ?? selectedPath;
           const entry = listing.data.entries.find((en) => en.name === name);
           if (entry) {
-            setKbRenaming(selectedPath);
+            setRenaming(selectedPath);
           }
         }
         return;
@@ -1485,10 +1490,11 @@ export function ServerFilesTab({
               held={held}
               openFile={openFile}
               onEnter={enter}
-              onChanged={refetchList}
-              onTaken={onTaken}
+              onRename={setRenaming}
+              onDelete={setDeleting}
+              onMove={setMoving}
+              onNewFolder={() => setMkdirIn(dir)}
               onError={onError}
-              onChangeError={onChangeError}
               selected={selected}
               onSelectionChange={setSelected}
               lastClickedIdx={lastClickedIdx}
@@ -1566,7 +1572,7 @@ export function ServerFilesTab({
                 )?.size
               }
               onClose={guardedClose}
-              onDelete={() => setViewerDeleting(openFile)}
+              onDelete={() => setDeleting(openFile)}
               onError={onError}
               onChangeError={onChangeError}
               onDraftChange={setHasDraft}
@@ -1575,15 +1581,13 @@ export function ServerFilesTab({
         )}
       </div>
       <SimpleConfirmDialog
-        open={viewerDeleting !== null}
+        open={deleting !== null}
         title={t("files.delete.dialogTitle")}
         body={t("files.delete.dialogBody")}
         confirmLabel={t("files.delete.confirm")}
-        busy={viewerDelete.isPending}
-        onConfirm={() =>
-          viewerDeleting !== null && viewerDelete.mutate(viewerDeleting)
-        }
-        onClose={() => setViewerDeleting(null)}
+        busy={remove.isPending}
+        onConfirm={() => deleting !== null && remove.mutate(deleting)}
+        onClose={() => setDeleting(null)}
       />
       <SimpleConfirmDialog
         open={kbDeleting !== null}
@@ -1598,18 +1602,41 @@ export function ServerFilesTab({
         onConfirm={() => kbDeleting !== null && kbDelete.mutate(kbDeleting)}
         onClose={() => setKbDeleting(null)}
       />
-      {kbRenaming !== null && (
+      {renaming !== null && (
         <RenameDialog
-          path={kbRenaming}
+          path={renaming}
           communityId={communityId}
           serverId={serverId}
-          onClose={() => setKbRenaming(null)}
+          onClose={() => setRenaming(null)}
           onRenamed={(taken) => {
-            setKbRenaming(null);
+            setRenaming(null);
             refetchList();
             onTaken(taken);
           }}
           onError={(error, taken) => onChangeError(error, () => onTaken(taken))}
+        />
+      )}
+      {mkdirIn !== null && (
+        <MkdirDialog
+          dir={mkdirIn}
+          communityId={communityId}
+          serverId={serverId}
+          onClose={() => setMkdirIn(null)}
+          onCreated={() => {
+            setMkdirIn(null);
+            refetchList();
+          }}
+          onError={onError}
+        />
+      )}
+      {moving !== null && (
+        <MoveEntryDialog
+          dir={parentDir(moving)}
+          onClose={() => setMoving(null)}
+          onMove={(dest) => {
+            setMoving(null);
+            void moveFiles([moving], dest);
+          }}
         />
       )}
       <SimpleConfirmDialog
@@ -1861,10 +1888,11 @@ function Listing({
   held,
   openFile,
   onEnter,
-  onChanged,
-  onTaken,
+  onRename,
+  onDelete,
+  onMove,
+  onNewFolder,
   onError,
-  onChangeError,
   selected,
   onSelectionChange,
   lastClickedIdx,
@@ -1887,13 +1915,13 @@ function Listing({
   held: boolean;
   openFile: string | null;
   onEnter: (entry: DirEntry) => void;
-  onChanged: () => void;
-  /** These paths were deleted or renamed: they leave the selection, and the
-   * open file closes if among them. */
-  onTaken: (paths: string[]) => void;
+  /** The menu's items that open a dialog. `path` is the entry's, from the
+   * working-set root. */
+  onRename: (path: string) => void;
+  onDelete: (path: string) => void;
+  onMove: (path: string) => void;
+  onNewFolder: () => void;
   onError: (error: unknown) => void;
-  /** A failed delete or rename: it may have landed. */
-  onChangeError: (error: unknown, refresh?: () => void) => void;
   selected: Set<string>;
   onSelectionChange: (next: Set<string>) => void;
   lastClickedIdx: React.MutableRefObject<number | null>;
@@ -1909,13 +1937,6 @@ function Listing({
   const { showToast } = useToast();
   // The context menu offers no edit while the server is held; its reads stay.
   const menuCanEdit = canEdit && !held;
-  // Each dialog holds the path it acts on, or the folder it creates in, from
-  // the click that opened it, so a Back or Forward while it is open does not
-  // change its target.
-  const [renaming, setRenaming] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState<string | null>(null);
-  const [mkdirIn, setMkdirIn] = useState<string | null>(null);
-  const [moving, setMoving] = useState<string | null>(null);
   const uploadRef = useRef<HTMLInputElement>(null);
   const [contextMenu, setContextMenu] = useState<{
     entry: DirEntry | null;
@@ -1930,23 +1951,6 @@ function Listing({
     setMenuDir(dir);
     setContextMenu(null);
   }
-
-  const remove = useMutation({
-    mutationFn: (path: string) =>
-      api.delete(
-        `${filesBase(communityId, serverId)}?path=${encodeURIComponent(path)}` as never,
-      ),
-    onSuccess: (_data, path) => {
-      showToast(t("files.deleted"), "success");
-      setDeleting(null);
-      onChanged();
-      onTaken([path]);
-    },
-    onError: (error, path) => {
-      setDeleting(null);
-      onChangeError(error, () => onTaken([path]));
-    },
-  });
 
   const nextDownloadSignal = useDownloadSignals();
   const download = useMutation({
@@ -2174,52 +2178,6 @@ function Listing({
           );
         })}
       </ul>
-      {renaming !== null && (
-        <RenameDialog
-          path={renaming}
-          communityId={communityId}
-          serverId={serverId}
-          onClose={() => setRenaming(null)}
-          onRenamed={(taken) => {
-            setRenaming(null);
-            onChanged();
-            onTaken(taken);
-          }}
-          onError={(error, taken) => onChangeError(error, () => onTaken(taken))}
-        />
-      )}
-      <SimpleConfirmDialog
-        open={deleting !== null}
-        title={t("files.delete.dialogTitle")}
-        body={t("files.delete.dialogBody")}
-        confirmLabel={t("files.delete.confirm")}
-        busy={remove.isPending}
-        onConfirm={() => deleting !== null && remove.mutate(deleting)}
-        onClose={() => setDeleting(null)}
-      />
-      {mkdirIn !== null && (
-        <MkdirDialog
-          dir={mkdirIn}
-          communityId={communityId}
-          serverId={serverId}
-          onClose={() => setMkdirIn(null)}
-          onCreated={() => {
-            setMkdirIn(null);
-            onChanged();
-          }}
-          onError={onError}
-        />
-      )}
-      {moving !== null && (
-        <MoveEntryDialog
-          dir={parentDir(moving)}
-          onClose={() => setMoving(null)}
-          onMove={(dest) => {
-            setMoving(null);
-            void onMoveTo([moving], dest);
-          }}
-        />
-      )}
       {contextMenu !== null &&
         (() => {
           const ctxEntry = contextMenu.entry;
@@ -2255,7 +2213,7 @@ function Listing({
                 ctxEntry
                   ? () => {
                       setContextMenu(null);
-                      setRenaming(joinPath(dir, ctxEntry.name));
+                      onRename(joinPath(dir, ctxEntry.name));
                     }
                   : undefined
               }
@@ -2263,7 +2221,7 @@ function Listing({
                 ctxEntry
                   ? () => {
                       setContextMenu(null);
-                      setDeleting(joinPath(dir, ctxEntry.name));
+                      onDelete(joinPath(dir, ctxEntry.name));
                     }
                   : undefined
               }
@@ -2279,7 +2237,7 @@ function Listing({
                 ctxEntry
                   ? () => {
                       setContextMenu(null);
-                      setMoving(joinPath(dir, ctxEntry.name));
+                      onMove(joinPath(dir, ctxEntry.name));
                     }
                   : undefined
               }
@@ -2289,7 +2247,7 @@ function Listing({
               }}
               onNewFolder={() => {
                 setContextMenu(null);
-                setMkdirIn(dir);
+                onNewFolder();
               }}
               onPaste={
                 hasClipboard
