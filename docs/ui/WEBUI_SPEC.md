@@ -338,11 +338,11 @@ of a running server then fail with `409` `command_expired` instead of
 `command_failed`: nothing was applied, so retrying is safe. The lifecycle toast
 and the Console line say the host was busy and ask the user to try again; the
 Console line does not say the console connection failed, since it was never
-opened. A start whose start command expired is set back to stopped as for any
-refused start. One whose hydrate expired stays pending on its host, since the
-answer does not rule out an instance of the server there, and the system
-retries it (`CONTROL_PLANE.md` Section 5). A stop keeps its intent, so the
-system replays it on its own as well. The Files
+opened. A start stays pending on its host, whether its start command or its
+hydrate expired, since the answer does not rule out an instance of the server
+there, and the system retries it (`CONTROL_PLANE.md` Section 5). So its toast
+says that instead of asking for another try (Section 7.4). A stop keeps its
+intent, so the system replays it on its own as well. The Files
 tab keeps its generic failure message, and a backup keeps the Backups tab's
 generic one. A stop's final snapshot never fails this way: it runs however long
 it waits.
@@ -2527,8 +2527,11 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   nothing sent to the host, as it does one whose row reads `crashed` and
   records no refusal. "Not
   reachable" also fits a Worker already back on a new session, which the
-  same 503 can name. A host back after the release keeps its instance, and
-  nothing stops it. A second stop while the host is down releases the server
+  same 503 can name. When a host back after the release reports a live instance
+  of the server, the API stops it there while the server is still stopped, but
+  not once it has been started again (`CONFIGURATION.md` Section 5.6, "A Worker
+  that never reconnects"). A second stop while the host is down releases the
+  server
   without a final snapshot, and a start then moves it to another host. While a
   save the host already sent is still being stored, that stop answers
   `409 transition_conflict` instead (#4483), so the message says to stop again
