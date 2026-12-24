@@ -43,7 +43,7 @@ failure status codes of the four endpoints:
 |---|---|---|---|
 | `POST /api/auth/login` | `200` | access token only + `Set-Cookie` (always) | `401` invalid credentials |
 | `POST /api/auth/session` | `200` | access token only; **no `Set-Cookie`** (does not rotate) | `401` invalid/expired/revoked cookie, **or** no cookie |
-| `POST /api/auth/refresh` | `200` | rotated access + refresh pair; `Set-Cookie` only if the request carried the cookie | `401` invalid/expired/revoked token, **or** no token in either transport |
+| `POST /api/auth/refresh` | `200` | access token, plus the rotated refresh token only if the request sent one in its body; `Set-Cookie` only if the request carried the cookie | `401` invalid/expired/revoked token, **or** no token in either transport |
 | `POST /api/auth/logout` | `204` | empty; clearing `Set-Cookie` only if the request carried the cookie | — (idempotent; see below) |
 
 Notable contract points, each verifiable in the router:
@@ -276,8 +276,10 @@ The refresh token rides two transports: the JSON body that non-browser clients
 use, and an httpOnly cookie for the Web UI session
 ([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 7.1). Login returns only the access
 token in the body and delivers the refresh token solely via the cookie. Refresh
-returns the full access + refresh pair in the body whichever transport carried
-the token, so the body-based rotation contract is the same for every client.
+answers in the transport the token came by: a request that sent a refresh token
+in its body gets the full access + refresh pair in the body, and one that sent
+only the cookie gets the access token alone, with the rotated refresh token in
+the cookie. So the Web UI's page script never reads a refresh token.
 
 **Cookie attributes** (set on login):
 
@@ -341,16 +343,17 @@ rename carries the declaration with it; the security-headers middleware stamps
 no `Cache-Control` of its own.
 
 The three token responses declare it because their bodies **are** credentials —
-the access token from login and from restore, the rotated access + refresh pair
-from refresh — and because the same declaration covers the refresh cookie riding
-alongside, which the cookie spec pointedly does not protect (RFC 6265 Section 3:
-the presence of a `Set-Cookie` header field "does not preclude HTTP caches from
-storing and reusing a response"). The guarantee is unconditional rather than
-contingent on the credential the request carried: RFC 9111 Section 3.5 keeps a
-shared cache from reusing a response only when the request carried
-`Authorization`, and the Web UI reaches `/auth/session` and `/auth/refresh` with
-the refresh cookie instead. `GET /users/me/sessions` is per-user data rather than
-a credential and is treated the same way, for the same reason.
+the access token from login, from restore and from refresh, which also returns
+the rotated refresh token to a request that sent one in its body — and because
+the same declaration covers the refresh cookie riding alongside, which the
+cookie spec pointedly does not protect (RFC 6265 Section 3: the presence of a
+`Set-Cookie` header field "does not preclude HTTP caches from storing and
+reusing a response"). The guarantee is unconditional rather than contingent on
+the credential the request carried: RFC 9111 Section 3.5 keeps a shared cache
+from reusing a response only when the request carried `Authorization`, and the
+Web UI reaches `/auth/session` and `/auth/refresh` with the refresh cookie
+instead. `GET /users/me/sessions` is per-user data rather than a credential and
+is treated the same way, for the same reason.
 
 The responses that declare nothing have nothing a cache could hand to a second
 client: a `204` carries no body, and the problem+json error bodies are identical
