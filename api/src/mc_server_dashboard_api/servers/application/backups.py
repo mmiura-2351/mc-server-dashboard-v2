@@ -1554,7 +1554,6 @@ class PruneScheduledBackups:
     uow: UnitOfWork
     backup_store: BackupArchiveStore
     audit: AuditRecorder
-    clock: Clock
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
 
     async def __call__(
@@ -1605,7 +1604,7 @@ class PruneScheduledBackups:
             # out of this pass's deletions; the next pass HEADs it again.
             pruned = [
                 b
-                for b in backups_to_prune(policy, scheduled, self.clock.now())
+                for b in backups_to_prune(policy, scheduled)
                 if b.size_bytes is not None
             ]
             deleted: list[Backup] = []

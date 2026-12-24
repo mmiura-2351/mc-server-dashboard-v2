@@ -1444,6 +1444,34 @@ func TestInstallRetryResetsExitObservedForNewContainer(t *testing.T) {
 	}
 }
 
+// The launch after an install is a new container too: a Stop whose kill the
+// launch container survives must fail, not return nil because the installer's
+// exit was observed.
+func TestForgeLaunchAfterInstallFailsAStopTheContainerSurvives(t *testing.T) {
+	dir := t.TempDir()
+	docker := newForgeFakeDocker()
+	launchID := "mcsd-s1"
+	docker.stopNoExitIDs = map[string]bool{launchID: true}
+	docker.killNoExitIDs = map[string]bool{launchID: true}
+	inst, err := forgeDriver(docker).Start(context.Background(), forgeSpec(dir))
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	writeArgsfile(t, dir)
+	docker.exit(forgeInstallID, 0, nil)
+	drainTo(t, inst.Events(), execution.StateRunning)
+
+	if err := inst.Stop(context.Background(), false); err == nil {
+		t.Fatal("Stop = nil while the launch container survived docker kill, want an error")
+	}
+	if got := inst.Status(); got != execution.StateRunning {
+		t.Fatalf("Status = %v after the failed Stop, want running", got)
+	}
+
+	docker.exit(launchID, 0, nil)
+	drainClosed(inst.Events())
+}
+
 // stalledCallForgeDriver is forgeDriver with the install supervisor's Docker-call
 // bounds shrunk, logging to logged, for the stalled-daemon tests.
 // The stop's wait for the exit is lengthened far past the removal bound, so a Stop

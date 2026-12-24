@@ -146,7 +146,7 @@ Platform axis (flag-driven, not assignable to roles): `worker:manage`,
 | POST | `…/{sid}/backups/{bid}/download-grant` | Mint that grant: `{download_url, expires_at}`, `Cache-Control: no-store`. Same `backup:read` gate as the download, and the same pre-flight (the row lookup, then the archive's size, a stat or `HEAD`) — an unknown backup or one whose archive is missing is 404, a store outage 503 `storage_unavailable`, and no grant is issued (#4758); `auth.token.download_grant_ttl_seconds`, 30 s by default (AUTH_API.md Section 3). |
 | POST | `…/{sid}/backups/{bid}/restore[?force=true]` | **Server must be stopped.** `?force=true` overrides the quarantine gate. |
 | DELETE | `…/{sid}/backups/{bid}` | Delete. |
-| PUT / DELETE | `…/{sid}/backups/retention` | Set / clear the scheduled-backup retention policy: `{keep_last}` (≥ 1) XOR `{daily, weekly, monthly}` (each ≥ 0, one > 0); an invalid shape is 422 `invalid_retention_policy`, and a count above 10,000 is 422 `validation_error` (#4519). Gated by `backup:schedule`. Applies only to `source=scheduled` backups — manual/uploaded rows are never auto-deleted. Scheduled backups are chosen as keepers in three ranks: first those whose `size_bytes` is recorded and whose `health` is `healthy`, `unknown` or `unreadable`, then a `quarantined` one whose `size_bytes` is recorded, then one whose `size_bytes` is null, whatever its `health`. A backup keeps a keep-N slot only when too few backups of the ranks above it are left to fill the N, and a tier bucket only when the bucket holds none of them. Setting starts a prune at once; thereafter each successful scheduled backup run prunes (each deletion audited as `backup:delete`, no actor). The prune runs in the background (#4168): the `PUT` answers `200` with the policy once it is committed, before the prune ends, so a backups list read right after can still hold backups the prune has yet to delete. The writes made while the server's prune runs get one more prune when it ends, which applies the newest policy (#4506). With `only_if_unset: true` in the `PUT` body (#4168) the policy is set only while the server has none: a server that has one by then answers `409 retention_already_set`, and nothing is written or pruned. The check is the write itself, so of two such writes at once only one sets the policy. Policy readable as `backup_retention` on the server read; null while unconfigured. |
+| PUT / DELETE | `…/{sid}/backups/retention` | Set / clear the scheduled-backup retention policy: `{keep_last}` (≥ 1) XOR `{daily, weekly, monthly}` (each ≥ 0, one > 0); an invalid shape is 422 `invalid_retention_policy`, and a count above 10,000 is 422 `validation_error` (#4519). Gated by `backup:schedule`. Applies only to `source=scheduled` backups — manual/uploaded rows are never auto-deleted. The tiered form keeps one backup of each of the most recent `daily` UTC days, `weekly` ISO weeks and `monthly` calendar months that hold a scheduled backup; a day, week or month that holds none does not count (#5453). Scheduled backups are chosen as keepers in three ranks: first those whose `size_bytes` is recorded and whose `health` is `healthy`, `unknown` or `unreadable`, then a `quarantined` one whose `size_bytes` is recorded, then one whose `size_bytes` is null, whatever its `health`. A backup keeps a keep-N slot only when too few backups of the ranks above it are left to fill the N, and a day, week or month only when it holds none of them. Setting starts a prune at once; thereafter each successful scheduled backup run prunes (each deletion audited as `backup:delete`, no actor). The prune runs in the background (#4168): the `PUT` answers `200` with the policy once it is committed, before the prune ends, so a backups list read right after can still hold backups the prune has yet to delete. The writes made while the server's prune runs get one more prune when it ends, which applies the newest policy (#4506). With `only_if_unset: true` in the `PUT` body (#4168) the policy is set only while the server has none: a server that has one by then answers `409 retention_already_set`, and nothing is written or pruned. The check is the write itself, so of two such writes at once only one sets the policy. Policy readable as `backup_retention` on the server read; null while unconfigured. |
 | GET | `…/{sid}/groups` | Groups attached to this server. |
 | GET / POST | `/communities/{cid}/groups` | Player groups (`kind`: `op` \| `whitelist`). A group's name, on create and rename, follows the server-name rule: one that is over 100 characters (#4521), is blank, shows as empty, or carries a control character, a line or paragraph separator or a lone surrogate is a `422` (`invalid_group_name`), and a group stored with such a name before the rule keeps it (#4002). |
 | GET / PATCH / DELETE | `…/groups/{gid}` | Read / rename / delete. |
@@ -1627,7 +1627,7 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - Retention (`backup:schedule` only — hidden otherwise): a policy
   editor beside the schedule note, prefilled from `backup_retention` on the
   server read. Mode select = keep-all (no policy) / keep-last-N / tiered
-  (daily / weekly / monthly buckets); Save `PUT`s `…/{sid}/backups/retention`
+  (daily / weekly / monthly counts); Save `PUT`s `…/{sid}/backups/retention`
   (`{keep_last}` XOR `{daily, weekly, monthly}`), or `DELETE`s it when the
   mode is keep-all and a policy exists. Client-side validation mirrors the API
   rule (`keep_last` ≥ 1; tiers each ≥ 0, at least one > 0; each count at most
@@ -1635,14 +1635,17 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   422 `invalid_retention_policy` maps to the same inline error. A hint states
   the policy prunes **only** scheduled backups (the table's source badge
   distinguishes the rows); manual / uploaded / event backups are never
-  auto-deleted. In keep-last-N and tiered modes the hint also names the
+  auto-deleted. The tiered hint says that each count takes the most recent
+  days, weeks or months that hold a scheduled backup, and that one without a
+  backup does not count. In keep-last-N and tiered modes the hint also names the
   scheduled backups that rank behind the others, and says when one is kept. A
   backup marked Damaged (`quarantined`) ranks behind the rest: keep-last-N
   keeps it only when the backups ranked ahead of it are too few to reach the
   number to keep, and tiered only when its day, week or month has no backup
   ranked ahead of it. One whose size is unknown, Damaged or not, ranks behind
-  that, so it never displaces another backup: a legacy row, usually missing its
-  archive (#4139). It is not deleted automatically while its size stays
+  that: a legacy row, usually missing its archive (#4139). It never displaces
+  another backup under keep-last-N, nor under tiered in its own day, week or
+  month. It is not deleted automatically while its size stays
   unknown, since the store's report that its archive is missing can be false
   (#4162), and the hint says it can still be deleted by hand.
   The keep-all hint mentions neither, since nothing is pruned.
