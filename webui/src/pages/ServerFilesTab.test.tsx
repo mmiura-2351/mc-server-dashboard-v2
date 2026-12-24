@@ -1645,6 +1645,28 @@ describe("ServerFilesTab operations", () => {
     await expectViewerClosed();
   });
 
+  it("moves nothing when a bulk move's folder is the items' own (#5484)", async () => {
+    await openAndSelectA();
+
+    fireEvent.click(screen.getByRole("button", { name: t("files.bulk.move") }));
+    fireEvent.change(screen.getByLabelText(t("files.bulk.move.destLabel")), {
+      target: { value: "/" },
+    });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: t("files.bulk.move.confirm") }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+
+    expect(screen.queryByLabelText(t("files.bulk.move.destLabel"))).toBeNull();
+    expect(mockApi.post).not.toHaveBeenCalled();
+    expect(
+      screen.queryByText(t("files.bulk.move.done", { done: 1 })),
+    ).toBeNull();
+    expect(screen.getByLabelText(t("files.editorLabel"))).toBeInTheDocument();
+  });
+
   // Open a.txt and bulk-delete it, with the delete held until the returned
   // `release` runs, so the test can act in the tab while it is in flight.
   async function bulkDeleteTheOpenFileHeld() {

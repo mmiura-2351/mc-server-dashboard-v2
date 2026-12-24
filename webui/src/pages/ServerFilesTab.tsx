@@ -3788,9 +3788,16 @@ function Toolbar({
     }
   };
 
-  const bulkMove = async (paths: string[], dest: string) => {
-    const total = paths.length;
+  const bulkMove = async (selection: string[], dest: string) => {
     setBulkMoving(null);
+    const target = (path: string) => {
+      const name = path.split("/").at(-1) ?? path;
+      return dest === "" ? name : `${dest}/${name}`;
+    };
+    // An item already in the folder stays where it is.
+    const paths = selection.filter((path) => target(path) !== path);
+    const total = paths.length;
+    if (total === 0) return;
     setBulkBusy(true);
     let done = 0;
     let failed = 0;
@@ -3799,15 +3806,13 @@ function Toolbar({
     const taken: string[] = [];
     for (const path of paths) {
       setBulkProgress(t("files.bulk.move.progress", { done, total }));
-      const name = path.split("/").at(-1) ?? path;
-      const to = dest === "" ? name : `${dest}/${name}`;
       try {
         await api.post(
           apiPath(
             "/api/communities/{community_id}/servers/{server_id}/files/rename",
             { community_id: communityId, server_id: serverId },
           ),
-          { body: JSON.stringify({ from: path, to }) },
+          { body: JSON.stringify({ from: path, to: target(path) }) },
         );
         done += 1;
         taken.push(path);
