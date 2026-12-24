@@ -653,8 +653,9 @@ write holds the server's row until it commits, so two such writes of one
 server publish in the order they commit. A write that leaves the value as it
 was publishes it again, which is harmless. A write whose transaction rolls
 back publishes nothing. A schedule of another action publishes no such frame.
-A server is created or imported with no schedule, and its deletion deletes
-them. The schedule runner's quarantine of a backup schedule it cannot load
+A server is created with no schedule. An import creates the schedules its
+archive carries, each one disabled, so an imported server has no enabled one
+either. A server's deletion deletes its schedules. The schedule runner's quarantine of a backup schedule it cannot load
 disables it without a frame, so a client keeps the old value until its next
 read or snapshot.
 
@@ -783,8 +784,8 @@ family is unsupported on `vanilla` servers (422 `unsupported_server_type`).
 | GET | `…/{sid}/plugins` | List installed plugins/mods (`plugin:read`). |
 | POST | `…/{sid}/plugins` | Install a plugin jar via multipart upload (`plugin:manage`): `display_name` form field + `file`, jar ≤ 512 MiB (413 `file_too_large`). Returns `201`; a duplicate is 409 `plugin_already_exists`. A jar filename that cannot name a file is a 422 `invalid_filename`, refused before the upload is read, under the file upload's rule (Section 2.3, #3922) with a tighter bound: at most 246 bytes in UTF-8, so that the name a disabled plugin's file carries, `<name>.disabled`, stays within 255 bytes (#3988). The `display_name` is stored stripped, under the resource-pack upload's rule (#3957): stripped, one that is empty or shows as empty (#4002), over 200 characters, or carries a control character, a line or paragraph separator or a lone surrogate is a 422 `invalid_display_name`, also refused before the upload is read. The filename is checked first. The Web UI sends the file's name less `.jar` as the display name, so its toast for `invalid_display_name` asks for a file renamed to 1–200 characters before `.jar`. The install counts toward a limit it shares with `POST /resource-packs`, apart from the archive uploads' limit: at most four uploads at a time across the two routes. One past that is a `503` (`upload_busy`), refused after the two names are checked and before the upload is read, with nothing installed; sending it again shortly is the remedy, and the Plugins tab's message says so rather than naming the server agent (#3917). |
 | GET | `…/{sid}/plugins/updates` | Batch-check every installed catalog plugin for a newer catalog version (`plugin:read`). The Modrinth plugins are looked up by their files' SHA-512, 100 to a Modrinth request; a failure of such a request is 502 `catalog_upstream_failed` (#4773, #4860). A plugin that lookup does not answer (a GeyserMC plugin, one with no recorded SHA-512, a file Modrinth no longer lists, or a file Modrinth knows whose project has no version for the server's loader and game version) is checked on its own. An upstream failure there, or a project the catalog does not find (#4859), shows that plugin with no update. |
-| GET | `…/{sid}/plugins/validate` | Phase-B dependency/compatibility checklist — missing deps, unsatisfied version ranges, conflicts, MC-version mismatch (`plugin:read`). Read-only; never mutates the set. An enabled plugin's dependency that only disabled plugins provide is a missing dep with `disabled: true`, since a disabled plugin's jar is not loaded (#4744). A disabled plugin's own dependencies are judged against every plugin, enabled or not. The checklist makes no catalog request, so a catalog dependency that a plugin matches only by a slug no plugin on the server stored is a missing dep with `disabled: false`, the plugin enabled or not (Section 6.14, #4915). |
-| POST | `…/{sid}/plugins/resolve` | Plan dependency auto-resolution: the transitive closure of required deps, each classified satisfied / needs-enable / needs-import / unresolvable / depth-exceeded / blocked (`plugin:read`). Read-only — nothing is downloaded or installed. A missing dep at depth 10 or deeper is `depth_exceeded`: it is reported rather than looked up. A dep that an enabled plugin or an import requires and that only disabled plugins provide is `needs_enable`, with those plugins' display names in `disabled_providers`: the user enables one, and the apply imports nothing for it (#4744). A catalog dep that a plugin matches only by a slug no plugin on the server stored is found only when Resolve's catalog lookup returns its project with a version for the server; when the lookup fails or returns none, the dep is `unresolvable`, the plugin enabled or not (Section 6.14, #4915). Each entry's `kind` is `manifest` (its `dep_identifier` is a mod id a jar declares) or `catalog` (a Modrinth project id): a manifest and a catalog dependency with one id are two entries, each planned by its own rule (#5019). A `blocked` entry is `conflicting` when the mod it would add conflicts with a plugin present or being added; one that is blocked only because the blocked imports that require it will not be installed is not (#1304, #5028). |
+| GET | `…/{sid}/plugins/validate` | Phase-B dependency/compatibility checklist — missing deps, unsatisfied version ranges, conflicts, MC-version mismatch (`plugin:read`). Read-only; never mutates the set. An enabled plugin's dependency that only disabled plugins provide is a missing dep with `disabled: true`, since a disabled plugin's jar is not loaded (#4744). A disabled plugin's own dependencies are judged against every plugin, enabled or not. A plugin with side `client` has no jar on the server, so it meets only another `client` plugin's dependency; for any other plugin's, it does not count, and the dep is missing with `disabled: false` (#5456). The checklist makes no catalog request, so a catalog dependency that a plugin matches only by a slug no plugin on the server stored is a missing dep with `disabled: false`, the plugin enabled or not (Section 6.14, #4915). |
+| POST | `…/{sid}/plugins/resolve` | Plan dependency auto-resolution: the transitive closure of required deps, each classified satisfied / needs-enable / needs-server-side / needs-import / unresolvable / depth-exceeded / blocked (`plugin:read`). Read-only — nothing is downloaded or installed. A missing dep at depth 10 or deeper is `depth_exceeded`: it is reported rather than looked up. A dep that an enabled plugin or an import requires and that only disabled plugins provide is `needs_enable`, with those plugins' display names in `disabled_providers`: the user enables one, and the apply imports nothing for it (#4744). As in the checklist, a plugin with side `client` meets only another `client` plugin's dep (#5456): for any other plugin's, or an import's, the dep is `needs_server_side` when a `client` plugin is a copy of the mod the plan would import, or provides the dep and the catalog has nothing to import. Those plugins' display names are in `client_providers`: the user sets the side of one to `server` or `both`, and the apply imports nothing for it. A `client` plugin that only nests the dep in its jar does not stop the import. The plan knows a copy by its Modrinth project, or by a mod id equal to the dep's id or the project's slug: beside a `client` jar uploaded by hand under another mod id it still plans the import, and the apply lists it in `failed` (#4742). When several plugins require the dep, the enabled ones decide, each by its own range; a disabled one's range counts only when no enabled plugin requires the dep. A catalog dep that a plugin matches only by a slug no plugin on the server stored is found only when Resolve's catalog lookup returns its project with a version for the server; when the lookup fails or returns none, the dep is `unresolvable`, the plugin enabled or not (Section 6.14, #4915). Each entry's `kind` is `manifest` (its `dep_identifier` is a mod id a jar declares) or `catalog` (a Modrinth project id): a manifest and a catalog dependency with one id are two entries, each planned by its own rule (#5019). A `blocked` entry is `conflicting` when the mod it would add conflicts with a plugin present or being added; one that is blocked only because the blocked imports that require it will not be installed is not (#1304, #5028). |
 | POST | `…/{sid}/plugins/resolve/apply` | Apply that plan: install each non-blocked needs-import dep from the catalog, then re-plan (`plugin:manage`). Per-dep install failures are isolated in `failed`, among them a dep whose jar's name holds something the catalog install refuses as in the way, which is left as it was (#4684), and a dep whose jar declares as its own id a mod id a plugin on the server already has, which the apply does not install as a second copy (#4742); a content directory that is a regular file is in the way of every jar written there, so it ends the apply with 409 `destination_exists` instead, and a storage outage ends it with 503 `storage_unavailable` (see **Storage outages** below). |
 | GET | `…/{sid}/plugins/{pid}` | Read one installed plugin by id (`plugin:read`). |
 | DELETE | `…/{sid}/plugins/{pid}` | Remove an installed plugin (`plugin:manage`). Returns `204`; a storage outage is 503 `storage_unavailable` (see **Storage outages** below). |
@@ -1003,6 +1004,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - Quick actions on card: start / stop / restart (permission-scoped). Several
   rows can fail at once, so each action's toast names its server (7.4).
 - Empty state → CTA to the create wizard.
+- A member without `server:read`, whom the API refuses the list (403), sees
+  "You do not have permission to view this community's servers." in its place
+  (#5469).
 
 ### 6.3 Server create wizard
 1. **Type & version** — type cards from `GET /versions`; version dropdown
@@ -1509,14 +1513,20 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   the server starts to run, and when it is at rest with no Worker assigned.
   Until a stop's release the stored copy is the one from before the run, so
   this read waits for the release. An unsaved draft stays in the editor (#5461).
+- While a stop holds the server, the tab reads no file or folder. It keeps what
+  it read during the run, and in place of anything else it says "This can be
+  read once the server is released." Leaving the tab and opening it again during
+  the hold drops what it kept. A draft over a dropped text is hidden until the
+  release. At the release, if the content of a file with a draft changed, the
+  tab asks whether to discard the draft, as after an upload that replaced the
+  file (#5482).
 - While a server at rest still has a Worker assigned (6.4), the tab shows the
   release reason in place of that notice, and every write is held: the
   editor's Save and the rollback confirm show disabled with the reason, the
   viewer's Delete and the bulk delete and move are disabled with it as their
   tooltip, and the context menu, the drop zone and the Delete / F2 / paste
-  keys offer no edit. The reads stay: browsing, opening, the downloads, Copy
-  and the history. A draft typed while held is kept for the save once the
-  release frame frees it.
+  keys offer no edit. The downloads, the search, Copy and the history stay. A
+  draft typed while held is kept for the save once the release frame frees it.
 - Every delete, rename or move closes the open file only when it is among the
   targets or inside a target directory, and asks first when the file has
   unsaved changes, as other navigation does: the context menu's delete,
@@ -1537,7 +1547,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   content (#5460).
 - "Move to…" and the bulk move take the destination as a path from the
   server's top-level folder, with or without a leading `/`. A `/` alone is that
-  folder, and both dialogs say so under the field (#5462).
+  folder, and both dialogs say so under the field (#5462). An item already in
+  the destination stays there and is not reported as moved, and the open file
+  stays open (#5484).
 - Every dialog acts on what it was opened for. A delete, rename or move holds
   its paths from the click or key that opened it, the selection's included,
   and New folder and an upload's overwrite prompt hold their folder, so a
@@ -2036,9 +2048,12 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   (`GET …/plugins/validate`) flags missing dependencies, unsatisfied
   version ranges, conflicts, and MC-version mismatches, or shows an all-clear
   line. An enabled plugin's dependency that only disabled plugins provide reads
-  as installed but disabled (#4744). **Resolve** (`POST …/plugins/resolve` →
+  as installed but disabled (#4744). One that only plugins with side `client`
+  provide reads as missing, unless the plugin that needs it is `client` too
+  (#5456); its **Side** control puts the jar on the server. **Resolve** (`POST …/plugins/resolve` →
   `…/resolve/apply`) plans and then auto-imports the missing Modrinth
-  dependencies; its dialog names, apart, each disabled plugin to enable.
+  dependencies; its dialog names, apart, each disabled plugin to enable and each `client`
+  plugin to set to `server` or `both`.
   The checklist makes no catalog request, so it knows a catalog dependency's
   slug only when a plugin on the server stored it at install, and a catalog
   lookup that failed there stored none. When no plugin stored the project's

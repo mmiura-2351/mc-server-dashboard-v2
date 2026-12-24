@@ -417,6 +417,26 @@ versionRange = "[1.0,2.0)"
             "bothlib": True,
         }
 
+    def test_a_client_side_incompatibility_is_not_a_conflict(self) -> None:
+        toml = '[[mods]]\nmodId = "m"\nversion = "1.0.0"\n' + "".join(
+            f'[[dependencies.m]]\nmodId = "{side.lower()}lib"\n'
+            f'type = "incompatible"\nside = "{side}"\n'
+            for side in ("CLIENT", "SERVER", "BOTH")
+        )
+
+        meta = parse_manifest(
+            _make_jar({"META-INF/neoforge.mods.toml": toml}), server_type="forge"
+        )
+
+        assert {
+            d["mod_identifier"]: (d["required"], d["conflict"])
+            for d in meta.dependencies
+        } == {
+            "clientlib": (False, False),
+            "serverlib": (False, True),
+            "bothlib": (False, True),
+        }
+
     def test_optional_dependency_is_not_conflict(self) -> None:
         toml = """
 [[mods]]

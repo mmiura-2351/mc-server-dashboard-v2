@@ -1121,6 +1121,11 @@ def _quilt_provides(provides: object) -> list[str]:
     return out
 
 
+def _forge_client_only(entry: dict[str, object]) -> bool:
+    """Whether a Forge/NeoForge dependency entry applies on the client alone."""
+    return _str_or_empty(entry.get("side")).upper() == "CLIENT"
+
+
 def _forge_required(entry: dict[str, object]) -> bool:
     """Whether a Forge/NeoForge dependency is required on the server.
 
@@ -1131,7 +1136,7 @@ def _forge_required(entry: dict[str, object]) -> bool:
     ``type = "required"``. A dependency with neither is treated as required
     (the conservative default -- flag a possibly-missing dep rather than hide it).
     """
-    if _str_or_empty(entry.get("side")).upper() == "CLIENT":
+    if _forge_client_only(entry):
         return False
     if "mandatory" in entry:
         return bool(entry.get("mandatory"))
@@ -1141,8 +1146,11 @@ def _forge_required(entry: dict[str, object]) -> bool:
 
 
 def _forge_conflict(entry: dict[str, object]) -> bool:
-    """Whether a Forge/NeoForge dependency entry declares an incompatibility."""
-    return entry.get("type") in _FORGE_CONFLICT_TYPES
+    """Whether a Forge/NeoForge dependency is an incompatibility on the server.
+
+    One whose ``side`` is ``CLIENT`` is not: the loader checks it on a client only.
+    """
+    return not _forge_client_only(entry) and entry.get("type") in _FORGE_CONFLICT_TYPES
 
 
 def _str_list(value: object) -> list[str]:

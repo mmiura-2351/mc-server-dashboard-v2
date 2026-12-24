@@ -243,6 +243,44 @@ describe("Step 1 — type & version", () => {
     expect(body.mc_version).toBe("1.21.6");
   });
 
+  it.each([
+    { pick: undefined, sent: "1.21.6", after: ["1.21.9", "1.21.6", "1.21.5"] },
+    { pick: "1.21.5", sent: "1.21.5", after: ["1.21.6"] },
+  ])(
+    "creates with $sent, shown on step 1, when the list changes on step 2 (#5477)",
+    async ({ pick, sent, after }) => {
+      mockApi.post.mockResolvedValue({ id: "new-id" });
+      const { queryClient } = renderPage();
+      await pickTypeAndVersion();
+      if (pick !== undefined) {
+        fireEvent.change(
+          screen.getByLabelText(t("serverCreate.versionLabel")),
+          {
+            target: { value: pick },
+          },
+        );
+      }
+      fireEvent.click(
+        screen.getByRole("button", { name: t("serverCreate.next") }),
+      );
+      fireEvent.change(screen.getByLabelText(t("serverCreate.nameLabel")), {
+        target: { value: "survival" },
+      });
+
+      await act(async () => {
+        queryClient.setQueryData(["versions", "paper"], { versions: after });
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: t("serverCreate.create") }),
+      );
+
+      await waitFor(() => expect(mockApi.post).toHaveBeenCalled());
+      const body = JSON.parse(mockApi.post.mock.calls[0][1].body);
+      expect(body).toMatchObject({ server_type: "paper", mc_version: sent });
+    },
+  );
+
   it("shows a NeoForge card when the catalog lists neoforge (#4986)", async () => {
     mockApi.get.mockImplementation((path: string) => {
       if (path === "/api/versions") {

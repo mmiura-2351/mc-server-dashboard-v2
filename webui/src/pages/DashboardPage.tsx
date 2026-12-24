@@ -7,7 +7,7 @@ import {
   useState,
 } from "react";
 import { Link, useParams } from "react-router";
-import { api } from "../api/client.ts";
+import { ApiError, api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { isComposing } from "../components/isComposing.ts";
@@ -346,6 +346,15 @@ function Loaded({ communityId }: { communityId: string }) {
     return (
       <DashboardChrome>
         <p className="sub">{t("dashboard.loading")}</p>
+      </DashboardChrome>
+    );
+  }
+  // The API lists the servers only for a member with `server:read`. A refresh
+  // does not help one without it.
+  if (query.error instanceof ApiError && query.error.status === 403) {
+    return (
+      <DashboardChrome>
+        <p className="sub">{t("dashboard.noRead")}</p>
       </DashboardChrome>
     );
   }
