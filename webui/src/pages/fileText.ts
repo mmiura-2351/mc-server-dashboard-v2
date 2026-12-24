@@ -19,6 +19,12 @@
  * file on that server is read and written as latin-1 whatever its bytes are —
  * written as UTF-8, a non-ASCII character reaches the server mangled.
  *
+ * Line-ending rule: the editor's textarea gives its value with LF only, so a
+ * save writes every line break as the one most of the file's have, CRLF or LF.
+ * A file with one kind keeps the bytes of every line left alone; a file that
+ * mixes them comes back with one kind. The decode leaves line endings in the
+ * text, so the history diff shows a change to them.
+ *
  * Text-vs-binary rule: sniff the decoded byte prefix for a NUL (0x00). UTF-8
  * and latin-1 text files (server.properties, JSON, YAML, logs) hold no NUL
  * byte, while compiled/compressed binaries (region files, JARs, images)
@@ -105,6 +111,16 @@ export function decodeBase64Text(
   // `atob`'s binary string IS latin-1: one character per byte, same value.
   // Not `new TextDecoder("latin1")`, which WHATWG maps to windows-1252.
   return { text: atob(base64), charset: "latin-1" };
+}
+
+/**
+ * An edited `text` with the line ending of `original`, the file's text as read:
+ * CRLF when more than half of its line breaks are, LF otherwise.
+ */
+export function withLineEndingOf(original: string, text: string): string {
+  const crlf = original.split("\r\n").length - 1;
+  const all = original.split("\n").length - 1;
+  return crlf * 2 > all ? text.replace(/\r?\n/g, "\r\n") : text;
 }
 
 /** Text encodes to more bytes than the API accepts in one edit. */
