@@ -236,7 +236,7 @@ describe("App route guards", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("returns to the requested deep link (path + query) after login", async () => {
+  it("returns to the requested deep link, query and hash included, after login (#5513)", async () => {
     // Bootstrap signed-out, but let /api/auth/login succeed and the community
     // list resolve so the shell can render the originally requested route.
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
@@ -253,7 +253,7 @@ describe("App route guards", () => {
       return Promise.resolve(tokenResponse());
     });
 
-    renderAt("/communities/demo/servers/s1?tab=logs");
+    renderAt("/communities/demo/servers/s1?tab=logs#files");
 
     // Bounced to /login with the deep link stashed in router state.
     const button = await screen.findByRole("button", {
@@ -271,7 +271,7 @@ describe("App route guards", () => {
 
     await waitFor(() =>
       expect(screen.getByTestId("url").textContent).toBe(
-        "/communities/demo/servers/s1?tab=logs",
+        "/communities/demo/servers/s1?tab=logs#files",
       ),
     );
   });

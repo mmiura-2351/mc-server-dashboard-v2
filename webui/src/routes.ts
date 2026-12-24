@@ -14,18 +14,19 @@ export function dashboardPath(communityId: string): string {
 }
 
 // The location RequireAuth stashes in router state when it bounces a signed-out
-// deep link to /login. Resolve it to a same-app path (path + query, no hash);
+// deep link to /login. Resolve it to a same-app path (path + query + hash);
 // ignore anything without a usable pathname, so a stale or externally-crafted
 // state can never redirect off-app — it just falls back to LANDING_PATH.
 export function postLoginPath(from: unknown): string {
   if (from !== null && typeof from === "object" && "pathname" in from) {
-    const { pathname, search } = from as { pathname: unknown; search: unknown };
+    const { pathname, search, hash } = from as Record<string, unknown>;
     // Accept only a single leading "/" followed by a non-"/"/non-"\" char (or
     // the bare root). Rejecting "//" and "/\" closes a protocol-relative
     // open-redirect: a path like "//evil.com" would otherwise resolve
     // off-origin once navigate() runs.
     if (typeof pathname === "string" && /^\/(?![/\\])/.test(pathname)) {
-      return `${pathname}${typeof search === "string" ? search : ""}`;
+      const rest = [search, hash].filter((part) => typeof part === "string");
+      return `${pathname}${rest.join("")}`;
     }
   }
   return LANDING_PATH;
