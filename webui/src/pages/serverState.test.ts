@@ -1,5 +1,5 @@
 // @vitest-environment node
-// DOM-free logic test; runs under Node to skip per-file jsdom setup (issue #1734).
+// DOM-free logic test; runs under Node to skip per-file jsdom setup.
 import { describe, expect, it } from "vitest";
 import { en } from "../i18n/en.ts";
 import { ja } from "../i18n/ja.ts";
@@ -97,8 +97,8 @@ describe("actionApplies", () => {
   });
 
   // The Worker holds no live instance for a crashed server, so the API refuses
-  // restart (409 server_not_running) and the reconciler restarts the server on
-  // its own; stop stays the operator's one manual move (issue #3419).
+  // restart (409 server_not_running). Stop stays the operator's one manual
+  // move.
   it("crash-looping: stop allowed but restart not when desired=running and observed=crashed", () => {
     expect(actionApplies("stop", "crashed", "running")).toBe(true);
     expect(actionApplies("restart", "crashed", "running")).toBe(false);
@@ -115,7 +115,7 @@ describe("actionApplies", () => {
   });
 
   // Under a stopped intent the API runs the reconciler's convergence for a row
-  // still assigned to a Worker, and refuses (409) one with no Worker (#3491).
+  // still assigned to a Worker, and refuses (409) one with no Worker.
   it("stop under desired=stopped applies exactly while a worker is assigned", () => {
     for (const state of ["running", "stopped", "crashed", "unknown"] as const) {
       expect(actionApplies("stop", state, "stopped", true)).toBe(true);
@@ -124,9 +124,9 @@ describe("actionApplies", () => {
     expect(actionApplies("stop", "stopping", "stopped", true)).toBe(false);
   });
 
-  // The API restarts only a row whose desired state is running, and refuses
-  // a stopped intent (409 invalid_transition) even while the process still
-  // runs, as in a drain's grace window (#3502).
+  // The API restarts only a row whose desired state is running, and refuses a
+  // stopped intent (409 invalid_transition) even while the process still runs,
+  // as in a drain's grace window.
   it("restart does not apply under desired=stopped, assigned or not", () => {
     for (const state of ["running", "stopped", "crashed", "unknown"] as const) {
       expect(actionApplies("restart", state, "stopped", true)).toBe(false);
@@ -136,10 +136,10 @@ describe("actionApplies", () => {
   });
 
   // Under a running intent no Worker holds yet (the reconciler still owes its
-  // placement), the API withdraws the intent on a stop (#3815). Not while the
-  // server still reads running: the stopped intent would keep reading running
-  // with no Worker to report otherwise, which nothing converges. Nothing
-  // applies while transitional, as elsewhere.
+  // placement), the API withdraws the intent on a stop. Not while the server
+  // still reads running: the stopped intent would keep reading running with no
+  // Worker to report otherwise, which nothing converges. Nothing applies while
+  // transitional, as elsewhere.
   it("stop under desired=running with no worker applies while at rest", () => {
     for (const state of ["stopped", "crashed", "unknown"] as const) {
       expect(actionApplies("stop", state, "running", false)).toBe(true);
@@ -151,15 +151,15 @@ describe("actionApplies", () => {
 
   // A start its Worker kept without launching it (refused BUSY, UNAVAILABLE or
   // EXPIRED, or left unanswered) reads stopped under a running intent with the
-  // Worker assigned (#3923). Start answers invalid_transition there, so Stop is
-  // the way to give the start up: the API stops it and releases the server.
+  // Worker assigned. Start answers invalid_transition there, so Stop is the way
+  // to give the start up: the API stops it and releases the server.
   it("offers stop but not start on a kept start (running, stopped, assigned)", () => {
     expect(actionApplies("stop", "stopped", "running", true)).toBe(true);
     expect(startRefusal("running", true)).toBe("invalid_transition");
   });
 
   // The API also refuses a restart of a row no Worker is assigned to, under a
-  // running intent too (409 invalid_transition, #3502).
+  // running intent too (409 invalid_transition).
   it("restart under desired=running applies only while a worker is assigned", () => {
     for (const state of ["running", "unknown"] as const) {
       expect(actionApplies("restart", state, "running", true)).toBe(true);
@@ -169,9 +169,9 @@ describe("actionApplies", () => {
 });
 
 describe("startRefusal", () => {
-  // The API's answer to a start in every (desired, observed, assigned) row:
-  // the start route answers the same for each in
-  // api/tests/servers/test_lifecycle_endpoints.py (#3860).
+  // The API's answer to a start in every (desired, observed, assigned) row: the
+  // start route answers the same for each in
+  // api/tests/servers/test_lifecycle_endpoints.py.
   const { rows } = startGuard;
 
   it("lists every (desired, observed, assigned) row once", () => {
@@ -230,10 +230,10 @@ describe("atRest", () => {
 });
 
 describe("atRestWriteRefusal", () => {
-  // The API's gate on a write to the at-rest data (`Server.is_quiescent()`,
-  // issue #3998): at rest and no Worker assigned. Not at rest is named first,
-  // as `not_quiescent_error` does: a running server is always assigned, and
-  // the release reason would be the wrong remedy for it.
+  // The API's gate on a write to the at-rest data (`Server.is_quiescent()`): at
+  // rest and no Worker assigned. Not at rest is named first, as
+  // `not_quiescent_error` does: a running server is always assigned, and the
+  // release reason would be the wrong remedy for it.
   const atRestStates: readonly ObservedState[] = [
     "stopped",
     "crashed",
@@ -271,8 +271,8 @@ describe("atRestWriteRefusal", () => {
 });
 
 describe("finalSnapshotRefusal", () => {
-  // The two refusals the API records (#4054); anything else, a missing field
-  // included, is no refusal.
+  // The two refusals the API records; anything else, a missing field included,
+  // is no refusal.
   it.each([
     ["busy", "busy"],
     ["unavailable", "unavailable"],
@@ -285,9 +285,8 @@ describe("finalSnapshotRefusal", () => {
 });
 
 describe("releaseWithoutSnapshotApplies", () => {
-  // The precondition of the API's `…/release-without-snapshot` (#4055): at
-  // rest under a stopped intent, still assigned, and held by a refusal or by
-  // session ends (#4007).
+  // The precondition of the API's `…/release-without-snapshot`: at rest under a
+  // stopped intent, still assigned, and held by a refusal or by session ends.
   const atRestStates: readonly ObservedState[] = [
     "stopped",
     "crashed",
@@ -331,8 +330,8 @@ describe("releaseWithoutSnapshotApplies", () => {
 });
 
 describe("serverAssignedKey", () => {
-  // A hold whose refusal is known is worded by it (#4057); one without, a
-  // final snapshot not settled yet, keeps the neutral reason (#4003).
+  // A hold whose refusal is known is worded by it; one without, a final
+  // snapshot not settled yet, keeps the neutral reason.
   it("names the refusal a held server is held for", () => {
     expect(serverAssignedKey(null)).toBe("common.serverAssigned");
     expect(serverAssignedKey("busy")).toBe("common.serverHeld.busy");
@@ -348,9 +347,9 @@ describe("heldNoticeKey", () => {
     expect(heldNoticeKey("unavailable")).toBe("serverDetail.held.unavailable");
   });
 
-  // A stop the Worker refuses over a leftover records `unavailable` too
-  // (#4596). The value does not tell the two apart, so its notice names both
-  // and never the save alone.
+  // A stop the Worker refuses over a leftover records `unavailable` too. The
+  // value does not tell the two apart, so its notice names both and never the
+  // save alone.
   it.each([
     ["en", /could not complete the stop and its final save/, /save is retried/],
     [
@@ -371,8 +370,8 @@ describe("heldNoticeKey", () => {
 describe("converging", () => {
   // The "applying…" hint (WEBUI_SPEC.md 6.4): shown until the server has
   // converged on its intent. A stopped intent is reached by any at-rest state
-  // (a server that crashed under it is settled, #3285) once no Worker is
-  // assigned; while one is, the stop is still finishing (#3818).
+  // (a server that crashed under it is settled) once no Worker is assigned;
+  // while one is, the stop is still finishing.
   const cases: Array<[string, ObservedState, boolean, boolean]> = [
     ["running", "running", true, false],
     ["running", "starting", true, true],
@@ -403,11 +402,11 @@ describe("converging", () => {
 });
 
 describe("crashNotRestarted", () => {
-  // A crash the reconciler leaves alone (#3281): it holds only while the
-  // server reads crashed under a running intent. The cached flag can outlive
-  // both: a Worker disconnect sends `unknown` without touching it, and a live
-  // crashed frame sets it from the reason alone, so an optimistic stop or a
-  // crash after the stop commit leaves it set under a stopped intent.
+  // A crash the reconciler leaves alone: it holds only while the server reads
+  // crashed under a running intent. The cached flag can outlive both: a frame
+  // of a later state does not touch it, and a live crashed frame sets it from
+  // the reason alone, so an optimistic stop or a crash after the stop commit
+  // leaves it set under a stopped intent.
   const cases: Array<[ObservedState, string, boolean, boolean]> = [
     ["crashed", "running", true, true],
     ["crashed", "running", false, false],
@@ -425,7 +424,7 @@ describe("crashNotRestarted", () => {
 });
 
 describe("bucketOf", () => {
-  // The 4 semantic buckets shown in the dashboard state dropdown (#2239).
+  // The 4 semantic buckets shown in the dashboard state dropdown.
   const cases: Array<[ObservedState, StateBucket]> = [
     ["running", "running"],
     ["stopped", "stopped"],
