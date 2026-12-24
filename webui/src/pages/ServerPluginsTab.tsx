@@ -1105,6 +1105,14 @@ function PluginResolveModal({
         .flatMap((e) => e.disabled_providers),
     ),
   ];
+  // Installed, but only for the client: likewise once each.
+  const toServerSide = [
+    ...new Set(
+      entries
+        .filter((e) => e.status === "needs_server_side" && !e.blocked)
+        .flatMap((e) => e.client_providers),
+    ),
+  ];
   const busy = applyMutation.isPending;
 
   return (
@@ -1123,7 +1131,8 @@ function PluginResolveModal({
             imports.length === 0 &&
             conflicts.length === 0 &&
             unresolvable.length === 0 &&
-            toEnable.length === 0 && (
+            toEnable.length === 0 &&
+            toServerSide.length === 0 && (
               <p className="field-hint">{t("plugins.resolve.nothing")}</p>
             )}
 
@@ -1198,6 +1207,22 @@ function PluginResolveModal({
                 {toEnable.map((label) => (
                   <li key={`enable-${label}`} className="field-hint warn">
                     {t("plugins.resolve.needsEnableItem").replace(
+                      "{plugin}",
+                      () => label,
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {toServerSide.length > 0 && (
+            <section>
+              <h4>{t("plugins.resolve.needsServerSideHeading")}</h4>
+              <ul>
+                {toServerSide.map((label) => (
+                  <li key={`server-side-${label}`} className="field-hint warn">
+                    {t("plugins.resolve.needsServerSideItem").replace(
                       "{plugin}",
                       () => label,
                     )}

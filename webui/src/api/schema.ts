@@ -2490,6 +2490,9 @@ export interface paths {
          *     * ``already_satisfied`` -- present in range.
          *     * ``needs_enable`` -- only disabled plugins provide it, and an enabled plugin
          *       or an import requires it; ``disabled_providers`` names them.
+         *     * ``needs_server_side`` -- a plugin on the server or an import requires it, and
+         *       the copy to use is a ``client`` plugin, which is not on the server;
+         *       ``client_providers`` names each. Nothing is imported beside it.
          *     * ``needs_import`` -- a Modrinth project@version to install
          *       (``will_import``).
          *     * ``unresolvable`` -- no Modrinth match.
@@ -5061,6 +5064,8 @@ export interface components {
         ResolutionEntryResponse: {
             /** Blocked */
             blocked: boolean;
+            /** Client Providers */
+            client_providers: string[];
             /** Conflicting */
             conflicting: boolean;
             /** Dep Identifier */

@@ -2589,6 +2589,9 @@ export const en = {
   "plugins.resolve.satisfiedItem": "{dependency}",
   "plugins.resolve.needsEnableHeading": "Installed but disabled",
   "plugins.resolve.needsEnableItem": "{plugin} — enable it in the list.",
+  "plugins.resolve.needsServerSideHeading": "Installed for the client only",
+  "plugins.resolve.needsServerSideItem":
+    "{plugin} — set Runs on to Server or Both in the list.",
   "plugins.resolve.conflictsHeading": "Blocked by conflicts",
   "plugins.resolve.conflictItem":
     "{dependency} cannot be installed — it conflicts with another {noun}.",

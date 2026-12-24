@@ -2128,6 +2128,10 @@ export const ja: Record<TranslationKey, string> = {
   "plugins.resolve.satisfiedItem": "{dependency}",
   "plugins.resolve.needsEnableHeading": "インストール済みで無効",
   "plugins.resolve.needsEnableItem": "{plugin} — 一覧で有効にしてください。",
+  "plugins.resolve.needsServerSideHeading":
+    "クライアント専用でインストール済み",
+  "plugins.resolve.needsServerSideItem":
+    "{plugin} — 一覧の動作環境を「サーバー」か「両方」にしてください。",
   "plugins.resolve.conflictsHeading": "競合によりブロック",
   "plugins.resolve.conflictItem":
     "{dependency} はインストールできません（他の{noun}と競合します）。",

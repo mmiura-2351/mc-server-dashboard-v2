@@ -1059,6 +1059,30 @@ class TestClientProviders:
             e.dep_identifier: e.status == "already_satisfied" for e in plan.entries
         } == satisfied
 
+    async def test_each_requirer_is_judged_by_what_it_accepts(self) -> None:
+        # hud loads the client copy of somelib. oldmod is disabled, so the disabled
+        # copy on the server meets it. Neither needs that copy enabled.
+        on_server = _plugin(
+            mod_identifier="server-lib", provides=["somelib"], enabled=False
+        )
+        oldmod = replace(self._MOD_A, enabled=False)
+        plugins = [self._HUD, oldmod, self._SOMELIB, on_server]
+
+        result = validate_plugin_set(
+            server_type="fabric", mc_version="1.21", plugins=plugins
+        )
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=plugins,
+            catalog=FakeCatalogProvider(),
+        )
+
+        assert result.missing_deps == []
+        assert [(e.dep_identifier, e.status) for e in plan.entries] == [
+            ("somelib", "already_satisfied")
+        ]
+
 
 class TestDisabledProviders:
     def test_an_enabled_plugins_dependency_only_a_disabled_plugin_provides(
