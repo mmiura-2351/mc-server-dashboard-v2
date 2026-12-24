@@ -1,14 +1,11 @@
 /**
- * Shared render helper mirroring the ambient provider stack from `main.tsx`
- * (#423). Tests that mount the real `<App/>` under its providers should use this
- * instead of hand-rolling the stack, so that adding a provider to the app is a
- * one-place change here rather than an edit fanned out across every test.
+ * Shared render helper mirroring the ambient provider stack from `main.tsx`,
+ * for tests that mount the real `<App/>` under its providers.
  *
- * Test-friendly differences from `main.tsx`: a fresh `QueryClient` per call with
- * retries off (so error cases fail fast and state never leaks between cases),
- * and `MemoryRouter` in place of `BrowserRouter` so a test can drive the route
- * via `initialEntries`. Network mocks stay file-local — this helper owns only
- * the provider composition.
+ * Test-friendly differences from `main.tsx`: a fresh `QueryClient` per call
+ * with retries off (so error cases fail fast and state never leaks between
+ * cases), and `MemoryRouter` in place of `BrowserRouter` so a test can drive
+ * the route via `initialEntries`. Network mocks stay file-local.
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

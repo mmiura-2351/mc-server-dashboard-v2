@@ -21,14 +21,12 @@ const STORAGE_KEY = "mcsd.lang";
 // React context. A language switch persists the choice, updates this variable,
 // and notifies subscribers so the app re-renders against the new dictionary —
 // the React root remounts its subtree (see subscribeLanguage / main.tsx) so
-// every `t()` call re-evaluates without touching ~50 call sites.
+// every `t()` call re-evaluates.
 //
-// This used to call `location.reload()` instead, but a reload tears down any
-// in-flight session-refresh rotation: its Set-Cookie can be dropped while the
-// API has already committed the rotation, leaving a revoked refresh token in
-// the cookie jar that the next bootstrap replays and the API revokes the whole
-// family for (signed out). Re-rendering in place keeps the session intact
-// (issues #515, #512).
+// It does not call `location.reload()`: a reload tears down any in-flight
+// session-refresh rotation, whose Set-Cookie can be dropped while the API has
+// already committed the rotation, leaving a revoked refresh token in the cookie
+// jar.
 let currentLanguage: Language = "en";
 
 // Subscribers notified when the active language changes (the React root, which
@@ -78,11 +76,10 @@ export function setLanguage(lang: Language): void {
 
 /**
  * Look up a string in the active dictionary, optionally substituting `{token}`
- * placeholders from `params`. Keeping interpolation in `t()` lets a string embed
- * a runtime value (count/bytes/name) as one key in natural word order per
+ * placeholders from `params`. Keeping interpolation in `t()` lets a string
+ * embed a runtime value (count/bytes/name) as one key in natural word order per
  * language, instead of concatenating fragment keys around the value in English
- * order (which Japanese cannot read naturally). No i18n library is used
- * (WEBUI_SPEC.md Section 7.5); this is a single regex replace.
+ * order (which Japanese cannot read naturally).
  *
  * Tokens with no matching param are left verbatim. Values are stringified.
  */

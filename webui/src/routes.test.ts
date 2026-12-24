@@ -1,5 +1,5 @@
 // @vitest-environment node
-// DOM-free logic test; runs under Node to skip per-file jsdom setup (issue #1734).
+// No DOM here, so the test skips the per-file DOM setup.
 import { describe, expect, it } from "vitest";
 import {
   expiredLoginPath,
@@ -51,8 +51,8 @@ describe("safeNextPath", () => {
     expect(safeNextPath("/\\evil.com")).toBeNull();
   });
 
-  // The URL parser strips these before it resolves, so "/\t/evil.example"
-  // means "//evil.example" (#4774).
+  // The URL parser strips these before it resolves, so "/\t/evil.example" means
+  // "//evil.example".
   it.each([
     ["a tab", "/\t/evil.example"],
     ["an LF", "/\n/x"],

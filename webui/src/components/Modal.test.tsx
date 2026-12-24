@@ -74,7 +74,7 @@ describe("Modal", () => {
   });
 
   // So a page listener that runs after it, once the dialog has closed, can
-  // still tell the Escape was the dialog's (#3920).
+  // still tell the Escape was the dialog's.
   it("marks the Escape that closes it as handled", () => {
     render(
       <Modal open={true} title="Title" onClose={() => {}}>
@@ -84,8 +84,8 @@ describe("Modal", () => {
     expect(fireEvent.keyDown(document, { key: "Escape" })).toBe(false);
   });
 
-  // An Escape that cancels an IME conversion in a dialog field is the IME's,
-  // so the dialog and what was typed stay (#3993).
+  // An Escape that cancels an IME conversion in a dialog field is the IME's, so
+  // the dialog and what was typed stay.
   it.each([{ isComposing: true }, { keyCode: 229 }])(
     "leaves an Escape the IME is composing with to it (%o)",
     (composing) => {
@@ -124,7 +124,6 @@ describe("Modal", () => {
     trigger.focus();
     fireEvent.click(trigger);
 
-    // Focus has moved into the dialog while open.
     expect(screen.getByRole("dialog")).toContainElement(
       document.activeElement as HTMLElement,
     );
@@ -169,7 +168,7 @@ describe("Modal", () => {
   });
 
   // A Tab the IME is composing with, as one that picks a candidate, is the
-  // IME's, even at the trap's edge (#4012).
+  // IME's, even at the trap's edge.
   it.each([
     ["Tab", { isComposing: true }, false, "Last"],
     ["Tab", { keyCode: 229 }, false, "Last"],
@@ -387,8 +386,7 @@ describe("Modal focus outside the dialog", () => {
   });
 
   // The trap leaves a composing Tab to the IME, but still records it: should
-  // the browser run it out of the dialog all the same, it is pulled back
-  // (#4012).
+  // the browser run it out of the dialog all the same, it is pulled back.
   it.each([{ isComposing: true }, { keyCode: 229 }])(
     "pulls back a composing Tab at the edge that the browser runs out (%o)",
     async (composing) => {
@@ -675,7 +673,7 @@ describe("Modal focus on controls that cannot take it", () => {
 
   // A control with tabindex -1, as a visually hidden username field or an
   // inactive tab of a roving tabindex, is out of the browser's Tab order, so
-  // the trap never wraps onto it (#4180).
+  // the trap never wraps onto it.
   const minusOne = {
     input: <input aria-label="Minus" tabIndex={-1} readOnly />,
     button: (
@@ -894,7 +892,7 @@ describe("Modal focus on a scroller with no control in it", () => {
   });
 
   // As a browser that does not stop Tab on the body runs past it; one that
-  // takes focus from a script is still the stop it goes to (#3971).
+  // takes focus from a script is still the stop it goes to.
   it("pulls a Shift+Tab the browser runs past a scrolling body, out of the dialog, back to the body", async () => {
     const body = renderDialog(disabledRows, doneButton);
     overflow(body, "y");

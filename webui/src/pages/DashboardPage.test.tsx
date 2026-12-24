@@ -22,7 +22,7 @@ import { serversKey } from "./useCommunityEvents.ts";
 const CID = "c1";
 
 // The dashboard mounts the live community-events WS; back it with the mock so
-// jsdom (which has no WebSocket) does not throw on render.
+// no test opens a real socket.
 let restoreWebSocket: () => void;
 
 const mockApi = vi.hoisted(() => ({
@@ -77,12 +77,12 @@ function server(overrides: Record<string, unknown> = {}) {
 }
 
 // A lifecycle toast's text: the message, named for the server it is about, in
-// either language (#3862).
+// either language.
 function aboutServer(name: string, message: string): string {
   return `${name}: ${message}`;
 }
 
-// The page derives its community from the URL `:cid` (#784), so mount it under a
+// The page derives its community from the URL `:cid`, so mount it under a
 // matching route. Default to the member community; pass another cid to exercise
 // the not-found state for a community outside the caller's membership.
 function renderPage(path = `/communities/${CID}`) {
@@ -134,13 +134,13 @@ describe("DashboardPage list", () => {
     expect(await screen.findByText("survival")).toBeInTheDocument();
     expect(screen.getByText("paper 1.21.6")).toBeInTheDocument();
     expect(screen.getByText(":25565")).toBeInTheDocument();
-    // The worker chip is labelled and the id abbreviated (#644): "worker-a"
-    // shortens to its leading segment.
+    // The worker chip is labelled and the id abbreviated: "worker-a" shortens
+    // to its leading segment.
     expect(
       screen.getByText(`${t("dashboard.col.worker")}: worker`),
     ).toBeInTheDocument();
-    // The state filter is a closed dropdown now (#2239), so only the server
-    // card renders the "running" pill.
+    // The state filter is a closed dropdown, so only the server card renders
+    // the "running" pill.
     expect(screen.getAllByText(t("dashboard.state.running"))).toHaveLength(1);
   });
 
@@ -336,7 +336,7 @@ describe("DashboardPage lifecycle actions", () => {
   });
 
   // The start that accepts the EULA holds the row's controls while in flight,
-  // like any other start (#3929).
+  // like any other start.
   it("holds Start while the start that accepts the EULA is in flight", async () => {
     mockApi.get.mockResolvedValue([
       server({
@@ -381,7 +381,7 @@ describe("DashboardPage lifecycle actions", () => {
 
   // The API's start guard reads the intent and the assignment, never the
   // observed state: under a stopped intent it accepts a start while no Worker
-  // is assigned, and refuses it until the release while one is (#3860).
+  // is assigned, and refuses it until the release while one is.
   it.each(KNOWN)(
     "offers Start under a stopped intent with no Worker assigned at %s (#3860)",
     async (observed) => {
@@ -425,7 +425,7 @@ describe("DashboardPage lifecycle actions", () => {
   );
 
   // A stop's Worker refused the final snapshot and holds the server, with no
-  // bound (#4056): Start's reason says so instead of the release wait (#4057).
+  // bound: Start's reason says so instead of the release wait.
   it.each(["busy", "unavailable"] as const)(
     "names a %s refusal as the held Start's reason (#4057)",
     async (refusal) => {
@@ -448,8 +448,8 @@ describe("DashboardPage lifecycle actions", () => {
     },
   );
 
-  // Its stop while the Worker is gone releases nothing (#4111), so the toast
-  // does not tell it to stop again to release it now (#4057).
+  // Its stop while the Worker is gone releases nothing, so the toast does not
+  // tell it to stop again to release it now.
   it("words a held server's offline stop apart from an undelivered one", async () => {
     mockApi.get.mockResolvedValue([
       server({
@@ -567,8 +567,8 @@ describe("DashboardPage lifecycle actions", () => {
     ).toBeInTheDocument();
   });
 
-  // A symlinked or oversized server.properties (issue #3347): the user is told
-  // to restore a regular file, not left with the generic state-changed toast.
+  // A symlinked or oversized server.properties: the user is told to restore a
+  // regular file, not left with the generic state-changed toast.
   it("surfaces a specific message for a 409 server_properties_unreadable start failure", async () => {
     mockApi.get.mockResolvedValue([
       server({
@@ -640,7 +640,7 @@ describe("DashboardPage lifecycle actions", () => {
 
   // The API refuses both start and restart for a crash under a running intent
   // and the reconciler restarts the server on its own, so only Stop stays
-  // enabled (issue #3419).
+  // enabled.
   it("enables only Stop for a server crashed under a running intent", async () => {
     mockApi.get.mockResolvedValue([
       server({ observed_state: "crashed", desired_state: "running" }),
@@ -663,8 +663,8 @@ describe("DashboardPage lifecycle actions", () => {
   });
 
   // A drained server keeps running under a stopped intent until stopped; the
-  // API's stop converges it now while a Worker is still assigned, and 409s
-  // once none is (issue #3491).
+  // API's stop converges it now while a Worker is still assigned, and 409s once
+  // none is.
   it("enables Stop under a stopped intent exactly while a worker is assigned", async () => {
     mockApi.get.mockResolvedValue([
       server({
@@ -697,8 +697,8 @@ describe("DashboardPage lifecycle actions", () => {
     ).toBeDisabled();
   });
 
-  // The API restarts only under a running intent and refuses a stopped one
-  // (409 invalid_transition) even while the process still runs (issue #3502).
+  // The API restarts only under a running intent and refuses a stopped one (409
+  // invalid_transition) even while the process still runs.
   it("disables Restart under a stopped intent or with no worker, enables it otherwise", async () => {
     mockApi.get.mockResolvedValue([
       server({
@@ -822,7 +822,7 @@ describe("DashboardPage lifecycle actions", () => {
 });
 
 // Several rows can fail at once, so a lifecycle toast names its server, and the
-// same failure collapses only per server (WEBUI_SPEC.md 6.2 / 7.4, #3862).
+// same failure collapses only per server (WEBUI_SPEC.md 6.2 / 7.4).
 describe("DashboardPage lifecycle toasts", () => {
   afterEach(() => {
     act(() => setLanguage("en"));
@@ -1015,9 +1015,9 @@ describe("DashboardPage live status", () => {
     expect(mockApi.get).toHaveBeenCalledTimes(1);
   });
 
-  // The issue #3428 repro: the server is started from another tab, then
-  // crashes. The card learns the new intent from the stream, so it offers the
-  // running/crashed actions without a reload.
+  // The server is started from another tab, then crashes. The card learns the
+  // new intent from the stream, so it offers the running/crashed actions
+  // without a reload.
   it("follows an intent changed elsewhere when the server then crashes", async () => {
     mockApi.get.mockResolvedValue([
       server({ observed_state: "stopped", desired_state: "stopped" }),
@@ -1059,9 +1059,9 @@ describe("DashboardPage live status", () => {
     expect(mockApi.get).toHaveBeenCalledTimes(1);
   });
 
-  // The previous stop still holds its Worker, and the API refuses a start
-  // until the release (409 transition_conflict): Start is disabled and says
-  // why; the release frame frees it without a refetch (#3818).
+  // The previous stop still holds its Worker, and the API refuses a start until
+  // the release (409 transition_conflict): Start is disabled and says why; the
+  // release frame frees it without a refetch.
   it("holds Start with the reason until the release frame frees the Worker", async () => {
     mockApi.get.mockResolvedValue([
       server({
@@ -1115,7 +1115,7 @@ describe("DashboardPage live status", () => {
 
   // A server whose creation has not finished cannot start (409
   // creation_incomplete): Start is disabled and says why, and the frame that
-  // ends the creation frees it without a refetch (#4068).
+  // ends the creation frees it without a refetch.
   it("holds Start with the reason until the creation's end frame frees it", async () => {
     mockApi.get.mockResolvedValue([
       server({
@@ -1159,8 +1159,8 @@ describe("DashboardPage live status", () => {
     expect(mockApi.get).toHaveBeenCalledTimes(1);
   });
 
-  // Another member creates a server and deletes one: the dashboard follows
-  // the community's server set from the stream, without a reload (#3308).
+  // Another member creates a server and deletes one: the dashboard follows the
+  // community's server set from the stream, without a reload.
   it("shows a server created and drops one deleted elsewhere", async () => {
     let listed = [server()];
     mockApi.get.mockImplementation(async () => listed);
@@ -1269,7 +1269,7 @@ describe("DashboardPage view toggle (#541)", () => {
     expect(screen.getAllByText(t("dashboard.state.running"))).toHaveLength(2);
     expect(screen.getAllByText("paper 1.21.6")).toHaveLength(2);
     expect(screen.getAllByText("25565")).toHaveLength(2);
-    // The worker id is abbreviated to its leading segment (#644).
+    // The worker id is abbreviated to its leading segment.
     expect(screen.getAllByText("worker")).toHaveLength(2);
   });
 
@@ -1421,7 +1421,7 @@ describe("DashboardPage filter and sort (#1123)", () => {
   });
 
   // An Enter that confirms an IME conversion is the IME's, so the half-typed
-  // search is not committed to the URL (#4012).
+  // search is not committed to the URL.
   it.each([{ isComposing: true }, { keyCode: 229 }])(
     "leaves a search Enter the IME is composing with to it (%o)",
     async (composing) => {
@@ -1467,8 +1467,8 @@ describe("DashboardPage filter and sort (#1123)", () => {
   });
 
   it("its bucket covers a server in an unknown observed state (#2239)", async () => {
-    // `unknown` folds into the `other` bucket, closing the gap where an unknown
-    // server was hidden by any active filter.
+    // `unknown` folds into the `other` bucket, so an active filter does not
+    // hide an unknown server for good.
     mockApi.get.mockResolvedValue([
       server({ id: "s1", name: "survival", observed_state: "running" }),
       server({ id: "s2", name: "mystery", observed_state: "bogus" }),
@@ -1565,7 +1565,7 @@ describe("DashboardPage filter and sort (#1123)", () => {
         desired_state: "stopped",
       }),
     ]);
-    // `state=starting` is a pre-#2239 raw state name, not a bucket key.
+    // `state=starting` is a raw state name, not a bucket key.
     const { container } = renderPage(`/communities/${CID}?state=starting`);
 
     await screen.findByText("survival");
@@ -1844,9 +1844,9 @@ describe("DashboardPage filter and sort (#1123)", () => {
 
 describe("DashboardPage desired/observed drift (issue #2443)", () => {
   it("marks a drifting row with the same affordance the detail page shows (cards view)", async () => {
-    // The concrete failed-stop case (#2435): desired=stopped is committed while
-    // the process keeps running, so observed=running. The list must surface the
-    // pending intent using the detail page's exact rule + string.
+    // A failed stop: desired=stopped is committed while the process keeps
+    // running, so observed=running. The list must surface the pending intent
+    // using the detail page's rule and string.
     mockApi.get.mockResolvedValue([
       server({ observed_state: "running", desired_state: "stopped" }),
     ]);
@@ -1895,7 +1895,7 @@ describe("DashboardPage desired/observed drift (issue #2443)", () => {
   });
 
   // Until the release the stop is still finishing; the frames carry the
-  // release, so the mark cannot go stale (#3818).
+  // release, so the mark cannot go stale.
   it("marks a row at rest under a stopped intent while the stop still holds the Worker (#3818)", async () => {
     mockApi.get.mockResolvedValue([
       server({
@@ -1911,8 +1911,8 @@ describe("DashboardPage desired/observed drift (issue #2443)", () => {
   });
 
   // A crash the reconciler leaves alone is not converging: nothing acts on it
-  // until the operator stops and starts it (#3281). The detail header uses the
-  // same rule.
+  // until the operator stops and starts it. The detail header uses the same
+  // rule.
   it.each([
     [true, false],
     [false, true],

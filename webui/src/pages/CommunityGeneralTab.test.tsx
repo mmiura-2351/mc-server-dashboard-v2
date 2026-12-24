@@ -38,7 +38,6 @@ vi.mock("../permissions/ActiveCommunityProvider.tsx", () => ({
 }));
 vi.mock("../permissions/useCan.ts", () => ({ useCan: () => mockCan }));
 
-// Spy on the rendered location so we can assert the post-delete navigation.
 let lastPath = "";
 function LocationProbe() {
   lastPath = useLocation().pathname;
@@ -150,7 +149,6 @@ describe("CommunityGeneralTab", () => {
         name: t("communitySettings.general.deleteButton"),
       }),
     );
-    // Typed-confirm uses the community name as the phrase.
     fireEvent.change(screen.getByPlaceholderText("Sakura"), {
       target: { value: "Sakura" },
     });

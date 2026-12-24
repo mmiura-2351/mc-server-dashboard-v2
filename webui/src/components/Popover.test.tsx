@@ -37,7 +37,7 @@ describe("Popover", () => {
     // The panel is a plain content region (a checkbox group in the dashboard
     // filter's use), not a menu/listbox — so the trigger carries no
     // aria-haspopup that would promise one, and leans on aria-expanded +
-    // aria-controls instead (#2668).
+    // aria-controls instead.
     renderPopover();
     const trigger = screen.getByRole("button", { name: "Menu" });
     expect(trigger).not.toHaveAttribute("aria-haspopup");
@@ -87,7 +87,7 @@ describe("Popover", () => {
     expect(trigger).toHaveFocus();
   });
 
-  // An Escape that cancels an IME conversion is the IME's (#3993).
+  // An Escape that cancels an IME conversion is the IME's.
   it.each([{ isComposing: true }, { keyCode: 229 }])(
     "stays open on an Escape the IME is composing with (%o)",
     (composing) => {
@@ -166,9 +166,9 @@ describe("Popover", () => {
   });
 
   it("keeps the panel within the viewport when the trigger sits near the right edge", () => {
-    // Regression (#2239 review): at ~375px the trigger sits at x≈289 and a
-    // 160px left-aligned panel overflowed the right edge by 74px. The offset
-    // shifts it left so its right edge lands within the 8px margin.
+    // In a ~375px viewport the trigger sits at x≈289, and a 160px left-aligned
+    // panel would overflow the right edge by 74px. The offset shifts it left so
+    // its right edge lands within the 8px margin.
     const offset = clampPopoverOffset(289, 160, 375, 8);
     const panelLeft = 289 + offset;
     expect(panelLeft).toBeGreaterThanOrEqual(8);

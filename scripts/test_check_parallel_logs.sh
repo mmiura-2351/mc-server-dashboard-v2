@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 #
 # test_check_parallel_logs.sh: a gate run keeps the previous run's logs, hands
-# its log dir to the api test run (issue #3750), and runs the argon2 canary
-# into it beside the api chain (issue #3748).
+# its log dir to the api test run, and runs the argon2 canary into it beside the
+# api chain.
 #
-# The defect. Each run started with `rm -rf` of its log dir, so re-running a
-# red gate -- the documented response to a flake -- destroyed the failing run's
-# logs before anyone had read them. The gate now moves the last run's logs to
-# `check-logs.prev` (one generation) before it starts a fresh `check-logs`.
+# Re-running a red gate is the documented response to a flake, and must not
+# destroy the failing run's logs before anyone has read them. So the gate moves
+# the last run's logs to `check-logs.prev` (one generation) before it starts a
+# fresh `check-logs`.
 #
 # What is asserted:
 #
@@ -101,7 +101,6 @@ marker_in() {
 	printf '%s' "${line#marker=}"
 }
 
-# ---------------------------------------------------------------------------
 # 1. One generation of previous logs survives a re-run.
 {
 	run_gate first
@@ -123,7 +122,6 @@ marker_in() {
 	fi
 }
 
-# ---------------------------------------------------------------------------
 # 2. The log dir reaches the api test run.
 {
 	exported="$(grep -m 1 '^logdir=' "$logdir/golangci-install.log" 2>/dev/null)" || exported="<no line>"
@@ -147,12 +145,11 @@ marker_in() {
 	esac
 }
 
-# ---------------------------------------------------------------------------
 # 3. A failed rotation step stops the run. check-logs.prev holds a read-only
 #    dir with a file in it, so it cannot be removed but would still take a
 #    move into it. Needs a non-root user: root can delete from a read-only dir.
 #    The stub passes every target here, so a run that went on past the failed
-#    rotation would pass: only the rotation can fail it (#3774).
+#    rotation would pass: only the rotation can fail it.
 if [ "$(id -u)" -eq 0 ]; then
 	echo "  SKIP: the failed-rotation case needs a non-root user"
 else
@@ -178,7 +175,6 @@ else
 	fi
 fi
 
-# ---------------------------------------------------------------------------
 # 4. A run killed between the move and the mkdir loses nothing on the next run.
 {
 	rm -rf "$logdir.prev"
@@ -194,7 +190,6 @@ fi
 	fi
 }
 
-# ---------------------------------------------------------------------------
 # 5. The argon2 canary runs beside the api chain, and stops on every way out.
 canary_worktree="$(mktemp -d)"
 canary_stub="$(mktemp -d)"
@@ -206,10 +201,10 @@ hits_dir="$canary_worktree/.git/argon2-canary-hits"
 
 # The ceiling of every wait in these runs for something a correct run does --
 # its canary starting, the run reaching api-test, the run ending -- in polls of
-# 0.1 s: 120 s, as in test_check_parallel_lock.sh (#3788), the bound the Worker
-# tests give a wait on filesystem work (#3637). It only keeps a run that never
-# does it from hanging the gate this suite runs in, so it must never be what a
-# slow run loses to (#3833): every step of a run execs from the disk and writes
+# 0.1 s: 120 s, as in test_check_parallel_lock.sh, the bound the Worker tests
+# give a wait on filesystem work. It only keeps a run that never does it from
+# hanging the gate this suite runs in, so it must never be what a slow run loses
+# to: every step of a run execs from the disk and writes
 # to the suite's temp dir, and under IO load each can take seconds. No wait here
 # asserts how soon. A passing run pays none of it, and a wait stops once its
 # run has ended, so a red pays it only for a run that is still there and never
@@ -239,18 +234,18 @@ canary_expired="$canary_stub/canary-start-expired"
 # ignores), with the error still last.
 #
 # Its TERM trap writes the stopped line and .stopped first, and only then
-# pauses 0.3 s before it exits (#3858). The gate kills a canary 5 s after its
-# SIGTERM, and at nice 19 on a loaded host each process the stand-in starts
-# waits for the CPU, so a trap that started one before its writes could lose
-# them to that bound on a correct gate. Before the writes there is usually only
-# the rest of one idle `sleep 0.1`, which bash finishes before it runs the trap;
-# a TERM that lands just before the next one is forked waits for all of it. So
-# the writes still depend on that bound, but far less. The pause is for a gate
-# that sends the SIGTERM but does not wait: that run ends with the canary still
-# there. A bound that runs out during the pause costs nothing the suite can see,
-# since the writes are done by then. The trap ignores any further TERM first:
-# the gate's INT/TERM path sends two, and a trap re-entered during the pause
-# would write a second stopped line and pause again.
+# pauses 0.3 s before it exits. The gate kills a canary 5 s after its SIGTERM,
+# and at nice 19 on a loaded host each process the stand-in starts waits for the
+# CPU, so a trap that started one before its writes could lose them to that
+# bound on a correct gate. Before the writes there is usually only the rest of
+# one idle `sleep 0.1`, which bash finishes before it runs the trap; a TERM that
+# lands just before the next one is forked waits for all of it. So the writes
+# still depend on that bound, but far less. The pause is for a gate that sends
+# the SIGTERM but does not wait: that run ends with the canary still there. A
+# bound that runs out during the pause costs nothing the suite can see, since
+# the writes are done by then. The trap ignores any further TERM first: the
+# gate's INT/TERM path sends two, and a trap re-entered during the pause would
+# write a second stopped line and pause again.
 #
 # Like the real one, it stops once the pid it was given as --parent is no
 # longer its parent, so a gate that dies without stopping it -- one killed at
@@ -573,7 +568,6 @@ check_canary() {
 		fail_test "a canary did not start within $((stub_ceiling / 10)) s (run, target): $(cat "$canary_expired")"
 }
 
-# ---------------------------------------------------------------------------
 echo
 echo "Results: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

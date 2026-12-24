@@ -11,14 +11,15 @@ import { type TranslationKey, t } from "../i18n/index.ts";
 import { LANDING_PATH } from "../routes.ts";
 
 // Register page (WEBUI_SPEC.md 6.1). Posts to /users; on success it signs the
-// new user in directly by logging in with the just-entered credentials, adopting
-// the token through the session layer, and landing on the dashboard (#537). If
-// that auto-login step fails (e.g. a registration-policy race), it falls back to
-// the route-to-login-with-notice path so the user can sign in manually with no
-// scary error. The server is authoritative on password strength; the client only
-// mirrors the FR-AUTH-4 hints to catch the obvious cases before a round-trip. 422
-// reason codes surface inline against the relevant field; other failures
-// (registration closed / throttled / unexpected) go to a toast.
+// new user in directly by logging in with the just-entered credentials,
+// adopting the token through the session layer, and landing on the dashboard.
+// If that auto-login step fails, it falls back to the
+// route-to-login-with-notice path so the user can sign in manually with no
+// scary error. The server is authoritative on password strength; the client
+// only mirrors the FR-AUTH-4 hints to catch the obvious cases before a
+// round-trip. The 409 and 422 reason codes surface inline against the relevant
+// field; other failures (registration closed / throttled / unexpected) go to a
+// toast.
 
 const MIN_PASSWORD_LENGTH = 12;
 
@@ -54,9 +55,9 @@ function fieldForReason(reason: string): keyof FieldErrors {
 }
 
 // The reachable structural-422 path here: a value past its Pydantic
-// `max_length` clears localValidate and is rejected server-side (#410). The
-// fields map 1:1 to the form, so the shared `fieldErrorsFromValidation` util
-// keys directly off them.
+// `max_length` clears localValidate and is rejected server-side. The fields map
+// 1:1 to the form, so the shared `fieldErrorsFromValidation` util keys directly
+// off them.
 const VALIDATION_FIELDS = ["username", "email", "password"] as const;
 
 // Client-side mirror of the required fields and the FR-AUTH-4 hints; the server
@@ -112,10 +113,10 @@ export function RegisterPage() {
       await api.post("/api/users", {
         body: JSON.stringify({ username, email, password }),
       });
-      // Sign the new user in directly with the just-entered credentials (#537),
+      // Sign the new user in directly with the just-entered credentials,
       // reusing the same /auth/login + session-adopt path the login page takes.
-      // If this step fails (e.g. a registration-policy race), fall back to the
-      // route-to-login-with-notice path so the user can sign in manually.
+      // If this step fails, fall back to the route-to-login-with-notice path so
+      // the user can sign in manually.
       try {
         const accessToken = accessTokenFromBody(
           await api.post("/api/auth/login", {
@@ -123,7 +124,7 @@ export function RegisterPage() {
           }),
         );
         if (accessToken === null) {
-          // A 200 without a usable token (#3418) takes the fallback below.
+          // A 200 without a usable token takes the fallback below.
           throw new Error("login response carried no access token");
         }
         signIn(accessToken);

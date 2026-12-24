@@ -1,33 +1,14 @@
 /**
- * Files tab — two-pane browser + viewer/editor and basic file operations
- * (WEBUI_SPEC.md 6.6).
- *
- * Left pane: a directory listing (entries + a `truncated` notice when the
- * Worker clipped the live listing) with path breadcrumbs. Right pane: a viewer,
- * which downloads and deletes the open file. A text file opens in an editor
- * whose Save issues a versioned base64 `PUT`; a binary file has no editor or
- * preview. Operations: upload, mkdir, rename, delete
- * (a plain confirm, with nothing to type), download (a file reuses the
- * authenticated helper in api/download.ts; a directory is saved from a minted
- * grant URL — #2354).
+ * Files tab: two-pane browser and viewer/editor, and the basic file operations
+ * (docs/ui/WEBUI_SPEC.md Section 6.6).
  *
  * Permission gating mirrors the API route gates (servers/api/files.py):
  * `file:read` browses/views/downloads/searches, `file:edit` writes/uploads/
  * mkdir/rename/deletes, `file:history` lists versions, `file:rollback` reverts.
- * A 403 routes through onForbidden; other errors use the feature-local toast
- * presentation contract. `content_dir_protected` instead changes the visible
- * notice and remains local control flow.
  *
  * The typed JSON client has no query-param helper, so the file routes' `?path=`
  * / `?list=` / `?extract=` are appended to the interpolated path as a string and
- * cast to the path type at the call site — the same escape hatch the lifecycle
- * controls use for `?force=`.
- *
- * Search (#451) posts a `{query, by, max_results}` body to `files/search` and
- * renders the matched paths as buttons that open the hit in the viewer (and
- * point the browser at its parent directory). The viewer's History drawer reads
- * `files/history` (a bounded version ring — see the retention hint) and rolls a
- * file back via `files/rollback`, refreshing both the content and the list.
+ * cast to the path type at the call site.
  */
 
 import {
@@ -177,8 +158,7 @@ function joinPath(dir: string, name: string): string {
 
 /**
  * The name a downloaded entry is saved under. The API streams a directory as a
- * ZIP archive, so its saved name carries the `.zip` suffix the bare entry name
- * lacks (issue #2018).
+ * ZIP archive, so its saved name carries the `.zip` suffix.
  */
 function downloadName(name: string, isDir: boolean): string {
   return isDir ? `${name}.zip` : name;
@@ -186,18 +166,18 @@ function downloadName(name: string, isDir: boolean): string {
 
 /**
  * Save the directory at `path` as `filename` by minting a self-authenticating
- * URL and handing it to the browser (issue #2354).
+ * URL and handing it to the browser.
  *
  * The API builds a directory's zip incrementally, so the response declares no
- * `Content-Length` and buffering it into a Blob just to attach the Bearer header
- * aborts past {@link MAX_DOWNLOAD_BYTES} — precisely what a multi-GB `world`
- * hit (#2027). A grant lives ~30 s, so minting and clicking are one step: never
- * minted on render, on selection, or cached.
+ * `Content-Length`, and buffering it into a Blob to attach the Bearer header
+ * would abort past {@link MAX_DOWNLOAD_BYTES}. A grant lives 30 s by default,
+ * so minting and clicking are one step: never minted on render, on selection,
+ * or cached.
  *
- * Single files deliberately stay on {@link downloadFile}: the API declares their
- * `Content-Length` whenever the size resolves, so an oversize one is rejected
+ * Single files stay on {@link downloadFile}: the API declares their
+ * `Content-Length` when it knows the size, so an oversize one is rejected
  * before a byte is read and toasts the size. The anchor path has no such
- * pre-flight — it would save the error document under the intended filename.
+ * pre-flight: it would save the error document under the intended filename.
  */
 async function saveDirViaGrant(
   communityId: string,
@@ -230,17 +210,15 @@ function breadcrumbs(path: string): { name: string; path: string }[] {
 }
 
 /**
- * Hands out the abort signal for a component's next file download
- * (issue #1728). Starting a new download aborts the previous in-flight one,
- * and unmounting the owning component aborts whatever is still running, so a
- * download never outlives its view. Callers swallow the resulting AbortError
- * via {@link isAbortError} — an intentional cancel is not a user-visible
+ * Hands out the abort signal for a component's next file download. Starting a
+ * new download aborts the one in flight, and unmounting the owning component
+ * aborts whatever is still running. Callers swallow the resulting AbortError
+ * via {@link isAbortError}: an intentional cancel is not a user-visible
  * failure.
  *
- * Supersede-on-new fits views where a new request means "the same download
- * again" (the Viewer's single file, the Toolbar's single selection). Where
- * concurrent downloads of different files are legitimate, use
- * {@link useDownloadSignals} instead.
+ * Fits views where a new request replaces the last (the Viewer's single file,
+ * the Toolbar's bulk download). Where concurrent downloads of different files
+ * are legitimate, use {@link useDownloadSignals}.
  */
 function useDownloadSignal(): () => AbortSignal {
   const controller = useRef<AbortController | null>(null);
@@ -259,11 +237,9 @@ function useDownloadSignal(): () => AbortSignal {
 
 /**
  * Per-download variant of {@link useDownloadSignal}: every call hands out an
- * independent signal, and only unmounting the owning component aborts the
- * ones still in flight. Used by the Listing's row downloads, where starting a
- * second download must not cancel the first (PR #1778 review). Aborting an
- * already-settled controller at unmount is a no-op, so spent entries are
- * harmless.
+ * independent signal, and only unmounting the owning component aborts the ones
+ * still in flight. Used by the Listing's row downloads, where starting a second
+ * download must not cancel the first.
  */
 function useDownloadSignals(): () => AbortSignal {
   const controllers = useRef<AbortController[]>([]);
@@ -283,10 +259,9 @@ function useDownloadSignals(): () => AbortSignal {
 }
 
 /**
- * Recursively read all files from a dropped directory entry.
- *
- * `readEntries()` may not return all entries in a single call (browser-imposed
- * batch limit), so we loop until it returns an empty array.
+ * Recursively read all files from a dropped directory entry. `readEntries()`
+ * may return only a batch of the entries (a browser limit), so it is called
+ * until it returns none.
  */
 async function readAllFiles(
   entry: FileSystemDirectoryEntry,
@@ -342,9 +317,8 @@ export function ServerFilesTab({
   communityId: string;
   can: Can;
   /**
-   * Aggregate cap for a multi-file bulk download's running byte total. Injected
-   * only by tests so they can trip the guard on a few small blobs instead of
-   * allocating half a gigabyte (#2063); production always uses the default.
+   * Cap on a multi-file bulk download's running byte total. Only tests pass it,
+   * to trip the guard on a few small blobs.
    */
   maxBulkDownloadBytes?: number;
 }) {
@@ -361,21 +335,21 @@ export function ServerFilesTab({
   );
   const notAtRest = writeRefusal === "not_at_rest";
   // A stop holds its Worker until the final snapshot settles, and the API
-  // refuses every write until the release (409 server_assigned, #3998), while
-  // it still serves the reads: the writes are held, the downloads stay.
+  // refuses every write until the release (409 server_assigned), while it still
+  // serves the reads: the writes are held, the downloads stay.
   const held = writeRefusal === "server_assigned";
-  // Named by the Worker's refusal of the final snapshot, if any (#4057).
+  // Named by the Worker's refusal of the final snapshot, if any.
   const heldReason = serverAssignedKey(
     finalSnapshotRefusal(server.final_snapshot_refusal),
   );
 
-  // URL-driven file browser state: `?dir=` and `?file=` query params sync with
-  // the browser history so back/forward restore the prior view (#1484).
+  // `?dir=` and `?file=` follow the view, so the browser's Back and Forward
+  // restore the prior one.
   const [urlParams, setUrlParams] = useFileBrowserParams();
 
-  // Current directory rel-path ("" is the working-set root) and the open file,
-  // tracked through a navigation history stack (issue #1475). The initial state
-  // is seeded from the URL so refreshing / deep-linking restores the view.
+  // The current directory's rel-path ("" is the working-set root) and the open
+  // file, on a navigation history stack seeded from the URL, so a refresh or a
+  // deep link restores the view.
   const {
     current: nav,
     navigate: navNavigate,
@@ -388,12 +362,9 @@ export function ServerFilesTab({
   const dir = nav.dir;
   const openFile = nav.openFile;
 
-  // Sync between the internal nav stack and URL query params (#1484). All
-  // internal navigation goes through the wrapped helpers below, which push the
-  // URL synchronously — no effect-based nav→URL sync needed.
-  //
-  // For browser back/forward, React Router's location changes are detected via
-  // a useEffect on `urlParams`, which compares the URL with the view (#4508).
+  // In-app navigation sets the URL itself, in the same step as the view. The
+  // browser's Back and Forward come in through the effect on `urlParams` below,
+  // which compares the URL with the view.
   const navRef = useRef(nav);
   navRef.current = nav;
 
@@ -408,28 +379,24 @@ export function ServerFilesTab({
   const goBack = useCallback(() => {
     if (!canGoBack) return;
     const target = navGoBack();
-    // In-app back: replace the URL (the browser history already has this
-    // state from the original navigation push).
+    // Replace the URL rather than push: the navigation back to this view is no
+    // new history entry.
     setUrlParams(target.dir, target.openFile, { replace: true });
   }, [canGoBack, navGoBack, setUrlParams]);
   const goForward = useCallback(() => {
     if (!canGoForward) return;
     const target = navGoForward();
-    // In-app forward: replace the URL (same reason as goBack above).
     setUrlParams(target.dir, target.openFile, { replace: true });
   }, [canGoForward, navGoForward, setUrlParams]);
 
-  // URL → nav state: browser back/forward changed the URL externally. It runs
-  // only when the URL changes: the router renders a pushed location after the
-  // view it was pushed for, so our own pushes (navigate/goBack/goForward
-  // above, the step-up below) arrive already showing the view, and pass.
-  // Uses `jumpTo` (not `navNavigate`) so the external change replaces the
-  // current entry instead of pushing, which would corrupt the internal
-  // back/forward stack.
+  // The browser's Back or Forward changed the URL. The effect runs only when
+  // the URL changes: the router renders a pushed location after the view it was
+  // pushed for, so the tab's own changes arrive already showing the view, and
+  // pass. It uses `jumpTo` rather than `navNavigate`, which would push an entry
+  // and drop the in-app forward ones.
   //
-  // When the user has unsaved edits, browser back/forward is intercepted:
-  // restore the URL (so the browser's address bar stays correct) and show
-  // the discard confirmation dialog instead of navigating immediately.
+  // With unsaved edits it restores the URL and shows the discard confirmation
+  // instead of navigating.
   const [hasDraft, setHasDraft] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   type PendingAction =
@@ -449,8 +416,6 @@ export function ServerFilesTab({
     if (urlParams.dir === dir && urlParams.file === openFile) return;
     const next: NavState = { dir: urlParams.dir, openFile: urlParams.file };
     if (hasDraftRef.current) {
-      // Unsaved changes — block the external navigation. Restore the URL to
-      // the current internal state and show the discard confirmation instead.
       const loc = window.location;
       const params = new URLSearchParams(loc.search);
       if (dir === "") {
@@ -475,7 +440,6 @@ export function ServerFilesTab({
     jumpTo(next);
   }, [urlParams.dir, urlParams.file, jumpTo, routerNavigate]);
 
-  // Gate in-app navigation: check hasDraft before navigating.
   const guardedNavigate = useCallback(
     (next: NavState) => {
       if (hasDraft && (next.dir !== dir || next.openFile !== openFile)) {
@@ -507,9 +471,8 @@ export function ServerFilesTab({
   }, [hasDraft, goForward]);
 
   // Close the open file. Behind a draft, Discard closes it in the folder the
-  // tab shows then, not the one it showed when asked: a step-up out of a
-  // folder a change emptied moves the tab while the prompt is open (#4714,
-  // #4717).
+  // tab shows then, not the one it showed when asked: a step-up out of a folder
+  // a change emptied moves the tab while the prompt is open.
   const guardedClose = useCallback(() => {
     if (hasDraft) {
       pendingActionRef.current = { type: "close" };
@@ -546,7 +509,8 @@ export function ServerFilesTab({
     pendingActionRef.current = null;
   }, []);
 
-  // beforeunload: browser tab close / refresh / full-page navigation.
+  // A tab close, a refresh or a full-page navigation asks before it drops a
+  // draft.
   useEffect(() => {
     if (!hasDraft) return;
     const handler = (e: BeforeUnloadEvent) => {
@@ -558,13 +522,11 @@ export function ServerFilesTab({
 
   const [contentDirNotice, setContentDirNotice] = useState(false);
 
-  // Multi-select: track selected file paths and the last-clicked index for
-  // shift-click range selection. Selection clears on directory change.
+  // The selected file paths and the last-clicked index, for shift-click ranges.
+  // The selection clears on a directory change.
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const lastClickedIdx = useRef<number | null>(null);
 
-  // Track the previous dir to clear selection when it changes (including
-  // back/forward navigation).
   const prevDirRef = useRef(dir);
   useEffect(() => {
     if (prevDirRef.current !== dir) {
@@ -574,9 +536,8 @@ export function ServerFilesTab({
     }
   }, [dir]);
 
-  // Reset hasDraft when the open file changes or becomes null (e.g. the
-  // Viewer unmounts after a delete/rename closes it). Without this, a
-  // stale hasDraft=true would block subsequent navigation.
+  // Reset hasDraft when the open file changes or closes: a stale `true` would
+  // block later navigation.
   const prevOpenFileRef = useRef(openFile);
   useEffect(() => {
     if (prevOpenFileRef.current !== openFile) {
@@ -585,7 +546,6 @@ export function ServerFilesTab({
     }
   }, [openFile]);
 
-  /** Navigate to a new directory, pushing it onto the history stack. */
   const navigateDir = (next: string) => {
     guardedNavigate({ dir: next, openFile: null });
   };
@@ -619,14 +579,12 @@ export function ServerFilesTab({
   });
   const listingState = classifyQueryResult(listing);
 
-  // On the object backend a folder exists only while it holds a file, so the
-  // delete or move of its last one removes it, and a parent that held only it
-  // (docs/app/STORAGE.md Section 3.4). Its listing then answers 404, and the
-  // failed refetch keeps the old listing on screen (#4271). Step up instead,
-  // like in-app Back: no new history entry, and the URL is replaced. Each
-  // parent that is gone too answers 404 in turn, until one lists. The root
-  // always lists. A 404 still held from an earlier fetch waits for the
-  // current one.
+  // On the object backend a folder made only by its files goes with the last of
+  // them, and so does a parent that held only it (docs/app/STORAGE.md Section
+  // 3.4). Its listing then answers 404, and the failed refetch keeps the old
+  // listing on screen. Step up instead, with no new history entry. Each parent
+  // that is gone too answers 404 in turn, until one lists or the tab is at the
+  // root. A 404 still held from an earlier fetch waits for the current one.
   const listingGone =
     dir !== "" &&
     !listing.isFetching &&
@@ -643,10 +601,9 @@ export function ServerFilesTab({
     queryClient.invalidateQueries({ queryKey: listKey });
 
   // A delete, rename or rollback the store stopped answering during may have
-  // landed in part or in full (#3317): say so, fetch the listing again, and
-  // run `refresh`, which updates the rest of the tab as the change's success
-  // would, so the tab shows what stands. Any other failure is the tab's usual
-  // toast.
+  // landed in part or in full: say so, fetch the listing again, and run
+  // `refresh`, which updates the rest of the tab as the change's success would,
+  // so the tab shows what stands. Any other failure is the tab's usual toast.
   const onChangeError = (error: unknown, refresh?: () => void) => {
     const presentation = fileChangeErrorPresentation(error);
     if (presentation === undefined) {
@@ -659,17 +616,17 @@ export function ServerFilesTab({
   };
 
   // What a delete, rename or move took since the last search, left out of its
-  // hits: such a hit would only open a missing file.
+  // hits.
   const [deletedHits, setDeletedHits] = useState<string[]>([]);
 
   // A delete, rename or move took `paths` away. What is one of them, or lies
-  // inside one, leaves the search hits until the next search and the
-  // selection, and the open file closes. Through guardedClose, so an unsaved
-  // draft asks first; a change to another file leaves it open (#4490).
+  // inside one, leaves the search hits until the next search and the selection,
+  // and the open file closes, through guardedClose, so an unsaved draft asks
+  // first.
+  //
   // A change finishes renders after it began, and the user may have opened
-  // another file, typed a draft or entered another folder meanwhile. Its
-  // caller holds the closure of the render it began in, so this reads the
-  // latest render's state through a ref (#4492).
+  // another file, typed a draft or entered another folder meanwhile, so this
+  // reads the latest render's state through a ref.
   const onTakenRef = useRef((_paths: string[]) => {});
   onTakenRef.current = (paths: string[]) => {
     setDeletedHits((hits) => [...hits, ...paths]);
@@ -684,11 +641,11 @@ export function ServerFilesTab({
 
   const serverId = server.id;
 
-  // Upload state lifted so the drop zone and context menu can share it.
   const progress = useUploadProgress();
   const [uploadPreparing, setUploadPreparing] = useState(false);
 
-  // Overwrite confirmation dialog state — promise-based so callers can await.
+  // The open overwrite prompt, with the resolver of the promise its caller
+  // awaits.
   const [overwritePrompt, setOverwritePrompt] = useState<{
     fileName: string;
     showApplyAll: boolean;
@@ -727,17 +684,15 @@ export function ServerFilesTab({
     },
   });
 
-  /** Move files via POST /files/rename. Handles multi-select. */
   const moveFiles = async (paths: string[], destDir: string) => {
     let movedAny = false;
-    // Moved, or may have been (#3317): the open file closes if among them.
+    // Moved, or may have been: the open file closes if among them.
     const taken: string[] = [];
     for (const from of paths) {
       const name = from.split("/").at(-1) ?? from;
       const to = destDir === "" ? name : `${destDir}/${name}`;
-      // Skip no-op moves: dropping onto the item's current parent (from === to)
-      // or dropping a folder onto itself, where the drop target IS the dragged
-      // folder (from === destDir). Both avoid a doomed API call and toast (#1470).
+      // Skip an item dropped on its current parent, which would move it onto
+      // itself, and a folder dropped on itself, which the API refuses.
       if (from === to || from === destDir) continue;
       try {
         await api.post(
@@ -772,8 +727,8 @@ export function ServerFilesTab({
     onTaken(taken);
   };
 
-  // Stable refs for callbacks used in onDrop to avoid re-creating the handler
-  // on every render (onError/refetchList are not wrapped in useCallback).
+  // Refs, so that a render's new onError and refetchList do not re-create the
+  // onDrop handler.
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
   const refetchListRef = useRef(refetchList);
@@ -781,7 +736,6 @@ export function ServerFilesTab({
   const listingDataRef = useRef(listing.data);
   listingDataRef.current = listing.data;
 
-  // Drag-and-drop state for the file-tree drop zone.
   const dragCounter = useRef(0);
   const [dragOver, setDragOver] = useState(false);
   const dropEnabled = canEdit && !notAtRest && !held;
@@ -824,24 +778,20 @@ export function ServerFilesTab({
       dragCounter.current = 0;
       setDragOver(false);
       if (!dropEnabled) return;
-      // Ignore internal file-move drags — those are handled by folder/crumb targets.
+      // An internal move drag is handled by the folder and crumb targets.
       if (e.dataTransfer.types.includes("application/x-file-move")) return;
 
-      // ── Phase 1: synchronous — collect from DataTransfer BEFORE any yield ──
-      // The browser clears DataTransfer after the synchronous event handler
-      // completes, so all access to e.dataTransfer.items / .files must happen
-      // before the first await. FileSystemDirectoryEntry objects obtained via
-      // webkitGetAsEntry() survive beyond the event — they are independent DOM
-      // objects and can be read asynchronously later.
+      // The browser clears the DataTransfer once the synchronous event handler
+      // returns, so every access to it must come before the first await. A
+      // FileSystemDirectoryEntry from webkitGetAsEntry() outlives the event.
       const droppedFiles: File[] = [];
       const droppedDirs: FileSystemDirectoryEntry[] = [];
 
       if (e.dataTransfer.items) {
         for (const item of e.dataTransfer.items) {
           if (item.kind !== "file") continue;
-          // getAsFile() must be called BEFORE webkitGetAsEntry() — some
-          // browsers (Chrome) "consume" the DataTransferItem when
-          // webkitGetAsEntry() is called, causing getAsFile() to return null.
+          // getAsFile() before webkitGetAsEntry(): in some browsers (Chrome) it
+          // returns null after it.
           const file = item.getAsFile();
           const entry = item.webkitGetAsEntry?.();
           if (entry?.isDirectory) {
@@ -856,29 +806,23 @@ export function ServerFilesTab({
 
       if (droppedFiles.length === 0 && droppedDirs.length === 0) return;
 
-      // Snapshot the current listing entries BEFORE any async yield. The ref
-      // is updated on every render, so an intervening re-render (e.g. from a
-      // React Query background refetch triggered by window-focus) could clear
-      // it before the overwrite check runs.
+      // The listing's entries as the drop saw them. The ref follows every
+      // render, so a background refetch during an await below could change them
+      // before the overwrite check runs.
       const listingEntries = listingDataRef.current?.entries ?? [];
 
-      // ── Phase 2: async — safe to yield now ──
-      // Show immediate feedback before the potentially slow preparation phase.
+      // Show the preparing line before the potentially slow reading of folders.
       setUploadPreparing(true);
       await new Promise((resolve) => setTimeout(resolve, 0));
 
-      // Collect files to upload, resolving directories recursively.
-      // `let` because the folder-level overwrite check may filter entries.
       let filesToUpload: Array<{ file: File; targetDir: string }> = [];
       const hasDirectories = droppedDirs.length > 0;
 
       try {
-        // Add regular files collected synchronously.
         for (const file of droppedFiles) {
           filesToUpload.push({ file, targetDir: dir });
         }
 
-        // Recursively read directory contents from saved entries.
         for (const dirEntry of droppedDirs) {
           const dirFiles = await readAllFiles(dirEntry, dirEntry.name);
           for (const { file, relativeDirPath } of dirFiles) {
@@ -893,7 +837,6 @@ export function ServerFilesTab({
           return;
         }
 
-        // Create necessary directories first.
         if (hasDirectories) {
           const uniqueDirs = [
             ...new Set(filesToUpload.map((f) => f.targetDir)),
@@ -908,7 +851,8 @@ export function ServerFilesTab({
                 )}?path=${encodeURIComponent(dirPath)}` as never,
               );
             } catch {
-              // Directory may already exist — ignore errors.
+              // An existing folder is no error here. A failure that matters
+              // fails the uploads into the folder too, and they report it.
             }
           }
         }
@@ -918,9 +862,8 @@ export function ServerFilesTab({
         return;
       }
 
-      // ── Folder-level overwrite check ──
-      // When a dropped folder name matches an existing directory in the
-      // current listing, warn the user that files inside will be merged.
+      // A dropped folder with the name of one in the current listing asks
+      // before its files are merged into it.
       if (droppedDirs.length > 0) {
         const existingDirNames = new Set(
           listingEntries
@@ -968,12 +911,9 @@ export function ServerFilesTab({
         }
       }
 
-      // ── Overwrite check for files landing in the current directory ──
-      // Only check files targeting the currently listed directory, since we
-      // have listing data for it. Subdirectory uploads (from folder drops)
-      // are not checked — they typically create new directories.
-      // Uses `listingEntries` (snapshotted before the first yield) instead of
-      // reading the ref here, which could be stale after intervening renders.
+      // Ask about each file that lands in the current directory over one of its
+      // name. Files inside a dropped folder are not checked one by one: the
+      // check above asks about the folder as a whole.
       const existingNames = new Set(
         listingEntries.filter((e) => e.kind !== "directory").map((e) => e.name),
       );
@@ -1005,7 +945,7 @@ export function ServerFilesTab({
               });
             });
             setOverwritePrompt(null);
-            // Yield so React commits the dialog dismissal.
+            // Yield so React commits the dialog's dismissal.
             await new Promise((r) => setTimeout(r, 0));
 
             if (action === "cancel") return;
@@ -1033,29 +973,25 @@ export function ServerFilesTab({
         return;
       }
 
-      // Transition from preparing indicator to progress bar. The bar offers
-      // Cancel until loaded reaches total, and Cancel here also stops the files
-      // not yet sent, so the batch reaches its total only once the last
-      // request's body is sent (#5009). A sent request counts its own total,
-      // form encoding included; a file not yet sent counts its size plus one
-      // byte for the encoding its request has not reported yet.
+      // The bar offers Cancel until loaded reaches total, and Cancel here also
+      // stops the files not yet sent, so the batch must reach its total only
+      // once the last request's body is sent. A sent request counts its own
+      // total, form encoding included; a file not yet sent counts its size plus
+      // one byte for the encoding its request has not reported yet.
       let unsentBytes = approvedFiles.reduce(
         (sum, { file }) => sum + file.size + 1,
         0,
       );
       setUploadPreparing(false);
       const signal = progress.start(unsentBytes);
-      // Yield to the renderer so React commits the progress-bar state before
-      // the upload loop monopolises the main thread.
+      // Yield so React commits the progress bar before the uploads start.
       await new Promise((resolve) => setTimeout(resolve, 0));
 
-      // Upload the files one request at a time, tracking aggregate progress
-      // across the batch. An error answer stops the files after it. Cancel
+      // One request at a time. A failed one stops the files after it. Cancel
       // stops the request still sending its body and the files not yet sent,
-      // but a request whose body is sent is stored by the API anyway (#5009),
-      // so the drop waits for its answer. Either way the drop ends as it does
-      // on success: the list is fetched once the last request is answered
-      // (#5021, #5022).
+      // but the API carries out a request whose body is sent, so the drop waits
+      // for its answer. However the drop ends, the list is fetched if any file
+      // was stored.
       let uploaded = 0;
       const total = approvedFiles.length;
       let cumulativeLoaded = 0;
@@ -1116,10 +1052,9 @@ export function ServerFilesTab({
     [dropEnabled, dir, communityId, serverId, showToast, progress],
   );
 
-  // Fallback: any drop anywhere on the document (including outside our zone)
-  // or a drag cancellation should reset the overlay. The `dragleave` approach
-  // with `relatedTarget === null` was unreliable and could leave the overlay
-  // stuck on repeated folder drags.
+  // A drop anywhere on the document, or a drag that ends, also resets the
+  // overlay, which the zone's count of dragenter and dragleave events could
+  // otherwise leave stuck.
   useEffect(() => {
     const resetDrag = () => {
       dragCounter.current = 0;
@@ -1133,15 +1068,12 @@ export function ServerFilesTab({
     };
   }, []);
 
-  // Internal clipboard for copy/paste (issue #1465). Stores full relative
-  // paths of copied files. Persists across directory changes.
+  // The paths of the copied files. They outlive a directory change.
   const [clipboard, setClipboard] = useState<string[]>([]);
 
-  // Keyboard-triggered delete/rename (issue #1465). These are separate from
-  // the inline button flows in Listing so the parent can drive them from
-  // keydown without refactoring Listing's internal state. Each holds the
-  // paths it acts on from the key press, so a Back or Forward while its
-  // dialog is open, which clears the selection, does not change them.
+  // The delete and rename the keys open. Each holds the paths it acts on from
+  // the key press, so a Back or Forward while its dialog is open, which can
+  // clear the selection, does not change them.
   const [kbDeleting, setKbDeleting] = useState<string[] | null>(null);
   const [kbRenaming, setKbRenaming] = useState<string | null>(null);
 
@@ -1210,7 +1142,6 @@ export function ServerFilesTab({
     let pasted = 0;
     for (const srcPath of clipboard) {
       const name = srcPath.split("/").at(-1) ?? srcPath;
-      // Overwrite confirmation — same check as the context-menu upload path.
       if (existingNames.has(name)) {
         const { action } = await new Promise<{
           action: "overwrite" | "skip" | "cancel";
@@ -1269,19 +1200,17 @@ export function ServerFilesTab({
     }
   };
 
-  // Keyboard shortcuts: Delete/Backspace, F2, Ctrl+A, Escape, Ctrl+C, Ctrl+V, arrows.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       // While a modal is open, its keys are the dialog's, not the listing's
-      // behind it (#3920). A key the IME is composing with is the IME's
-      // (#3993).
+      // behind it. A key the IME is composing with is the IME's.
       if (topmostDialog() !== null || isComposing(e)) {
         return;
       }
-      // Skip when a text field / textarea / contenteditable is focused — the
-      // user is typing, not issuing a file command. A checkbox or another
-      // control lets the keys through: a click on a row's checkbox focuses
-      // it, and the keys act on the selection it just made (#4785).
+      // Skip when a text field is focused: the user is typing, not issuing a
+      // file command. A checkbox or another control lets the keys through: a
+      // click on a row's checkbox focuses it, and the keys act on the selection
+      // it just made.
       const target = e.target as HTMLElement;
       if (
         (target instanceof HTMLInputElement &&
@@ -1292,8 +1221,8 @@ export function ServerFilesTab({
         return;
       }
       // Nor while the context menu or the stop menu is open: its keys are the
-      // menu's (#3971). Only these two count, so no other menu in the page
-      // can switch the shortcuts off.
+      // menu's. Only these two count, so no other menu in the page can switch
+      // the shortcuts off.
       if (document.querySelector(".file-context-menu, .stop-menu") !== null) {
         return;
       }
@@ -1369,8 +1298,7 @@ export function ServerFilesTab({
       }
 
       if (e.key === "Escape") {
-        // An Escape a menu already handled keeps the selection (#3920,
-        // #3971).
+        // An Escape a menu already handled keeps the selection.
         if (selected.size > 0 && !e.defaultPrevented) {
           setSelected(new Set());
         }
@@ -1385,7 +1313,7 @@ export function ServerFilesTab({
         if (!listing.data || listing.data.entries.length === 0) return;
         e.preventDefault();
         // Only the rows that open are focusable; a symlink or special file is
-        // shown as plain text and skipped (issue #3359).
+        // shown as plain text and skipped.
         const buttons = Array.from(
           document.querySelectorAll<HTMLElement>(".file-list button.file-name"),
         );
@@ -1431,7 +1359,6 @@ export function ServerFilesTab({
     }
   };
 
-  // Point the browser at the hit's parent directory and open it in the viewer.
   const openHit = (path: string) => {
     guardedNavigate({ dir: parentDir(path), openFile: path });
   };
@@ -1541,10 +1468,8 @@ export function ServerFilesTab({
           )}
           {listingState.kind === "pending" ? (
             <p className="sub">{t("files.loading")}</p>
-          ) : /* Error only when there is nothing to show (initial load
-               failed). A failed background refetch retains `data`, so
-               the cached listing keeps rendering through transient API
-               blips (#1805). */
+          ) : /* Error only when there is nothing to show: a failed background
+               refetch keeps `data`, so the cached listing keeps rendering. */
           listingState.kind === "error" ? (
             <p className="field-error">
               {t(fileListErrorPresentation(listing.error).key)}
@@ -1714,8 +1639,6 @@ export function ServerFilesTab({
   );
 }
 
-// ── Breadcrumbs ──────────────────────────────────────────────────────────────
-
 function Crumbs({
   dir,
   serverName,
@@ -1782,8 +1705,6 @@ function Crumbs({
   );
 }
 
-// ── Content-dir redirect notice ─────────────────────────────────────────────
-
 function ContentDirNotice({
   serverType,
   onDismiss,
@@ -1813,8 +1734,6 @@ function ContentDirNotice({
   );
 }
 
-// ── Search box ───────────────────────────────────────────────────────────────
-
 function SearchBox({
   communityId,
   serverId,
@@ -1825,8 +1744,10 @@ function SearchBox({
 }: {
   communityId: string;
   serverId: string;
-  /** Paths a delete, rename or move took since the last search: the hits
-   * they are, or hold, are left out. */
+  /**
+   * Paths a delete, rename or move took since the last search: the hits they
+   * are, or hold, are left out.
+   */
   deleted: string[];
   /** A new search starts: its hits are read afresh. */
   onSearch: () => void;
@@ -1930,8 +1851,6 @@ function SearchBox({
   );
 }
 
-// ── Listing pane ─────────────────────────────────────────────────────────────
-
 function Listing({
   listing,
   dir,
@@ -1973,7 +1892,7 @@ function Listing({
    * open file closes if among them. */
   onTaken: (paths: string[]) => void;
   onError: (error: unknown) => void;
-  /** A failed delete or rename: it may have landed (#3317). */
+  /** A failed delete or rename: it may have landed. */
   onChangeError: (error: unknown, refresh?: () => void) => void;
   selected: Set<string>;
   onSelectionChange: (next: Set<string>) => void;
@@ -2003,8 +1922,9 @@ function Listing({
     x: number;
     y: number;
   } | null>(null);
-  // A Back or Forward closes the menu: its items act on the folder shown, and
-  // the row it was opened on is not in the next one.
+  // A change of folder, by a Back or Forward say, closes the menu: its items
+  // act on the folder shown, and the row it was opened on is not in the next
+  // one. One that keeps the folder leaves it open.
   const [menuDir, setMenuDir] = useState(dir);
   if (menuDir !== dir) {
     setMenuDir(dir);
@@ -2033,8 +1953,8 @@ function Listing({
     mutationFn: (entry: DirEntry) => {
       const path = joinPath(dir, entry.name);
       const filename = downloadName(entry.name, entry.kind === "directory");
-      // A directory streams as an uncappable zip, so the browser saves it from
-      // a minted URL instead of the tab buffering it (#2354).
+      // A directory's zip has no declared size to cap up front, so the browser
+      // saves it from a minted URL instead of the tab buffering it.
       return entry.kind === "directory"
         ? saveDirViaGrant(communityId, serverId, path, filename)
         : downloadFile(
@@ -2063,7 +1983,6 @@ function Listing({
     },
   });
 
-  // Drop-target state: which folder name is currently highlighted.
   const [folderDropTarget, setFolderDropTarget] = useState<string | null>(null);
 
   const handleDragStart = (e: React.DragEvent, full: string) => {
@@ -2071,8 +1990,6 @@ function Listing({
       e.preventDefault();
       return;
     }
-    // If the dragged item is part of the selection, move all selected items.
-    // Otherwise move just the dragged item.
     const paths = selected.has(full) ? Array.from(selected) : [full];
     e.dataTransfer.setData("application/x-file-move", JSON.stringify(paths));
     e.dataTransfer.effectAllowed = "move";
@@ -2108,7 +2025,6 @@ function Listing({
       {listing.truncated && (
         <div className="notice warn">{t("files.truncated")}</div>
       )}
-      {/* Hidden file input for context-menu upload */}
       <input
         ref={uploadRef}
         type="file"
@@ -2131,7 +2047,7 @@ function Listing({
       <ul
         className="file-list"
         onContextMenu={(e) => {
-          // Only fire for empty space (not bubbled from a file row).
+          // Empty space only: a file row opens its own menu.
           if ((e.target as HTMLElement).closest(".file-row")) return;
           e.preventDefault();
           if (contextMenuHasItems(null, menuCanEdit, running)) {
@@ -2144,9 +2060,7 @@ function Listing({
             <p className="sub">
               {contextMenuHasItems(null, menuCanEdit, running) ? (
                 // An empty folder has no row to focus, so its message is the
-                // button that opens the empty-space menu, with Upload file and
-                // New folder: Enter, Space, Shift+F10 or the ContextMenu key
-                // (#4784).
+                // button that opens the empty-space menu.
                 <button
                   type="button"
                   className="file-empty-menu"
@@ -2237,8 +2151,8 @@ function Listing({
                 </button>
               ) : (
                 // A symlink or special file (FIFO, socket, device) of a running
-                // server: the Worker refuses to read it, so it is shown as what it
-                // is and not offered to open (issue #3359).
+                // server: the Worker refuses to read it, so it is not offered
+                // to open.
                 <span
                   className="file-name file-name-special"
                   title={entry.name}
@@ -2423,17 +2337,12 @@ function Listing({
   );
 }
 
-// ── Context menu ────────────────────────────────────────────────────────────
-
 /**
  * Whether FileContextMenu would show any item for `entry` (`null` is empty
  * space); keep in step with its item conditions. A readable entry always has
- * Open; every other item is at-rest only (the download), needs the server at
- * rest and released (the edits: the caller passes `canEdit` false while a
- * stop's Worker still holds it, #4003) or needs a readable file (Copy). So a
- * special row or empty space with no edit to offer (a running or held server,
- * or no file:edit) would be an empty frame, and the menu is not opened at all
- * (issue #3396).
+ * Open. A special row or empty space has only the edits, so with none to offer
+ * (a server not at rest or held, or no file:edit) the menu would be an empty
+ * frame, and it is not opened at all.
  */
 function contextMenuHasItems(
   entry: DirEntry | null,
@@ -2484,11 +2393,10 @@ function FileContextMenu({
   // The menu is fixed at the pointer, or where Shift+F10 puts it, so before
   // paint it is moved back inside the window: up when it would pass the bottom
   // edge, left when it would pass the right one, and to the top when it is
-  // taller than the window, where it scrolls (#5015). The bounds are the
-  // window less its scrollbars, which a fixed element must not slide under.
-  // A toast shows over the menu (WEBUI_SPEC.md 7.4), so a menu in line with
-  // the toast stack ends above the stack, as it does above the bottom edge
-  // (#5027). An empty stack has no height.
+  // taller than the window, where it scrolls. The bounds are the window less
+  // its scrollbars, which a fixed element must not slide under. A toast shows
+  // over the menu (docs/ui/WEBUI_SPEC.md Section 7.4), so a menu in line with
+  // the toast stack ends above it. An empty stack has no height.
   useLayoutEffect(() => {
     const menu = menuRef.current;
     if (menu === null) return;
@@ -2517,18 +2425,16 @@ function FileContextMenu({
       }
     };
     const handleKey = (e: KeyboardEvent) => {
-      // Escape under an open modal closes the modal, not this menu (#3920).
-      // One that cancels an IME conversion is the IME's (#3993).
+      // Escape under an open modal closes the modal, not this menu. One that
+      // cancels an IME conversion is the IME's.
       if (e.key === "Escape" && topmostDialog() === null && !isComposing(e)) {
         e.stopImmediatePropagation();
         onClose();
       }
     };
     document.addEventListener("mousedown", handleClick);
-    // Use capture phase so this fires before the parent's bubble-phase
-    // keydown handler (registered earlier on document). Without this,
-    // the parent's Escape handler clears selection before
-    // stopImmediatePropagation can prevent it.
+    // The capture phase, so this runs before the tab's own keydown listener,
+    // whose Escape would clear the selection.
     document.addEventListener("keydown", handleKey, true);
     return () => {
       document.removeEventListener("mousedown", handleClick);
@@ -2604,9 +2510,6 @@ function FileContextMenu({
   );
 }
 
-// ── Viewer / editor ──────────────────────────────────────────────────────────
-
-/** Format a byte count into a human-readable string (B/KB/MB/GB). */
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -2649,7 +2552,7 @@ function Viewer({
   /** Asks to delete the open file. */
   onDelete: () => void;
   onError: (error: unknown) => void;
-  /** A failed rollback: it may have landed (#3317). */
+  /** A failed rollback: it may have landed. */
   onChangeError: (error: unknown, refresh?: () => void) => void;
   onDraftChange: (hasDraft: boolean) => void;
 }) {
@@ -2678,9 +2581,9 @@ function Viewer({
       ) as Promise<FileContent>,
   });
   // While a rollback of the file is in flight, the text in view is the one it
-  // replaces, so no viewer of the file takes typing or a Save (#5117). This
-  // includes one reopened since the rollback started: its draft is out of the
-  // rollback's reach, so it gets none.
+  // replaces, so no viewer of the file takes typing or a Save. This includes
+  // one reopened since the rollback started: its draft is out of the rollback's
+  // reach, so it gets none.
   const rollingBack =
     useIsMutating({
       mutationKey: rollbackKey(communityId, serverId, path),
@@ -2688,7 +2591,7 @@ function Viewer({
 
   const save = useMutation({
     mutationKey: saveKey(communityId, serverId, path),
-    // Written back in the charset the file was read in (issue #2851).
+    // Written back in the charset the file was read in.
     mutationFn: async ({ text, charset }: DecodedText) => {
       const content_base64 = encodeTextBase64(text, charset);
       await api.put(
@@ -2700,7 +2603,7 @@ function Viewer({
     onSuccess: (content_base64, { text }) => {
       showToast(t("files.saved"), "success");
       // The saved bytes replace the cached ones before the draft goes, so the
-      // editor never falls back to the old text during the refetch (#4295).
+      // editor never falls back to the old text during the refetch.
       queryClient.setQueryData<FileContent>(
         contentKey,
         (old) => old && { ...old, content_base64 },
@@ -2709,8 +2612,8 @@ function Viewer({
       // Text typed since the click on Save is a new draft: keep it.
       setDraft((current) => (current === text ? null : current));
     },
-    // A save has one message of its own (issue #3973); every other failure is
-    // the tab's to present.
+    // A save has one message of its own; every other failure is the tab's to
+    // present.
     onError: (error) => {
       const presentation = fileSaveErrorPresentation(error);
       if (presentation === undefined) {
@@ -2723,19 +2626,21 @@ function Viewer({
 
   const contentState = classifyQueryResult(content);
   // A refetch that answers 404 says the file is gone, whoever deleted it: the
-  // cached content is not shown, nor offered to a Save that would recreate it
-  // (#4383). A draft keeps the editor, so typed text stays in view.
+  // cached content is not shown, nor offered to a Save that would recreate it.
+  // A draft keeps the editor, so typed text stays in view.
   const contentGone =
     draft === null &&
     content.error instanceof ApiError &&
     content.error.status === 404;
   // A read refused for its size, the first or a refetch, says the file is over
-  // the 4 MiB the API reads (#5044). The head stays, for its Download, History
-  // and Delete, and the cached content, from before a rollback to a version
-  // over 4 MiB say, is neither shown nor offered to a Save. A draft keeps the
-  // editor, as for a file gone. A refetch of a read that left no data forgets
-  // its error, so the last settled read's verdict is kept: the head and an
-  // open History drawer stay through a rollback or a focus refetch.
+  // the 4 MiB the API reads. The head stays, for its Download, History and
+  // Delete, and the cached content, from before a rollback to a version over 4
+  // MiB say, is neither shown nor offered to a Save. A draft keeps the editor,
+  // as for a file gone.
+  //
+  // A refetch of a read that left no data forgets its error, so the last
+  // settled read's verdict is kept: the head and an open History drawer stay
+  // through a rollback or a focus refetch.
   const refusedForSize =
     content.error instanceof ApiError && content.error.status === 413;
   const [settledTooLarge, setSettledTooLarge] = useState(refusedForSize);
@@ -2746,7 +2651,7 @@ function Viewer({
     draft === null &&
     (contentState.kind === "pending" ? settledTooLarge : refusedForSize);
 
-  // A 403 read means the cached capabilities are stale (#3361).
+  // A 403 read means the cached capabilities are stale.
   useEffect(() => {
     if (content.isError) {
       onForbidden(content.error);
@@ -2754,8 +2659,8 @@ function Viewer({
   }, [content.isError, content.error, onForbidden]);
 
   // Whether a read has put the file's content in view. A rollback drops the
-  // cached content, so the read after it is pending again (#5117): the head,
-  // and an open History drawer, stay through it.
+  // cached content, so the read after it is pending again: the head, and an
+  // open History drawer, stay through it.
   const [shown, setShown] = useState(false);
   if (contentState.kind === "data" && !shown) {
     setShown(true);
@@ -2764,9 +2669,9 @@ function Viewer({
   if (contentState.kind === "pending" && !contentTooLarge && !shown) {
     return <p className="sub">{t("files.loading")}</p>;
   }
-  // Error when there is nothing to show (initial load failed) or the file is
-  // gone. Any other failed background refetch retains `data`, so the cached
-  // content keeps rendering through transient API blips (#1805).
+  // Error when there is nothing to show or the file is gone. Any other failed
+  // background refetch keeps `data`, so the cached content keeps rendering.
+  //
   // The head keeps the path and the close, so a pane opened on a file that is
   // not there, from a stale search hit say, still says which file and closes.
   if (!contentTooLarge && (contentState.kind === "error" || contentGone)) {
@@ -2910,12 +2815,12 @@ function Viewer({
           onRolledBack={(versionId) => {
             // A version's text the drawer read, for a preview or a diff, is
             // known: it replaces the cached one before the draft goes, as a
-            // save's does (#4097). Any other version drops the cached text,
-            // which is from before the rollback: the viewer, this one or one
-            // reopened, waits for the read and shows its text or its error.
-            // A viewer reopened while the rollback was in flight took no
-            // typing, so it holds no draft. No text from before the rollback
-            // is offered to a Save (#5117).
+            // save's does. Any other version drops the cached text, which is
+            // from before the rollback: the viewer, this one or one reopened,
+            // waits for the read and shows its text or its error. A viewer
+            // reopened while the rollback was in flight took no typing, so it
+            // holds no draft. No text from before the rollback is offered to a
+            // Save.
             const restored = queryClient.getQueryData<FileContent>(
               versionContentKey(communityId, serverId, path, versionId),
             );
@@ -2978,8 +2883,6 @@ function Viewer({
   );
 }
 
-// ── History drawer + rollback ────────────────────────────────────────────────
-
 function versionContentKey(
   communityId: string,
   serverId: string,
@@ -2989,12 +2892,12 @@ function versionContentKey(
   return ["files", "version", communityId, serverId, path, versionId];
 }
 
-/** The key of a file's rollback, which its viewers wait on (#5117). */
+/** The key of a file's rollback, which its viewers wait on. */
 function rollbackKey(communityId: string, serverId: string, path: string) {
   return ["files", "rollback", communityId, serverId, path];
 }
 
-/** The key of a file's save, which its rollback waits on (#5117). */
+/** The key of a file's save, which its rollback waits on. */
 function saveKey(communityId: string, serverId: string, path: string) {
   return ["files", "save", communityId, serverId, path];
 }
@@ -3024,7 +2927,7 @@ interface FileChange {
   after: FileVersion | null;
   /**
    * The current file's content (base64) when the change was opened, or `null`
-   * when it is too large to read (#5044).
+   * when it is too large to read.
    */
   current: string | null;
 }
@@ -3033,8 +2936,8 @@ interface FileChange {
 const MAX_DIFF_LINES = 1000;
 
 /**
- * A change's line diff as text (#4989): a unified diff, each line prefixed
- * `+`, `-` or a space, so colour is not the only signal.
+ * A change's line diff as text: a unified diff, each line prefixed `+`, `-` or
+ * a space, so colour is not the only signal.
  */
 function DiffLines({ hunks }: { hunks: StructuredPatchHunk[] }) {
   const lines = hunks.flatMap((hunk) => [
@@ -3077,9 +2980,9 @@ function DiffLines({ hunks }: { hunks: StructuredPatchHunk[] }) {
 }
 
 /**
- * What one change did to the file (#4989), from its version to the next newer
- * one or the current file. The sizes are checked before any read: a side over
- * the edit cap is neither read nor compared.
+ * What one change did to the file, from its version to the next newer one or
+ * the current file. The sizes are checked before any read: a side over the edit
+ * cap is neither read nor compared.
  */
 function ChangeDiff({
   change,
@@ -3125,7 +3028,7 @@ function ChangeDiff({
   const beforeContent = beforeRead.data?.content_base64;
   const afterContent =
     after === null ? (current ?? undefined) : afterRead.data?.content_base64;
-  // A read the API refused for its size is too large as well (#5044).
+  // A read the API refused for its size is too large as well.
   const tooLarge =
     oversized ||
     [beforeRead.error, afterRead.error].some(
@@ -3219,9 +3122,9 @@ function ChangeDiff({
 }
 
 /**
- * Who changed the file away from a version, and how (#4989): the username, or
- * the shortened id of a user who no longer exists, and the operation's audit
- * label. A version with no recorded origin says so.
+ * Who changed the file away from a version, and how: the username, or the
+ * shortened id of a user who no longer exists, and the operation's audit label.
+ * A version with no recorded origin says so.
  */
 function ChangeOrigin({ version }: { version: FileVersion }) {
   if (version.operation === null) {
@@ -3264,12 +3167,12 @@ function HistoryDrawer({
   mcVersion: string;
   /**
    * The current file's content (base64): the newest change's other side, or
-   * `null` when it is too large to read (#5044), or `undefined` while it is
-   * read again after a rollback (#5117).
+   * `null` when it is too large to read, or `undefined` while it is read again
+   * after a rollback.
    */
   currentContent: string | null | undefined;
   canRollback: boolean;
-  /** Not at rest: a rollback republishes the at-rest copy, so none (#4147). */
+  /** Not at rest: a rollback republishes the at-rest copy, so none. */
   running: boolean;
   /** At rest, but the stop's Worker still holds the server: no rollback. */
   held: boolean;
@@ -3283,12 +3186,12 @@ function HistoryDrawer({
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState<string | null>(null);
   // The version selected for a read-only content preview, or `null` when the
-  // preview is closed. Keyed query fetches only while a version is selected.
+  // preview is closed.
   const [previewing, setPreviewing] = useState<string | null>(null);
   // The change whose diff is open, or `null` when none is.
   const [comparing, setComparing] = useState<FileChange | null>(null);
   // Why the confirm is held, if it is: the rollback's own words while the
-  // server is not at rest (#4147), the release reason while it is held.
+  // server is not at rest, the release reason while it is held.
   const refusalReason: TranslationKey | null = running
     ? "files.error.rollbackServerMustBeStopped"
     : held
@@ -3297,7 +3200,7 @@ function HistoryDrawer({
   const refusalId = useId();
   // A rollback of the file in flight, from this drawer or one closed since,
   // holds the confirm, and so does a save in flight: one that answered after
-  // the rollback would put the text from before it back (#5117).
+  // the rollback would put the text from before it back.
   const busy =
     useIsMutating({ mutationKey: rollbackKey(communityId, serverId, path) }) +
       useIsMutating({ mutationKey: saveKey(communityId, serverId, path) }) >
@@ -3362,10 +3265,8 @@ function HistoryDrawer({
       <p className="field-hint">{t("files.history.hint")}</p>
       {historyState.kind === "pending" ? (
         <p className="sub">{t("files.history.loading")}</p>
-      ) : /* Error only when there is nothing to show (initial load
-           failed). A failed background refetch retains `data`, so the
-           cached history keeps rendering through transient blips
-           (#1805). */
+      ) : /* Error only when there is nothing to show: a failed background
+           refetch keeps `data`, so the cached history keeps rendering. */
       historyState.kind === "error" ? (
         <p className="field-error">{t("files.history.error")}</p>
       ) : historyState.data.versions.length === 0 ? (
@@ -3469,10 +3370,8 @@ function HistoryDrawer({
           </p>
           {previewState.kind === "pending" ? (
             <p className="sub">{t("files.history.preview.loading")}</p>
-          ) : /* Error only when there is nothing to show (initial load
-               failed). A failed background refetch retains `data`, so
-               the cached preview keeps rendering through transient
-               blips (#1805). */
+          ) : /* Error only when there is nothing to show: a failed background
+               refetch keeps `data`, so the cached preview keeps rendering. */
           previewState.kind === "error" ? (
             <p className="field-error">
               {t(fileVersionReadErrorPresentation(preview.error).key)}
@@ -3509,8 +3408,6 @@ function HistoryDrawer({
   );
 }
 
-// ── Toolbar: select all + bulk operations ───────────────────────────────────
-
 function Toolbar({
   communityId,
   serverId,
@@ -3541,11 +3438,13 @@ function Toolbar({
   /** Why it is held, the held bulk edits' tooltip. */
   heldReason: TranslationKey;
   onChanged: () => void;
-  /** These paths were deleted or moved: they leave the selection, and the
-   * open file closes if among them. */
+  /**
+   * These paths were deleted or moved: they leave the selection, and the open
+   * file closes if among them.
+   */
   onTaken: (paths: string[]) => void;
   onError: (error: unknown) => void;
-  /** A failed bulk delete or move: it may have landed (#3317). */
+  /** A failed bulk delete or move: it may have landed. */
   onChangeError: (error: unknown) => void;
   selected: Set<string>;
   dir: string;
@@ -3618,9 +3517,8 @@ function Toolbar({
     const total = paths.length;
     if (total === 0) return;
 
-    // Pre-check: sum the sizes of selected files from the listing. Directories
-    // are excluded because the API expands them server-side; their `size` field
-    // is 0 in the listing so they don't contribute to the sum.
+    // Sum the selected files' sizes from the listing before any download. A
+    // directory's `size` is 0 there, so it adds nothing to the sum.
     const sizeByPath = new Map(
       entries.map((e) => [joinPath(dir, e.name), e.size]),
     );
@@ -3641,7 +3539,6 @@ function Toolbar({
       return;
     }
 
-    // Single file — download directly, no ZIP wrapper needed.
     if (total === 1) {
       const path = paths[0];
       const base = path.split("/").at(-1) ?? path;
@@ -3649,8 +3546,8 @@ function Toolbar({
       const filename = downloadName(base, isDir);
       setBulkBusy(true);
       try {
-        // A directory streams as an uncappable zip, so the browser saves it
-        // from a minted URL instead of the tab buffering it (#2354).
+        // A directory's zip has no declared size to cap up front, so the
+        // browser saves it from a minted URL instead of the tab buffering it.
         if (isDir) {
           await saveDirViaGrant(communityId, serverId, path, filename);
         } else {
@@ -3685,14 +3582,13 @@ function Toolbar({
       return;
     }
 
-    // Multiple files — fetch all, bundle into a single ZIP. The whole
-    // operation shares one abort signal so leaving the view stops the loop.
+    // Several items: fetch each and bundle them into one ZIP. The whole
+    // operation shares one abort signal, so leaving the view stops the loop.
     //
-    // A directory's suffixed key can collide with a selected sibling that
-    // already bears that exact name (dir `world` next to file `world.zip`):
-    // keep the bare path so neither entry overwrites the other. Derived from
-    // the selection rather than the accumulated keys so the result does not
-    // depend on fetch order.
+    // A directory's suffixed key can collide with a selected sibling of that
+    // exact name (dir `world` next to file `world.zip`): keep the bare path so
+    // neither entry overwrites the other. Derived from the selection rather
+    // than the accumulated keys, so the result does not depend on fetch order.
     const zipKey = (path: string): string => {
       const key = downloadName(path, dirPaths.has(path));
       return key !== path && selected.has(key) ? path : key;
@@ -3702,12 +3598,10 @@ function Toolbar({
     const files: Record<string, Uint8Array> = {};
     let done = 0;
     let failed = 0;
-    // The pre-check above prices directories at 0 (the listing has no real size
-    // for them), so a folder selection always passes it, and #2027's per-fetch
-    // cap only bounds each response individually. Cap the bytes actually
-    // buffered so N under-cap directories cannot together exhaust browser memory
-    // (#2063): each fetch may read only what remains of the cap, so the item
-    // that passes it stops mid-read instead of transferring to its end (#3757).
+    // The pre-check above prices directories at 0, so cap the bytes actually
+    // buffered, or folders each under the per-fetch cap could together exhaust
+    // the browser's memory. Each fetch may read only what remains of the cap,
+    // so the item that passes it stops mid-read.
     let fetchedBytes = 0;
     for (const path of paths) {
       setBulkProgress(t("files.bulk.download.progress", { done, total }));
@@ -3722,8 +3616,7 @@ function Toolbar({
         );
         const buf = new Uint8Array(await blob.arrayBuffer());
         fetchedBytes += buf.byteLength;
-        // Use full path as ZIP key to avoid collisions between files with the
-        // same basename in different directories.
+        // The full path as the key, so that no two entries share a basename's.
         files[zipKey(path)] = buf;
         done += 1;
       } catch (error) {
@@ -3734,9 +3627,8 @@ function Toolbar({
           return;
         }
         if (error instanceof DownloadTooLargeError) {
-          // The running total passed the cap. Stop before buffering the rest
-          // of the selection, and save nothing: a partial ZIP would be a
-          // silent surprise. The toast names no total, which nobody knows.
+          // The running total passed the cap. Save nothing: a partial ZIP would
+          // be a silent surprise. The toast names no total, which nobody knows.
           showToast(t("files.bulk.download.stopped"), "error");
           setBulkBusy(false);
           setBulkProgress(null);
@@ -3824,7 +3716,7 @@ function Toolbar({
     onTaken(taken);
   };
 
-  /** Check if error is a 403 and route through onForbidden; returns true if so. */
+  /** Route a 403 through onForbidden; whether the error was one. */
   const onForbiddenCheck = (error: unknown): boolean => {
     if (error instanceof ApiError && error.status === 403) {
       onError(error);
@@ -3839,9 +3731,9 @@ function Toolbar({
 
   const atRestTooltip = running ? t("files.error.notStopped") : undefined;
   const editTooltip = held ? t(heldReason) : atRestTooltip;
-  // A folder has no size in the listing, so a bulk ZIP that holds one cannot
-  // be priced before the download starts (#3309, #3757). A lone folder
-  // streams through a grant with no cap and needs no notice.
+  // A folder has no size in the listing, so a bulk ZIP that holds one cannot be
+  // priced before the download starts. A lone folder streams through a grant
+  // with no cap and needs no notice.
   const folderInZip =
     selected.size > 1 &&
     entries.some(
@@ -3929,8 +3821,6 @@ function Toolbar({
   );
 }
 
-// ── Bulk move dialog ────────────────────────────────────────────────────────
-
 function BulkMoveDialog({
   onClose,
   onMove,
@@ -3952,8 +3842,6 @@ function BulkMoveDialog({
     />
   );
 }
-
-// ── Single-entry move dialog (context menu) ─────────────────────────────────
 
 function MoveEntryDialog({
   dir,
@@ -3978,8 +3866,6 @@ function MoveEntryDialog({
     />
   );
 }
-
-// ── Mkdir / rename prompt dialogs ────────────────────────────────────────────
 
 function MkdirDialog({
   dir,
@@ -4052,8 +3938,7 @@ function RenameDialog({
   const { showToast } = useToast();
   const [name, setName] = useState(path.split("/").at(-1) ?? path);
 
-  // A name left as it was renames the path onto itself: the API answers 204
-  // and nothing is taken.
+  // A name left as it was renames the path onto itself, which changes nothing.
   const taken = ({ from, to }: { from: string; to: string }) =>
     from === to ? [] : [from];
   const rename = useMutation({
@@ -4094,7 +3979,6 @@ function RenameDialog({
   );
 }
 
-/** A minimal single-text-field modal for mkdir / rename, on the shared Modal. */
 function PromptDialog({
   title,
   label,
@@ -4110,8 +3994,8 @@ function PromptDialog({
   value: string;
   onChange: (value: string) => void;
   confirmLabel: string;
-  // Disables the confirm button while the create/rename mutation is in flight,
-  // so a double-click can't issue a second POST that conflicts (#1591).
+  // Disables the confirm button while the request is in flight, so a
+  // double-click can't send a second one that conflicts.
   busy?: boolean;
   onConfirm: () => void;
   onClose: () => void;
@@ -4148,8 +4032,6 @@ function PromptDialog({
     </Modal>
   );
 }
-
-// ── Overwrite confirmation dialog ────────────────────────────────────────────
 
 function OverwriteConfirmDialog({
   fileName,

@@ -103,8 +103,7 @@ function fillBoth(phrase: HTMLElement, password: HTMLElement) {
 }
 
 // Password managers offer a saved credential to a password field in a form
-// that also names the account's username, as the change-password form does
-// (#4093, #4121).
+// that also names the account's username, as the change-password form does.
 describe("ConfirmDialog with a password prompt", () => {
   it("names the password field in a form", () => {
     const { password } = renderPasswordDialog({ username: "miura" });
@@ -131,8 +130,8 @@ describe("ConfirmDialog with a password prompt", () => {
     expect(username).toHaveClass("visually-hidden");
   });
 
-  // A script's form.submit() fires no submit event, so a GET form would put
-  // the named credentials in the URL (#4180).
+  // A script's form.submit() fires no submit event, so a GET form would put the
+  // named credentials in the URL.
   it("posts the password's form", () => {
     const { password } = renderPasswordDialog({ username: "miura" });
 
@@ -140,7 +139,7 @@ describe("ConfirmDialog with a password prompt", () => {
   });
 
   // On account deletion the phrase is the username, so a filled phrase field
-  // would bypass the typed confirm (#4180).
+  // would bypass the typed confirm.
   it("keeps the typed phrase out of autofill and form history", () => {
     const { phrase } = renderPasswordDialog({ username: "miura" });
 
@@ -149,7 +148,7 @@ describe("ConfirmDialog with a password prompt", () => {
   });
 
   // Out of the sign-in form, and before it, so the hidden username field is
-  // never the dialog's first control (#4121, #4180).
+  // never the dialog's first control.
   it("keeps the typed phrase outside the password's form, before it", () => {
     const { phrase, password } = renderPasswordDialog({ username: "miura" });
 

@@ -2,15 +2,14 @@
  * Map a structural FastAPI/Pydantic 422 (problem `reason` "validation_error")
  * to inline per-field messages.
  *
- * Such a body carries an `errors` list (AUTH_API.md 2; entry shape
- * `loc`/`msg`/`type` after the #393/#395 scrub of `input`/`ctx`). Each entry's
- * field is the tail of its `loc` (`["body", "<field>"]`). The message is chosen
- * by the validator `type` from the active dictionary, never the English `msg`
- * (issue #4517); a `type` with no message of its own gets the generic one. The
- * caller supplies the set of form fields it knows how to surface, so an entry
- * for an unknown field is ignored. Returns the inline errors keyed by field, or
- * null when no entry maps to a known field — the caller then falls back to its
- * generic toast.
+ * Such a body carries an `errors` list (AUTH_API.md 2) whose entries hold
+ * `loc`, `msg` and `type`. Each entry's field is the tail of its `loc`
+ * (`["body", "<field>"]`). The message is chosen by the validator `type` from
+ * the active dictionary, never the English `msg`; a `type` with no message of
+ * its own gets the generic one. The caller supplies the set of form fields it
+ * knows how to surface, so an entry for an unknown field is ignored. Returns
+ * the inline errors keyed by field, or null when no entry maps to a known
+ * field.
  */
 
 import { type TranslationKey, t } from "../i18n/index.ts";
@@ -60,9 +59,9 @@ export function fieldErrorsFromValidation<Field extends string>(
 /**
  * Whether a 422 `validation_error` body refuses a lone surrogate in the
  * request's `config` blob. The API refuses one in any request string with a
- * `string_unicode` entry (issue #4520); in `config` its `loc` is under
- * `["body", "config"]` (a bad key is named by its object). Typically half of
- * an emoji left behind by a copy-paste.
+ * `string_unicode` entry; in `config` its `loc` is under `["body", "config"]`
+ * (a bad key is named by its object). Typically half of an emoji left behind by
+ * a copy-paste.
  */
 export function refusesConfigLoneSurrogate(body: unknown): boolean {
   if (typeof body !== "object" || body === null || !("errors" in body)) {
