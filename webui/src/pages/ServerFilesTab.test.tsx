@@ -1354,6 +1354,110 @@ describe("ServerFilesTab operations", () => {
     },
   );
 
+  // Show a.yml and b.yml, and hold each delete, rename and new folder until
+  // `land`.
+  async function openTwoFilesWithHeldRequests() {
+    const landings: (() => void)[] = [];
+    const hold = () =>
+      new Promise<void>((resolve) => {
+        landings.push(resolve);
+      });
+    mockApi.get.mockImplementation((url: string) => {
+      if (!url.includes("/files?path=")) return Promise.resolve(server());
+      return Promise.resolve(
+        url.includes("list=")
+          ? listing([
+              { name: "a.yml", kind: "file" },
+              { name: "b.yml", kind: "file" },
+            ])
+          : { path: "b.yml", content_base64: encodeUtf8Base64("b: 1") },
+      );
+    });
+    mockApi.delete.mockImplementation(hold);
+    mockApi.post.mockImplementation(hold);
+    renderPage();
+    await openFiles();
+    await screen.findByRole("checkbox", { name: "a.yml" });
+    return {
+      land: () => act(async () => landings.shift()?.()),
+    };
+  }
+
+  it("keeps a rename dialog open when an earlier one's rename lands (#5436)", async () => {
+    const { land } = await openTwoFilesWithHeldRequests();
+    rowMenu("files.contextMenu.rename");
+    type("files.newName", "c.yml");
+    click("files.rename");
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalledTimes(1));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "b.yml" }));
+    fireEvent.keyDown(document, { key: "F2" });
+    type("files.newName", "d.yml");
+    await land();
+    await screen.findByText(t("files.renamed"));
+    expect(screen.getByLabelText(t("files.newName"))).toHaveValue("d.yml");
+
+    // Its own rename closes it.
+    click("files.rename");
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalledTimes(2));
+    await land();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("keeps a delete dialog open and usable when an earlier one's delete lands (#5436)", async () => {
+    const { land } = await openTwoFilesWithHeldRequests();
+    fireEvent.click(screen.getByText(/b\.yml/));
+    await screen.findByLabelText(t("files.editorLabel"));
+    rowMenu("files.contextMenu.delete");
+    click("files.delete.confirm");
+    await waitFor(() => expect(mockApi.delete).toHaveBeenCalledTimes(1));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    click("files.delete"); // the viewer's, of b.yml
+    const confirm = screen.getByRole("button", {
+      name: t("files.delete.confirm"),
+    });
+    expect(confirm).toBeEnabled();
+    await land();
+    await screen.findByText(t("files.deleted"));
+    expect(confirm).toBeInTheDocument();
+
+    // Its own delete closes it.
+    fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(mockApi.delete).toHaveBeenLastCalledWith(
+        `${FILES_BASE}?path=b.yml`,
+      ),
+    );
+    await land();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("keeps a New folder dialog open when an earlier one's folder lands (#5436)", async () => {
+    const { land } = await openTwoFilesWithHeldRequests();
+    rowMenu("files.contextMenu.newFolder");
+    type("files.folderName", "one");
+    click("files.create");
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalledTimes(1));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    rowMenu("files.contextMenu.newFolder");
+    type("files.folderName", "two");
+    await land();
+    await screen.findByText(t("files.folderCreated"));
+    expect(screen.getByLabelText(t("files.folderName"))).toHaveValue("two");
+
+    // Its own request closes it.
+    click("files.create");
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalledTimes(2));
+    await land();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   // Open a.txt, type a draft into it, then delete `name` from its context menu
   // with the API answering `answer`.
   async function deleteBesideADraft(name: string, answer: () => Promise<void>) {
