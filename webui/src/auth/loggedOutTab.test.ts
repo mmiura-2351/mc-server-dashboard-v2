@@ -12,18 +12,11 @@ function load(type: NavigationTimingType) {
   return opened;
 }
 
-function logOutAt(time: number) {
-  vi.setSystemTime(time);
-  setTabLoggedOut(true);
-}
-
 describe("isEntryOpenedSinceLogout (#5553)", () => {
   beforeEach(() => {
-    vi.useFakeTimers();
     window.history.pushState(null, "", "/communities/beta");
   });
   afterEach(() => {
-    vi.useRealTimers();
     vi.restoreAllMocks();
     sessionStorage.clear();
   });
@@ -31,23 +24,24 @@ describe("isEntryOpenedSinceLogout (#5553)", () => {
   it.each(["reload", "back_forward"] as const)(
     "still holds for a link opened afresh after a %s",
     (again) => {
-      logOutAt(1000);
+      setTabLoggedOut(true);
       expect(load("navigate")).toBe(true);
       expect(load(again)).toBe(true);
     },
   );
 
   it("does not hold for an entry made outside the router", () => {
-    logOutAt(1000);
+    setTabLoggedOut(true);
     window.location.hash = "x";
     expect(window.history.state).toBeNull();
     expect(load("reload")).toBe(false);
   });
 
-  it("does not hold for a link opened before the logout", () => {
-    logOutAt(1000);
-    load("navigate");
-    logOutAt(2000);
-    expect(load("back_forward")).toBe(false);
+  it("does not hold for the logout's own entry loaded from the address bar", () => {
+    // The app wrote this entry's state before the logout.
+    createBrowserRouter([{ path: "*" }]).dispose();
+    setTabLoggedOut(true);
+    // The browser says `navigate`, as for a link, and keeps the entry's state.
+    expect(load("navigate")).toBe(false);
   });
 });

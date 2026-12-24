@@ -25,21 +25,22 @@ export function setTabLoggedOut(loggedOut: boolean): void {
  * Whether the page's history entry was opened since that logout: by a link
  * opened afresh, and not by the last session or from inside the app.
  *
- * The browser says so only to the first document of the entry. A reload, or a
- * Back from another site, reads it from the entry's state. Call this before the
- * first navigation, which replaces that state.
+ * The browser says so only to the first document of the entry, whose state is
+ * then empty. It also says `navigate` for the address bar's reload of an entry,
+ * which keeps its state. A reload, or a Back from another site, reads the answer
+ * from the entry's state. Call this before the router starts, which writes that
+ * state.
+ *
+ * A browser that does not report how the page was loaded counts as not opened
+ * since: the sign-in then lands on the default page.
  */
 export function isEntryOpenedSinceLogout(): boolean {
   const loggedOutAt = sessionStorage.getItem(KEY);
   if (loggedOutAt === null) return false;
-  const [load] = performance.getEntriesByType(
-    "navigation",
-  ) as PerformanceNavigationTiming[];
-  if (load?.type === "navigate") {
-    window.history.replaceState(
-      { ...window.history.state, openedAfterLogoutAt: loggedOutAt },
-      "",
-    );
+  const [load] = (performance.getEntriesByType?.("navigation") ??
+    []) as PerformanceNavigationTiming[];
+  if (load?.type === "navigate" && window.history.state === null) {
+    window.history.replaceState({ openedAfterLogoutAt: loggedOutAt }, "");
   }
   return window.history.state?.openedAfterLogoutAt === loggedOutAt;
 }
