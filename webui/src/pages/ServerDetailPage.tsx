@@ -9,6 +9,7 @@ import {
   type KeyboardEvent,
   memo,
   type ReactNode,
+  type RefObject,
   useEffect,
   useId,
   useLayoutEffect,
@@ -77,6 +78,7 @@ import { isModLoader } from "./serverType.ts";
 import { handleTabKeyDown, panelId, tabId, useTabHash } from "./urlState.ts";
 import { serversKey } from "./useCommunityEvents.ts";
 import { useLifecycleMutation } from "./useLifecycleMutation.ts";
+import { useMountedRef } from "./useMountedRef.ts";
 import {
   type LogEntry,
   type MetricsSample,
@@ -237,6 +239,7 @@ function Loaded({
   // Active tab lives in the URL hash so Back walks the tab history; #overview
   // is the default and keeps a clean URL.
   const [tab, setTab] = useTabHash(TABS);
+  const pageMounted = useMountedRef();
   // One WS per open detail page, shared by all tabs (WEBUI_SPEC.md 7.2).
   const events = useServerEvents(communityId, serverId);
   const query = useQuery({
@@ -398,6 +401,7 @@ function Loaded({
             communityId={communityId}
             can={can}
             creationNoticeId={creationNoticeId}
+            pageMounted={pageMounted}
           />
         </TabPanel>
       )}
@@ -1928,12 +1932,15 @@ function Settings({
   communityId,
   can,
   creationNoticeId,
+  pageMounted,
 }: {
   server: ServerResponse;
   communityId: string;
   can: Can;
   // The header's incomplete-creation notice, Export's reason.
   creationNoticeId: string;
+  // Whether this server's page is still open, on any of its tabs.
+  pageMounted: RefObject<boolean>;
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
@@ -2136,11 +2143,13 @@ function Settings({
     onSuccess: async () => {
       showToast(t("serverDetail.deleted"), "success");
       queryClient.invalidateQueries({ queryKey: serversKey(communityId) });
-      // Leave at once, also while the dashboard's code still loads.
-      await navigate(dashboardPath(communityId), { flushSync: true });
+      if (pageMounted.current) {
+        // Leave at once, also while the dashboard's code still loads.
+        await navigate(dashboardPath(communityId), { flushSync: true });
+      }
       // The page needed the cached copy until now. Without it, Back does not
-      // show the deleted server.
-      queryClient.removeQueries({
+      // show the deleted server, and a page of it opened since reads again.
+      queryClient.resetQueries({
         queryKey: serverKey(communityId, server.id),
       });
     },

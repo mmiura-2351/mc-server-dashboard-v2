@@ -172,9 +172,10 @@ _FAMILY_MANIFESTS: dict[str, tuple[str, ...]] = {
     "paper": (_PAPER_MANIFEST, _BUKKIT_MANIFEST),
 }
 
-# Fabric/Quilt ids that are loader/runtime constraints, not real mod deps. ``fabric``
-# is not one: it is an id that Fabric API provides.
-_FABRIC_RUNTIME_IDS = frozenset({"minecraft", "java", "fabricloader"})
+# Fabric/Quilt ids that are loader/runtime constraints, not real mod deps. Fabric
+# Loader carries MixinExtras. ``fabric`` is not one of them: it is an id that Fabric
+# API provides.
+_FABRIC_RUNTIME_IDS = frozenset({"minecraft", "java", "fabricloader", "mixinextras"})
 # Forge/NeoForge dependency ids that are loader/runtime constraints.
 _FORGE_RUNTIME_IDS = frozenset({"minecraft", "forge", "neoforge"})
 

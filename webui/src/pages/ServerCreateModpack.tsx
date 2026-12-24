@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router";
 import {
   ApiError,
   api,
@@ -17,13 +16,13 @@ import { UploadProgress } from "../components/UploadProgress.tsx";
 import { useUploadProgress } from "../components/useUploadProgress.ts";
 import { t } from "../i18n/index.ts";
 import { classifyQueryResult } from "../queryState.ts";
-import { dashboardPath } from "../routes.ts";
 import { MemoryLimitField, useMemoryLimit } from "./CreateMemoryLimitField.tsx";
 import {
   incompleteServerId,
   serverModpackErrorPresentation,
   surfaceFieldValidationError,
 } from "./serverCreateErrorPresentation.ts";
+import { useCreateOutcome } from "./useCreateOutcome.ts";
 
 // The Modpack tab of the server create wizard (WEBUI_SPEC.md 6.3): create a
 // server from a Modrinth modpack, picked from a search of Modrinth (`POST
@@ -69,7 +68,7 @@ type Pick =
   | { source: "upload"; file: File };
 
 export function ModpackForm({ communityId }: { communityId: string }) {
-  const navigate = useNavigate();
+  const { openServer, fieldError } = useCreateOutcome(communityId);
   const { showToast } = useToast();
   const [source, setSource] = useState<Source>("search");
   const [searchInput, setSearchInput] = useState("");
@@ -162,8 +161,9 @@ export function ModpackForm({ communityId }: { communityId: string }) {
         }),
         "success",
       );
-      navigate(`${dashboardPath(communityId)}/servers/${created.server.id}`);
+      openServer(created.server.id);
     } catch (err) {
+      const showNameError = fieldError(setNameError);
       if (pick.source === "upload") {
         progress.reset();
       }
@@ -171,7 +171,7 @@ export function ModpackForm({ communityId }: { communityId: string }) {
         setSubmitting(false);
         return;
       }
-      if (!surfaceFieldValidationError(err, setNameError)) {
+      if (!surfaceFieldValidationError(err, showNameError)) {
         const problem = err instanceof ApiError ? err : undefined;
         const { target, key, params } = serverModpackErrorPresentation(
           problem?.status,
@@ -180,14 +180,14 @@ export function ModpackForm({ communityId }: { communityId: string }) {
           bodySent,
         );
         if (target === "name") {
-          setNameError(t(key, params));
+          showNameError(t(key, params));
         } else {
           showToast(t(key, params), "error");
         }
       }
       const created = incompleteServerId(err);
       if (created !== undefined) {
-        navigate(`${dashboardPath(communityId)}/servers/${created}`);
+        openServer(created);
         return;
       }
       setSubmitting(false);

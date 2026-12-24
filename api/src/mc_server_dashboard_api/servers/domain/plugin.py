@@ -160,11 +160,12 @@ class ServerPlugin:
     ``both``} deploys to the running server (see :func:`working_set_present`); a
     ``client``-only jar is tracked and cached but never placed in the working set.
 
-    ``catalog_dependencies`` are the **required** Modrinth catalog
-    dependencies of a Modrinth-sourced plugin, captured at ingest from the
+    ``catalog_dependencies`` are the **required** and **incompatible** Modrinth
+    catalog dependencies of a Modrinth-sourced plugin, captured at ingest from the
     selected version's ``dependencies``. Keyed by ``project_id`` (a different
     namespace from the manifest ``mod_identifier`` deps), they use the shape
-    ``[{"project_id", "required", "slug", "title"}]`` -- the ``slug`` / ``title``
+    ``[{"project_id", "required", "slug", "title"}]``, with ``"incompatible"`` in
+    place of ``"required"`` for an incompatible one -- the ``slug`` / ``title``
     carried so a human label needs no extra Modrinth round-trip. Many mods (e.g.
     Roughly Enough Items) declare deps only in Modrinth metadata, not the jar
     manifest, so validation/resolution also evaluate these (by ``project_id``)
