@@ -77,8 +77,9 @@ export function SessionProvider({
   // Drop every cached query so the previous user's data (user, communities,
   // servers, members…) can never render for the next account on a shared
   // browser. Its toasts, upload and requests in flight end in the session core
-  // (`sessionEnd.ts`), so none of them writes here later. Per-device prefs (language, module-level UI stores) live outside
-  // the query cache and are intentionally left untouched.
+  // (`sessionEnd.ts`), so none of them writes here later. Per-device prefs
+  // (language, module-level UI stores) live outside the query cache and are
+  // intentionally left untouched.
   //
   // An involuntary expiry (reason "expired") captures where the user was so
   // login can return them there and explain the logout; a deliberate logout (no

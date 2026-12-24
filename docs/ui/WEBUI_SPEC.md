@@ -2161,7 +2161,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   nothing of it shows or acts any more (#5586): the query cache and the toasts
   are emptied, an upload still being sent is cancelled, and the answer of a
   request still in flight is dropped, a failure included, so it shows no toast,
-  opens no page and writes nothing to the cache.
+  opens no page and writes nothing to the cache. So is other work a page still
+  waits for: a bulk download whose ZIP is being built is not saved, and a
+  dropped folder that is being read is not uploaded.
 - WS connections carry the access token in the `Sec-WebSocket-Protocol`
   subprotocol header (`["access_token", "<jwt>"]`); on token
   rotation, sockets are reconnected (reconnect-on-rotate chosen). A socket
@@ -2303,18 +2305,18 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   the agent is not blamed; elsewhere it takes the page's generic message. The
   client adds no retry of its own: a query retries a 5xx as any query does.
 - **Toast timing.** An error toast stays until it is dismissed or the session
-  ends (Section 7.1), since many errors name a remedy to act on. Any other toast closes on its own after 2 s
-  plus 100 ms per character of its message, clamped to 3.2–12 s. It counts
-  characters, not words, because Japanese has no word breaks; about 10
-  characters a second suits Japanese and leaves English time to spare. The
-  pointer or keyboard focus anywhere in the toast stack pauses every
-  countdown, so no toast closes or slides out from under the one being read;
-  each resumes with the time it had left. Keyboard focus is focus the browser
-  shows (`:focus-visible`): the focus a click or a tap leaves on a dismiss
-  button shows none and does not pause the stack, and a pointer dismiss sends
-  focus back out of the stack (Toast focus, below), so the other toasts keep
-  counting down. On a touch screen only a finger held on the stack pauses it,
-  since a touch pointer leaves when the finger lifts.
+  ends (Section 7.1), since many errors name a remedy to act on. Any other
+  toast closes on its own after 2 s plus 100 ms per character of its message,
+  clamped to 3.2–12 s. It counts characters, not words, because Japanese has no
+  word breaks; about 10 characters a second suits Japanese and leaves English
+  time to spare. The pointer or keyboard focus anywhere in the toast stack
+  pauses every countdown, so no toast closes or slides out from under the one
+  being read; each resumes with the time it had left. Keyboard focus is focus
+  the browser shows (`:focus-visible`): the focus a click or a tap leaves on a
+  dismiss button shows none and does not pause the stack, and a pointer dismiss
+  sends focus back out of the stack (Toast focus, below), so the other toasts
+  keep counting down. On a touch screen only a finger held on the stack pauses
+  it, since a touch pointer leaves when the finger lifts.
 - **Toast accessibility.** An error toast is a `role="alert"`, any other a
   `role="status"`, with no explicit `aria-live`: the role already sets it, and
   repeating it double-announces in VoiceOver. The dismiss button is in the tab

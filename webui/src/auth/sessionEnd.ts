@@ -24,12 +24,15 @@ export function endSession(): void {
   }
 }
 
-/** `request`, sent in this step, as long as its session lasts: once that has
- * ended the result never settles. A sign-in ends no session. */
-export async function whileSessionLasts<T>(request: Promise<T>): Promise<T> {
+/** `work`, started in this step, as long as its session lasts: once that has
+ * ended the result never settles. A sign-in ends no session.
+ *
+ * The API client holds every request to this. A page does it for any other work
+ * it waits for before a save, a request or a message, such as building a ZIP. */
+export async function whileSessionLasts<T>(work: Promise<T>): Promise<T> {
   const session = sessionsEnded;
   try {
-    return await request;
+    return await work;
   } finally {
     if (session !== sessionsEnded) {
       await new Promise<never>(() => {});
