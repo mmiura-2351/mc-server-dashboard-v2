@@ -438,6 +438,32 @@ describe("App route guards", () => {
       expect(screen.getByTestId("url").textContent).toBe("/communities/alpha");
     });
 
+    // Stored before the logout: by a link that needed a sign-in, or an expiry.
+    it.each<[string, InitialEntry]>([
+      [
+        "state",
+        {
+          pathname: "/login",
+          state: { from: { pathname: "/communities/beta" } },
+        },
+      ],
+      ["URL", "/login?reason=expired&next=%2Fcommunities%2Fbeta"],
+    ])(
+      "is not the page an earlier login entry holds in its %s (#5589)",
+      async (_where, earlier) => {
+        const { login, unmount } = await logOutOnBeta();
+        unmount();
+        reload({ history: [earlier, login] });
+        await screen.findByLabelText(t("auth.fieldUsername"));
+        await act(async () => go(-1));
+        await signIn();
+
+        expect(screen.getByTestId("url").textContent).toBe(
+          "/communities/alpha",
+        );
+      },
+    );
+
     it("is the page again once someone has signed in since", async () => {
       const { login, unmount } = await logOutOnBeta();
       await signIn();
