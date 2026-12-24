@@ -1517,6 +1517,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   move, and the bulk delete and move. A change to another file leaves the
   open file and its draft alone (#4490, #4492). What each of them took also
   leaves the selection, so the toolbar stops counting it (#5308).
+- Leaving the Files tab with an unsaved draft asks in the same way, for
+  another tab of the server, any link or the community switcher, and the
+  browser's Back and Forward. Cancel stays on the tab with the draft. A session
+  that ends goes to the login page unasked (#5463).
 - Every dialog acts on what it was opened for. A delete, rename or move holds
   its paths from the click or key that opened it, the selection's included,
   and New folder and an upload's overwrite prompt hold their folder, so a
