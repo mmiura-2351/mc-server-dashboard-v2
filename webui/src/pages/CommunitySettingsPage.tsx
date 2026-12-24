@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
 import { Link, useParams } from "react-router";
-import { api } from "../api/client.ts";
+import { ApiError, api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
@@ -39,36 +38,27 @@ const TAB_LABEL: Record<Tab, TranslationKey> = {
 export function CommunitySettingsPage() {
   const { cid } = useParams();
   const { communities } = useActiveCommunity();
-  // The community this page just deleted. The delete takes it out of the list a
-  // moment before its navigation renders, and the page stays as it is until then.
-  const [deletedId, setDeletedId] = useState<string | null>(null);
   if (cid === undefined) {
     return null;
   }
   // As on the dashboard, a community not in the caller's list is not found. A
   // deleted one may still be cached, so its own query does not say.
-  if (
-    communities !== undefined &&
-    !communities.some((c) => c.id === cid) &&
-    cid !== deletedId
-  ) {
-    return (
-      <div className="empty">
-        <div className="big">{t("community.notFound.title")}</div>
-        <p className="sub">{t("community.notFound.body")}</p>
-      </div>
-    );
+  if (communities !== undefined && !communities.some((c) => c.id === cid)) {
+    return <NotFound />;
   }
-  return <Loaded communityId={cid} onDeleted={() => setDeletedId(cid)} />;
+  return <Loaded communityId={cid} />;
 }
 
-function Loaded({
-  communityId,
-  onDeleted,
-}: {
-  communityId: string;
-  onDeleted: () => void;
-}) {
+function NotFound() {
+  return (
+    <div className="empty">
+      <div className="big">{t("community.notFound.title")}</div>
+      <p className="sub">{t("community.notFound.body")}</p>
+    </div>
+  );
+}
+
+function Loaded({ communityId }: { communityId: string }) {
   const can = useCan();
   // Active tab lives in the URL hash so Back walks the tab history; #members is
   // the default and keeps a clean URL.
@@ -89,7 +79,11 @@ function Loaded({
   if (queryState.kind === "pending") {
     return <p className="sub">{t("communitySettings.loading")}</p>;
   }
-  // Error only when there is nothing to show: a failed background refetch keeps
+  // Gone, whatever is cached of it.
+  if (query.error instanceof ApiError && query.error.status === 404) {
+    return <NotFound />;
+  }
+  // Any other error only when there is nothing to show: a failed refetch keeps
   // `data`, so the cached page keeps rendering.
   if (queryState.kind === "error") {
     return <p className="field-error">{t("communitySettings.loadError")}</p>;
@@ -139,7 +133,6 @@ function Loaded({
           communityId={communityId}
           community={community}
           can={can}
-          onDeleted={onDeleted}
         />
       </div>
     </>
@@ -151,13 +144,11 @@ function TabContent({
   communityId,
   community,
   can,
-  onDeleted,
 }: {
   tab: Tab;
   communityId: string;
   community: { id: string; name: string };
   can: Can;
-  onDeleted: () => void;
 }) {
   switch (tab) {
     case "members":
@@ -187,12 +178,6 @@ function TabContent({
     case "audit":
       return <CommunityAuditTab communityId={communityId} can={can} />;
     case "general":
-      return (
-        <CommunityGeneralTab
-          community={community}
-          can={can}
-          onDeleted={onDeleted}
-        />
-      );
+      return <CommunityGeneralTab community={community} can={can} />;
   }
 }
