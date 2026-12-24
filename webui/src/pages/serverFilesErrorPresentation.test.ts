@@ -102,7 +102,7 @@ describe("fileOperationErrorPresentation", () => {
     ],
     [
       // One neutral reason for every operation, upload and folder creation
-      // included (#4183).
+      // included.
       "maps server_unsettled to the neutral stop message",
       new ApiError(409, { reason: "server_unsettled" }),
       { key: "files.error.notStopped" },
@@ -118,8 +118,8 @@ describe("fileOperationErrorPresentation", () => {
       { key: "files.error.serverBusy" },
     ],
     [
-      // A write the stop's Worker still holds the server for (#3998): waiting
-      // for the release is the remedy, not stopping the server (#4003).
+      // A write the stop's Worker still holds the server for: waiting for the
+      // release is the remedy, not stopping the server.
       "maps server_assigned to the release message",
       new ApiError(409, { reason: "server_assigned" }),
       { key: "common.serverAssigned" },

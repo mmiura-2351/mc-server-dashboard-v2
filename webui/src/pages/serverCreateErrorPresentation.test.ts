@@ -9,9 +9,8 @@ import {
 } from "./serverCreateErrorPresentation.ts";
 
 describe("serverCreateErrorPresentation", () => {
-  // Each reason names the one thing to change; the generic toast would not.
-  // `config_too_large` is the config-blob rule (issue #94) this wizard's flat
-  // string overrides can trip.
+  // Each reason names the one thing to change. This wizard's flat string
+  // overrides can trip only one config-blob rule, `config_too_large`.
   it.each([
     ["port_taken", "serverCreate.error.port_taken"],
     ["port_out_of_range", "serverCreate.error.port_out_of_range"],
@@ -20,12 +19,12 @@ describe("serverCreateErrorPresentation", () => {
     ["invalid_memory_limit", "serverCreate.error.invalid_memory_limit"],
     ["invalid_cpu_allocation", "serverCreate.error.invalid_cpu_allocation"],
     ["config_too_large", "serverCreate.error.config_too_large"],
-    // A retry does not help these three, or helps only later (issue #4544).
+    // A retry does not help these three, or helps only later.
     ["port_range_exhausted", "serverCreate.error.port_range_exhausted"],
     ["retired_config_key", "serverCreate.error.retired_config_key"],
     ["catalog_unavailable", "serverCreate.error.catalog_unavailable"],
     // The form sends every override as a string, which the snapshot interval
-    // rule never accepts (issue #4940).
+    // rule never accepts.
     [
       "invalid_snapshot_interval",
       "serverCreate.error.invalid_snapshot_interval",
@@ -37,7 +36,7 @@ describe("serverCreateErrorPresentation", () => {
     });
   });
 
-  // A reason about a value the user typed lands on that field (issue #981).
+  // A reason about a value the user typed lands on that field.
   it.each([
     ["invalid_server_name", "name", "serverCreate.error.invalid_server_name"],
     ["invalid_slug", "slug", "serverCreate.error.invalid_slug"],
@@ -47,7 +46,7 @@ describe("serverCreateErrorPresentation", () => {
   });
 
   // The API refuses a lone surrogate in any request string as a
-  // validation_error (issue #4520); in an override it keeps its own message.
+  // validation_error; in an override it keeps its own message.
   it("toasts a lone surrogate in an override with its message", () => {
     const body = {
       reason: "validation_error",
@@ -87,18 +86,18 @@ describe("serverImportErrorPresentation", () => {
   });
 
   // Import-only verdicts. `platform_managed_path` is not the Backups upload's
-  // string: a zip never yields a directory entry (issue #2979). `slug_taken` is
-  // the auto-assigned address raced mid-import, so it asks for a retry instead
-  // of the create tab's field complaint about an address never typed (#3022).
+  // string: a zip never yields a directory entry. `slug_taken` is the
+  // auto-assigned address raced mid-import, so it asks for a retry instead of
+  // the create tab's field complaint about an address never typed.
   it.each([
     [
       422,
       "invalid_export_metadata",
       "serverCreate.import.error.invalid_export_metadata",
     ],
-    // An archive the zip reader cannot read at all (issue #3769).
+    // An archive the zip reader cannot read at all.
     [422, "invalid_archive", "serverCreate.import.error.invalid_archive"],
-    // What the archive is, and what the request says it is (issue #4988).
+    // What the archive is, and what the request says it is.
     [422, "descriptor_present", "serverCreate.import.error.descriptor_present"],
     [
       422,
@@ -117,16 +116,15 @@ describe("serverImportErrorPresentation", () => {
       "platform_managed_path",
       "serverCreate.import.error.platform_managed_path",
     ],
-    // A member at the Worker's generation-marker name (issue #3433).
+    // A member at the Worker's generation-marker name.
     [422, "reserved_name", "serverCreate.import.error.reserved_name"],
-    // A member the member-name rule refuses (issue #3973), before the row is
-    // created.
+    // A member the member-name rule refuses, before the row is created.
     [422, "path_too_deep", "serverCreate.import.error.path_too_deep"],
     [422, "name_too_long", "serverCreate.import.error.name_too_long"],
     [422, "path_too_long", "serverCreate.import.error.path_too_long"],
     [409, "slug_taken", "serverCreate.import.error.slug_taken"],
-    // Too many archive uploads at once (issue #3912): nothing was created, and
-    // the remedy is to send it again shortly.
+    // Too many archive uploads at once: nothing was created, and the remedy is
+    // to send it again shortly.
     [503, "upload_busy", "serverCreate.import.error.upload_busy"],
   ] as const)(
     "toasts a %i %s with the import message",
@@ -152,8 +150,8 @@ describe("serverImportErrorPresentation", () => {
     });
   });
 
-  // The import form has no slug field, so a slug-field reason must be shown
-  // as a toast rather than routed somewhere it is discarded (#3022).
+  // The import form has no slug field, so a slug-field reason must be shown as
+  // a toast rather than routed somewhere it is discarded.
   it("toasts a create slug-field reason", () => {
     expect(serverImportErrorPresentation(422, "invalid_slug")).toEqual({
       target: "toast",
