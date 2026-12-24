@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router";
 import { api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
+import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
 import { type Can, useCan } from "../permissions/useCan.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { dashboardPath } from "../routes.ts";
@@ -36,8 +37,19 @@ const TAB_LABEL: Record<Tab, TranslationKey> = {
 
 export function CommunitySettingsPage() {
   const { cid } = useParams();
+  const { communities } = useActiveCommunity();
   if (cid === undefined) {
     return null;
+  }
+  // As on the dashboard, a community not in the caller's list is not found. A
+  // deleted one may still be cached, so its own query does not say.
+  if (communities !== undefined && !communities.some((c) => c.id === cid)) {
+    return (
+      <div className="empty">
+        <div className="big">{t("community.notFound.title")}</div>
+        <p className="sub">{t("community.notFound.body")}</p>
+      </div>
+    );
   }
   return <Loaded communityId={cid} />;
 }
