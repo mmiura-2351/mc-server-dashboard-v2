@@ -3,24 +3,21 @@
  *
  * The UI is same-origin with the API (WEBUI_SPEC.md 7.7): in development the
  * Vite dev server proxies the API paths to a local API, in production the API
- * serves the built SPA. So requests use relative paths and the browser attaches
- * the same-origin session cookie automatically — there is no base URL and no
- * CORS here, by design.
+ * serves the built SPA. So requests use relative paths, and there is no base
+ * URL and no CORS here, by design.
  *
- * This is deliberately minimal (one request function); feature code in later
- * phases builds typed call sites on top of the generated `paths` type. It is
- * not a generated runtime — just enough to keep call sites honest against the
- * schema.
+ * It is not a generated runtime: one request function, and call sites typed
+ * against the generated `paths`.
  *
  * On top of that it carries the session plumbing (WEBUI_SPEC.md 7.1): it
  * attaches the in-memory access token as a Bearer credential and, on a 401 from
  * a non-auth endpoint -- or the 413 `credential_required_for_body` the API
  * answers a large body sent without a valid credential to a route that reads
- * the body before it checks the caller -- transparently
- * performs a single-flight refresh and retries the request once. Before it
- * sends a body past the API's anonymous limit with an access token that has
- * expired or is about to, it refreshes first. The refresh itself is owned by
- * the session layer and registered here, so the client does not depend on it.
+ * the body before it checks the caller -- performs a single-flight refresh and
+ * retries the request once. Before it sends a body past the API's anonymous
+ * limit with an access token that has expired or is about to, it refreshes
+ * first. The refresh itself is owned by the session layer and registered here,
+ * so the client does not depend on it.
  */
 
 import { getAccessToken, getAuthEpoch } from "../auth/tokenStore.ts";
@@ -86,38 +83,36 @@ export class ApiError extends Error {
   /** RFC 9457 `reason` extension member, when the body is problem+json. */
   readonly reason: string | undefined;
   /**
-   * The `permission` extension member naming the missing permission code on a
-   * 403 denial (AUTH_API.md 2, issue #425); undefined on other responses.
+   * The `permission` extension member of a 403: the missing permission code
+   * (AUTH_API.md 2). Undefined when the body carries none.
    */
   readonly permission: string | undefined;
   /**
    * The `key` extension member naming the platform-managed `server.properties`
-   * key a 422 `platform_managed_key` refusal was raised for (issue #2623);
-   * undefined on other responses.
+   * key a 422 `platform_managed_key` refusal was raised for; undefined on other
+   * responses.
    */
   readonly key: string | undefined;
   /**
    * The `worker_state` extension member a start, stop or restart adds to a 503
-   * `worker_unavailable` — `not_connected` or `no_answer` (issue #3820) — and
-   * a start adds to a 409 `pinned_worker_unavailable` — `not_connected`,
-   * `draining` or `full` (issue #4096); undefined when the API cannot tell,
-   * and on other responses.
+   * `worker_unavailable` — `not_connected` or `no_answer` — and a start adds to
+   * a 409 `pinned_worker_unavailable` — `not_connected`, `draining` or `full`;
+   * undefined when the API cannot tell, and on other responses.
    */
   readonly workerState: string | undefined;
   /**
    * The RFC 9457 `detail` member. The API words it in English only, so the UI
    * renders it only under the Files and Backups `invalid_archive` messages, a
-   * backup restore's `backup_unreadable` message (issues #5065, #5115) and the JAR
-   * GC's `store_not_owned` message, as it is (issues #3892, #3887). Of
-   * the lifecycle 503s, only a stop of a server held by a refused final
-   * snapshot carries one (issue #4111), and the UI branches on
-   * that (issue #4057). Undefined when the body omits it.
+   * backup restore's `backup_unreadable` message and the JAR GC's
+   * `store_not_owned` message, as it is. Of the lifecycle 503s, only a stop of
+   * a server held by a refused final snapshot carries one, and the UI branches
+   * on that. Undefined when the body omits it.
    */
   readonly detail: string | undefined;
   /**
    * The `server_id` extension member a create or import adds to a 503
-   * `seed_failed`: the server it created, whose creation did not finish
-   * (issue #4068). Undefined on other responses.
+   * `seed_failed`: the server it created, whose creation did not finish.
+   * Undefined when the body carries none.
    */
   readonly serverId: string | undefined;
 
@@ -143,8 +138,8 @@ export class ApiError extends Error {
  * logout, a transient failure, or a session that has since ended), so the
  * client can decide whether to retry. A true result is only valid in that
  * epoch: callers re-check `getAuthEpoch()` in the same synchronous step as the
- * retry, since the session can change while the result is being delivered
- * (#3224). Kept as an injected hook to avoid a client -> session import cycle.
+ * retry, since the session can change while the result is being delivered. Kept
+ * as an injected hook to avoid a client -> session import cycle.
  */
 type Refresher = (requestEpoch: number) => Promise<boolean>;
 let refresher: Refresher | null = null;
@@ -159,7 +154,7 @@ export function getRefresher(): Refresher | null {
 
 /**
  * Reset the injected refresher for tests. It is a module-level singleton that
- * otherwise survives across test cases/files; clearing it per case keeps the
+ * otherwise survives across the cases of a file; clearing it per case keeps the
  * 401-retry path from invoking a stale refresher left by an earlier render.
  */
 export function resetForTesting(): void {
@@ -268,10 +263,10 @@ function bodySize(body: BodyInit | null | undefined): number {
  * limit and the access token has expired or is about to. Such a body would be
  * refused 413 `credential_required_for_body`, and an upload refused while still
  * being sent can reach the browser as a dropped connection rather than as that
- * answer, so the retry on it would never run (#3688). The retry stays as the
- * backstop: a token that is not a JWT, or a refresh that failed, is sent as it
- * is. Synchronous, so a request that needs no refresh is sent in the same step
- * as before.
+ * answer, so the retry on it would never run. The retry stays as the backstop:
+ * a token that is not a JWT, or a refresh that failed, is sent as it is.
+ * Synchronous, so a request that needs no refresh is sent in the caller's own
+ * step.
  */
 function refreshesBeforeSending(
   url: string,
@@ -333,7 +328,7 @@ async function request<P extends keyof paths, M extends string>(
   if (refreshesBeforeSending(url, init?.body)) {
     await refresher?.(epoch);
     // A session that ended meanwhile gets the 401 the request would have met:
-    // it never goes out under another session (#3224).
+    // it never goes out under another session.
     if (epoch !== getAuthEpoch()) {
       throw new ApiError(401, undefined);
     }
@@ -345,7 +340,7 @@ async function request<P extends keyof paths, M extends string>(
   // shared single-flight refresh and retry once. The /api/auth/* endpoints
   // surface their own answers untouched (no refresh on the refresh). The retry
   // happens only while the request's session is still current, so a request
-  // never replays under a different user (#3224).
+  // never replays under a different user.
   if (
     refresher !== null &&
     !isAuthPath(url) &&
@@ -360,9 +355,8 @@ async function request<P extends keyof paths, M extends string>(
     if (refreshed && epoch === getAuthEpoch()) {
       response = await rawRequest(httpMethod, url, init);
     }
-    // A 401 on the retried request (post-refresh) is intentionally surfaced as a
-    // raw ApiError, not a hard logout: the session is valid, this endpoint just
-    // denied access. The #410 guards must not misread it as session expiry.
+    // A 401 on the retried request is surfaced as an ApiError, not as a hard
+    // logout: the refresh has just shown that the session is valid.
   }
 
   // Only trust the body as JSON when the server says so. A non-JSON body — an
@@ -385,8 +379,8 @@ async function request<P extends keyof paths, M extends string>(
     throw new ApiError(response.status, body);
   }
 
-  // Success path stays strict: a 2xx that should carry JSON but did not (wrong
-  // content-type or unparseable) is a typed failure, not a SyntaxError.
+  // A 2xx that should carry JSON but did not (wrong content-type or
+  // unparseable) is a typed failure too, not a SyntaxError.
   if (text.length > 0 && body === undefined) {
     throw new ApiError(response.status, undefined);
   }
@@ -398,9 +392,9 @@ export type UploadProgress = (loaded: number, total: number) => void;
 
 /**
  * True for the `AbortError` DOMException that {@link sendForm} rejects with
- * when its signal fires (issue #1780). Callers use it to swallow intentional
- * cancellations — an explicit cancel is not a user-visible error. Matches the
- * same shape as the fetch-side {@link isAbortError} in `download.ts`.
+ * when its signal fires. Callers use it to swallow intentional cancellations —
+ * an explicit cancel is not a user-visible error. Matches the same shape as the
+ * fetch-side `isAbortError` in `download.ts`.
  */
 export function isUploadAbortError(error: unknown): boolean {
   return (
@@ -417,8 +411,8 @@ export function isUploadAbortError(error: unknown): boolean {
  * (JSON parse, refresh, ApiError) is the caller's job, mirroring how `request`
  * inspects a fetch `Response`.
  *
- * When `signal` is provided and fires, `xhr.abort()` is called and the
- * promise rejects with an `AbortError` DOMException (issue #1780).
+ * When `signal` is provided and fires, the request is aborted and the promise
+ * rejects with an `AbortError` DOMException.
  */
 function sendForm(
   url: string,
@@ -426,7 +420,6 @@ function sendForm(
   onProgress?: UploadProgress,
   signal?: AbortSignal,
 ): Promise<XMLHttpRequest> {
-  // Fast-reject when the signal is already aborted — no XHR needed.
   if (signal?.aborted) {
     return Promise.reject(
       new DOMException("The operation was aborted.", "AbortError"),
@@ -435,8 +428,7 @@ function sendForm(
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", url);
-    // Carry the same-origin session cookie, matching the fetch path's
-    // `credentials: "same-origin"`.
+    // Matches the fetch path's `credentials: "same-origin"`.
     xhr.withCredentials = true;
     const token = getAccessToken();
     if (token != null) {
@@ -453,7 +445,6 @@ function sendForm(
     xhr.onerror = () => reject(new ApiError(0, undefined));
     xhr.onabort = () =>
       reject(new DOMException("The operation was aborted.", "AbortError"));
-    // Wire the abort signal to the XHR (issue #1780).
     if (signal !== undefined) {
       signal.addEventListener("abort", () => xhr.abort(), { once: true });
     }
@@ -462,10 +453,10 @@ function sendForm(
 }
 
 /**
- * Multipart POST with real-time upload progress (issue #1207). XHR is the
- * pragmatic choice: fetch cannot surface bytes-uploaded progress. It runs the
- * FormData body through the same auth, single-flight refresh, and typed
- * error/JSON handling as {@link request}, adding the `onProgress` feedback.
+ * Multipart POST with real-time upload progress, on XHR because fetch cannot
+ * surface bytes-uploaded progress. It runs the FormData body through the same
+ * auth, single-flight refresh, and typed error/JSON handling as
+ * {@link request}.
  */
 export async function postFormWithProgress<P extends PathsWith<"post">>(
   path: P,
@@ -477,7 +468,7 @@ export async function postFormWithProgress<P extends PathsWith<"post">>(
   const epoch = getAuthEpoch();
   if (refreshesBeforeSending(url, body)) {
     await refresher?.(epoch);
-    // As in `request`: never sent under another session (#3224).
+    // As in `request`: never sent under another session.
     if (epoch !== getAuthEpoch()) {
       throw new ApiError(401, undefined);
     }

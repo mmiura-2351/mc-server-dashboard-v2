@@ -23,9 +23,9 @@ function tokenResponse(): Response {
 
 const fetchMock = vi.fn();
 
-// Sign in via the bootstrap refresh and serve the given community list to the
-// shared `GET /communities` query the switcher reads. Permission fetches per
-// community are stubbed empty so capability loading does not error.
+// Sign in via the bootstrap session probe and serve the given community list to
+// the shared `GET /api/communities` query the switcher reads. Permission
+// fetches per community are stubbed empty so capability loading does not error.
 function signedInWith(communities: Array<{ id: string; name: string }>) {
   fetchMock.mockImplementation((input: RequestInfo | URL) => {
     const url = typeof input === "string" ? input : input.toString();
@@ -141,7 +141,6 @@ describe("AppShell community switcher", () => {
 
     renderAt("/");
 
-    // The language selector and the account link render the ja dictionary.
     expect(
       await screen.findByRole("combobox", { name: ja["shell.language"] }),
     ).toBeInTheDocument();
@@ -172,8 +171,7 @@ describe("AppShell community switcher", () => {
 
     // The choice is persisted and applied in place — no full reload, which
     // would tear down an in-flight refresh rotation and could sign the user
-    // out (issues #515, #512). The live re-render is covered by the i18n unit
-    // test and the auth E2E.
+    // out.
     expect(localStorage.getItem("mcsd.lang")).toBe("ja");
     expect(reload).not.toHaveBeenCalled();
 
@@ -192,12 +190,12 @@ describe("AppShell community switcher", () => {
     expect(noCommunityLabel).toBeInTheDocument();
     // The label must not carry the generic `empty` class: it collides with the
     // empty-state CTA rule (shell.css `.empty { padding: 48px 20px }`), which
-    // overrode the switcher's padding and overflowed the top bar (#533).
+    // would override the switcher's padding and overflow the top bar.
     expect(noCommunityLabel).not.toHaveClass("empty");
     // The sidebar hint must carry the `nav-hint` class: the narrow-width
     // breakpoint rule hides `.nav-hint` so this long prose string does not
-    // become the widest rail child and reintroduce horizontal overflow when a
-    // no-community user is on a phone (#586).
+    // become the widest rail child and overflow the page when a no-community
+    // user is on a phone.
     const hint = screen.getByText(t("shell.noCommunities"));
     expect(hint).toBeInTheDocument();
     expect(hint).toHaveClass("nav-hint");
@@ -211,10 +209,10 @@ describe("AppShell community switcher", () => {
 
     renderAt("/");
 
-    // The account link keeps its always-visible avatar but carries its text in a
-    // dedicated `.label` span, which the narrow-width topbar rule hides so the
-    // trailing items stop overflowing off-screen (#554). The accessible name
-    // still resolves from the avatar's text, so the link stays labelled.
+    // The account link keeps its always-visible avatar but carries its text in
+    // a dedicated `.label` span, which the narrow-width topbar rule hides so
+    // the trailing items do not overflow off-screen. The link's `aria-label`
+    // keeps it named.
     const account = await screen.findByRole("link", {
       name: t("shell.account"),
     });
@@ -229,10 +227,9 @@ describe("AppShell community switcher", () => {
     renderAt("/");
 
     // At narrow widths the sidebar collapses to an icon-only rail: the nav text
-    // moves into a dedicated `.label` span the breakpoint rule hides, while the
+    // sits in a dedicated `.label` span the breakpoint rule hides, while the
     // icon stays. The link keeps an `aria-label`, so its accessible name still
-    // resolves once the visible text is hidden (#586, mirroring the #554
-    // account-link treatment).
+    // resolves once the visible text is hidden.
     const dashboard = await screen.findByRole("link", {
       name: t("nav.dashboard"),
     });
@@ -263,7 +260,6 @@ describe("AppShell community switcher", () => {
     // multiple elements may match).
     const errors = await screen.findAllByText(t("shell.communitiesError"));
     expect(errors.length).toBeGreaterThanOrEqual(1);
-    // The switcher's error element is inside a `.community-switcher` div.
     const switcherError = errors.find(
       (el) => el.closest(".community-switcher") !== null,
     );
@@ -295,22 +291,19 @@ describe("AppShell community switcher", () => {
 
     const { queryClient } = renderApp({ path: "/communities/alpha" });
 
-    // Wait for the switcher to render with cached data.
     const switcher = await screen.findByRole("combobox", {
       name: t("shell.switchCommunity"),
     });
     expect((switcher as HTMLSelectElement).value).toBe("alpha");
 
-    // Simulate a background refetch failure (e.g. network blip on window focus).
+    // A background refetch fails (e.g. a network blip on window focus).
     failCommunities = true;
     queryClient.invalidateQueries({ queryKey: ["communities"] });
 
-    // Give react-query time to process the failed refetch.
     await waitFor(() =>
       expect(queryClient.getQueryState(["communities"])?.status).toBe("error"),
     );
 
-    // The switcher must still show the working select — not the error state.
     expect(
       screen.getByRole("combobox", { name: t("shell.switchCommunity") }),
     ).toBeInTheDocument();

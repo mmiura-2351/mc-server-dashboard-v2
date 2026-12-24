@@ -1,5 +1,5 @@
 // @vitest-environment node
-// DOM-free logic test; runs under Node to skip per-file jsdom setup (issue #1734).
+// No DOM here, so the test skips the per-file DOM setup.
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api/client.ts";
 import { en } from "../i18n/en.ts";
@@ -24,9 +24,9 @@ describe("lifecycleErrorMessage", () => {
     );
   });
 
-  // server.properties is a symlink, a special file or over the Worker's 4 MiB
-  // read cap (issue #3347). Both refusals arrive as this one reason, and the
-  // message is the same on start and on restart (whose relaunch meets it).
+  // server.properties is not a regular file, or is over the Worker's 4 MiB read
+  // cap. Both refusals arrive as this one reason, and the message is the same
+  // on start and on restart (whose relaunch meets it).
   it.each([undefined, "start", "restart"] as const)(
     "maps a 409 server_properties_unreadable to its message (action %s)",
     (action) => {
@@ -39,12 +39,11 @@ describe("lifecycleErrorMessage", () => {
     },
   );
 
-  // The command waited on the host past its budget and was not run (issue
-  // #3305). Nothing was half-done, so the dispatch-failure message does not
-  // apply. A restart leaves nothing pending, so restartPending would be wrong.
-  // A stop keeps its intent and is replayed after a short grace, but a retry
-  // replays it at once, so it keeps "try again" over stopPending. A start stays
-  // pending (issue #3923), pinned below.
+  // The command waited on the Worker past its budget and was not run. Nothing
+  // was half-done, so the dispatch-failure message does not apply. A restart
+  // leaves nothing pending, so restartPending would be wrong. A stop keeps its
+  // intent and is replayed after a grace, but a retry replays it at once, so it
+  // keeps "try again" over stopPending. A start stays pending, pinned below.
   it.each([undefined, "stop", "restart"] as const)(
     "maps a 409 command_expired to the not-applied message (action %s)",
     (action) => {
@@ -60,8 +59,8 @@ describe("lifecycleErrorMessage", () => {
     expect(lifecycleErrorMessage(error)).toBe("serverDetail.error.unsettled");
   });
 
-  // A start of a server whose creation did not finish (issue #4068): no retry
-  // clears it, so the message names the remedy, in both locales.
+  // A start of a server whose creation did not finish: no retry clears it, so
+  // the message names the remedy, in both locales.
   it.each([undefined, "start"] as const)(
     "maps a 409 creation_incomplete to the delete-and-recreate message (action %s)",
     (action) => {
@@ -73,11 +72,11 @@ describe("lifecycleErrorMessage", () => {
     },
   );
 
-  // A start or a restart refused for a world a region check found damaged
-  // (issue #3204): only a platform administrator can recover it, so the
-  // message says that, in both locales. A start is refused this way during
-  // that recovery too, after the world has left the host, so the message does
-  // not say where the world is now (#5139).
+  // A start or a restart refused for a world a region check found damaged: only
+  // a platform administrator can recover it, so the message says that, in both
+  // locales. A start is refused this way during that recovery too, after the
+  // world has left the host, so the message does not say where the world is
+  // now.
   it.each([undefined, "start", "restart"] as const)(
     "maps a 409 working_set_torn to the recovery-by-an-administrator message (action %s)",
     (action) => {
@@ -93,8 +92,8 @@ describe("lifecycleErrorMessage", () => {
     },
   );
 
-  // A start whose hydrate refused the stored files (issue #3976): not a race,
-  // so not the state-changed toast, and no retry clears it.
+  // A start whose hydrate refused the stored files: not a race, so not the
+  // state-changed toast, and no retry clears it.
   it("maps a 409 member_name_refused on start to its remedy message", () => {
     const error = new ApiError(409, { reason: "member_name_refused" });
     expect(lifecycleErrorMessage(error, "start")).toBe(
@@ -102,8 +101,8 @@ describe("lifecycleErrorMessage", () => {
     );
   });
 
-  // A start of a server pinned to a Worker that cannot take it (issue #4096):
-  // not a race, and the message names why by the Worker's state.
+  // A start of a server pinned to a Worker that cannot take it: not a race, and
+  // the message names why by the Worker's state.
   it.each([
     ["not_connected", "dashboard.lifecycle.pinnedWorkerNotConnected"],
     ["draining", "dashboard.lifecycle.pinnedWorkerDraining"],
@@ -119,9 +118,9 @@ describe("lifecycleErrorMessage", () => {
     },
   );
 
-  // A start or a restart's relaunch could not write a player-group file
-  // because a folder is at its name (issue #3299). No retry clears it, so the
-  // message names the remedy, and not restartPending's automatic comeback.
+  // A start or a restart's relaunch could not write a player-group file because
+  // a folder is at its name. No retry clears it, so the message names the
+  // remedy, and not restartPending's automatic comeback.
   it.each(["start", "restart"] as const)(
     "maps a 409 launch_file_is_a_directory to its remedy message (action %s)",
     (action) => {
@@ -133,7 +132,7 @@ describe("lifecycleErrorMessage", () => {
   );
 
   // Contention, not a race: the request was refused without being applied and
-  // clears on its own (issue #2400).
+  // clears on its own.
   it.each(["worker_busy", "server_busy"])(
     "maps a 409 %s to the busy message",
     (reason) => {
@@ -144,7 +143,7 @@ describe("lifecycleErrorMessage", () => {
 
   // The dispatch reached the Worker and was not applied as asked; whether the
   // server moved depends on the verb, so the toast names the failure rather
-  // than claiming a state change (issue #2420).
+  // than claiming a state change.
   it("maps a 409 command_failed to the dispatch-failure message", () => {
     const error = new ApiError(409, { reason: "command_failed" });
     expect(lifecycleErrorMessage(error)).toBe(
@@ -153,7 +152,7 @@ describe("lifecycleErrorMessage", () => {
   });
 
   // A failed start is compensated back to stopped, so nothing is pending and
-  // the verb-agnostic message is already honest (issue #2435).
+  // the verb-agnostic message is right.
   it("keeps the dispatch-failure message for a failed start", () => {
     const error = new ApiError(409, { reason: "command_failed" });
     expect(lifecycleErrorMessage(error, "start")).toBe(
@@ -161,9 +160,8 @@ describe("lifecycleErrorMessage", () => {
     );
   });
 
-  // A failed stop leaves desired_state=stopped committed over a still-running
-  // process, so the stop intent is pending and the reconciler retries it. Both
-  // reasons the API can render for it say so (issue #2435).
+  // A failed stop leaves desired_state=stopped committed over a process that
+  // may still run, so the stop intent is pending and the reconciler retries it.
   it.each(["command_failed", "worker_busy"])(
     "maps a 409 %s on stop to the pending-stop message",
     (reason) => {
@@ -175,7 +173,7 @@ describe("lifecycleErrorMessage", () => {
   );
 
   // A failed restart leaves desired_state=running, so a server the Worker took
-  // down is brought back automatically (issue #2435).
+  // down is brought back automatically.
   it("maps a 409 command_failed on restart to the pending-restart message", () => {
     const error = new ApiError(409, { reason: "command_failed" });
     expect(lifecycleErrorMessage(error, "restart")).toBe(
@@ -185,8 +183,8 @@ describe("lifecycleErrorMessage", () => {
 
   // Restart is the one verb for which server_not_running is not a race: the
   // dashboard deliberately offers restart for a server observed unknown that is
-  // still desired-running, so "state changed" names nothing that changed (issue
-  // #2441). What is left pending is what a failed restart always leaves —
+  // still desired-running, so "state changed" names nothing that changed. What
+  // is left pending is what a failed restart always leaves —
   // desired_state=running — so it shares that message.
   it("maps a 409 server_not_running on restart to the pending-restart message", () => {
     const error = new ApiError(409, { reason: "server_not_running" });
@@ -196,9 +194,9 @@ describe("lifecycleErrorMessage", () => {
   });
 
   // The Worker refused because it could not confirm an earlier stop, so the
-  // server's process is probably still running — nothing is pending, nothing
-  // moved, and the remedy is a fresh stop. Verb-agnostic: the message names the
-  // server's condition, not what the refused verb would have done (issue #2466).
+  // server's process may still be running, and it retries that stop on its own.
+  // Verb-agnostic: the message names the server's condition, not what the
+  // refused verb would have done.
   it.each([undefined, "restart"] as const)(
     "maps a 409 failed_stop_orphan on %s to the orphan message",
     (action) => {
@@ -209,8 +207,8 @@ describe("lifecycleErrorMessage", () => {
     },
   );
 
-  // worker_busy on restart applied nothing at all — the server keeps running —
-  // so it stays on the retry-in-a-moment message (issue #2435).
+  // worker_busy on restart applied nothing at all, so it stays on the
+  // retry-in-a-moment message.
   it("keeps the busy message for a 409 worker_busy on restart", () => {
     const error = new ApiError(409, { reason: "worker_busy" });
     expect(lifecycleErrorMessage(error, "restart")).toBe(
@@ -218,12 +216,11 @@ describe("lifecycleErrorMessage", () => {
     );
   });
 
-  // A start refused with worker_busy (issue #2445): a POST-dispatch BUSY keeps
-  // desired_state=running so the reconciler's redispatch_start applies the start
-  // later, and since issue #3890 a PRE-dispatch BUSY (a refused hydrate) does
-  // too. The message does not promise the start will be applied, and it drops
-  // the "try again" the generic busy message pushes, which on the pending path
-  // lands on invalid_transition (see below).
+  // A start refused with worker_busy keeps desired_state=running, whether the
+  // start or the hydrate before it was refused, and the reconciler retries it.
+  // The message does not promise the start will be applied, and it drops the
+  // "try again" of the generic busy message, which would land on
+  // invalid_transition (see below).
   it("maps a 409 worker_busy on start to the start-pending message", () => {
     const error = new ApiError(409, { reason: "worker_busy" });
     expect(lifecycleErrorMessage(error, "start")).toBe(
@@ -233,7 +230,7 @@ describe("lifecycleErrorMessage", () => {
 
   // A start that did not hydrate its Worker while that Worker's upload of the
   // server was in flight keeps desired_state=running and its Worker, and the
-  // reconciler retries it (issue #3950): the start is pending.
+  // reconciler retries it: the start is pending.
   it("maps a 409 upload_in_flight on start to the start-pending message", () => {
     const error = new ApiError(409, { reason: "upload_in_flight" });
     expect(lifecycleErrorMessage(error, "start")).toBe(
@@ -242,7 +239,7 @@ describe("lifecycleErrorMessage", () => {
   });
 
   // server_busy is start-only and never commits an intent, so the verb never
-  // changes its message (issue #2435).
+  // changes its message.
   it("keeps the busy message for a 409 server_busy on start", () => {
     const error = new ApiError(409, { reason: "server_busy" });
     expect(lifecycleErrorMessage(error, "start")).toBe(
@@ -261,8 +258,7 @@ describe("lifecycleErrorMessage", () => {
   // Retrying a start while desired_state=running — the state the pending-start
   // case above leaves behind — raises invalid_transition. The generic
   // state-changed toast contradicts having just been told the start is pending,
-  // so start alone gets a message that says the server is already coming up
-  // (issue #2445).
+  // so start alone gets a message that says the server is already coming up.
   it("maps a 409 invalid_transition on start to the already-running message", () => {
     const error = new ApiError(409, { reason: "invalid_transition" });
     expect(lifecycleErrorMessage(error, "start")).toBe(
@@ -271,7 +267,7 @@ describe("lifecycleErrorMessage", () => {
   });
 
   // Only start leaves a pending intent a retry collides with; stop and restart
-  // keep the state-changed treatment for invalid_transition (issue #2445).
+  // keep the state-changed treatment for invalid_transition.
   it.each(["stop", "restart"] as const)(
     "keeps the state-changed treatment for a 409 invalid_transition on %s",
     (action) => {
@@ -303,7 +299,6 @@ describe("lifecycleErrorMessage", () => {
     expect(lifecycleErrorMessage(error)).toBe("dashboard.actionFailed");
   });
 
-  // 503 service-unavailable reasons (issue #1092).
   it("maps a 503 no_eligible_worker to its specific message", () => {
     const error = new ApiError(503, { reason: "no_eligible_worker" });
     expect(lifecycleErrorMessage(error)).toBe(
@@ -320,8 +315,8 @@ describe("lifecycleErrorMessage", () => {
 
   // A stop dispatch that timed out or lost its session failed AFTER the API
   // committed desired_state=stopped, so the stop intent stands and the
-  // reconciler redispatches it — but the outcome is unknown, so the message
-  // can only say it is unconfirmed (issue #2440).
+  // reconciler redispatches it — but the outcome is unknown, so the message can
+  // only say it is unconfirmed.
   it("maps a 503 worker_unavailable on stop to the unconfirmed-stop message", () => {
     const error = new ApiError(503, { reason: "worker_unavailable" });
     expect(lifecycleErrorMessage(error, "stop")).toBe(
@@ -329,9 +324,9 @@ describe("lifecycleErrorMessage", () => {
     );
   });
 
-  // A restart dispatch that could not be confirmed leaves desired_state=running,
-  // so a server the Worker took down and failed to relaunch comes back on its
-  // own (issue #2440).
+  // A restart dispatch that could not be confirmed leaves
+  // desired_state=running, so a server the Worker took down and failed to
+  // relaunch comes back on its own.
   it("maps a 503 worker_unavailable on restart to the unconfirmed-restart message", () => {
     const error = new ApiError(503, { reason: "worker_unavailable" });
     expect(lifecycleErrorMessage(error, "restart")).toBe(
@@ -339,9 +334,9 @@ describe("lifecycleErrorMessage", () => {
     );
   });
 
-  // A Worker that is not connected gets no automatic recovery: the reconciler
-  // skips its servers until it returns, so the server stays where it is until
-  // the Worker comes back or the operator moves it (issue #3820).
+  // Nothing is re-sent to a Worker that is not connected: the reconciler
+  // resumes the stop once the Worker is back, or releases the server once a
+  // grace lapses.
   it("maps a 503 worker_unavailable from an offline Worker on stop to the offline-stop message", () => {
     const error = new ApiError(503, {
       reason: "worker_unavailable",
@@ -363,7 +358,7 @@ describe("lifecycleErrorMessage", () => {
   });
 
   // A Worker that did not answer in time is connected and may still finish the
-  // command, so the unconfirmed messages stay (issue #3820).
+  // command, so the unconfirmed messages stay.
   it.each([
     ["stop", "dashboard.lifecycle.stopUnconfirmed"],
     ["restart", "dashboard.lifecycle.restartUnconfirmed"],
@@ -378,20 +373,20 @@ describe("lifecycleErrorMessage", () => {
     },
   );
 
-  // What the copy promises is the contract for these messages, so each claim
-  // is pinned in both locales (issue #3820):
+  // What the copy promises is the contract for these messages, so each claim is
+  // pinned in both locales:
   // - an offline stop is resumed once its host is back in time, and a retry
-  //   once it is back does that at once (issue #3983); the copy promises no
-  //   outcome there, since the host may refuse it, and names no final snapshot,
-  //   since none is taken of a server awaiting its hydrate; a stop again while
-  //   it is away releases the server without a final snapshot, and the
-  //   release stops nothing on the host; the same holds for the stop that
-  //   waits for a host to reconnect after a system restart (issue #3966);
+  //   once it is back does that at once; the copy promises no outcome there,
+  //   since the host may refuse it, and names no final snapshot, since none is
+  //   taken of a server awaiting its hydrate; a stop again while it is away
+  //   releases the server without a final snapshot, and the release stops
+  //   nothing on the host; the same holds for the stop that waits for a host to
+  //   reconnect after a system restart;
   // - an offline restart is never re-sent;
   // - moving the server is safe only once the old host is down, since nothing
   //   fences an instance still alive there (CONFIGURATION.md 5.6);
-  // - the reconciler restarts a server that stays down only while its Worker
-  //   is connected.
+  // - the reconciler restarts a server that stays down only while its Worker is
+  //   connected.
   const dictionaries = { en, ja };
   it.each([
     [
@@ -489,7 +484,7 @@ describe("lifecycleErrorMessage", () => {
   });
 
   // The steps and the precondition are inline because a member who can stop a
-  // server may have no access to the repository docs (issue #3820).
+  // server may have no access to the repository docs.
   it.each([
     ["en", "dashboard.lifecycle.stopWorkerOffline"],
     ["en", "dashboard.lifecycle.restartWorkerOffline"],
@@ -514,10 +509,10 @@ describe("lifecycleErrorMessage", () => {
     },
   );
 
-  // A start answered these is kept pending on its Worker (issues #2445, #3890,
-  // #3923), so a retry would answer invalid_transition: the copy names what to
-  // do instead of asking for one, the stop the controls offer there, in both
-  // locales.
+  // A start answered these is kept pending on its Worker, but for one whose
+  // hydrate could not be sent, so a retry would normally answer
+  // invalid_transition: the copy names what to do instead of asking for one,
+  // the stop the controls offer there, in both locales.
   it.each([
     [409, "worker_busy", undefined, "dashboard.lifecycle.startPending"],
     [409, "command_expired", undefined, "dashboard.lifecycle.startExpired"],
@@ -554,8 +549,8 @@ describe("lifecycleErrorMessage", () => {
     },
   );
 
-  // no_eligible_worker is raised before any intent is committed, on every verb
-  // that can see it, so it never becomes verb-specific (issue #2440).
+  // Only a start answers no_eligible_worker, before any intent is committed, so
+  // it has no verb-specific message.
   it("keeps the no-eligible-worker message on stop", () => {
     const error = new ApiError(503, { reason: "no_eligible_worker" });
     expect(lifecycleErrorMessage(error, "stop")).toBe(
@@ -570,8 +565,8 @@ describe("lifecycleErrorMessage", () => {
     );
   });
 
-  // A start whose EULA read or accept_eula write found the store down (issue
-  // #3317): nothing was started, and the host is not to blame.
+  // A start whose EULA read or accept_eula write found the store down: nothing
+  // was started, and the host is not to blame.
   it("maps a 503 storage_unavailable on start to the storage message", () => {
     const error = new ApiError(503, { reason: "storage_unavailable" });
     const key = lifecycleErrorMessage(error, "start");
@@ -583,7 +578,7 @@ describe("lifecycleErrorMessage", () => {
   });
 
   // A start that could not write a player-group change it owed into the
-  // server's files (issue #3317): nothing was started.
+  // server's files: nothing was started.
   it("maps a 503 seed_failed on start to the player-group message", () => {
     const error = new ApiError(503, { reason: "seed_failed" });
     const key = lifecycleErrorMessage(error, "start");
@@ -614,8 +609,8 @@ describe("lifecycleErrorMessage", () => {
     expect(lifecycleErrorMessage(error)).toBe("dashboard.actionFailed");
   });
 
-  // A stop of a held server retried its final snapshot and the Worker
-  // refused it again (#4056): no race, so not the state-changed toast.
+  // A stop of a held server retried its final snapshot and the Worker refused
+  // it again: no race, so not the state-changed toast.
   it.each([undefined, "stop"] as const)(
     "maps a 409 final_snapshot_refused to its message (action %s)",
     (action) => {
@@ -627,8 +622,8 @@ describe("lifecycleErrorMessage", () => {
   );
 
   // A stop of a server held by a refused final snapshot whose Worker is not
-  // connected releases nothing (#4111), so "stop again to release it now" is
-  // wrong for it (#4057). A stop that was never delivered keeps that copy.
+  // connected releases nothing, so "stop the server again to release it" is
+  // wrong for it. A stop that was never delivered keeps that copy.
   describe("a held server's offline stop", () => {
     const offline = new ApiError(503, {
       reason: "worker_unavailable",
@@ -696,8 +691,8 @@ describe("lifecycleErrorMessage", () => {
     // The exits the API's detail names, pinned in both locales: the Worker's
     // return once the stop completes there, which takes no snapshot of a server
     // awaiting its hydrate, the full grace (without the snapshot), and the
-    // release without it. And that a second stop releases nothing, whether
-    // the host refused the final snapshot or the stop itself (#4596).
+    // release without it. And that a second stop releases nothing, whether the
+    // host refused the final snapshot or the stop itself.
     it.each([
       ["en", /the host refused the stop or its final save/],
       ["en", /stopping again releases nothing/],
@@ -732,10 +727,10 @@ describe("lifecycleErrorMessage", () => {
   });
 });
 
-// The release of a held server without its final snapshot (#4055) answers
-// 409 invalid_transition when no refusal holds the server and 409
-// transition_conflict while a stop or a final snapshot of it is in flight.
-// Neither is the lifecycle race the state-changed toast names (#4057).
+// The release of a held server without its final snapshot answers 409
+// invalid_transition when nothing holds the server for that snapshot and 409
+// transition_conflict while a stop, a final snapshot or an upload of it is in
+// flight. Neither is the lifecycle race the state-changed toast names.
 describe("releaseErrorMessage", () => {
   it.each([
     ["invalid_transition", "serverDetail.release.error.notHeld"],

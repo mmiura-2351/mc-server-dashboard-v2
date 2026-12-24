@@ -194,7 +194,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       raisesRef.current += 1;
       const raisedAt = raisesRef.current;
       // A new toast takes its raise's number as its id: unique, where two
-      // raises in one millisecond share a timestamp (#4365).
+      // raises in one millisecond share a timestamp.
       const id = raisedAt;
       setStack((prev) => {
         const same =
@@ -243,8 +243,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <div
         ref={zoneRef}
         className="toast-zone"
-        // Pointer, not mouse, events: a tap fires mouseover with no mouseout
-        // to follow, which left the stack paused; a touch pointer leaves as
+        // Pointer, not mouse, events: a tap fires mouseover with no mouseout to
+        // follow, which would leave the stack paused; a touch pointer leaves as
         // the finger lifts.
         onPointerEnter={() => setHovered(true)}
         onPointerLeave={() => setHovered(false)}
@@ -398,8 +398,7 @@ function ToastItem({
         onClick={() => onDismiss(toast.id)}
         onKeyDown={(event) => {
           // Stop here: Modal and Popover close on an Escape that reaches the
-          // document. One that cancels an IME conversion is the IME's
-          // (#3993).
+          // document. One that cancels an IME conversion is the IME's.
           if (event.key === "Escape" && !isComposing(event.nativeEvent)) {
             event.stopPropagation();
             onDismiss(toast.id);

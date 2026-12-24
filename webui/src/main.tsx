@@ -23,9 +23,9 @@ if (rootElement === null) {
 // module-level dictionary, so a `key` keyed on the active language remounts the
 // `App` subtree and every `t()` call re-evaluates — without a full page reload,
 // which would tear down an in-flight session-refresh rotation and could sign
-// the user out (issues #515, #512). The session/query providers sit above the
-// key boundary so the switch does not re-bootstrap the session or drop cached
-// queries; they carry no `t()` of their own.
+// the user out. The session/query providers sit above the key boundary so the
+// switch does not re-bootstrap the session or drop cached queries; they carry
+// no `t()` of their own.
 function LanguageRoot() {
   const language = useSyncExternalStore(subscribeLanguage, getLanguage);
   return <App key={language} />;
