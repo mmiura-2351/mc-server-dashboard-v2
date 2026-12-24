@@ -2,9 +2,9 @@
 // browser, but they set up isolated fixtures (fresh users, a provisioned
 // community) and assert API-visible outcomes directly against the real API.
 //
-// Everything is unique per run (a process-wide counter + start timestamp) so
-// flows stay independent and idempotent: re-running never collides with a
-// username or community name left by an earlier run.
+// Names are unique per run (a start timestamp, a random number and a
+// process-wide counter), so flows stay independent: a re-run never collides
+// with a username or community name left by an earlier one.
 
 import { type APIRequestContext, expect } from "@playwright/test";
 
@@ -125,8 +125,9 @@ export async function addMember(
   expect(res.status(), await res.text()).toBe(201);
 }
 
-// Create a server over the API, skipping the wizard and its catalog round trip.
-// No Worker runs in the e2e stack, so it stays stopped and unassigned.
+// Create a server over the API, skipping the wizard. The API still checks the
+// version against the real catalog. No Worker runs in the e2e stack, so the
+// server stays stopped and unassigned.
 export async function createServer(
   request: APIRequestContext,
   token: string,

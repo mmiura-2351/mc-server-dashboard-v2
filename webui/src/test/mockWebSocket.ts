@@ -1,11 +1,10 @@
 /**
- * Minimal mock `WebSocket` for the community-events tests.
+ * Minimal mock `WebSocket` for the tests of the event streams.
  *
  * Only what the client wrapper touches: the four handler slots, `close()`, and
  * test helpers to drive open / message / close. Each construction is recorded
  * on {@link MockWebSocket.instances} so a test can grab the live socket and
- * simulate the server side. Install it over `globalThis.WebSocket` for the
- * duration of a test and restore it after.
+ * simulate the server side.
  */
 
 export class MockWebSocket {
@@ -40,8 +39,6 @@ export class MockWebSocket {
   close(): void {
     this.closed = true;
   }
-
-  // --- test drivers (the "server side") -----------------------------------
 
   open(): void {
     this.onopen?.();

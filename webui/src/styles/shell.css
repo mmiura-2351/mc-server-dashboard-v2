@@ -1,9 +1,6 @@
-/* App shell, primitives, and placeholder-page chrome.
- * Ported from docs/ui/mockup/assets/style.css; all values reference the design
- * tokens in tokens.css (WEBUI_SPEC.md Sections 5, 7.4).
- */
+/* App shell, primitives, and page styles, built on the design tokens in
+ * tokens.css (WEBUI_SPEC.md Sections 5, 7.4). */
 
-/* ---------- Shell layout ---------- */
 .shell {
   display: flex;
   min-height: 100vh;
@@ -30,9 +27,8 @@
   font-size: 15px;
   color: var(--text);
 }
-/* The brand is a Link to the landing page (#538); keep it visually identical to
- * the static heading at rest, with a quiet hover/focus affordance matching the
- * nav links. */
+/* The brand is a Link to the landing page: it reads as a static heading at
+ * rest, with a quiet hover/focus affordance matching the nav links. */
 .sidebar a.brand:hover {
   color: var(--text);
   text-decoration: none;
@@ -85,11 +81,10 @@
   opacity: 0.8;
 }
 
-/* Narrow-width sidebar (#586): a fixed 220px rail plus the top bar overflows
- * sub-~430px viewports even after the #554 top-bar fix. At the shell's existing
- * 900px breakpoint collapse to an icon-only rail — hide every text label and
- * the group headings, center the icons, and shrink the column to fit one glyph.
- * The nav links and brand keep their aria-label (set in AppShell), so the
+/* Narrow-width sidebar: at 900px collapse to an icon-only rail, so that the
+ * rail and the top bar fit a phone's width — hide every text label and the
+ * group headings, center the icons, and shrink the column to fit one glyph. The
+ * nav links and brand keep their aria-label (set in AppShell), so the
  * accessible name still resolves once the visible text is hidden. */
 @media (max-width: 900px) {
   .sidebar {
@@ -141,7 +136,7 @@
   font-family: inherit;
   font-size: inherit;
   /* Let the switcher shrink and truncate a long community name instead of
-   * forcing the bar wider and pushing the trailing items off-screen (#554). */
+   * forcing the bar wider and pushing the trailing items off-screen. */
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
@@ -152,7 +147,7 @@ select.community-switcher {
 }
 /* No-community label in the switcher slot. Its own class (not the generic
  * `.empty` CTA, which sets `padding: 48px 20px` and would overflow the top
- * bar — #533). */
+ * bar). */
 .community-switcher.no-community {
   color: var(--text-faint);
   font-weight: 400;
@@ -163,7 +158,7 @@ select.community-switcher {
 .lang-switcher {
   margin-right: 12px;
   /* Keep the trailing controls at their intrinsic size; the community switcher
-   * is the flex item that absorbs the shrink so they never overflow (#554). */
+   * is the flex item that absorbs the shrink so they never overflow. */
   flex-shrink: 0;
 }
 
@@ -207,10 +202,9 @@ select.community-switcher {
   flex-shrink: 0;
 }
 
-/* Narrow-width top bar (#554): at the shell's existing 900px breakpoint the
- * trailing items would overflow off-screen, so tighten the gap and drop the
- * account label to its avatar (the link keeps its aria-label) while the
- * community switcher truncates. */
+/* Narrow-width top bar: at 900px, tighten the gap and drop the account label to
+ * its avatar (the link keeps its aria-label) while the community switcher
+ * truncates, so the trailing items do not overflow off-screen. */
 @media (max-width: 900px) {
   .topbar {
     gap: 8px;
@@ -223,8 +217,8 @@ select.community-switcher {
   }
 }
 
-/* The admins' low-storage banner under the top bar (#4151), in the amber of
- * the other warnings. */
+/* The admins' low-storage banner under the top bar, in the amber of the other
+ * warnings. */
 .storage-banner {
   padding: 8px 20px;
   border-bottom: 1px solid var(--pill-transition-border);
@@ -257,14 +251,13 @@ select.community-switcher {
   gap: 8px;
   flex-shrink: 0;
 }
-/* Why Start is held, beside it: the previous stop has not released the server (#3818). */
+/* Why Start is held, beside it: the last stop has not released the server. */
 .start-held {
   align-self: center;
   color: var(--text-faint);
   font-size: 12px;
 }
 
-/* ---------- Buttons ---------- */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -305,7 +298,6 @@ select.community-switcher {
   cursor: not-allowed;
 }
 
-/* ---------- Cards ---------- */
 .card {
   background: var(--bg-raised);
   border: 1px solid var(--border-subtle);
@@ -313,10 +305,9 @@ select.community-switcher {
   padding: 16px;
 }
 
-/* ---------- Resizable table columns (issue #520) ----------
- * Drag handle injected by ResizableTable on each header cell's right boundary.
+/* The drag handle ResizableTable injects on each header cell's right boundary.
  * The cell is positioned so the handle can sit flush against its trailing edge;
- * the affordance is hover-revealed (accent on grab) to stay quiet at rest. */
+ * the affordance is hover-revealed to stay quiet at rest. */
 table.data thead th {
   position: relative;
 }
@@ -351,9 +342,8 @@ body.col-resizing {
   user-select: none;
 }
 /* With `table-layout: fixed` a narrowed column would otherwise clip its text
- * mid-glyph. Single-token id/operation cells already expose the full value on
- * hover via a `title` (#527), so ellipsize exactly those cells. Breakable-text
- * cells (names, emails) have no `title` and keep wrapping. */
+ * mid-glyph, so ellipsize the cells whose `title` holds the full value. Cells
+ * without one keep wrapping. */
 .audit table.data td[title],
 .backups table.data td[title],
 .admin-communities table.data td.mono {
@@ -362,7 +352,7 @@ body.col-resizing {
   white-space: nowrap;
 }
 
-/* ---------- Dashboard server cards (WEBUI_SPEC.md 6.2) ---------- */
+/* Dashboard server cards (WEBUI_SPEC.md 6.2). */
 .grid {
   display: grid;
   gap: var(--space-4);
@@ -419,10 +409,10 @@ body.col-resizing {
   color: var(--text-faint);
 }
 
-/* A server's MOTD (issue #1655), drawn as the Minecraft server list draws it:
- * text with no colour is the list's grey (0x808080 in the client), and the
- * server name is white. The card keeps each line to one row; the editor's
- * preview wraps it into the list entry's two lines. */
+/* A server's MOTD, drawn as the Minecraft server list draws it: text with no
+ * colour is the list's grey (0x808080 in the client), and the server name is
+ * white. The card keeps each line to one row; the editor's preview wraps it
+ * into the list entry's two lines. */
 .motd-text {
   display: block;
   font-family: var(--font-mono);
@@ -555,9 +545,9 @@ body.col-resizing {
   overflow-wrap: anywhere;
 }
 
-/* Card/table view toggle (#541): a segmented control of two .btn that read as
- * one group; the active view is highlighted via aria-pressed. A <fieldset>
- * carries the group semantics, so reset its default chrome. */
+/* Card/table view toggle: a segmented control of two .btn that read as one
+ * group; the active view is highlighted via aria-pressed. A <fieldset> carries
+ * the group semantics, so reset its default chrome. */
 .view-toggle {
   display: inline-flex;
   border: 0;
@@ -580,9 +570,8 @@ body.col-resizing {
   color: var(--text);
 }
 
-/* Compact table view (#541). Reuses the shared table.data styling pattern from
- * the admin tables; long worker ids ellipsize with the title-on-hover
- * affordance under table-layout: fixed. */
+/* Compact table view, styled as the admin tables; long worker ids ellipsize
+ * with the title-on-hover affordance under table-layout: fixed. */
 .dashboard-table table.data {
   width: 100%;
   border-collapse: collapse;
@@ -611,10 +600,10 @@ body.col-resizing {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Long relay addresses overflow into the Worker column under table-layout:
- * fixed (#1072). The cell constrains its box; the inner copyable button
- * truncates with ellipsis — the full value is still available via title and
- * the copy-to-clipboard click. */
+/* A long relay address would overflow into the next column under table-layout:
+ * fixed. The cell constrains its box; the inner copyable button truncates with
+ * ellipsis — the full value is still available via title and the
+ * copy-to-clipboard click. */
 .dashboard-table table.data td .copyable {
   display: block;
   overflow: hidden;
@@ -638,7 +627,6 @@ body.col-resizing {
   border-color: var(--green);
 }
 
-/* Type/version + backend/port badges. */
 .badge {
   display: inline-block;
   font-size: 11px;
@@ -653,15 +641,15 @@ body.col-resizing {
   color: var(--accent);
   border-color: rgba(77, 159, 255, 0.3);
 }
-/* Backup condition badges (#745). Quarantined is a warning (amber/red so it
- * reads as at-risk); unknown stays muted, just slightly dimmer than the row. */
+/* Backup condition badges. Quarantined is a warning (red, so it reads as
+ * at-risk); unknown stays muted. */
 .badge.health-quarantined {
   color: var(--red);
   border-color: rgba(242, 85, 85, 0.4);
   background: rgba(242, 85, 85, 0.08);
 }
-/* Unreadable (#2374): the archive's bytes are gone — as at-risk as quarantined,
- * so it shares the warning colour; the label and title tell the two apart. */
+/* Unreadable: nothing can restore it — as at-risk as quarantined, so it shares
+ * the warning colour; the label and title tell the two apart. */
 .badge.health-unreadable {
   color: var(--red);
   border-color: rgba(242, 85, 85, 0.4);
@@ -675,7 +663,6 @@ body.col-resizing {
   cursor: pointer;
 }
 
-/* Observed-state pills (color tokens from #399). */
 .pill {
   display: inline-flex;
   align-items: center;
@@ -743,7 +730,6 @@ body.col-resizing {
   }
 }
 
-/* Empty-state CTA. */
 .empty {
   text-align: center;
   padding: 48px 20px;
@@ -759,7 +745,6 @@ body.col-resizing {
   margin-bottom: 16px;
 }
 
-/* ---------- Form fields ---------- */
 .field {
   display: flex;
   flex-direction: column;
@@ -781,9 +766,9 @@ body.col-resizing {
   border-color: var(--accent);
 }
 
-/* Password field with show/hide toggle (issue #535). The wrapper anchors the
- * toggle button over the input's trailing edge; the input keeps its `.field
- * input` styling and reserves room so typed text never slips under the icon. */
+/* Password field with show/hide toggle. The wrapper anchors the toggle button
+ * over the input's trailing edge; the input keeps its `.field input` styling
+ * and reserves room so typed text never slips under the icon. */
 .password-input {
   position: relative;
   display: flex;
@@ -816,7 +801,6 @@ body.col-resizing {
   border-radius: var(--radius-sm);
 }
 
-/* ---------- Auth pages (outside the shell chrome) ---------- */
 .auth-wrap {
   min-height: 100vh;
   display: flex;
@@ -868,7 +852,7 @@ body.col-resizing {
 /* Force-restore confirmation dialog: the warning and ack row render inside a
  * Modal, which the ancestor-class page scopes (`.account`, `.settings`, …) that
  * style `.field-error` / `.field-inline` do not wrap, so they carry their own
- * self-contained rules (#755). */
+ * self-contained rules. */
 .restore-damaged-warning {
   font-size: 12px;
   color: var(--red);
@@ -879,7 +863,6 @@ body.col-resizing {
   gap: 6px;
 }
 
-/* ---------- Modal primitive ---------- */
 .modal-layer {
   position: fixed;
   inset: 0;
@@ -914,7 +897,6 @@ body.col-resizing {
   margin-top: 18px;
 }
 
-/* ---------- Toast primitive ---------- */
 .toast-zone {
   position: fixed;
   bottom: 18px;
@@ -994,7 +976,7 @@ body.col-resizing {
   border-left-color: var(--green);
 }
 
-/* ---------- Account page (WEBUI_SPEC.md 6.11) ---------- */
+/* Account page (WEBUI_SPEC.md 6.11). */
 .account {
   max-width: 680px;
 }
@@ -1052,7 +1034,7 @@ body.col-resizing {
   flex-shrink: 0;
 }
 
-/* ---------- Server detail (WEBUI_SPEC.md 6.4 / 6.9) ---------- */
+/* Server detail (WEBUI_SPEC.md 6.4 / 6.9). */
 .breadcrumbs {
   font-size: 12px;
   color: var(--text-dim);
@@ -1115,9 +1097,9 @@ body.col-resizing {
 .crash-detail-label {
   font-weight: 600;
 }
-/* A stop's Worker refused the final snapshot and holds the server (#4057), the
-   last stop's final snapshot failed (#3977), or the server's creation has not
-   finished (#4068). */
+/* Notices of a server the last stop still holds, of a final snapshot that
+ * failed, of a snapshot refused over the world's region files, and of a
+ * creation that has not finished. */
 .held-notice,
 .snapshot-failed-notice,
 .working-set-notice,
@@ -1218,7 +1200,7 @@ button.link:focus-visible {
   color: var(--red);
   font-size: 12px;
 }
-/* ---------- Server create wizard (WEBUI_SPEC.md 6.3) ---------- */
+/* Server create wizard (WEBUI_SPEC.md 6.3). */
 .wizard-steps {
   display: flex;
   gap: 8px;
@@ -1237,10 +1219,9 @@ button.link:focus-visible {
 }
 .type-cards {
   display: grid;
-  /* auto-fit (not auto-fill) collapses the empty trailing track so the four
-   * remaining catalog types fill the row after the spigot card was removed
-   * (#1534); the 160px minimum makes each card comfortably larger, and the
-   * max-width keeps four cards from ballooning to ~300px on wide desktops. */
+  /* auto-fit (not auto-fill) collapses the empty trailing tracks so the type
+   * cards fill the row; the max-width keeps them from ballooning on wide
+   * desktops. */
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: 10px;
   margin-bottom: 14px;
@@ -1340,7 +1321,7 @@ button.link:focus-visible {
   gap: 8px;
   margin-top: 14px;
 }
-/* ---------- Server detail live streams (WEBUI_SPEC.md 6.4 / 6.5) ---------- */
+/* Server detail live streams (WEBUI_SPEC.md 6.4 / 6.5). */
 .metrics-strip {
   display: flex;
   gap: 24px;
@@ -1487,7 +1468,7 @@ button.link:focus-visible {
   padding: 8px 10px;
 }
 
-/* ---------- Server detail — Backups tab (WEBUI_SPEC.md 6.7) ---------- */
+/* Server detail — Backups tab (WEBUI_SPEC.md 6.7). */
 .backups-stats {
   margin-bottom: 14px;
 }
@@ -1497,7 +1478,7 @@ button.link:focus-visible {
   gap: 10px;
   margin-bottom: 14px;
 }
-/* Keep-all retention warning on the Backups and Schedules tabs (#4084). */
+/* Keep-all retention warning on the Backups and Schedules tabs. */
 .unbounded-backups-warning {
   display: flex;
   flex-wrap: wrap;
@@ -1511,8 +1492,8 @@ button.link:focus-visible {
   color: var(--amber);
   font-size: 13px;
 }
-/* The schedule dialog's retention step: what keep-last N deletes at once
- * (#4084), above the acknowledgement that gates Create. */
+/* The schedule dialog's retention step: what keep-last N deletes at once, above
+ * the acknowledgement that gates Create. */
 .schedule-prune-warning {
   margin: 0 0 4px;
   font-size: 12px;
@@ -1523,8 +1504,8 @@ button.link:focus-visible {
 .schedule-prune-warning:empty {
   margin: 0;
 }
-/* Scheduled-backup settings card: the moved-to-Schedules note plus the
- * retention policy editor (#1843), both backup:schedule-gated. */
+/* Scheduled-backup settings card: the pointer to the Schedules tab plus the
+ * retention policy editor. */
 .backups-retention {
   margin-bottom: 14px;
 }
@@ -1603,7 +1584,7 @@ button.link:focus-visible {
   justify-content: flex-end;
 }
 
-/* ---------- Server detail — Schedules tab (WEBUI_SPEC.md 6.13) ---------- */
+/* Server detail — Schedules tab (WEBUI_SPEC.md 6.13). */
 .schedules-toolbar {
   display: flex;
   align-items: center;
@@ -1629,13 +1610,13 @@ button.link:focus-visible {
   padding: 8px 12px;
   border-bottom: 1px solid var(--border-subtle);
 }
-/* Default column widths. ResizableTable renders table-layout: fixed with
-   equal auto columns; the actions column's three buttons (~230px) then
-   overflow their eighth of the width and occlude the next-run cell. Size the
-   two known-width columns here — a user drag writes an inline width on the
-   <col> (which wins over these), and a double-click reset falls back here.
-   Columns: 1 name / 2 action / 3 cadence / 4 timezone / 5 enabled /
-   6 last run / 7 next run / 8 actions. */
+/* Default column widths. ResizableTable renders table-layout: fixed with equal
+ * auto columns; the actions column's three buttons (~230px) would then overflow
+ * their eighth of the width and occlude the next-run cell. Size the two
+ * known-width columns here — a user drag writes an inline width on the <col>
+ * (which wins over these), and a double-click reset falls back here. Columns: 1
+ * name / 2 action / 3 cadence / 4 timezone / 5 enabled / 6 last run / 7 next
+ * run / 8 actions. */
 .schedules-table table.data col:nth-child(5) {
   width: 90px;
 }
@@ -1662,8 +1643,8 @@ button.link:focus-visible {
   flex: 1;
 }
 /* Schedule create/edit dialog — cadence section (inside a Modal, which the
-   ancestor-class page scopes that style .field-inline / .field-error don't
-   wrap, so those rules don't reach here; see shell.css:707). */
+ * ancestor-class page scopes that style .field-inline / .field-error don't
+ * wrap, so those rules don't reach here). */
 .schedule-cadence {
   margin-bottom: 12px;
 }
@@ -1780,7 +1761,6 @@ table.data.schedules-runs td {
   color: var(--amber);
 }
 
-/* ---------- Server detail Plugins tab (issue #1153) ---------- */
 .plugins-notice {
   margin-bottom: 12px;
 }
@@ -1814,9 +1794,9 @@ table.data.schedules-runs td {
   gap: 6px;
   justify-content: flex-end;
 }
-/* Per-row "Side" selector — mirror the form-control `.field select` styling so
- * it matches the table rather than rendering as a bare browser default (#1320).
- * The smaller padding/font keep it in scale with the 13px table rows. */
+/* Per-row "Side" selector — mirror the form-control `.field` styling so it
+ * matches the table rather than rendering as a bare browser default. The
+ * smaller padding/font keep it in scale with the 13px table rows. */
 .plugins-side-select {
   font: inherit;
   font-size: 13px;
@@ -1833,14 +1813,13 @@ table.data.schedules-runs td {
 .plugins-side-select:disabled {
   opacity: 0.6;
 }
-/* Active state for the Dependencies toggle button (#1357). */
 .plugins-table .btn.ghost.active {
   background: var(--bg-overlay);
   border-color: var(--accent-dim);
 }
 /* An inert placeholder standing in for a conditional action button ("Update" or
  * "Dependencies") on rows that lack it, so the always-present actions stay
- * column-aligned across rows (#1320). Occupies the slot but is invisible and
+ * column-aligned across rows. Occupies the slot but is invisible and
  * non-interactive. */
 .plugins-table .row-actions-spacer {
   visibility: hidden;
@@ -1858,7 +1837,6 @@ table.data.schedules-runs td {
 .plugins-deps li {
   padding: 4px 0;
 }
-/* Dependency / compatibility validation checklist (issue #1307) */
 .plugins-validation {
   margin-top: 12px;
   padding: 12px 16px;
@@ -1886,7 +1864,6 @@ table.data.schedules-runs td {
 .plugins-validation .field-hint.warn {
   color: var(--amber);
 }
-/* Modrinth search modal */
 .plugins-search-input {
   width: 100%;
   font: inherit;
@@ -1953,7 +1930,7 @@ table.data.schedules-runs td {
   border-bottom: 1px solid var(--border-subtle);
 }
 
-/* ---------- Server detail Files tab (WEBUI_SPEC.md 6.6) ---------- */
+/* Server detail Files tab (WEBUI_SPEC.md 6.6). */
 .files .notice {
   border-radius: var(--radius-sm);
   padding: 8px 12px;
@@ -1979,7 +1956,7 @@ table.data.schedules-runs td {
 }
 /* Wraps: at tablet widths, in Japanese, the bulk controls and the progress
  * label do not fit one line, and a non-wrapping row squeezes the selection
- * count onto several (#4268). */
+ * count onto several. */
 .files-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -1987,9 +1964,8 @@ table.data.schedules-runs td {
   gap: 12px;
   margin-bottom: 10px;
 }
-/* Styled file picker (issue #539): a design-token button drives a visually
- * hidden — but still focusable — file input, with the chosen filename shown
- * alongside. */
+/* Styled file picker: a label styled as a button drives a visually hidden — but
+ * still focusable — file input, with the chosen filename shown alongside. */
 .file-picker {
   display: flex;
   align-items: center;
@@ -2017,9 +1993,9 @@ table.data.schedules-runs td {
   font-size: 13px;
   color: var(--text-dim);
 }
-/* Upload progress bar (issue #1207): a filled track plus a meta row showing
- * the percentage, transferred bytes, and elapsed time. Shared by every upload
- * site via the UploadProgress component. */
+/* Upload progress bar: a filled track plus a meta row showing the percentage,
+ * transferred bytes, and elapsed time. Shared by every upload site via the
+ * UploadProgress component. */
 .upload-progress {
   display: flex;
   flex-direction: column;
@@ -2074,12 +2050,10 @@ table.data.schedules-runs td {
   grid-template-columns: 1fr;
 }
 .file-layout.two-pane {
-  /* The name column carries a filename plus up to three action buttons, so a
-   * 1:2 split left common names (server.properties, banned-players.json)
-   * over-truncated next to a preview pane that is empty until a file is opened.
-   * Give the tree a fairer share and a wider min so typical names are readable
-   * without hover; the preview's minmax(0,…) lets it shrink instead of forcing
-   * horizontal overflow at narrow widths. */
+  /* The name column carries a filename plus up to three action buttons. Give
+   * the tree a fair share and a wide min so typical names (server.properties,
+   * banned-players.json) are readable without hover; the preview's minmax(0,…)
+   * lets it shrink instead of forcing horizontal overflow at narrow widths. */
   grid-template-columns: minmax(300px, 1fr) minmax(0, 1.4fr);
 }
 .file-list {
@@ -2087,8 +2061,8 @@ table.data.schedules-runs td {
   margin: 0;
   padding: 0;
 }
-/* An empty folder's message is the button that opens its menu (#4784); it
- * still reads as the message, with the keyboard focus ring. */
+/* An empty folder's message is the button that opens its menu; it still reads
+ * as the message, with the keyboard focus ring. */
 button.file-empty-menu {
   all: unset;
 }
@@ -2116,9 +2090,9 @@ button.file-empty-menu:focus-visible {
   border-left: 3px solid var(--accent);
   padding-left: 9px; /* 12px original - 3px border */
 }
-/* Drop zone overlay (issue #1461): visual feedback when files are dragged over
- * the file-tree pane. The overlay covers the pane with a dashed border and
- * translucent background so the user knows where the files will land. */
+/* Drop zone overlay: visual feedback when files are dragged over the file-tree
+ * pane. The overlay covers the pane with a dashed border and translucent
+ * background so the user knows where the files will land. */
 .file-tree.drop-zone-active {
   position: relative;
 }
@@ -2140,9 +2114,9 @@ button.file-empty-menu:focus-visible {
 .file-row.selected {
   background: rgba(77, 159, 255, 0.08);
 }
-/* Drop target highlighting for internal drag-and-drop file organization
- * (issue #1464). Folders in the listing and breadcrumb buttons receive this
- * class while a dragged file hovers over them. */
+/* Drop target highlighting for internal drag-and-drop file organization.
+ * Folders in the listing and breadcrumb buttons receive this class while a
+ * dragged file hovers over them. */
 .file-row.drop-target {
   background: rgba(77, 159, 255, 0.1);
   outline: 2px solid var(--accent);
@@ -2154,14 +2128,13 @@ button.file-empty-menu:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -1px;
 }
-/* Context menu for file operations (issue #1465). */
 .file-context-menu {
   position: fixed;
   z-index: 25;
   min-width: 160px;
-  /* Its own width wherever it opens, so the size measured at the pointer is
-     the size it has once moved inside the window; taller than the window, it
-     scrolls within the 8px margins (#5015, VIEWPORT_MARGIN in Popover.tsx). */
+  /* Its own width wherever it opens, so the size measured at the pointer is the
+   * size it has once moved inside the window; taller than the window, it
+   * scrolls within the 8px margins (VIEWPORT_MARGIN in Popover.tsx). */
   width: max-content;
   max-height: calc(100dvh - 16px);
   overflow-y: auto;
@@ -2378,7 +2351,7 @@ button.file-empty-menu:focus-visible {
   gap: 6px;
   font-size: 13px;
 }
-/* A change's line diff (#4989): each line keeps its `+`/`-` prefix. */
+/* A change's line diff: each line keeps its `+`/`-` prefix. */
 .file-diff {
   margin: 0;
   overflow-x: auto;
@@ -2400,7 +2373,7 @@ button.file-empty-menu:focus-visible {
   color: var(--text-dim);
 }
 
-/* Players tab — attached op/whitelist groups (issue #453, WEBUI_SPEC.md 6.8). */
+/* Players tab — attached op/whitelist groups (WEBUI_SPEC.md 6.8). */
 .players .card + .card {
   margin-top: 12px;
 }
@@ -2431,9 +2404,9 @@ button.file-empty-menu:focus-visible {
 .badge.kind.whitelist {
   color: var(--text-dim);
 }
-/* Session source badges (#1928). Java carries a claimed identity (green, as
- * normal); Bedrock is a flow-session with no claimed identity (amber, a caveat
- * — its tooltip explains only the IP is known). */
+/* Session source badges. Java carries a claimed identity (green, as normal);
+ * Bedrock is a flow-session with no claimed identity (amber, a caveat — its
+ * tooltip explains only the IP is known). */
 .badge.source.java {
   color: var(--green);
   border-color: rgba(63, 207, 110, 0.3);
@@ -2443,7 +2416,7 @@ button.file-empty-menu:focus-visible {
   border-color: rgba(240, 180, 41, 0.3);
 }
 
-/* ---------- Community settings — Audit tab (WEBUI_SPEC.md 6.10). ---------- */
+/* Community settings — Audit tab (WEBUI_SPEC.md 6.10). */
 .audit .audit-filters {
   display: flex;
   flex-wrap: wrap;
@@ -2473,7 +2446,7 @@ button.file-empty-menu:focus-visible {
   margin-top: 12px;
 }
 
-/* Roles tab — permission-matrix editor (issue #462, WEBUI_SPEC.md 6.10 / 2.2). */
+/* Roles tab — permission-matrix editor (WEBUI_SPEC.md 6.10 / 2.2). */
 .roles-actions {
   display: flex;
   gap: 8px;
@@ -2517,7 +2490,7 @@ button.file-empty-menu:focus-visible {
   color: var(--text-dim);
 }
 
-/* Grants tab — per-server permission grants (issue #463, WEBUI_SPEC.md 6.10). */
+/* Grants tab — per-server permission grants (WEBUI_SPEC.md 6.10). */
 .grants .grants-filter {
   max-width: 280px;
   margin-bottom: 12px;
@@ -2543,7 +2516,7 @@ button.file-empty-menu:focus-visible {
   font-size: 13px;
 }
 
-/* Community settings — Groups tab (issue #464, WEBUI_SPEC.md 6.10). */
+/* Community settings — Groups tab (WEBUI_SPEC.md 6.10). */
 .groups .group-list {
   list-style: none;
   margin: 0;
@@ -2605,7 +2578,7 @@ button.file-empty-menu:focus-visible {
   flex-wrap: wrap;
 }
 
-/* ---------- Admin overview metric tiles (WEBUI_SPEC.md 6.12) ---------- */
+/* Admin overview metric tiles (WEBUI_SPEC.md 6.12). */
 .grid.cols-4 {
   grid-template-columns: repeat(4, 1fr);
 }
@@ -2639,14 +2612,14 @@ button.file-empty-menu:focus-visible {
 .admin-overview table.data td.num {
   font-variant-numeric: tabular-nums;
 }
-/* Admin Communities (WEBUI_SPEC.md 6.12) — #476 */
+/* Admin Communities (WEBUI_SPEC.md 6.12). */
 .admin-communities table.data td.mono {
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 12px;
   color: var(--text-dim);
 }
 
-/* ---------- Admin users table (WEBUI_SPEC.md 6.12, issue #475) ---------- */
+/* Admin users table (WEBUI_SPEC.md 6.12). */
 .admin-users table.data {
   width: 100%;
   border-collapse: collapse;
@@ -2669,7 +2642,7 @@ button.file-empty-menu:focus-visible {
 /* The email is a long single token with no break opportunity, so under
  * `table-layout: fixed` it would overrun the Status column. Ellipsize it like
  * the dashboard's `td.dim[title]`; the cell's `title` keeps the full address
- * discoverable on hover (#638). */
+ * discoverable on hover. */
 .admin-users table.data td.dim[title] {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2690,14 +2663,14 @@ button.file-empty-menu:focus-visible {
   margin-top: 12px;
 }
 
-/* Admin global Audit page (issue #479, WEBUI_SPEC.md 6.12). Reuses the .audit
-   filter/table/paging styles; the community filter <select> matches the text
-   inputs alongside it. */
+/* Admin global Audit page (WEBUI_SPEC.md 6.12). Reuses the .audit
+ * filter/table/paging styles; the community filter <select> matches the text
+ * inputs alongside it. */
 .admin-audit .audit-filters select {
   min-width: 160px;
 }
 
-/* Admin Versions page (#478): catalog table + JAR pool card. */
+/* Admin Versions page: catalog table + JAR pool card. */
 .admin-versions .page-head h2 {
   margin: 0;
 }
@@ -2740,7 +2713,7 @@ button.file-empty-menu:focus-visible {
   color: var(--text-faint);
 }
 
-/* ---------- Admin Workers fleet page (WEBUI_SPEC.md 6.12) — #477 ---------- */
+/* Admin Workers fleet page (WEBUI_SPEC.md 6.12). */
 .admin-workers table.data {
   width: 100%;
   border-collapse: collapse;
@@ -2780,10 +2753,10 @@ button.file-empty-menu:focus-visible {
   background: rgba(77, 159, 255, 0.08);
 }
 
-/* ---------- Role chips (Members tab, reused by Grants/Groups). Ported from
- * the community-settings mockup `.chip` (docs/ui/mockup/assets/style.css):
+/* Role chips (Members tab, reused by Grants/Groups). Ported from the
+ * community-settings mockup `.chip` (docs/ui/mockup/assets/style.css):
  * pill-shaped tokenized chips, an inline unassign affordance, and the assign
- * picker popover. The non-removable variant is just a chip without `.chip-x`. */
+ * picker popover. The non-removable variant is a chip without `.chip-x`. */
 .chips {
   display: flex;
   flex-wrap: wrap;
@@ -2840,7 +2813,6 @@ button.file-empty-menu:focus-visible {
   z-index: 10;
 }
 
-/* ---------- Dashboard filter/sort bar (#1123). ---------- */
 .dashboard-filters {
   display: flex;
   flex-wrap: wrap;
@@ -2857,8 +2829,8 @@ button.file-empty-menu:focus-visible {
   color: var(--text);
   min-width: 180px;
 }
-/* State filter dropdown (#2239): a "State ▾" trigger opening a checkbox
- * popover of the four semantic buckets. */
+/* State filter dropdown: a "State ▾" trigger opening a checkbox popover of the
+ * four semantic buckets. */
 .popover {
   position: relative;
   display: inline-flex;

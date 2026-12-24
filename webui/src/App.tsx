@@ -22,15 +22,13 @@ import { useActiveCommunity } from "./permissions/ActiveCommunityProvider.tsx";
 import { dashboardPath, postLoginPath, safeNextPath } from "./routes.ts";
 import { AppShell } from "./shell/AppShell.tsx";
 
-// Route-level code splitting (#553): the heavier authenticated pages (dashboard,
-// server detail/create, community settings, the admin area, account) load on
-// demand so the SPA no longer ships every page in the initial chunk. React.lazy
-// needs a default export; these pages are named exports, so each loader re-maps
-// the named export to `default`. The eagerly imported pages above stay in the
-// initial chunk on purpose: the auth pages (Login/Register) and NotFoundPage
-// are first paint / fallback chrome, and NoCommunityPage renders inline from the
-// Landing redirect — splitting them would only add a Suspense flash before the
-// very first screen.
+// Route-level code splitting: the heavier authenticated pages load on demand,
+// so the initial chunk does not ship every page. React.lazy needs a default
+// export; these pages are named exports, so each loader re-maps the named
+// export to `default`. The eagerly imported pages above stay in the initial
+// chunk on purpose: the auth pages (Login/Register) and NotFoundPage are first
+// paint / fallback chrome, and NoCommunityPage renders inline from Landing —
+// splitting them would only add a Suspense flash before the very first screen.
 const AccountPage = lazyRetry(() =>
   import("./pages/AccountPage.tsx").then((m) => ({ default: m.AccountPage })),
 );
@@ -90,8 +88,8 @@ const ServerDetailPage = lazyRetry(() =>
   })),
 );
 
-// Neutral loading state shown while the session bootstraps (cookie refresh in
-// flight). Guards hold here instead of bouncing a returning user to /login,
+// Neutral loading state shown while the session bootstraps (the session probe
+// in flight). Guards hold here instead of bouncing a returning user to /login,
 // which would flash a redirect before the cookie re-establishes the session.
 function SessionLoading() {
   return (
@@ -110,7 +108,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
     return <SessionLoading />;
   }
   if (status === "signed-out") {
-    // Carry the attempted location so login can return the user there (#424).
+    // Carry the attempted location so login can return the user there.
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
   return <>{children}</>;
@@ -118,8 +116,8 @@ function RequireAuth({ children }: { children: ReactNode }) {
 
 // Auth routes are for signed-out users: while bootstrapping show the loading
 // state, signed-in users are redirected away. When a deep link was stashed in
-// router state (#424), honour it here too so a sign-in completing under this
-// guard lands on the requested route rather than racing LANDING_PATH.
+// router state, honour it here too so a sign-in completing under this guard
+// lands on the requested route rather than racing LANDING_PATH.
 function RequireAnon({ children }: { children: ReactNode }) {
   const { status } = useSession();
   const from = (useLocation().state as { from?: unknown } | null)?.from;
@@ -128,20 +126,19 @@ function RequireAnon({ children }: { children: ReactNode }) {
     return <SessionLoading />;
   }
   if (status === "signed-in") {
-    // A validated `next` (session-expiry return-to, #565) wins over the #424
-    // guard stash; both fall back to the post-login landing.
+    // A validated `next` (the session-expiry return-to) wins over the
+    // RequireAuth stash; both fall back to the post-login landing.
     const next = safeNextPath(searchParams.get("next"));
     return <Navigate to={next ?? postLoginPath(from)} replace />;
   }
   return <>{children}</>;
 }
 
-// The platform-admin area (`/admin/*`) is gated on `is_platform_admin` from
-// the shared current-user query (WEBUI_SPEC.md Section 3). Rendered as a layout
-// route wrapping `<Outlet/>` so each admin page (#475–#479) lands behind this
-// guard without touching it. While the user loads we hold on the session
-// loading state; non-admins (and a failed load) get a clean denied notice
-// rather than a redirect — the server still enforces the truth (FR-AUTHZ-6).
+// The platform-admin area (`/admin/*`) is gated on `is_platform_admin` from the
+// shared current-user query (WEBUI_SPEC.md Section 3), as a layout route
+// wrapping `<Outlet/>`. While the user loads we hold on the session loading
+// state; non-admins (and a failed load) get a clean denied notice rather than a
+// redirect — the server still enforces the truth (FR-AUTHZ-6).
 function RequireAdmin() {
   const { data, isPending } = useCurrentUser();
   if (isPending) {
@@ -161,7 +158,7 @@ function RequireAdmin() {
 // The community-agnostic landing (LANDING_PATH): once the active community
 // resolves, redirect to its dashboard. While the community list is loading,
 // hold on the session loading state (no flicker); a caller with no communities
-// stays here and the shell shows the no-communities hint.
+// gets NoCommunityPage.
 function Landing() {
   const {
     communityId,
@@ -196,7 +193,7 @@ function Landing() {
 }
 
 // `<Routes>`, with NotFoundPage where it would render nothing. The `*` route
-// below misses a path that decodes to a line terminator (`/%0A/x`, #4912):
+// below misses a path that decodes to a line terminator (`/%0A/x`):
 // react-router compiles `*` to `^/(.*)$` without the dotAll flag, so `.` stops
 // at LF, CR, U+2028 and U+2029, and no route matches at all.
 function RoutesOrNotFound({ children }: { children: ReactNode }) {
@@ -205,7 +202,7 @@ function RoutesOrNotFound({ children }: { children: ReactNode }) {
 
 // Routing mirroring the screen map (WEBUI_SPEC.md Section 5). Auth pages render
 // outside the shell chrome; everything else nests under AppShell behind the
-// session guard (#410).
+// session guard.
 export function App() {
   return (
     <ErrorBoundary>
