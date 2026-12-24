@@ -1415,8 +1415,8 @@ const containerStateRunning = "running"
 //
 // A RUNNING orphan is stopped gracefully first, so the MC server's shutdown hook
 // saves the world before the container goes away; a plain force-remove would
-// SIGKILL it and lose unsaved data. The stop follows the same rule as
-// a graceful stop of a tracked server (stopWatch): SIGTERM, then a
+// SIGKILL it and lose unsaved data. The stop follows the same rule as a tracked
+// server's graceful stop once its flush has failed (stopWatch): SIGTERM, then a
 // wait that lasts while the orphan's world keeps being written, and a SIGKILL only
 // once the world has gone the idle window without a write or the stop's cap has
 // passed. The world is the working set bind-mounted at the container's working
@@ -1509,7 +1509,7 @@ func (d *Driver) sweepContainer(ctx context.Context, c Container) error {
 	return errors.Join(errs...)
 }
 
-// sweepStop stops a running orphan under the graceful stop's rule:
+// sweepStop stops a running orphan under the rule of a graceful stop's escalation:
 // SIGTERM, a wait while its world keeps being written (stopWatch), and a SIGKILL
 // at the idle window or the cap. Without a working set to watch it falls back to
 // a fixed-grace `docker stop`.
@@ -3000,7 +3000,7 @@ func (i *instance) Stop(ctx context.Context, graceful bool, preFallback ...func(
 		// The container survived the kill, so this Stop failed but the container is
 		// still alive. Reset the stopping latch (and the recorded state back to its
 		// pre-stop value, since the container is still alive) so a subsequent Stop
-		// re-runs the full graceful→SIGTERM→kill→confirm sequence instead
+		// re-runs the full sequence, flush included, instead
 		// of short-circuiting on the entry guard and returning a false success.
 		// Restoring the prior state rather than hardcoding running keeps a
 		// still-starting instance labelled starting. The reset is

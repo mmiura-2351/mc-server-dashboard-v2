@@ -1363,8 +1363,9 @@ servers are up stops those servers. This is the deliberate stateless-worker
 posture (the Worker adopts no prior state; the API observes the resulting state
 via the Worker's reconnect/status).
 
-The sweep stops a running container the way a graceful stop does (next
-section). It sends SIGTERM and waits while the server's shutdown save keeps
+The sweep stops a running container the way a graceful stop whose flush failed
+ends one (next section). It runs no flush and sends no RCON `stop`: it sends
+SIGTERM and waits while the server's shutdown save keeps
 writing the world. It sends SIGKILL only after the same 30 s idle window or the
 same 360 s cap. The world it watches is the working set bind-mounted at the
 container's `/data`, read from the container's mounts. The sweep stops all
