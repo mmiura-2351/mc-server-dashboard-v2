@@ -66,9 +66,13 @@ export function ForgeInstallLog({
   communityId,
   serverId,
   loader,
+  held,
 }: {
   communityId: string;
   serverId: string;
+  /** At rest, but the stop's Worker still holds the server: the stored copy,
+   * which the API reads, is the one from before the run until the release. */
+  held: boolean;
   /** The loader the log's label names, "Forge" or "NeoForge". */
   loader: string;
 }) {
@@ -87,13 +91,16 @@ export function ForgeInstallLog({
             : "serverDetail.installLog.view",
         )}
       </button>
-      {open && (
-        <InstallLogPanel
-          communityId={communityId}
-          serverId={serverId}
-          loader={loader}
-        />
-      )}
+      {open &&
+        (held ? (
+          <div>{t("files.heldRead")}</div>
+        ) : (
+          <InstallLogPanel
+            communityId={communityId}
+            serverId={serverId}
+            loader={loader}
+          />
+        ))}
     </div>
   );
 }
@@ -119,6 +126,9 @@ function InstallLogPanel({
         )}?path=${encodeURIComponent(INSTALL_LOG_PATH)}` as never,
         { signal },
       ) as Promise<FileContent>,
+    // A closed panel, or one a hold replaced, keeps no log: the next one may be
+    // another run's.
+    gcTime: 0,
     // None of the refusals above changes on a retry.
     retry: false,
   });

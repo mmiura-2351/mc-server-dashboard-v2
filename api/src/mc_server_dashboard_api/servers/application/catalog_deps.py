@@ -8,7 +8,9 @@ from the manifest's mod ids), as ``[{"project_id": str,
 What the installed set provides is answered once, by :func:`provided_set`, in
 both namespaces: the manifest ids with their versions, and the catalog project
 ids, each also as the subset an enabled plugin provides. The validator, the
-resolver and the Dependencies expander all read it.
+resolver and the Dependencies expander all read it. The validator and the resolver
+judge a ``server`` or ``both`` plugin's requirements against the plugins
+:func:`server_side` keeps, since a ``client`` plugin's jar is not on the server.
 
 A required catalog dep is satisfied when some installed plugin has a matching
 ``source_project_id``, or when the dep project's id, or its slug as any
@@ -217,6 +219,12 @@ class ProvidedSet:
             *(name for slug in slugs for name in self.disabled_by_id.get(slug, ())),
         ]
         return tuple(dict.fromkeys(names))
+
+
+def server_side(plugins: list[ServerPlugin]) -> list[ServerPlugin]:
+    """The plugins whose side is not ``client``: those with a file on the server."""
+
+    return [plugin for plugin in plugins if plugin.side != "client"]
 
 
 def provided_set(plugins: list[ServerPlugin]) -> ProvidedSet:

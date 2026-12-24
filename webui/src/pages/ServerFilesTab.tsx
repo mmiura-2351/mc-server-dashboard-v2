@@ -12,7 +12,6 @@
  */
 
 import {
-  type QueryClient,
   useIsMutating,
   useMutation,
   useQuery,
@@ -21,6 +20,7 @@ import {
 import type { StructuredPatchHunk } from "diff";
 import { zip } from "fflate";
 import {
+  type RefObject,
   useCallback,
   useEffect,
   useId,
@@ -417,6 +417,9 @@ export function ServerFilesTab({
   const pendingActionRef = useRef<PendingAction>(null);
   const hasDraftRef = useRef(false);
   hasDraftRef.current = hasDraft;
+  // The content (base64) the open file's draft was written on, or that the user
+  // kept the draft over since.
+  const draftBaseRef = useRef<string | undefined>(undefined);
 
   const routerNavigate = useRouterNavigate();
 
@@ -521,8 +524,14 @@ export function ServerFilesTab({
 
   const cancelDiscard = useCallback(() => {
     setDiscardConfirmOpen(false);
+    const pending = pendingActionRef.current;
     pendingActionRef.current = null;
-  }, []);
+    if (pending?.type === "reread") {
+      draftBaseRef.current = queryClient.getQueryData<FileContent>(
+        fileContentKey(communityId, server.id, pending.path),
+      )?.content_base64;
+    }
+  }, [queryClient, communityId, server.id]);
 
   // A navigation that unmounts the tab, to another tab of the server or another
   // page, asks before it drops a draft. The tab's own changes of the URL keep
@@ -649,17 +658,16 @@ export function ServerFilesTab({
     if (copy === "stored") liveSinceRef.current = null;
   }, [copy]);
 
+  // Whether the open file has been read again since the last hold.
+  const [holdChecked, setHoldChecked] = useState(true);
+  // How many reads after a write to the drafted file are out.
+  const [writeChecks, setWriteChecks] = useState(0);
+
   // During a hold the tab shows only what it read during the run. The rest goes,
-  // and so does a read in flight, which may answer with the stored copy. The
-  // contents from before that are kept for a draft of one, until the release.
-  const heldContentsRef = useRef<Map<string, string | undefined> | null>(null);
+  // and so does a read in flight, which may answer with the stored copy.
   useLayoutEffect(() => {
     if (!held) return;
-    heldContentsRef.current ??= cachedContents(
-      queryClient,
-      communityId,
-      server.id,
-    );
+    setHoldChecked(false);
     const since = liveSinceRef.current ?? Number.POSITIVE_INFINITY;
     for (const read of ["list", "content"]) {
       const queryKey = ["files", read, communityId, server.id];
@@ -671,15 +679,15 @@ export function ServerFilesTab({
   }, [held, queryClient, communityId, server.id]);
 
   // Asks whether to discard the draft of `path`, once the file is read again,
-  // if its content is not the one in `before`.
+  // if its content is not the one the draft was written on.
   const askIfChanged = useCallback(
-    (path: string, before: Map<string, string | undefined>) => {
+    (path: string) => {
       const after = queryClient.getQueryState<FileContent>(
         fileContentKey(communityId, server.id, path),
       );
       const unchanged =
         after?.status === "success" &&
-        after.data?.content_base64 === before.get(path);
+        after.data?.content_base64 === draftBaseRef.current;
       // The user may have saved or left the file meanwhile.
       const stillDrafted =
         hasDraftRef.current && navRef.current.openFile === path;
@@ -695,17 +703,20 @@ export function ServerFilesTab({
     if (copyRef.current === copy) return;
     copyRef.current = copy;
     if (copy === null) return;
-    const reads = ["list", "content"].map((read) =>
+    const [, content] = ["list", "content"].map((read) =>
       queryClient.invalidateQueries({
         queryKey: ["files", read, communityId, server.id],
       }),
     );
-    const before = heldContentsRef.current;
-    heldContentsRef.current = null;
-    const { openFile } = navRef.current;
-    if (before === null || openFile === null || !hasDraftRef.current) return;
-    Promise.all(reads).then(() => askIfChanged(openFile, before));
-  }, [copy, queryClient, communityId, server.id, askIfChanged]);
+    if (holdChecked) return;
+    content.then(() => {
+      // The copy changed again: the read for that one decides.
+      if (copyRef.current !== copy) return;
+      setHoldChecked(true);
+      const { openFile } = navRef.current;
+      if (openFile !== null) askIfChanged(openFile);
+    });
+  }, [copy, holdChecked, queryClient, communityId, server.id, askIfChanged]);
 
   // A delete, rename or rollback the store stopped answering during may have
   // landed in part or in full: say so, fetch the listing again, and run
@@ -748,18 +759,16 @@ export function ServerFilesTab({
 
   const serverId = server.id;
 
-  // Called before an upload, a drop, a paste or an extract. The function it
-  // returns is called after it, and `written` holds for the files it wrote.
-  // Their cached text is from before it, so it goes: the viewer of one reads it
-  // again, and no old text is offered to a Save.
+  // Called after an upload, a drop's file, a paste or an extract. `written`
+  // holds for the files it wrote. Their cached text is from before it, so it
+  // goes: the viewer of one reads it again, and no old text is offered to a
+  // Save.
   //
-  // A draft of the open file stays while the file is read again. If its content
-  // is not the one cached before the write, which another read may have replaced
-  // meanwhile, the tab then asks whether to discard the draft, as it does after
-  // a delete that took the file.
-  const startWrite = useCallback(() => {
-    const before = cachedContents(queryClient, communityId, serverId);
-    return async (written: (path: string) => boolean) => {
+  // A draft of the open file stays while the file is read again, and Save waits.
+  // If the content is not the one the draft was written on, the tab then asks
+  // whether to discard the draft, as it does after a delete that took the file.
+  const onWritten = useCallback(
+    async (written: (path: string) => boolean) => {
       const { openFile } = navRef.current;
       const drafted =
         hasDraftRef.current && openFile !== null && written(openFile)
@@ -773,11 +782,15 @@ export function ServerFilesTab({
         },
       });
       if (drafted === null) return;
-      const queryKey = fileContentKey(communityId, serverId, drafted);
-      await queryClient.invalidateQueries({ queryKey });
-      askIfChanged(drafted, before);
-    };
-  }, [queryClient, communityId, serverId, askIfChanged]);
+      setWriteChecks((count) => count + 1);
+      await queryClient.invalidateQueries({
+        queryKey: fileContentKey(communityId, serverId, drafted),
+      });
+      setWriteChecks((count) => count - 1);
+      askIfChanged(drafted);
+    },
+    [queryClient, communityId, serverId, askIfChanged],
+  );
 
   const progress = useUploadProgress();
   const [uploadPreparing, setUploadPreparing] = useState(false);
@@ -796,7 +809,6 @@ export function ServerFilesTab({
   // `dir` is the folder the file was chosen in, held through the overwrite
   // prompt, so a Back or Forward while it is open does not move the upload.
   const upload = useMutation({
-    onMutate: startWrite,
     mutationFn: ({ file, dir }: { file: File; dir: string }) => {
       const form = new FormData();
       form.append("file", file);
@@ -811,7 +823,7 @@ export function ServerFilesTab({
         signal,
       );
     },
-    onSuccess: (_data, { file, dir }, onWritten) => {
+    onSuccess: (_data, { file, dir }) => {
       progress.reset();
       showToast(t("files.uploaded"), "success");
       refetchList();
@@ -1128,7 +1140,6 @@ export function ServerFilesTab({
       // Yield so React commits the progress bar before the uploads start.
       await new Promise((resolve) => setTimeout(resolve, 0));
 
-      const onWritten = startWrite();
       // One request at a time. A failed one stops the files after it. Cancel
       // stops the request still sending its body and the files not yet sent,
       // but the API carries out a request whose body is sent, so the drop waits
@@ -1171,6 +1182,8 @@ export function ServerFilesTab({
           );
           cumulativeLoaded += requestBytes;
           uploaded++;
+          const path = joinPath(targetDir, file.name);
+          onWritten((written) => written === path);
         } catch (error) {
           if (!isUploadAbortError(error)) onErrorRef.current(error);
           break;
@@ -1190,16 +1203,8 @@ export function ServerFilesTab({
         );
       }
       if (uploaded > 0 || hasDirectories) refetchListRef.current();
-      if (uploaded > 0) {
-        const stored = new Set(
-          approvedFiles
-            .slice(0, uploaded)
-            .map(({ file, targetDir }) => joinPath(targetDir, file.name)),
-        );
-        onWritten((path) => stored.has(path));
-      }
     },
-    [dropEnabled, dir, communityId, serverId, showToast, progress, startWrite],
+    [dropEnabled, dir, communityId, serverId, showToast, progress, onWritten],
   );
 
   // A drop anywhere on the document, or a drag that ends, also resets the
@@ -1300,7 +1305,6 @@ export function ServerFilesTab({
     );
     const total = clipboard.length;
     const pasted: string[] = [];
-    const onWritten = startWrite();
     for (const srcPath of clipboard) {
       const name = srcPath.split("/").at(-1) ?? srcPath;
       if (existingNames.has(name)) {
@@ -1688,7 +1692,6 @@ export function ServerFilesTab({
                 const form = new FormData();
                 form.append("file", file);
                 const signal = progress.start(file.size);
-                const onWritten = startWrite();
                 postFormWithProgress(
                   `${apiPath(
                     "/api/communities/{community_id}/servers/{server_id}/files/upload",
@@ -1741,6 +1744,8 @@ export function ServerFilesTab({
               onError={onError}
               onChangeError={onChangeError}
               onDraftChange={setHasDraft}
+              draftBaseRef={draftBaseRef}
+              checking={!holdChecked || writeChecks > 0}
             />
           </div>
         )}
@@ -2671,6 +2676,8 @@ function Viewer({
   onError,
   onChangeError,
   onDraftChange,
+  draftBaseRef,
+  checking,
 }: {
   path: string;
   communityId: string;
@@ -2692,6 +2699,10 @@ function Viewer({
   /** A failed rollback: it may have landed. */
   onChangeError: (error: unknown, refresh?: () => void) => void;
   onDraftChange: (hasDraft: boolean) => void;
+  /** Set to the content (base64) the draft is written on. */
+  draftBaseRef: RefObject<string | undefined>;
+  /** The file under the draft may have changed and is read again: Save waits. */
+  checking: boolean;
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
@@ -2755,6 +2766,7 @@ function Viewer({
       );
       queryClient.invalidateQueries({ queryKey: contentKey });
       // Text typed since the click on Save is a new draft: keep it.
+      draftBaseRef.current = content_base64;
       setDraft((current) => (current === text ? null : current));
     },
     // A save has one message of its own; every other failure is the tab's to
@@ -2912,7 +2924,13 @@ function Viewer({
             <button
               type="button"
               className="btn sm primary"
-              disabled={draft === null || save.isPending || held || rollingBack}
+              disabled={
+                draft === null ||
+                save.isPending ||
+                held ||
+                rollingBack ||
+                checking
+              }
               aria-describedby={held ? heldId : undefined}
               onClick={() =>
                 draft !== null && save.mutate({ text: draft, read: decoded })
@@ -3020,6 +3038,9 @@ function Viewer({
               rollingBack
                 ? undefined
                 : (e) => {
+                    if (draft === null) {
+                      draftBaseRef.current = current;
+                    }
                     setDraft(e.target.value);
                     setDraftedOver(decoded);
                   }
@@ -3037,21 +3058,6 @@ function Viewer({
         </>
       )}
     </>
-  );
-}
-
-/** The cached contents (base64) of a server's files, by path. */
-function cachedContents(
-  queryClient: QueryClient,
-  communityId: string,
-  serverId: string,
-) {
-  return new Map(
-    queryClient
-      .getQueriesData<FileContent>({
-        queryKey: ["files", "content", communityId, serverId],
-      })
-      .map(([key, content]) => [String(key[4]), content?.content_base64]),
   );
 }
 

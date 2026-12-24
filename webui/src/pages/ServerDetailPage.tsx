@@ -511,6 +511,13 @@ function Header({
                   communityId={communityId}
                   serverId={server.id}
                   loader={loader}
+                  held={
+                    atRestWriteRefusal(
+                      state,
+                      normalizeState(server.desired_state),
+                      server.assigned_worker_id !== null,
+                    ) === "server_assigned"
+                  }
                 />
               )}
           </div>

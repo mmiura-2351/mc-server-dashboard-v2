@@ -107,15 +107,19 @@ function SessionLoading() {
 // Shell routes require a session: while bootstrapping show the loading state,
 // signed-out users go to /login (WEBUI_SPEC.md 7.1).
 function RequireAuth({ children }: { children: ReactNode }) {
-  const { status, expired } = useSession();
+  const { status, endedBy } = useSession();
   const location = useLocation();
   if (status === "bootstrapping") {
     return <SessionLoading />;
   }
-  if (status === "signed-out" && expired) {
-    // This renders before SessionProvider's own navigation lands and replaces
-    // it, so it goes to the same place.
+  // When a session ends, this renders before SessionProvider's own navigation
+  // lands and replaces it, so it goes to the same place.
+  if (status === "signed-out" && endedBy === "expired") {
     return <Navigate to={expiredLoginPath(location)} replace />;
+  }
+  if (status === "signed-out" && endedBy === "logout") {
+    // No return target: the next user may be another one.
+    return <Navigate to="/login" replace />;
   }
   if (status === "signed-out") {
     // Carry the attempted location so login can return the user there.
