@@ -2409,13 +2409,14 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   `command_expired` says the host was busy with other work and did not get to
   the action in time, so it was not applied and the operator tries again
   (Section 2, "A command the host did not get to"). It is the same message on
-  every verb, because what it reports holds on each: the host never ran that
-  command, so nothing was half-done and retrying is safe. A restart leaves
-  nothing pending, so the restart message below would be wrong. A start
-  stays pending on its Worker for the reconciler, whether its start command or
-  its hydrate expired, since the answer does not rule out an instance there
-  ([`CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 5), so a retry
-  answers `invalid_transition`. Start therefore has its own message: the start
+  every verb except start, because what it reports holds on each: the host
+  never ran that command, so nothing was half-done and retrying is safe. A
+  restart leaves nothing pending, so the restart message below would be wrong.
+  Start has its own message, since a start stays pending on its Worker for the
+  reconciler, whether its start command or its hydrate expired: the answer does
+  not rule out an instance there
+  ([`CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 5), and a retry
+  answers `invalid_transition`. That message says the start
   stays pending, the system retries it on that host, and stopping the server
   cancels it (#3923). The controls offer Stop there, whether the server reads
   `unknown` or `stopped` (Section 6, the controls). A stop
