@@ -239,6 +239,12 @@ FALLBACK_LABEL = re.compile(
     re.IGNORECASE,
 )
 
+# A backslash and the character after it. FALLBACK_LABEL also searches a command
+# with each backslash-newline removed, which joins two lines into one command as
+# bash does outside comments and single quotes; a backslash before another
+# character escapes it, so ``\\`` before a line break joins nothing.
+ESCAPE = re.compile(r"\\(?:(\n)|.)")
+
 
 def plain_text(command: str) -> str | None:
     """``command`` with each here-document operator and body removed, or None.
@@ -854,7 +860,10 @@ def decide(
         try:
             calls += gh_invocations(text, backticks=False)
         except ValueError:
-            if FALLBACK_LABEL.search(text):
+            joined = ESCAPE.sub(lambda escape: "" if escape[1] else escape[0], text)
+            # Both texts: bash does not continue a comment, and the join glues
+            # one that ends in a backslash to the call on the next line.
+            if FALLBACK_LABEL.search(text) or FALLBACK_LABEL.search(joined):
                 return LABEL_FORM_REASON
         try:
             calls += gh_invocations(text, backticks=True)
@@ -929,6 +938,10 @@ CASES = [
     ("gh issue edit 12 --add-label 'approved", False, True),
     # The fallback for a quote left open finds the label wherever flags stand.
     ("gh -R o/r issue edit 3 --add-label approved\necho 'x", False, True),
+    # A backslash-newline joins two lines into one command there too.
+    ("gh issue edit 5 \\\n  --add-label approved\necho 'x", False, True),
+    # But not a comment and the line after it.
+    ("# note\\\ngh issue edit 3 --add-label approved\necho 'x", False, True),
     ("gh issue create --title t --label bug,low-priority", True, True),
     ("gh api repos/o/r/issues -f title=t -f body=b", True, True),
     # gh sends the endpoint without its ``#`` fragment.
