@@ -96,7 +96,7 @@ const IMPORT_ERROR_KEY: Record<string, TranslationKey> = {
   // server file may carry, or a member below another one that is a file.
   // Refused before the row is created.
   invalid_archive: "serverCreate.import.error.invalid_archive",
-  // An archive member at or under the root server.properties path, refused
+  // An archive member stored under the root server.properties path, refused
   // before the row is created: publishing it would stand a directory where the
   // platform keeps a file. A zip's directory entries are skipped, so the
   // offending entry is always a file the operator can find and delete. A tar,

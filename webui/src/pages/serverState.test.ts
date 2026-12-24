@@ -1,5 +1,5 @@
 // @vitest-environment node
-// DOM-free logic test; runs under Node to skip per-file jsdom setup.
+// No DOM here, so the test skips the per-file DOM setup.
 import { describe, expect, it } from "vitest";
 import { en } from "../i18n/en.ts";
 import { ja } from "../i18n/ja.ts";

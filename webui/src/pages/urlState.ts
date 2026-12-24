@@ -90,8 +90,8 @@ export function useOffsetParam(): [number, (offset: number) => void] {
  * can live inside a hash-driven tab), and pushes a history entry so Back
  * restores the prior filter set.
  *
- * Values are stored verbatim: the audit endpoints' UTC conversion happens when
- * the request is built, so the inputs round-trip exactly.
+ * Values are stored trimmed and otherwise as typed: the audit endpoints' UTC
+ * conversion happens when the request is built.
  */
 export function useFilterParams<K extends string>(
   keys: readonly K[],

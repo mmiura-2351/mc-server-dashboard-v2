@@ -54,8 +54,8 @@ const SETTINGS_ERROR_KEY: Record<string, TranslationKey> = {
   config_invalid_shape: "serverDetail.error.configInvalidShape",
   // A save whose server.properties rewrite would pass 4 MiB.
   file_too_large: "serverDetail.error.propertiesTooLarge",
-  // A save after which an older Java would read a platform-managed key in
-  // server.properties otherwise.
+  // A save after which a Java the server may run on would read a
+  // platform-managed key in server.properties otherwise.
   platform_managed_key: "serverDetail.error.platformManagedKey",
 };
 
