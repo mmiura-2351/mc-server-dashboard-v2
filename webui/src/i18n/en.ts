@@ -1362,6 +1362,8 @@ export const en = {
   "files.bulk.move": "Move selected",
   "files.bulk.move.dialogTitle": "Move selected items",
   "files.bulk.move.destLabel": "Destination directory",
+  "files.bulk.move.destHint":
+    "Enter / to move to the server's top-level folder.",
   "files.bulk.move.confirm": "Move",
   "files.bulk.move.progress": "Moving {done}/{total}…",
   "files.bulk.move.done": "Moved {done} item(s).",

@@ -1517,6 +1517,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   move, and the bulk delete and move. A change to another file leaves the
   open file and its draft alone (#4490, #4492). What each of them took also
   leaves the selection, so the toolbar stops counting it (#5308).
+- "Move to…" and the bulk move take the destination as a path from the
+  server's top-level folder, with or without a leading `/`. A `/` alone is that
+  folder, and both dialogs say so under the field (#5462).
 - Every dialog acts on what it was opened for. A delete, rename or move holds
   its paths from the click or key that opened it, the selection's included,
   and New folder and an upload's overwrite prompt hold their folder, so a

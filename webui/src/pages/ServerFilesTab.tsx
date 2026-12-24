@@ -3792,6 +3792,12 @@ function Toolbar({
   );
 }
 
+/** The folder a move dialog's text names. The tab's paths start at the root,
+ * whose own path is empty, so `/` is the root and `/world` is `world`. */
+function moveDestination(text: string): string {
+  return text.trim().replace(/^\/+/, "");
+}
+
 function BulkMoveDialog({
   onClose,
   onMove,
@@ -3805,10 +3811,11 @@ function BulkMoveDialog({
     <PromptDialog
       title={t("files.bulk.move.dialogTitle")}
       label={t("files.bulk.move.destLabel")}
+      hint={t("files.bulk.move.destHint")}
       value={dest}
       onChange={setDest}
       confirmLabel={t("files.bulk.move.confirm")}
-      onConfirm={() => onMove(dest.trim())}
+      onConfirm={() => onMove(moveDestination(dest))}
       onClose={onClose}
     />
   );
@@ -3829,10 +3836,11 @@ function MoveEntryDialog({
     <PromptDialog
       title={t("files.contextMenu.moveTo")}
       label={t("files.bulk.move.destLabel")}
+      hint={t("files.bulk.move.destHint")}
       value={dest}
       onChange={setDest}
       confirmLabel={t("files.bulk.move.confirm")}
-      onConfirm={() => onMove(dest.trim())}
+      onConfirm={() => onMove(moveDestination(dest))}
       onClose={onClose}
     />
   );
@@ -3953,6 +3961,7 @@ function RenameDialog({
 function PromptDialog({
   title,
   label,
+  hint,
   value,
   onChange,
   confirmLabel,
@@ -3962,6 +3971,8 @@ function PromptDialog({
 }: {
   title: string;
   label: string;
+  /** Text under the field, which describes it. */
+  hint?: string;
   value: string;
   onChange: (value: string) => void;
   confirmLabel: string;
@@ -3971,6 +3982,7 @@ function PromptDialog({
   onConfirm: () => void;
   onClose: () => void;
 }) {
+  const hintId = useId();
   return (
     <Modal
       open
@@ -3997,9 +4009,15 @@ function PromptDialog({
         <input
           type="text"
           value={value}
+          aria-describedby={hint === undefined ? undefined : hintId}
           onChange={(e) => onChange(e.target.value)}
         />
       </label>
+      {hint !== undefined && (
+        <p className="field-hint" id={hintId}>
+          {hint}
+        </p>
+      )}
     </Modal>
   );
 }
