@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+#
+# pre-rebase: tell post-checkout which process is a rebase of the PRIMARY checkout.
+#
+# A rebase runs post-checkout for its own first checkout, and nothing git passes
+# there tells that checkout from a plain one. git runs this hook before that
+# checkout and from the same process, so this records the process id, and
+# post-checkout compares it with its own parent's.
+#
+# `git rebase --no-verify` skips this hook.
+#
+# Never refuses the rebase: git aborts it when this exits non-zero.
+
+gitdir="$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" || exit 0
+commondir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || exit 0
+# post-checkout does nothing in a linked worktree.
+[ "$gitdir" = "$commondir" ] || exit 0
+
+echo "$PPID" > "$gitdir/mcsd-rebase-pid" || true

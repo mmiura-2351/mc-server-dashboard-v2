@@ -22,7 +22,7 @@
 # In-operation guard: git rebase, bisect, cherry-pick, and merge all invoke
 # post-checkout internally. Auto-restoring during these operations would corrupt
 # them. The hook exits silently when any of their marker files/dirs are present,
-# or when HEAD's reflog says that a rebase made this checkout.
+# or when the git process that runs it is the rebase that pre-rebase recorded.
 #
 # Args (git post-checkout): $1 prev HEAD, $2 new HEAD, $3 flag (1 = branch
 # checkout, 0 = file checkout).
@@ -38,6 +38,10 @@ gitdir="$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" || exit 0
 commondir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || exit 0
 [ "$gitdir" = "$commondir" ] || exit 0
 
+# Taken on every checkout, so what a rebase that made none left goes here too.
+rebase_pid="$(cat "$gitdir/mcsd-rebase-pid" 2>/dev/null || true)"
+rm -f "$gitdir/mcsd-rebase-pid"
+
 branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || echo "")"
 [ "$branch" = "main" ] && exit 0
 
@@ -51,19 +55,8 @@ if [ -d "$gitdir/rebase-merge" ] || [ -d "$gitdir/rebase-apply" ] \
 fi
 
 # A rebase with the apply backend checks out its new base before it creates
-# rebase-apply/. git writes the reflog entry of a checkout before it runs this
-# hook: "<action> (start): checkout <base>" for a rebase, and "checkout: moving
-# from ..." for a plain checkout. A checkout that leaves HEAD as it is writes
-# none, and the newest entry can then be that of an earlier rebase. So the entry
-# counts only if it is this checkout's: it moved HEAD from $1. (It moved it to
-# $2 in any case, as HEAD is there.)
-case "$(git reflog -1 --format=%gs HEAD 2>/dev/null || true)" in
-	*" (start): checkout "*)
-		if [ "$(git rev-parse --verify --quiet 'HEAD@{1}' || true)" = "${1:-}" ]; then
-			exit 0
-		fi
-		;;
-esac
+# rebase-apply/. pre-rebase recorded the git process that is about to do so.
+[ "$rebase_pid" = "$PPID" ] && exit 0
 
 # Colour helpers (only when stderr is a terminal).
 if [ -t 2 ]; then

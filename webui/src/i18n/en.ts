@@ -1400,6 +1400,9 @@ export const en = {
   "files.unsaved.body":
     "You have unsaved changes. Do you want to discard them?",
   "files.unsaved.discard": "Discard",
+  "files.changed.title": "The file changed",
+  "files.changed.body":
+    "This file changed on the server while you had unsaved changes. Do you want to discard them and show the new content? If you cancel, a save overwrites the new content.",
 
   "files.overwrite.title": "File already exists",
   "files.overwrite.body":
