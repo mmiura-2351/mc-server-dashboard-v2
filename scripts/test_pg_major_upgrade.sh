@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 #
 # test_pg_major_upgrade.sh: unit tests for scripts/pg_major_upgrade.sh, the
-# deliberately-invoked Postgres major upgrade (issue #2304).
+# deliberately-invoked Postgres major upgrade.
 #
 # Same shape as test_deploy_preflight.sh: `sg` and `docker` are stubbed on PATH,
 # so these tests never reach a real Docker daemon and never touch the live
 # db-data volume. The stub answers `compose config/stop/down/up/exec`,
-# `volume inspect/rm` and `run --rm` from MOCK_* environment variables and
-# records every invocation in MOCK_LOG, which is what the ordering assertions
+# `volume ls/rm` and `run --rm` from MOCK_* environment variables and records
+# every invocation in MOCK_LOG, which is what the ordering assertions
 # below read.
 #
 # What this suite exists to pin -- the migration is destructive and irreversible,
@@ -41,7 +41,6 @@ write_compose() {
 		"$2" > "$1/compose.yaml"
 }
 
-# ---------------------------------------------------------------------------
 # Fixture: a clean temp repo on 'main' with an 'origin', plus stub `sg` and
 # `docker` in a sibling bin/ (outside the repo, or the stubs would make the
 # working tree dirty). Prints the base dir.
@@ -50,11 +49,10 @@ write_compose() {
 #
 # Two commits: the first pins the OLD image (the revision the running stack was
 # built from), the second pins the NEW one, and the checkout is left on the
-# second. That is the state the operator is in when they run this script -- they
-# have already pulled, because pulling is how they obtained it at all (#2309).
-# Passing the same image twice leaves a single commit, which is what a checkout
-# that has NOT pulled looks like: the new revision is not in its history yet.
-# ---------------------------------------------------------------------------
+# second. That is the state the operator is in when they run this script: the
+# checkout has already moved. Passing the same image twice leaves a single
+# commit, which is what a checkout that has NOT moved looks like: the new
+# revision is not in its history yet.
 make_fixture() {
 	local old_image="${1:-postgres:17}" new_image="${2:-postgres:18}" base dir bin
 	base="$(mktemp -d)"
@@ -296,9 +294,8 @@ run_upgrade() {
 # The section-2b refusals (a previous run did not finish) must print the SAME
 # executable recovery sequence die_recoverable prints, reconstructed from the
 # sentinel. That operator is the one coming back after a crash or a reboot, quite
-# possibly without the original run's output still on screen -- naming the paths
-# and leaving them to reconstruct the commands is the deprivation the failure
-# path was already fixed for.
+# possibly without the original run's output still on screen, so the paths alone
+# are not enough.
 assert_recovery_commands() {
 	local label="$1" base="$2" needle recorded_rev after
 	for needle in \
@@ -354,10 +351,9 @@ assert_nothing_destructive() {
 	esac
 }
 
-# ---------------------------------------------------------------------------
 echo "=== pg_major_upgrade tests ==="
 
-# --- 1. Nothing pending: the volume already holds the target major ---
+# 1. Nothing pending: the volume already holds the target major.
 # Re-running after a successful upgrade must detect there is nothing to do
 # rather than start over.
 {
@@ -376,13 +372,12 @@ echo "=== pg_major_upgrade tests ==="
 	rm -rf "$base"
 }
 
-# --- 1b. Run BEFORE pulling -- nothing to do, and say why ------------------
-# The one wrong turn the new order makes possible (#2309). A checkout that has
-# not pulled still pins the old image, so it matches the volume and this exits
-# "nothing to do" -- which is true of THIS checkout and the exact opposite of
-# what the operator wanted to hear. It has to name the step that takes the new
-# revision, or they read it as
-# "no upgrade is pending" and deploy into the entrypoint abort.
+# 1b. Run BEFORE the checkout moves -- nothing to do, and say why.
+# A checkout that has not moved still pins the old image, so it matches the
+# volume and this exits "nothing to do" -- which is true of THIS checkout and the
+# exact opposite of what the operator wanted to hear. It has to name the step
+# that takes the new revision, or they read it as "no upgrade is pending" and
+# deploy into the entrypoint abort.
 {
 	base="$(make_fixture postgres:17 postgres:17)"
 	run_upgrade "$base" MOCK_PG_VERSION=17
@@ -401,7 +396,7 @@ echo "=== pg_major_upgrade tests ==="
 	rm -rf "$base"
 }
 
-# --- 2. No db-data volume at all -- nothing to migrate ---
+# 2. No db-data volume at all -- nothing to migrate.
 {
 	base="$(make_fixture)"
 	run_upgrade "$base" MOCK_VOLUME_EXISTS=0
@@ -414,7 +409,7 @@ echo "=== pg_major_upgrade tests ==="
 	rm -rf "$base"
 }
 
-# --- 3. The volume exists but holds no cluster -- nothing to migrate ---
+# 3. The volume exists but holds no cluster -- nothing to migrate.
 {
 	base="$(make_fixture)"
 	run_upgrade "$base" MOCK_PG_VERSION=
@@ -427,7 +422,7 @@ echo "=== pg_major_upgrade tests ==="
 	rm -rf "$base"
 }
 
-# --- 4. The cluster is NEWER than the target -- not a case this handles ---
+# 4. The cluster is NEWER than the target -- not a case this handles.
 {
 	base="$(make_fixture postgres:18 postgres:17)"
 	run_upgrade "$base" MOCK_PG_VERSION=18 MOCK_RUNNING_MAJOR=18
@@ -440,7 +435,7 @@ echo "=== pg_major_upgrade tests ==="
 	rm -rf "$base"
 }
 
-# --- 5. The running db is ALREADY the new major -- refuse before dumping ---
+# 5. The running db is ALREADY the new major -- refuse before dumping.
 # The ordering constraint the whole script hangs on: postgres:18 ships no
 # PostgreSQL 17 binary, so a dump taken after the image swap is not a dump of
 # this cluster. Refuse rather than produce one.
@@ -460,7 +455,7 @@ echo "=== pg_major_upgrade tests ==="
 	rm -rf "$base"
 }
 
-# --- 6. pg_dumpall exits non-zero -- abort with the volume intact ---
+# 6. pg_dumpall exits non-zero -- abort with the volume intact.
 {
 	base="$(make_fixture)"
 	run_upgrade "$base" MOCK_PG_VERSION=17 MOCK_DUMP_MODE=fail
@@ -473,9 +468,9 @@ echo "=== pg_major_upgrade tests ==="
 	rm -rf "$base"
 }
 
-# --- 7. A truncated dump -- non-empty, plausible, no completion marker ---
-# The failure mode #2304 was opened for: pg_dumpall exits 0 into a file that
-# stops mid-COPY. Checking that a file appeared is not verification.
+# 7. A truncated dump -- non-empty, plausible, no completion marker.
+# pg_dumpall exits 0 into a file that stops mid-COPY. Checking that a file
+# appeared is not verification.
 {
 	base="$(make_fixture)"
 	run_upgrade "$base" MOCK_PG_VERSION=17 MOCK_DUMP_MODE=truncated
@@ -488,7 +483,7 @@ echo "=== pg_major_upgrade tests ==="
 	rm -rf "$base"
 }
 
-# --- 8. The archive is no good -- abort before the volume is released ---
+# 8. The archive is no good -- abort before the volume is released.
 # Three shapes, because "an archive file exists" is as weak a claim as "a dump
 # file exists": tar can fail outright, exit 0 over unreadable bytes, or produce
 # a perfectly readable archive of the wrong thing.
@@ -507,7 +502,7 @@ for tar_mode in fail corrupt empty; do
 	rm -rf "$base"
 done
 
-# --- 9. The happy path, end to end ---
+# 9. The happy path, end to end.
 {
 	base="$(make_fixture)"
 	head_before="$(git -C "$base/repo" rev-parse HEAD)"
@@ -577,11 +572,11 @@ done
 		*) fail_test "happy path: did not wait for the new db -- $log" ;;
 	esac
 
-	# The restore runs against the NEW major because the operator pulled before
-	# invoking this -- the script does not move the checkout itself, and must not:
-	# a run that pulled would be validating one revision and deploying another,
+	# The restore runs against the NEW major because the operator moved the
+	# checkout before invoking this -- the script does not move it itself, and must
+	# not: a run that did would be validating one revision and deploying another,
 	# and the revision it came from would be gone from HEAD by the time the
-	# recovery block needs it (#2309).
+	# recovery block needs it.
 	if grep -q 'postgres:18' "$base/repo/compose.yaml"; then
 		ok "happy path: the restore ran against the checkout's own revision"
 	else
@@ -622,10 +617,9 @@ done
 	# The two collisions with what the new container's initdb already did are
 	# removed rather than tolerated -- that is what lets ON_ERROR_STOP stay on.
 	# Here-strings, not pipes: each of these matches a line with more of the dump
-	# behind it, so a quiet grep reading from a pipe leaves `printf` to die of
-	# SIGPIPE and `pipefail` to report the match as a miss -- the flake #2447 was
-	# opened for. The pipeline alone lost the race 28 times in 60000; this
-	# section end to end, 2 times in 11000. Section 14 keeps the shape out.
+	# behind it, so a quiet grep reading from a pipe could leave `printf` to die of
+	# SIGPIPE and `pipefail` to report the match as a miss
+	# (scripts/test_shell_pipefail.sh).
 	fed="$(cat "$base/out/restore-stdin.sql" 2>/dev/null || true)"
 	if grep -qxF 'CREATE ROLE mcsd;' <<< "$fed"; then
 		fail_test "happy path: the bootstrap role's CREATE was fed to psql -- it errors"
@@ -651,7 +645,7 @@ done
 	rm -rf "$base"
 }
 
-# --- 9b. The restore itself fails -- non-zero exit, and say it is partial ---
+# 9b. The restore itself fails -- non-zero exit, and say it is partial.
 # psql erroring out mid-restore is the case ON_ERROR_STOP=1 exists to produce;
 # reporting success here is the worst outcome this script can have.
 {
@@ -674,7 +668,7 @@ done
 	rm -rf "$base"
 }
 
-# --- 9c. Dropping the freshly initdb'd database fails -- abort ---
+# 9c. Dropping the freshly initdb'd database fails -- abort.
 {
 	base="$(make_fixture)"
 	run_upgrade "$base" MOCK_PG_VERSION=17 MOCK_DROPDB_FAILS=1
@@ -690,7 +684,7 @@ done
 	rm -rf "$base"
 }
 
-# --- 9d. A dump whose bootstrap role this script cannot pin down -- refuse ---
+# 9d. A dump whose bootstrap role this script cannot pin down -- refuse.
 # The filter is exact and counted. A dump that does not have exactly one
 # `CREATE ROLE <user>;` line is one this script has misread, and guessing would
 # either feed psql a statement that errors under ON_ERROR_STOP or silently drop
@@ -710,7 +704,7 @@ for dump_mode in double_role; do
 	rm -rf "$base"
 done
 
-# --- 9e. A dump with no CREATE DATABASE for POSTGRES_DB -- do not drop it ---
+# 9e. A dump with no CREATE DATABASE for POSTGRES_DB -- do not drop it.
 # The drop exists solely to make room for the dump's own CREATE DATABASE. With
 # no such statement there is nothing to make room for, and dropping would throw
 # away the only database there is.
@@ -729,7 +723,7 @@ done
 	rm -rf "$base"
 }
 
-# --- 10. A dirty working tree -- refuse (HEAD is not what it would deploy) ---
+# 10. A dirty working tree -- refuse (HEAD is not what it would deploy).
 {
 	base="$(make_fixture)"
 	echo "stray" > "$base/repo/stray.txt"
@@ -743,7 +737,7 @@ done
 	rm -rf "$base"
 }
 
-# --- 10b. The restore waits for the REAL server, not the bootstrap one -------
+# 10b. The restore waits for the REAL server, not the bootstrap one.
 # `up --wait` blocks on a healthcheck that the image's temporary bootstrap
 # server answers over the unix socket; that server is then shut down. Anything
 # the script sends in between dies with "the database system is shutting down".
@@ -779,7 +773,7 @@ done
 	rm -rf "$base"
 }
 
-# --- 10c. An aborted run is not mistaken for a finished one on re-run --------
+# 10c. An aborted run is not mistaken for a finished one on re-run.
 # The dangerous chain: the restore aborts, the operator re-runs, and the volume
 # now holds the TARGET major -- indistinguishable from a completed upgrade
 # unless the script left something behind saying otherwise.
@@ -829,7 +823,7 @@ done
 	rm -rf "$base"
 }
 
-# --- 10d. A completed run clears the sentinel -------------------------------
+# 10d. A completed run clears the sentinel.
 {
 	base="$(make_fixture)"
 	run_upgrade "$base" MOCK_PG_VERSION=17
@@ -851,9 +845,9 @@ done
 	rm -rf "$base"
 }
 
-# --- 10e. Failure after the volume is released prints the way back ----------
-# The recovery how-to used to appear only in the SUCCESS report, which an
-# operator whose run failed never reaches.
+# 10e. Failure after the volume is released prints the way back.
+# An operator whose run failed never reaches the success report, so the failure
+# has to print the recovery how-to itself.
 {
 	base="$(make_fixture)"
 	run_upgrade "$base" MOCK_PG_VERSION=17 MOCK_RESTORE_FAILS=1
@@ -869,9 +863,8 @@ done
 	# (docs/dev/AGENTS.md Section 1) -- so a plain `git checkout <sha>` there is
 	# silently undone and the `up -d --wait db` on the next line would start the
 	# NEW major on the OLD data, which is the abort this whole script exists to
-	# avoid. The fixtures carry no core.hooksPath, which is exactly why every
-	# earlier review of this text missed that: point the fixture at the real hook
-	# and run the printed command through it.
+	# avoid. The fixtures carry no core.hooksPath, so point this one at the real
+	# hook and run the printed command through it.
 	git -C "$base/repo" config core.hooksPath "$SCRIPTS_DIR/../.githooks"
 	recovery_checkout="$(printf '%s\n' "$output" | grep 'git checkout ' | grep -v 'git checkout main' | head -n 1)"
 	recovery_checkout="${recovery_checkout#pg upgrade:}"
@@ -883,7 +876,7 @@ done
 
 	# Negative control, so the assertions below cannot pass vacuously: if the hook
 	# is not firing in this fixture at all, every checkout survives and the real
-	# defect goes unnoticed a second time.
+	# defect goes unnoticed.
 	(cd "$base/repo" && git checkout "$recovery_sha") > /dev/null 2>&1
 	if git -C "$base/repo" symbolic-ref --quiet HEAD > /dev/null; then
 		ok "failure path: the hook is live in this fixture (a plain checkout is auto-restored)"
@@ -912,7 +905,7 @@ done
 	rm -rf "$base"
 }
 
-# --- 10f. An ambiguous CREATE DATABASE is refused, like the role check ------
+# 10f. An ambiguous CREATE DATABASE is refused, like the role check.
 {
 	base="$(make_fixture)"
 	run_upgrade "$base" MOCK_PG_VERSION=17 MOCK_DUMP_MODE=double_createdb
@@ -928,18 +921,16 @@ done
 	rm -rf "$base"
 }
 
-# --- 11. Nothing in the repo runs this script for you ---
+# 11. Nothing in the repo runs this script for you.
 # A destructive, irreversible migration must not be a side effect of a routine
-# deploy command (#2304). Mentioning it in a refusal message is fine; being
-# executed by update.sh / deploy.sh / the Makefile is not.
+# deploy command. Mentioning it in a refusal message is fine; being executed by
+# update.sh / deploy.sh / the Makefile is not.
 {
 	callers=""
 	for f in "$SCRIPTS_DIR/update.sh" "$SCRIPTS_DIR/deploy.sh" "$SCRIPTS_DIR/../Makefile"; do
 		# `make scripts-test` legitimately names THIS file; that is not a caller.
 		# The second grep is not quiet, so it reads its input to the end and the
-		# first one cannot be killed mid-write (section 14): a hit here would
-		# otherwise be reportable either way, and the false one names a caller
-		# that does not exist.
+		# first one cannot be killed mid-write (scripts/test_shell_pipefail.sh).
 		if [ -n "$(grep 'pg_major_upgrade' "$f" 2>/dev/null | grep -v 'test_pg_major_upgrade')" ]; then
 			callers="$callers $f"
 		fi
@@ -951,15 +942,13 @@ done
 	fi
 }
 
-# --- 10g. Killed between the volume removal and its replacement -------------
+# 10g. Killed between the volume removal and its replacement.
 # The destructive phase releases the old volume and then asks compose to
 # recreate it. A crash in between -- `kill -9`, a reboot, nothing a trap could
 # ever catch -- leaves the sentinel on disk and NO volume at all. That is the
 # exact state the script's FIRST "nothing to do" exit is written for, and there
 # it is the most dangerous thing it could say: the data this deployment was
 # running on is at that moment only in the dump and archive the sentinel names.
-# Reproduced against a real daemon with setsid + `kill -9 -<pgid>` before this
-# test was written.
 {
 	base="$(make_fixture)"
 	# An aborted run is how the fixture gets a genuine, correctly populated
@@ -996,12 +985,11 @@ done
 	rm -rf "$base"
 }
 
-# --- 10h. Killed after the replacement, before initdb wrote PG_VERSION ------
+# 10h. Killed after the replacement, before initdb wrote PG_VERSION.
 # The other half of the same window. Compose has recreated the volume but the
 # new cluster's initdb has not written PG_VERSION yet, so the probe reports a
 # volume that exists and holds nothing -- the script's SECOND "nothing to do"
-# exit. Reproduced against a real daemon the same way: the container had only
-# reached Created and `cat /probedata/PG_VERSION` was No such file or directory.
+# exit.
 {
 	base="$(make_fixture)"
 	run_upgrade "$base" MOCK_PG_VERSION=17 MOCK_RESTORE_FAILS=1
@@ -1033,13 +1021,13 @@ done
 	rm -rf "$base"
 }
 
-# --- 10i. A stale marker does not block a legitimate upgrade ----------------
-# The sentinel check above widened from "the volume already holds the target"
-# to "anything that is not an unambiguous pending upgrade". This is the line it
-# must not cross: a volume still holding the OLD major cannot be the wreckage
-# of a run that got past `docker volume rm`, so that upgrade proceeds whatever
-# the marker says -- and completing it is what clears the marker. Without this,
-# one stale file refuses every future upgrade with no way out but `rm`.
+# 10i. A stale marker does not block a legitimate upgrade.
+# The sentinel check above refuses anything that is not an unambiguous pending
+# upgrade. This is the line it must not cross: a volume still holding the OLD
+# major cannot be the wreckage of a run that got past `docker volume rm`, so that
+# upgrade proceeds whatever the marker says -- and completing it is what clears
+# the marker. Otherwise one stale file would refuse every future upgrade with no
+# way out but `rm`.
 {
 	base="$(make_fixture)"
 	printf 'started\t2019-01-01T00:00:00Z\ncluster_major\t9\ntarget_major\t10\nvolume\tsome_other_deployments_volume\ndump\t/nonexistent/old-dumpall.sql\narchive\t/nonexistent/old-volume.tar.gz\nold_revision\t0000000000000000000000000000000000000000\n' \
@@ -1062,7 +1050,7 @@ done
 	rm -rf "$base"
 }
 
-# --- 10j. The probe fails outright while a run is unfinished ----------------
+# 10j. The probe fails outright while a run is unfinished.
 # The third state reachable during the destructive phase, and the one where the
 # script knows least: the probe command itself failed, so this run cannot say
 # what the volume holds -- or whether the previous run ever got a cluster back
@@ -1102,9 +1090,9 @@ done
 	rm -rf "$base"
 }
 
-# --- 10k. ...and with no unfinished run, it stays a plain probe failure ------
-# The widening must not turn every unreadable volume into a recovery lecture
-# about a run that never happened.
+# 10k. ...and with no unfinished run, it stays a plain probe failure.
+# The sentinel check must not turn every unreadable volume into a recovery
+# lecture about a run that never happened.
 {
 	base="$(make_fixture)"
 	run_upgrade "$base" MOCK_PROBE_FAILS=1
@@ -1121,9 +1109,9 @@ done
 	rm -rf "$base"
 }
 
-# --- 12. The daemon cannot say whether the volume exists -- refuse -----------
-# The other side of #2301. On the preflight this is a loud skip, because that
-# guard must never block a legitimate deploy; here the policy is the opposite and
+# 12. The daemon cannot say whether the volume exists -- refuse.
+# On the preflight this is a loud skip, because that guard must never block a
+# legitimate deploy; here the policy is the opposite and
 # has to be, because the alternative reading of the same unanswered question is
 # "no volume -- nothing to do", which is the sentence that sends an operator away
 # from a deployment whose data may be sitting only in a previous run's artifacts.
@@ -1151,21 +1139,17 @@ done
 	rm -rf "$base"
 }
 
-# --- 13. A push to origin during the run cannot move this run's target ------
-# The old design resolved origin/main and then fast-forwarded onto it, so a merge
-# landing in between could make the run validate one revision and restore into
-# another. Running post-pull removes that window structurally rather than
-# carefully: the run reads HEAD, never the remote, and never moves the checkout.
-# This repo's main advances often, including from automated merges, so "nobody
-# pushes during the window" was never an assumption available here.
+# 13. A push to origin during the run cannot move this run's target.
+# The run reads HEAD, never the remote, and never moves the checkout, so a merge
+# landing on main during the run cannot make it validate one revision and restore
+# into another.
 {
 	base="$(make_fixture postgres:17 postgres:18)"
 	pulled_rev="$(git -C "$base/repo" rev-parse HEAD)"
 
-	# Lands while the writers are being stopped -- the same instant the old
-	# fast-forward window opened. A clone, so the run's own working tree is
-	# untouched: a dirty tree would be refused by a precondition and the test
-	# would pass vacuously.
+	# Lands while the writers are being stopped, after the run has resolved its
+	# target. A clone, so the run's own working tree is untouched: a dirty tree
+	# would be refused by a precondition and the test would pass vacuously.
 	cat > "$base/advance-origin.sh" << ADVANCEEOF
 set -e
 tmp="\$(mktemp -d)"
@@ -1207,7 +1191,7 @@ ADVANCEEOF
 	rm -rf "$base"
 }
 
-# --- 13b. The sentinel records both ends of the migration -------------------
+# 13b. The sentinel records both ends of the migration.
 # A half-migrated cluster belongs to one specific pair of revisions: the one
 # whose major wrote the data, and the one it was being taken to. `HEAD` names
 # neither of them a week later, so both are written down.
@@ -1240,16 +1224,13 @@ ADVANCEEOF
 	rm -rf "$base"
 }
 
-# --- 13c. The recovery revision is not the one that was just pulled ---------
-# THE regression this file exists for (#2309). Invoked post-pull, `git rev-parse
-# HEAD` names the revision that deploys the NEW major, so a recovery block built
-# from it tells the operator to restore the old data and then start PostgreSQL 18
-# on it -- the entrypoint abort this whole script exists to avoid, reached by
-# following the recovery instructions verbatim. Every earlier fixture had the
-# script already in its tree, which made HEAD the OLD revision and hid this
-# behind a passing assertion. So the claim tested here is not "a revision is
-# printed" but "the revision printed is not HEAD, and its compose.yaml really
-# does deploy the old major".
+# 13c. The recovery revision is not the one the checkout is at.
+# `git rev-parse HEAD` names the revision that deploys the NEW major, so a
+# recovery block built from it would tell the operator to restore the old data and
+# then start PostgreSQL 18 on it -- the entrypoint abort this whole script exists
+# to avoid. So the claim tested here is not "a revision is printed" but "the
+# revision printed is not HEAD, and its compose.yaml really does deploy the old
+# major".
 {
 	base="$(make_fixture postgres:17 postgres:18)"
 	pulled_rev="$(git -C "$base/repo" rev-parse HEAD)"
@@ -1274,7 +1255,7 @@ ADVANCEEOF
 	rm -rf "$base"
 }
 
-# --- 13d. No revision in history deploys the old major -- say so ------------
+# 13d. No revision in history deploys the old major -- say so.
 # The honest end of the same question. A shallow clone, or a volume older than
 # anything in this history, leaves nothing to name -- and a plausible-looking SHA
 # would be worse than a gap, because the next line of the recovery block starts a
@@ -1312,15 +1293,15 @@ ADVANCEEOF
 	rm -rf "$base"
 }
 
-# --- 15. A volume name the shell would rewrite crosses both boundaries -------
+# 15. A volume name the shell would rewrite crosses both boundaries.
 # `sg` has only a `-c <string>` interface, so every docker command this script
 # runs is a string exactly once and is re-parsed by a shell on the way to the
 # daemon; the archive step adds a second shell, the container's own `sh -c`. A
 # volume name is what crosses both, and a space, an apostrophe or a `$` in it
 # comes from a typo in the operator's .env, not from an attack. Interpolated
-# into either string (#2308) this one splits into three words and leaves an
-# unbalanced quote behind -- inside the destructive phase, where the failure the
-# operator would see is a syntax error in a command they never typed.
+# into either string this one splits into three words and leaves an unbalanced
+# quote behind -- inside the destructive phase, where the failure the operator
+# would see is a syntax error in a command they never typed.
 #
 # The `$` is what makes this pin the QUOTING and not just the splitting: a
 # wrapper that put DOUBLE quotes around each argument would keep the name in one
@@ -1367,7 +1348,7 @@ ADVANCEEOF
 	rm -rf "$base"
 }
 
-# --- 16. A hotfix tag that moves the major upgrades by the printed commands ---
+# 16. A hotfix tag that moves the major upgrades by the printed commands.
 # v0.2.0 moves main to PostgreSQL 18, and its hotfix v0.2.1 is a tag origin/main
 # does not contain. The host still runs 17. Deploying v0.2.1 is refused by the
 # preflight, which prints the commands to run first. Run as printed, they leave
@@ -1454,7 +1435,7 @@ ADVANCEEOF
 	rm -rf "$base"
 }
 
-# --- 17. A target the deploy's rollback guard refuses is refused first -------
+# 17. A target the deploy's rollback guard refuses is refused first.
 # The stack was built from v0.1.1, a hotfix of the PostgreSQL 17 line that adds
 # a migration. main moves to PostgreSQL 18 without it, so `make update` refuses
 # main as a rollback. The upgrade for main refuses it too, with the guard's
@@ -1511,13 +1492,7 @@ ADVANCEEOF
 	rm -rf "$base"
 }
 
-# The "no branch is decided by a pipeline the reader can leave early" guard used
-# to be section 14 here. It is scripts/test_shell_pipefail.sh now (#2465): the
-# same shape turned up in the git hooks tests and the e2e scripts, so the guard
-# scans every file that runs under pipefail rather than the three Postgres ones
-# it named -- and a hit in .githooks/ should not be reported by this suite.
 
-# ---------------------------------------------------------------------------
 echo
 echo "Results: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

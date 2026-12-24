@@ -25,9 +25,10 @@ proto labels, command snippets, example links -- never trips a prose rule.
 Pure standard library; runs under any Python 3.8+ (the api/ venv or a system
 python). Exit status is non-zero when any check fails.
 
-Run ``scripts/check_docs.py --self-test`` to exercise the checks against
-in-memory fixtures (the helpers, not the docs tree). The self-test has no
-dependencies and is invoked by the docs CI workflow alongside the real run.
+Run ``scripts/check_docs.py --self-test`` to exercise the checks against in-memory
+fixtures (the helpers, not the docs tree; one link resolves to the real docs/README.md).
+The self-test has no dependencies and is invoked by the docs CI workflow alongside the
+real run.
 """
 
 from __future__ import annotations
@@ -190,7 +191,7 @@ def main() -> int:
 
 
 def _self_test() -> int:
-    """Exercise the gates against in-memory fixtures (no docs-tree dependency)."""
+    """Exercise the gates against in-memory fixtures; one link resolves for real."""
     root = Path(__file__).resolve().parent.parent
     failures: list[str] = []
 

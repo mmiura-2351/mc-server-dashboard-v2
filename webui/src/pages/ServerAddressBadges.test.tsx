@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 // Pinned to jsdom: the copy tests drive the document.execCommand("copy")
 // fallback, which is only exercised when navigator.clipboard is absent. jsdom
-// omits it; happy-dom provides it, so the fallback would be skipped
-// (issue #1751).
+// omits it; happy-dom provides it, so the fallback would be skipped.
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../i18n/index.ts";

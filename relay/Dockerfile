@@ -1,5 +1,4 @@
-# The relay needs no JRE or Docker socket. Tags are pinned, no `latest`
-# (docs/dev/DEPENDENCIES.md Section 1).
+# The relay needs no JRE or Docker socket. Tags are pinned, no `latest`.
 
 # Go 1.27.5 security fixes: docs/dev/DEPENDENCIES.md Section 4.
 FROM golang:1.27.5 AS builder

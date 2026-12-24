@@ -3,10 +3,9 @@
 // handling (happy-dom may not replicate tabIndex-based focusability faithfully).
 
 /**
- * Page-specific tab tests for the community-settings page (#514, #2058):
- * deep links land on the named tab, and a permission-denied panel remains
- * keyboard reachable. Generic URL and WAI-ARIA tab behavior lives in
- * urlState.test.tsx.
+ * Page-specific tab tests for the community-settings page: deep links land on
+ * the named tab, and a permission-denied panel remains keyboard reachable.
+ * Generic URL and WAI-ARIA tab behavior lives in urlState.test.tsx.
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -118,17 +117,16 @@ describe("CommunitySettingsPage page-specific tabs (#514, #2058)", () => {
   });
 
   it("a tabpanel whose content has no focusable element is focusable (#2058)", async () => {
-    // A user without member:read lands on a permission-denied message — a bare
-    // <p> with no focusable descendant. Without tabIndex={0} on the panel,
-    // activating the tab strands the keyboard user.
-    // APG tabs: the panel is focusable when it has no focusable element or its
-    // first element with content is not focusable.
+    // A user without member:read lands on a permission-denied message, with no
+    // focusable descendant. Without tabIndex={0} on the panel, activating the
+    // tab strands the keyboard user. APG tabs: the panel is focusable when it
+    // has no focusable element or its first element with content is not
+    // focusable.
     mockCan = () => false;
     renderPage();
     await screen.findAllByText("Sakura");
 
     const panel = screen.getByRole("tabpanel");
-    // Precondition: nothing inside the panel can take focus.
     expect(
       panel.querySelectorAll(
         "a[href], button, input, select, textarea, [tabindex]",

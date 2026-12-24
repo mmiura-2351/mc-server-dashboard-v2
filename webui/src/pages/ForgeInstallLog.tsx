@@ -1,18 +1,18 @@
 /**
- * The "View install log" affordance of the crash banner (issue #1093).
+ * The "View install log" affordance of the crash banner.
  *
  * When a Forge or NeoForge server crashed in its supervised install phase, the
  * installer's output is in `logs/forge-install.log` in the working set. This
- * reads it through the ordinary files API — no dedicated endpoint, no
- * streaming — only once the operator opens it, and shows the tail: the log is
- * megabytes of download and patch lines, appended to on every attempt, and the
- * failure is at the end.
+ * reads it through the ordinary files API — no dedicated endpoint, no streaming
+ * — only once the operator opens it, and shows the tail: the log holds every
+ * attempt of one start's install, up to 3 MiB of download and patch lines, and
+ * the failure is at the end.
  *
- * The files API serves a file only for a server at rest or running (SPEC
- * 6.9). A server that crashed under a running intent is neither, so the read
- * is refused 409 `server_unsettled` until the operator stops it; that, a log
- * that was never written (404) and one past the read cap (413) each get their
- * own line instead of an error.
+ * The files API serves a file only for a server at rest or running
+ * (REQUIREMENTS.md Section 6.9). A server that crashed under a running intent
+ * is neither, so the read is refused 409 `server_unsettled` until the operator
+ * stops it; that, a log that was never written (404) and one past the read cap
+ * (413) each get their own line instead of an error.
  */
 
 import { useQuery } from "@tanstack/react-query";
@@ -68,7 +68,7 @@ export function ForgeInstallLog({
 }: {
   communityId: string;
   serverId: string;
-  /** The loader the log's label names, "Forge" or "NeoForge" (#4986). */
+  /** The loader the log's label names, "Forge" or "NeoForge". */
   loader: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -132,7 +132,7 @@ function InstallLogPanel({
     );
   }
   // A failed refetch keeps the log loaded earlier, in the same place so the
-  // view keeps its scroll position, under a banner that says so (#3818).
+  // view keeps its scroll position, under a banner that says so.
   const tail = tailLines(
     decodeBase64Text(query.data.content_base64, {
       path: INSTALL_LOG_PATH,
@@ -160,8 +160,8 @@ function InstallLogPanel({
 }
 
 /**
- * The tail itself, opened at its end, where the failure is (#3285). It scrolls
- * there once, on mount: the log of a finished install does not grow.
+ * The tail itself, opened at its end, where the failure is. It scrolls there
+ * once, on mount: the log of a finished install does not grow.
  */
 function InstallLogView({ text, loader }: { text: string; loader: string }) {
   const ref = useRef<HTMLPreElement>(null);

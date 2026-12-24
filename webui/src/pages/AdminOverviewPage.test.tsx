@@ -4,11 +4,6 @@ import { clearAccessToken } from "../auth/tokenStore.ts";
 import { t } from "../i18n/index.ts";
 import { renderApp } from "../test/render.tsx";
 
-// Gating + Overview tests (#474). The app is driven through the real router and
-// providers via renderApp; a fetch mock dispatches on URL so a single test can
-// stand up /users/me, the community list, and the platform-admin `[A]`
-// endpoints the Overview reads.
-
 function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status: 200,
@@ -33,8 +28,8 @@ const ADMIN = {
 };
 const MEMBER = { ...ADMIN, is_platform_admin: false };
 
-// Pinned "now" so heartbeatAge calls in the rendered table are deterministic
-// under load — same technique as AdminWorkersPage (#817).
+// Pinned so the heartbeat ages in the rendered table are deterministic under
+// load.
 const NOW = new Date("2026-01-01T00:00:00Z");
 
 const WORKERS = {
@@ -55,7 +50,7 @@ const WORKERS = {
       assigned_count: 1,
       last_heartbeat_at: NOW.toISOString(),
       registered_at: NOW.toISOString(),
-      // No cap: max_servers 0 (#4540).
+      // No cap: max_servers 0.
       capabilities: { drivers: ["container"], max_servers: 0, resources: {} },
     },
     {
@@ -81,10 +76,10 @@ const BACKUP_STATS = {
 const JAR_POOL = { count: 14, total_bytes: 2_040_109_466 };
 
 // 5 servers observed running, while the workers' assigned_count sums to 3: a
-// drain marks servers stopped before they stop (#4805).
+// drain marks servers stopped before they stop.
 const SERVER_STATS = { running: 5 };
 
-// 1 TiB with 14.96% free: below the 15% the API warns at (#4151).
+// 1 TiB with 14.96% free: below the 15% the API warns at.
 const CAPACITY = {
   level: "warn",
   probe: "seaweedfs",
@@ -95,8 +90,8 @@ const CAPACITY = {
   refuse_below_percent: 10,
 };
 
-// Wire the fetch mock for a signed-in user with the given admin flag. The
-// bootstrap refresh and any unmatched URL fall through to a token response.
+// Wire the fetch mock for a signed-in user with the given admin flag. Any URL
+// not matched here gets a token response, the bootstrap refresh among them.
 function signedInAs(user: typeof ADMIN, capacity: unknown = CAPACITY) {
   fetchMock.mockImplementation((input: RequestInfo | URL) => {
     const url = typeof input === "string" ? input : input.toString();
@@ -136,8 +131,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  // Clear any pending fake timers (e.g. react-query refetchInterval) before
-  // restoring the real clock so vitest worker teardown does not time out (#817).
+  // Clear pending fake timers (react-query's refetchInterval) before restoring
+  // the real clock, so vitest's worker teardown does not time out.
   vi.clearAllTimers();
   vi.useRealTimers();
 });
@@ -179,8 +174,7 @@ describe("admin overview stats", () => {
 
     renderApp({ path: "/admin" });
 
-    // Worker tile: 1 online / 3 total, with 1 draining · 1 offline.
-    // Wait for the stats to load: the fleet heading only renders once Loaded.
+    // The fleet heading only renders once the stats have loaded.
     await screen.findByRole("heading", { name: t("admin.overview.fleet") });
     const workersTile = tileByLabel(t("admin.overview.workers"));
     expect(workersTile.querySelector(".value")?.textContent).toBe(
@@ -192,12 +186,10 @@ describe("admin overview stats", () => {
       ),
     ).toBeInTheDocument();
 
-    // Servers running = the servers observed running, not the sum of
-    // assigned_count (2 + 1 + 0 = 3) (#4805).
+    // The servers observed running, not the workers' assigned_count sum, 3.
     const serversTile = tileByLabel(t("admin.overview.servers"));
     expect(serversTile.querySelector(".value")?.textContent).toBe("5");
 
-    // Backup count + size and jar-pool stats render.
     const backupsTile = tileByLabel(t("admin.overview.backups"));
     expect(backupsTile.querySelector(".value")?.textContent).toBe(
       "31 · 12.4 GiB",
@@ -206,13 +198,11 @@ describe("admin overview stats", () => {
       `${t("admin.overview.jarPool")}: 14 ${t("admin.overview.jars")} · 1.9 GiB`,
     );
 
-    // Worker fleet table lists every worker with its status pill.
     expect(screen.getByText("worker-a")).toBeInTheDocument();
     expect(screen.getByText("worker-b")).toBeInTheDocument();
     expect(screen.getByText("worker-c")).toBeInTheDocument();
 
-    // Load: a capped worker shows assigned / max; max_servers 0 means no cap,
-    // so worker-b shows ∞ rather than "1 / 0" (#4540).
+    // max_servers 0 means no cap, so worker-b shows ∞ rather than "1 / 0".
     const rowOf = (id: string) => {
       const row = screen.getByText(id).closest("tr");
       if (row === null) throw new Error(`no row for ${id}`);
@@ -334,16 +324,14 @@ describe("admin overview stats", () => {
   });
 
   it("re-fetches worker data after 12 s so heartbeat ages do not freeze (#791)", async () => {
-    // shouldAdvanceTime lets react-query timers fire while async utilities still
-    // resolve. Clock is restored in afterEach along with vi.clearAllTimers() to
-    // prevent timer leaks (#817).
+    // shouldAdvanceTime lets react-query timers fire while async utilities
+    // still resolve.
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(NOW);
     signedInAs(ADMIN);
 
     renderApp({ path: "/admin" });
 
-    // Wait for the initial render to settle.
     await screen.findByRole("heading", { name: t("admin.overview.fleet") });
 
     const callsBefore = fetchMock.mock.calls.filter((c) => {
