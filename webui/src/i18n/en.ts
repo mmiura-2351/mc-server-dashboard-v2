@@ -1403,6 +1403,9 @@ export const en = {
   "files.unsaved.body":
     "You have unsaved changes. Do you want to discard them?",
   "files.unsaved.discard": "Discard",
+  "files.changed.title": "The file changed",
+  "files.changed.body":
+    "This file changed on the server while you had unsaved changes. Do you want to discard them and show the new content? If you cancel, a save overwrites the new content.",
 
   "files.overwrite.title": "File already exists",
   "files.overwrite.body":
@@ -2603,12 +2606,15 @@ export const en = {
   "plugins.resolve.needsServerSideHeading": "Installed for the client only",
   "plugins.resolve.needsServerSideItem":
     "{plugin} — set Runs on to Server or Both in the list.",
+  "plugins.resolve.needsOtherVersionHeading": "Installed at the wrong version",
+  "plugins.resolve.needsOtherVersionItem":
+    "{plugin} — {dependency} must be {range}. Update or replace it in the list.",
   "plugins.resolve.conflictsHeading": "Blocked by conflicts",
   "plugins.resolve.conflictItem":
     "{dependency} cannot be installed — it conflicts with another {noun}.",
   "plugins.resolve.unresolvableHeading": "Cannot be resolved",
   "plugins.resolve.unresolvableItem":
-    "{dependency} — no compatible Modrinth version found.",
+    "{dependency} — no Modrinth version can be installed to meet it.",
   // A manifest and a catalog dependency that share an id.
   "plugins.resolve.catalogDependency": "{dependency} (Modrinth dependency)",
   "plugins.resolve.manifestDependency": "{dependency} (JAR dependency)",

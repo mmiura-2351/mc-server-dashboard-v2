@@ -22,7 +22,6 @@ import { useActiveCommunity } from "./permissions/ActiveCommunityProvider.tsx";
 import {
   dashboardPath,
   expiredLoginPath,
-  LOGGED_OUT_STATE,
   postLoginPath,
   safeNextPath,
 } from "./routes.ts";
@@ -120,7 +119,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
   }
   if (status === "signed-out" && endedBy === "logout") {
     // No return target: the next user may be another one.
-    return <Navigate to="/login" state={LOGGED_OUT_STATE} replace />;
+    return <Navigate to="/login" replace />;
   }
   if (status === "signed-out") {
     // Carry the attempted location so login can return the user there.

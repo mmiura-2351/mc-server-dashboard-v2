@@ -1113,6 +1113,9 @@ function PluginResolveModal({
         .flatMap((e) => e.client_providers),
     ),
   ];
+  const wrongVersion = entries.filter(
+    (e) => e.status === "needs_other_version" && !e.blocked,
+  );
   const busy = applyMutation.isPending;
 
   return (
@@ -1132,7 +1135,8 @@ function PluginResolveModal({
             conflicts.length === 0 &&
             unresolvable.length === 0 &&
             toEnable.length === 0 &&
-            toServerSide.length === 0 && (
+            toServerSide.length === 0 &&
+            wrongVersion.length === 0 && (
               <p className="field-hint">{t("plugins.resolve.nothing")}</p>
             )}
 
@@ -1226,6 +1230,29 @@ function PluginResolveModal({
                       "{plugin}",
                       () => label,
                     )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {wrongVersion.length > 0 && (
+            <section>
+              <h4>{t("plugins.resolve.needsOtherVersionHeading")}</h4>
+              <ul>
+                {wrongVersion.map((e) => (
+                  <li
+                    key={`version-${e.kind}-${e.dep_identifier}`}
+                    className="field-hint warn"
+                  >
+                    {t("plugins.resolve.needsOtherVersionItem")
+                      .replace("{plugin}", () =>
+                        e.out_of_range_providers.join(", "),
+                      )
+                      .replace("{dependency}", () =>
+                        dependencyLabel(sharedIds, e, e.dep_identifier),
+                      )
+                      .replace("{range}", () => e.required_range)}
                   </li>
                 ))}
               </ul>
