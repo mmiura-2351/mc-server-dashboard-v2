@@ -440,11 +440,12 @@ class InstallFromCatalog:
             side = side_from_modrinth(project.client_side, project.server_side)
         # Guard, for Resolve's apply only: a dependency of a plugin on the server
         # has to be on the server too. A loader skips a jar that says it is for
-        # clients only, so that one is refused.
-        if on_server and side == "client":
+        # clients only, whatever Modrinth says, so that one is refused.
+        if on_server:
             if manifest.side == "client":
                 raise PluginClientOnlyError(project.project_id)
-            side = "both"
+            if side == "client":
+                side = "both"
 
         catalog_dependencies = await capture_catalog_dependencies(self.catalog, version)
 

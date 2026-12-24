@@ -2130,6 +2130,35 @@ class TestApplyPluginResolution:
         # Success is reported only when nothing is missing.
         assert bool(plan.validation.missing_deps) == bool(failed)
 
+    async def test_a_client_only_jar_is_refused_though_modrinth_has_it_for_servers(
+        self,
+    ) -> None:
+        server = _server()
+        app = _plugin(
+            server_id=server.id, mod_identifier="app", dependencies=[_dep("lib")]
+        )
+        uow = FakeUnitOfWork()
+        _seed(uow, server, app)
+        catalog = FakeCatalogProvider()
+        jar = _fabric_jar(mod_id="lib", environment="client")
+        version = _version(file_content=jar)
+        project = replace(
+            _project(project_id="LIB", slug="lib"),
+            client_side="required",
+            server_side="optional",
+        )
+        catalog.seed_project(project, versions=[version])
+        _seed_downloadable(catalog, version, jar)
+
+        _, installed, failed = await ApplyPluginResolution(
+            uow,
+            catalog,
+            _install_uc(uow, catalog, FakeFileStore(), FakePluginCacheStore()),
+        )(community_id=_COMMUNITY, server_id=server.id, applied_by=uuid.uuid4())
+
+        assert installed == []
+        assert failed == ["lib"]
+
     @pytest.mark.parametrize(
         ("break_range", "installs"), [("<2.0.0", []), (">=2.0.0", ["1.5.0"])]
     )

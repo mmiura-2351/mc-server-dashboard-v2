@@ -1170,7 +1170,7 @@ class PluginAlreadyExistsError(ServerError):
 
 
 class PluginClientOnlyError(ServerError):
-    """A server plugin needs a jar that Modrinth and the jar call client-only.
+    """A server plugin needs a jar whose manifest says that it is client-only.
 
     A dependency apply records the dep as failed and goes on.
     """
