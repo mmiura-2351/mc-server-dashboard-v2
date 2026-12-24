@@ -41,8 +41,8 @@
 # that cannot fail is worse than none.
 #
 # `| head -n 1` is the same early-exiting-reader family, and this guard does not
-# ban it: the sites in this repo assign or print rather than branch, so an
-# inversion cannot go silent.
+# ban it: the sites in this repo assign or print, and the one whose status is
+# tested (scripts/pg_cluster_lib.sh) runs in a container's `sh` without pipefail.
 #
 # Exit code: 0 = all pass, non-zero = at least one failure.
 set -uo pipefail

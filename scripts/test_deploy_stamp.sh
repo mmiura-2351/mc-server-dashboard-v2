@@ -577,10 +577,10 @@ echo "=== healthcheck address (update.sh / deploy.sh / make status) ==="
 
 # 14. The healthcheck polls the port Compose publishes, whatever .env says.
 # Compose resolves API_HTTP_PORT itself: the last of duplicate lines wins, and
-# quotes are stripped. A grep of .env would read `"9100"` or `90009100` there and
-# poll a port the API is not published on, and with no API_HTTP_PORT line at all
-# its no-match status would end the script under `set -euo pipefail`. Only the
-# port Compose reports answers.
+# quotes are stripped. A grep of .env would read `"9100"`, or both of two
+# duplicate lines, and poll a port the API is not published on, and with no
+# API_HTTP_PORT line at all its no-match status would end the script under `set
+# -euo pipefail`. Only the port Compose reports answers.
 for script in "$UPDATE_SCRIPT" "$DEPLOY_SCRIPT"; do
 	name="$(basename "$script")"
 	for form in absent quoted duplicated; do
