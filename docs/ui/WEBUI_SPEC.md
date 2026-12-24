@@ -403,7 +403,8 @@ permission error or a full disk, is a 500, since a retry would not clear it.
 The API's own temporary directory is not the store: an upload whose file part
 fills it while it is spooled answers 507 `insufficient_storage`, on any
 multipart upload route, and so does a server import that fills it while it
-decompresses the archive's members, before the server is created (#5056).
+decompresses the archive's members, before the server is created (#5056), and a
+creation from a modpack that fills it with the pack or its files (#5459).
 
 **A lost lifecycle lock.** A route that runs under the server's lifecycle lock
 (DATABASE.md Section 7) answers **503 `lifecycle_lock_lost`** when the lock's
@@ -1529,6 +1530,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   move, and the bulk delete and move. A change to another file leaves the
   open file and its draft alone (#4490, #4492). What each of them took also
   leaves the selection, so the toolbar stops counting it (#5308).
+- Leaving the Files tab with an unsaved draft asks in the same way, for
+  another tab of the server, any link or the community switcher, and the
+  browser's Back and Forward. Cancel stays on the tab with the draft. A session
+  that ends goes to the login page unasked (#5463).
 - When an upload, a drop, a paste or "Extract here" replaces the open file, the
   viewer drops the text it held and reads the file again. An extract counts as
   replacing every file in its folder and below it. A draft stays while the
@@ -1538,7 +1543,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   content (#5460).
 - "Move to…" and the bulk move take the destination as a path from the
   server's top-level folder, with or without a leading `/`. A `/` alone is that
-  folder, and both dialogs say so under the field (#5462).
+  folder, and both dialogs say so under the field (#5462). An item already in
+  the destination stays there and is not reported as moved, and the open file
+  stays open (#5484).
 - Every dialog acts on what it was opened for. A delete, rename or move holds
   its paths from the click or key that opened it, the selection's included,
   and New folder and an upload's overwrite prompt hold their folder, so a

@@ -67,7 +67,6 @@ function NavItem({ to, icon, labelKey }: NavSpec) {
 function CommunitySwitcher() {
   const {
     communityId,
-    setCommunityId,
     communities,
     communitiesError,
     communitiesFetching,
@@ -115,11 +114,9 @@ function CommunitySwitcher() {
       className="community-switcher"
       aria-label={t("shell.switchCommunity")}
       value={communityId ?? ""}
-      onChange={(e) => {
-        const id = e.target.value;
-        setCommunityId(id);
-        navigate(dashboardPath(id));
-      }}
+      // The URL then selects the community (useUrlCommunitySync), so a
+      // navigation the user calls off, to keep a draft, leaves it as it was.
+      onChange={(e) => navigate(dashboardPath(e.target.value))}
     >
       {resultState.data.map((c) => (
         <option key={c.id} value={c.id}>

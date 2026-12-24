@@ -28,7 +28,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { useNavigate as useRouterNavigate } from "react-router";
+import {
+  Link,
+  useBlocker,
+  useNavigate as useRouterNavigate,
+} from "react-router";
 import {
   ApiError,
   api,
@@ -520,6 +524,18 @@ export function ServerFilesTab({
     pendingActionRef.current = null;
   }, []);
 
+  // A navigation that unmounts the tab, to another tab of the server or another
+  // page, asks before it drops a draft. The tab's own changes of the URL keep
+  // the path and the hash, and ask above. A session that ended goes to /login
+  // unasked: nothing could be saved.
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      hasDraft &&
+      nextLocation.pathname !== "/login" &&
+      (nextLocation.pathname !== currentLocation.pathname ||
+        nextLocation.hash !== currentLocation.hash),
+  );
+
   // A tab close, a refresh or a full-page navigation asks before it drops a
   // draft.
   useEffect(() => {
@@ -940,7 +956,6 @@ export function ServerFilesTab({
       await new Promise((resolve) => setTimeout(resolve, 0));
 
       let filesToUpload: Array<{ file: File; targetDir: string }> = [];
-      const hasDirectories = droppedDirs.length > 0;
 
       try {
         for (const file of droppedFiles) {
@@ -959,26 +974,6 @@ export function ServerFilesTab({
         if (filesToUpload.length === 0) {
           setUploadPreparing(false);
           return;
-        }
-
-        if (hasDirectories) {
-          const uniqueDirs = [
-            ...new Set(filesToUpload.map((f) => f.targetDir)),
-          ];
-          uniqueDirs.sort((a, b) => a.split("/").length - b.split("/").length);
-          for (const dirPath of uniqueDirs) {
-            try {
-              await api.post(
-                `${apiPath(
-                  "/api/communities/{community_id}/servers/{server_id}/files/directories",
-                  { community_id: communityId, server_id: serverId },
-                )}?path=${encodeURIComponent(dirPath)}` as never,
-              );
-            } catch {
-              // An existing folder is no error here. A failure that matters
-              // fails the uploads into the folder too, and they report it.
-            }
-          }
         }
       } catch (error) {
         setUploadPreparing(false);
@@ -1097,6 +1092,28 @@ export function ServerFilesTab({
         return;
       }
 
+      // The folders are created only now, so an answer that sends nothing leaves
+      // the server as it was.
+      const hasDirectories = droppedDirs.length > 0;
+      if (hasDirectories) {
+        setUploadPreparing(true);
+        const uniqueDirs = [...new Set(approvedFiles.map((f) => f.targetDir))];
+        uniqueDirs.sort((a, b) => a.split("/").length - b.split("/").length);
+        for (const dirPath of uniqueDirs) {
+          try {
+            await api.post(
+              `${apiPath(
+                "/api/communities/{community_id}/servers/{server_id}/files/directories",
+                { community_id: communityId, server_id: serverId },
+              )}?path=${encodeURIComponent(dirPath)}` as never,
+            );
+          } catch {
+            // An existing folder is no error here. A failure that matters
+            // fails the uploads into the folder too, and they report it.
+          }
+        }
+      }
+
       // The bar offers Cancel until loaded reaches total, and Cancel here also
       // stops the files not yet sent, so the batch must reach its total only
       // once the last request's body is sent. A sent request counts its own
@@ -1116,7 +1133,7 @@ export function ServerFilesTab({
       // stops the request still sending its body and the files not yet sent,
       // but the API carries out a request whose body is sent, so the drop waits
       // for its answer. However the drop ends, the list is fetched if any file
-      // was stored.
+      // was stored or a folder may have been created.
       let uploaded = 0;
       const total = approvedFiles.length;
       let cumulativeLoaded = 0;
@@ -1172,8 +1189,8 @@ export function ServerFilesTab({
           "success",
         );
       }
+      if (uploaded > 0 || hasDirectories) refetchListRef.current();
       if (uploaded > 0) {
-        refetchListRef.current();
         const stored = new Set(
           approvedFiles
             .slice(0, uploaded)
@@ -1788,12 +1805,21 @@ export function ServerFilesTab({
         />
       )}
       <SimpleConfirmDialog
-        open={discardConfirmOpen}
+        open={discardConfirmOpen || blocker.state === "blocked"}
         title={t("files.unsaved.title")}
         body={t("files.unsaved.body")}
         confirmLabel={t("files.unsaved.discard")}
-        onConfirm={confirmDiscard}
-        onClose={cancelDiscard}
+        onConfirm={() => {
+          if (blocker.state === "blocked") {
+            blocker.proceed();
+          } else {
+            confirmDiscard();
+          }
+        }}
+        onClose={() => {
+          blocker.reset?.();
+          cancelDiscard();
+        }}
       />
       {overwritePrompt !== null && (
         <OverwriteConfirmDialog
@@ -1901,7 +1927,7 @@ function ContentDirNotice({
 
   return (
     <div className="notice warn" role="alert">
-      <span>{message}</span> <a href="#plugins">{linkLabel}</a>
+      <span>{message}</span> <Link to="#plugins">{linkLabel}</Link>
       <button
         type="button"
         className="btn sm ghost"
@@ -3822,9 +3848,16 @@ function Toolbar({
     }
   };
 
-  const bulkMove = async (paths: string[], dest: string) => {
-    const total = paths.length;
+  const bulkMove = async (selection: string[], dest: string) => {
     setBulkMoving(null);
+    const target = (path: string) => {
+      const name = path.split("/").at(-1) ?? path;
+      return dest === "" ? name : `${dest}/${name}`;
+    };
+    // An item already in the folder stays where it is.
+    const paths = selection.filter((path) => target(path) !== path);
+    const total = paths.length;
+    if (total === 0) return;
     setBulkBusy(true);
     let done = 0;
     let failed = 0;
@@ -3833,15 +3866,13 @@ function Toolbar({
     const taken: string[] = [];
     for (const path of paths) {
       setBulkProgress(t("files.bulk.move.progress", { done, total }));
-      const name = path.split("/").at(-1) ?? path;
-      const to = dest === "" ? name : `${dest}/${name}`;
       try {
         await api.post(
           apiPath(
             "/api/communities/{community_id}/servers/{server_id}/files/rename",
             { community_id: communityId, server_id: serverId },
           ),
-          { body: JSON.stringify({ from: path, to }) },
+          { body: JSON.stringify({ from: path, to: target(path) }) },
         );
         done += 1;
         taken.push(path);

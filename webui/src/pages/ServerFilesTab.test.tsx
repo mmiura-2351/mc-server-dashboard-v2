@@ -17,7 +17,7 @@ import {
 } from "@testing-library/react";
 import { unzipSync } from "fflate";
 import type { ComponentProps } from "react";
-import { BrowserRouter, MemoryRouter, Route, Routes } from "react-router";
+import { Route, Routes } from "react-router";
 import {
   afterEach,
   beforeEach,
@@ -41,6 +41,7 @@ import { ja } from "../i18n/ja.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { createQueryClient } from "../queryClient.ts";
 import { installMockWebSocket, MockWebSocket } from "../test/mockWebSocket.ts";
+import { BrowserDataRouter, MemoryDataRouter } from "../test/routers.tsx";
 import { MAX_DIFF_EDIT_LENGTH } from "./fileDiff.ts";
 import { encodeUtf8Base64 } from "./fileText.ts";
 import { ServerDetailPage } from "./ServerDetailPage.tsx";
@@ -153,7 +154,7 @@ function renderPage(
   }),
 ) {
   const result = render(
-    <MemoryRouter initialEntries={[entry]}>
+    <MemoryDataRouter initialEntries={[entry]}>
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
           <Routes>
@@ -164,7 +165,7 @@ function renderPage(
           </Routes>
         </ToastProvider>
       </QueryClientProvider>
-    </MemoryRouter>,
+    </MemoryDataRouter>,
   );
   return { ...result, queryClient };
 }
@@ -182,7 +183,7 @@ function renderPageInBrowser(...searches: string[]) {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   render(
-    <BrowserRouter>
+    <BrowserDataRouter>
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
           <Routes>
@@ -193,7 +194,7 @@ function renderPageInBrowser(...searches: string[]) {
           </Routes>
         </ToastProvider>
       </QueryClientProvider>
-    </BrowserRouter>,
+    </BrowserDataRouter>,
   );
 }
 
@@ -256,7 +257,7 @@ function renderFilesTab(
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
-    <MemoryRouter initialEntries={[`/communities/${CID}/servers/${SID}`]}>
+    <MemoryDataRouter initialEntries={[`/communities/${CID}/servers/${SID}`]}>
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
           <ServerFilesTab
@@ -271,7 +272,7 @@ function renderFilesTab(
           />
         </ToastProvider>
       </QueryClientProvider>
-    </MemoryRouter>,
+    </MemoryDataRouter>,
   );
 }
 
@@ -1672,6 +1673,28 @@ describe("ServerFilesTab operations", () => {
     moveToArchive();
 
     await expectViewerClosed();
+  });
+
+  it("moves nothing when a bulk move's folder is the items' own (#5484)", async () => {
+    await openAndSelectA();
+
+    fireEvent.click(screen.getByRole("button", { name: t("files.bulk.move") }));
+    fireEvent.change(screen.getByLabelText(t("files.bulk.move.destLabel")), {
+      target: { value: "/" },
+    });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: t("files.bulk.move.confirm") }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+
+    expect(screen.queryByLabelText(t("files.bulk.move.destLabel"))).toBeNull();
+    expect(mockApi.post).not.toHaveBeenCalled();
+    expect(
+      screen.queryByText(t("files.bulk.move.done", { done: 1 })),
+    ).toBeNull();
+    expect(screen.getByLabelText(t("files.editorLabel"))).toBeInTheDocument();
   });
 
   // Open a.txt and bulk-delete it, with the delete held until the returned
@@ -4064,7 +4087,7 @@ describe("ServerFilesTab protected content flow", () => {
 
     const notice = await screen.findByRole("alert");
     expect(notice).toHaveTextContent(t("serverDetail.tab.plugins"));
-    const link = notice.querySelector("a[href='#plugins']");
+    const link = notice.querySelector("a[href$='#plugins']");
     expect(link).toBeInTheDocument();
     expect(link).toHaveTextContent(t("serverDetail.tab.plugins"));
   });
@@ -6305,6 +6328,47 @@ describe("ServerFilesTab navigation history", () => {
 });
 
 describe("ServerFilesTab unsaved changes guard", () => {
+  it.each<[string, () => unknown]>([
+    [
+      "a click on another tab",
+      () =>
+        fireEvent.click(
+          screen.getByRole("tab", { name: t("serverDetail.tab.console") }),
+        ),
+    ],
+    // Past the entry the file's opening pushed, to the Overview tab.
+    ["the browser's Back out of the tab", () => browserGo(-2)],
+  ])("asks before %s drops the draft (#5463)", async (_name, leave) => {
+    routeGet({
+      detail: server(),
+      list: listing([{ name: "a.txt", kind: "file" }]),
+      content: { path: "a.txt", content_base64: encodeUtf8Base64("old") },
+    });
+    renderPageInBrowser();
+    await openFiles();
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.change(editor, { target: { value: "DRAFT" } });
+
+    await leave();
+    await screen.findByText(t("files.unsaved.title"));
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    expect(screen.queryByText(t("files.unsaved.title"))).toBeNull();
+    expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue("DRAFT");
+
+    await leave();
+    await screen.findByText(t("files.unsaved.title"));
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.unsaved.discard") }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByLabelText(t("files.editorLabel"))).toBeNull(),
+    );
+    expect(
+      screen.getByRole("tab", { name: t("serverDetail.tab.files") }),
+    ).toHaveAttribute("aria-selected", "false");
+  });
+
   it("navigates on confirm and discards the draft", async () => {
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("path=world") && path.includes("list=")) {
@@ -6746,6 +6810,105 @@ describe("ServerFilesTab overwrite confirmation", () => {
         ).not.toBeInTheDocument(),
       );
       expect(mockPostFormWithProgress).not.toHaveBeenCalled();
+    });
+
+    // A drop of the folder `name`, which holds one file, and of `files`.
+    function folderDrop(name: string, files: File[] = []) {
+      const dt = new MockDataTransfer();
+      let read = false;
+      dt.addFile(new File([], ""), {
+        isFile: false,
+        isDirectory: true,
+        name,
+        createReader: () => ({
+          readEntries: (cb: (entries: unknown[]) => void) => {
+            const entries = read
+              ? []
+              : [
+                  {
+                    isFile: true,
+                    isDirectory: false,
+                    name: "inner.txt",
+                    file: (resolve: (f: File) => void) =>
+                      resolve(new File(["x"], "inner.txt")),
+                  },
+                ];
+            read = true;
+            cb(entries);
+          },
+        }),
+      });
+      for (const file of files) {
+        dt.addFile(file, { isFile: true, isDirectory: false, name: file.name });
+      }
+      return dt;
+    }
+    const dropOnTree = (dataTransfer: MockDataTransfer) =>
+      fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+        dataTransfer,
+      });
+
+    it.each<[string, () => MockDataTransfer, keyof typeof en]>([
+      [
+        "Cancel at an existing folder",
+        () => folderDrop("plugins"),
+        "common.cancel",
+      ],
+      [
+        "Skip at an existing folder",
+        () => folderDrop("plugins"),
+        "files.overwrite.skip",
+      ],
+      [
+        "Cancel at an existing file beside a new folder",
+        () => folderDrop("fresh", [new File(["x"], "readme.txt")]),
+        "common.cancel",
+      ],
+    ])("creates no folder on %s (#5464)", async (_name, drop, answer) => {
+      routeGet({
+        detail: server(),
+        list: listing([
+          { name: "plugins", kind: "directory" },
+          { name: "readme.txt", kind: "file" },
+        ]),
+      });
+      mockApi.post.mockResolvedValue(undefined);
+      renderPage();
+      await openFiles();
+      await screen.findByText(/readme\.txt/);
+
+      dropOnTree(drop());
+      await screen.findByText(t("files.overwrite.title"));
+      fireEvent.click(screen.getByRole("button", { name: t(answer) }));
+
+      await waitFor(() =>
+        expect(screen.queryByText(t("files.overwrite.title"))).toBeNull(),
+      );
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(mockApi.post).not.toHaveBeenCalled();
+      expect(mockPostFormWithProgress).not.toHaveBeenCalled();
+    });
+
+    it("lists a folder the drop created though its first upload is refused (#5464)", async () => {
+      let created = false;
+      mockApi.get.mockImplementation((path: string) =>
+        Promise.resolve(
+          path.includes("list=")
+            ? listing(created ? [{ name: "fresh", kind: "directory" }] : [])
+            : server(),
+        ),
+      );
+      mockApi.post.mockImplementation(async () => {
+        created = true;
+      });
+      mockPostFormWithProgress.mockRejectedValue(new ApiError(500, {}));
+      renderPage();
+      await openFiles();
+      await screen.findByText(t("files.empty"));
+
+      dropOnTree(folderDrop("fresh"));
+
+      expect(await screen.findByText(/fresh/)).toBeInTheDocument();
     });
 
     it("skips folder files when user clicks skip on folder overwrite", async () => {
