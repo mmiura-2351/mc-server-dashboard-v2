@@ -6402,6 +6402,103 @@ describe("ServerFilesTab overwrite confirmation", () => {
     await waitFor(() => expect(mockPostFormWithProgress).toHaveBeenCalled());
   });
 
+  // Open readme.txt beside a.zip. The API stores "new" in it on an upload.
+  async function openReadme() {
+    let text = "old";
+    mockApi.get.mockImplementation((path: string) => {
+      if (!path.includes("/files?path=")) return Promise.resolve(server());
+      return Promise.resolve(
+        path.includes("list=")
+          ? listing([
+              { name: "readme.txt", kind: "file" },
+              { name: "a.zip", kind: "file" },
+            ])
+          : { path: "readme.txt", content_base64: encodeUtf8Base64(text) },
+      );
+    });
+    mockPostFormWithProgress.mockImplementation(async () => {
+      text = "new";
+    });
+    mockDownload.fetchFileBlob.mockResolvedValue(new Blob(["new"]));
+    renderPage();
+    await openFiles();
+    fireEvent.click(await screen.findByText(/readme\.txt/));
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    expect(editor).toHaveValue("old");
+    return editor;
+  }
+  const overwrite = async () => {
+    await screen.findByText(t("files.overwrite.title"));
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.overwrite.overwrite") }),
+    );
+  };
+  const menuItem = (row: string, item: keyof typeof en) => {
+    fireEvent.contextMenu(
+      screen.getByRole("checkbox", { name: row }).closest("li") as HTMLElement,
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: t(item) }));
+  };
+  const pickReadme = () => {
+    menuItem("readme.txt", "files.contextMenu.upload");
+    fireEvent.change(screen.getByLabelText(t("files.contextMenu.upload")), {
+      target: { files: [new File(["new"], "readme.txt")] },
+    });
+    return overwrite();
+  };
+
+  it.each<[string, () => unknown]>([
+    [
+      "a drop",
+      () => {
+        fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+          dataTransfer: {
+            files: [new File(["new"], "readme.txt")],
+            types: ["Files"],
+          },
+        });
+        return overwrite();
+      },
+    ],
+    ["the Upload picker", pickReadme],
+    [
+      "a paste",
+      () => {
+        menuItem("readme.txt", "files.contextMenu.copy");
+        menuItem("readme.txt", "files.contextMenu.paste");
+        return overwrite();
+      },
+    ],
+    ["Extract here", () => menuItem("a.zip", "files.contextMenu.extractHere")],
+  ])(
+    "reads the open file again after %s replaces it (#5460)",
+    async (_name, replace) => {
+      await openReadme();
+      await replace();
+
+      await waitFor(() =>
+        expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue(
+          "new",
+        ),
+      );
+    },
+  );
+
+  it("asks before it drops the draft of an open file an upload replaced (#5460)", async () => {
+    const editor = await openReadme();
+    fireEvent.change(editor, { target: { value: "DRAFT" } });
+    await pickReadme();
+
+    await screen.findByText(t("files.unsaved.title"));
+    expect(editor).toHaveValue("DRAFT");
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.unsaved.discard") }),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue("new"),
+    );
+  });
+
   describe("drag-and-drop overwrite", () => {
     function dataTransfer(files: File[]): DataTransfer {
       return {

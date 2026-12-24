@@ -400,11 +400,14 @@ export function ServerFilesTab({
   // instead of navigating.
   const [hasDraft, setHasDraft] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
+  // Part of the viewer's key: a new number drops its draft.
+  const [viewerNumber, setViewerNumber] = useState(0);
   type PendingAction =
     | { type: "navigate"; state: NavState }
     | { type: "close" }
     | { type: "back" }
     | { type: "forward" }
+    | { type: "reread"; path: string }
     | null;
   const pendingActionRef = useRef<PendingAction>(null);
   const hasDraftRef = useRef(false);
@@ -502,8 +505,14 @@ export function ServerFilesTab({
       case "close":
         navigate({ dir: navRef.current.dir, openFile: null });
         break;
+      case "reread":
+        queryClient.resetQueries({
+          queryKey: fileContentKey(communityId, server.id, pending.path),
+        });
+        setViewerNumber((number) => number + 1);
+        break;
     }
-  }, [navigate, goBack, goForward]);
+  }, [navigate, goBack, goForward, queryClient, communityId, server.id]);
 
   const cancelDiscard = useCallback(() => {
     setDiscardConfirmOpen(false);
@@ -642,6 +651,45 @@ export function ServerFilesTab({
 
   const serverId = server.id;
 
+  // An upload, a drop, a paste or an extract wrote the files `written` holds
+  // for. Their cached text is from before it, so it goes: the viewer of one
+  // reads it again, and no old text is offered to a Save.
+  //
+  // A draft of the open file stays while the file is read again. If its content
+  // did change, the tab then asks whether to discard the draft, as it does after
+  // a delete that took the file.
+  const onWritten = useCallback(
+    async (written: (path: string) => boolean) => {
+      const { openFile } = navRef.current;
+      const drafted =
+        hasDraftRef.current && openFile !== null && written(openFile)
+          ? openFile
+          : null;
+      queryClient.resetQueries({
+        queryKey: ["files", "content", communityId, serverId],
+        predicate: ({ queryKey }) => {
+          const path = String(queryKey[4]);
+          return path !== drafted && written(path);
+        },
+      });
+      if (drafted === null) return;
+      const queryKey = fileContentKey(communityId, serverId, drafted);
+      const before = queryClient.getQueryData<FileContent>(queryKey);
+      await queryClient.invalidateQueries({ queryKey });
+      const after = queryClient.getQueryState<FileContent>(queryKey);
+      const unchanged =
+        after?.status === "success" &&
+        after.data?.content_base64 === before?.content_base64;
+      // The user may have saved or left the file meanwhile.
+      const stillDrafted =
+        hasDraftRef.current && navRef.current.openFile === drafted;
+      if (unchanged || !stillDrafted) return;
+      pendingActionRef.current = { type: "reread", path: drafted };
+      setDiscardConfirmOpen(true);
+    },
+    [queryClient, communityId, serverId],
+  );
+
   const progress = useUploadProgress();
   const [uploadPreparing, setUploadPreparing] = useState(false);
 
@@ -673,10 +721,11 @@ export function ServerFilesTab({
         signal,
       );
     },
-    onSuccess: () => {
+    onSuccess: (_data, { file, dir }) => {
       progress.reset();
       showToast(t("files.uploaded"), "success");
       refetchList();
+      onWritten((path) => path === joinPath(dir, file.name));
     },
     onError: (error) => {
       progress.reset();
@@ -1048,9 +1097,17 @@ export function ServerFilesTab({
           "success",
         );
       }
-      if (uploaded > 0) refetchListRef.current();
+      if (uploaded > 0) {
+        refetchListRef.current();
+        const stored = new Set(
+          approvedFiles
+            .slice(0, uploaded)
+            .map(({ file, targetDir }) => joinPath(targetDir, file.name)),
+        );
+        onWritten((path) => stored.has(path));
+      }
     },
-    [dropEnabled, dir, communityId, serverId, showToast, progress],
+    [dropEnabled, dir, communityId, serverId, showToast, progress, onWritten],
   );
 
   // A drop anywhere on the document, or a drag that ends, also resets the
@@ -1150,7 +1207,7 @@ export function ServerFilesTab({
         .map((e) => e.name),
     );
     const total = clipboard.length;
-    let pasted = 0;
+    const pasted: string[] = [];
     for (const srcPath of clipboard) {
       const name = srcPath.split("/").at(-1) ?? srcPath;
       if (existingNames.has(name)) {
@@ -1161,7 +1218,7 @@ export function ServerFilesTab({
           setOverwritePrompt({ fileName: name, showApplyAll: false, resolve });
         });
         setOverwritePrompt(null);
-        if (action === "cancel") return;
+        if (action === "cancel") break; // what is pasted already stays
         if (action === "skip") continue;
       }
       try {
@@ -1186,7 +1243,7 @@ export function ServerFilesTab({
           form,
           () => {},
         );
-        pasted++;
+        pasted.push(joinPath(dir, name));
       } catch (error) {
         if (error instanceof DownloadTooLargeError) {
           showToast(
@@ -1200,14 +1257,15 @@ export function ServerFilesTab({
         }
       }
     }
-    if (pasted > 0) {
+    if (pasted.length > 0) {
       showToast(
         total === 1
           ? t("files.pasted")
-          : t("files.bulk.upload.done", { done: pasted }),
+          : t("files.bulk.upload.done", { done: pasted.length }),
         "success",
       );
       refetchList();
+      onWritten((path) => pasted.includes(path));
     }
   };
 
@@ -1548,6 +1606,11 @@ export function ServerFilesTab({
                     progress.reset();
                     showToast(t("files.uploaded"), "success");
                     refetchList();
+                    // The archive's members are not known here: any file in the
+                    // folder or below it may be one.
+                    onWritten(
+                      (path) => dir === "" || path.startsWith(`${dir}/`),
+                    );
                   },
                   (error) => {
                     progress.reset();
@@ -1562,7 +1625,7 @@ export function ServerFilesTab({
         {openFile !== null && (
           <div className="card file-viewer">
             <Viewer
-              key={openFile}
+              key={`${viewerNumber}:${openFile}`}
               path={openFile}
               communityId={communityId}
               serverId={server.id}
@@ -2540,7 +2603,7 @@ function Viewer({
 
   const canHistory = can("file:history", { serverId });
 
-  const contentKey = ["files", "content", communityId, serverId, path];
+  const contentKey = fileContentKey(communityId, serverId, path);
   const content = useQuery({
     queryKey: contentKey,
     queryFn: ({ signal }) =>
@@ -2852,6 +2915,11 @@ function Viewer({
       )}
     </>
   );
+}
+
+/** The key of a file's current content. */
+function fileContentKey(communityId: string, serverId: string, path: string) {
+  return ["files", "content", communityId, serverId, path];
 }
 
 function versionContentKey(

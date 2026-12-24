@@ -1517,6 +1517,12 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   move, and the bulk delete and move. A change to another file leaves the
   open file and its draft alone (#4490, #4492). What each of them took also
   leaves the selection, so the toolbar stops counting it (#5308).
+- When an upload, a drop, a paste or "Extract here" replaces the open file, the
+  viewer drops the text it held and reads the file again. An extract counts as
+  replacing every file in its folder and below it. A draft stays while the
+  file is read, and if its content changed the tab asks whether to discard the
+  draft: Discard shows the new text, Cancel keeps the draft, which a Save then
+  writes over the new content (#5460).
 - Every dialog acts on what it was opened for. A delete, rename or move holds
   its paths from the click or key that opened it, the selection's included,
   and New folder and an upload's overwrite prompt hold their folder, so a
