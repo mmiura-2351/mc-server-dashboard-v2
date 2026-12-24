@@ -44,8 +44,8 @@ export function CommunitySettingsPage() {
 
 function Loaded({ communityId }: { communityId: string }) {
   const can = useCan();
-  // Active tab lives in the URL hash (#514) so Back walks the tab history;
-  // #members is the default and keeps a clean URL.
+  // Active tab lives in the URL hash so Back walks the tab history; #members is
+  // the default and keeps a clean URL.
   const [tab, setTab] = useTabHash(TABS);
   const query = useQuery({
     queryKey: ["communities", communityId],
@@ -63,9 +63,8 @@ function Loaded({ communityId }: { communityId: string }) {
   if (queryState.kind === "pending") {
     return <p className="sub">{t("communitySettings.loading")}</p>;
   }
-  // Full-page error only when there is nothing to show (the initial load
-  // failed). A failed background refetch retains `data`, so the cached page
-  // keeps rendering through transient API blips (#1797).
+  // Error only when there is nothing to show: a failed background refetch keeps
+  // `data`, so the cached page keeps rendering.
   if (queryState.kind === "error") {
     return <p className="field-error">{t("communitySettings.loadError")}</p>;
   }

@@ -347,26 +347,23 @@ async def hydrate_working_set(
 ) -> StreamingResponse:
     """Stream the authoritative working set + resolved JAR as a tar (hydrate).
 
-    Closes the M1 JAR slot (STORAGE.md Section 8, ARCHITECTURE.md Section 7.3): when
-    the server has a resolved JAR recorded (start ensured it into the pool), it is
+    When the server has a resolved JAR recorded (start ensured it into the pool), it is
     injected into the hydrate tar at the conventional ``server.jar`` relpath so the
-    Worker launches against it without ever fetching JARs itself (FR-VER-3). The
-    JAR is serialised as one EOF-less tar member and prepended before the working
-    set, which keeps its own trailing end-of-archive marker, so the concatenation
-    is a single valid archive.
+    Worker launches against it without ever fetching JARs itself (FR-VER-3, STORAGE.md
+    Section 8, ARCHITECTURE.md Section 7.3). The JAR is serialised as one EOF-less tar
+    member and prepended before the working set, which keeps its own trailing
+    end-of-archive marker, so the concatenation is a single valid archive.
 
-    The 204 posture is preserved only when there is *nothing* to send — no
-    published snapshot and no resolved JAR. With a resolved JAR but no snapshot
-    (e.g. a never-started-then-started fresh server), the body is a tar carrying
-    just ``server.jar`` so the Worker can still launch.
+    The answer is 204 only when there is *nothing* to send: no published snapshot and no
+    resolved JAR. With a resolved JAR but no snapshot, the body is a tar carrying just
+    ``server.jar`` so the Worker can still launch.
 
-    The working set is served only to the Worker the server is assigned to
-    (issue #4005), named by the required ``X-Worker-Id`` header: absent or not a
-    UUID is 422, and another Worker, or a server with no assignment, is 409
-    ``worker_not_assigned``. A start sends its hydrate to the Worker it placed the
-    server on. ``awaiting_hydrate`` is not checked: the hydrate is what clears it.
-    The check runs before the transfer slot is taken, so a refused GET holds no
-    slot and no lease.
+    The working set is served only to the Worker the server is assigned to, named by the
+    required ``X-Worker-Id`` header: absent or not a UUID is 422, and another Worker, or
+    a server with no assignment, is 409 ``worker_not_assigned``. A start sends its
+    hydrate to the Worker it placed the server on. ``awaiting_hydrate`` is not checked:
+    the hydrate is what clears it. The check runs before the transfer slot is taken, so
+    a refused GET holds no slot and no lease.
     """
 
     worker = _canonical_publisher(worker_header)
@@ -617,77 +614,65 @@ async def publish_snapshot(
     publish from arising, so the guard is defense-in-depth on the data plane.
 
     The pre-stream guard runs ONCE, before the (multi-minute) upload stream, so an
-    at-rest edit (issue #889) or a backup restore (issue #873) can land AFTER it
-    passes and the commit would silently clobber that just-bumped ``current`` (issue
-    #899). To close the upload window, the base the guard validated against — the
-    store's ``current`` at guard time — is threaded into ``commit_snapshot`` as
-    ``expected_base``; the commit re-reads the generation under the same per-server
+    at-rest edit or a backup restore can land AFTER it passes, and the commit would
+    then silently clobber that just-bumped ``current``. To close the upload window, the
+    base the guard validated against, the store's ``current`` at guard time, is
+    re-checked: the commit re-reads the generation under the same per-server
     serialization the bump uses and refuses (409 ``stale_generation``, the same
     contract as the pre-stream refusal) when it advanced past that base. The staging
     is discarded and the newer ``current`` is kept, so the Worker re-bases on its next
-    start — the same convergence as the pre-stream refusal. One re-check outcome is
-    NOT an advance: a concurrent delete's retention prune (issue #777) can run under
-    the same per-server lock during the upload window, advancing the generation and
-    removing the live snapshot, so the re-check finds the generation moved and no
-    working set left. That case is refused with a DISTINCT 409 ``deleted_during_upload``
-    (issue #921) so the outcome names the concurrent delete rather than the misleading
-    "generation advanced"; the staging is discarded and the delete wins.
+    start. A concurrent delete's retention prune can run under the same per-server lock
+    during the upload window too, advancing the generation and removing the live
+    snapshot. The re-check then finds no working set left, and that case is refused with
+    a DISTINCT 409 ``deleted_during_upload``, which names the concurrent delete; the
+    staging is discarded and the delete wins.
 
-    An assignment-aware fence (issue #1703) adds a second input: the server's
-    currently-assigned worker id. The pre-stream guard ALLOWS a stale-base publish
-    from a different publisher when that publisher IS the assigned worker and does
-    not await a hydrate. Its
-    original case, an old worker's late final snapshot advancing the store behind a
-    re-placed one, is closed by the fences below (issue #3544) and by the start's
-    settled read of the generation (issue #3552). The live case is adoption (issue
-    #3865): a start writes ``eula.txt`` or owed group files, stamping an
-    ``api-edit`` ``current``, then adopts the instance its placed worker already
-    runs instead of hydrating it, and that instance's base lags the sentinel. A
-    restore or an at-rest edit reaches the allowance only through that same
-    adoption: the doors refuse a server still assigned to a worker
-    (``Server.is_quiescent``, issue #3998), so none lands under a stop's final
-    snapshot, but one made after the release is still published over when a start
-    then adopts a live instance from before it, which a start whose own hydrate
-    is refused records as a ``server:adopt_instance`` audit row (issue #4004). A
-    commit-time fence re-reads the assignment AFTER the
-    upload stream and refuses a publish that names its Worker while another worker
-    is assigned (409 ``publisher_not_assigned``): this prevents a late commit from
-    a re-placed worker from wedging the new session. The commit runs the same fence
-    again under the per-server publish lock, immediately before the publish, so a
-    commit that stalls past a release and re-placement is refused there too. The
-    fence passes when the publisher is the assigned worker, the held-assignment
-    final-snapshot window included, and when no worker is assigned (``None``), the
-    post-clear no-replacement case: both must still land.
+    The pre-stream guard ALLOWS a stale-base publish from a different publisher when
+    that publisher IS the assigned Worker and does not await a hydrate. That case is
+    adoption: a start writes ``eula.txt`` or owed group files, stamping an ``api-edit``
+    ``current``, then adopts the instance its placed worker already runs instead of
+    hydrating it, and that instance's base lags the sentinel. A restore or an at-rest
+    edit reaches the allowance only through that same adoption: the doors refuse a
+    server still assigned to a worker (``Server.is_quiescent``), so none lands under a
+    stop's final snapshot, but one made after the release is still published over when a
+    start then adopts a live instance from before it, which a start whose own hydrate is
+    refused records as a ``server:adopt_instance`` audit row.
+
+    A commit-time fence re-reads the assignment AFTER the upload stream and refuses a
+    publish that names its Worker while another worker is assigned (409
+    ``publisher_not_assigned``): this prevents a late commit from a re-placed worker
+    from wedging the new session. The commit runs the same fence again under the
+    per-server publish lock, immediately before the publish, so a commit that stalls
+    past a release and re-placement is refused there too. The fence passes when the
+    publisher is the assigned worker, the held-assignment final-snapshot window
+    included, and when no worker is assigned (``None``), the post-clear no-replacement
+    case: both must still land.
 
     A placement whose Worker is not known to hold the store's working set
-    (``awaiting_hydrate``: it has not hydrated the server under this assignment,
-    issue #3890, or a re-sent start marked it for a new hydrate that has not cleared
-    the mark, issue #4024) accepts no publish from that Worker at all, before the
-    upload (409 ``publisher_awaiting_hydrate``): its scratch may be a leftover older
-    than the store, whatever base it declares. No base (a scratch whose generation
-    marker reads 0), a stale base, one whose ``current`` it published itself and the
-    current one are all refused, and so is a publish that does not name its Worker,
-    which cannot be told from it. A late final snapshot of that Worker's previous
-    assignment that starts uploading after the placement is refused the same way:
-    its scratch stays on the Worker, and the store wins. An upload that passed this
-    check before the placement was marked still commits, since the commit-time fence
-    stays keyed on the Worker id.
+    (``awaiting_hydrate``: it has not hydrated the server under this assignment, or a
+    re-sent start marked it for a new hydrate that has not cleared the mark) accepts no
+    publish from that Worker at all, before the upload (409
+    ``publisher_awaiting_hydrate``): its scratch may be a leftover older than the store,
+    whatever base it declares. No base (a scratch whose generation marker reads 0), a
+    stale base, one whose ``current`` it published itself and the current one are all
+    refused, and so is a publish that does not name its Worker, which cannot be told
+    from it. A late final snapshot of that Worker's previous assignment that starts
+    uploading after the placement is refused the same way: its scratch stays on the
+    Worker, and the store wins. An upload that passed this check before the placement
+    was marked still commits, since the commit-time fence stays keyed on the Worker id.
 
-    A publish that names its Worker counts as in flight from the moment it
-    arrives until it has committed or been refused (issue #3950). A start that
-    hydrates that Worker waits for it first, so the hydrate serves what it
-    publishes: a Worker's command can end before the commit of its upload does,
-    and a Worker hydrated in between would run on the older generation while the
-    commit published a world that run does not contain.
+    A publish that names its Worker counts as in flight from the moment it arrives until
+    it has committed or been refused. A start that hydrates that Worker waits for it
+    first, so the hydrate serves what it publishes: a Worker's command can end before
+    the commit of its upload does, and a Worker hydrated in between would run on the
+    older generation while the commit published a world that run does not contain.
 
-    The content-integrity gate uses the single region rule set (issue #927): a
-    non-4096-aligned tail is the normal on-disk shape of a 26.x world, not a tear, on
-    every snapshot source. The earlier source-keyed strict/live split (issue #923)
-    relied on a ``stopped => 4096-padded`` invariant that does not survive a
-    sweep-stop timeout, SIGKILL, OOM, or crash — so the strict rule refused the
-    stop-leg checkpoint exactly when it is the last chance to capture the world. The
-    byte-precise check still catches realistic tears (a referenced chunk overrunning
-    EOF, an entry past EOF, a severed prefix).
+    The content-integrity gate uses one region rule set for every snapshot source: a
+    non-4096-aligned tail is the normal on-disk shape of a 26.x world, not a tear. A
+    stopped world is not always padded either (a sweep-stop timeout, SIGKILL, OOM or
+    crash leaves it unpadded), and refusing it would lose the stop-leg checkpoint, the
+    last chance to capture that world. The byte-precise check still catches realistic
+    tears (a referenced chunk overrunning EOF, an entry past EOF, a severed prefix).
     """
 
     publisher = _canonical_publisher(publisher_header)

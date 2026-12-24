@@ -1,16 +1,14 @@
 name: webui-e2e
 
-# Playwright E2E over the critical webui flows against a REAL API + Postgres
-# (issue #491). Separate from webui.yml (the fast unit gate) and from e2e.yml
-# (the Go data-plane / container-driver harness): this is the slow,
-# browser-driven path with its own Node + browser + API + Postgres setup and
-# its own path filters, so it lives in its own workflow rather than bolted onto
-# either.
+# Playwright E2E over the critical webui flows against a REAL API + Postgres.
+# Separate from webui.yml (the fast unit gate) and from e2e.yml (the Go
+# data-plane / container-driver harness): this is the slow, browser-driven path
+# with its own Node + browser + API + Postgres setup and its own path filters.
 #
 # Orchestration is delegated to scripts/run_webui_e2e.sh (one source of truth,
-# shared with local `make webui-e2e`, issue #501): it migrates, boots uvicorn
-# against the Postgres service (MCD_E2E_REUSE_DB=1), seeds the admin, and runs
-# Playwright. The UI is the Vite dev server, which Playwright starts itself
+# shared with local `make webui-e2e`): it migrates, boots uvicorn against the
+# Postgres service (MCD_E2E_REUSE_DB=1), seeds the admin, and runs Playwright.
+# The UI is the Vite dev server, which Playwright starts itself
 # (playwright.config.ts) so the dev-server proxy keeps the browser same-origin
 # with the API. No worker runs, so a created server parks unassigned/stopped —
 # the suite asserts creation, not a running state.
@@ -51,9 +49,9 @@ jobs:
           POSTGRES_DB: mcsd_e2e
           # A throwaway cluster needs no durability, and durability is what
           # makes test time depend on the runner's disk: every COMMIT waits for
-          # its WAL fsync (#3257). A service container takes no command
-          # arguments, so the settings go in through initdb, which writes them
-          # to postgresql.conf. Never for a database whose data matters.
+          # its WAL fsync. A service container takes no command arguments, so
+          # the settings go in through initdb, which writes them to
+          # postgresql.conf. Never for a database whose data matters.
           POSTGRES_INITDB_ARGS: >-
             -c synchronous_commit=off
             -c fsync=off
@@ -67,8 +65,8 @@ jobs:
           --health-retries 5
     env:
       # The orchestration script owns the API boot config (signing key, control
-      # plane off, storage, the per-IP registration cap, #362); CI only points it
-      # at the Postgres service to reuse rather than start its own container.
+      # plane off, storage, the per-IP registration cap); CI only points it at
+      # the Postgres service to reuse rather than start its own container.
       MCD_E2E_REUSE_DB: "1"
       MCD_E2E_DATABASE_URL: postgresql+asyncpg://mcsd:mcsd@localhost:5432/mcsd_e2e
     steps:
