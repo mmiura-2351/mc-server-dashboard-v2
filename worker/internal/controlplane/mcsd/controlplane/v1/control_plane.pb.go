@@ -1786,9 +1786,11 @@ func (x *StartServer) GetServerPropertiesSeed() []byte {
 	return nil
 }
 
-// StopServer stops a running server. A graceful stop first flushes the world
-// and sends the server's own stop over RCON; set force to skip both. The final
-// snapshot (FR-DATA-7) is a SnapshotTrigger of its own, sent after the stop.
+// StopServer stops a running server. A graceful stop first flushes the world,
+// and kills the server at once if that succeeds. If it fails, the server's own
+// stop is sent over RCON, then SIGTERM, then the kill. Set force to skip the
+// flush and the RCON stop. The final snapshot (FR-DATA-7) is a SnapshotTrigger of
+// its own, sent after the stop.
 type StopServer struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Force         bool                   `protobuf:"varint,1,opt,name=force,proto3" json:"force,omitempty"`

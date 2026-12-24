@@ -32,9 +32,12 @@ function renameErrorMessage(error: unknown): TranslationKey {
 export function CommunityGeneralTab({
   community,
   can,
+  onDeleted,
 }: {
   community: CommunityResponse;
   can: Can;
+  /** The community was deleted, and the page is about to be left. */
+  onDeleted: () => void;
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
@@ -78,6 +81,7 @@ export function CommunityGeneralTab({
       ),
     onSuccess: () => {
       showToast(t("communitySettings.general.deleted"), "success");
+      onDeleted();
       setCommunityId(null);
       // Drop the deleted community from the cached list before leaving for the
       // landing: until the refetch lands, the landing and the active community

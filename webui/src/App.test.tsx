@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { useRef } from "react";
-import { useLocation } from "react-router";
+import { type InitialEntry, useLocation, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { logout, refreshForRetry } from "./auth/session.ts";
 import { clearAccessToken, getAuthEpoch } from "./auth/tokenStore.ts";
@@ -68,6 +68,28 @@ function signedInWith(communities: Array<{ id: string; name: string }>) {
 function LocationProbe() {
   const { pathname, search, hash } = useLocation();
   return <span data-testid="url">{`${pathname}${search}${hash}`}</span>;
+}
+
+// The browser's Back button.
+function BackButton() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(-1)}>
+      test back
+    </button>
+  );
+}
+
+// Reports the current history entry and a way back from it.
+function HistoryProbe({
+  onRender,
+}: {
+  onRender: (entry: InitialEntry, goBack: () => void) => void;
+}) {
+  const entry = useLocation();
+  const navigate = useNavigate();
+  onRender(entry, () => navigate(-1));
+  return null;
 }
 
 // A probe that records every (communityId, communities) pair it observes
@@ -321,6 +343,47 @@ describe("App route guards", () => {
     expect(screen.getByTestId("url").textContent).toBe("/communities/alpha");
   });
 
+  it("lands on the default page after a logout, a reload and Back (#5522)", async () => {
+    signedInWith([
+      { id: "alpha", name: "Alpha" },
+      { id: "beta", name: "Beta" },
+    ]);
+    let login: InitialEntry = "/login";
+    let back = () => {};
+    const extras = (
+      <>
+        <LocationProbe />
+        <HistoryProbe
+          onRender={(entry, goBack) => {
+            login = entry;
+            back = goBack;
+          }}
+        />
+      </>
+    );
+    const { unmount } = renderApp({ path: "/communities/beta", extras });
+    await screen.findByRole("heading", { name: t("page.dashboard") });
+    await act(() => logout());
+    await screen.findByLabelText(t("auth.fieldUsername"));
+
+    // A reload keeps the history and its entries' state, and nothing else.
+    unmount();
+    fetchMock.mockResolvedValueOnce(new Response("", { status: 401 }));
+    renderApp({ history: ["/communities/beta", login], extras });
+    await screen.findByLabelText(t("auth.fieldUsername"));
+    await act(async () => back());
+
+    fireEvent.change(await screen.findByLabelText(t("auth.fieldUsername")), {
+      target: { value: "bob" },
+    });
+    fireEvent.change(screen.getByLabelText(t("auth.fieldPassword")), {
+      target: { value: "secret" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: t("login.submit") }));
+    await screen.findByRole("heading", { name: t("page.dashboard") });
+    expect(screen.getByTestId("url").textContent).toBe("/communities/alpha");
+  });
+
   it("keeps the shell mounted while a lazy route chunk loads", async () => {
     signedInWith([{ id: "alpha", name: "Alpha" }]);
 
@@ -471,6 +534,74 @@ describe("App route guards", () => {
       expect(
         screen.queryByText(t("community.notFound.title")),
       ).not.toBeInTheDocument();
+    });
+
+    it("never shows the community as not found on the way out of a delete (#5514)", async () => {
+      const alpha = { id: "alpha", name: "Alpha" };
+      const release = ownerDeleting(
+        [alpha, { id: "beta", name: "Beta" }],
+        [alpha],
+      );
+      renderAt("/communities/beta/settings#general");
+      await screen.findByRole("button", {
+        name: t("communitySettings.general.deleteButton"),
+      });
+      // Every node the page adds, also one gone again before a query runs.
+      const added: string[] = [];
+      const observer = new MutationObserver((records) => {
+        for (const { addedNodes } of records) {
+          for (const node of addedNodes) added.push(node.textContent ?? "");
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+
+      await deleteCommunity("Beta");
+      await screen.findByRole("heading", { name: t("page.dashboard") });
+      release();
+      observer.disconnect();
+
+      const shown = added.join(" ");
+      expect(shown).toContain(t("communitySettings.general.deleted"));
+      expect(shown).not.toContain(t("community.notFound.title"));
+    });
+
+    it("shows a deleted community's settings as gone on Back (#5514)", async () => {
+      const alpha = { id: "alpha", name: "Alpha" };
+      const release = ownerDeleting(
+        [alpha, { id: "beta", name: "Beta" }],
+        [alpha],
+      );
+      renderApp({
+        path: "/communities/beta/settings#general",
+        extras: (
+          <>
+            <LocationProbe />
+            <BackButton />
+          </>
+        ),
+      });
+      await deleteCommunity("Beta");
+      await waitFor(() =>
+        expect(screen.getByTestId("url").textContent).toBe(
+          "/communities/alpha",
+        ),
+      );
+      release();
+
+      fireEvent.click(screen.getByRole("button", { name: "test back" }));
+      await waitFor(() =>
+        expect(screen.getByTestId("url").textContent).toBe(
+          "/communities/beta/settings#general",
+        ),
+      );
+      expect(
+        await screen.findByText(t("community.notFound.title")),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", {
+          name: t("communitySettings.general.deleteButton"),
+        }),
+      ).toBeNull();
     });
   });
 
