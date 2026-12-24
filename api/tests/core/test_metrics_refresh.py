@@ -1,4 +1,4 @@
-"""Unit tests for the scrape-time gauge refresh (issue #282)."""
+"""Unit tests for the scrape-time gauge refresh."""
 
 from __future__ import annotations
 
@@ -158,7 +158,6 @@ async def test_refresh_swallows_db_failure_and_counts_it() -> None:
             raise RuntimeError("db down")
 
     before = metrics.servers_by_state_scrape_failures_total._value.get()
-    # Must not raise even though the query fails.
     await refresh_scrape_gauges(lambda: _Boom(), _EmptyRegistry())  # type: ignore[arg-type]
     after = metrics.servers_by_state_scrape_failures_total._value.get()
     assert after == before + 1

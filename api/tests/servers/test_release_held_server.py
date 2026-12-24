@@ -1,11 +1,11 @@
-"""Releasing a held server without its final snapshot (issue #4055, #3697 P3).
+"""Releasing a held server without its final snapshot.
 
 A stop keeps its Worker assigned until the final snapshot settles. When that
 Worker refuses the snapshot ``BUSY`` or ``UNAVAILABLE``, the row records the
 refusal (``final_snapshot_refusal``) and stays held. The release is the
 operator's explicit way out: it drops the assignment as the stop would have,
 without the snapshot and without any command to the Worker. It is scoped to that
-hold, and to one whose final snapshot keeps meeting a session end (issue #4007),
+hold, and to one whose final snapshot keeps meeting a session end,
 so every other row is ``invalid_transition``, and it never lands while a
 stop convergence or a final snapshot of the server is in flight
 (``transition_conflict``).
@@ -143,8 +143,7 @@ def _seeded(server: Server) -> FakeServerRepository:
 async def test_a_held_server_is_released_without_its_final_snapshot(
     observed: ObservedState, refusal: FinalSnapshotRefusal
 ) -> None:
-    # ``unknown`` is a held row whose Worker then dropped: still the hold the
-    # operator is given a way out of.
+    # ``unknown`` is a held row whose Worker then dropped.
     server = _held(observed_state=observed, final_snapshot_refusal=refusal)
     repo = _seeded(server)
     release = _release(repo)
@@ -156,11 +155,10 @@ async def test_a_held_server_is_released_without_its_final_snapshot(
     assert row.assigned_worker_id is None
     assert row.final_snapshot_refusal is None
     assert row.awaiting_hydrate is False
-    # The release leaves the observed state and the intent as they were.
     assert row.observed_state is observed
     assert row.observed_at == _LONG_AGO
     assert row.desired_state is DesiredState.STOPPED
-    # The returned server reads like the row the release wrote (issue #4056).
+    # The returned server reads like the row the release wrote.
     assert released.assigned_worker_id is None
     assert released.final_snapshot_refusal is None
     assert released.awaiting_hydrate is False
@@ -168,8 +166,8 @@ async def test_a_held_server_is_released_without_its_final_snapshot(
 
 
 async def test_a_server_held_by_session_ends_is_released() -> None:
-    # Issue #4007: a hold whose final snapshot keeps meeting the end of the
-    # Worker's session records no refusal, but has no bound either (#3701).
+    # A hold whose final snapshot keeps meeting the end of the
+    # Worker's session records no refusal, but has no bound either.
     server = _held(final_snapshot_refusal=None)
     assert server.assigned_worker_id is not None
     server.final_snapshot_failure = FinalSnapshotFailure(
@@ -183,7 +181,6 @@ async def test_a_server_held_by_session_ends_is_released() -> None:
     assert _commits(release) == 1
     row = repo.by_id[server.id]
     assert row.assigned_worker_id is None
-    # The record of the hold ends with it.
     assert row.final_snapshot_failure is None
     assert released.assigned_worker_id is None
     assert released.final_snapshot_failure is None
@@ -274,7 +271,7 @@ class _ReportLandsAfterTheRead(FakeServerRepository):
     """A Worker report lands between the release's read and its write.
 
     The read is the release's second, under the claim: the first is its
-    community check (issue #4077).
+    community check.
     """
 
     def __init__(self) -> None:
@@ -339,7 +336,7 @@ class _Worker:
 async def test_a_release_refuses_while_a_final_snapshot_is_outstanding() -> None:
     # A final snapshot of the server is on the Worker with no claim held: its
     # upload may still publish, and releasing under it would let a start on
-    # another Worker hydrate the older generation (issue #847).
+    # another Worker hydrate the older generation.
     server = _held()
     assert server.assigned_worker_id is not None
     repo = _seeded(server)
@@ -386,7 +383,7 @@ async def test_release_without_saving_is_refused_while_an_upload_is_committing(
     tmp_path: pathlib.Path,
 ) -> None:
     # A held row whose final snapshot then failed while the data plane still
-    # commits its upload (issue #4478, #4004). Released under that commit, the
+    # commits its upload. Released under that commit, the
     # server is open to a write the commit then loses to, with the world it was
     # about to save.
     server = _held()
@@ -417,8 +414,6 @@ async def test_release_without_saving_is_refused_while_an_upload_is_committing(
 async def test_the_http_release_shares_the_app_guard_bus_and_record(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
-    # The in-flight check and the release frame only work on the app's guard and
-    # bus; a construction site left on a private default fails silently.
     buses: list[object] = []
 
     def _unit_of_work(_factory: object, events: object) -> FakeUnitOfWork:
@@ -441,10 +436,9 @@ async def test_the_http_release_shares_the_app_guard_bus_and_record(
         await app.state.engine.dispose()
 
     assert release.stop_convergence is app.state.stop_convergence
-    # The stops' record of a refusal written unannounced, which the release
-    # forgets (issue #4152).
+    # The stops' record of refusals written unannounced, which the release forgets.
     assert release.unannounced_refusals is app.state.unannounced_refusals
-    # The data plane's count of uploads in flight (issue #4478).
+    # The data plane's count of uploads in flight.
     assert isinstance(release.store_generation, StorageGenerationReader)
     assert release.store_generation.uploads is app.state.snapshot_uploads
     assert buses == [app.state.real_time_events]

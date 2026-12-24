@@ -1,22 +1,20 @@
-"""De-masking gate for the WebSocket events DI graph (issue #509).
+"""Gate for the WebSocket events' real DI graph.
 
 The TestClient unit suites for the events endpoints override
-``get_membership_visibility`` / ``get_permission_checker`` / ``get_read_server``
-with *no-arg* fakes, so FastAPI never tries to inject the real dependencies on a
-WebSocket route. That masked a 500-at-handshake bug: those factories declared a
-``Request`` parameter, which FastAPI cannot inject on a WebSocket route (a WS
-route gets a ``WebSocket``, not a ``Request``), so the real handshake raised
-``missing 1 required positional argument: 'request'``.
+``get_membership_visibility`` / ``get_permission_checker`` / ``get_read_server`` with
+*no-arg* fakes, so FastAPI never tries to inject the real dependencies on a WebSocket
+route. That would mask a factory that declares a ``Request`` parameter, which FastAPI
+cannot inject there (a WS route gets a ``WebSocket``, not a ``Request``), so the real
+handshake would raise ``missing 1 required positional argument: 'request'``.
 
 These tests exercise the *real* dependency graph over a real socket (TestClient
-WebSocket connect) against a real database, overriding only true externals — the
-authenticated user behind the handshake and the in-process event bus. A
-``Request``-param regression on any dependency in the WS routes' Depends graph
-makes the handshake fail to resolve and these tests fail again.
+WebSocket connect) against a real database, overriding only what each test names. A
+``Request``-param regression on any dependency in the WS routes' Depends graph makes the
+handshake fail to resolve and these tests fail.
 
-The same real graph carries the snapshot-ordering regression of issue #3212:
-a worker that reports and then disconnects while the relay's snapshot read is
-in flight, with both writes going through the real state sink.
+The same real graph carries the snapshot ordering: a worker that reports and then
+disconnects while the relay's snapshot read is in flight, with both writes going through
+the real state sink.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5).
@@ -225,12 +223,10 @@ def _app(
     """Build the app with ONLY true externals overridden (user + bus + lookup).
 
     The *authorization* graph (``get_membership_visibility`` /
-    ``get_permission_checker`` / ``get_read_server``) — the dependencies that
-    declared a ``Request`` param and broke WS injection — is left as the real
-    factories, so the WebSocket handshake exercises the genuine DI graph. The
-    user, the event bus, and the server->community lookup are true externals to
-    that graph (the lookup is already a ``WebSocket``-native dependency, not part
-    of the bug), so they are faked to keep the test off gRPC and server seeding.
+    ``get_permission_checker`` / ``get_read_server``) is left as the real factories, so
+    the WebSocket handshake exercises the genuine DI graph. The user, the event bus, and
+    the server->community lookup are true externals to that graph, so they are faked to
+    keep the test off gRPC and server seeding.
     """
 
     app = create_app()
@@ -274,8 +270,8 @@ async def test_community_events_real_graph_accepts_and_delivers(
     client = _client(_app(user, bus, lookup={str(server): community.value}))
     url = f"/api/communities/{community.value}/events"
     with client.websocket_connect(url) as ws:
-        # The on-subscribe snapshot (#1795) is read through the real
-        # ``get_list_servers`` -- the community has no servers yet.
+        # The on-subscribe snapshot is read through the real ``get_list_servers`` -- the
+        # community has no servers yet.
         snapshot = ws.receive_json()
         _publish(
             client,
@@ -308,9 +304,6 @@ async def test_server_events_real_graph_unknown_server_closes_4404(
         with client.websocket_connect(url):
             pass
     assert exc.value.code == _CLOSE_NOT_FOUND
-
-
-# --- snapshot ordering over real observed-state writes (issue #3212) ---------
 
 
 async def _seed_started_server(
@@ -435,9 +428,8 @@ async def test_server_stream_converges_when_the_worker_drops_mid_snapshot_read(
 ) -> None:
     """A stale ``running`` delivered after the snapshot is corrected live.
 
-    The disconnect's ``unknown`` used to commit without publishing, so the
-    client was left on the older ``running`` until its next snapshot. It now
-    publishes after its commit, and the stream itself converges.
+    The disconnect's ``unknown`` publishes after its commit, so the client is not left
+    on the older ``running`` until its next snapshot.
     """
 
     user = make_user()
@@ -483,9 +475,6 @@ async def test_community_stream_converges_when_the_worker_drops_mid_snapshot_rea
     with _client(app).websocket_connect(url) as ws:
         states = _states_until_race_over(ws, server)
     assert states == ["unknown", "running", "unknown"]
-
-
-# --- the desired state over the real graph (issue #3428) ---------------------
 
 
 class _StopDuringSnapshotRead:
@@ -645,9 +634,6 @@ async def test_community_stream_carries_the_desired_state_snapshot_and_change(
     ]
 
 
-# --- the community's server set over the real graph (issue #3308) ------------
-
-
 async def _seed_operator(
     db_url: str, community: CommunityId, user_id: uuid.UUID
 ) -> None:
@@ -759,13 +745,10 @@ async def test_community_stream_carries_servers_another_member_creates_and_delet
         (frame["stream"], frame["server_id"], frame["payload"]) for frame in frames
     ] == [
         ("servers", created_id, {"change": "created"}),
-        # The creation ends once its seed is written (#4068).
+        # The creation ends once its seed is written.
         ("status", created_id, {"creation_incomplete": False}),
         ("servers", doomed_id, {"change": "deleted"}),
     ]
-
-
-# --- a server's backup retention policy over the real graph (issue #4169) ---
 
 
 async def test_server_stream_carries_the_retention_policy_another_member_writes(
@@ -829,9 +812,6 @@ async def test_server_stream_carries_the_retention_policy_another_member_writes(
         "snapshot",
         {"keep_last": 3},
     )
-
-
-# --- whether a server has an enabled backup schedule (issue #4167) -----------
 
 
 async def test_server_stream_carries_whether_a_backup_schedule_is_enabled(
@@ -901,9 +881,6 @@ async def test_server_stream_carries_whether_a_backup_schedule_is_enabled(
         snapshot["stream"],
         snapshot["payload"].get("has_enabled_backup_schedule"),
     ) == ("snapshot", True)
-
-
-# --- mid-stream re-authentication over the real graph (issue #3227) ----------
 
 
 async def _deactivate(db_url: str, user_id: uuid.UUID) -> None:

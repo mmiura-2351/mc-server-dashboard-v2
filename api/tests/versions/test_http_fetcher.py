@@ -1,4 +1,4 @@
-"""HTTP JSON/text fetcher: SSRF guard + typed transport errors (FR-VER-2, #1598).
+"""HTTP JSON/text fetcher: SSRF guard + typed transport errors (FR-VER-2).
 
 The real :class:`HttpxJsonFetcher` is driven over an httpx2 ``MockTransport`` (no
 live network). Verifies the happy paths pass the SSRF guard and return the
@@ -85,7 +85,7 @@ async def test_get_json_non_2xx_is_fetch_error(
 async def test_get_json_private_ip_is_fetch_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A URL resolving to a private IP is refused before any request (#1598)."""
+    """A URL resolving to a private IP is refused before any request."""
 
     async def _private_resolver(_host: str) -> list[str]:
         return ["169.254.169.254"]
@@ -111,7 +111,7 @@ async def test_get_text_private_ip_is_fetch_error(
 async def test_get_json_404_is_fetch_not_found_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A 404 is a definitive 'not found', distinct from a transient error (#1539)."""
+    """A 404 is a definitive 'not found', distinct from a transient error."""
 
     def handler(_: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(404, content=b"not found")
@@ -149,7 +149,7 @@ async def test_get_json_non_https_is_fetch_error(
 async def test_get_json_does_not_follow_redirect(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A 3xx redirect is surfaced, never transparently followed (#1903).
+    """A 3xx redirect is surfaced, never transparently followed.
 
     Pins the SSRF no-redirect invariant independently of the httpx2 default: the
     redirect target must never be requested. A future httpx2 default flip or an
@@ -157,7 +157,7 @@ async def test_get_json_does_not_follow_redirect(
     ``Location`` target through the same transport, which the handler would see.
 
     The request URL is the pinned-IP form (SSRF guard pins the resolved address
-    into the URL), so the handler matches on that (#1989).
+    into the URL), so the handler matches on that.
     """
 
     requested: list[str] = []
@@ -180,7 +180,7 @@ async def test_get_json_does_not_follow_redirect(
 async def test_get_json_connects_to_pinned_ip(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The HTTP request goes to the resolver-stubbed IP, not the hostname (#1989).
+    """The HTTP request goes to the resolver-stubbed IP, not the hostname.
 
     Anti-rebinding regression: the SSRF guard resolves DNS and pins the IP into
     the request URL. A second DNS lookup (which could return a different, internal
@@ -199,7 +199,7 @@ async def test_get_json_connects_to_pinned_ip(
 async def test_get_json_over_cap_body_is_fetch_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A manifest larger than the cap is refused, not parsed (#3329)."""
+    """A manifest larger than the cap is refused, not parsed."""
 
     monkeypatch.setattr(http_fetcher, "MAX_MANIFEST_BYTES", 8, raising=False)
 
@@ -233,7 +233,7 @@ async def test_compressed_manifest_is_aborted_before_it_is_inflated_whole(
     """The cap counts decoded bytes, so a small gzip body cannot slip past it.
 
     The body is valid JSON that inflates to 32x the cap: it must be refused while
-    streaming, with only a bounded amount ever inflated (#3329).
+    streaming, with only a bounded amount ever inflated.
     """
 
     cap = 1024 * 1024
@@ -268,7 +268,7 @@ async def test_compressed_manifest_is_aborted_before_it_is_inflated_whole(
 async def test_non_ascii_host_is_fetch_error(
     monkeypatch: pytest.MonkeyPatch, method: str
 ) -> None:
-    """A non-ASCII host is refused by the guard, not left to fail encoding (#3329)."""
+    """A non-ASCII host is refused by the guard, not left to fail encoding."""
 
     requested: list[str] = []
 
@@ -286,7 +286,7 @@ async def test_non_ascii_host_is_fetch_error(
 async def test_json_nested_past_the_parser_is_an_outage_that_keeps_the_entry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A body ``json.loads`` raises ``RecursionError`` for is unreadable (#4740).
+    """A body ``json.loads`` raises ``RecursionError`` for is unreadable.
 
     The real stack answers it as it answers any other unreadable body: with no
     cached entry, the typed outage (503 ``catalog_unavailable`` at the edge);

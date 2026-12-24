@@ -671,14 +671,23 @@ docker run -d --name swfs-test -p 8333:8333 \
   --entrypoint sh "$SWFS_IMAGE" -c \
   'mkdir -p /etc/seaweedfs && printf "{\"identities\":[{\"name\":\"t\",\"credentials\":[{\"accessKey\":\"%s\",\"secretKey\":\"%s\"}],\"actions\":[\"Admin\",\"Read\",\"Write\",\"List\",\"Tagging\"]}]}" "$AK" "$SK" > /etc/seaweedfs/s3.json && exec weed server -dir=/data -s3 -s3.config=/etc/seaweedfs/s3.json -s3.allowBackslashInKey -volume.max=24'
 
-cd api && MCD_TEST_S3_ENDPOINT=http://localhost:8333 \
-  MCD_TEST_S3_ACCESS_KEY=testak MCD_TEST_S3_SECRET_KEY=testsk \
-  uv run pytest tests/storage/test_object_live_seaweedfs.py \
-    tests/storage/test_s3_client_contract.py \
-    tests/servers/test_resource_pack_store_contract.py
+if curl -fs -o /dev/null --max-time 5 --retry 60 --retry-delay 1 \
+  --retry-max-time 60 --retry-all-errors http://localhost:8333/status; then
+  cd api && MCD_TEST_S3_ENDPOINT=http://localhost:8333 \
+    MCD_TEST_S3_ACCESS_KEY=testak MCD_TEST_S3_SECRET_KEY=testsk \
+    uv run pytest tests/storage/test_object_live_seaweedfs.py \
+      tests/storage/test_s3_client_contract.py \
+      tests/servers/test_resource_pack_store_contract.py
+else
+  docker logs --tail 50 swfs-test
+  echo "The S3 gateway did not come up within about 60 s: no test ran" >&2
+fi
 
-docker rm -f swfs-test
+docker rm -fv swfs-test
 ```
+
+The `curl` line waits for the S3 gateway, which answers `/status` a few seconds
+after `docker run` returns.
 
 `-s3.allowBackslashInKey` is the deployment's own flag
 ([A backslash in an object key](#a-backslash-in-an-object-key)); without it the
@@ -3150,19 +3159,27 @@ last line. The backup is whole only when it ends with `backup complete`, which
 names the run's directory:
 
 ```sh
-BACKUP_DIR=/mnt/backup/mcsd    # absolute, outside the checkout
-STORE=mcsd_seaweedfs-data      # mcsd_api-storage for the fs backend
-SCRATCH=/opt/mcsd/scratch      # your MCSD_SCRATCH_DIR
-KEEP=""                        # scratch directories to keep (below)
+BACKUP_DIR=/mnt/backup/mcsd # absolute path
+STORE=mcsd_seaweedfs-data   # or mcsd_api-storage
+SCRATCH=/opt/mcsd/scratch   # MCSD_SCRATCH_DIR
+KEEP=""                     # directories to keep
 RUN=$BACKUP_DIR/$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -p "$BACKUP_DIR" && mkdir "$RUN" &&
   docker compose stop api seaweedfs &&
-  docker compose exec -T db pg_dump -U mcsd -d mcsd > "$RUN/backup-db.sql" &&
-  docker run --rm -v "$STORE":/data -v "$RUN":/backup \
-    debian:bookworm-slim tar czf /backup/backup-storage.tar.gz -C /data . &&
-  docker run --rm -v "$SCRATCH":/scratch:ro -v "$RUN":/backup \
-    debian:bookworm-slim tar --numeric-owner -czf /backup/backup-scratch.tar.gz \
-    -C /scratch worker-id .generation-key $KEEP &&
+  docker compose exec -T db \
+    pg_dump -U mcsd -d mcsd \
+    > "$RUN/backup-db.sql" &&
+  docker run --rm \
+    -v "$STORE":/data -v "$RUN":/backup \
+    debian:bookworm-slim \
+    tar czf /backup/backup-storage.tar.gz \
+    -C /data . &&
+  docker run --rm \
+    -v "$SCRATCH":/scratch:ro -v "$RUN":/backup \
+    debian:bookworm-slim tar --numeric-owner \
+    -czf /backup/backup-scratch.tar.gz \
+    -C /scratch worker-id .generation-key \
+    $KEEP &&
   echo "backup complete: $RUN"
 docker compose start seaweedfs api
 ```
@@ -3260,16 +3277,24 @@ one (below):
 
 ```sh
 docker compose stop api worker
-grep -q '^-- PostgreSQL database dump complete' "$RUN/backup-db.sql" &&
-  OLD_DB=mcsd_pre_restore_$(date -u +%Y%m%d%H%M%S) &&
-  docker compose exec -T db psql -U mcsd -d postgres -v ON_ERROR_STOP=1 \
+grep -q '^-- PostgreSQL database dump complete' \
+  "$RUN/backup-db.sql" &&
+  NOW=$(date -u +%Y%m%d%H%M%S) &&
+  OLD_DB=mcsd_pre_restore_$NOW &&
+  docker compose exec -T db psql -U mcsd \
+    -d postgres -v ON_ERROR_STOP=1 \
     -c "ALTER DATABASE mcsd RENAME TO $OLD_DB" &&
   echo "the current database is now $OLD_DB" &&
-  docker compose exec -T db psql -U mcsd -d postgres -c 'CREATE DATABASE mcsd' &&
-  { echo 'BEGIN;'; cat "$RUN/backup-db.sql" && echo 'COMMIT;'; } |
-    docker compose exec -T db psql -U mcsd -d mcsd -v ON_ERROR_STOP=1 -q &&
-  docker compose exec -T db psql -U mcsd -d mcsd -tA \
-    -c 'SELECT version_num FROM alembic_version' | grep . &&
+  docker compose exec -T db psql -U mcsd \
+    -d postgres -c 'CREATE DATABASE mcsd' &&
+  { echo 'BEGIN;'; cat "$RUN/backup-db.sql" &&
+      echo 'COMMIT;'; } |
+    docker compose exec -T db psql -U mcsd \
+      -d mcsd -v ON_ERROR_STOP=1 -q &&
+  docker compose exec -T db psql -U mcsd \
+    -d mcsd -tA -c \
+    'SELECT version_num FROM alembic_version' |
+    grep . &&
   echo "database restored"
 ```
 
@@ -3287,9 +3312,12 @@ the rename and left `mcsd` as it was. If there is one, put it back with that
 
 ```sh
 docker compose exec -T db psql -U mcsd -d postgres -tA \
-    -c "SELECT datname FROM pg_database WHERE datname = 'mcsd_pre_restore_<time>'" | grep . &&
-  docker compose exec -T db psql -U mcsd -d postgres -v ON_ERROR_STOP=1 \
-    -c 'DROP DATABASE IF EXISTS mcsd' -c 'ALTER DATABASE mcsd_pre_restore_<time> RENAME TO mcsd'
+    -c 'SELECT datname FROM pg_database' |
+  grep -x 'mcsd_pre_restore_<time>' &&
+  docker compose exec -T db psql -U mcsd -d postgres \
+    -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS mcsd' \
+    -c 'ALTER DATABASE mcsd_pre_restore_<time>
+        RENAME TO mcsd'
 ```
 
 Otherwise drop `mcsd_pre_restore_<time>` once the restored system runs as it
@@ -3318,18 +3346,31 @@ drop `seaweedfs` from the first line and leave out the line that starts it:
 ```sh
 docker compose stop api worker seaweedfs &&
   docker run --rm --name mcsd-store-restore \
-    -v "$STORE":/data -v "$RUN":/backup:ro debian:bookworm-slim sh -ec '
-      tar -tvzf /backup/backup-storage.tar.gz > /tmp/list
+    -v "$STORE":/data -v "$RUN":/backup:ro \
+    debian:bookworm-slim sh -ec '
+      tar -tvzf /backup/backup-storage.tar.gz \
+        > /tmp/list
       need=0
-      while read -r _ _ size _; do need=$((need + size + 4096)); done < /tmp/list
-      free=$(df -B1 --output=avail /data | tail -n 1)
-      [ "$need" -le "$free" ] || { echo "needs $need bytes, $free free" >&2; exit 1; }
+      while read -r _ _ size _; do
+        need=$((need + size + 4096))
+      done < /tmp/list
+      free=$(df -B1 --output=avail /data |
+        tail -n 1)
+      [ "$need" -le "$free" ] || {
+        echo "needs $need bytes, $free free" >&2
+        exit 1
+      }
       cd /data
-      aside=.pre-restore-$(date -u +%Y%m%dT%H%M%SZ)
+      now=$(date -u +%Y%m%dT%H%M%SZ)
+      aside=.pre-restore-$now
       mkdir "$aside"
-      echo "moving the current contents to $aside"
-      find . -mindepth 1 -maxdepth 1 ! -name "$aside" -exec mv -t "$aside" {} +
-      tar --numeric-owner -xzpf /backup/backup-storage.tar.gz' &&
+      echo "moving the current contents to" \
+        "$aside"
+      find . -mindepth 1 -maxdepth 1 \
+        -not -name "$aside" \
+        -exec mv -t "$aside" {} +
+      tar --numeric-owner -xzpf \
+        /backup/backup-storage.tar.gz' &&
   docker compose start seaweedfs &&
   echo "storage restored"
 ```
@@ -3349,8 +3390,17 @@ back with that `<time>` (below). If there is none, the block stopped before
 the name.
 
 When the block stops before it prints the `.pre-restore-<time>` name, it has
-changed nothing in the volume: free space and run it again, or put the old
-database back (above). When it printed the name but not `storage restored`, or
+changed nothing in the volume, but it leaves the API, the Worker and, for the
+object backend, SeaweedFS stopped. Free space and run it again, or start them
+again as below. After a database restore that printed `database restored`, put
+the old database back first (above), so that the backup's database does not
+start over the current store. For the `fs` backend, leave out `seaweedfs`:
+
+```sh
+docker compose start seaweedfs api worker
+```
+
+When it printed the name but not `storage restored`, or
 the restored store is not the one you want, put the old contents back before
 anything starts. This removes everything else in the volume and
 moves the contents of `.pre-restore-<time>` back. It stops unless that
@@ -3363,20 +3413,28 @@ first line and leave out its start line as above:
 ```sh
 docker compose stop api worker seaweedfs &&
   docker run --rm --name mcsd-store-restore \
-    -v "$STORE":/data debian:bookworm-slim sh -ec '
+    -v "$STORE":/data \
+    debian:bookworm-slim sh -ec '
       cd /data
       aside=.pre-restore-<time>
       test -d "$aside"
-      find . -mindepth 1 -maxdepth 1 ! -name "$aside" -exec rm -rf {} +
-      find "$aside" -mindepth 1 -maxdepth 1 -exec mv -t . {} +
+      find . -mindepth 1 -maxdepth 1 \
+        -not -samefile "$aside" \
+        -exec rm -rf {} +
+      find "$aside" -mindepth 1 -maxdepth 1 \
+        -exec mv -t . {} +
       rmdir "$aside"' &&
   docker compose start seaweedfs &&
   echo "old contents back"
 ```
 
 Otherwise remove `.pre-restore-<time>` once the restored servers have started
-as they should: `docker run --rm -v "$STORE":/data debian:bookworm-slim rm -rf
-/data/.pre-restore-<time>`.
+as they should. The command stops with `No such file or directory`, and removes
+nothing, when no `.pre-restore-<time>` is there:
+
+```sh
+docker run --rm -v "$STORE":/data debian:bookworm-slim rm -r "/data/.pre-restore-<time>"
+```
 
 **Restoring the scratch dir.** Restore it from the same backup run as the
 database, with the API and the Worker stopped, before either starts again. A
@@ -3406,18 +3464,30 @@ docker compose stop api worker &&
   docker run --rm --name mcsd-scratch-restore \
     -v "$SCRATCH":/scratch -v "$RUN":/backup:ro \
     debian:bookworm-slim sh -ec '
-      tar -tvzf /backup/backup-scratch.tar.gz > /tmp/list
+      tar -tvzf /backup/backup-scratch.tar.gz \
+        > /tmp/list
       need=0
-      while read -r _ _ size _; do need=$((need + size + 4096)); done < /tmp/list
-      free=$(df -B1 --output=avail /scratch | tail -n 1)
-      [ "$need" -le "$free" ] || { echo "needs $need bytes, $free free" >&2; exit 1; }
+      while read -r _ _ size _; do
+        need=$((need + size + 4096))
+      done < /tmp/list
+      free=$(df -B1 --output=avail /scratch |
+        tail -n 1)
+      [ "$need" -le "$free" ] || {
+        echo "needs $need bytes, $free free" >&2
+        exit 1
+      }
       cd /scratch
-      aside=.pre-restore-$(date -u +%Y%m%dT%H%M%SZ)
+      now=$(date -u +%Y%m%dT%H%M%SZ)
+      aside=.pre-restore-$now
       mkdir "$aside"
-      echo "moving the current contents to $aside"
-      find . -mindepth 1 -maxdepth 1 ! -name "$aside" ! -name lost+found \
+      echo "moving the current contents to" \
+        "$aside"
+      find . -mindepth 1 -maxdepth 1 \
+        -not -name "$aside" \
+        -not -name lost+found \
         -exec mv -t "$aside" {} +
-      tar --numeric-owner -xzpf /backup/backup-scratch.tar.gz' &&
+      tar --numeric-owner -xzpf \
+        /backup/backup-scratch.tar.gz' &&
   echo "scratch restored"
 ```
 
@@ -3450,22 +3520,59 @@ store, and they outrank it:
 ```sh
 docker compose stop api worker &&
   docker run --rm --name mcsd-scratch-restore \
-    -v "$SCRATCH":/scratch debian:bookworm-slim sh -ec '
+    -v "$SCRATCH":/scratch \
+    debian:bookworm-slim sh -ec '
       cd /scratch
       aside=.pre-restore-<time>
       test -d "$aside"
-      find . -mindepth 1 -maxdepth 1 ! -name "$aside" ! -name lost+found \
-        -exec rm -rf {} +
-      find "$aside" -mindepth 1 -maxdepth 1 -exec mv -t . {} +
+      find . -mindepth 1 -maxdepth 1 \
+        -not -samefile "$aside" \
+        -not -name lost+found -exec rm -rf {} +
+      find "$aside" -mindepth 1 -maxdepth 1 \
+        -exec mv -t . {} +
       rmdir "$aside"' &&
   echo "old contents back"
 ```
 
 Otherwise remove `.pre-restore-<time>` once the restored servers have started
-as they should: `docker run --rm -v "$SCRATCH":/scratch debian:bookworm-slim
-rm -rf /scratch/.pre-restore-<time>`. For a backup run with no scratch archive,
-still move every `<id>` directory out of the scratch root before the Worker
-starts, and keep `worker-id` and `.generation-key` where they are.
+as they should. As for the store, the command stops with `No such file or
+directory` when no `.pre-restore-<time>` is there:
+
+```sh
+docker run --rm -v "$SCRATCH":/scratch debian:bookworm-slim rm -r "/scratch/.pre-restore-<time>"
+```
+
+A backup run taken before the backup block copied the scratch dir has no
+`backup-scratch.tar.gz`, and the scratch restore stops at `Cannot open`. For
+such a run, still move every `<id>` directory out of the scratch root before
+the Worker starts, and keep `worker-id` and `.generation-key` where they are.
+The working sets belong to the containers' user, so the move runs in a root
+container. It moves each directory named as a server id into `.moved-<time>`,
+which the Worker leaves alone, prints that name, and changes nothing else:
+
+```sh
+docker compose stop api worker &&
+  docker run --rm -v "$SCRATCH":/scratch \
+    debian:bookworm-slim sh -ec '
+      cd /scratch
+      now=$(date -u +%Y%m%dT%H%M%SZ)
+      aside=.moved-$now
+      mkdir "$aside"
+      echo "moving the <id> directories to" \
+        "$aside"
+      x="[0-9a-f]"
+      find . -mindepth 1 -maxdepth 1 \
+        -regextype posix-extended -type d \
+        -regex "\./$x{8}(-$x{4}){3}-$x{12}" \
+        -exec mv -t "$aside" {} +' &&
+  echo "working sets moved"
+```
+
+Remove `.moved-<time>` once the restored servers have started as they should:
+
+```sh
+docker run --rm -v "$SCRATCH":/scratch debian:bookworm-slim rm -r "/scratch/.moved-<time>"
+```
 
 ## 11. Server export / import (ZIP)
 

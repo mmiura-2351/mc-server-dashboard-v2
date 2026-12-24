@@ -1,12 +1,12 @@
-"""A store ownership whose verdict a test sets directly (issue #3870).
+"""A store ownership whose verdict a test sets directly.
 
 Satisfies the versions and servers ``StoreOwnership`` ports, which ask one
 question of the store owner marker: why a destructive pass must not run, if it
 must not. It also stands in for the app's real marker (``tests/conftest.py``),
 so it takes the claim and the blocking read the storage adapters make.
 
-Beside it, the database side of the real claim (issue #3886): one whose rows a
-test sets, and one the claim must not ask at all.
+Beside it, the database side of the real claim: one whose rows a test sets, and one the
+claim must not ask at all.
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ class FakeStoreOwnership:
 
 
 class FakeStoreDatabase:
-    """The database side of the startup claim, with rows a test sets (#3886).
+    """The database side of the startup claim, with rows a test sets.
 
     ``rows`` answers whether any row names a stored object; ``communities`` and
     ``resource_packs`` are the ids that are rows. Every question asked is

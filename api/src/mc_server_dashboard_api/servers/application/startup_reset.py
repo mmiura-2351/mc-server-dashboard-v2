@@ -1,17 +1,14 @@
-"""Startup observed-state reset (issue #224).
+"""Startup observed-state reset.
 
-The observed-state column is a cache of worker reports; the API marks it
-``unknown`` only when it observes a worker's heartbeat lapse (FR-WRK-4). A
-full-stack restart kills the API before that 30s timeout elapses, so nothing
-invalidates the cache: a row can persist as ``(desired=running,
-observed=running, assigned)`` with no live instance, and the reconciler treats
-``observed=running`` as converged — phantom running forever.
+The observed-state column is a cache of Worker reports, which the API marks
+``unknown`` when it sees a Worker go away. A restart of the whole stack ends the
+API before it can see that, so a row can stay desired and observed ``running``,
+still assigned, with no live instance. The reconciler would read it as converged.
 
-:class:`ResetUnverifiableObservedStates` closes the gap. Run once on API startup
-before the reconciler loop begins, it marks every assigned server whose observed
-state is non-terminal as ``observed=unknown`` (keeping the assignment), so the
-reconciler converges truthfully within one grace+tick: a live instance is
-re-confirmed via redispatch, a vanished one gets a genuine start.
+:class:`ResetUnverifiableObservedStates` runs before the reconciler's first tick
+and marks every assigned server whose observed state is in flight (``starting``,
+``running``, ``stopping``, ``restarting``) as ``unknown``. The assignment stays,
+so the reconciler can converge the row from what the Worker then reports.
 """
 
 from __future__ import annotations

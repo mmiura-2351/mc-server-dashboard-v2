@@ -1,11 +1,7 @@
-"""Unit tests for the resource-grant use cases (FR-AUTHZ-2, issue #71).
+"""Unit tests for the resource-grant use cases (FR-AUTHZ-2).
 
-Against the in-memory fakes (TESTING.md Section 4). The authorization gate lives
-in the route dependency, so these verify only the data behaviour: create validates
-the target is a member, the resource type is known, the permissions are valid for
-that resource type, and the resource exists in the community (issue #361); revoke
-rejects a grant from another community as not-found (cross-community safety,
-FR-AUTHZ-4).
+Against the in-memory fakes (TESTING.md Section 4). The route's admission gate
+lives in its dependency, so these verify only the use cases.
 """
 
 from __future__ import annotations
@@ -148,8 +144,8 @@ async def test_create_grant_rejects_non_member_target() -> None:
 
 
 async def test_create_grant_for_a_deleted_account_raises_not_member() -> None:
-    # The recipient's account was deleted before the grant's hold on it
-    # (#3856): refused like a non-member, and nothing is written.
+    # The recipient's account was deleted before the grant's hold on it:
+    # refused like a non-member, and nothing is written.
     uow = FakeAuthzUnitOfWork()
     community = CommunityId.new()
     user = UserId(uuid.uuid4())
@@ -176,8 +172,7 @@ async def test_create_grant_for_a_deleted_account_raises_not_member() -> None:
 async def test_create_grant_holds_only_the_recipient_account() -> None:
     # The recipient's account is held, never also the actor's: two accounts
     # whose lock keys collide share one account write lock, which cannot close
-    # a wait cycle only because no transaction takes it for two accounts
-    # (#3881).
+    # a wait cycle only because no transaction takes it for two accounts.
     uow = FakeAuthzUnitOfWork()
     community = CommunityId.new()
     user = UserId(uuid.uuid4())
@@ -275,7 +270,7 @@ class _DeleteOnReadResourceGrantRepository(FakeResourceGrantRepository):
 
 
 async def test_revoke_grant_deleted_since_its_read_is_not_found() -> None:
-    # The DELETE matches nothing, which is the grant's 404, not a 204 (#4033).
+    # The DELETE matches nothing, which is the grant's 404, not a 204.
     uow = FakeAuthzUnitOfWork()
     uow.resource_grants = _DeleteOnReadResourceGrantRepository()
     community = CommunityId.new()

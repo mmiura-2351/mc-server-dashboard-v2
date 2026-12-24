@@ -1,4 +1,4 @@
-"""The client modpack as a Modrinth modpack, ``.mrpack`` (issue #4990).
+"""The client modpack as a Modrinth modpack, ``.mrpack``.
 
 Each request runs the real :class:`DownloadClientMrpack` over in-memory fakes:
 the unit of work, the catalog, the plugin cache and the loader versions. Where
@@ -291,9 +291,6 @@ def _bind_shared_app(shared_app: FastAPI) -> None:
 _CDN = "https://cdn.modrinth.com/data/AANobbMI/versions/mc1.20.1-0.5.3"
 
 
-# --- Done when 1: a Fabric pack lists one mod and embeds the other ----------
-
-
 def test_a_pack_lists_the_mod_modrinth_hosts_and_embeds_the_other() -> None:
     env = _env()
     hosted_jar = b"sodium-bytes"
@@ -326,11 +323,8 @@ def test_a_pack_lists_the_mod_modrinth_hosts_and_embeds_the_other() -> None:
             "fileSize": len(hosted_jar),
         }
     ]
-    # The pack reads back through the import's own parser (issue #4987).
+    # The pack reads back through the import's own parser.
     assert [f.path for f in parse_index(raw).files] == ["mods/sodium.jar"]
-
-
-# --- Done when 2: the dependencies name the loader at its resolved version --
 
 
 @pytest.mark.parametrize(
@@ -351,9 +345,6 @@ async def test_the_dependencies_name_the_loader_at_its_resolved_version(
         loader: _LOADER_VERSIONS[server_type],
     }
     assert env.loader_versions.calls == [(server_type.value, "1.20.1")]
-
-
-# --- Done when 3: what a pack cannot list, it embeds ------------------------
 
 
 async def test_a_url_off_the_allowed_host_and_a_row_with_no_sha512_are_embedded() -> (
@@ -383,7 +374,7 @@ async def test_a_url_off_the_allowed_host_and_a_row_with_no_sha512_are_embedded(
     ]
 
 
-# A file of Modrinth's lookup answer, changed one field at a time (R1 of #5088).
+# A file of Modrinth's lookup answer, changed one field at a time.
 _MALFORMED_FILES: dict[str, Callable[[dict[str, Any]], object]] = {
     "size null": lambda file: file.update(size=None),
     "no size": lambda file: file.pop("size"),
@@ -415,8 +406,7 @@ def test_a_lookup_file_the_index_cannot_list_is_embedded_or_502(
     resp = _client(env).get(env.url)
 
     if change in ("size null", "url not a string"):
-        # The adapter refuses the answer's shape (#5085, #5098), as for any
-        # lookup.
+        # The adapter refuses the answer's shape, as for any lookup.
         assert resp.status_code == 502
         assert resp.json()["reason"] == "catalog_upstream_failed"
         return
@@ -425,9 +415,6 @@ def test_a_lookup_file_the_index_cannot_list_is_embedded_or_502(
         raw = pack.read("modrinth.index.json")
         assert pack.read("overrides/mods/mod.jar") == jar
     assert parse_index(raw).files == []
-
-
-# --- Done when 4: one name space, named as mods.zip names it ----------------
 
 
 async def test_two_mods_of_one_name_take_the_names_mods_zip_gives_them() -> None:
@@ -454,9 +441,6 @@ async def test_two_mods_of_one_name_take_the_names_mods_zip_gives_them() -> None
     assert mods_zip_names == ["mods/mod.jar", "mods/mod (1).jar"]
 
 
-# --- Done when 5: a server type the format names no loader for -------------
-
-
 @pytest.mark.parametrize("server_type", [ServerType.PAPER, ServerType.VANILLA])
 def test_a_paper_or_vanilla_server_is_422(server_type: ServerType) -> None:
     env = _env(server_type)
@@ -468,9 +452,6 @@ def test_a_paper_or_vanilla_server_is_422(server_type: ServerType) -> None:
     assert env.loader_versions.calls == []
 
 
-# --- Done when 6: the gate ---------------------------------------------------
-
-
 def test_a_member_without_plugin_read_is_403() -> None:
     env = _env()
     _mod(env, 1, "mod.jar", b"mod-bytes", side="both")
@@ -478,9 +459,6 @@ def test_a_member_without_plugin_read_is_403() -> None:
     resp = _client(env, allow=False).get(env.url)
 
     assert resp.status_code == 403
-
-
-# --- Done when 7: the two upstream failures, before any byte of the pack ----
 
 
 @pytest.mark.parametrize(
@@ -509,9 +487,6 @@ def test_an_upstream_failure_answers_a_status_and_no_pack(
     assert resp.json()["reason"] == reason
 
 
-# --- Done when 8: the first embedded jar missing from the cache -------------
-
-
 def test_an_embedded_jar_missing_from_the_cache_is_409() -> None:
     env = _env()
     _mod(env, 1, "own.jar", b"own-bytes", side="client", cached=False)
@@ -520,9 +495,6 @@ def test_an_embedded_jar_missing_from_the_cache_is_409() -> None:
 
     assert resp.status_code == 409
     assert resp.json()["reason"] == "plugin_jar_missing"
-
-
-# --- Done when 9: the HEAD probe ---------------------------------------------
 
 
 def test_head_answers_the_gets_headers_and_calls_nothing() -> None:

@@ -1,27 +1,9 @@
-"""Membership use cases: add / remove / list members and role assignment (6.3).
+"""Membership use cases: add / remove / list members and role assignment.
 
 These run *after* the route's two-layer authorization dependency has admitted the
-caller (non-member -> 404, member-without-permission -> 403; Section 6.4). A role
-change that assigns a role confers permissions, so it checks ``role:manage`` again
-under the ceiling's locks (#3245); otherwise they assume an authorized member and
-only do the data work.
-
-- :class:`AddMember` manually adds an *existing* user to the community (FR-MEM-1).
-  The user is checked in the add's own transaction, held against account
-  deletion until it commits (issue #3856), so an unknown or concurrently deleted
-  user fails cleanly rather than tripping the FK; a duplicate membership
-  surfaces as :class:`MembershipAlreadyExistsError`.
-- :class:`RemoveMember` deletes the membership; its ``membership_role`` rows and
-  the member's resource grants in *this* community go with it by DB cascade
-  (FR-MEM-3 / DATABASE.md Section 10). It refuses to remove the only holder of
-  the preset Owner role, which would orphan the community.
-- :class:`ListMembers` returns the community's memberships with their role names.
-- :class:`SetMemberRoles` replaces the set of community roles a member holds, in
-  one transaction (issue #4097). It validates that each role it assigns belongs to
-  *this* community (the ``membership_role`` FK accepts any role id, so
-  cross-community assignment must be rejected in the use case — FR-AUTHZ-4,
-  security-critical), and holds its recipient against account deletion until it
-  commits (issue #3217).
+caller (REQUIREMENTS.md Section 6.4). A role change that assigns a role confers
+permissions, so it checks ``role:manage`` again under the ceiling's locks;
+otherwise they assume an authorized member and only do the data work.
 """
 
 from __future__ import annotations
@@ -57,7 +39,7 @@ from mc_server_dashboard_api.community.domain.value_objects import (
     UserId,
 )
 
-# The route's gate, checked again in a role assignment's transaction (#3245).
+# The route's gate, checked again in a role assignment's transaction.
 _ROLE_MANAGE = Permission("role:manage")
 
 
@@ -76,9 +58,8 @@ async def _guard_last_owner(
     community has no preset Owner role the guard is a no-op.
 
     The holder query locks the ``membership_role`` rows ``FOR UPDATE`` so
-    concurrent removals and role changes serialize (#1959): the second
-    transaction blocks until the first commits, then re-reads the decremented
-    set.
+    concurrent removals and role changes serialize: the second transaction
+    blocks until the first commits, then re-reads the decremented set.
     """
     owner_role = next(
         (
@@ -90,7 +71,6 @@ async def _guard_last_owner(
     )
     if owner_role is None:
         return
-    # Lock the owner-role holders FOR UPDATE, serializing concurrent guards.
     holders = await uow.memberships.lock_owner_role_holders(community_id, owner_role.id)
     if membership.id not in holders:
         return
@@ -107,11 +87,9 @@ def _is_preset_owner(role: Role) -> bool:
 class MemberView:
     """A member of a community with their username and the roles they hold.
 
-    ``username`` is resolved through the :class:`UserDirectory` seam (issue #78).
-    It is ``None`` only when the id does not resolve — unreachable in normal
-    operation because ``membership.user_id`` FKs ``user.id`` with
-    ``ON DELETE CASCADE`` (DATABASE.md Section 5), so a deleted user takes their
-    memberships with them; the field is a defensive fallback, not an expected case.
+    ``username`` is ``None`` only when the id does not resolve — unreachable in
+    normal operation, because deleting a user cascades to their memberships
+    (DATABASE.md Section 5).
     """
 
     user_id: UserId
@@ -124,15 +102,13 @@ class MemberView:
 class AddMember:
     """Manually add an existing user to a community (FR-MEM-1, member:add).
 
-    The target is identified by *either* its user id or its exact username
-    (issue #355): a community owner who is not a platform admin cannot list users
-    to obtain an id, so username resolution gives them a reachable path. Both
-    routes funnel into the same :class:`MemberUserNotFoundError` when the user
-    does not exist, so a username that matches nobody is rejected exactly like an
-    unknown id — no existence differential to enumerate against.
+    The target is identified by *either* its user id or its exact username, since
+    a community owner who is not a platform admin cannot list users to obtain an
+    id. A username that matches nobody raises the same
+    :class:`MemberUserNotFoundError` as an unknown id.
 
     The user is checked, and held against account deletion, in the transaction
-    that inserts the membership (issue #3856): a deletion either committed first,
+    that inserts the membership: a deletion either committed first,
     and the user is not found, or waits for this commit and cascades the
     membership. A check outside it would let a deletion commit in between and
     the insert violate its foreign key.
@@ -165,7 +141,7 @@ class AddMember:
         )
         async with self.uow:
             # First, before any other lock: the user is held against account
-            # deletion until this commits (issue #3856).
+            # deletion until this commits.
             if not await self.uow.users.lock_and_check_exists(user_id):
                 raise MemberUserNotFoundError(str(user_id.value))
             await self.uow.memberships.add(membership)
@@ -189,7 +165,7 @@ class RemoveMember:
         async with self.uow:
             # The community row, then the membership, before the last-owner
             # guard's locks and the cascade's: the permission ceiling's lock
-            # order (#3241, #4021). A community deletion makes the removal wait
+            # order. A community deletion makes the removal wait
             # at the first, and a conferral or a role change holding the
             # membership at the second; neither waits for anything the removal
             # holds by then.
@@ -204,10 +180,10 @@ class RemoveMember:
 
             # membership_role and resource_grant rows both cascade from the
             # membership delete (DATABASE.md Section 10). A concurrent CreateGrant
-            # holds the membership FOR KEY SHARE until it commits (#3241), so the
+            # holds the membership FOR KEY SHARE until it commits, so the
             # lock above waits for it and this delete cascades its grant; one
             # that reaches the membership after that lock waits for this commit
-            # and finds it gone. The grant FK is the backstop (#3216).
+            # and finds it gone. The grant FK is the backstop.
             await self.uow.memberships.delete(membership.id)
             await self.uow.commit()
 
@@ -216,8 +192,7 @@ class RemoveMember:
 class ListMembers:
     """List the community's members with username and roles (member:read).
 
-    Usernames are resolved through the :class:`UserDirectory` seam in one batch
-    lookup for all members (issue #78), never one lookup per member.
+    Usernames are resolved through :class:`UserDirectory` in one batch lookup.
     """
 
     uow: UnitOfWork
@@ -275,10 +250,10 @@ class SetMemberRoles:
       could be assigned, leaking permissions across the isolation boundary
       (FR-AUTHZ-4). A role absent from this community is reported as not-found,
       giving no signal about other communities' roles.
-    - The permissions of the roles assigned are held to the actor's ceiling
-      (issue #1595); those of the roles the member keeps or loses are not.
+    - The permissions of the roles assigned are held to the actor's ceiling;
+      those of the roles the member keeps or loses are not.
     - A change that assigns a role is refused unless the actor still holds
-      ``role:manage`` under the ceiling's locks (#3245). One that only
+      ``role:manage`` under the ceiling's locks. One that only
       unassigns confers nothing, and relies on the route's admission.
     - Unassigning the preset Owner role enforces the last-Owner invariant, so a
       caller cannot orphan the community by stripping Owner from its sole holder.
@@ -289,7 +264,7 @@ class SetMemberRoles:
     ``role_ids`` is left alone whatever was expected, so a request sent again
     after its answer was lost succeeds.
 
-    The recipient is held against account deletion first (issue #3217): assigning
+    The recipient is held against account deletion first: assigning
     the preset Owner role confers ownership, which a deletion committed after it
     would cascade away. Every change takes the hold, not only one that assigns
     the Owner role: the roles are read only later, under the ceiling's locks, and
@@ -314,8 +289,8 @@ class SetMemberRoles:
             # this commit and then refuses an Owner.
             if not await self.uow.users.lock_and_check_exists(user_id):
                 raise MembershipNotFoundError(str(user_id.value))
-            # The community (#4021), then the recipient's membership and the
-            # actor's (the ceiling's): the ceiling's lock order (#3241). The
+            # The community, then the recipient's membership and the
+            # actor's (the ceiling's): the ceiling's lock order. The
             # recipient's is locked for update, so another change of the same
             # member waits here and then reads the set this one wrote.
             await hold_community(self.uow, community_id)

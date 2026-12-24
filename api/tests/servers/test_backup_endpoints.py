@@ -400,9 +400,6 @@ def _url(community: uuid.UUID, server: uuid.UUID, suffix: str = "") -> str:
     return f"/api/communities/{community}/servers/{server}/backups{suffix}"
 
 
-# --- two-layer gate --------------------------------------------------------
-
-
 def test_non_member_gets_404_on_create() -> None:
     app = _app(member=False, allow=True, create=_FakeUseCase())
     client = _client(app)
@@ -424,9 +421,6 @@ def test_member_without_permission_gets_403_on_delete() -> None:
     assert resp.status_code == 403
 
 
-# --- create ----------------------------------------------------------------
-
-
 def test_create_returns_201_and_passes_actor() -> None:
     server = ServerId(uuid.uuid4())
     use_case = _FakeUseCase(result=_backup(server))
@@ -437,7 +431,7 @@ def test_create_returns_201_and_passes_actor() -> None:
     assert resp.status_code == 201
     body = resp.json()
     assert body["source"] == "manual"
-    # The backup's health is surfaced in the create response (issue #742).
+    # The backup's health is surfaced in the create response.
     assert body["health"] == "healthy"
     # The authorized actor is forwarded as created_by, and source is MANUAL.
     assert use_case.calls[0]["source"] is BackupSource.MANUAL
@@ -479,9 +473,8 @@ def test_create_worker_unavailable_is_503() -> None:
 
 
 def test_create_storage_unavailable_is_503_with_reason() -> None:
-    # The object store was down mid-archive (issue #2378): a transient backend
-    # fault, so 503 storage_unavailable — not a generic 500 — telling the client
-    # to retry and keeping genuine 500s meaningful in monitoring.
+    # The object store was down mid-archive: a transient backend fault, so 503
+    # storage_unavailable, not a generic 500.
     use_case = _FakeUseCase(error=BackupStorageUnavailableError("x"))
     recorder = RecordingAuditRecorder()
     app = _app(member=True, allow=True, create=use_case, recorder=recorder)
@@ -498,7 +491,7 @@ def test_create_storage_unavailable_is_503_with_reason() -> None:
 
 
 def test_create_that_lost_the_lifecycle_lock_is_503_and_audited() -> None:
-    # The lock was lost before the backup row's commit (issue #3927): nothing
+    # The lock was lost before the backup row's commit: nothing
     # was created, and the create is audited like its other transient failures.
     use_case = _FakeUseCase(error=LifecycleLockLostError("x"))
     recorder = RecordingAuditRecorder()
@@ -518,8 +511,7 @@ def test_create_dispatch_failure_keeps_the_sanitized_reason() -> None:
     # flight (proto/contract/command_error_contract.json, SnapshotTrigger /
     # command_in_flight). command_dispatch.py sanitizes that to ``worker_busy``;
     # the edge must pass it through instead of flattening it to the catch-all,
-    # so the client can tell a retryable contention apart from a real failure
-    # (issue #2436).
+    # so the client can tell a retryable contention apart from a real failure.
     use_case = _FakeUseCase(error=CommandDispatchError("busy", reason="worker_busy"))
     recorder = RecordingAuditRecorder()
     app = _app(member=True, allow=True, create=use_case, recorder=recorder)
@@ -536,7 +528,7 @@ def test_create_unavailable_dispatch_failure_is_503() -> None:
     # The create snapshots only a server observed running, whose Worker takes the
     # running path and asks no leftover guard. A stale observed state can still
     # send it to the stopped-id path, which the Worker refuses UNAVAILABLE while a
-    # leftover container may be running against the working set (issue #3678).
+    # leftover container may be running against the working set.
     # That is the transient ``worker_unavailable``, rendered 503 like a Worker
     # that did not answer.
     use_case = _FakeUseCase(
@@ -553,7 +545,7 @@ def test_create_unavailable_dispatch_failure_is_503() -> None:
 
 def test_create_unclassified_dispatch_failure_is_command_failed() -> None:
     # A dispatch failure the Worker did not classify (no sanitized reason) keeps
-    # the catch-all so the reason stays a closed set (issue #2436).
+    # the catch-all so the reason stays a closed set.
     use_case = _FakeUseCase(error=CommandDispatchError("boom"))
     app = _app(member=True, allow=True, create=use_case)
     client = _client(app)
@@ -564,7 +556,7 @@ def test_create_unclassified_dispatch_failure_is_command_failed() -> None:
 
 def test_create_of_a_working_set_too_large_to_archive_is_409() -> None:
     # The working set's archive would be past the decompressed-size cap restore
-    # and the upload gate hold a backup to (issue #3859): nothing was written,
+    # and the upload gate hold a backup to: nothing was written,
     # and the same create succeeds once the working set is smaller.
     use_case = _FakeUseCase(error=BackupTooLargeError("x"))
     recorder = RecordingAuditRecorder()
@@ -579,9 +571,9 @@ def test_create_of_a_working_set_too_large_to_archive_is_409() -> None:
 
 
 def test_create_corrupt_working_set_is_500_with_reason() -> None:
-    # The integrity gate (#739) refused to archive a structurally corrupt working
-    # set: a server-side data fault, surfaced as a 500 with a machine-readable
-    # reason, not a 4xx client error.
+    # The integrity gate refused to archive a structurally corrupt working set: a
+    # server-side data fault, surfaced as a 500 with a machine-readable reason, not a
+    # 4xx client error.
     use_case = _FakeUseCase(error=BackupCorruptError("x", corrupt_count=3))
     recorder = RecordingAuditRecorder()
     app = _app(member=True, allow=True, create=use_case, recorder=recorder)
@@ -596,9 +588,6 @@ def test_create_corrupt_working_set_is_500_with_reason() -> None:
     assert recorder.events[0].target_type == ops.TARGET_SERVER
 
 
-# --- list ------------------------------------------------------------------
-
-
 def test_list_returns_backups() -> None:
     server = ServerId(uuid.uuid4())
     backup = _backup(server)
@@ -611,16 +600,16 @@ def test_list_returns_backups() -> None:
     assert resp.status_code == 200
     backups = resp.json()["backups"]
     assert len(backups) == 1
-    # The list response carries each backup's health (issue #742).
+    # The list response carries each backup's health.
     assert backups[0]["health"] == "healthy"
-    # The author's resolved username is surfaced (issue #688); the raw id stays.
+    # The author's resolved username is surfaced; the raw id stays.
     assert backups[0]["created_by_username"] == "alice"
     assert backups[0]["created_by"] == str(backup.created_by)
 
 
 def test_list_unresolved_author_username_is_null() -> None:
     # A deleted or null author does not resolve: the username is null and the
-    # client falls back to the raw id (issue #688).
+    # client falls back to the raw id.
     server = ServerId(uuid.uuid4())
     backup = _backup(server)
     use_case = _FakeUseCase(
@@ -643,17 +632,13 @@ def test_list_unknown_server_is_404() -> None:
 
 def test_list_storage_unavailable_is_503_with_reason() -> None:
     # The listing's lazy size backfill probes the store, so an outage decides this
-    # route's status too: the same 503 storage_unavailable as the five sibling
-    # backup routes (#2378), rather than a 200 with null sizes (issue #2405).
+    # route's status too, rather than a 200 with null sizes.
     use_case = _FakeUseCase(error=BackupStorageUnavailableError("x"))
     app = _app(member=True, allow=True, list_=use_case)
     client = _client(app)
     resp = client.get(_url(uuid.uuid4(), uuid.uuid4()))
     assert resp.status_code == 503
     assert resp.json()["reason"] == "storage_unavailable"
-
-
-# --- restore ---------------------------------------------------------------
 
 
 def test_restore_running_is_409() -> None:
@@ -684,8 +669,8 @@ def test_a_held_or_partly_deleted_server_is_409_and_denied_on_restore(
     error: type[Exception], reason: str
 ) -> None:
     # At rest, but the stop still holds its Worker for the final snapshot, which
-    # would publish over the restore (issue #3998); or its delete got past its
-    # prune (issue #4813). Both are audited as refusals (issue #5031).
+    # would publish over the restore; or its delete got past its
+    # prune. Both are audited as refusals.
     use_case = _FakeUseCase(error=error("x"))
     recorder = RecordingAuditRecorder()
     app = _app(member=True, allow=True, restore=use_case, recorder=recorder)
@@ -703,7 +688,7 @@ def test_a_held_or_partly_deleted_server_is_409_and_denied_on_create(
     error: type[Exception], reason: str
 ) -> None:
     # An archive taken now would lack the final snapshot still in flight, or
-    # would be of a server only a retried delete can clear (issue #5031).
+    # would be of a server only a retried delete can clear.
     use_case = _FakeUseCase(error=error("x"))
     recorder = RecordingAuditRecorder()
     app = _app(member=True, allow=True, create=use_case, recorder=recorder)
@@ -740,9 +725,8 @@ def test_restore_at_rest_is_204() -> None:
 
 
 def test_restore_corrupt_without_force_is_500_with_reason() -> None:
-    # The restore gate (#743) refused a corrupt backup without force: a server-side
-    # data fault surfaced as a 500 with a machine-readable reason, matching the
-    # create-direction gate (#749).
+    # The restore gate refused a corrupt backup without force: a server-side data fault,
+    # surfaced as a 500 with a machine-readable reason, as on create.
     use_case = _FakeUseCase(error=BackupCorruptError("x", corrupt_count=3))
     recorder = RecordingAuditRecorder()
     app = _app(member=True, allow=True, restore=use_case, recorder=recorder)
@@ -757,7 +741,7 @@ def test_restore_corrupt_without_force_is_500_with_reason() -> None:
 
 
 def test_restore_unreadable_backup_is_409_with_reason() -> None:
-    # The backup's archive could not be read back (issue #2374): nothing can be
+    # The backup's archive could not be read back: nothing can be
     # restored from it, override or not, so the restore is refused as a conflict
     # with the backup's recorded state rather than attempted.
     use_case = _FakeUseCase(error=BackupUnreadableError("x"))
@@ -769,7 +753,7 @@ def test_restore_unreadable_backup_is_409_with_reason() -> None:
     )
     assert resp.status_code == 409
     assert resp.json()["reason"] == "backup_unreadable"
-    # Only a server.properties past 4 MiB is named (issue #5065).
+    # Only a server.properties past 4 MiB is named.
     assert "detail" not in resp.json()
     assert [e.operation for e in recorder.events] == [ops.BACKUP_RESTORE]
     assert recorder.events[0].outcome is Outcome.DENIED
@@ -777,7 +761,7 @@ def test_restore_unreadable_backup_is_409_with_reason() -> None:
 
 
 def test_restore_storage_unavailable_is_503_with_reason() -> None:
-    # The store could not serve the archive back (issue #2378): a transient
+    # The store could not serve the archive back: a transient
     # backend fault, 503 storage_unavailable rather than a generic 500.
     use_case = _FakeUseCase(error=BackupStorageUnavailableError("x"))
     recorder = RecordingAuditRecorder()
@@ -792,7 +776,7 @@ def test_restore_storage_unavailable_is_503_with_reason() -> None:
 
 
 def _incomplete(cause: Exception, forced_corrupt_count: int = 0) -> Exception:
-    # What the use case raises when a step after the publish failed (#3269).
+    # What the use case raises when a step after the publish failed.
     return BackupRestoreIncompleteError(
         "x", cause=cause, forced_corrupt_count=forced_corrupt_count
     )
@@ -800,7 +784,7 @@ def _incomplete(cause: Exception, forced_corrupt_count: int = 0) -> Exception:
 
 def test_restore_seed_failure_is_503_with_reason() -> None:
     # The archive published but re-applying the platform-managed
-    # server.properties keys afterwards failed (issue #2621): the working set is
+    # server.properties keys afterwards failed: the working set is
     # restored yet not fully seeded, so 503 seed_failed (the create / port-PATCH
     # posture) tells the caller to retry rather than reporting a clean restore
     # over a file that binds a stale port.
@@ -818,7 +802,7 @@ def test_restore_seed_failure_is_503_with_reason() -> None:
 
 def test_restore_incomplete_plugin_reconcile_is_503_with_reason() -> None:
     # The archive published but the restored plugin directory could not be read,
-    # so the plugin rows were left as they were (issue #3221). Same posture as the
+    # so the plugin rows were left as they were. Same posture as the
     # seed failure above: a 503 the caller retries, never a 204 claiming the rows
     # describe the restored working set.
     use_case = _FakeUseCase(error=_incomplete(PluginReconcileIncompleteError("x")))
@@ -838,8 +822,7 @@ def test_restore_incomplete_plugin_reconcile_is_503_with_reason() -> None:
     [
         (WorkingSetSeedFailedError("x"), 503, "seed_failed"),
         (PluginReconcileIncompleteError("x"), 503, "plugin_reconcile_incomplete"),
-        # A restored Geyser that finds no Bedrock port: the install routes'
-        # answers (issue #4823).
+        # A restored Geyser that finds no Bedrock port: the install routes' answers.
         (PortRangeExhaustedError("x"), 503, "bedrock_port_range_exhausted"),
         (PortAlreadyTakenError("uq_server_bedrock_port"), 409, "bedrock_port_taken"),
         # Any other failure after the publish is still the unmapped 500.
@@ -849,8 +832,8 @@ def test_restore_incomplete_plugin_reconcile_is_503_with_reason() -> None:
 def test_forced_corrupt_restore_failing_after_publication_records_force_restore(
     cause: Exception, status: int, reason: str
 ) -> None:
-    # A forced corrupt backup was published before the follow-up step failed
-    # (issue #3269): who force-published it is recorded under the distinct
+    # A forced corrupt backup was published before the follow-up step failed:
+    # who force-published it is recorded under the distinct
     # backup:force_restore operation, with the failed request's ERROR outcome,
     # not as a routine backup:restore.
     use_case = _FakeUseCase(error=_incomplete(cause, forced_corrupt_count=2))
@@ -867,7 +850,7 @@ def test_forced_corrupt_restore_failing_after_publication_records_force_restore(
     assert recorder.events[0].target_type == ops.TARGET_BACKUP
 
 
-# The same identity through the real use case behind the route (issue #3269): a
+# The same identity through the real use case behind the route: a
 # failure injected at each step after a forced corrupt publish.
 
 _FORCED_CORRUPT_COUNT = 2
@@ -965,7 +948,7 @@ def _corrupt_fake_archive() -> FakeBackupArchiveStore:
 def test_a_restore_refused_for_a_large_server_properties_says_why(
     backend: str, tmp_path: Path
 ) -> None:
-    # A root server.properties past 4 MiB (issue #5065), which the platform's own
+    # A root server.properties past 4 MiB, which the platform's own
     # backup holds when the server wrote one: the 409 names the file and the cap,
     # while the working set and the recorded verdict are any unreadable backup's.
     community_id, server_id = uuid.uuid4(), uuid.uuid4()
@@ -1057,7 +1040,7 @@ def _at_4_mib_with_keys(password_length: int) -> bytes:
 def _at_4_mib_after_a_start() -> bytes:
     """A server.properties holding the platform keys of a server on port 25565,
     which its first start leaves at 4 MiB: it writes the same lines, 109 bytes,
-    before and after the file's other lines (issue #5050)."""
+    before and after the file's other lines."""
 
     keys = (
         b"server-port=25565\nenable-rcon=true\nrcon.port=25575\nrcon.password="
@@ -1076,10 +1059,10 @@ def _at_4_mib_after_a_start() -> bytes:
 def test_a_restore_the_platform_keys_would_take_past_4_mib_is_refused(
     backend: str, properties: bytes, tmp_path: Path
 ) -> None:
-    # A root server.properties of 4 MiB, which a backup may hold (issue
-    # #5065), grows past it once the restore re-applies the platform keys
-    # (issue #5115), or once the first start writes its port and RCON lines
-    # before and after the file's other lines (issues #4769, #5050), and the
+    # A root server.properties of 4 MiB, which a backup may hold,
+    # grows past it once the restore re-applies the platform keys,
+    # or once the first start writes its port and RCON lines
+    # before and after the file's other lines, and the
     # Worker would refuse to start the server. Refused before the publish, so
     # the working set is the prior one. The cause is this server's keys, not
     # the archive, so the backup is not marked.
@@ -1101,7 +1084,7 @@ def test_a_restore_whose_server_properties_a_start_leaves_at_4_mib_publishes_it(
 ) -> None:
     # A file that already carries this server's keys, with a password as long
     # as the one the first start writes, is left as it is by the re-apply, and
-    # at 4 MiB by that start, so it restores (issues #5115, #4769, #5050).
+    # at 4 MiB by that start, so it restores.
     properties = _at_4_mib_after_a_start()
 
     resp, health, live = _restore_properties_through_the_route(
@@ -1169,7 +1152,7 @@ def test_a_lock_release_failure_after_the_publish_keeps_the_restore_audit(
     corrupt: bool, fail_properties: bool, status: int, operation: str
 ) -> None:
     # The lifecycle lock is released after the post-publish steps; a release
-    # that fails is still a failure after the publish (issue #3269), so it must
+    # that fails is still a failure after the publish, so it must
     # neither escape unaudited nor replace the step failure that preceded it.
     if corrupt:
         archive = _corrupt_fake_archive()
@@ -1253,7 +1236,7 @@ def _object_store_with_a_corrupt_backup(
 
 def test_a_post_publish_cleanup_outage_still_records_the_force_restore() -> None:
     # On the object backend the restore flips the pointer, then reclaims the
-    # staging and superseded prefixes (issue #3269). An outage in that cleanup
+    # staging and superseded prefixes. An outage in that cleanup
     # comes after the corrupt bytes are live: it is not a failed restore, so the
     # route answers 204 and audits the force-restore that published, and the
     # leftovers wait for the storage sweep.
@@ -1301,7 +1284,7 @@ def test_a_restore_spool_left_behind_still_records_the_force_restore(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     # The object restore removes its local archive spool last, after the flip and
-    # the generation bump (issue #3269). A removal that fails then cannot undo
+    # the generation bump. A removal that fails then cannot undo
     # the publish: the route answers 204 and audits the force-restore, and the
     # leaked spool is logged.
     community_id, server_id = uuid.uuid4(), uuid.uuid4()
@@ -1345,7 +1328,7 @@ def test_a_spool_fault_in_an_object_restore_is_503_storage_unavailable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # The local disk faults as the spooled archive is opened for extraction, so
-    # after the spool was created and written (issue #4226): the same transient
+    # after the spool was created and written: the same transient
     # 503 as a fault creating it.
     community_id, server_id = uuid.uuid4(), uuid.uuid4()
     storage, _, storage_ref, _ = _object_store_with_a_corrupt_backup(
@@ -1382,7 +1365,7 @@ def _store_failing_its_restore(
 ) -> tuple[Storage, str]:
     """A real store over a healthy live world, whose restore of a backup fails.
 
-    ``fault`` picks where (issue #3564): ``"generation"`` fails the generation
+    ``fault`` picks where: ``"generation"`` fails the generation
     write, before the flip; ``"after_flip"`` fails the restore once ``current``
     names the restored world (on fs the directory fsync, on object a pointer
     write whose response is lost). That fault fires once, so the steps after the
@@ -1528,7 +1511,7 @@ def _store_failing_its_restore(
     return storage, storage_ref
 
 
-# 21 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 21 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(21 * 10 + 30)
 @pytest.mark.parametrize(
     ("backend", "corrupt", "operation"),
@@ -1546,7 +1529,7 @@ def test_a_store_failure_after_the_restore_flip_keeps_the_restore_identity(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The store published the backup, then its restore failed (issue #3564).
+    # The store published the backup, then its restore failed.
     # The restored world is live, so the restore finishes like any published
     # one: a forced corrupt backup is quarantined, the platform properties are
     # re-applied, the route audits the force-restore it was, and the 503 says
@@ -1584,7 +1567,7 @@ def test_a_store_failure_after_the_restore_flip_keeps_the_restore_identity(
     assert b"enable-rcon=" in live["server.properties"]
 
 
-# 21 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 21 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(21 * 10 + 30)
 @pytest.mark.parametrize(
     ("fault", "reason"),
@@ -1597,7 +1580,7 @@ def test_an_fs_restore_whose_replace_applied_and_raised_finishes_as_published(
     fault: str, reason: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The replace of ``current`` renamed and still raised, as rename(2) can on
-    # NFS (issue #3564). One read of the link decides: it names the restored
+    # NFS. One read of the link decides: it names the restored
     # snapshot, so the restore published; or it fails, so whether it published
     # is unknown. Either way the forced corrupt backup is quarantined, the
     # properties are re-applied and the force-restore is audited.
@@ -1632,7 +1615,7 @@ def test_an_fs_restore_whose_replace_applied_and_raised_finishes_as_published(
     assert b"enable-rcon=" in live["server.properties"]
 
 
-# 21 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 21 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(21 * 10 + 30)
 @pytest.mark.parametrize(
     ("fault", "corrupt", "reason"),
@@ -1651,7 +1634,7 @@ def test_an_fs_restore_whose_staging_cannot_be_removed_keeps_its_outcome(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # The fs restore failed after (or while) flipping ``current``, and removing
-    # its staging then failed too (issue #3564): the path probe before the
+    # its staging then failed too: the path probe before the
     # removal can raise EIO on a failing mount. The cleanup is best-effort, so
     # the restore's own outcome still crosses the seam: the published (or
     # possibly published) backup is quarantined when corrupt, the properties
@@ -1691,13 +1674,13 @@ def test_an_fs_restore_whose_staging_cannot_be_removed_keeps_its_outcome(
     assert b"enable-rcon=" in live["server.properties"]
 
 
-# 22 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 22 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(22 * 10 + 30)
 def test_an_fs_restore_whose_superseded_snapshot_cannot_be_removed_succeeds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The fs restore published, then removing the snapshot it superseded failed
-    # (issue #3564). That reclaim is best-effort, so the restore still succeeds:
+    # The fs restore published, then removing the snapshot it superseded failed.
+    # That reclaim is best-effort, so the restore still succeeds:
     # 204, the force-restore audited as a success, the backup quarantined and
     # the properties re-applied. The sweep reclaims the leftover later.
     community_id, server_id = uuid.uuid4(), uuid.uuid4()
@@ -1731,12 +1714,12 @@ def test_an_fs_restore_whose_superseded_snapshot_cannot_be_removed_succeeds(
     assert b"enable-rcon=" in live["server.properties"]
 
 
-# 17 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 17 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(17 * 10 + 30)
 def test_an_fs_restore_whose_replace_raised_unapplied_publishes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The replace of ``current`` raised without renaming (issue #3564): the read
+    # The replace of ``current`` raised without renaming: the read
     # of the link names the prior snapshot, so nothing was published. The
     # outage answers as one, the restore is audited as failed, the backup is
     # left as it was and the prior world stays live.
@@ -1771,13 +1754,13 @@ def test_an_fs_restore_whose_replace_raised_unapplied_publishes_nothing(
     assert live == {"world/region/r.0.0.mca": healthy_region_bytes()}
 
 
-# 21 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 21 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(21 * 10 + 30)
 def test_an_fs_restore_whose_flip_cannot_be_reread_finishes_as_published(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The fs restore flipped ``current``, then the directory fsync failed and so
-    # did the next read of the ``current`` link (issue #3564). The flip returned,
+    # did the next read of the ``current`` link. The flip returned,
     # so the restore published whatever a later read says: the forced corrupt
     # backup is quarantined, the properties are re-applied, the route audits the
     # force-restore, and the 503 says the restore did not complete.
@@ -1822,7 +1805,7 @@ def test_an_fs_restore_whose_flip_cannot_be_reread_finishes_as_published(
 def test_an_object_restore_that_may_have_published_finishes_as_published(
     fault: str, reason: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The pointer write landed and lost its response (issue #3564), and then the
+    # The pointer write landed and lost its response, and then the
     # staging cleanup failed, or no read could confirm the pointer. Neither may
     # turn the restore into one that published nothing: the forced corrupt
     # backup is quarantined, the platform properties are re-applied, the route
@@ -1858,14 +1841,14 @@ def test_an_object_restore_that_may_have_published_finishes_as_published(
     assert b"enable-rcon=" in live["server.properties"]
 
 
-# 17 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 17 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(17 * 10 + 30)
 @pytest.mark.parametrize("backend", ["fs", "object"])
 def test_a_step_failing_after_a_partial_publication_is_the_answer(
     backend: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The store failed after its flip and the properties re-apply then failed
-    # too (issue #3564): the step's failure is the answer, as after any publish,
+    # too: the step's failure is the answer, as after any publish,
     # and the forced corrupt backup is still quarantined and audited as forced.
     community_id, server_id = uuid.uuid4(), uuid.uuid4()
     storage, storage_ref = _store_failing_its_restore(
@@ -1895,13 +1878,13 @@ def test_a_step_failing_after_a_partial_publication_is_the_answer(
     assert persisted.health is BackupHealth.QUARANTINED
 
 
-# 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(14 * 10 + 30)
 @pytest.mark.parametrize("backend", ["fs", "object"])
 def test_a_failed_restore_generation_write_publishes_nothing(
     backend: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The generation is written before the flip (issue #3564), so a store
+    # The generation is written before the flip, so a store
     # failure there publishes nothing: the forced corrupt backup is not live and
     # the route audits the restore that failed.
     community_id, server_id = uuid.uuid4(), uuid.uuid4()
@@ -1945,13 +1928,10 @@ def test_restore_with_force_query_param_passes_force_true() -> None:
     assert resp.status_code == 204
     assert use_case.calls[0]["force"] is True
     # The deliberate corrupt restore records the distinct backup:force_restore
-    # SUCCESS (issue #743), not a routine backup:restore.
+    # SUCCESS, not a routine backup:restore.
     assert [e.operation for e in recorder.events] == [ops.BACKUP_FORCE_RESTORE]
     assert recorder.events[0].outcome is Outcome.SUCCESS
     assert recorder.events[0].target_type == ops.TARGET_BACKUP
-
-
-# --- delete ----------------------------------------------------------------
 
 
 def test_delete_is_204() -> None:
@@ -1968,9 +1948,8 @@ def test_delete_is_204() -> None:
 
 
 def test_delete_storage_unavailable_is_503_with_reason() -> None:
-    # The archive delete drives an object-store delete; an outage there is the same
-    # transient backend fault as on create/restore (issue #2378), so one outage
-    # produces one status across every backup route.
+    # The archive delete drives an object-store delete, so an outage there answers as it
+    # does on create and restore.
     use_case = _FakeUseCase(error=BackupStorageUnavailableError("x"))
     app = _app(member=True, allow=True, delete=use_case)
     client = _client(app)
@@ -1987,30 +1966,26 @@ def test_delete_unknown_backup_is_404() -> None:
     assert resp.status_code == 404
 
 
-# --- download (issue #281) -------------------------------------------------
-
 _ARCHIVE = b"archive-bytes"
 
 
 class _FakeDownload:
     """A download use case over fixed archive bytes, ranged like the real one.
 
-    The three methods satisfy :class:`_DownloadUseCase`, checked by mypy alongside
-    the real use case. The backup row is resolved once by :meth:`resolve` and
-    carried (opaque here) into :meth:`archive_size` and :meth:`archive_stream`
-    (issue #2456).
+    The three methods satisfy :class:`_DownloadUseCase`, checked by mypy alongside the
+    real use case. The backup row is resolved once by :meth:`resolve` and carried
+    (opaque here) into :meth:`archive_size` and :meth:`archive_stream`.
 
-    A fresh stream per call (an async generator is exhausted by its first
-    consumer, and one test fetches the same archive twice). ``declared``
-    overstates the size so a test can model the archive vanishing under an open
-    stream (issue #2318); ``mid_stream_error`` raises after the first chunk for
-    the other half of that race. ``error`` fails the size read.
+    A fresh stream per call (an async generator is exhausted by its first consumer, and
+    one test fetches the same archive twice). ``declared`` overstates the size so a test
+    can model the archive vanishing under an open stream; ``mid_stream_error`` raises
+    after the first chunk for the other half of that race. ``error`` fails the size
+    read.
 
-    ``open_error`` is the delete-after-the-size-probe race and is the shape the
-    real store has (issues #2415, #2456): both backends locate the archive on the
-    stream's FIRST iteration, and the row is no longer re-loaded at the stream, so
-    a delete landing after the size probe fails there — never at the
-    ``archive_stream`` call, which now only constructs the stream.
+    ``open_error`` is a delete after the size probe, in the shape the real store has:
+    both backends locate the archive on the stream's FIRST iteration, so the delete
+    fails there and not at the ``archive_stream`` call, which only constructs the
+    stream.
     """
 
     def __init__(
@@ -2028,8 +2003,8 @@ class _FakeDownload:
         self._error = error
         self._open_error = open_error
         self._mid_stream_error = mid_stream_error
-        # Every byte_range the edge asked for, so a test can prove the range
-        # reached the store rather than being sliced off a full stream (#2372).
+        # Every byte_range the edge asked for, so a test can prove the range reached the
+        # store rather than being sliced off a full stream.
         self.ranges: list[tuple[int, int] | None] = []
 
     async def resolve(
@@ -2040,7 +2015,7 @@ class _FakeDownload:
         backup_id: BackupId,
     ) -> Backup:
         # The single row load; the backup it returns is ignored by the two methods
-        # below, which read fixed bytes (issue #2456).
+        # below, which read fixed bytes.
         return _backup(server_id)
 
     async def archive_size(
@@ -2113,7 +2088,7 @@ def test_download_without_credentials_is_401() -> None:
 
 def test_download_storage_unavailable_is_503_with_reason() -> None:
     # The size probe runs BEFORE any byte is on the wire, so a store outage there
-    # can still choose the status (issue #2378): 503 storage_unavailable, not a
+    # can still choose the status: 503 storage_unavailable, not a
     # generic 500. An outage that only strikes mid-stream cannot — the status is
     # already committed — and stays a truncated body.
     app = _app(
@@ -2136,19 +2111,19 @@ def test_download_streams_archive_with_disposition() -> None:
     assert resp.headers["content-type"] == "application/gzip"
     assert "attachment" in resp.headers["content-disposition"]
     assert ".tar.gz" in resp.headers["content-disposition"]
-    # An ordinary download carries no body, and its response is left alone by
-    # the early-answer policy (issue #3365).
+    # An ordinary download carries no body, and its response is left alone by the
+    # early-answer policy.
     assert "connection" not in resp.headers
 
 
 @pytest.mark.parametrize(
     "framing", [{"Content-Length": "1024"}, {"Transfer-Encoding": "chunked"}]
 )
-def test_download_of_a_request_carrying_a_body_still_streams_whole(
+def test_download_of_a_request_carrying_a_body_is_refused(
     framing: dict[str, str],
 ) -> None:
-    # A GET may carry a body nobody reads; the early-answer policy (issue #3365)
-    # then closes the connection, and must not cost the download a byte.
+    # No route reads a GET's body, but the streaming download would read and
+    # drop it while it streams; it is refused before the route runs.
     app = _app(member=True, allow=True, download=_FakeDownload(b"archive-bytes"))
     client = _client(app)
     resp = client.request(
@@ -2157,12 +2132,13 @@ def test_download_of_a_request_carrying_a_body_still_streams_whole(
         headers={**_bearer(), **framing},
         content=iter([b"x" * 1024]),
     )
-    assert resp.status_code == 200
-    assert resp.content == b"archive-bytes"
+    assert resp.status_code == 413
+    assert resp.json()["reason"] == "request_too_large"
+    assert resp.headers["connection"] == "close"
 
 
 def test_download_declares_content_length_matching_streamed_bytes() -> None:
-    # The load-bearing invariant (issue #2312): a declared length that disagrees
+    # The load-bearing invariant: a declared length that disagrees
     # with the streamed byte count corrupts or hangs the response over HTTP/2.
     chunks = [b"first-chunk", b"second-chunk", b"third"]
     recorder = RecordingAuditRecorder()
@@ -2184,11 +2160,9 @@ def test_download_declares_content_length_matching_streamed_bytes() -> None:
 
 
 def test_download_aborts_when_stream_ends_short_of_declared_length() -> None:
-    # A concurrent DeleteBackup (or the retention prune) can remove the archive
-    # under an open stream (issue #2318), leaving the body short of the declared
-    # Content-Length. A real server (uvicorn + h11) already rejects that at the
-    # wire; counting the bytes names the mismatch here instead, so the invariant
-    # holds without depending on the ASGI server to notice.
+    # A concurrent DeleteBackup (or the retention prune) can remove the archive under an
+    # open stream, leaving the body short of the declared Content-Length. Counting the
+    # bytes names the mismatch here, without depending on the ASGI server to notice.
     download = _FakeDownload(chunks=[b"first-chunk", b"second-chunk"], declared=1024)
     app = _app(member=True, allow=True, download=download)
     client = _client(app)
@@ -2197,7 +2171,7 @@ def test_download_aborts_when_stream_ends_short_of_declared_length() -> None:
 
 
 def test_download_aborts_when_archive_disappears_mid_stream() -> None:
-    # The other half of the same race (issue #2318): the archive is removed while
+    # The other half of the same race: the archive is removed while
     # the stream is open and the next read raises, which the store seam translates
     # to BackupNotFoundError. Headers are already on the wire, so there is no 404
     # to send — the response must abort rather than end quietly short.
@@ -2224,17 +2198,11 @@ def test_download_unknown_backup_is_404() -> None:
 def test_download_of_an_archive_deleted_before_the_first_read_is_404(
     header: str | None,
 ) -> None:
-    # A delete landing after the size probe but before the body, and the shape the
-    # real store actually has (issues #2415, #2456): both backends locate the
-    # archive on the stream's FIRST iteration, and the row is no longer re-loaded
-    # at the stream, so the delete surfaces there as the store's own miss.
-    # Starlette writes the status and Content-Length before it touches the body
-    # iterator, so that failure used to arrive as a 200 declaring a length the body
-    # could never deliver. The route begins the stream first, which puts the miss
-    # back where a status can still be chosen.
-    #
-    # The ranged path is the same window with a length derived from the same probe
-    # (issue #2382), so it is answered the same way.
+    # A delete landing after the size probe but before the body: both backends locate
+    # the archive on the stream's FIRST iteration, so the delete surfaces there as the
+    # store's own miss. Starlette writes the status and Content-Length before it touches
+    # the body iterator, so the route begins the stream first, while a status can still
+    # be chosen. The ranged path has the same window.
     recorder = RecordingAuditRecorder()
     download = _FakeDownload(open_error=BackupNotFoundError("x"), declared=1024)
     app = _app(member=True, allow=True, download=download, recorder=recorder)
@@ -2250,9 +2218,8 @@ def test_download_of_an_archive_deleted_before_the_first_read_is_404(
 
 
 def test_download_storage_outage_at_the_open_is_503() -> None:
-    # The open reaches the store too, and now runs before any byte is on the wire
-    # (issue #2415), so an outage that begins after the size probe can still
-    # choose the retryable status the probe's own outage answers with (#2378).
+    # The open reaches the store too, before any byte is on the wire, so an outage that
+    # begins after the size probe can still choose the retryable status.
     download = _FakeDownload(open_error=BackupStorageUnavailableError("x"))
     app = _app(member=True, allow=True, download=download)
     client = _client(app)
@@ -2260,8 +2227,6 @@ def test_download_storage_outage_at_the_open_is_503() -> None:
     assert resp.status_code == 503
     assert resp.json()["reason"] == "storage_unavailable"
 
-
-# --- resumable download: Range (issue #2372) -------------------------------
 
 # 26 bytes, so a range's boundaries are readable in a failure message.
 _RANGED = b"abcdefghijklmnopqrstuvwxyz"
@@ -2391,9 +2356,9 @@ def test_partial_download_is_audited_like_a_full_one() -> None:
 
 
 def test_partial_download_aborts_when_the_range_ends_short() -> None:
-    # The declared length of a 206 is the range's length, and the same
-    # short-body guard applies to it (issues #2312/#2318): the store returning
-    # fewer bytes than the range promised fails the response here.
+    # The declared length of a 206 is the range's length, and the same short-body guard
+    # applies to it: the store returning fewer bytes than the range promised fails the
+    # response here.
     download = _FakeDownload(chunks=[b"short"], declared=1024)
     app = _app(member=True, allow=True, download=download)
     client = _client(app)
@@ -2460,9 +2425,6 @@ def test_if_range_without_a_range_is_a_plain_full_download() -> None:
     assert download.ranges == [None, None, None]
 
 
-# --- download grants (issue #2313) -----------------------------------------
-
-
 def _grant_url(
     community: uuid.UUID, server: uuid.UUID, backup: uuid.UUID, *, subject: User
 ) -> str:
@@ -2508,9 +2470,9 @@ def test_download_grant_answers_what_the_download_would(
     case: str, expected: tuple[int, str]
 ) -> None:
     """The mint runs the download's own pre-flight, the row lookup and then the
-    archive's size, so a backup the download would refuse gets that refusal and
-    no grant (issue #4758). A grant for it would have the browser save the
-    download's problem+json under the archive's filename."""
+    archive's size, so a backup the download would refuse gets that refusal and no
+    grant. A grant for it would have the browser save the download's problem+json under
+    the archive's filename."""
 
     community, server = uuid.uuid4(), uuid.uuid4()
     servers = FakeServerRepository()
@@ -2556,7 +2518,7 @@ def test_download_grant_response_is_not_cached_and_reports_expiry() -> None:
 
 
 def test_minting_a_grant_records_no_audit_event() -> None:
-    # Bytes leave the system at redemption, not at issuance (issue #2313).
+    # Bytes leave the system at redemption, not at issuance.
     recorder = RecordingAuditRecorder()
     app = _app(member=True, allow=True, download=_FakeDownload(), recorder=recorder)
     client = _client(app)
@@ -2719,12 +2681,9 @@ def test_grant_for_a_deactivated_subject_is_rejected() -> None:
     assert resp.status_code == 401
 
 
-# --- the download cookie (issue #2373) -------------------------------------
-#
-# A grant lives 30 s but a multi-GB transfer does not, so the browser's retry of
-# an interrupted download re-presented an expired grant and got a 401. Redeeming
-# a grant now also mints an httpOnly cookie carrying the same resource-scoped
-# authority for longer, and the retry authenticates with that.
+# A grant lives 30 s but a multi-GB transfer does not. Redeeming a grant also mints an
+# httpOnly cookie carrying the same resource-scoped authority for longer, and the
+# browser's retry of an interrupted download authenticates with that.
 
 
 def _set_cookie_header(resp: httpx2.Response) -> str:
@@ -2783,8 +2742,8 @@ def test_grant_redemption_sets_a_path_scoped_httponly_cookie() -> None:
 
 
 def test_a_bearer_download_sets_no_cookie() -> None:
-    # A non-browser client never asked for one (the posture issue #372 set for the
-    # refresh cookie), and it already carries a credential that outlives the grant.
+    # A non-browser client never asked for one, and it already carries a credential that
+    # outlives the grant.
     app = _app(member=True, allow=True, download=_FakeDownload(_ARCHIVE))
     client = _client(app)
 
@@ -2812,8 +2771,8 @@ def test_expired_grant_download_is_retried_with_the_cookie() -> None:
 
 
 def test_expired_grant_ranged_retry_is_served_a_206_with_the_cookie() -> None:
-    # The retry a resume actually issues (issue #2372): a Range request, which the
-    # cookie has to authenticate exactly like a full one.
+    # The retry a resume actually issues: a Range request, which the cookie has to
+    # authenticate exactly like a full one.
     community, server, backup = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     app = _app(member=True, allow=True, download=_FakeDownload(_ARCHIVE))
     client = _client(app)
@@ -3090,8 +3049,8 @@ def test_a_download_with_no_credential_at_all_is_401_before_the_path_is_parsed()
     None
 ):
     # Reading the cookie must not pull the resource composition ahead of the
-    # no-credential 401: composing it parses the path ids, which would turn this
-    # into a 422 (issue #630's re-raise) instead of the 401 it has always been.
+    # no-credential 401: composing it parses the path ids, which would turn this into a
+    # 422.
     app = _app(member=True, allow=True, download=_FakeDownload())
     client = _client(app)
 
@@ -3104,8 +3063,8 @@ def test_a_download_with_no_credential_at_all_is_401_before_the_path_is_parsed()
 
 
 def test_cookie_omits_secure_when_configured_for_plain_http() -> None:
-    # The localhost-dev knob: with Secure set the browser stores nothing over
-    # plain HTTP and every resume silently reverts to the 401 this fixes.
+    # The localhost-dev knob: with Secure set the browser stores nothing over plain
+    # HTTP, and every resume after the grant expires is a 401.
     community, server, backup = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     app = _app(member=True, allow=True, download=_FakeDownload(_ARCHIVE))
     # Enter the client first: its lifespan startup stores app.state.settings.
@@ -3130,9 +3089,6 @@ def test_cookie_omits_secure_when_configured_for_plain_http() -> None:
     cookie = _set_cookie_header(resp)
     assert "Secure" not in cookie
     assert "HttpOnly" in cookie
-
-
-# --- Cache-Control on the served archive (issue #2491) ---------------------
 
 
 def test_backup_download_declares_no_store_under_every_credential() -> None:
@@ -3163,13 +3119,9 @@ def test_backup_download_declares_no_store_under_every_credential() -> None:
         assert resp.headers["cache-control"] == "no-store"
 
 
-# --- the HEAD probe (issue #2383) ------------------------------------------
-#
 # A resumable-download client asks HEAD first, to learn the size and whether
-# Accept-Ranges is offered, before deciding to issue a ranged GET. Per route and
-# per credential, like the Cache-Control section above: the gate is what a future
-# auth change could silently drop a route from, and it is shared by all three
-# transports.
+# Accept-Ranges is offered, before deciding to issue a ranged GET. Tested per route and
+# per credential.
 
 # The headers a probe exists to learn, all of which the GET declares.
 _PROBE_HEADERS = (
@@ -3207,10 +3159,8 @@ def test_backup_head_answers_the_gets_headers_under_every_credential() -> None:
 
 
 def test_backup_head_neither_opens_the_archive_nor_records_a_download() -> None:
-    # The load-bearing half of the probe (issue #2383): returning the right
-    # headers is easy, doing it without the work is the point. Opening the stream
-    # is what makes the store locate the archive — and, on the filesystem
-    # backend, hold a descriptor to it — for a caller that asked for no bytes.
+    # Opening the stream is what makes the store locate the archive, and on the
+    # filesystem backend hold a descriptor to it, for a caller that asked for no bytes.
     #
     # A probe is not a download either, so it records nothing: an audited HEAD
     # would inflate the backup:download count.
@@ -3277,9 +3227,8 @@ def _credential(
 def test_backup_head_is_answered_exactly_like_the_get(
     kind: str, member: bool, allow: bool, error: Exception | None, expected: int
 ) -> None:
-    # A HEAD that skipped or weakened a check would be a security defect, not a
-    # convenience gap. Every credential must be refused on the probe exactly
-    # where it is refused on the download.
+    # A HEAD that skipped or weakened a check would be a security defect: every
+    # credential is refused on the probe exactly where it is refused on the download.
     community, server, backup = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     app = _app(member=member, allow=allow, download=_FakeDownload(error=error))
     url, headers = _credential(kind, community, server, backup)
@@ -3298,9 +3247,6 @@ def test_backup_head_without_credentials_is_401() -> None:
     resp = client.head(_url(community, server, f"/{backup}/download"))
 
     assert resp.status_code == 401
-
-
-# --- upload (issue #281) ---------------------------------------------------
 
 
 def _multipart() -> dict[str, tuple[str, bytes, str]]:
@@ -3359,9 +3305,9 @@ def test_upload_invalid_archive_is_422() -> None:
 
 
 def test_upload_member_under_root_properties_is_422_platform_managed_path() -> None:
-    # A member that would stand a DIRECTORY at the root ``server.properties``
-    # path on restore (issue #2869) gets the SAME reason the files-API doors
-    # give, not the generic ``invalid_archive`` a non-tar body gets.
+    # A member that would stand a DIRECTORY at the root ``server.properties`` path on
+    # restore gets the same reason the files-API doors give, not the generic
+    # ``invalid_archive`` a non-tar body gets.
     use_case = _FakeUseCase(
         error=InvalidFilePathError(
             "server.properties/notes.txt", reason="platform_managed_path"
@@ -3383,8 +3329,7 @@ def test_upload_too_large_is_413() -> None:
 
 
 def test_upload_storage_unavailable_is_503_with_reason() -> None:
-    # The validated archive could not be written to the store (issue #2378):
-    # 503 storage_unavailable, so the client knows to retry the upload.
+    # The validated archive could not be written to the store.
     use_case = _FakeUseCase(error=BackupStorageUnavailableError("x"))
     app = _app(member=True, allow=True, upload=use_case)
     client = _client(app)
@@ -3393,12 +3338,9 @@ def test_upload_storage_unavailable_is_503_with_reason() -> None:
     assert resp.json()["reason"] == "storage_unavailable"
 
 
-# --- an upload's refusal is logged (issue #3365) ----------------------------
-#
-# A refusal on an upload route left only the server's access line. Each now
-# leaves one INFO line naming the route and the reason, and nothing the request
-# carried: the sentinel rides in the filename, the query string and, for the
-# 422, a member name the problem's ``detail`` echoes.
+# A refusal on an upload route leaves one INFO line naming the route and the reason, and
+# nothing the request carried: the sentinel rides in the filename, the query string and,
+# for the 422, a member name the problem's ``detail`` echoes.
 
 _SENTINEL = "sentinel-7c1f"
 _UPLOAD_TEMPLATE = "/communities/{community_id}/servers/{server_id}/backups/upload"
@@ -3452,8 +3394,6 @@ def test_an_upload_refusal_leaves_one_log_line_without_the_request(
     assert _SENTINEL not in repr(vars(record))
 
 
-# --- only a few archive uploads at a time (issue #3843) --------------------
-#
 # The backup upload and the files extract validate on one small pool, so they
 # admit only a few archive uploads at a time between them and refuse the rest
 # at once, before the archive is read.
@@ -3543,7 +3483,7 @@ def test_an_upload_holds_a_slot_until_it_ends(
 class _HeldLifecycleLock(LifecycleLock):
     """A server lock another lifecycle operation holds past the acquire budget.
 
-    Gives up the way PgLifecycleLock's bounded acquire does (issue #876).
+    Gives up the way PgLifecycleLock's bounded acquire does.
     """
 
     def hold(
@@ -3562,10 +3502,10 @@ def _valid_archive() -> bytes:
 
 
 def test_upload_while_the_server_lock_is_held_is_409_server_busy() -> None:
-    # The upload takes the lifecycle lock (issue #3219), so a long delete,
-    # restore or backup holding it surfaces the same retryable 409 the other
-    # backup routes give, not a 500. The server is of the caller's community:
-    # another community's is not found before the lock (issue #4220).
+    # The upload takes the lifecycle lock, so a long delete, restore or backup holding
+    # it surfaces the same retryable 409 the other backup routes give, not a 500. The
+    # server is of the caller's community: another community's is not found before the
+    # lock.
     community_id, server_id = uuid.uuid4(), uuid.uuid4()
     servers = FakeServerRepository()
     servers.seed(_stopped_server(community_id, server_id))
@@ -3584,12 +3524,9 @@ def test_upload_while_the_server_lock_is_held_is_409_server_busy() -> None:
     assert resp.json()["reason"] == "server_busy"
 
 
-# --- the upload is read as a stream (issue #3365) ---------------------------
-#
-# The upload reads the part where the request spooled it, a chunk at a time, to
-# validate it and then to store it. It used to read the whole part into memory
-# first: a 512 MiB upload peaked at 1,689 MB. The archive holds random bytes,
-# which gzip cannot shrink, so the upload is as large as what it holds.
+# The upload reads the part where the request spooled it, a chunk at a time, to validate
+# it and then to store it, and never holds the whole part in memory. The archive holds
+# random bytes, which gzip cannot shrink, so the upload is as large as what it holds.
 
 _STREAMED_BYTES = 48 * archive_cap_shapes.MIB
 # The most the upload may hold at once: a few of its 1 MiB reads, of the spool
@@ -3643,12 +3580,10 @@ async def test_an_upload_is_validated_and_stored_from_its_spool(
     assert stored.digest() == hashlib.sha256(payload.read_bytes()).digest()
 
 
-# --- the upload gate applies the storage member rule (issue #3579) ----------
-#
-# Restore and the health probe judge every member by one rule on both backends
-# (issues #3550, #3574). An archive the upload accepted but that rule refuses
-# would get a 201 and a row, then fail only at restore or sweep as unreadable.
-# So the upload refuses it with the same rule, before anything is stored.
+# Restore and the health probe judge every member by one rule on both backends. An
+# archive the upload accepted but that rule refuses would get a 201 and a row, then fail
+# only at restore or sweep as unreadable. So the upload refuses it with the same rule,
+# before anything is stored.
 
 
 def _member(name: str, kind: bytes = tarfile.REGTYPE, linkname: str = "") -> bytes:
@@ -3754,8 +3689,8 @@ _BOTH_WAYS = "unsafe member: 'a' is named both as a file and as a directory"
 def test_upload_of_a_path_named_both_as_a_file_and_a_directory_is_422(
     content: bytes, detail: str
 ) -> None:
-    # No restore can hold a file and a directory at one path, in either order
-    # (issue #3989), so the upload refuses the archive before storing it.
+    # No restore can hold a file and a directory at one path, in either order,
+    # so the upload refuses the archive before storing it.
     resp, store, backups, _ = _upload_through_the_route(content)
 
     assert resp.status_code == 422
@@ -3789,7 +3724,7 @@ def _cut_inside_a_member() -> bytes:
         pytest.param(_cut_inside_a_member(), id="cut-inside-a-member"),
         # tarfile converts a GNU sparse PAX field with a bare int(): ValueError.
         pytest.param(_tar_gz_with_a_bad_sparse_field(), id="bad-sparse-field"),
-        # Damage tarfile alone never reaches (issue #3778).
+        # Damage tarfile alone never reaches.
         *(
             pytest.param(content, id=damage)
             for damage, content in _DAMAGE_ONLY_THE_GZIP_END_SHOWS.items()
@@ -3799,8 +3734,7 @@ def _cut_inside_a_member() -> bytes:
 def test_upload_of_an_unreadable_archive_is_422_and_stores_nothing(
     content: bytes,
 ) -> None:
-    # Reader failures that are not tarfile errors used to escape the validator
-    # as a 500 (issue #3769).
+    # Reader failures that are not tarfile errors are refusals too, not a 500.
     resp, store, backups, _ = _upload_through_the_route(content)
 
     assert resp.status_code == 422
@@ -3829,8 +3763,8 @@ def test_upload_of_an_unreadable_archive_is_422_and_stores_nothing(
 def test_upload_of_headers_tarfile_cannot_hold_is_422_and_stores_nothing(
     build: Callable[[], bytes], detail: str
 ) -> None:
-    # Headers over the walk's limits are named in the detail, as at the file
-    # extract; a chain of extended headers tarfile cannot read was a 500 (#3810).
+    # Headers over the walk's limits are named in the detail, as at the file extract; a
+    # chain of extended headers tarfile cannot read is refused as no archive.
     resp, store, backups, _ = _upload_through_the_route(build())
 
     assert resp.status_code == 422
@@ -3858,7 +3792,7 @@ def test_upload_of_headers_tarfile_cannot_hold_is_422_and_stores_nothing(
 def test_upload_refusal_detail_names_the_member_and_the_reason(
     content: bytes, detail: str
 ) -> None:
-    # The operator has to find the one member to fix (issue #3586), so the 422
+    # The operator has to find the one member to fix, so the 422
     # carries the refusal as the problem ``detail``, beside the same reason code.
     resp, _, _, _ = _upload_through_the_route(content)
 
@@ -3891,7 +3825,7 @@ def test_upload_refusal_detail_bounds_a_long_member_name(
     content: bytes, name: str, reason: str
 ) -> None:
     # A PAX long name compresses to almost nothing, so echoing it in full would
-    # amplify a ~200-byte upload into a 64 KiB problem body (issue #3592).
+    # amplify a ~200-byte upload into a 64 KiB problem body.
     resp, _, _, _ = _upload_through_the_route(content)
 
     assert resp.status_code == 422
@@ -3941,7 +3875,7 @@ def test_upload_of_a_restorable_archive_is_201_and_stored(content: bytes) -> Non
 def test_upload_of_a_tar_gz_from_each_producer_is_201_and_stored(
     produce: Callable[[Path], bytes], tmp_path: Path
 ) -> None:
-    # Read on to the gzip end, a real producer's archive still passes (#3778).
+    # Read on to the gzip end, a real producer's archive still passes.
     resp, store, backups, server_id = _upload_through_the_route(produce(tmp_path))
 
     assert resp.status_code == 201
@@ -3955,9 +3889,6 @@ def test_upload_unknown_server_is_404() -> None:
     client = _client(app)
     resp = client.post(_url(uuid.uuid4(), uuid.uuid4(), "/upload"), files=_multipart())
     assert resp.status_code == 404
-
-
-# --- per-server statistics (issue #281) ------------------------------------
 
 
 def test_member_without_permission_gets_403_on_statistics() -> None:
@@ -3977,7 +3908,7 @@ def test_statistics_returns_aggregate() -> None:
     assert body["count"] == 2
     assert body["total_bytes"] == 30
     assert body["unknown_size_count"] == 1
-    # Canonical RFC 3339 UTC form: the ``Z`` suffix, not ``+00:00`` (issue #632).
+    # Canonical RFC 3339 UTC form: the ``Z`` suffix, not ``+00:00``.
     assert body["newest"] == "2026-06-04T12:00:00Z"
 
 
@@ -3990,18 +3921,14 @@ def test_statistics_unknown_server_is_404() -> None:
 
 
 def test_statistics_storage_unavailable_is_503_with_reason() -> None:
-    # Statistics shares the listing's backfill, so it shares its outage answer:
-    # 503 storage_unavailable rather than a total silently missing the rows the
-    # store could not size (issue #2405).
+    # Statistics shares the listing's backfill, so it shares its outage answer, rather
+    # than a total silently missing the rows the store could not size.
     use_case = _FakeUseCase(error=BackupStorageUnavailableError("x"))
     app = _app(member=True, allow=True, statistics=use_case)
     client = _client(app)
     resp = client.get(_url(uuid.uuid4(), uuid.uuid4(), "/statistics"))
     assert resp.status_code == 503
     assert resp.json()["reason"] == "storage_unavailable"
-
-
-# --- global statistics (platform-admin, issue #281) ------------------------
 
 
 def test_global_statistics_requires_platform_admin() -> None:
@@ -4019,9 +3946,6 @@ def test_global_statistics_admin_returns_aggregate() -> None:
     resp = client.get("/api/backups/statistics")
     assert resp.status_code == 200
     assert resp.json()["count"] == 2
-
-
-# --- retention policy (issue #1841) -----------------------------------------
 
 
 def test_put_retention_non_member_is_404() -> None:
@@ -4074,9 +3998,9 @@ def test_put_retention_tiered_returns_the_saved_policy() -> None:
 
 
 def test_put_retention_records_set_retention_audit() -> None:
-    # A retention policy write is a privileged mutation: it is audited with the
-    # acting user and targets the server, so the causal actor behind the
-    # actor-None backup:delete prune rows stays recoverable (issue #1841).
+    # A retention policy write is a privileged mutation: it is audited with the acting
+    # user and targets the server, so the user behind the actor-None backup:delete prune
+    # rows stays recoverable.
     server_id = uuid.uuid4()
     community_id = uuid.uuid4()
     use_case = _FakeUseCase(result=RetentionPolicy.from_fields(keep_last=3))
@@ -4165,7 +4089,7 @@ class _RecordingPrunes(RetentionPrunes):
 
 
 def test_put_retention_only_if_unset_refuses_a_policy_already_set() -> None:
-    # Issue #4168: a write that sets the policy only while none is set finds
+    # A write that sets the policy only while none is set finds
     # one set since, such as from another session. It answers 409, the stored
     # policy stays, and no prune starts.
     community_id, server_id = uuid.uuid4(), uuid.uuid4()
@@ -4202,9 +4126,8 @@ def test_put_retention_only_if_unset_refuses_a_policy_already_set() -> None:
 
 @pytest.mark.parametrize("field", ["keep_last", "daily", "weekly", "monthly"])
 def test_put_retention_refuses_a_count_over_the_bound(field: str) -> None:
-    # Issue #4519: an unbounded count made the prune loop without end. A count
-    # over 10,000 is refused before the use case runs: nothing is stored and
-    # no prune starts.
+    # A count over 10,000 is refused before the use case runs: nothing is stored and no
+    # prune starts.
     community_id, server_id = uuid.uuid4(), uuid.uuid4()
     servers = FakeServerRepository()
     servers.seed(_stopped_server(community_id, server_id))

@@ -1,16 +1,10 @@
 """Periodic ``login_attempt`` pruning, independent of login events (Section 3).
 
-The on-success prune in the login use case keeps the table bounded for accounts
-that eventually log in. A *failures-only* attack against an account that never
-succeeds never triggers that path, so the ``login_attempt`` table
-would grow without bound. This use case is the time-based prune that closes that
-gap: the edge runs :meth:`PruneLoginAttempts.tick` on a fixed cadence as a
-lifespan task (the established loop pattern), deleting rows older than the longest
-sliding window — the same bound the on-success prune uses
-(:func:`~..domain.brute_force.prune_horizon`), so the two triggers stay
-consistent. The registration per-IP rows (issue #362) share this table and are
-counted over their own window, so the registration config is folded into the
-horizon to keep those rows alive for their full window.
+The prune in the login use case runs only when a login succeeds, so a
+*failures-only* attack would grow the ``login_attempt`` table without bound. The
+edge runs :meth:`PruneLoginAttempts.tick` on a fixed cadence to close that gap,
+with the bound the on-success prune uses
+(:func:`~..domain.brute_force.prune_horizon`).
 """
 
 from __future__ import annotations

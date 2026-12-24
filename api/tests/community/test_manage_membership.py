@@ -1,14 +1,9 @@
 """Unit tests for the membership use cases (FR-MEM-1/2/3, role assignment).
 
-Against the in-memory fakes (TESTING.md Section 4). The authorization gate lives
-in the route dependency, so these verify only the data behaviour: add validates
-the user and stages a membership; remove deletes the membership in this
-community while leaving the user's other memberships untouched (FR-MEM-2/3), and
-refuses to remove the last Owner-role holder (the membership's grants cascade in
-PostgreSQL, pinned by ``tests/integration/test_community_membership.py``); list
-returns members with their roles; a role change replaces the member's set, all or
-nothing, and validates that the roles belong to *this* community (cross-community
-assignment must fail — FR-AUTHZ-4).
+Against the in-memory fakes (TESTING.md Section 4). The route's admission gate
+lives in its dependency, so these verify only the use cases. The cascade of a
+removed membership's grants is PostgreSQL's, pinned by
+``tests/integration/test_community_membership.py``.
 """
 
 from __future__ import annotations
@@ -109,9 +104,6 @@ def _seed_owner_role(uow: FakeAuthzUnitOfWork, community_id: CommunityId) -> Rol
     return role
 
 
-# --- AddMember --------------------------------------------------------------
-
-
 async def test_add_member_stages_membership_and_commits() -> None:
     uow = FakeAuthzUnitOfWork()
     community = _seed_community(uow)
@@ -129,7 +121,7 @@ async def test_add_member_stages_membership_and_commits() -> None:
 
 
 async def test_add_member_unknown_user_is_rejected_and_not_committed() -> None:
-    # Checked in the add's own transaction, under the account's hold (#3856).
+    # Checked in the add's own transaction, under the account's hold.
     uow = FakeAuthzUnitOfWork()
     community = _seed_community(uow)
     user = UserId(uuid.uuid4())
@@ -143,8 +135,6 @@ async def test_add_member_unknown_user_is_rejected_and_not_committed() -> None:
 
 
 async def test_add_member_resolves_username_and_commits() -> None:
-    # A non-admin owner names the account directly; the use case resolves it to
-    # an id and stages the membership (issue #355).
     uow = FakeAuthzUnitOfWork()
     community = _seed_community(uow)
     user = UserId(uuid.uuid4())
@@ -162,7 +152,7 @@ async def test_add_member_resolves_username_and_commits() -> None:
 
 async def test_add_member_username_of_a_deleted_account_is_rejected() -> None:
     # The name resolved, but the account was deleted before the add's hold on
-    # it (#3856): rejected like an unknown user, and nothing is written.
+    # it: rejected like an unknown user, and nothing is written.
     uow = FakeAuthzUnitOfWork()
     community = _seed_community(uow)
     user = UserId(uuid.uuid4())
@@ -178,8 +168,6 @@ async def test_add_member_username_of_a_deleted_account_is_rejected() -> None:
 
 
 async def test_add_member_unknown_username_is_rejected_like_unknown_id() -> None:
-    # No match resolves to the same MemberUserNotFoundError as an unknown id, so
-    # there is no existence differential to enumerate (issue #355).
     uow = FakeAuthzUnitOfWork()
     community = _seed_community(uow)
     with pytest.raises(MemberUserNotFoundError):
@@ -187,9 +175,6 @@ async def test_add_member_unknown_username_is_rejected_like_unknown_id() -> None
             community_id=community.id, username="ghost"
         )
     assert uow.commits == 0
-
-
-# --- RemoveMember -----------------------------------------------------------
 
 
 async def test_remove_member_deletes_membership() -> None:
@@ -234,7 +219,7 @@ async def test_remove_non_member_raises_not_found() -> None:
 async def test_remove_member_of_a_deleted_community_raises_community_not_found() -> (
     None
 ):
-    # The removal holds the community first, and a deletion took it (#4021).
+    # The removal holds the community first, and a deletion took it.
     uow = FakeAuthzUnitOfWork()
     with pytest.raises(CommunityNotFoundError):
         await RemoveMember(uow=uow)(
@@ -253,7 +238,6 @@ async def test_remove_last_owner_is_rejected() -> None:
 
     with pytest.raises(LastOwnerRemovalError):
         await RemoveMember(uow=uow)(community_id=community.id, user_id=owner)
-    # Nothing removed/committed.
     assert (
         await uow.memberships.get_by_user_and_community(owner, community.id) is not None
     )
@@ -281,8 +265,7 @@ async def test_remove_owner_allowed_when_another_owner_remains() -> None:
 
 async def test_remove_member_succeeds_when_no_preset_owner_role() -> None:
     # When the community has no preset Owner role, _guard_last_owner is a no-op
-    # and the removal proceeds normally.  Exercises the early-return branch at
-    # lines 69-70 of manage_membership.py.
+    # and the removal proceeds normally.
     uow = FakeAuthzUnitOfWork()
     community = _seed_community(uow)
     user = UserId(uuid.uuid4())
@@ -309,9 +292,6 @@ async def test_remove_non_owner_is_allowed_even_as_sole_owner_exists() -> None:
     await RemoveMember(uow=uow)(community_id=community.id, user_id=plain)
 
     assert await uow.memberships.get_by_user_and_community(plain, community.id) is None
-
-
-# --- ListMembers ------------------------------------------------------------
 
 
 async def test_list_members_returns_members_with_roles_and_username() -> None:
@@ -372,9 +352,6 @@ async def test_list_members_missing_community_raises_not_found() -> None:
         )
 
 
-# --- SetMemberRoles --------------------------------------------------------
-
-
 def _hold(uow: FakeAuthzUnitOfWork, membership: Membership, *roles: Role) -> None:
     uow.memberships.role_ids.setdefault(membership.id, []).extend(r.id for r in roles)
 
@@ -431,7 +408,7 @@ async def test_set_member_roles_already_held_commits_nothing() -> None:
 
 async def test_set_member_roles_from_a_stale_set_is_rejected() -> None:
     # Another change gave the member a role this one does not know of: replacing
-    # the set would take it away unseen (#4097).
+    # the set would take it away unseen.
     uow = FakeAuthzUnitOfWork()
     community = _seed_community(uow)
     user = UserId(uuid.uuid4())
@@ -457,7 +434,7 @@ async def test_set_member_roles_holds_only_the_recipient_account() -> None:
     # The recipient's account is held, never also the actor's, as in
     # CreateGrant: two accounts whose lock keys collide share one account write
     # lock, which cannot close a wait cycle only because no transaction takes
-    # it for two accounts (#3881).
+    # it for two accounts.
     uow = FakeAuthzUnitOfWork()
     community = _seed_community(uow)
     user = UserId(uuid.uuid4())
@@ -494,8 +471,8 @@ async def test_set_member_roles_of_a_non_member_raises_not_found() -> None:
 
 
 async def test_set_member_roles_of_a_deleted_account_raises_not_found() -> None:
-    # The recipient's account was deleted before the change's hold on it
-    # (#3217): refused like a non-member's, and nothing is written.
+    # The recipient's account was deleted before the change's hold on it:
+    # refused like a non-member's, and nothing is written.
     uow = FakeAuthzUnitOfWork()
     community = _seed_community(uow)
     user = UserId(uuid.uuid4())
@@ -562,7 +539,7 @@ async def test_set_member_roles_to_a_role_of_another_community_fails() -> None:
 async def test_set_member_roles_in_a_deleted_community_raises_community_not_found() -> (
     None
 ):
-    # The change holds the community first, and a deletion took it (#4021).
+    # The change holds the community first, and a deletion took it.
     uow = FakeAuthzUnitOfWork()
     with pytest.raises(CommunityNotFoundError):
         await SetMemberRoles(uow=uow)(
@@ -596,7 +573,6 @@ async def test_set_member_roles_without_owner_of_the_last_owner_is_rejected() ->
             expected_role_ids={owner_role.id},
             actor_id=owner,
         )
-    # Nothing changed/committed.
     assert await uow.memberships.list_role_ids(membership.id) == [owner_role.id]
     assert uow.commits == 0
 

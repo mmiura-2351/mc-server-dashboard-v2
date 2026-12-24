@@ -1,9 +1,8 @@
-"""Tests for the request-body size limit (issue #3363).
+"""Tests for the request-body size limit.
 
-Nothing in front of a route bounded how much request body it would read: uvicorn
-has no limit, and the routes' own caps apply only once the whole body has been
-buffered (JSON) or spooled to disk (multipart). ``RequestBodyLimitMiddleware``
-bounds what a route can read; these tests pin
+uvicorn does not bound a request body, and the routes' own caps apply only once the
+whole body has been buffered (JSON) or spooled to disk (multipart).
+``RequestBodyLimitMiddleware`` bounds what a route can read; these tests pin
 
 - the mechanism, on a small app: the default and a per-route override, exactly at
   the limit and one byte past it, refused by ``Content-Length`` before a byte is
@@ -102,8 +101,12 @@ async def _request(
     *,
     headers: dict[str, str] | None = None,
     query: str = "",
+    client_left: bool = False,
 ) -> _Result:
-    """Run one request through ``app`` as a raw ASGI call, feeding ``chunks`` lazily."""
+    """Run one request through ``app`` as a raw ASGI call, feeding ``chunks`` lazily.
+
+    With ``client_left`` the client is gone before any of the body came.
+    """
 
     result = _Result()
     scope = {
@@ -123,7 +126,7 @@ async def _request(
         "client": ("testclient", 50000),
         "server": ("testserver", 80),
     }
-    done = False
+    done = client_left
 
     async def receive() -> Message:
         nonlocal done
@@ -178,8 +181,6 @@ def _problem(reason: str) -> dict[str, object]:
         "reason": reason,
     }
 
-
-# --- the mechanism ----------------------------------------------------------
 
 _OVERRIDE = 3 * DEFAULT_MAX_REQUEST_BODY_BYTES
 
@@ -333,9 +334,9 @@ async def test_a_json_body_past_the_limit_is_413_not_a_parse_error() -> None:
 async def test_a_json_body_past_the_anonymous_limit_is_parsed_off_the_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # A storm of large bodies parsed on the loop held every other request, a
-    # login included, for seconds (issue #4572): the route class parses a body
-    # past the anonymous limit on the request-text thread instead.
+    # A storm of large bodies parsed on the loop would hold every other request, a login
+    # included, for seconds: the route class parses a body past the anonymous limit on
+    # the request-text thread instead.
     parsed_on: list[str] = []
     loads = json.loads
 
@@ -402,29 +403,11 @@ async def test_a_multipart_upload_past_its_limit_stops_being_spooled() -> None:
     assert result.consumed <= _OVERRIDE + _CHUNK
 
 
-async def test_a_route_that_never_reads_its_body_is_left_alone() -> None:
-    # The limit bounds what a route READS. A streaming response calls receive
-    # itself, to watch for the client going away; a download is not torn up
-    # because its GET declared a body nobody asked for.
-    result = await _request(
-        _small_app(),
-        "GET",
-        "/ignores-body",
-        _exactly(10 * DEFAULT_MAX_REQUEST_BODY_BYTES),
-        headers={"content-length": str(10 * DEFAULT_MAX_REQUEST_BODY_BYTES)},
-    )
-
-    assert result.status == 200
-    assert result.body == b"ok"
-
-
-# --- an answer given before the body was read through --------------------------
-#
-# A refusal -- over-size, or the route's own answer given before it read its
-# body (issue #3365) -- leaves the rest of the body unread, with the client
-# possibly still sending it. Either the rest is small enough to read and drop,
-# so the client finishes and sees the answer on a connection that stays usable,
-# or the answer says the connection is closing and nothing more is read.
+# A refusal, over-size or the route's own answer given before it read its body, leaves
+# the rest of the body unread, with the client possibly still sending it. Either the
+# rest is small enough to read and drop, so the client finishes and sees the answer on a
+# connection that stays usable, or the answer says the connection is closing and nothing
+# more is read.
 
 _REST = 4 * DEFAULT_MAX_REQUEST_BODY_BYTES
 
@@ -577,9 +560,9 @@ async def _served(app: Any) -> AsyncIterator[int]:
 
 
 async def test_a_client_that_closes_after_its_request_receives_the_refusal() -> None:
-    # The lost 413 of the issue: a ``Connection: close`` client still writing
-    # its body when the server answered and closed was reset, and never saw the
-    # answer. The rest of this body is within what the server reads and drops.
+    # A ``Connection: close`` client still writing its body when the server answers and
+    # closes would be reset, and never see the answer. The rest of this body is within
+    # what the server reads and drops.
     async with _served(_small_app()) as port:
         reader, writer = await asyncio.open_connection("127.0.0.1", port)
         writer.write(
@@ -599,8 +582,8 @@ async def test_a_client_that_closes_after_its_request_receives_the_refusal() -> 
 
 
 async def test_a_refusal_of_a_large_declared_body_closes_the_connection() -> None:
-    # The connection used to stay open for as long as the client took to send
-    # the length it had declared, all of it read and thrown away.
+    # Else the connection would stay open for as long as the client took to send the
+    # length it declared, all of it read and thrown away.
     async with _served(_small_app()) as port:
         reader, writer = await asyncio.open_connection("127.0.0.1", port)
         writer.write(
@@ -619,8 +602,6 @@ async def test_a_refusal_of_a_large_declared_body_closes_the_connection() -> Non
     assert json.loads(body) == _problem("request_too_large")
 
 
-# --- framing: a transfer-encoded body has no declared length ---------------------
-#
 # The server frames a request that carries ``Transfer-Encoding`` as chunked
 # whatever ``Content-Length`` it also carries (h11 lets the former win), so that
 # length says nothing about the body and is not believed anywhere.
@@ -652,13 +633,13 @@ async def test_a_length_beside_a_transfer_encoding_does_not_refuse_the_body() ->
     assert result.json() == {"read": 1}
 
 
-# --- every method: a body nobody reads -----------------------------------------
-#
-# GET, HEAD and OPTIONS can carry a body too. No route reads one, so there is
-# nothing to classify or to limit -- but the answer still comes with the body
-# unread. These are never read and dropped (their responses include the
-# streaming downloads, which watch ``receive`` themselves): a body on them closes
-# the connection. One with no body, which is all ordinary traffic, is untouched.
+# GET, HEAD and OPTIONS can carry a body too. No route reads one, but a
+# streaming download watches ``receive`` for the client going away for as long
+# as it streams, and that watch reads and drops whatever body comes. So a body
+# on them is refused before any route runs, and the connection closes. A declared
+# length refuses it unread; a chunked body is read up to its first bytes, because
+# it may be empty: a proxy in front can send a bodiless GET that way. One with no
+# body, which is all ordinary traffic, is untouched.
 
 _UNREAD = [
     ("GET", "/plain", 200),
@@ -672,26 +653,17 @@ _SMALL = {"content-length": "1024"}
 _CHUNKED_BODY = {"transfer-encoding": "chunked"}
 
 
-@pytest.mark.parametrize(("method", "path", "status"), _UNREAD)
+@pytest.mark.parametrize(("method", "path"), [(m, p) for m, p, _ in _UNREAD])
 @pytest.mark.parametrize("headers", [_LARGE, _SMALL, _CHUNKED_BODY, _BOTH])
-async def test_a_body_on_a_method_that_reads_none_closes_the_connection(
-    method: str, path: str, status: int, headers: dict[str, str]
+async def test_a_body_on_a_method_that_reads_none_is_refused(
+    method: str, path: str, headers: dict[str, str]
 ) -> None:
-    # A stream watches ``receive`` for the client going away, and that watch
-    # reads: here it has the whole (finite) body before the response starts, so
-    # nothing is left unread. Over a socket the body is still arriving then, and
-    # the connection closes (the real-socket test below).
-    streams = path == "/ignores-body"
-    chunks = _exactly(1024) if streams else _endless()
+    result = await _request(_small_app(), method, path, _endless(), headers=headers)
 
-    result = await _request(_small_app(), method, path, chunks, headers=headers)
-
-    assert result.status == status
-    if streams:
-        assert result.body == b"ok"
-    else:
-        assert result.headers["connection"] == "close"
-        assert result.consumed == 0
+    assert result.status == 413
+    assert result.json() == _problem("request_too_large")
+    assert result.headers["connection"] == "close"
+    assert result.consumed == (_CHUNK if "transfer-encoding" in headers else 0)
 
 
 @pytest.mark.parametrize(
@@ -721,14 +693,37 @@ async def test_an_unread_body_meets_the_policy_whatever_route_answered(
 
 
 @pytest.mark.parametrize(("method", "path", "status"), _UNREAD)
+@pytest.mark.parametrize(
+    ("headers", "chunks"),
+    [({}, []), (_CHUNKED_BODY, []), (_CHUNKED_BODY, [b""])],
+    ids=["no-framing", "empty-chunked", "empty-chunked-in-two-messages"],
+)
 async def test_a_request_without_a_body_is_answered_as_before(
-    method: str, path: str, status: int
+    method: str, path: str, status: int, headers: dict[str, str], chunks: list[bytes]
 ) -> None:
-    result = await _request(_small_app(), method, path, iter([]))
+    result = await _request(_small_app(), method, path, iter(chunks), headers=headers)
 
     assert result.status == status
+    if path == "/ignores-body":
+        assert result.body == b"ok"
     assert "connection" not in result.headers
     assert result.consumed == 0 or path == "/ignores-body"
+
+
+async def test_a_client_that_leaves_before_its_chunked_body_comes_is_no_error() -> None:
+    # As in the real app, a ``BaseHTTPMiddleware`` layer outside the limit: it
+    # raises "No response returned." when a stream ends before it has started.
+    app = _small_app()
+
+    @app.middleware("http")
+    async def layer(request: Request, call_next: Any) -> Any:
+        return await call_next(request)
+
+    result = await _request(
+        app, "GET", "/ignores-body", iter([]), headers=_CHUNKED_BODY, client_left=True
+    )
+
+    assert result.status == 200
 
 
 async def test_a_request_without_a_body_costs_no_read_and_no_timer(
@@ -770,7 +765,7 @@ async def test_a_request_without_a_body_costs_no_read_and_no_timer(
     assert b"connection" not in dict(start["headers"])
 
 
-async def test_a_stream_ends_when_a_client_that_sent_a_body_leaves() -> None:
+async def test_a_stream_ends_when_its_client_leaves() -> None:
     app = _small_app()
     started = asyncio.Event()
     stopped = asyncio.Event()
@@ -798,11 +793,11 @@ async def test_a_stream_ends_when_a_client_that_sent_a_body_leaves() -> None:
         "raw_path": b"/endless",
         "query_string": b"",
         "root_path": "",
-        "headers": [(b"content-length", b"1024")],
+        "headers": [],
         "client": ("testclient", 50000),
         "server": ("testserver", 80),
     }
-    body = iter([{"type": "http.request", "body": b"x" * 1024, "more_body": False}])
+    body = iter([{"type": "http.request", "body": b"", "more_body": False}])
 
     async def receive() -> Message:
         message = next(body, None)
@@ -833,18 +828,14 @@ async def _exchange(port: int, request: bytes) -> tuple[bytes, bytes]:
 
 
 @pytest.mark.parametrize(
-    ("method", "path", "status"),
-    [
-        ("GET", "/plain", b"200"),
-        ("GET", "/ignores-body", b"200"),
-        ("OPTIONS", "/plain", b"405"),
-    ],
+    ("method", "path"),
+    [("GET", "/plain"), ("GET", "/ignores-body"), ("OPTIONS", "/plain")],
 )
 async def test_a_large_body_declared_on_a_bodiless_method_closes_the_connection(
-    method: str, path: str, status: bytes
+    method: str, path: str
 ) -> None:
-    # The round-1 review's probes: these used to leave the connection open for
-    # as long as the client took over the 16 MiB + 1 it had declared.
+    # Else the connection would stay open for as long as the client took over the
+    # 16 MiB + 1 it declared.
     async with _served(_small_app()) as port:
         head, _ = await _exchange(
             port,
@@ -852,13 +843,13 @@ async def test_a_large_body_declared_on_a_bodiless_method_closes_the_connection(
             + f"Content-Length: {EARLY_ANSWER_DISCARD_BYTES + 1}\r\n\r\n".encode(),
         )
 
-    assert head.startswith(b"HTTP/1.1 " + status)
+    assert head.startswith(b"HTTP/1.1 413 ")
     assert b"\r\nconnection: close" in head.lower()
 
 
 async def test_a_chunked_body_with_a_length_beside_it_closes_the_connection() -> None:
-    # The round-1 review's probe: ``Content-Length: 0`` beside the transfer
-    # encoding was believed, so the refusal neither closed nor timed out.
+    # ``Content-Length: 0`` beside the transfer encoding is not believed: a refusal that
+    # took the body for empty would neither close nor time out.
     async with _served(_small_app()) as port:
         head, body = await _exchange(
             port,
@@ -875,13 +866,11 @@ def test_a_limit_must_be_positive() -> None:
         request_body_limit(0)
 
 
-# --- the wiring: every body-accepting route's limit ---------------------------
-
 # The routes whose limit is not the default, as (method, path) -> (bytes, reason,
 # upload). Each is the route's own cap plus what its envelope adds, so the route's
 # own check still decides at the cap; the limit only stops a body far past it from
 # being buffered or spooled first. The six multipart upload routes are uploads,
-# whose refusals are logged (issue #3365).
+# whose refusals are logged.
 _API = "/api/communities/{community_id}/servers"
 _UPLOAD_LIMIT = MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES
 _IMPORT_LIMIT = MAX_IMPORT_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES
@@ -1026,9 +1015,9 @@ class _Checker(PermissionChecker):
 def _sign_in(app: FastAPI, *, member: bool = True, allow: bool = True) -> None:
     """Make every request to ``app`` an authenticated one, allowed as given.
 
-    A test of what a route does with a body has to get past the route's own
-    checks of its caller. Over the anonymous body limit it also needs a
-    credential the body limit counts (``body_credential``, issue #3561).
+    A test of what a route does with a body has to get past the route's own checks of
+    its caller. Over the anonymous body limit it also needs a credential the body limit
+    counts (``body_credential``).
     """
 
     app.dependency_overrides[get_current_user] = make_user
@@ -1050,8 +1039,8 @@ def test_the_write_body_limit_carries_a_file_at_the_edit_cap() -> None:
 async def test_the_real_app_refuses_an_endless_file_write_within_its_limit(
     shared_app: FastAPI, body_credential: dict[str, str]
 ) -> None:
-    # The memory-shaped case of the issue: PUT .../files used to buffer and parse
-    # whatever it was sent before checking MAX_EDIT_BYTES.
+    # PUT .../files must not buffer and parse whatever it is sent before it checks
+    # MAX_EDIT_BYTES.
     _sign_in(shared_app)
     path = (
         "/api/communities/00000000-0000-0000-0000-000000000001"
@@ -1072,7 +1061,6 @@ async def test_the_real_app_refuses_an_endless_file_write_within_its_limit(
     assert result.headers["content-type"] == "application/problem+json"
     assert result.json() == _problem("file_too_large")
     assert result.consumed <= MAX_WRITE_BODY_BYTES + _CHUNK
-    # An ordinary response: it went out through every middleware.
     assert result.headers["x-correlation-id"]
     assert result.headers["x-content-type-options"] == "nosniff"
 
@@ -1091,9 +1079,9 @@ async def test_the_real_app_reads_an_import_declared_at_its_limit(
     status: int,
     reason: str,
 ) -> None:
-    # The import takes an export of up to 8 GiB (issue #4988). A body declared
-    # at its limit is read, and answered by the import itself, which finds no
-    # zip in it; one byte past is refused before a byte is read.
+    # The import takes an export of up to 8 GiB. A body declared at its limit is read,
+    # and answered by the import itself, which finds no zip in it; one byte past is
+    # refused before a byte is read.
     _sign_in(shared_app)
     boundary = "import-limit"
     body = (

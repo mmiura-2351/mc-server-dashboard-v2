@@ -1,9 +1,7 @@
 """Unit tests for the read / rename / delete / list-my community use cases.
 
 Against the in-memory fakes (TESTING.md Section 4). The authorization gate lives
-in the route dependency, so these only verify the data behaviour: read/rename/
-delete on a missing community raise ``CommunityNotFoundError``; rename mutates
-the name and rejects a clashing one; list-my returns only the user's communities.
+in the route dependency, so these verify only the data behaviour.
 """
 
 from __future__ import annotations

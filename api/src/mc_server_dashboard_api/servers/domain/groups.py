@@ -1,4 +1,4 @@
-"""Domain for player groups (OP / whitelist) attached to servers (issue #276).
+"""Domain for player groups (OP / whitelist) attached to servers.
 
 A :class:`PlayerGroup` is a community-scoped, reusable list of players of one
 :class:`GroupKind` (``op`` or ``whitelist``). A group is attached to many servers
@@ -6,12 +6,12 @@ and a server may carry many groups; attaching a group makes its players part of
 the authoritative ``ops.json`` (kind ``op``) or ``whitelist.json`` (kind
 ``whitelist``) the next time that server's files are regenerated.
 
-Pure data + the file-rendering rules, standard-library only (the servers domain
-imports no framework and no other context, ARCHITECTURE.md Section 2.1). The ids
+Pure data + the file-rendering rules (the servers domain imports no framework,
+ARCHITECTURE.md Section 2.1, and no other context, DEVELOPMENT.md Section 5). The ids
 mirror DATABASE.md's uuid PKs; ``CommunityId`` is the existing by-id-value foreign
 reference from :mod:`~mc_server_dashboard_api.servers.domain.value_objects`.
 
-The rendered JSON schemas are exactly Minecraft's (issue #276):
+The rendered JSON schemas are exactly Minecraft's:
 
 - ``ops.json``: a list of ``{"uuid", "name", "level", "bypassesPlayerLimit"}``
   objects (operator level defaults to :data:`DEFAULT_OP_LEVEL` = 4).
@@ -40,9 +40,8 @@ from mc_server_dashboard_api.servers.domain.errors import (
 )
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId
 
-# Minecraft's default operator level for a newly opped player (issue #276). Stored
-# in every ops.json entry; not configurable in this slice (a constant is the
-# smallest honest choice — document if a per-player level is ever needed).
+# Minecraft's default operator level for a newly opped player. Written in every ops.json
+# entry; there is no per-player level.
 DEFAULT_OP_LEVEL = 4
 
 # The authoritative working-set file each group kind regenerates.
@@ -80,11 +79,11 @@ class GroupId:
 class GroupName:
     """A group's name, unique within its community + kind (DATABASE.md).
 
-    It follows the server-name rule (issue #4002): surrounding whitespace is
+    It follows the server-name rule: surrounding whitespace is
     trimmed, and a name that is blank or shows as empty, that carries a control
     character, a line or paragraph separator or a lone surrogate, or that is
     longer than :data:`~mc_server_dashboard_api.name_characters.MAX_NAME_LENGTH`
-    characters (issue #4521), is rejected (:class:`~.value_objects.ServerName`).
+    characters, is rejected (:class:`~.value_objects.ServerName`).
     Uniqueness is enforced by the schema's ``UNIQUE(community_id, kind, name)``.
 
     A name read back from a row is built with :meth:`stored` instead, which
@@ -146,7 +145,7 @@ def _listing_order(player: Player) -> tuple[str, str]:
 
 @dataclass
 class PlayerGroup:
-    """A reusable, community-scoped player list of one kind (issue #276).
+    """A reusable, community-scoped player list of one kind.
 
     ``players`` is keyed by uuid: :meth:`upsert_player` adds a new player or
     updates an existing one's username, and :meth:`remove_player` deletes by uuid.
@@ -154,8 +153,7 @@ class PlayerGroup:
     group feeds); name and players are mutable.
 
     ``players`` is kept in :func:`_listing_order`, so an edit moves no other
-    player and a group reads back in the order its last edit answered with
-    (issue #4755).
+    player and a group reads back in the order its last edit answered with.
     """
 
     id: GroupId
@@ -193,7 +191,7 @@ class PendingGroupSync:
     """A server's ``kind`` file is owed a regeneration from its attached groups.
 
     Recorded in the transaction of every group change that affects the server's
-    file (issue #3223) and applied by the server's next start, because a change
+    file and applied by the server's next start, because a change
     made while the server runs cannot be written to the authoritative copy: the
     Worker's live working set, and the final snapshot taken from it at stop,
     would overwrite it.
@@ -212,7 +210,7 @@ def merge_players(groups: list[PlayerGroup]) -> list[Player]:
 
     Groups attached to one server are merged into a single player set: a player in
     two groups appears once. The order is by uuid string so the generated file is
-    byte-stable regardless of attach/iteration order (issue #276). On a uuid
+    byte-stable regardless of attach/iteration order. On a uuid
     collision across groups the first occurrence (in the input order) wins — the
     username is a display detail and either is acceptable; first-wins keeps the
     merge total and deterministic given a deterministic group order.
@@ -226,7 +224,7 @@ def merge_players(groups: list[PlayerGroup]) -> list[Player]:
 
 
 def render_ops_json(players: list[Player]) -> list[dict[str, object]]:
-    """Render the ops.json entry list for ``players`` (exact MC schema, issue #276)."""
+    """Render the ops.json entry list for ``players`` (exact MC schema)."""
 
     return [
         {

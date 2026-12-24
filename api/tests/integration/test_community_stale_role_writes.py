@@ -1,4 +1,4 @@
-"""A stale role edit must not undo a concurrently committed one (#3215).
+"""A stale role edit must not undo a concurrently committed one.
 
 Each test pauses one :class:`UpdateRole` right after it reads the role, lets a
 second :class:`UpdateRole` run on another connection, then resumes the paused one.
@@ -221,8 +221,8 @@ async def _load(world: _World) -> Role:
 async def test_stale_rename_preserves_concurrent_permission_removal(
     engine: AsyncEngine,
 ) -> None:
-    # The issue's reproduction: a rename by a manager without server:delete reads
-    # the role, the owner removes server:delete, then the rename writes.
+    # A rename by a manager without server:delete reads the role, the owner removes
+    # server:delete, then the rename writes.
     world = await _world(engine)
 
     pause = _Pause()

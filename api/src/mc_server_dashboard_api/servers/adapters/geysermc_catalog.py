@@ -1,18 +1,15 @@
-"""GeyserMC download-API adapter for :class:`CatalogProvider` (issue #1905).
+"""GeyserMC download-API adapter for :class:`CatalogProvider`.
 
-Modrinth carries no Spigot/Paper build of Floodgate (its ``floodgate`` project
-publishes only ``fabric`` / ``neoforge`` loaders), so a Paper server gets zero
-compatible versions from the default catalog. GeyserMC's own build server is the
-only publisher of the Floodgate-Spigot jar
-(``https://download.geysermc.org/v2/projects/floodgate``), serving a sha256 per
-build over HTTPS. This adapter surfaces exactly that one artifact through the
-catalog seam so Floodgate installs symmetrically with Geyser, retiring the
-jar-upload-only path (issue #1548 option 2).
+Modrinth carries no Spigot/Paper build of Floodgate (its ``floodgate`` project publishes
+only ``fabric`` / ``neoforge`` loaders), so a Paper server gets zero compatible versions
+from the default catalog. GeyserMC's own build server is the only publisher of the
+Floodgate-Spigot jar (``https://download.geysermc.org/v2/projects/floodgate``), serving
+a sha256 per build over HTTPS. This adapter surfaces exactly that one artifact through
+the catalog seam so Floodgate installs symmetrically with Geyser.
 
-Scope is deliberately narrow: the sole handled project is Floodgate-Spigot for
-a Paper (``paper`` loader) server, always resolving the latest build at install
-time (the epic's locked "no pinning, no bundling" rule). It mirrors the SSRF
-hardening of :class:`ModrinthCatalog` (host allowlist, private-IP guard,
+Scope is deliberately narrow: the sole handled project is Floodgate-Spigot for a Paper
+(``paper`` loader) server, always resolving the latest build at install time. It mirrors
+the SSRF hardening of :class:`ModrinthCatalog` (host allowlist, private-IP guard,
 bounded redirects, download size cap).
 """
 
@@ -55,12 +52,12 @@ _MAX_REDIRECTS = 5
 
 _ALLOWED_DOWNLOAD_HOSTS = frozenset({_HOST})
 
-# The single artifact this adapter serves. ``_GEYSERMC_PROJECT`` is the
-# upstream GeyserMC project name (used in API URLs); ``_SYNTHETIC_PROJECT_ID``
-# is the client-facing id/slug that avoids shadowing Modrinth's own
-# ``floodgate`` slug -- Modrinth publishes Fabric/NeoForge Floodgate builds
-# under that slug (issue #1961). ``spigot`` is the Paper-compatible download
-# of each build. The source string is the persisted :class:`PluginSource` value.
+# The single artifact this adapter serves. ``_GEYSERMC_PROJECT`` is the upstream
+# GeyserMC project name (used in API URLs); ``_SYNTHETIC_PROJECT_ID`` is the
+# client-facing id/slug that avoids shadowing Modrinth's own ``floodgate`` slug --
+# Modrinth publishes Fabric/NeoForge Floodgate builds under that slug. ``spigot`` is the
+# Paper-compatible download of each build. The source string is the persisted
+# :class:`PluginSource` value.
 _GEYSERMC_PROJECT = "floodgate"
 _SYNTHETIC_PROJECT_ID = "geysermc-floodgate"
 _SPIGOT_DOWNLOAD = "spigot"
@@ -86,8 +83,6 @@ class GeyserMcCatalog(CatalogProvider):
     def __init__(self, *, base_url: str = _BASE_URL) -> None:
         self._base_url = base_url
 
-    # -- routing predicates (used by the catalog router) --
-
     def handles(self, project_id_or_slug: str) -> bool:
         """Whether this adapter owns *project_id_or_slug* (only the synthetic id)."""
 
@@ -98,8 +93,6 @@ class GeyserMcCatalog(CatalogProvider):
 
         return urlparse(url).hostname == _HOST
 
-    # -- CatalogProvider --
-
     async def search(
         self,
         *,
@@ -109,8 +102,8 @@ class GeyserMcCatalog(CatalogProvider):
         limit: int = 20,
         offset: int = 0,
     ) -> CatalogSearchResponse:
-        # Floodgate-Spigot is Paper-only and lives on a single page; surface it
-        # for a blank browse or a query that is a prefix/substring of its name.
+        # Floodgate-Spigot is Paper-only and lives on a single page; surface it for a
+        # blank browse or a query that is a substring of its synthetic id.
         if (
             offset != 0
             or loader != _PAPER_LOADER
@@ -252,8 +245,6 @@ class GeyserMcCatalog(CatalogProvider):
         # router sends this call to the default catalog.
         raise CatalogProjectNotFoundError(url)
 
-    # -- internal helpers --
-
     def _headers(self) -> dict[str, str]:
         return {"User-Agent": USER_AGENT}
 
@@ -302,9 +293,9 @@ class GeyserMcCatalog(CatalogProvider):
     async def _get_json(self, path: str) -> Any:
         # Follow redirects manually with the same SSRF guard as download_file:
         # GeyserMC's ``.../builds/latest`` endpoint 302-redirects to the concrete
-        # ``.../builds/{build}`` where the JSON lives, so a non-following fetch
-        # would fail every Floodgate resolution (issue #1905). An absolute URL is
-        # used (no client base_url) so each hop's host is re-validated.
+        # ``.../builds/{build}`` where the JSON lives, so a non-following fetch would
+        # fail every Floodgate resolution. An absolute URL is used (no client base_url)
+        # so each hop's host is re-validated.
         logical_url = f"{self._base_url}{path}"
         pinned = await pin_download_url(logical_url, _ALLOWED_DOWNLOAD_HOSTS)
         try:

@@ -1,16 +1,13 @@
-"""Platform-admin user-administration endpoints (M2 Epic A2, issue #278).
+"""Platform-admin user-administration endpoints (FR-AUTHZ-5).
 
-The cross-cutting admin axis (FR-AUTHZ-5) gates these, the same posture as the
-/workers surface: every route depends on ``require_platform_admin`` (non-admin ->
-403). They cover the user lifecycle an admin owns -- list, deactivate /
-reactivate, delete, and grant / revoke the platform-admin flag -- and audit each
-action (actor = the admin, target = the affected user).
+Every route depends on ``require_platform_admin`` (non-admin -> 403). Each change
+is audited with the admin as the actor and the affected user as the target;
+listing is not audited.
 
-The refusals mirror the self-service routes' semantics: a community owner or the
-last active platform admin cannot be deleted (409), and an admin cannot
-deactivate or delete *themselves* through these routes (409, ``self_target``) --
-they use ``/users/me`` for that. Each conflicting state carries a stable
-machine-readable ``reason``.
+The refusals are 409s that carry a stable machine-readable ``reason``: a community
+owner cannot be deleted, the last active platform admin cannot be deleted,
+deactivated or lose the flag, and an admin cannot deactivate or delete
+*themselves* through these routes.
 """
 
 from __future__ import annotations
@@ -121,10 +118,8 @@ async def admin_create_user(
     use_case: Annotated[AdminCreateUser, Depends(get_admin_create_user)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> UserResponse:
-    # Admin-gated account provisioning (issue #368): exempt from the open-flag and
-    # the per-IP cap that guard the unauthenticated ``POST /users``. Reuses the
-    # registration error -> status mapping so validation and duplicates behave
-    # identically on both paths.
+    # Exempt from the open flag and the per-IP cap that guard the unauthenticated
+    # ``POST /users``, with the same error -> status mapping.
     try:
         user = await use_case(
             username=body.username,
@@ -142,11 +137,9 @@ async def admin_create_user(
     except PasswordVerificationUnavailableError as exc:
         raise password_hasher_unavailable() from exc
     await _audit(recorder, ops.USER_CREATE, admin=admin, target=user.id.value)
-    # First-user bootstrap (#909): if this admin-created account is the very first
-    # user on the database, persist_new_user auto-grants it platform admin. The
-    # grant is shared with open registration, so audit it the same way that route
-    # does -- unreachable on an empty DB via HTTP (admin-gated), but a future
-    # caller of this shared path inherits an audited grant.
+    # The first user on the database is auto-granted platform admin, whichever
+    # path creates it. No HTTP caller reaches that here, being a user already, but
+    # the grant is audited as on open registration.
     if user.is_platform_admin:
         await _audit(
             recorder, ops.USER_PLATFORM_ADMIN_GRANT, admin=admin, target=user.id.value

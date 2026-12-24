@@ -1,8 +1,6 @@
 """The app factory must fail fast when the token signing key is missing.
 
-The signing key is a required secret to mount the auth endpoints (CONFIGURATION.md
-Section 5.3); ``create_app`` raises at boot rather than starting unable to issue
-or verify tokens.
+``create_app`` raises at boot rather than starting unable to issue or verify tokens.
 """
 
 from __future__ import annotations
@@ -25,9 +23,8 @@ def test_create_app_fails_on_blank_signing_key(
     monkeypatch: pytest.MonkeyPatch, blank: str
 ) -> None:
     # compose interpolates an unset ``${MCD_API_AUTH__TOKEN__SIGNING_KEY}`` to an
-    # EMPTY string, not None; an `is None`-only guard would boot the API with an
-    # empty signing key (#939). A blank value must fail fast with the same
-    # "required" error as a missing one.
+    # EMPTY string, not None. It must fail fast as a missing key does, or the API
+    # would boot with an empty signing key.
     monkeypatch.setenv("MCD_API_AUTH__TOKEN__SIGNING_KEY", blank)
     with pytest.raises(ValueError, match="signing_key is required"):
         create_app()

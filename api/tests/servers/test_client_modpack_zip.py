@@ -1,8 +1,9 @@
-"""Unit tests for the client modpack zip helper (issue #1308).
+"""Unit tests for the client modpack zip helper.
 
-Covers the two edge branches in :mod:`client_modpack_zip` that the higher-level
-download tests do not pin: colliding ``filename``s are de-duplicated with a
-counter suffix, and a plugin with no cached content address is skipped.
+Covers edge branches in :mod:`client_modpack_zip` that the higher-level download tests
+do not pin: colliding ``filename``s are de-duplicated with a counter suffix, a plugin
+with no cached content address is skipped, and a filename holding a path is reduced to
+its base name.
 """
 
 from __future__ import annotations
@@ -98,7 +99,7 @@ async def test_stream_skips_plugin_without_sha256() -> None:
 
 
 async def test_stream_sanitizes_backslash_traversal() -> None:
-    """Defense-in-depth: a filename with backslash path traversal is reduced (#1400)."""
+    """Defense-in-depth: a filename with backslash path traversal is reduced."""
     cache = FakePluginCacheStore()
     content = b"jar-bytes"
     sha = hashlib.sha256(content).hexdigest()
@@ -112,7 +113,7 @@ async def test_stream_sanitizes_backslash_traversal() -> None:
 
 
 async def test_stream_sanitizes_forward_slash() -> None:
-    """Defense-in-depth: a filename with forward slash is reduced (#1400)."""
+    """Defense-in-depth: a filename with forward slash is reduced."""
     cache = FakePluginCacheStore()
     content = b"jar-bytes"
     sha = hashlib.sha256(content).hexdigest()
@@ -126,7 +127,7 @@ async def test_stream_sanitizes_forward_slash() -> None:
 
 
 async def test_stream_sanitizes_mixed_separators() -> None:
-    """Defense-in-depth: a filename with mixed separators is reduced (#1400)."""
+    """Defense-in-depth: a filename with mixed separators is reduced."""
     cache = FakePluginCacheStore()
     content = b"jar-bytes"
     sha = hashlib.sha256(content).hexdigest()
@@ -140,7 +141,7 @@ async def test_stream_sanitizes_mixed_separators() -> None:
 
 
 async def test_stream_dedups_after_sanitization() -> None:
-    """Filenames that share a basename after sanitization are deduped (#1400)."""
+    """Filenames that share a basename after sanitization are deduped."""
     cache = FakePluginCacheStore()
     a = b"jar-a"
     b = b"jar-b"

@@ -1,11 +1,10 @@
 """Value objects for the servers context: ids, names, and the state/backend enums.
 
-Pure, immutable, standard-library only. ``ServerId`` wraps the application-
-generated UUID primary key (DATABASE.md Section 2). ``CommunityId`` /
-``WorkerId`` are *foreign* references held by id value only: the servers domain
-never imports the community or fleet domains (the FKs live at the persistence
-layer, DATABASE.md Section 7). The enums mirror DATABASE.md's CHECK-constrained
-``server`` columns exactly.
+Pure and immutable. ``ServerId`` wraps the application- generated UUID primary key
+(DATABASE.md Section 2). ``CommunityId`` / ``WorkerId`` are *foreign* references held by
+id value only: the servers domain never imports the community or fleet domains (the FKs
+live at the persistence layer, DATABASE.md Section 7). The enums mirror DATABASE.md's
+CHECK-constrained ``server`` columns exactly.
 """
 
 from __future__ import annotations
@@ -22,28 +21,28 @@ from mc_server_dashboard_api.name_characters import (
 from mc_server_dashboard_api.servers.domain.errors import InvalidServerNameError
 
 # The reserved ``config`` key under which a server's resolved JAR content address
-# (its SHA-256, the storage ``JarKey``) is recorded (issue #118). DATABASE.md
+# (its SHA-256, the storage ``JarKey``) is recorded. DATABASE.md
 # Section 7 has no dedicated JAR column, so the resolved reference lives in the
 # ``config`` JSONB blob, which the doc designates for server configuration. Start
 # writes it after ensuring the JAR is pooled; the hydrate data plane reads it to
 # inject ``server.jar`` into the working-set tar.
 JAR_KEY_CONFIG_FIELD = "resolved_jar_sha256"
 
-# The source fingerprint recorded alongside the pool key for update detection
-# (issue #1676). On each start, the catalog is resolved and the new fingerprint
+# The source fingerprint recorded alongside the pool key for update detection.
+# On each start, the catalog is resolved and the new fingerprint
 # compared to this stored value; a mismatch triggers a re-download.
 JAR_SOURCE_CONFIG_FIELD = "resolved_jar_source"
 
-# The pool key of the JAR known to be on the Worker (issue #3891): recorded only
+# The pool key of the JAR known to be on the Worker: recorded only
 # once a hydrate that carried the resolved JAR succeeds. ``JAR_KEY_CONFIG_FIELD``
 # is the JAR to serve, written before the dispatch; a start that skips the
 # hydrate, or whose hydrate fails, runs whatever ``server.jar`` the Worker's set
-# holds, so the #1676 JAR-change check compares against this key instead.
+# holds, so a start's JAR-change warning compares against this key instead.
 JAR_DELIVERED_CONFIG_FIELD = "delivered_jar_sha256"
 
-# The config keys only the start path writes (issue #1965). An edit never writes
+# The config keys only the start path writes. An edit never writes
 # them: the update strips them from the config it is sent, and the repository's
-# ``update`` leaves them as the row holds them when it writes (issue #4801).
+# ``update`` leaves them as the row holds them when it writes.
 SYSTEM_JAR_CONFIG_FIELDS = frozenset(
     {JAR_KEY_CONFIG_FIELD, JAR_SOURCE_CONFIG_FIELD, JAR_DELIVERED_CONFIG_FIELD}
 )
@@ -92,13 +91,13 @@ class ServerName:
 
     Surrounding whitespace is trimmed. A blank name is rejected, and so is one
     with no character outside the format characters (Unicode ``Cf``) and the
-    spaces and separators (``Zs``, ``Zl``, ``Zp``), which shows as empty (issue
-    #4002), and one that carries a control character (``Cc``) or a lone
-    surrogate (issue #3957), or a line or paragraph separator (issue #3988):
+    spaces and separators (``Zs``, ``Zl``, ``Zp``), which shows as empty,
+    and one that carries a control character (``Cc``) or a lone
+    surrogate, or a line or paragraph separator:
     the name is shown in every list and names its export's file, and a lone
     surrogate has no UTF-8 encoding to store. So is one longer than
     :data:`~mc_server_dashboard_api.name_characters.MAX_NAME_LENGTH` characters
-    once trimmed (issue #3915); the column itself has no limit. The schema's
+    once trimmed; the column itself has no limit. The schema's
     ``UNIQUE(community_id, name)`` handles uniqueness exactly.
 
     A name read back from a row is built with :meth:`stored` instead, which
@@ -136,7 +135,7 @@ class ServerType(enum.Enum):
 
     The persisted set; new types extend both this enum and the schema CHECK
     together. ``forge`` needs a worker-side installer step but is catalogued and
-    validates normally (issue #307).
+    validates normally.
     """
 
     VANILLA = "vanilla"
@@ -162,11 +161,10 @@ class ObservedState(enum.Enum):
     A cache of reality, written by the control-plane event handler from Worker
     reports (FR-SRV-4) and by the API on the paths DATABASE.md Section 7 lists.
     Every value mirrors the control-plane
-    ``ServerState`` enum (CONTROL_PLANE.md Section 6), ``UNKNOWN`` included as of
-    issue #2474. DATABASE.md Section 7 lists every producer of ``UNKNOWN``. It
-    stands for an instance whose fate nobody can currently confirm (a failed-stop
-    orphan under an unreachable daemon, for one) — writing ``STOPPED`` or
-    ``RUNNING`` there would record a guess as fact.
+    ``ServerState`` enum (CONTROL_PLANE.md Section 6), ``UNKNOWN`` included. DATABASE.md
+    Section 7 lists every producer of ``UNKNOWN``. It stands for an instance whose fate
+    nobody can currently confirm (a failed-stop orphan under an unreachable daemon, for
+    one) — writing ``STOPPED`` or ``RUNNING`` there would record a guess as fact.
     """
 
     STARTING = "starting"
@@ -183,10 +181,10 @@ class CrashReason(enum.Enum):
 
     Mirrors the control-plane ``CrashReason`` (CONTROL_PLANE.md Section 6): the
     ``FORGE_INSTALL_*`` values are crashes of the supervised Forge install, the
-    others crashes of the server process itself (issue #3283). An unclassified
+    others crashes of the server process itself. An unclassified
     crash has no reason (``None``), not a value of its own. Stored with the
     observed state as the last crash's reason while the server reads
-    ``crashed`` (issue #3281).
+    ``crashed``.
     """
 
     FORGE_INSTALL_FAILED = "forge_install_failed"
@@ -197,15 +195,13 @@ class CrashReason(enum.Enum):
 
 
 class FinalSnapshotRefusal(enum.Enum):
-    """Why the assigned Worker refused a stop's final snapshot (issue #4054).
+    """Why the assigned Worker refused a stop's final snapshot.
 
-    The two refusals that keep the Worker assigned (#3697, the owner decision
-    on #3701): the control-plane ``BUSY`` and ``UNAVAILABLE``. Stored on a
-    stopped row still assigned to that Worker, and cleared with the assignment
-    (DATABASE.md Section 7 CHECK enum). A stop the Worker refuses
+    The two refusals that keep the Worker assigned: the control-plane ``BUSY`` and
+    ``UNAVAILABLE``. Stored on a stopped row still assigned to that Worker, and cleared
+    with the assignment (DATABASE.md Section 7 CHECK enum). A stop the Worker refuses
     ``UNAVAILABLE``, over a container of the server it could not end, stores
-    ``UNAVAILABLE`` too: the final snapshot would be refused for the same
-    container (issue #4596).
+    ``UNAVAILABLE`` too: the final snapshot would be refused for the same container.
     """
 
     BUSY = "busy"
@@ -214,7 +210,7 @@ class FinalSnapshotRefusal(enum.Enum):
 
 @dataclass(frozen=True)
 class FinalSnapshotFailure:
-    """A stop's final snapshot that failed, as its release records it (issue #3977).
+    """A stop's final snapshot that failed, as its release records it.
 
     ``reason`` is the status the Worker answered (a ``CommandStatus`` value), or
     one of two the API gives where no Worker answered: ``not_sent`` (the API has
@@ -225,7 +221,7 @@ class FinalSnapshotFailure:
 
     One reason is recorded on a row still held instead:
     ``FINAL_SNAPSHOT_SESSION_ENDED``, once several final snapshots in a row of
-    that hold met the end of ``worker_id``'s session (issue #4007). Every release
+    that hold met the end of ``worker_id``'s session. Every release
     replaces or clears it.
     """
 
@@ -234,7 +230,7 @@ class FinalSnapshotFailure:
 
 
 class WorkingSetConditionReason(enum.Enum):
-    """Why a snapshot of the server was refused for its working set (issue #900).
+    """Why a snapshot of the server was refused for its working set.
 
     ``INCOMPLETE`` is the data plane's ``422`` (STORAGE.md Section 4.5): the
     staged working set dropped some, not all, region files of a dimension that
@@ -257,7 +253,7 @@ class MissingRegionDirectory:
 
 @dataclass(frozen=True)
 class WorkingSetCondition:
-    """The snapshot of the server last refused for its working set (#900).
+    """The snapshot of the server last refused for its working set.
 
     For ``INCOMPLETE``, what the ``422 working_set_incomplete`` answer said:
     ``affected_count`` region directories lost region files, ``directories``
@@ -293,7 +289,7 @@ class WorkingSetCondition:
 FINAL_SNAPSHOT_SESSION_ENDED = "session_ended"
 
 
-# The crash reasons the reconciler does not restart (issue #3281): the ones the
+# The crash reasons the reconciler does not restart: the ones the
 # Worker reports at once instead of retrying the install, because the next
 # attempt fails the same way (CONTROL_PLANE.md Section 6). The same memory limit
 # exhausts the installer again, and the same Java runtime refuses the same
@@ -310,7 +306,7 @@ NOT_RESTARTED_CRASH_REASONS = frozenset(
 )
 
 
-# The bound on a Worker report's free-text ``detail`` (issue #3281), in UTF-8
+# The bound on a Worker report's free-text ``detail``, in UTF-8
 # bytes, marker included. The last crash's detail is stored with the observed
 # state; a Worker's detail is a sentence or an error chain, so 4 KiB keeps all of
 # it while the column cannot grow with whatever a Worker sends.
@@ -319,7 +315,7 @@ STATUS_DETAIL_TRUNCATION_MARKER = " … [truncated]"
 
 
 def bound_status_detail(detail: str) -> str:
-    """Return ``detail`` as it is stored and relayed (issue #3281).
+    """Return ``detail`` as it is stored and relayed.
 
     NUL is dropped: a PostgreSQL ``text`` column refuses it, and the write that
     stores the detail also records the observed state. A detail longer than

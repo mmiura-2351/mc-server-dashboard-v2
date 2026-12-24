@@ -1,10 +1,10 @@
-"""A drain of a Worker locks its rows in the order a disconnect of it does (#3925).
+"""A drain of a Worker locks its rows in the order a disconnect of it does.
 
-The drain flips every server the Worker holds to ``desired=stopped``, one UPDATE
-each, in one transaction. The disconnect marks the same rows ``unknown`` with one
-locking read in id order. Were the drain to flip them in its listing's order, which
-has no ORDER BY, it could hold a higher id while the disconnect held a lower one,
-and PostgreSQL would abort one of them as a deadlock.
+The drain flips every server the Worker holds that is meant to run to
+``desired=stopped``, one UPDATE each, in one transaction. The disconnect marks the same
+rows ``unknown`` with one locking read in id order. Were the drain to flip them in its
+listing's order, which has no ORDER BY, it could hold a higher id while the disconnect
+held a lower one, and PostgreSQL would abort one of them as a deadlock.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (a real PostgreSQL); skipped
 otherwise (TESTING.md Section 5).

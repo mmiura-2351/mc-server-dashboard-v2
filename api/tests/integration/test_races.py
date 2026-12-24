@@ -1,4 +1,4 @@
-"""Tests for the shared race-test harness in ``tests/integration/races.py`` (#3255).
+"""Tests for the shared race-test harness in ``tests/integration/races.py``.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (a real PostgreSQL); skipped
 otherwise (TESTING.md Section 5).

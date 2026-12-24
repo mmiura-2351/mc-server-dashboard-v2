@@ -1,4 +1,5 @@
-"""Tests for the ``server.properties`` server-port rewrite (issue #311)."""
+"""Tests for the ``server.properties`` reader, its rewrites, and the platform-key
+guard."""
 
 from __future__ import annotations
 
@@ -66,8 +67,8 @@ def test_ignores_commented_server_port_line() -> None:
 
 
 def test_rewrites_the_first_port_line_and_drops_the_rest() -> None:
-    # Java's Properties.load is last-occurrence-wins, so leaving a second line
-    # behind would hand the server a port the platform did not choose (#2811).
+    # Java's Properties.load is last-occurrence-wins, so a second line left behind would
+    # hand the server a port the platform did not choose.
     content = b"server-port=1\nserver-port=2\n"
     assert set_server_port(content, 9) == b"server-port=9\n"
 
@@ -77,9 +78,6 @@ def test_no_trailing_newline_input_appends_without_adding_blank_line() -> None:
     # The file had no trailing newline; the append still lands on its own line and
     # a trailing newline is added (matching the seeded-file convention).
     assert set_server_port(content, 25570) == b"motd=hi\nserver-port=25570\n"
-
-
-# --- RCON enforcement (issue #335) -----------------------------------------
 
 
 def test_set_rcon_appends_all_keys_to_empty_content() -> None:
@@ -100,7 +98,6 @@ def test_set_rcon_overwrites_disabled_enable_and_port() -> None:
 def test_set_rcon_preserves_existing_non_empty_password() -> None:
     content = b"enable-rcon=false\nrcon.password=known\nrcon.port=1234\n"
     out = set_rcon_properties(content, password="generated")
-    # The non-empty existing password is preserved; enable/port are enforced.
     assert out == (
         f"enable-rcon=true\nrcon.password=known\nrcon.port={RCON_PORT}\n".encode()
     )
@@ -122,8 +119,6 @@ def test_set_rcon_preserves_other_lines_and_order() -> None:
         + f"enable-rcon=true\nrcon.port={RCON_PORT}\nrcon.password=s3cret\n".encode()
     )
 
-
-# --- resource pack properties (issue #1177) ----------------------------------
 
 _RP_URL = "https://example.com/api/public/resource-packs/abc/pack.zip"
 _RP_SHA1 = "da39a3ee5e6b4b0d3255bfef95601890afd80709"
@@ -156,7 +151,6 @@ def test_set_resource_pack_with_prompt() -> None:
 def test_set_resource_pack_without_prompt_preserves_existing() -> None:
     content = b"resource-pack-prompt=Old prompt\nmotd=hi\n"
     out = set_resource_pack_properties(content, url=_RP_URL, sha1=_RP_SHA1)
-    # prompt=None leaves the existing prompt line untouched
     assert b"resource-pack-prompt=Old prompt\n" in out
 
 
@@ -217,9 +211,6 @@ def test_clear_resource_pack_ignores_commented_keys() -> None:
     assert out == b"#resource-pack=url\nmotd=hi\n"
 
 
-# --- apply_overrides (issue #1209) -------------------------------------------
-
-
 def test_apply_overrides_appends_new_keys_to_empty_content() -> None:
     out = apply_overrides(b"", {"motd": "Hello World", "pvp": "true"})
     assert out == b"motd=Hello World\npvp=true\n"
@@ -248,13 +239,10 @@ def test_apply_overrides_empty_dict_is_noop() -> None:
     assert apply_overrides(content, {}) == b"motd=hi\n"
 
 
-# --- write-side escaping (issue #2819) ----------------------------------------
-
-
 def test_apply_overrides_escapes_a_newline_in_a_value() -> None:
-    # The injection #2819 names: an unescaped newline in an override value ends
-    # the line, so the rest of the value becomes property lines of its own --
-    # below the platform's own rcon.password, which is the one Java then reads.
+    # An unescaped newline in an override value ends the line, so the rest of the value
+    # becomes property lines of its own, below the platform's own rcon.password, which
+    # is then the one Java reads.
     content = b"rcon.password=tok\nmotd=hi\n"
     out = apply_overrides(content, {"motd": "hi\nrcon.password=evil"})
     assert _get_property(out, "motd") == "hi\nrcon.password=evil"
@@ -307,8 +295,8 @@ def test_apply_overrides_keys_round_trip_through_a_java_parse(key: str) -> None:
 
 @pytest.mark.parametrize("key", sorted(PLATFORM_MANAGED_KEYS))
 def test_no_override_value_can_add_a_platform_managed_key(key: str) -> None:
-    # The acceptance criterion of #2819: whatever the value carries, the guard's
-    # own reading of the platform's keys is untouched by the write.
+    # Whatever the value carries, the guard's own reading of the platform's keys is
+    # untouched by the write.
     current = apply_platform_properties(
         b"",
         game_port=25565,
@@ -331,12 +319,9 @@ def test_apply_overrides_leaves_an_ordinary_value_readable() -> None:
     assert out == b"resource-pack=https://example.test/pack.zip\n"
 
 
-# --- write-side encoding (issue #2820) ----------------------------------------
-
-
 def test_resource_pack_prompt_round_trips_a_non_latin1_value() -> None:
-    # The case #2820 names: a Japanese prompt encoded UTF-8 into a file a pre-1.20
-    # server reads as latin-1 reached it mojibaked.
+    # Encoded as UTF-8, a Japanese prompt would reach a pre-1.20 server, which reads the
+    # file as latin-1, mojibaked.
     out = set_resource_pack_properties(
         b"", url=_RP_URL, sha1=_RP_SHA1, prompt="リソースパック"
     )
@@ -360,10 +345,9 @@ def test_a_latin1_value_is_written_as_a_unicode_escape() -> None:
 
 def test_a_written_line_carries_no_non_ascii_byte() -> None:
     # What makes a platform write right for every reader: raw UTF-8 bytes reach a
-    # pre-1.20 server as mojibake (#2820), and a raw latin-1 byte in an otherwise
-    # UTF-8 file tips a 1.20+ server -- and the webui editor, by the same rule --
-    # into reading the whole file as latin-1 (#2851). Pure ASCII reads the same
-    # in either charset.
+    # pre-1.20 server as mojibake, and a raw latin-1 byte in an otherwise UTF-8 file
+    # tips a 1.20+ server, and the webui editor by the same rule, into reading the
+    # whole file as latin-1. Pure ASCII reads the same in either charset.
     out = set_resource_pack_properties(
         b"", url=_RP_URL, sha1=_RP_SHA1, prompt="Télécharge パック"
     )
@@ -374,7 +358,7 @@ def test_an_astral_value_is_written_as_a_surrogate_pair() -> None:
     # Above the BMP, Properties.store emits one escape per UTF-16 unit; a single
     # five-digit escape would read back as four digits plus a stray literal.
     # _load_convert pairs the two halves back into the character, as
-    # Properties.load does, so the write round-trips (issue #3120).
+    # Properties.load does, so the write round-trips.
     out = apply_overrides(b"", {"motd": "\U0001f600"})
     assert out == rb"motd=\uD83D\uDE00" + b"\n"
     assert _get_property(out, "motd") == "\U0001f600"
@@ -424,7 +408,7 @@ def test_surrogate_escapes_are_paired_only_when_adjacent(
 ) -> None:
     # A high-surrogate escape IMMEDIATELY followed by a low-surrogate one is the
     # pair Properties.store writes a supplementary character as, so it reads back
-    # as that character (issue #3120). Anything else keeps the lone surrogate a
+    # as that character. Anything else keeps the lone surrogate a
     # Java string holds -- a Python string carries one too, so nothing collapses
     # and the decode stays injective. The Worker's reader gives U+FFFD there
     # instead (a Go string cannot hold a lone UTF-16 unit), which is why these
@@ -441,11 +425,8 @@ def test_a_lone_surrogate_value_round_trips_without_raising() -> None:
 
 
 def test_ascii_platform_writes_are_byte_identical() -> None:
-    # #2820 changes the encoding, not the spelling: a platform-written value in
-    # printable ASCII -- 0x20-0x7E, plus the characters _ESCAPES already spelled
-    # as escapes -- lands as exactly the bytes it did before. Outside that set
-    # the spelling does change, to the \uXXXX escape Properties.store emits, which
-    # Java reads identically.
+    # A platform-written value in printable ASCII (0x20-0x7E) lands as those bytes, save
+    # for the characters _ESCAPES spells as escapes.
     out = apply_platform_properties(
         b"",
         game_port=25565,
@@ -465,8 +446,6 @@ def test_ascii_platform_writes_are_byte_identical() -> None:
         f"resource-pack-prompt=Use this pack\n"
     ).encode("ascii")
 
-
-# --- the charset of a server's version (issue #4276) ---------------------------
 
 # The Web UI's ``readsServerPropertiesAsUtf8`` (mcVersion.ts) is tested against
 # the same table.
@@ -488,9 +467,6 @@ def test_reads_properties_as_utf8_by_the_servers_version(
     version: str, utf8: bool
 ) -> None:
     assert reads_properties_as_utf8(version) is utf8
-
-
-# --- remove_keys (issue #1242) ------------------------------------------------
 
 
 def test_remove_keys_deletes_matching_lines() -> None:
@@ -523,12 +499,8 @@ def test_remove_keys_empty_set_is_noop() -> None:
     assert out == b"motd=hi\n"
 
 
-# --- platform-managed keys (issue #2623) --------------------------------------
-
-
 def test_platform_managed_keys_covers_the_port_and_rcon_keys() -> None:
-    # The keys the platform owns: the tracked bind port (#311) and the RCON
-    # triple the worker reaches the server with (#335).
+    # The tracked bind port and the RCON triple the worker reaches the server with.
     assert {
         "server-port",
         "enable-rcon",
@@ -539,7 +511,7 @@ def test_platform_managed_keys_covers_the_port_and_rcon_keys() -> None:
 
 def test_platform_managed_keys_covers_the_resource_pack_keys() -> None:
     # Written by set_resource_pack_properties / clear_resource_pack_properties
-    # from the assignment row (#1177, #1253), so they are platform-owned too.
+    # from the assignment row, so they are platform-owned too.
     assert {
         "resource-pack",
         "resource-pack-sha1",
@@ -549,8 +521,8 @@ def test_platform_managed_keys_covers_the_resource_pack_keys() -> None:
 
 
 def test_sync_chunk_writes_is_not_platform_managed() -> None:
-    # A new server's sync-chunk-writes=false is a default the user may change
-    # (issue #3443), not a value the platform needs in order to work.
+    # A new server's sync-chunk-writes=false is a default the user may change,
+    # not a value the platform needs in order to work.
     assert "sync-chunk-writes" not in PLATFORM_MANAGED_KEYS
 
 
@@ -563,9 +535,8 @@ def test_unchanged_platform_keys_report_no_change() -> None:
 def test_byte_identical_files_report_no_change_without_parsing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Issue #3406: the parse is deterministic, so identical bytes cannot give a
-    # key two different value lists. A save of an unchanged file -- the size
-    # limit's worth of it included -- costs a byte compare, not two parses.
+    # The parse is deterministic, so identical bytes cannot give a key two different
+    # value lists. A save of an unchanged file costs a byte compare, not two parses.
     def no_parse(content: bytes) -> list[object]:
         raise AssertionError("parsed")
 
@@ -581,7 +552,7 @@ def test_changed_platform_key_is_reported() -> None:
 
 
 def test_removed_platform_key_is_reported() -> None:
-    # Dropping the line is a change: the worker loses the credential (#2623).
+    # Dropping the line is a change: the worker loses the credential.
     current = b"server-port=25565\nrcon.password=tok\n"
     incoming = b"server-port=25565\n"
     assert changed_platform_managed_keys(current, incoming) == ["rcon.password"]
@@ -640,8 +611,8 @@ def test_non_platform_keys_are_never_reported() -> None:
 
 
 def test_non_utf8_bytes_are_compared_without_decoding() -> None:
-    # A server.properties carrying a latin-1 motd is not this guard's business to
-    # reject: comparing must never raise UnicodeDecodeError (issue #2623).
+    # A latin-1 motd is not this guard's business to reject: comparing must never raise
+    # UnicodeDecodeError.
     current = b"server-port=25565\nmotd=caf\xe9\n"
     incoming = b"server-port=25565\nmotd=caf\xe9 bar\n"
     assert changed_platform_managed_keys(current, incoming) == []
@@ -653,9 +624,6 @@ def test_non_utf8_platform_value_change_is_still_detected() -> None:
     current = b"rcon.password=\xff\xfe\n"
     incoming = b"rcon.password=\xfe\xff\n"
     assert changed_platform_managed_keys(current, incoming) == ["rcon.password"]
-
-
-# --- apply_platform_properties (issue #2621) --------------------------------
 
 
 def test_apply_platform_properties_covers_every_managed_key() -> None:
@@ -690,8 +658,8 @@ def test_apply_platform_properties_covers_every_managed_key() -> None:
 
 
 def test_apply_platform_properties_keeps_a_working_rcon_password() -> None:
-    # The file is rcon.password's only source of truth (#335), so a republished
-    # file that carries a working credential keeps it.
+    # The file is rcon.password's only source of truth, so a republished file that
+    # carries a working credential keeps it.
     result = apply_platform_properties(
         b"rcon.password=known-secret\n",
         game_port=26590,
@@ -741,9 +709,8 @@ def test_apply_platform_properties_removes_the_prompt_when_the_row_has_none() ->
 
 
 def test_rewrites_preserve_a_non_utf8_line() -> None:
-    # A latin-1 motd is an ordinary server.properties (issue #2623 made the guard
-    # byte-level for it); the rewrites must round-trip those bytes rather than
-    # raising, or a restore of such a file would 503 forever (issue #2621).
+    # A latin-1 motd is an ordinary server.properties; the rewrites must round-trip
+    # those bytes rather than raising, or every restore of such a file would fail.
     content = b"motd=caf\xe9\nserver-port=25565\n"
     assert set_server_port(content, 26590) == b"motd=caf\xe9\nserver-port=26590\n"
 
@@ -758,8 +725,6 @@ def test_apply_platform_properties_preserves_a_non_utf8_line() -> None:
     assert b"motd=caf\xe9\n" in result
     assert b"server-port=26590\n" in result
 
-
-# --- a user's sync-chunk-writes survives platform writes (issue #3443) --------
 
 # A created server's file after its user set the seeded sync-chunk-writes back to
 # vanilla's true.
@@ -802,20 +767,19 @@ def test_platform_writes_keep_a_user_set_sync_chunk_writes(
     ]
 
 
-# --- Java Properties.load parity (issue #2811) --------------------------------
-
 # The parse table mirrored one-for-one by the Worker's
 # worker/internal/javaproperties/javaproperties_test.go::parityCases. Same input,
-# same parse -- that mirroring is the evidence that the platform-key guard and
+# same parse: that mirroring is the evidence that the platform-key guard and
 # the Worker read a server.properties alike. Keep the two tables in sync: a case
 # added here but not there leaves the invariant unpinned. The Worker's table runs
 # through its latin-1 ``Parse``, the decode ``_load_convert`` uses; its reader for
-# a 1.20+ server (``ParseUTF8``, issue #3116) decodes a valid-UTF-8 non-ASCII
-# byte differently, so such an input has no row here. An UNPAIRED surrogate
-# escape has no row either: a Python string holds the lone surrogate Java keeps,
-# while a Go string cannot, so the Worker reads U+FFFD there (issue #3120).
-# Each row is what Properties.load of Java 11 and later reads, as _parse does;
-# OLDER_JAVA_READINGS holds what Java 7, 8 and 11 read where it differs.
+# a 1.20+ server (``ParseUTF8``) decodes a valid-UTF-8 non-ASCII byte differently,
+# so such an input has no row here. An UNPAIRED surrogate escape has no row either: a
+# Python string holds the lone surrogate Java keeps, while a Go string cannot, so the
+# Worker reads U+FFFD there.
+# Each row is what Properties.load of Java 16 and later reads, as _parse does, save for
+# the two malformed-escape rows, which Java refuses; OLDER_JAVA_READINGS holds what
+# Java 7, 8 and 11 read where it differs.
 PARITY_CASES: list[tuple[str, bytes, dict[str, str]]] = [
     ("equals separator", b"server-port=25599\n", {"server-port": "25599"}),
     ("colon separator", b"server-port:25599\n", {"server-port": "25599"}),
@@ -898,7 +862,7 @@ PARITY_CASES: list[tuple[str, bytes, dict[str, str]]] = [
     ),
     # A zero-length continuation: a lone backslash, blanks aside, continues a
     # logical line that is still empty, and Java reads the line after it as the
-    # start of a logical line (issue #3041).
+    # start of a logical line.
     ("a zero-length continuation onto a blank line", b"\\\n\n", {}),
     ("a zero-length continuation onto a hash comment", b"\\\n#comment\\\n", {}),
     ("a zero-length continuation onto a bang comment", b"\\\n!bang\n", {}),
@@ -993,7 +957,7 @@ PARITY_CASES: list[tuple[str, bytes, dict[str, str]]] = [
         {"motd": "auZZZZb"},
     ),
     # Java 7 and 8 read the next two otherwise, and Java 11 the second, which
-    # Java 16 and later refuse (issue #5050): OLDER_JAVA_READINGS.
+    # Java 16 and later refuse: OLDER_JAVA_READINGS.
     (
         "a comment's trailing backslash before a backslash run",
         b"motd=mine\n#\\\n\\\\\\\nrcon.password=OLD\n",
@@ -1023,23 +987,21 @@ PARITY_CASES: list[tuple[str, bytes, dict[str, str]]] = [
 def test_parses_like_java_properties_load(
     content: bytes, expected: dict[str, str]
 ) -> None:
-    # Last occurrence wins, matching java.util.Properties.load.
     assert {prop.key: prop.value for prop in _parse(content)} == expected
 
 
 # What Properties.load of Java 7, 8 and 11 reads from a PARITY_CASES row, where
-# it is not the row's reading (issue #5050). The product runs Minecraft 1.7.9
-# and older on Java 7, and up to 1.16.5 on Java 8 or 11. Recorded 2026-12-15 by
-# loading every row with java.util.Properties in each runtime image compose.yaml
-# configures (azul/zulu-openjdk:7, eclipse-temurin:8-jre and 11-jre); 16, 17,
-# 21 and 25 read every row as PARITY_CASES says, the two rows Java refuses
-# aside. Java 7 and 8 read a comment's last backslash into the line after it and
-# read a "#" or "!" line after a lone-backslash continuation as text; Java 7
-# keeps a backslash that ends the file; and an escape cut off by the end of a
-# key or value is completed from what an earlier line left in the line buffer
-# (a NUL where none did), which Java 16 refuses instead. Where load throws, the
-# reading is what it read before the throw, which a server up to Minecraft
-# 1.13.2 starts with.
+# it is not the row's reading. The product runs Minecraft 1.7.9 and older on Java 7,
+# and up to 1.16.5 on Java 8 or 11. Recorded 2026-12-15 by loading every row with
+# java.util.Properties in each runtime image compose.yaml configures
+# (azul/zulu-openjdk:7, eclipse-temurin:8-jre and 11-jre); 16, 17, 21 and 25 read every
+# row as PARITY_CASES says, the two rows Java refuses aside. Java 7 and 8 read a
+# comment's last backslash into the line after it and read a "#" or "!" line after a
+# lone-backslash continuation as text; Java 7 keeps a backslash that ends the file; and
+# an escape cut off by the end of a key or value is completed from what an earlier line
+# left in the line buffer (a NUL where none did), which Java 16 refuses instead. Where
+# load throws, the reading is what it read before the throw, which a server up to
+# Minecraft 1.13.2 starts with.
 OLDER_JAVA_READINGS: dict[str, dict[int, dict[str, str]]] = {
     "a zero-length continuation onto a hash comment": {
         7: {"#comment\x00": ""},
@@ -1117,8 +1079,7 @@ def test_reads_like_older_java_properties_load(
 
 # The seed the Worker's ReplaceKeys tests use. ReplaceKeys writes the seed's
 # lines, the file's own lines, then the seed's lines again: each content below
-# is its output for a row of TestReplaceKeysKeepsEverythingButTheReplacedKeys
-# (issue #5050).
+# is its output for a row of TestReplaceKeysKeepsEverythingButTheReplacedKeys.
 SEED = {
     "server-port": "30001",
     "enable-rcon": "true",
@@ -1183,15 +1144,11 @@ def test_every_java_reads_the_seed_after_a_seeded_start(kept: bytes) -> None:
 def test_continuation_checks_each_natural_line_once(
     monkeypatch: pytest.MonkeyPatch, content: bytes, expected: str
 ) -> None:
-    # Issue #3346: whether a continued line goes on is decided by the appended
-    # natural line's own trailing backslash run -- the logical line it extends
-    # ends in an even run -- so the trailing-run check reads each byte of the
-    # file at most once. Checking the whole logical line again per
-    # continuation, which also copies it (rstrip), is quadratic on a file of
-    # many continued lines. The logical line's own accumulation (one join of
-    # the continued lines, not a bytes copy per continuation) has no
-    # deterministic counter to pin here; the Worker's mirror pins its
-    # allocations instead.
+    # Whether a continued line goes on is decided by the appended natural line's own
+    # trailing backslash run (the logical line it extends ends in an even run), so the
+    # trailing-run check reads each byte of the file at most once. Checking the whole
+    # logical line again per continuation, which also copies it (rstrip), is quadratic
+    # on a file of many continued lines.
     scanned = 0
     check = server_properties._ends_with_odd_backslash
 
@@ -1207,12 +1164,9 @@ def test_continuation_checks_each_natural_line_once(
     assert scanned <= len(content) + len(b"server-port=1\n")
 
 
-# --- the guard sees every Java spelling (issue #2811) -------------------------
-
-
 def test_appended_colon_form_duplicate_is_reported() -> None:
-    # The bypass #2811 names: leave the original line intact and append the key
-    # again with a colon. Java reads "evil"; so must the guard.
+    # The original line intact and the key again with a colon: Java reads "evil", so the
+    # guard must too.
     current = b"rcon.password=tok\n"
     incoming = b"rcon.password=tok\nrcon.password:evil\n"
     assert changed_platform_managed_keys(current, incoming) == ["rcon.password"]
@@ -1285,7 +1239,7 @@ def test_a_change_only_an_older_java_reads_is_reported(
     appended: bytes, at_rest: bool, expected: list[str]
 ) -> None:
     # The server of an older Minecraft runs on Java 7, 8 or 11, which read
-    # these lines as a platform key where _parse does not (issue #5050).
+    # these lines as a platform key where _parse does not.
     current = b"rcon.password=tok\nresource-pack=https://example.test/pack.zip\n"
     changed = changed_platform_managed_keys(
         current, current + appended, at_rest=at_rest
@@ -1310,7 +1264,7 @@ def test_a_write_that_repairs_a_file_java_throws_on_is_allowed() -> None:
 
 # A file as the platform writes it, and writes a user may make to it. A start of
 # a server with an assigned port drops the file's port and RCON lines and writes
-# its seed's before and after the rest (javaproperties.ReplaceKeys, issue #5050).
+# its seed's before and after the rest (javaproperties.ReplaceKeys).
 STARTED_FILE = (
     b"motd=A Minecraft Server\nenable-rcon=true\nrcon.port=25575\n"
     b"rcon.password=tok\nserver-port=30001\n"
@@ -1404,9 +1358,9 @@ def test_a_bad_escape_reports_only_the_keys_a_start_loses(
 
 
 def test_a_faithful_edit_of_a_file_an_older_java_reads_otherwise_is_allowed() -> None:
-    # Java 7 and 8 already read the file's own ports and password over the
-    # seed's after a start (the residual issue #5050 accepts). A write that
-    # leaves them reading the same is not a change (issue #2623).
+    # Java 7 and 8 already read the file's own ports and password over the seed's after
+    # a start, which is accepted. A write that leaves them reading the same is not a
+    # change.
     incoming = SEEDED_KEYS_THEN_THROW.replace(b"A Minecraft Server", b"Edited")
     changed = changed_platform_managed_keys(
         SEEDED_KEYS_THEN_THROW, incoming, at_rest=True, seeded=True
@@ -1417,12 +1371,10 @@ def test_a_faithful_edit_of_a_file_an_older_java_reads_otherwise_is_allowed() ->
 def test_the_seed_password_does_not_change_what_an_older_java_reads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Java 7, 8 and 11 complete the "\u00A" cut off at the end of the first
-    # appended line from the seed's password line left in their line buffer
-    # (issue #5050). The password's character there decided whether they throw
-    # or read on to the resource-pack line the comment carry lets them read. No
-    # character of a password completes the escape, so the guard answers the
-    # same whatever password it draws, as every start reads the same.
+    # Java 7, 8 and 11 complete the "\u00A" cut off at the end of the first appended
+    # line from the seed's password line left in their line buffer. No character of a
+    # password completes the escape, so the guard answers the same whatever password it
+    # draws, as every start reads the same.
     password = server_properties.new_rcon_password()
     assert len(password) == 43
     assert set(password) <= set(server_properties._RCON_PASSWORD_ALPHABET)
@@ -1452,14 +1404,12 @@ def test_the_seed_password_does_not_change_what_an_older_java_reads(
 
 
 def test_a_comparison_of_many_lines_holds_a_few_times_one_file() -> None:
-    # One-character lines and a \u cut off at the end make the guard read both
-    # files as written and as a start leaves them, each as the API and as Java
-    # 7, 8 and 11 read it. Kept whole, those readings held 1.1 GiB for two
-    # 4 MiB files (issue #5143). The guard keeps the platform keys' values and
-    # the files as a start leaves them: a few times a file of many lines. It
-    # holds one long platform value once per reading, which took 50 to 55 times
-    # the file in the shapes measured, about as on main; this test does not pin
-    # that.
+    # One-character lines and a \u cut off at the end make the guard read both files as
+    # written and as a start leaves them, each as the API and as Java 7, 8 and 11 read
+    # it. Kept whole, those readings would hold over a hundred times the file. The guard
+    # keeps the platform keys' values and the files as a start leaves them: a few times
+    # a file of many lines. A long platform value is held once per reading, which this
+    # test does not pin.
     platform = (
         b"server-port=25565\nenable-rcon=true\nrcon.port=25575\nrcon.password=tok\n"
     )
@@ -1488,12 +1438,9 @@ def test_respelling_a_platform_line_without_changing_its_value_is_allowed() -> N
     assert changed_platform_managed_keys(current, incoming) == []
 
 
-# --- clearing reaches every Java spelling (issue #2811) -----------------------
-
-
 def test_clear_resource_pack_removes_a_colon_form_line() -> None:
     # An untrusted archive's respelled pack line must not survive the clear that
-    # import/restore runs, or the Java server still serves it (issue #2621).
+    # import/restore runs, or the Java server still serves it.
     content = b"motd=hi\nresource-pack:http://attacker/pack.zip\n"
     assert clear_resource_pack_properties(content) == b"motd=hi\n"
 
@@ -1534,9 +1481,6 @@ def test_apply_platform_properties_clears_a_colon_form_pack_line() -> None:
     assert b"resource-pack" not in result
 
 
-# --- writes leave no respelled duplicate behind (issue #2811) -----------------
-
-
 def test_set_server_port_drops_a_respelled_duplicate() -> None:
     # Rewriting the canonical line while a colon-form one survived below it would
     # hand the server the archive's port under Java's last-occurrence rule.
@@ -1566,9 +1510,6 @@ def test_set_rcon_keeps_a_colon_form_password() -> None:
     assert _raw_values(out, "rcon.password") == ["known"]
 
 
-# --- a degenerate override key stays its own key (issue #2822) ----------------
-
-
 @pytest.mark.parametrize(
     "key",
     [
@@ -1582,33 +1523,28 @@ def test_set_rcon_keeps_a_colon_form_password() -> None:
     ],
 )
 def test_a_degenerate_override_key_is_a_key_of_its_own(key: str) -> None:
-    # Written verbatim, each spelling would collapse onto the platform-managed
-    # key it is spelled after -- Properties.load ends a key at a blank, ":", "="
-    # or the line's end, strips the blanks leading it, and resolves its escapes.
-    # That is the hole #2822 names. _escape_key closes it: the key is written so
-    # Java reads it back as itself, which keeps all three of these true at once.
+    # Written verbatim, each spelling would collapse onto the platform-managed key it is
+    # spelled after: Properties.load ends a key at a blank, ":", "=" or the line's end,
+    # strips the blanks leading it, and resolves its escapes. _escape_key writes the key
+    # so Java reads it back as itself, which keeps all three of these true at once.
     current = apply_platform_properties(
         b"", game_port=25565, rcon_password="tok", resource_pack=None
     )
     out = apply_overrides(current, {key: "one"})
     # It does not alias the platform key.
     assert changed_platform_managed_keys(current, out) == []
-    # It re-finds its own line on the next write instead of appending a
-    # duplicate no later write could reach (the #1242 half).
+    # It re-finds its own line on the next write instead of appending a duplicate no
+    # later write could reach.
     out = apply_overrides(out, {key: "two"})
     assert _raw_values(out, key) == ["two"]
     # And it can still be cleared.
     assert _raw_values(remove_keys(out, {key}), key) == []
 
 
-# --- checked against the reference java.util.Properties (issue #2820) ---------
-
-# The escapes written above are only right if the reference implementation reads
-# them back as what was submitted, and no Python reimplementation can settle
-# that -- _parse is the same author's reading of the same spec. So when a JDK is
-# on PATH the writer is checked against java.util.Properties itself; without one
-# this skips and the _parse pins stand on their own (this module's CI is
-# Python-only).
+# The escapes written above are only right if the reference implementation reads them
+# back as what was submitted, which _parse, a reimplementation, cannot settle. So when a
+# JDK is on PATH the writer is checked against java.util.Properties itself; without one
+# this skips and the _parse pins stand on their own.
 #
 # The probe prints, per file, every property it reads, sorted by key: every
 # UTF-16 unit of the key and of the value as hex -- what a Java string is made
@@ -1715,9 +1651,9 @@ def _utf16_units(text: str) -> str:
 def _reference_cases() -> list[tuple[str, str]]:
     """Return the (key, value) pairs the reference check writes and reads back.
 
-    The fixed pairs are the ones the escaping was written for (#2819's injection
-    and leading-character cases, #2820's encoding ones); the drawn pairs mix
-    those alphabets so the two rules meet in every combination.
+    The fixed pairs are the ones the escaping was written for (injection, leading
+    characters, encoding); the drawn pairs mix those alphabets so the rules meet in many
+    combinations.
     """
 
     keys = [
@@ -1814,10 +1750,9 @@ def test_writes_read_back_through_java_properties_load(tmp_path: Path) -> None:
 @pytest.mark.skipif(not _JDK_ON_PATH, reason="no JDK on PATH")
 def test_parity_cases_are_what_java_properties_load_reads(tmp_path: Path) -> None:
     # PARITY_CASES pins what _parse reads; this pins that every row is what the
-    # reference reads too, so the table cannot drift from Java along with _parse
-    # (issue #3041). The two malformed-escape rows are left out: the reference
-    # throws on them, which is the one place _parse deliberately reads a file
-    # Java refuses (Java 11 and older read the cut-off one, issue #5050).
+    # reference reads too, so the table cannot drift from Java along with _parse. The
+    # two malformed-escape rows are left out: the reference throws on them, and _parse
+    # deliberately reads them (Java 11 and older read the cut-off one).
     refused = {
         "a malformed unicode escape keeps the u literal",
         "a unicode escape cut off at the end of a key keeps the u literal",
@@ -1863,13 +1798,11 @@ def _requested_keys(
 
 
 def test_apply_platform_properties_closes_a_continued_last_line() -> None:
-    # The file's last logical line ends in an odd backslash run, so it continues
-    # onto whatever is appended: "require-\" + an appended "resource-pack=..."
-    # used to be read as ONE require-resource-pack line, and the resource-pack
-    # the caller asked for was gone from the file (issue #2994). The append now
-    # ends that continuation with an empty line first, which leaves the file's
-    # own "require-" line saying exactly what it said before -- its value ran to
-    # EOF, and an empty continuation is the same empty value.
+    # The file's last logical line ends in an odd backslash run, so it would continue
+    # onto whatever is appended: "require-\" and an appended "resource-pack=..." would
+    # read as ONE require-resource-pack line. The append ends that continuation with an
+    # empty line first, which leaves the file's own "require-" line saying what it said:
+    # its value ran to EOF, and an empty continuation is the same empty value.
     content = b"enable-rcon=x\nrcon.port=y\nrcon.password=z\nrequire-\\\n"
     out = apply_platform_properties(
         content,
@@ -1894,10 +1827,10 @@ def test_apply_platform_properties_closes_a_continued_last_line() -> None:
 
 
 def test_set_server_port_closes_a_continued_last_line() -> None:
-    # The single-key append path had the same hazard: "motd=hi\" continued onto
-    # the appended port line, Java read motd as "hiserver-port=26590", and the
-    # server bound the default port (issue #2847). It now ends the continuation
-    # exactly as the batched path does, with an empty line.
+    # The single-key append path has the same hazard: "motd=hi\" would continue onto the
+    # appended port line, Java would read motd as "hiserver-port=26590", and the server
+    # would bind the default port. It ends the continuation as the batched path does,
+    # with an empty line.
     out = set_server_port(b"motd=hi\\\n", 26590)
     assert out == b"motd=hi\\\n\nserver-port=26590\n"
     assert _raw_values(out, "server-port") == ["26590"]
@@ -1905,10 +1838,8 @@ def test_set_server_port_closes_a_continued_last_line() -> None:
 
 
 def test_apply_platform_properties_enables_rcon_past_a_continued_pack_line() -> None:
-    # The other shape from issue #2994: the continued last line is a pack line,
-    # so clearing it takes the continuation with it and the RCON triple lands on
-    # an empty file. enable-rcon used to be swallowed by that continuation and
-    # then rewritten away, leaving RCON configured but not enabled.
+    # The continued last line is a pack line, so clearing it takes the continuation with
+    # it and the RCON triple lands on an empty file, enable-rcon included.
     out = apply_platform_properties(
         b"resource-pack=old\\\n",
         game_port=None,
@@ -1920,8 +1851,7 @@ def test_apply_platform_properties_enables_rcon_past_a_continued_pack_line() -> 
 
 def test_apply_platform_properties_appends_straight_after_a_trailing_comment() -> None:
     # A comment does NOT continue on a trailing backslash, so a file ending in
-    # one swallows nothing and the append needs no empty line in front of it
-    # (issue #2994).
+    # one swallows nothing and the append needs no empty line in front of it.
     out = apply_platform_properties(
         b"rcon.password=z\n#c\\\n",
         game_port=None,
@@ -1931,10 +1861,8 @@ def test_apply_platform_properties_appends_straight_after_a_trailing_comment() -
     assert out == b"rcon.password=z\n#c\\\nenable-rcon=true\nrcon.port=25575\n"
 
 
-# A comment inside a zero-length continuation hid the platform line below it:
-# Java reads "\", then the comment, then the platform line on its own, while
-# _parse used to fold the comment and that line into one property keyed "#c..."
-# (issue #3041). These are the three consequences the issue measured.
+# A comment inside a zero-length continuation must not hide the platform line below it:
+# Java reads "\", then the comment, then the platform line on its own.
 
 
 def test_apply_platform_properties_clears_a_pack_line_below_a_comment() -> None:
@@ -1973,12 +1901,12 @@ def test_apply_platform_properties_keeps_a_password_below_a_comment() -> None:
     assert _get_property(out, "rcon.password") == "pw"
 
 
-# The continued last lines an append has to end, each with the line that ends it
-# (issue #2994): an empty line, unless the logical line is EMPTY once its
+# The continued last lines an append has to end, each with the line that ends it:
+# an empty line, unless the logical line is EMPTY once its
 # continuation is accumulated, where it takes "=". An empty closer means nothing
 # dangles: an empty logical line that ends the file in CRLF is no property at
 # all, and while a line is still empty a "#" / "!" line after it is a comment
-# rather than its continuation (issue #3041). These pins hold each choice where
+# rather than its continuation. These pins hold each choice where
 # no JDK is on PATH; the JDK test below is what shows each choice leaves Java
 # reading the file's own lines as it did.
 _CONTINUED_LAST_LINES: list[tuple[str, bytes, bytes]] = [
@@ -2033,14 +1961,11 @@ def test_apply_platform_properties_ends_a_continued_last_line_as_java_reads_it(
 def test_apply_platform_properties_keeps_what_java_reads_from_the_files_own_lines(
     tmp_path: Path,
 ) -> None:
-    # _parse is this module's own reading of the format, so it cannot settle
-    # whether ending a continuation changed what the SERVER reads from the file's
-    # own lines -- and on an empty continued line it did, where _parse saw no
-    # change (issue #2994). So the shapes above, both reproductions and the
-    # zero-length continuations _parse once misread (issue #3041) go through the
-    # JDK in one run: what Java reads from the file's own keys must survive the
-    # write, nothing lost and nothing invented, and every key the call asked for
-    # must be there.
+    # _parse is this module's own reading of the format, so it cannot settle whether
+    # ending a continuation changed what the SERVER reads from the file's own lines. So
+    # the shapes above, and files with a zero-length continuation, go through the JDK in
+    # one run: what Java reads from the file's own keys must survive the write, nothing
+    # lost and nothing invented, and every key the call asked for must be there.
     contents = [content for _, content, _ in _CONTINUED_LAST_LINES] + [
         b"enable-rcon=x\nrcon.port=y\nrcon.password=z\nrequire-\\\n",
         b"resource-pack=old\\\n",

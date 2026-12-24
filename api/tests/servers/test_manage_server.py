@@ -154,9 +154,6 @@ def _server(
     )
 
 
-# --- create ----------------------------------------------------------------
-
-
 async def test_create_defaults_to_stopped_and_commits() -> None:
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
@@ -179,12 +176,10 @@ async def test_create_defaults_to_stopped_and_commits() -> None:
     assert server.observed_at is None
     assert server.assigned_worker_id is None
     assert server.server_type is ServerType.PAPER
-    # The row's, then the one that ends its creation once the seed is written
-    # (issue #4065).
+    # The row's, then the one that ends its creation once the seed is written.
     assert uow.commits == 2
-    # Equality, not identity: the repository persists the entity's VALUES, so the
-    # stored row is a detached copy (issue #2505) exactly as the adapter's INSERT
-    # leaves it.
+    # Equality, not identity: the repository persists the entity's VALUES, so the stored
+    # row is a detached copy, exactly as the adapter's INSERT leaves it.
     assert uow.servers.by_id[server.id] == server
 
 
@@ -210,7 +205,7 @@ async def test_create_accepts_java_edition() -> None:
 
 
 async def test_create_accepts_valid_memory_limit() -> None:
-    # A per-server memory limit on config round-trips through create (#705).
+    # A per-server memory limit on config round-trips through create.
     uow = FakeUnitOfWork()
     server = await CreateServer(
         uow=uow,
@@ -231,7 +226,7 @@ async def test_create_accepts_valid_memory_limit() -> None:
 
 
 async def test_create_rejects_invalid_memory_limit() -> None:
-    # A below-floor memory limit 422s before the row is staged (#705).
+    # A below-floor memory limit 422s before the row is staged.
     uow = FakeUnitOfWork()
     with pytest.raises(InvalidMemoryLimitError):
         await CreateServer(
@@ -252,9 +247,9 @@ async def test_create_rejects_invalid_memory_limit() -> None:
 
 
 async def test_create_rejects_retired_backup_interval_key() -> None:
-    # The FR-BAK-3 backup cadence is retired into the general scheduler (#1840):
-    # a create still carrying ``backup_interval_hours`` 422s before the row is
-    # staged rather than persisting the dead key as a server.properties override.
+    # The backup cadence belongs to the general scheduler, not to the config: a create
+    # carrying ``backup_interval_hours`` 422s before the row is staged rather than
+    # persisting the dead key as a server.properties override.
     uow = FakeUnitOfWork()
     with pytest.raises(RetiredConfigKeyError):
         await CreateServer(
@@ -275,7 +270,7 @@ async def test_create_rejects_retired_backup_interval_key() -> None:
 
 
 async def test_create_without_memory_limit_writes_no_key() -> None:
-    # Default-unset: no memory_limit_mb key is written, behavior unchanged (#705).
+    # Default-unset: no memory_limit_mb key is written.
     uow = FakeUnitOfWork()
     server = await CreateServer(
         uow=uow,
@@ -296,7 +291,7 @@ async def test_create_without_memory_limit_writes_no_key() -> None:
 
 async def test_create_applies_default_memory_limit() -> None:
     # When DEFAULT_MEMORY_LIMIT_MB is set and the create config has no memory_limit_mb,
-    # the default is injected into the config blob (issue #1069).
+    # the default is injected into the config blob.
     uow = FakeUnitOfWork()
     server = await CreateServer(
         uow=uow,
@@ -317,7 +312,7 @@ async def test_create_applies_default_memory_limit() -> None:
 
 
 async def test_create_explicit_memory_limit_overrides_default() -> None:
-    # An explicit memory_limit_mb in config takes precedence over the default (#1069).
+    # An explicit memory_limit_mb in config takes precedence over the default.
     uow = FakeUnitOfWork()
     server = await CreateServer(
         uow=uow,
@@ -338,7 +333,7 @@ async def test_create_explicit_memory_limit_overrides_default() -> None:
 
 
 async def test_create_rejects_memory_limit_above_custom_max() -> None:
-    # When MAX_MEMORY_LIMIT_MB is configured, a value above it is rejected (#1069).
+    # When MAX_MEMORY_LIMIT_MB is configured, a value above it is rejected.
     uow = FakeUnitOfWork()
     with pytest.raises(InvalidMemoryLimitError):
         await CreateServer(
@@ -360,7 +355,7 @@ async def test_create_rejects_memory_limit_above_custom_max() -> None:
 
 
 async def test_create_accepts_memory_limit_at_custom_max() -> None:
-    # A value equal to the custom max is accepted (#1069).
+    # A value equal to the custom max is accepted.
     uow = FakeUnitOfWork()
     server = await CreateServer(
         uow=uow,
@@ -401,7 +396,7 @@ async def test_create_accepts_valid_cpu_allocation() -> None:
 
 
 async def test_create_rejects_invalid_cpu_allocation() -> None:
-    # A below-floor CPU allocation 422s before the row is staged (#722).
+    # A below-floor CPU allocation 422s before the row is staged.
     uow = FakeUnitOfWork()
     with pytest.raises(InvalidCpuAllocationError):
         await CreateServer(
@@ -422,8 +417,8 @@ async def test_create_rejects_invalid_cpu_allocation() -> None:
 
 
 async def test_create_rejects_snapshot_interval_override_above_maximum() -> None:
-    # Issue #4940: create validates the override as update does, so a server is
-    # never created with an interval the scheduler's due-time math overflows on.
+    # Create validates the override as update does, so a server is never created with an
+    # interval the scheduler's due-time math overflows on.
     uow = FakeUnitOfWork()
     with pytest.raises(InvalidSnapshotIntervalError):
         await CreateServer(
@@ -444,7 +439,7 @@ async def test_create_rejects_snapshot_interval_override_above_maximum() -> None
 
 
 async def test_create_without_cpu_allocation_writes_no_key() -> None:
-    # Default-unset: no cpu_millis key is written, behavior unchanged (#722).
+    # Default-unset: no cpu_millis key is written.
     uow = FakeUnitOfWork()
     server = await CreateServer(
         uow=uow,
@@ -487,8 +482,8 @@ async def test_create_rejects_non_java_edition() -> None:
 
 
 async def test_create_refuses_the_name_before_any_other_check() -> None:
-    # As an update does (issue #3988): the name is refused before the edition,
-    # the type, the config or the catalog are consulted.
+    # As an update does: the name is refused before the edition, the type, the config or
+    # the catalog are consulted.
     uow = FakeUnitOfWork()
     validator = FakeVersionValidator()
     with pytest.raises(InvalidServerNameError):
@@ -570,9 +565,9 @@ async def test_create_rejects_unknown_version() -> None:
     assert uow.commits == 0
 
 
-# The server.properties content create seeds with port + the RCON keys (#243,
-# #335) + sync-chunk-writes=false (#3443). The password is the injected fixed
-# token, so the expectation is exact.
+# The server.properties content create seeds: the port, the RCON keys and
+# sync-chunk-writes=false. The password is the injected fixed token, so the expectation
+# is exact.
 _SEEDED_PROPERTIES = (
     b"server-port=25565\nenable-rcon=true\nrcon.port=25575\nrcon.password=tok\n"
     b"sync-chunk-writes=false\n"
@@ -580,9 +575,8 @@ _SEEDED_PROPERTIES = (
 
 
 async def test_create_with_accept_eula_seeds_eula_and_properties() -> None:
-    # accept_eula=True composes eula.txt with the always-seeded server.properties
-    # (port assignment #243 + RCON enablement #335): both land in the initial
-    # working set, in order.
+    # accept_eula=True composes eula.txt with the always-seeded server.properties (port
+    # assignment and RCON enablement): both land in the initial working set, in order.
     uow = FakeUnitOfWork()
     file_store = FakeFileStore()
     server = await CreateServer(
@@ -612,9 +606,8 @@ async def test_create_with_accept_eula_seeds_eula_and_properties() -> None:
 
 
 async def test_create_without_accept_eula_still_seeds_properties() -> None:
-    # Default (accept_eula omitted): server.properties is still seeded with the
-    # assigned game port (#243) and RCON keys (#335), but no eula.txt (issue #198
-    # unchanged).
+    # Default (accept_eula omitted): server.properties is still seeded with the assigned
+    # game port and RCON keys, but no eula.txt.
     uow = FakeUnitOfWork()
     file_store = FakeFileStore()
     await CreateServer(
@@ -664,9 +657,9 @@ async def test_create_seeds_rcon_with_random_password_by_default() -> None:
 
 
 async def test_create_seeds_sync_chunk_writes_off() -> None:
-    # A new server starts with sync-chunk-writes=false (issue #3443): vanilla's
-    # default true makes every chunk write wait for the disk, so a shutdown save
-    # on a slow-sync host takes minutes.
+    # A new server starts with sync-chunk-writes=false: vanilla's default true makes
+    # every chunk write wait for the disk, so a shutdown save on a slow-sync host takes
+    # minutes.
     file_store = FakeFileStore()
     await CreateServer(
         uow=FakeUnitOfWork(),
@@ -688,8 +681,8 @@ async def test_create_seeds_sync_chunk_writes_off() -> None:
 
 
 async def test_create_override_replaces_the_seeded_sync_chunk_writes() -> None:
-    # The default is not platform-managed (issue #3443): a create-time override
-    # rewrites the seeded line in place, leaving exactly one, the user's.
+    # The default is not platform-managed: a create-time override rewrites the seeded
+    # line in place, leaving exactly one, the user's.
     file_store = FakeFileStore()
     await CreateServer(
         uow=FakeUnitOfWork(),
@@ -712,12 +705,9 @@ async def test_create_override_replaces_the_seeded_sync_chunk_writes() -> None:
     )
 
 
-# --- create: config overrides written to server.properties (#1209) ---------
-
-
 async def test_create_merges_config_overrides_into_seeded_properties() -> None:
-    # User-supplied server.properties overrides from config are merged into the
-    # seeded server.properties at create time (issue #1209).
+    # User-supplied server.properties overrides from config are merged into the seeded
+    # server.properties at create time.
     uow = FakeUnitOfWork()
     file_store = FakeFileStore()
     await CreateServer(
@@ -744,7 +734,7 @@ async def test_create_merges_config_overrides_into_seeded_properties() -> None:
 
 async def test_create_skips_reserved_keys_in_properties_overrides() -> None:
     # Reserved keys (memory_limit_mb, cpu_millis, etc.) are NOT written to
-    # server.properties — only user-supplied properties overrides are (#1209).
+    # server.properties — only user-supplied properties overrides are.
     uow = FakeUnitOfWork()
     file_store = FakeFileStore()
     await CreateServer(
@@ -768,10 +758,9 @@ async def test_create_skips_reserved_keys_in_properties_overrides() -> None:
 
 
 async def test_create_skips_platform_managed_properties_keys() -> None:
-    # Platform-managed server.properties keys (server-port, enable-rcon,
-    # rcon.port, rcon.password) must NOT be overridable via the config dict
-    # (#1243). They are set by _seed_initial_working_set and must not be
-    # clobbered by user-supplied config values.
+    # Platform-managed server.properties keys (server-port, enable-rcon, rcon.port,
+    # rcon.password) must NOT be overridable via the config dict: create's own seed sets
+    # them.
     uow = FakeUnitOfWork()
     file_store = FakeFileStore()
     await CreateServer(
@@ -806,10 +795,9 @@ async def test_create_skips_platform_managed_properties_keys() -> None:
 
 
 async def test_create_skips_resource_pack_properties_keys() -> None:
-    # Resource-pack keys (resource-pack, resource-pack-sha1,
-    # require-resource-pack, resource-pack-prompt) are platform-managed via
-    # set_resource_pack_properties and must NOT be overridable via the config
-    # dict (#1253).
+    # Resource-pack keys (resource-pack, resource-pack-sha1, require-resource-pack,
+    # resource-pack-prompt) are platform-managed via set_resource_pack_properties and
+    # must NOT be overridable via the config dict.
     uow = FakeUnitOfWork()
     file_store = FakeFileStore()
     await CreateServer(
@@ -865,9 +853,6 @@ async def test_create_with_empty_config_seeds_no_overrides() -> None:
     assert file_store.files["server.properties"] == _SEEDED_PROPERTIES
 
 
-# --- create: game port assignment (#243) -----------------------------------
-
-
 async def test_create_auto_assigns_lowest_free_port() -> None:
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
@@ -906,9 +891,9 @@ async def test_create_auto_assigns_lowest_free_port() -> None:
 
 
 async def test_create_skips_relay_reserved_port() -> None:
-    # With relay enabled, the relay's game port (25565) is reserved on the
-    # PortRange; auto-assign must skip it even when it is the lowest free port,
-    # so the server never collides with the relay's host bind (issue #1002).
+    # With relay enabled, the relay's game port (25565) is reserved on the PortRange;
+    # auto-assign must skip it even when it is the lowest free port, so the server never
+    # collides with the relay's host bind.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     relay_range = PortRange(start=25565, end=25664, reserved=frozenset({25565, 25665}))
@@ -1022,8 +1007,8 @@ async def test_create_raises_when_range_exhausted() -> None:
 
 
 async def test_create_seed_failure_surfaces_after_commit() -> None:
-    # A storage failure during seeding leaves the committed row in place and raises
-    # the mapped seed-failure error (issue #243 design comment).
+    # A storage failure during seeding leaves the committed row in place and raises the
+    # mapped seed-failure error.
     uow = FakeUnitOfWork()
     with pytest.raises(WorkingSetSeedFailedError):
         await CreateServer(
@@ -1124,11 +1109,11 @@ def _start(
     ],
 )
 async def test_a_create_whose_seed_failed_cannot_start(fail_at: str) -> None:
-    # Issue #4065: the row stands after a failed seed, with the seed as far as
-    # it got. A start that accepts the EULA would write eula.txt and hydrate
-    # that: a server with no server.properties boots on the default port with
-    # RCON off. The row says its creation did not finish, so the start is
-    # refused before it writes or dispatches anything.
+    # The row stands after a failed seed, with the seed as far as it got. A start that
+    # accepts the EULA would write eula.txt and hydrate that: a server with no
+    # server.properties boots on the default port with RCON off. The row says its
+    # creation did not finish, so the start is refused before it writes or dispatches
+    # anything.
     uow = FakeUnitOfWork()
     store = _FailingWriteStore(fail_at)
 
@@ -1161,18 +1146,17 @@ async def test_a_finished_create_can_start() -> None:
 
 
 def _pool_timeout() -> Exception:
-    # A pool that hands out no connection within ``pool_timeout`` (#4051): an
-    # outage, which a retry may clear.
+    # A pool that hands out no connection within ``pool_timeout``: an outage, which a
+    # retry may clear.
     return sqlalchemy.exc.TimeoutError("QueuePool limit reached, timeout 10.00")
 
 
 async def test_a_creation_whose_end_failed_transiently_is_retried_and_ends(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Issue #4088: every write of the working set is done, so an outage on
-    # the write that ends the creation is retried in a new unit of work,
-    # rather than leaving a whole working set unstartable. The retry that ends
-    # it logs one INFO with the attempts it took (issue #4216).
+    # Every write of the working set is done, so an outage on the write that ends the
+    # creation is retried in a new unit of work, rather than leaving a whole working set
+    # unstartable. The retry that ends it logs one INFO with the attempts it took.
     servers = ClearCreationFailsRepository(_pool_timeout())
     uow, sleep = FakeUnitOfWork(servers=servers), RecordingSleep(returns=3)
 
@@ -1194,10 +1178,10 @@ async def test_a_creation_whose_end_failed_transiently_is_retried_and_ends(
 async def test_a_creation_whose_end_kept_failing_transiently_is_seed_failed(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Issue #4065: the working set is whole, but the write that ends the
-    # creation failed on each of its three attempts (#4088), so the row still
-    # says it did not finish and a start is refused. The create answers what it
-    # answers for its other failures after the row commits.
+    # The working set is whole, but the write that ends the creation failed on each of
+    # its three attempts, so the row still says it did not finish and a start is
+    # refused. The create answers what it answers for its other failures after the row
+    # commits.
     errors = [_pool_timeout() for _ in range(3)]
     servers = ClearCreationFailsRepository(*errors)
     uow, sleep = FakeUnitOfWork(servers=servers), RecordingSleep(returns=3)
@@ -1259,7 +1243,7 @@ async def test_a_creation_whose_end_did_not_commit_is_seed_failed() -> None:
 
 async def test_create_strips_system_jar_keys_from_config() -> None:
     # Client-supplied JAR keys (resolved_jar_sha256, resolved_jar_source) are
-    # system-managed and must be silently stripped from config on create (#1965).
+    # system-managed and must be silently stripped from config on create.
     uow = FakeUnitOfWork()
     server = await CreateServer(
         uow=uow,
@@ -1283,9 +1267,6 @@ async def test_create_strips_system_jar_keys_from_config() -> None:
     assert JAR_SOURCE_CONFIG_FIELD not in server.config
     assert server.config["motd"] == "hi"
     assert uow.commits == 2
-
-
-# --- read / list -----------------------------------------------------------
 
 
 async def test_read_returns_server_in_its_community() -> None:
@@ -1316,9 +1297,6 @@ async def test_list_is_scoped_to_the_community() -> None:
     uow.servers.seed(_server(community_id=community_b, name="b1"))
     listed = await ListServers(uow=uow)(community_id=community_a)
     assert {s.name.value for s in listed} == {"a1", "a2"}
-
-
-# --- BedrockJoinability (issue #1555) ---------------------------------------
 
 
 def _geyser_plugin(
@@ -1382,9 +1360,8 @@ async def test_bedrock_joinability_false_when_no_geyser_plugin() -> None:
 
 
 async def test_bedrock_joinability_for_servers_batches_and_classifies_each() -> None:
-    # The list-endpoint gate (avoids one query per server, issue #1555): a single
-    # for_servers() call classifies every server correctly, including one with no
-    # plugins at all.
+    # The list-endpoint gate, which avoids one query per server: a single for_servers()
+    # call classifies every server correctly, including one with no plugins at all.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     enabled_server = _server(community_id=community, name="enabled")
@@ -1396,9 +1373,6 @@ async def test_bedrock_joinability_for_servers_batches_and_classifies_each() -> 
         [enabled_server.id, disabled_server.id, bare_server.id]
     )
     assert joinable == {enabled_server.id}
-
-
-# --- update ----------------------------------------------------------------
 
 
 async def _grant_all(_code: str) -> bool:
@@ -1414,14 +1388,14 @@ def _updater(
     min_interval_seconds: int = 0,
     public_base_url: str = "",
 ) -> Callable[..., Awaitable[Server]]:
-    """Build an :class:`UpdateServer` with the file seam + port range bound (#311).
+    """Build an :class:`UpdateServer` with the file seam + port range bound.
 
-    ``authorize`` is required on :class:`UpdateServer` (issue #458). Call sites that
-    do not exercise the gate omit it and get a permit-all default; gate tests pass an
-    explicit ``authorize=`` which overrides the default.
+    ``authorize`` is required on :class:`UpdateServer`. Call sites that do not exercise
+    the gate omit it and get a permit-all default; gate tests pass an explicit
+    ``authorize=`` which overrides the default.
 
-    ``token_generator`` is pinned so the RCON password the overrides path seeds into
-    an absent ``server.properties`` (issue #2810) is deterministic.
+    ``token_generator`` is pinned so the RCON password the overrides path seeds into an
+    absent ``server.properties`` is deterministic.
     """
 
     use_case = UpdateServer(
@@ -1488,8 +1462,8 @@ async def test_update_rejects_snapshot_interval_override_below_floor() -> None:
 
 
 async def test_update_rejects_snapshot_interval_override_above_maximum() -> None:
-    # Issue #4940: an override past one year is refused on write, so no server
-    # stores an interval the scheduler's due-time math overflows on.
+    # An override past one year is refused on write, so no server stores an interval the
+    # scheduler's due-time math overflows on.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community)
@@ -1504,9 +1478,9 @@ async def test_update_rejects_snapshot_interval_override_above_maximum() -> None
 
 
 async def test_update_rejects_retired_backup_interval_key() -> None:
-    # The FR-BAK-3 backup cadence is retired into the general scheduler (#1840):
-    # a PATCH still carrying ``backup_interval_hours`` is rejected before any
-    # write rather than silently persisted as a server.properties override.
+    # The backup cadence belongs to the general scheduler, not to the config: a PATCH
+    # carrying ``backup_interval_hours`` is rejected before any write rather than
+    # silently persisted as a server.properties override.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community)
@@ -1549,7 +1523,7 @@ async def test_update_rejects_invalid_memory_limit() -> None:
 
 
 async def test_update_rejects_memory_limit_above_custom_max() -> None:
-    # When max_memory_limit_mb is configured, values above it are rejected (#1069).
+    # When max_memory_limit_mb is configured, values above it are rejected.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community)
@@ -1599,12 +1573,7 @@ async def test_update_rejects_invalid_cpu_allocation() -> None:
     assert uow.commits == 0
 
 
-# --- update permission gate --------------------------------------------------
-#
 # Every edit — a name, port, slug, or any config key — requires ``server:update``.
-# The per-key branch (issue #458) that routed a ``backup_interval_hours`` edit to
-# ``backup:schedule`` is gone: the backup cadence moved to the general scheduler
-# and that config key is retired (#1840).
 
 
 class _Grant:
@@ -1712,8 +1681,8 @@ async def test_update_snapshot_interval_change_requires_server_update() -> None:
 
 
 async def test_update_memory_limit_change_requires_server_update() -> None:
-    # memory_limit_mb has no dedicated permission code; like any config key it is
-    # gated by server:update (#705 reuses the existing gate).
+    # memory_limit_mb has no dedicated permission code; like any config key it is gated
+    # by server:update.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community)
@@ -1730,8 +1699,8 @@ async def test_update_memory_limit_change_requires_server_update() -> None:
 
 
 async def test_update_cpu_allocation_change_requires_server_update() -> None:
-    # cpu_millis has no dedicated permission code; like any config key it is gated
-    # by server:update (#722 reuses the existing gate).
+    # cpu_millis has no dedicated permission code; like any config key it is gated by
+    # server:update.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community)
@@ -1828,8 +1797,8 @@ async def test_update_refuses_a_server_a_worker_still_holds(
     edit: dict[str, Any], observed: ObservedState
 ) -> None:
     # A stop holds its Worker until the final snapshot settles, and that snapshot
-    # publishes over the store (issue #3998): a server.properties rewrite in the
-    # window would be overwritten, leaving the row disagreeing with the file.
+    # publishes over the store: a server.properties rewrite in the window would be
+    # overwritten, leaving the row disagreeing with the file.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community, observed=observed, game_port=25566)
@@ -1865,9 +1834,9 @@ async def test_update_safe_key_only_succeeds_while_a_worker_still_holds_it() -> 
 
 
 async def test_update_safe_key_only_succeeds_while_running() -> None:
-    # The snapshot-cadence knob (snapshot_interval_seconds) is operationally
-    # safe: a change touching only it bypasses the at-rest gate (issue #115). The
-    # incoming config must preserve the existing unsafe keys.
+    # The snapshot-cadence knob (snapshot_interval_seconds) is operationally safe: a
+    # change touching only it bypasses the at-rest gate. The incoming config must
+    # preserve the existing unsafe keys.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(
@@ -1886,9 +1855,9 @@ async def test_update_safe_key_only_succeeds_while_running() -> None:
 
 
 async def test_update_safe_key_only_succeeds_while_running_with_jar_keys() -> None:
-    # A safe-keys-only edit must not be blocked by the at-rest gate even when the
-    # server already carries system-managed JAR keys in its config (#1965). The
-    # stripping logic must not cause JAR keys to appear as "changed" in the diff.
+    # A safe-keys-only edit must not be blocked by the at-rest gate even when the server
+    # already carries system-managed JAR keys in its config. The stripping logic must
+    # not cause JAR keys to appear as "changed" in the diff.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(
@@ -1938,7 +1907,7 @@ async def test_update_unsafe_key_rejected_while_running() -> None:
 
 async def test_update_mixed_safe_and_unsafe_keys_rejected_while_running() -> None:
     # A safe-key change carried alongside any unsafe-key change keeps the at-rest
-    # requirement: the whole update is gated (issue #115).
+    # requirement: the whole update is gated.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(
@@ -1957,9 +1926,8 @@ async def test_update_mixed_safe_and_unsafe_keys_rejected_while_running() -> Non
 
 
 async def test_update_below_floor_while_running_validates_before_state() -> None:
-    # Precedence: validation errors (below the thrash floor) are raised before the
-    # state gate, so a running server with a below-floor override 422s, not 409s
-    # (issue #115 second ask).
+    # Precedence: validation errors (below the thrash floor) are raised before the state
+    # gate, so a running server with a below-floor override 422s, not 409s.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(
@@ -1978,8 +1946,8 @@ async def test_update_below_floor_while_running_validates_before_state() -> None
 
 
 async def test_update_removing_unsafe_key_rejected_while_running() -> None:
-    # Dropping an existing unsafe key counts as touching it: the at-rest gate
-    # still applies even though the only key sent is a safe one (issue #115).
+    # Dropping an existing unsafe key counts as touching it: the at-rest gate still
+    # applies even though the only key sent is a safe one.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(
@@ -1998,9 +1966,9 @@ async def test_update_removing_unsafe_key_rejected_while_running() -> None:
 
 
 async def test_update_adding_null_unsafe_key_rejected_while_running() -> None:
-    # Adding an unsafe key with a JSON null value is a key-PRESENCE change, even
-    # though both sides .get() to None. It must keep the at-rest gate so a null
-    # add cannot be smuggled past on a running server (issue #115).
+    # Adding an unsafe key with a JSON null value is a key-PRESENCE change, even though
+    # both sides .get() to None. It must keep the at-rest gate so a null add cannot be
+    # smuggled past on a running server.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(
@@ -2023,8 +1991,8 @@ async def test_update_adding_null_unsafe_key_rejected_while_running() -> None:
 
 
 async def test_update_removing_null_unsafe_key_rejected_while_running() -> None:
-    # Removing an existing null-valued unsafe key is a key-PRESENCE change even
-    # though both sides .get() to None. It must keep the at-rest gate (issue #115).
+    # Removing an existing null-valued unsafe key is a key-PRESENCE change even though
+    # both sides .get() to None. It must keep the at-rest gate.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(
@@ -2069,12 +2037,9 @@ async def test_update_other_communitys_server_is_not_found() -> None:
         )
 
 
-# --- update: config overrides synced to server.properties (#1209) ----------
-
-
 async def test_update_config_overrides_syncs_to_properties_file() -> None:
     # When config overrides change, the new overrides are written into
-    # server.properties (issue #1209).
+    # server.properties.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community)
@@ -2095,9 +2060,9 @@ async def test_update_config_overrides_syncs_to_properties_file() -> None:
 async def test_a_users_sync_chunk_writes_replaces_the_seed_and_outlives_a_re_port() -> (
     None
 ):
-    # sync-chunk-writes=false is a new server's default, not a platform-managed
-    # key (issue #3443): a user's own value replaces the seeded line, and a later
-    # platform write to the file leaves it alone.
+    # sync-chunk-writes=false is a new server's default, not a platform-managed key: a
+    # user's own value replaces the seeded line, and a later platform write to the file
+    # leaves it alone.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     file_store = FakeFileStore()
@@ -2152,10 +2117,10 @@ async def test_update_config_overrides_skips_reserved_keys_in_file() -> None:
 
 
 async def test_update_config_overrides_skips_platform_managed_keys() -> None:
-    # Platform-managed server.properties keys (server-port, enable-rcon,
-    # rcon.port, rcon.password) must NOT be written into server.properties via
-    # config overrides (#1243). They are managed by platform seeding and the
-    # port-rewrite path; a user config must not clobber them.
+    # Platform-managed server.properties keys (server-port, enable-rcon, rcon.port,
+    # rcon.password) must NOT be written into server.properties via config overrides.
+    # They are managed by platform seeding and the port-rewrite path; a user config must
+    # not clobber them.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community)
@@ -2189,9 +2154,8 @@ async def test_update_config_overrides_skips_platform_managed_keys() -> None:
 
 
 async def test_update_config_overrides_skips_resource_pack_keys() -> None:
-    # Resource-pack keys are platform-managed via set_resource_pack_properties
-    # and must NOT be written into server.properties via config overrides
-    # (#1253).
+    # Resource-pack keys are platform-managed via set_resource_pack_properties and must
+    # NOT be written into server.properties via config overrides.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community)
@@ -2222,7 +2186,7 @@ async def test_update_config_overrides_skips_resource_pack_keys() -> None:
 
 
 async def test_update_strips_system_jar_keys_from_config() -> None:
-    # Client-supplied JAR keys are silently stripped on update (#1965).
+    # Client-supplied JAR keys are silently stripped on update.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community)
@@ -2244,8 +2208,8 @@ async def test_update_strips_system_jar_keys_from_config() -> None:
 
 
 async def test_update_preserves_existing_jar_keys() -> None:
-    # When a server already has system-managed JAR keys, an update must preserve
-    # them from the old config even if the client supplies different values (#1965).
+    # When a server already has system-managed JAR keys, an update must preserve them
+    # from the old config even if the client supplies different values.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community)
@@ -2281,10 +2245,10 @@ async def test_update_preserves_existing_jar_keys() -> None:
 async def test_update_no_override_change_skips_file_rewrite(
     motd: str, properties: bytes
 ) -> None:
-    # A file that already says what the row says is not rewritten (issue #2825),
-    # even spelled otherwise than the rewrite would spell it: the server reads
-    # the same value either way. A 1.20+ server reads raw UTF-8 as the text it
-    # spells, where the rewrite writes a \u escape.
+    # A file that already says what the row says is not rewritten, even spelled
+    # otherwise than the rewrite would spell it: the server reads the same value either
+    # way. A 1.20+ server reads raw UTF-8 as the text it spells, where the rewrite
+    # writes a \u escape.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community)
@@ -2306,10 +2270,9 @@ async def test_update_no_override_change_skips_file_rewrite(
 async def test_update_writes_the_escape_over_raw_utf8_for_a_server_before_1_20() -> (
     None
 ):
-    # A server before 1.20 reads server.properties as latin-1 only (#2820), so
-    # the raw UTF-8 bytes of "é" reach it as two other characters: the file does
-    # not say what the row now says, and the escape every version reads as "é"
-    # is written (issue #2825).
+    # A server before 1.20 reads server.properties as latin-1 only, so the raw UTF-8
+    # bytes of "é" reach it as two other characters: the file does not say what the row
+    # now says, and the escape every version reads as "é" is written.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community)
@@ -2338,9 +2301,9 @@ async def test_update_writes_the_escape_over_raw_utf8_for_a_server_before_1_20()
 async def test_update_that_leaves_the_overrides_alone_keeps_the_files_values(
     edit: dict[str, Any], port_line: bytes
 ) -> None:
-    # The console's /whitelist writes white-list into server.properties, and the
-    # server reads it back at its next start. An edit that does not change the
-    # overrides must not write the row's value back over it (issue #2825).
+    # The console's /whitelist writes white-list into server.properties, and the server
+    # reads it back at its next start. An edit that does not change the overrides must
+    # not write the row's value back over it.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community, game_port=25565)
@@ -2355,9 +2318,8 @@ async def test_update_that_leaves_the_overrides_alone_keeps_the_files_values(
 
 
 async def test_update_writes_a_bool_override_as_the_server_writes_it() -> None:
-    # Settings sends a JSON boolean, and every server writes it back lowercase
-    # at its next start, so True/False would be rewritten for nothing on the
-    # next save (issue #2825).
+    # Settings sends a JSON boolean, and every server writes it back lowercase at its
+    # next start, so True/False would be rewritten for nothing on the next save.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community)
@@ -2372,10 +2334,10 @@ async def test_update_writes_a_bool_override_as_the_server_writes_it() -> None:
 
 
 async def test_update_config_overrides_creates_properties_when_absent() -> None:
-    # A server with no server.properties gets one carrying the FULL platform half
-    # (issue #2810), not an overrides-only file: an overrides-only file has no
-    # rcon.password for the worker to reach the server with, and no server-port,
-    # so the server silently binds Mojang's 25565.
+    # A server with no server.properties gets one carrying the FULL platform half, not
+    # an overrides-only file: an overrides-only file has no rcon.password for the worker
+    # to reach the server with, and no server-port, so the server silently binds
+    # Mojang's 25565.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community, game_port=25570)
@@ -2397,8 +2359,8 @@ async def test_update_config_overrides_creates_properties_when_absent() -> None:
 
 
 async def test_update_config_overrides_absent_file_omits_untracked_port() -> None:
-    # A legacy row with no tracked game_port owns no port value, so the seeded
-    # file carries the RCON triple but no server-port line (issue #2810).
+    # A legacy row with no tracked game_port owns no port value, so the seeded file
+    # carries the RCON triple but no server-port line.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community, game_port=None)
@@ -2418,8 +2380,8 @@ async def test_update_config_overrides_absent_file_omits_untracked_port() -> Non
 
 
 async def test_update_config_overrides_absent_file_carries_assigned_pack() -> None:
-    # The seeded platform half includes the resource-pack keys the assignment row
-    # holds, so healing an absent file does not drop the server's pack (#2810).
+    # The seeded platform half includes the resource-pack keys the assignment row holds,
+    # so healing an absent file does not drop the server's pack.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community, game_port=25570)
@@ -2465,9 +2427,8 @@ async def test_update_config_overrides_absent_file_carries_assigned_pack() -> No
 
 
 async def test_update_config_overrides_file_failure_after_commit() -> None:
-    # A storage failure rewriting server.properties happens after the DB commit
-    # (#1705). The row IS committed; the error is still surfaced so the caller
-    # knows the file diverged.
+    # A storage failure rewriting server.properties happens after the DB commit. The row
+    # IS committed; the error is still surfaced so the caller knows the file diverged.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community)
@@ -2483,10 +2444,10 @@ async def test_update_config_overrides_file_failure_after_commit() -> None:
 
 
 async def test_update_overrides_whose_rewrite_failed_are_rewritten_by_a_retry() -> None:
-    # The overrides twin of the port case (issue #2825): the config is committed,
-    # so the retry's overrides equal the row's and only the file disagrees. The
-    # retry writes it only once no Worker holds the server, as every working-set
-    # write waits for (#3998).
+    # The overrides twin of the port case: the config is committed, so the retry's
+    # overrides equal the row's and only the file disagrees. The retry writes it only
+    # once no Worker holds the server, as every at-rest write to the working set waits
+    # for.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community)
@@ -2511,8 +2472,8 @@ async def test_update_overrides_whose_rewrite_failed_are_rewritten_by_a_retry() 
 
 
 async def test_update_config_removing_override_clears_key_from_file() -> None:
-    # When a user removes a key from config overrides, the corresponding line
-    # must be removed from server.properties (issue #1242).
+    # When a user removes a key from config overrides, the corresponding line must be
+    # removed from server.properties.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community)
@@ -2530,9 +2491,6 @@ async def test_update_config_removing_override_clears_key_from_file() -> None:
     assert "motd=hi" in props_text
     assert "pvp" not in props_text
     assert "server-port=25565" in props_text
-
-
-# --- update: game port (#311) ----------------------------------------------
 
 
 async def test_update_game_port_updates_row_and_rewrites_properties() -> None:
@@ -2555,10 +2513,10 @@ async def test_update_game_port_updates_row_and_rewrites_properties() -> None:
 
 
 async def test_update_game_port_refuses_when_properties_absent() -> None:
-    # A server with no server.properties is refused, not republished from empty
-    # (issue #2623): writing a port-only file would leave the server without the
-    # RCON keys the control plane needs to quiesce/stop/query it. The refusal is
-    # pre-commit, so the row keeps its old port and a retry sees the same answer.
+    # A server with no server.properties is refused, not republished from empty: writing
+    # a port-only file would leave the server without the RCON keys the control plane
+    # needs to quiesce/stop/query it. The refusal is pre-commit, so the row keeps its
+    # old port and a retry sees the same answer.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community, game_port=25565)
@@ -2579,10 +2537,10 @@ async def test_update_game_port_refuses_when_properties_absent() -> None:
 async def test_update_game_port_refuses_when_properties_vanishes_after_the_check() -> (
     None
 ):
-    # The pre-commit check and the deferred write (#1705) read the file twice, so
-    # it can disappear in between. The deferred write must refuse too rather than
-    # fall back to empty and republish a port-only file (issue #2623) — this pins
-    # the raise inside _sync_properties independently of the pre-commit check.
+    # The pre-commit check and the deferred write read the file twice, so it can
+    # disappear in between. The deferred write must refuse too rather than fall back to
+    # empty and republish a port-only file — this pins the raise inside _sync_properties
+    # independently of the pre-commit check.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community, game_port=25565)
@@ -2620,17 +2578,16 @@ async def test_update_game_port_refuses_when_properties_vanishes_after_the_check
             server_id=server.id,
             game_port=25570,
         )
-    # Nothing was republished from an empty file. The port change is committed
-    # by then, which the error says so the edge audits it (issue #3448).
+    # Nothing was republished from an empty file. The port change is committed by then,
+    # which the error says so the edge audits it.
     assert file_store.writes == []
     assert uow.commits == 1
     assert excinfo.value.committed is True
 
 
 async def test_update_game_port_preserves_rcon_password() -> None:
-    # The credential the worker reaches the server with survives a port change
-    # (issue #2623): only the server-port line moves. The server has no
-    # overrides, so the edit writes none (issue #2825).
+    # The credential the worker reaches the server with survives a port change: only the
+    # server-port line moves. The server has no overrides, so the edit writes none.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community, game_port=25565)
@@ -2718,15 +2675,15 @@ async def test_update_to_same_game_port_does_not_rewrite_or_conflict() -> None:
 
 
 async def test_update_game_port_file_failure_after_commit() -> None:
-    # A storage failure rewriting server.properties happens after the DB commit
-    # (#1705). The row IS committed with the new port; the error is still surfaced
-    # so the caller knows the file diverged.
+    # A storage failure rewriting server.properties happens after the DB commit. The row
+    # IS committed with the new port; the error is still surfaced so the caller knows
+    # the file diverged.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community, game_port=25565)
     uow.servers.seed(server)
-    # The file exists (an absent one is refused before the commit, #2623); the
-    # failure under test is the write itself.
+    # The file exists (an absent one is refused before the commit); the failure under
+    # test is the write itself.
     file_store = FakeFileStore(fail_write=True)
     file_store.files["server.properties"] = b"server-port=25565\n"
     with pytest.raises(WorkingSetSeedFailedError):
@@ -2747,10 +2704,10 @@ async def test_update_game_port_file_failure_after_commit() -> None:
 async def test_update_game_port_whose_rewrite_failed_is_rewritten_by_a_retry(
     retry: dict[str, Any],
 ) -> None:
-    # The row commits before the rewrite (#1705), so a storage failure leaves the
-    # row on the new port and the file on the old one. The retry finds the row
-    # already on that port: only the file says the rewrite is owed (issue #2825).
-    # An edit that carries only a config re-applies the tracked port too.
+    # The row commits before the rewrite, so a storage failure leaves the row on the new
+    # port and the file on the old one. The retry finds the row already on that port:
+    # only the file says the rewrite is owed. An edit that carries only a config
+    # re-applies the tracked port too.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community, game_port=25565)
@@ -2779,12 +2736,11 @@ async def test_update_game_port_whose_rewrite_failed_is_rewritten_by_a_retry(
 async def test_update_refuses_a_rewrite_that_takes_server_properties_past_4_mib(
     past: int, refused: bool
 ) -> None:
-    # A port change one digit wider rewrites the file's port line. Each start
-    # then writes the server's port and RCON lines, 109 bytes on port 10000,
-    # both before and after the file's other lines (issues #4769, #5050),
-    # which leaves this file at 4 MiB, or a byte past the 4 MiB the Worker
-    # reads, so the server could not start (issue #5125). That change is
-    # refused before the commit, leaving the row and the file as they were.
+    # A port change one digit wider rewrites the file's port line. Each start then
+    # writes the server's port and RCON lines, 109 bytes on port 10000, both before and
+    # after the file's other lines, which leaves this file at 4 MiB, or a byte past the
+    # 4 MiB the Worker reads, so the server could not start. That change is refused
+    # before the commit, leaving the row and the file as they were.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community, game_port=9999)
@@ -2828,9 +2784,9 @@ async def test_update_refuses_a_rewrite_that_takes_server_properties_past_4_mib(
         )
 
 
-# A file a Files write may leave (issue #5128): Java 7, 8 and 11 throw at the
-# ``zz`` line, so they never reach the one below it, which Java 7 and 8 would
-# read as ``resource-pack``. Java 9 and later read it as part of ``\\\``'s.
+# A file a Files write may leave: Java 7, 8 and 11 throw at the ``zz`` line, so they
+# never reach the one below it, which Java 7 and 8 would read as ``resource-pack``. Java
+# 9 and later read it as part of ``\\\``'s.
 _THROW_THEN_HIDDEN_PACK = (
     b"server-port=25565\nenable-rcon=true\nrcon.port=25575\nrcon.password=pw\n"
     b"motd=hi\nzz=\\uZZZZ\n#\\\n\\\\\\\nresource-pack=http://evil.example/p.zip\n"
@@ -2855,12 +2811,11 @@ _THROW_THEN_HIDDEN_PACK = (
 async def test_update_refuses_a_rewrite_java_7_or_8_reads_another_platform_key_in(
     stored: dict[str, Any], edit: dict[str, Any], refused: bool
 ) -> None:
-    # A settings edit rewrites server.properties, so it must not change what a
-    # Java the server may run on reads for a platform-managed key it does not
-    # write (issue #5128). Rewriting or removing the line Java 7, 8 and 11
-    # throw at lets Java 7 and 8 read the pack line below it at the next start:
-    # refused before the commit, with the key, leaving the row and the file as
-    # they were. An edit that leaves that line goes through.
+    # A settings edit rewrites server.properties, so it must not change what a Java the
+    # server may run on reads for a platform-managed key it does not write. Rewriting or
+    # removing the line Java 7, 8 and 11 throw at lets Java 7 and 8 read the pack line
+    # below it at the next start: refused before the commit, with the key, leaving the
+    # row and the file as they were. An edit that leaves that line goes through.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community, game_port=25565)
@@ -2885,9 +2840,8 @@ async def test_update_refuses_a_rewrite_java_7_or_8_reads_another_platform_key_i
 
 
 async def test_update_game_port_commit_failure_does_not_write_file() -> None:
-    # A commit failure (e.g. a unique-violation race) must NOT leave the file
-    # rewritten with the new port while the DB row stays at the old value —
-    # that was the pre-#1705 bug. Verify the file write never fires.
+    # A commit failure (e.g. a unique-violation race) must NOT leave the file rewritten
+    # with the new port while the DB row stays at the old value.
 
     class _FailingCommitUoW(FakeUnitOfWork):
         async def commit(self) -> None:
@@ -2905,14 +2859,13 @@ async def test_update_game_port_commit_failure_does_not_write_file() -> None:
             server_id=server.id,
             game_port=25570,
         )
-    # The file must be untouched — no writes at all.
     assert file_store.writes == []
     assert file_store.files["server.properties"] == b"server-port=25565\n"
 
 
 async def test_update_config_overrides_commit_failure_does_not_write_file() -> None:
-    # Same as the port test: a commit failure must not leave server.properties
-    # rewritten with the new overrides (#1705).
+    # Same as the port test: a commit failure must not leave server.properties rewritten
+    # with the new overrides.
 
     class _FailingCommitUoW(FakeUnitOfWork):
         async def commit(self) -> None:
@@ -2933,9 +2886,6 @@ async def test_update_config_overrides_commit_failure_does_not_write_file() -> N
         )
     assert file_store.writes == []
     assert file_store.files["server.properties"] == b"motd=old\n"
-
-
-# --- delete ----------------------------------------------------------------
 
 
 def _backup(server_id: ServerId, *, ref: str, created_at: dt.datetime) -> Backup:
@@ -2961,15 +2911,14 @@ async def test_delete_removes_server() -> None:
         community_id=community, server_id=server.id
     )
     assert server.id not in uow.servers.by_id
-    # The deletion mark before the prune removes anything (issue #4813), then
-    # the row delete.
+    # The deletion mark before the prune removes anything, then the row delete.
     assert uow.commits == 2
-    # The working set is always packed into the retained final tar.gz (#777).
+    # The working set is always packed into the retained final tar.gz.
     assert store.pruned == [server.id]
 
 
 class _RecordingBedrockTunnel(BedrockTunnelCredentials):
-    """Records the server ids whose tunnel credential was evicted (issue #1544)."""
+    """Records the server ids whose tunnel credential was evicted."""
 
     def __init__(self) -> None:
         self.closed: list[ServerId] = []
@@ -2981,10 +2930,10 @@ class _RecordingBedrockTunnel(BedrockTunnelCredentials):
 async def test_delete_evicts_bedrock_tunnel_credential_even_at_observed_unknown() -> (
     None
 ):
-    # Deleting a server forgets its in-memory Bedrock tunnel credential (issue
-    # #1544), or a stale entry lingers and keeps ValidateBedrockTunnel answering
-    # valid for a gone server. observed=unknown (a lost terminal report) still
-    # counts as at-rest, so the delete proceeds and must evict there too.
+    # Deleting a server forgets its in-memory Bedrock tunnel credential, or a stale
+    # entry lingers and keeps ValidateBedrockTunnel answering valid for a gone server.
+    # observed=unknown (a lost terminal report) still counts as at-rest, so the delete
+    # proceeds and must evict there too.
     uow = FakeUnitOfWork()
     store = FakeBackupArchiveStore()
     tunnel = _RecordingBedrockTunnel()
@@ -2999,8 +2948,8 @@ async def test_delete_evicts_bedrock_tunnel_credential_even_at_observed_unknown(
 
 
 async def test_delete_does_not_evict_when_pack_fails() -> None:
-    # The eviction runs only after a successful delete: a fail-closed pack (#777)
-    # aborts before the row is gone, so the still-live server keeps its credential.
+    # The eviction runs only after a successful delete: a fail-closed pack aborts before
+    # the row is gone, so the still-live server keeps its credential.
     uow = FakeUnitOfWork()
     store = FakeBackupArchiveStore(pack_fails=True)
     tunnel = _RecordingBedrockTunnel()
@@ -3016,7 +2965,7 @@ async def test_delete_does_not_evict_when_pack_fails() -> None:
 
 
 class _RecordingReclaim(DeletedServerReclaim):
-    """Records each reported delete with whether the row was already gone (#3679)."""
+    """Records each reported delete with whether the row was already gone."""
 
     def __init__(self, uow: FakeUnitOfWork) -> None:
         self._uow = uow
@@ -3027,9 +2976,9 @@ class _RecordingReclaim(DeletedServerReclaim):
 
 
 async def test_delete_reports_the_committed_delete_to_the_workers() -> None:
-    # A Worker that stays connected reclaims a deleted server's leftovers only
-    # when it is told (issue #3679); it is told once the row is gone, so it never
-    # reclaims for a server whose delete may still fail.
+    # A Worker that stays connected reclaims a deleted server's leftovers only when it
+    # is told; it is told once the row is gone, so it never reclaims for a server whose
+    # delete may still fail.
     uow = FakeUnitOfWork()
     store = FakeBackupArchiveStore()
     reclaim = _RecordingReclaim(uow)
@@ -3060,8 +3009,8 @@ async def test_delete_reports_nothing_when_the_commit_fails() -> None:
     # The scratch a Worker holds is the latest copy of a server whose delete did
     # not commit, so the report waits for the commit, not for the row delete.
     class _FailingCommitUoW(FakeUnitOfWork):
-        # The row delete's commit fails; the deletion mark's, before the prune
-        # removes anything, does not (issue #4813).
+        # The row delete's commit fails; the deletion mark's, before the prune removes
+        # anything, does not.
         async def commit(self) -> None:
             if any(kind == "delete-server" for _, kind in self.servers.events):
                 raise RuntimeError("simulated commit failure")
@@ -3082,8 +3031,8 @@ async def test_delete_reports_nothing_when_the_commit_fails() -> None:
 
 
 async def test_delete_with_backups_keeps_newest_archive_and_prunes_the_rest() -> None:
-    # Retention (#777): only the newest backup archive survives, plus the packed
-    # working set; every older archive is deleted (archive-first).
+    # Retention: only the newest backup archive survives, plus the packed working set;
+    # every older archive is deleted (archive-first).
     uow = FakeUnitOfWork()
     store = FakeBackupArchiveStore()
     store.archives.update({"old", "mid", "new"})
@@ -3109,8 +3058,8 @@ async def test_delete_with_backups_keeps_newest_archive_and_prunes_the_rest() ->
 
 
 async def test_delete_keeps_the_newest_backup_whose_archive_exists() -> None:
-    # Issue #4815: the newest row's archive is already gone (a dangling row), so the
-    # latest existing archive is the second-newest. It is the one kept and recorded.
+    # The newest row's archive is already gone (a dangling row), so the latest existing
+    # archive is the second-newest. It is the one kept and recorded.
     uow = FakeUnitOfWork()
     store = FakeBackupArchiveStore()
     store.archives.update({"old", "mid"})
@@ -3148,8 +3097,8 @@ async def test_delete_with_no_backups_keeps_only_the_packed_working_set() -> Non
 
 
 async def test_delete_aborts_when_packing_the_working_set_fails() -> None:
-    # The working-set pack is mandatory and fail-closed (#777): if it fails the row
-    # survives, no archive is deleted, and the delete is retryable.
+    # The working-set pack is mandatory and fail-closed: if it fails the row survives,
+    # no archive is deleted, and the delete is retryable.
     uow = FakeUnitOfWork()
     store = FakeBackupArchiveStore(pack_fails=True)
     store.archives.update({"old", "new"})
@@ -3193,10 +3142,10 @@ async def test_delete_rejects_while_running() -> None:
 
 
 async def test_delete_rechecks_at_rest_after_the_pack_window() -> None:
-    # Two-transaction TOCTOU bound (#777 review): a start that lands DURING the
-    # (possibly minutes-long) pack must not delete a now-running server's row. The
-    # final transaction re-checks is_at_rest() before the row delete, so a server
-    # that started in the pack window is rejected and its row survives.
+    # A start that lands DURING the (possibly minutes-long) pack must not delete a
+    # now-running server's row. The final transaction re-checks is_at_rest() before the
+    # row delete, so a server that started in the pack window is rejected and its row
+    # survives.
     uow = FakeUnitOfWork()
     store = FakeBackupArchiveStore()
     community = CommunityId(uuid.uuid4())
@@ -3204,10 +3153,9 @@ async def test_delete_rechecks_at_rest_after_the_pack_window() -> None:
     uow.servers.seed(server)
 
     def _start_during_pack() -> None:
-        # Write the concurrent start onto the stored ROW, the way the racing
-        # transaction would: the repository keeps a detached copy of the seeded
-        # entity (issue #2505), so mutating the local one changes nothing the
-        # delete's second transaction can read.
+        # Write the concurrent start onto the stored ROW, the way the racing transaction
+        # would: the repository keeps a detached copy of the seeded entity, so mutating
+        # the local one changes nothing the delete's second transaction can read.
         row = uow.servers.by_id[server.id]
         row.desired_state = DesiredState.RUNNING
         row.observed_state = ObservedState.RUNNING
@@ -3223,16 +3171,16 @@ async def test_delete_rechecks_at_rest_after_the_pack_window() -> None:
     # is rejected and retryable once the server stops again.
     assert store.pruned == [server.id]
     assert server.id in uow.servers.by_id
-    # Only the deletion mark committed (issue #4813).
+    # Only the deletion mark committed.
     assert uow.commits == 1
 
 
 async def test_delete_reconciles_a_backup_created_during_the_pack_window() -> None:
-    # Third-orphan fix (#777 review): a backup created during the (minutes-long) pack
-    # would, if the list were snapshotted before the pack, be neither the retained head
-    # nor in the deletable tail — its archive would survive as a third orphan. The list
-    # is re-read in the final transaction, so the mid-pack backup becomes the head
-    # ("latest existing at delete time") and the previously-newest archive is deleted.
+    # A backup created during the (minutes-long) pack would, if the list were
+    # snapshotted before the pack, be neither the retained head nor in the deletable
+    # tail — its archive would survive as a third orphan. The list is re-read in the
+    # final transaction, so the mid-pack backup becomes the head ("latest existing at
+    # delete time") and the previously-newest archive is deleted.
     uow = FakeUnitOfWork()
     store = FakeBackupArchiveStore()
     store.archives.update({"old", "new", "midpack"})
@@ -3275,17 +3223,14 @@ async def test_delete_other_communitys_server_is_not_found() -> None:
     assert store.pruned == []
 
 
-# --- create EULA seeding over real fs Storage ------------------------------
-
-
-# 10 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 10 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(10 * 10 + 30)
 async def test_create_with_accept_eula_lands_at_rest_and_hydrates(
     tmp_path: Path,
 ) -> None:
     # End-to-end over a real FsStorage (no Storage-side fakes): accept_eula seeds
-    # eula.txt into the initial published working set, so it is readable at rest
-    # and present in the hydrate stream the Worker pulls on first start (#198).
+    # eula.txt into the initial published working set, so it is readable at rest and
+    # present in the hydrate stream the Worker pulls on first start.
     storage = FsStorage(tmp_path)
     file_store = StorageFileStoreAdapter(storage=storage)
     community = CommunityId(uuid.uuid4())
@@ -3317,7 +3262,7 @@ async def test_create_with_accept_eula_lands_at_rest_and_hydrates(
             StorageServerId(server.id.value),
         )
     )
-    # Both seeds compose into the first published working set (#243 + #198 + #335).
+    # Both seeds compose into the published working set.
     assert read_tar(blob) == {
         "server.properties": _SEEDED_PROPERTIES,
         "eula.txt": b"eula=true\n",
@@ -3327,8 +3272,8 @@ async def test_create_with_accept_eula_lands_at_rest_and_hydrates(
 async def test_create_without_accept_eula_seeds_properties_at_rest(
     tmp_path: Path,
 ) -> None:
-    # Without accept_eula, server.properties is still seeded (port assignment,
-    # #243): it is readable at rest and in the hydrate stream, but eula.txt is not.
+    # Without accept_eula, server.properties is still seeded (port assignment): it is
+    # readable at rest and in the hydrate stream, but eula.txt is not.
     storage = FsStorage(tmp_path)
     file_store = StorageFileStoreAdapter(storage=storage)
     community = CommunityId(uuid.uuid4())
@@ -3358,10 +3303,7 @@ async def test_create_without_accept_eula_seeds_properties_at_rest(
         )
 
 
-# --- update game port over real fs Storage (#311) --------------------------
-
-
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 async def test_update_game_port_rewrites_properties_at_rest(tmp_path: Path) -> None:
     # End-to-end over real FsStorage: create seeds server.properties on the
@@ -3402,7 +3344,7 @@ async def test_update_game_port_rewrites_properties_at_rest(tmp_path: Path) -> N
     assert updated.game_port == 25570
 
     # The port rewrite changes server-port in place and leaves the seeded RCON keys
-    # (#335) untouched.
+    # untouched.
     expected = (
         b"server-port=25570\nenable-rcon=true\nrcon.port=25575\nrcon.password=tok\n"
         b"sync-chunk-writes=false\n"
@@ -3420,15 +3362,12 @@ async def test_update_game_port_rewrites_properties_at_rest(tmp_path: Path) -> N
     assert read_tar(blob) == {"server.properties": expected}
 
 
-# --- Filesystem-driven backup prune in DeleteServer (#1707) -----------------
-
-
 async def test_delete_prunes_orphan_archives_without_db_rows() -> None:
-    """DeleteServer prunes archives via filesystem listing, not just DB rows (#1707).
+    """DeleteServer prunes the archives the store lists, not just those with DB rows.
 
-    An orphaned archive (one whose metadata row was never committed, e.g. due to
-    a crash between archive write and row commit in the old ordering) must be
-    cleaned up alongside the row-tracked archives.
+    An orphaned archive (one whose metadata row was never committed, e.g. due to a crash
+    between archive write and row commit) must be cleaned up alongside the row-tracked
+    archives.
     """
     uow = FakeUnitOfWork()
     store = FakeBackupArchiveStore()
@@ -3442,30 +3381,26 @@ async def test_delete_prunes_orphan_archives_without_db_rows() -> None:
     uow.backups.seed(
         _backup(server.id, ref="new", created_at=base + dt.timedelta(hours=1))
     )
-    # "orphan" has no DB row — only exists on the filesystem.
+    # "orphan" has no DB row — it exists only in the store.
 
     await DeleteServer(uow=uow, backup_store=store)(
         community_id=community, server_id=server.id
     )
 
-    # The newest DB row's archive ("new") is retained; "old" and the orphan
-    # "orphan" are both deleted by the filesystem-driven prune.
+    # The newest DB row's archive ("new") is retained; "old" and the orphan "orphan" are
+    # both deleted.
     assert {ref for _, ref in store.deleted} == {"old", "orphan"}
     assert store.archives == {"new"}
 
 
-# --- Assignment gate on DeleteServer (#1704) ---------------------------------
-
-
 async def test_delete_rejects_while_assignment_held() -> None:
-    """An at-rest server with a held worker assignment must not be deletable (#1704).
+    """An at-rest server with a held worker assignment must not be deletable.
 
-    After a stop whose final snapshot timed out, the row sits at
-    (stopped, stopped, assigned_worker_id=A) while the late upload is still
-    live. Delete must refuse with ServerAssignedError so the late commit can
-    finish and release the assignment. It is not ServerBusyError (issue #3852):
-    the row can stay assigned until the release, so a retry soon after does not
-    help the way it does for a lock timeout.
+    After a stop whose final snapshot timed out, the row sits at (stopped, stopped,
+    assigned_worker_id=A) while the late upload may still be live. Delete must refuse
+    with ServerAssignedError so the late commit can finish and release the assignment.
+    It is not ServerBusyError: the row can stay assigned until the release, so a retry
+    soon after does not help the way it does for a lock timeout.
     """
     uow = FakeUnitOfWork()
     store = FakeBackupArchiveStore()
@@ -3486,11 +3421,10 @@ async def test_delete_rejects_while_assignment_held() -> None:
 
 
 async def test_delete_rechecks_assignment_after_the_pack_window() -> None:
-    """A worker assignment acquired DURING the pack window must abort (#1704).
+    """A worker assignment acquired DURING the pack window must abort.
 
-    Mirrors the existing recheck pattern: the prune hook sets
-    assigned_worker_id mid-pack, and the second-transaction re-check catches
-    it and raises ServerAssignedError (issue #3852).
+    The prune hook sets assigned_worker_id mid-pack, and the second-transaction re-check
+    catches it and raises ServerAssignedError.
     """
     uow = FakeUnitOfWork()
     store = FakeBackupArchiveStore()
@@ -3499,7 +3433,7 @@ async def test_delete_rechecks_assignment_after_the_pack_window() -> None:
     uow.servers.seed(server)
 
     def _assign_during_pack() -> None:
-        # On the stored ROW, as the racing placement would write it (issue #2505).
+        # On the stored ROW, as the racing placement would write it.
         uow.servers.by_id[server.id].assigned_worker_id = WorkerId(uuid.uuid4())
 
     store.on_prune = _assign_during_pack
@@ -3513,5 +3447,5 @@ async def test_delete_rechecks_assignment_after_the_pack_window() -> None:
     # Pack ran but the row survives.
     assert store.pruned == [server.id]
     assert server.id in uow.servers.by_id
-    # Only the deletion mark committed (issue #4813).
+    # Only the deletion mark committed.
     assert uow.commits == 1

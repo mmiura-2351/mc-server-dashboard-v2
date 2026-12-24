@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""A clean-process argon2 canary beside the gate's api chain (issue #3748).
+"""A clean-process argon2 canary beside the gate's api chain.
 
-A correct password has intermittently failed to verify inside the api suite,
-only ever during a gate: libargon2 computed a wrong tag once, and the same
-process verified the same hash fine moments later. This process shares nothing
-with the suite but the host. It repeats one check, then sleeps, and each check
-computes:
+A correct password intermittently fails to verify inside the api suite, seen only during
+a gate: libargon2 computes a wrong tag once, and the same process verifies the same hash
+fine moments later. This process shares nothing with the suite but the host. It repeats
+one check, then sleeps, and each check computes:
 
 * Argon2id at the production cost (64 MiB, 3 passes, 4 lanes on 4 threads)
   over a fixed password and salt, compared with the hard-coded tag;

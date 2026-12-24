@@ -54,8 +54,14 @@ form takes no redirect, so even for a named issue it refuses
 ``gh issue edit 3 --add-label approved >/dev/null``; and a redirect between a
 flag and its value or a subcommand and its verb, or glued to one of them,
 hides the call. So are values known only when the command runs: a label from
-a variable or from a substitution's output passes. So are other programs'
-options: a ``gh`` call starts at any word that is ``gh`` or ends in ``/gh``.
+a variable or from a substitution's output passes. So is the repository a call
+labels in. With no ``--repo`` and no ``GH_REPO``, gh takes it from the remotes
+of the git checkout the call runs in, and the guard reads the command, not the
+checkouts: a ``cd`` or ``pushd`` into another checkout, ``GIT_DIR``, a remote
+that a command changed, or the directory the session is in may take rule 1's
+one form, for a number the owner named, to an issue of another repository. So
+are other programs' options: a ``gh`` call starts at any word that is ``gh`` or
+ends in ``/gh``.
 A subagent's ``gh issue create`` is checked only when the command tokenises;
 when it does not, as with a quote left open, only rule 1 has a fallback
 pattern. ``sh -c '...'``, a JSON body passed with ``--input`` to a REST
@@ -321,8 +327,9 @@ def shell_tokens(
     part of the word it stands in. Its commands start a new quoting context, and
     the word and any quote around it go on after the ``)``. The word comes before
     the tokens of those commands and holds SUBSTITUTION in their place. Quotes
-    and escaping backslashes are removed from words. A ``#`` comment and a
-    backslash-newline are dropped. Raises ValueError when a quote is left open.
+    and escaping backslashes are removed from words. A ``#`` comment is dropped,
+    and so is a backslash-newline outside single quotes, as in bash. Raises
+    ValueError when a quote is left open.
     BODY_QUOTE quotes as a double quote does, and a ``"`` in it is text.
 
     With ``backticks``, a backtick substitution in double quotes is read as a
@@ -363,8 +370,13 @@ def shell_tokens(
         elif quote:
             if char == quote:
                 quote = ""
-            elif char == "\\" and quote != "'" and following in ('"', "\\", "$", "`"):
-                extend(following)
+            elif (
+                char == "\\"
+                and quote != "'"
+                and following in ('"', "\\", "$", "`", "\n")
+            ):
+                if following != "\n":
+                    extend(following)
                 index += 1
             elif (
                 backticks
@@ -612,9 +624,32 @@ def adds_approved(args: list[str], command: list[int]) -> bool:
     if words[:1] == ["api"]:
         for value in api_call(args, command[0])[1]:
             key, _, label = value.partition("=")
-            if key.startswith("labels") and label.strip().lower() == APPROVED:
+            # The shell may change what follows ``labels`` in a key, as an
+            # empty ``$E`` or braces do, so every key that starts with it counts.
+            labels_key = key.startswith("labels") or field_root(key) == "labels"
+            if labels_key and label.strip().lower() == APPROVED:
                 return True
     return False
+
+
+def field_root(key: str) -> str:
+    """The top-level key under which gh's field parser puts a ``gh api`` field
+    whose key is ``key``: the first of its keys that is not empty, so ``labels``,
+    ``labels[]``, ``[labels][]`` and ``[][labels]`` all give ``labels``. As in gh,
+    the keys are the text before the first ``[``, each text that a ``]`` ends,
+    from just after the last ``[`` before it or from the start, and, when there
+    is no ``[``, the whole key. ``adds_approved`` counts a key that starts with
+    ``labels`` too, whatever this returns, so reading the root only adds refusals.
+    """
+    start = 0
+    for index, char in enumerate(key):
+        if char == "[":
+            if start == 0 and index:
+                return key[:index]
+            start = index + 1
+        elif char == "]" and index > start:
+            return key[start:index]
+    return key if start == 0 else ""
 
 
 def state_path(session_id: object) -> Path | None:
@@ -747,9 +782,11 @@ def creates_issue(args: list[str], command: list[int]) -> bool:
     if words[:1] == ["api"]:
         methods, fields, positionals, _ = api_call(args, command[0])
         methods = [method.upper() for method in methods]
-        # gh sends the last method named, and the fields of a GET as query
-        # parameters, so a call that names only GET creates nothing.
-        if methods and all(method == "GET" for method in methods):
+        # gh sends the last method named, or POST when none is named and the call
+        # has fields, and only a POST creates an issue. So a call that names only
+        # other methods creates nothing, whatever its endpoint reads as. A method
+        # the guard cannot read, such as ``$M`` or a substitution, may be POST.
+        if methods and all(method.isalpha() and method != "POST" for method in methods):
             return False
         endpoint = api_path(positionals)
         return endpoint.endswith("/issues") and (bool(fields) or "POST" in methods)
@@ -887,6 +924,10 @@ CASES = [
     ("gh issue create --title t --label bug,approved --body b", False, True),
     ("gh pr edit 7 --add-label Approved", False, True),
     ('gh api -X POST repos/o/r/issues/12/labels -f "labels[]=approved"', False, True),
+    ("gh api repos/o/r/issues/3/labels -f '[labels][]=approved'", False, True),
+    # The shell may change what follows ``labels`` in a key: an unset $E, braces.
+    ('gh api repos/o/r/issues/3/labels -f "labels$E[]=approved"', False, True),
+    ("gh api repos/o/r/issues/3/labels -flabels{,}[]=approved", False, True),
     ("cd /tmp && GH_PAGER= /usr/bin/gh issue edit 12 -l approved", False, True),
     (
         "GH_CONFIG_DIR=/home/x/.config/gh gh issue edit 77 --add-label approved",
@@ -1011,6 +1052,8 @@ CASES = [
     ("gh pr edit 7 --add-label chore &&\ngrep -l approved f", False, False),
     ("make docs-check\ngh issue edit 3 --add-label approved", False, True),
     ("gh issue edit 3 \\\n  --add-label approved", False, True),
+    # Double quotes drop a backslash-newline too.
+    ('gh api repos/o/r/issues/3/labels -f "labels[]=appro\\\nved"', False, True),
     ('gh issue edit 3 --body "one\ntwo" --add-label approved', False, True),
     ('gh issue edit 3 --title "#3 again" --add-label approved', False, True),
     ("gh issue view o/r#5; gh issue edit 3 --add-label approved", False, True),
@@ -1070,6 +1113,9 @@ CASES = [
     ("gh api -X POST repos/o/r/issues -f title=t", False, False),
     ("gh api -X GET repos/o/r/issues", True, False),
     ("gh api -X GET search/issues -f q='repo:o/r is:issue x'", True, False),
+    # Only a POST files an issue, whatever stands in the endpoint.
+    ('gh api -X PATCH "repos/o/r/issues/$(cat n.txt)" -f state=closed', True, False),
+    ('gh api -X POST "repos/o/r/issues/$(cat n.txt)" -f title=t', True, True),
     ("gh api -t --method=POST repos/o/r/issues -ftitle=x", True, True),
     ("gh api repos/o/r/issues -f title=x\r-X\rGET", True, True),
     # gh's flags may stand before and between its command words.

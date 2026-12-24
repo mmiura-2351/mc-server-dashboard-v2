@@ -1,8 +1,8 @@
-"""The per-test timeout also bounds the teardown of a failed test (issue #4409).
+"""The per-test timeout also bounds the teardown of a failed test.
 
-pytest-timeout cancels its timer when a phase fails, so the fixture teardown
-that followed had no limit, and a teardown that blocked hung the gate. The
-conftest re-arms the timer for that teardown.
+pytest-timeout cancels its timer when a phase fails, which leaves the fixture teardown
+that follows with no limit: one that blocks would hang the gate. The conftest re-arms
+the timer for that teardown.
 
 The test runs an inner pytest session that loads the conftest, with the
 timeout options passed explicitly, so the outer session's own timer and

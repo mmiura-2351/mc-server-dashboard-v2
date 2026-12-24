@@ -1,10 +1,8 @@
-"""Read-only port-availability use cases (issue #243).
+"""Read-only port-availability use cases.
 
-Back the ``GET /ports/check/{port}`` and ``GET /ports/available`` endpoints. Both
-read the deployment-wide taken-port set from the repository and apply the pure
-allocation policy (:mod:`servers.domain.ports`). Game ports are a deployment
-resource, so these reads are not community-scoped -- any authenticated user may
-query them.
+Both read the deployment-wide taken-port set and apply the allocation policy
+(``servers/domain/ports.py``). Game ports are a deployment resource, so these
+reads are not community-scoped: any authenticated user may ask.
 """
 
 from __future__ import annotations
@@ -26,10 +24,8 @@ class CheckPort:
         async with self.uow:
             taken = await self.uow.servers.list_game_ports()
         in_range = port in self.port_range
-        # A port is assignable only if it is in range AND neither taken nor
-        # reserved (the relay binds, issue #1002, and the RCON port, #4543), as
-        # create judges it; an out-of-range port is reported unavailable
-        # regardless of the taken set.
+        # Judged as create judges it: a reserved port (one the relay binds, or
+        # the RCON port) is not assignable either.
         available = (
             in_range and port not in taken and port not in self.port_range.reserved
         )

@@ -1,9 +1,9 @@
-"""Platform-admin operational endpoints for the versions context (issue #286).
+"""Platform-admin operational endpoints for the versions context.
 
-In-process via TestClient with the use cases overridden by fakes (no network).
-Covers: the manual catalog refresh (all / one type / unknown-type 404), the
-JAR-pool stats read, the platform-admin gate (non-admin -> 403), and the refresh
-audit record.
+In-process via TestClient. The use cases are fakes, or the real ones over a failing
+store (no network). Covers: the manual catalog refresh (all / one type / unknown-type
+404), the JAR-pool stats read and GC trigger, the platform-admin gate (non-admin ->
+403), and the audit records.
 """
 
 from __future__ import annotations
@@ -249,8 +249,7 @@ def test_jar_pool_stats_requires_platform_admin() -> None:
 
 
 def test_jar_pool_stats_during_a_store_outage_is_503_storage_unavailable() -> None:
-    # The stats read lists the store's JARs, so an outage answers the 503 every
-    # other store read answers, not a 500 (issue #4395).
+    # The stats read lists the store's JARs, so an outage answers a 503, not a 500.
     jars, _ = _store_down()
     client = _client(stats=GetJarPoolStats(pool=StorageJarPool(jars=jars)))
     with client:
@@ -261,7 +260,7 @@ def test_jar_pool_stats_during_a_store_outage_is_503_storage_unavailable() -> No
 
 def test_jar_pool_gc_returns_scanned_deleted_freed_failed() -> None:
     # A pass skips a JAR whose delete failed and still answers 200, so the
-    # response must count those, or the caller cannot tell (issue #3871).
+    # response must count those, or the caller cannot tell.
     gc = _FakeGc()
     client = _client(gc=gc, recorder=_RecordingRecorder())
     with client:
@@ -298,7 +297,7 @@ def test_jar_pool_gc_refused_on_a_store_another_database_owns_is_409(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # A refused pass deleted nothing, so the admin must not read a result as if
-    # the pool had been collected, and nothing is audited as done (issue #3870).
+    # the pool had been collected, and nothing is audited as done.
     # The reason, naming the marker and both installations, reaches the admin and
     # the log alike.
     recorder = _RecordingRecorder()
@@ -319,9 +318,9 @@ def test_jar_pool_gc_refused_on_a_store_another_database_owns_is_409(
 def test_jar_pool_gc_during_a_store_outage_is_503_storage_unavailable(
     backend: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A pass first reads the store's owner marker, which the outage fails before
-    # the JARs are listed: the real marker, as the app binds it, or the route is
-    # never reached the way production reaches it (issue #4395).
+    # A pass first reads the store's owner marker, which the outage fails before the
+    # JARs are listed. The marker is the real one, as the app binds it, so the outage
+    # reaches the route as it does in production.
     if backend == "object":
         jars, ownership = _store_down()
     else:
@@ -342,8 +341,8 @@ def test_jar_pool_gc_during_a_store_outage_is_503_storage_unavailable(
 
 def test_jar_pool_gc_whose_delete_gets_no_answer_is_503_storage_unavailable() -> None:
     # The store answered the listing, then gave no answer to the delete of an old
-    # orphan: the pass ends there (issue #3871), and the route answers the 503 of
-    # any other outage rather than a 500 (issue #4395).
+    # orphan: the pass ends there, and the route answers the 503 of
+    # any other outage rather than a 500.
     faults = Faults()
     stored_at = dt.datetime.now(dt.UTC) - dt.timedelta(days=1)
     store = FakeS3Store(clock=lambda: stored_at)

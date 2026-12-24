@@ -1,9 +1,9 @@
-"""A group change made while a server runs reaches its next launch (issue #3223).
+"""A group change made while a server runs reaches its next launch.
 
-The issue's reproduction, end to end on the real adapters: PostgreSQL through the
-servers unit of work, ``FsStorage`` behind the file-store and store-generation
-seams, and the real group and start use cases. Only the control plane is a fake,
-standing in for a Worker that still holds the previous run's scratch.
+End to end on the real adapters: PostgreSQL through the servers unit of work,
+``FsStorage`` behind the file-store and store-generation seams, and the real group and
+start use cases. Only the control plane is a fake, standing in for a Worker that still
+holds the previous run's scratch.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set; skipped otherwise.
 """
@@ -289,7 +289,7 @@ async def _attached_op_group(world: _World, player: uuid.UUID) -> GroupId:
     return group.id
 
 
-# 16 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 16 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(16 * 10 + 30)
 async def test_operator_removed_while_running_is_gone_from_the_next_launch(
     world: _World,
@@ -314,8 +314,8 @@ async def test_operator_removed_while_running_is_gone_from_the_next_launch(
     cp = await world.start()
 
     assert json.loads((await world.hydrated())["ops.json"]) == []
-    # The Worker held the generation the store was at before this start, and
-    # would have skipped its hydrate and booted the old file from its scratch.
+    # The Worker held the generation the store was at before this start: without the
+    # bump it would skip its hydrate and boot the old file from its scratch.
     assert cp.dispatched == [
         ("hydrate", _WORKER, world.server_id),
         ("start", _WORKER, world.server_id),
@@ -324,7 +324,7 @@ async def test_operator_removed_while_running_is_gone_from_the_next_launch(
         assert await uow.groups.list_sync_pending(world.server_id) == []
 
 
-# 16 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 16 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(16 * 10 + 30)
 async def test_group_deleted_while_running_empties_the_next_launch(
     world: _World,
@@ -343,7 +343,7 @@ async def test_group_deleted_while_running_empties_the_next_launch(
     assert json.loads((await world.hydrated())["ops.json"]) == []
 
 
-# 10 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 10 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(10 * 10 + 30)
 async def test_start_after_an_at_rest_edit_writes_nothing_more(world: _World) -> None:
     # The at-rest edit already wrote the file; the start finds it current, so it
@@ -389,17 +389,17 @@ async def _operator_removed_while_running(world: _World, by: str) -> None:
     await _set_state(world.engine, world.server_id, "stopped")
 
 
-# 16 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 16 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(16 * 10 + 30)
 @pytest.mark.parametrize("by", ["remove_player", "detach_group", "delete_group"])
 async def test_a_start_that_finds_the_server_live_leaves_the_change_owed(
     world: _World, by: str
 ) -> None:
-    # Issue #3865. The start regenerates the owed file, then the Worker refuses the
-    # hydrate: it already runs the server, on a working set with the old file,
-    # which its snapshots will publish. The server is kept on that Worker, and the
-    # change is owed again in the same transaction. Once the only op group is
-    # detached or deleted, the mark the start read is all that says so.
+    # The start regenerates the owed file, then the Worker refuses the hydrate: it
+    # already runs the server, on a working set with the old file, which its snapshots
+    # will publish. The server is kept on that Worker, and the change is owed again in
+    # the same transaction. Once the only op group is detached or deleted, the mark the
+    # start read is all that says so.
     await _operator_removed_while_running(world, by)
     cp = FakeControlPlane(
         place_to=_WORKER,
@@ -432,17 +432,17 @@ async def test_a_start_that_finds_the_server_live_leaves_the_change_owed(
     assert server.observed_state is ObservedState.RUNNING
 
 
-# 16 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 16 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(16 * 10 + 30)
 @pytest.mark.parametrize("by", ["remove_player", "detach_group", "delete_group"])
 async def test_a_start_kept_on_a_busy_worker_leaves_the_change_owed(
     world: _World, by: str
 ) -> None:
-    # Issue #3890. The start regenerates the owed file, then the Worker refuses
-    # the hydrate BUSY: another command of the server holds the id there and may
-    # still launch it, on a working set with the old file. The server is kept on
-    # that Worker with nothing launched, so the change is owed again in the
-    # transaction that records observed=unknown.
+    # The start regenerates the owed file, then the Worker refuses the hydrate BUSY:
+    # another command of the server holds the id there and may still launch it, on a
+    # working set with the old file. The server is kept on that Worker with nothing
+    # launched, so the change is owed again in the transaction that records
+    # observed=unknown.
     await _operator_removed_while_running(world, by)
     cp = FakeControlPlane(
         place_to=_WORKER,
@@ -475,14 +475,14 @@ async def test_a_start_kept_on_a_busy_worker_leaves_the_change_owed(
     assert server.observed_state is ObservedState.UNKNOWN
 
 
-# 41 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 41 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(41 * 10 + 30)
 async def test_a_restore_does_not_bring_back_an_operator_removed_before_a_launch(
     world: _World,
 ) -> None:
-    # Issue #4822. The backup still names the removed operator, and the launch in
-    # between cleared the mark the removal left. The restore republishes the
-    # backup's ops.json; the next start must launch on the group's union anyway.
+    # The backup still names the removed operator, and the launch in between cleared the
+    # mark the removal left. The restore republishes the backup's ops.json; the next
+    # start must launch on the group's union anyway.
     removed = uuid.uuid4()
     group_id = await _attached_op_group(world, removed)
     kept = uuid.uuid4()

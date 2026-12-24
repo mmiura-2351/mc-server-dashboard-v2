@@ -169,8 +169,8 @@ async def test_owns_any_community_false_for_non_member(engine: AsyncEngine) -> N
 
 
 async def test_ownership_is_one_read_under_the_lock(engine: AsyncEngine) -> None:
-    # A deletion reads ownership while it holds every active admin's user row
-    # (#3217), so the read is one statement however many memberships there are.
+    # A deletion reads ownership while it holds every active admin's user row,
+    # so the read is one statement however many memberships there are.
     owner_id = uuid.uuid4()
     member_id = uuid.uuid4()
     await _insert_user(engine, owner_id, "alice")

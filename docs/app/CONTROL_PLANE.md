@@ -1397,8 +1397,8 @@ Notes:
   - A command that has **started** is never interrupted when its expiry passes.
     The per-kind budgets are sized for the work, and the API already treats a
     timeout as "may have been applied": a start or stop keeps its intent and
-    assignment for the reconciler, a late final-snapshot result releases its
-    held assignment (Section 5.1), and a scheduled command, stop or restart, or
+    assignment for the reconciler, a late final-snapshot result can release its held
+    assignment (Section 5.1), and a scheduled command, stop or restart, or
     a scheduled start whose intent still stands, records its run as `unknown`
     rather than `failure` (DATABASE.md Section 8).
   - A **result that arrives late** never resolves a later dispatch. Every

@@ -1,7 +1,7 @@
-"""Benchmark: health-check endpoint round-trip (issue #1122).
+"""Benchmark: health-check endpoint round-trip.
 
-Measures the full FastAPI request/response cycle for the lightest read
-endpoint.  The database Port is faked so only framework overhead is measured.
+Measures the full FastAPI request/response cycle for the lightest read endpoint. The
+database Port is faked so only framework overhead is measured.
 
 To add a new endpoint benchmark, copy this file, swap the route and the
 dependency override, and name the function ``test_bench_<your_endpoint>``.
@@ -34,6 +34,5 @@ def client() -> Iterator[TestClient]:
 
 
 def test_bench_healthz(benchmark: Any, client: TestClient) -> None:
-    """Round-trip time for GET /api/healthz."""
     result = benchmark(client.get, "/api/healthz")
     assert result.status_code == 200

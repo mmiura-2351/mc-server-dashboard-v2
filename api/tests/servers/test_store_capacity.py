@@ -1,4 +1,4 @@
-"""The store capacity watch and its admin endpoint (issue #4151).
+"""The store capacity watch and its admin endpoint.
 
 The watch is driven pass by pass with a fake probe and a fake clock; the
 endpoint reads a watch over a fake probe through the shared app.

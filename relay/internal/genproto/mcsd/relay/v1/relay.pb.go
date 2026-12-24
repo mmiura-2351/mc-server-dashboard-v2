@@ -47,8 +47,8 @@ const (
 	// STATUS is a server-list status ping (next_state = 1 in the Minecraft
 	// handshake). RELAY.md Section 7.
 	JoinIntent_JOIN_INTENT_STATUS JoinIntent = 1
-	// LOGIN is a full login attempt (next_state = 2 in the Minecraft
-	// handshake). RELAY.md Section 4.
+	// LOGIN is a full login attempt (next_state = 2, or 3 for a transfer, in the
+	// Minecraft handshake). RELAY.md Section 4.
 	JoinIntent_JOIN_INTENT_LOGIN JoinIntent = 2
 )
 
@@ -102,9 +102,10 @@ const (
 	// TunnelDial command. The relay waits for the Worker's dial-back and then
 	// splices. RELAY.md Section 4.
 	JoinDecision_JOIN_DECISION_TUNNEL JoinDecision = 1
-	// STOPPED means the slug resolves to a known server that is not currently
-	// running. The relay responds in-protocol (disconnect reason / status MOTD).
-	// RELAY.md Section 7.
+	// STOPPED means the slug resolves to a known server the API cannot tunnel to
+	// now: it is not running, its Worker is offline, or no relay is registered.
+	// The relay responds in-protocol (disconnect reason / status MOTD). RELAY.md
+	// Section 7.
 	JoinDecision_JOIN_DECISION_STOPPED JoinDecision = 2
 	// NOT_FOUND means the slug does not resolve to any known server. The relay
 	// drops the connection silently. RELAY.md Section 7.
@@ -155,10 +156,10 @@ func (JoinDecision) EnumDescriptor() ([]byte, []int) {
 }
 
 // SessionSource is the relay ingress path a session was accepted on, so the
-// session history can label Java and Bedrock rows honestly (issue #1912). A
-// Bedrock flow-session carries no claimed identity (the relay never sees
-// Floodgate username/UUID), which without this discriminator is
-// indistinguishable from a Java login-session whose identity was unparseable.
+// session history can label Java and Bedrock rows honestly. A Bedrock
+// flow-session carries no claimed identity (the relay never sees Floodgate
+// username/UUID), which without this discriminator is indistinguishable from a
+// Java login-session whose identity was unparseable.
 type SessionSource int32
 
 const (
@@ -166,8 +167,7 @@ const (
 	// JAVA is a Minecraft Java Edition login-session from the game listener
 	// (RELAY.md Section 8).
 	SessionSource_SESSION_SOURCE_JAVA SessionSource = 1
-	// BEDROCK is a Bedrock (Geyser) flow-session from the Bedrock tunnel path
-	// (epic #1540, issue #1904).
+	// BEDROCK is a Bedrock (Geyser) flow-session from the Bedrock tunnel path.
 	SessionSource_SESSION_SOURCE_BEDROCK SessionSource = 2
 )
 
@@ -212,8 +212,8 @@ func (SessionSource) EnumDescriptor() ([]byte, []int) {
 	return file_mcsd_relay_v1_relay_proto_rawDescGZIP(), []int{2}
 }
 
-// RegisterRequest carries the relay's tunnel endpoint and active session set
-// to the API on startup or reconnect.
+// RegisterRequest carries the relay's tunnel endpoint and active session set to
+// the API.
 type RegisterRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// tunnel_endpoint is the host:port the API delivers to Workers in TunnelDial
@@ -338,8 +338,8 @@ type ResolveJoinRequest struct {
 	// slug is the server identifier extracted from the handshake address by
 	// stripping the base_domain suffix. RELAY.md Section 3.
 	Slug string `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
-	// player_ip is the player's source address as seen by the relay (PII;
-	// recorded in game_session). RELAY.md Section 8.
+	// player_ip is the player's source address as seen by the relay (PII). The
+	// API does not read it here: the session record takes SessionStart.player_ip.
 	PlayerIp string `protobuf:"bytes,2,opt,name=player_ip,json=playerIp,proto3" json:"player_ip,omitempty"`
 	// intent distinguishes a status ping from a login attempt. RELAY.md
 	// Sections 6 and 7.
@@ -691,9 +691,9 @@ type SessionStart struct {
 	// started_at is when the relay accepted the session (relay clock).
 	StartedAt *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
 	// source is the relay ingress path (Java game listener vs Bedrock tunnel) the
-	// session was accepted on, so the history can label the row honestly
-	// (issue #1912). Unset means an older relay that predates the field; the API
-	// stores it as the legacy/unspecified source.
+	// session was accepted on, so the history can label the row honestly. Unset
+	// means an older relay that predates the field; the API stores it as the
+	// legacy/unspecified source.
 	Source        SessionSource `protobuf:"varint,8,opt,name=source,proto3,enum=mcsd.relay.v1.SessionSource" json:"source,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

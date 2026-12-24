@@ -3,7 +3,7 @@
 A :class:`ServerPlugin` is the metadata of a plugin or mod jar installed in a
 server's content directory (``mods/`` for Fabric/Forge, ``plugins/`` for Paper).
 The jar bytes live behind the :class:`FileStore` seam; this entity only indexes
-them. The shape mirrors the ``server_plugin`` table (migration 0019).
+them. The shape mirrors the ``server_plugin`` table (DATABASE.md Section 7).
 
 Plugins live inside the servers context: they share the ``Server`` aggregate,
 the ``(community_id, server_id)`` scope, the at-rest state policy, and the
@@ -35,11 +35,11 @@ from mc_server_dashboard_api.servers.domain.value_objects import ServerId, Serve
 def sanitize_plugin_filename(filename: str) -> str:
     """Reduce ``filename`` to a safe basename, stripping path components.
 
-    Prevents zip-slip (issue #1400): a filename like ``a\\..\\..\\evil.jar``
+    Prevents zip-slip: a filename like ``a\\..\\..\\evil.jar``
     is reduced to ``evil.jar``. Each character the basename still carries that no
     uploaded file's name may carry (a control character, a line or paragraph
-    separator, a lone surrogate or a noncharacter) is then replaced with ``_``
-    (issues #3957, #3988): a catalog's file name never went through the upload
+    separator, a lone surrogate or a noncharacter) is then replaced with ``_``:
+    a catalog's file name never went through the upload
     rule. Raises :class:`ValueError` for filenames that are empty or ``..`` after
     sanitization.
     """
@@ -51,7 +51,7 @@ def sanitize_plugin_filename(filename: str) -> str:
     return safe
 
 
-# The longest name a plugin's jar may carry, in UTF-8 bytes (issue #3988).
+# The longest name a plugin's jar may carry, in UTF-8 bytes.
 # Disabling the plugin renames its file ``<name>.disabled`` (:func:`working_set_path`),
 # and that name must still fit the filesystem's ``NAME_MAX`` of 255 bytes.
 MAX_PLUGIN_FILENAME_BYTES = MAX_FILENAME_BYTES - len(".disabled")
@@ -70,8 +70,8 @@ def is_valid_plugin_filename(filename: str) -> bool:
     )
 
 
-# Where a mod/plugin is needed: ``server`` only, ``client`` only, or ``both``
-# (issue #1308). ``both`` is the safe default -- a ``both`` jar is present
+# Where a mod/plugin is needed: ``server`` only, ``client`` only, or ``both``.
+# ``both`` is the safe default -- a ``both`` jar is present
 # everywhere -- so it is used whenever the side cannot be detected.
 PluginSide = Literal["server", "client", "both"]
 
@@ -101,10 +101,10 @@ class PluginSource(enum.Enum):
 
     LOCAL = "local"
     MODRINTH = "modrinth"
-    # GeyserMC's own download API (issue #1905): the only publisher of the
+    # GeyserMC's own download API: the only publisher of the
     # Floodgate-Spigot build, which Modrinth does not carry for Paper.
     GEYSER = "geyser"
-    # Provenance lost and unrecoverable (issue #2059): a jar re-ingested at
+    # Provenance lost and unrecoverable: a jar re-ingested at
     # backup restore whose catalog origin no checksum match could recover. Kept
     # distinct from LOCAL so the system marks the loss honestly instead of
     # asserting a manual upload; like LOCAL it is not catalog-update-checkable.
@@ -112,7 +112,7 @@ class PluginSource(enum.Enum):
 
 
 # Sources whose "latest" is resolvable through the catalog seam, so an installed
-# plugin from one supports an in-place update check (issue #1916): the routing
+# plugin from one supports an in-place update check: the routing
 # catalog re-resolves its project's latest version at check time. A LOCAL upload
 # has no upstream, so it is never update-checkable.
 CATALOG_SOURCES = frozenset({PluginSource.MODRINTH, PluginSource.GEYSER})
@@ -120,48 +120,47 @@ CATALOG_SOURCES = frozenset({PluginSource.MODRINTH, PluginSource.GEYSER})
 
 @dataclass
 class ServerPlugin:
-    """Row of the ``server_plugin`` table (migration 0019).
+    """Row of the ``server_plugin`` table (DATABASE.md Section 7).
 
     ``rel_path`` is the relative path within the working set (e.g.
     ``mods/fabric-api.jar``). ``source_project_id`` / ``source_version_id``
-    carry Modrinth provenance when present; ``checksum_sha512`` is the SHA-512
-    of the jar bytes at install time. ``sha256`` is the content address of the
-    jar in the content-addressed cache (issue #1306): identical content shares
-    one cached blob keyed by this hash. ``enabled`` tracks the
-    ``.disabled``-suffix rename convention: a disabled plugin's ``rel_path``
-    ends with ``.disabled``.
+    carry the catalog provenance when present; ``checksum_sha512`` is the SHA-512 of the
+    jar bytes at install time. ``sha256`` is the content address of the jar in the
+    content-addressed cache: identical content shares one cached blob keyed by this
+    hash. ``enabled`` tracks the ``.disabled``-suffix rename convention: a disabled
+    plugin's ``rel_path`` ends with ``.disabled``.
 
     ``mod_identifier`` / ``provides`` / ``dependencies`` / ``mc_versions`` carry
-    the jar manifest metadata parsed at ingest (issue #1307): the uniform
+    the jar manifest metadata parsed at ingest: the uniform
     dependency source for both local uploads and Modrinth installs.
     ``mod_identifier`` is the manifest's declared id (``None`` when the jar
     carried no recognized manifest); ``provides`` are the other ids the jar
     satisfies: its aliases, the mods nested in a Fabric jar, and a
-    ``plugin.yml``'s ``provides`` (issue #4745), or a Forge/NeoForge
-    descriptor's ``[[mods]]`` entries after the first (issue #4889), whose
+    ``plugin.yml``'s ``provides``, or a Forge/NeoForge
+    descriptor's ``[[mods]]`` entries after the first, whose
     dependencies are stored with the first's; ``dependencies`` use the shape
     ``[{"mod_identifier", "version_range", "required", "conflict"}]``;
-    ``mc_versions`` are the declared compatible Minecraft versions. The phase-B
-    validator reads these to surface missing required deps, conflicts, and
-    MC-version mismatch.
+    ``mc_versions`` are the declared compatible Minecraft versions. The plugin-set
+    validator reads these to surface missing required deps, conflicts, and MC-version
+    mismatch.
 
-    ``provided_versions`` (issue #4743) maps ``mod_identifier`` and each id in
+    ``provided_versions`` maps ``mod_identifier`` and each id in
     ``provides`` to the versions declared for it, parsed at ingest: the jar's,
-    and that of each nested mod that also provides it, each listed once (issue
-    #4745). A dependency's version range is compared with them.
+    and that of each nested mod that also provides it, each listed once.
+    A dependency's version range is compared with them.
     ``version_number`` is the catalog's label for the version and is not
     compared: it can differ from the jar's own (``v5.4.113-fabric`` for
     ``5.4.113``), and a local upload has none. An id with no entry has an
     unknown version (a copy declared none, or the row was written before the
     field), and an unknown version is never a finding.
 
-    ``side`` (issue #1308) is where the content is needed -- ``server``,
+    ``side`` is where the content is needed -- ``server``,
     ``client``, or ``both`` -- auto-detected at ingest and manually overridable.
     It governs working-set presence: only a jar with side in {``server``,
     ``both``} deploys to the running server (see :func:`working_set_present`); a
     ``client``-only jar is tracked and cached but never placed in the working set.
 
-    ``catalog_dependencies`` (issue #1321) are the **required** Modrinth catalog
+    ``catalog_dependencies`` are the **required** Modrinth catalog
     dependencies of a Modrinth-sourced plugin, captured at ingest from the
     selected version's ``dependencies``. Keyed by ``project_id`` (a different
     namespace from the manifest ``mod_identifier`` deps), they use the shape
@@ -199,38 +198,33 @@ class ServerPlugin:
     catalog_dependencies: list[dict[str, object]] = field(default_factory=list)
 
 
-# Geyser detection (issue #1541): installing Geyser as a normal plugin IS the
+# Geyser detection: installing Geyser as a normal plugin IS the
 # Bedrock enablement switch, so ingest recognizes it by the identity the jar
 # declares. The manifest id parsed at ingest is the primary signal, compared
 # case-insensitively. ``_GEYSER_MOD_IDENTIFIERS`` holds the GeyserMC build's
 # manifest id on each loader this deployment installs -- ``geyser-spigot`` (Paper
 # ``plugin.yml`` ``name``), ``geyser-fabric`` (Fabric ``fabric.mod.json`` ``id``),
-# and ``geyser_neoforge`` (NeoForge ``neoforge.mods.toml`` ``modId``, which also
-# serves the Forge server family, whose parser reads the NeoForge descriptor) --
-# so local-upload detection is loader-complete (issue #1910), symmetric with the
-# loader-agnostic Modrinth-project-id signal below. GeyserMC ships no separate
-# legacy-Forge build, so there is no ``geyser_forge`` id.
+# and ``geyser_neoforge`` (NeoForge ``neoforge.mods.toml`` ``modId``, which the
+# ``forge`` server type's parser reads too). GeyserMC ships no MinecraftForge build, so
+# there is no ``geyser_forge`` id.
 _GEYSER_MOD_IDENTIFIERS = frozenset(
     {"geyser-spigot", "geyser-fabric", "geyser_neoforge"}
 )
 # Secondary signal for catalog installs whose jar carried no readable manifest:
 # the Modrinth Geyser project (https://modrinth.com/plugin/geyser). A catalog
-# install stores the project's immutable id; a row from an install by slug made
-# before issue #4738 holds the slug, so both are listed. This signal is
-# intentionally loader-agnostic -- the one Modrinth Geyser project serves every
-# loader, matching the server-type-agnostic tunnel/port machinery (BEDROCK.md
-# Section 1) -- so a catalog Geyser install is detected regardless of loader.
+# install stores the project's immutable id; an older row can hold the slug, so both are
+# listed. This signal does not depend on the loader, as the tunnel and port machinery
+# does not (BEDROCK.md Section 1).
 _GEYSER_MODRINTH_PROJECT_IDS = frozenset({"wKkoqHrH", "geyser"})
 
 
 def is_geyser_plugin(plugin: ServerPlugin) -> bool:
-    """Whether ``plugin`` is the Geyser Bedrock translator (issue #1541).
+    """Whether ``plugin`` is the Geyser Bedrock translator.
 
     Geyser presence drives the server's ``bedrock_port`` lifecycle: detected on
-    install (allocate), on uninstall (release) and on a backup restore (either,
-    issue #4823). Floodgate is the expected
-    companion but is NOT the detection key -- the network path hangs off Geyser,
-    which owns the UDP listener.
+    install (allocate), on uninstall (release) and on a backup restore (either).
+    Floodgate is the expected companion but is NOT the detection key: Geyser owns the
+    UDP listener.
 
     Detection is loader-agnostic (see the module constants above) and trusts the
     jar's declared identity; a locally-uploaded jar can therefore self-allocate a
@@ -248,11 +242,11 @@ def has_enabled_geyser(plugins: Iterable[ServerPlugin]) -> bool:
     """Whether ``plugins`` contains at least one *enabled* Geyser copy.
 
     The single predicate behind two independent "is this server actually
-    Bedrock-reachable" checks that must not drift apart (issue #1555): the
-    Bedrock tunnel dispatch skip (``ServersServerStateSink._sync_bedrock_tunnel``,
-    issue #1544) and the ``ServerResponse`` ``bedrock_address``/``bedrock_port``
-    surfacing gate. A disabled Geyser is not listening on its RakNet port, so
-    neither the tunnel nor the response should treat the server as joinable.
+    Bedrock-reachable" checks that must not drift apart: the Bedrock tunnel open
+    (``BedrockTunnelSyncer``) and the ``ServerResponse``
+    ``bedrock_address``/``bedrock_port`` surfacing gate. A disabled Geyser is not
+    listening on its RakNet port, so neither the tunnel nor the response should treat
+    the server as joinable.
     """
 
     return any(p.enabled and is_geyser_plugin(p) for p in plugins)
@@ -261,7 +255,7 @@ def has_enabled_geyser(plugins: Iterable[ServerPlugin]) -> bool:
 def working_set_present(*, enabled: bool, side: PluginSide) -> bool:
     """Whether a plugin's jar belongs in the running server's working set.
 
-    The observable deployment contract (issue #1308): the working set holds
+    The observable deployment contract: the working set holds
     exactly the **enabled** jars whose side is server-relevant (``server`` or
     ``both``). A ``client``-only jar is tracked and cached but never deployed; a
     disabled jar is not running either (its working-set file is removed / suffixed
@@ -276,7 +270,7 @@ _DISABLED_SUFFIX = ".disabled"
 
 
 def working_set_path(*, clean_path: str, enabled: bool, side: PluginSide) -> str | None:
-    """The working-set path a plugin's jar should occupy (issue #1308).
+    """The working-set path a plugin's jar should occupy.
 
     The desired on-disk state derived from ``(enabled, side)``, given the
     suffix-free ``clean_path`` (e.g. ``mods/<name>.jar``):
@@ -296,7 +290,7 @@ def working_set_path(*, clean_path: str, enabled: bool, side: PluginSide) -> str
 
 
 def strip_disabled_suffix(path: str) -> str:
-    """``path`` less a trailing ``.disabled``, in any case (issue #4566).
+    """``path`` less a trailing ``.disabled``, in any case.
 
     A restore and the Files guard take a disabled jar's suffix in any case, so
     every reader of the suffix strips it so; :func:`working_set_path` writes it in
@@ -309,7 +303,7 @@ def strip_disabled_suffix(path: str) -> str:
 
 
 def current_working_set_path(plugin: ServerPlugin) -> str | None:
-    """The working-set path a plugin's jar occupies now (issue #4566).
+    """The working-set path a plugin's jar occupies now.
 
     :func:`working_set_path` of the row's recorded state, except that a row whose
     ``rel_path`` carries the ``.disabled`` suffix names its file as it is: a

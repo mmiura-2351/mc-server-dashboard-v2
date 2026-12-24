@@ -56,8 +56,8 @@ def test_spoofed_left_entry_is_ignored() -> None:
 
 
 def test_all_trusted_hops_falls_back_to_peer() -> None:
-    # If every forwarded hop is a trusted proxy, there is no untrusted client to
-    # trust; fall back to the immediate peer rather than a proxy address.
+    # If every forwarded hop is a trusted proxy, there is no client address to
+    # take; fall back to the immediate peer.
     assert _resolve(forwarded_for="10.0.0.9, 10.0.0.8") == _PEER
 
 
