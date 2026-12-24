@@ -2141,6 +2141,8 @@ export const en = {
   "communitySettings.groups.detach": "Remove",
   "communitySettings.groups.detached": "Group removed from the server.",
   "communitySettings.groups.attachHeading": "Apply to a server",
+  "communitySettings.groups.attachNoRead":
+    "You do not have permission to view this community's servers.",
   "communitySettings.groups.attachEmpty":
     "Every community server already has this group applied.",
   "communitySettings.groups.attach": "Apply",
