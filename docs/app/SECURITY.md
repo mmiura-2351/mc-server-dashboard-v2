@@ -325,7 +325,9 @@ the operator runs. The API therefore resolves the client IP as follows
   is the client IP; forwarded headers are ignored.
 - When `trust_forwarded_headers` is true, the forwarded-for header is honoured
   **only** when the immediate peer is on the `trusted_proxies` allow-list
-  (IPs/CIDRs). Otherwise the immediate peer is used.
+  (IPs/CIDRs). Otherwise the immediate peer is used. Several header lines read
+  as one list, in order, so a proxy that adds its own line is read like one that
+  appends to the client's (issue #5451).
 
 The request scheme follows the same trust (issue #4909). From a trusted peer the
 API takes the right-most `X-Forwarded-Proto` value, the one that peer added,
