@@ -107,9 +107,6 @@ from mc_server_dashboard_api.community.domain.value_objects import (
     UserId,
 )
 from mc_server_dashboard_api.core.adapters.database import create_session_factory
-from mc_server_dashboard_api.fleet.adapters.real_time_events import (
-    InProcessRealTimeEvents,
-)
 from mc_server_dashboard_api.identity.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork as IdentityUnitOfWork,
 )
@@ -119,16 +116,18 @@ from mc_server_dashboard_api.identity.application.admin_delete_user import (
 from mc_server_dashboard_api.identity.domain.value_objects import (
     UserId as IdentityUserId,
 )
-from mc_server_dashboard_api.servers.adapters.unit_of_work import (
-    SqlAlchemyUnitOfWork as ServersUnitOfWork,
-)
 from mc_server_dashboard_api.servers.application.manage_server import DeleteServer
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId as ServersCommunityId,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import ServerId
 from tests.identity.fakes import FakeClock
-from tests.integration.races import SETTLE_TIMEOUT, await_settled, race_database
+from tests.integration.races import (
+    SETTLE_TIMEOUT,
+    ServerDeletePidUnitOfWork,
+    await_settled,
+    race_database,
+)
 from tests.servers.fakes import FakeBackupArchiveStore
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
@@ -998,38 +997,9 @@ async def _delete_the_community(world: _World, pid: asyncio.Future[int]) -> None
     )
 
 
-class _ServersUnitOfWork(ServersUnitOfWork):
-    """Reports the backend pid ``DeleteServer`` deletes the server on.
-
-    :class:`DeleteServer` enters its unit of work four times (a community check before
-    its lifecycle lock, an at-rest check, the deletion mark, then the deleting
-    transaction). The pid is read at the third entry; the fourth, the one a lock would
-    block, gets the same pooled connection unless ``await_settled`` polls before it
-    starts.
-    """
-
-    def __init__(
-        self,
-        session_factory: async_sessionmaker[AsyncSession],
-        pid: asyncio.Future[int],
-    ) -> None:
-        super().__init__(session_factory, InProcessRealTimeEvents())
-        self._pid = pid
-        self._entries = 0
-
-    async def __aenter__(self) -> _ServersUnitOfWork:
-        await super().__aenter__()
-        self._entries += 1
-        if self._entries == 3:
-            assert self._session is not None
-            result = await self._session.execute(text("SELECT pg_backend_pid()"))
-            self._pid.set_result(result.scalar_one())
-        return self
-
-
 async def _delete_the_server(world: _World, pid: asyncio.Future[int]) -> None:
     await DeleteServer(
-        uow=_ServersUnitOfWork(world.factory, pid),
+        uow=ServerDeletePidUnitOfWork(world.factory, pid),
         backup_store=FakeBackupArchiveStore(),
     )(
         community_id=ServersCommunityId(world.community_id.value),
