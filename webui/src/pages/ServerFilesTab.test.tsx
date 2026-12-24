@@ -165,9 +165,14 @@ function renderPage(
 }
 
 // Render the page under the window's own history, as main.tsx does, so a test
-// can press the browser's Back and Forward (window.history).
-function renderPageInBrowser() {
-  window.history.replaceState(null, "", `/communities/${CID}/servers/${SID}`);
+// can press the browser's Back and Forward (window.history). `searches` are the
+// query and hash of its history entries, the page shown last.
+function renderPageInBrowser(...searches: string[]) {
+  const url = `/communities/${CID}/servers/${SID}`;
+  window.history.replaceState(null, "", url + (searches[0] ?? ""));
+  for (const search of searches.slice(1)) {
+    window.history.pushState(null, "", url + search);
+  }
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -539,6 +544,35 @@ describe("ServerFilesTab viewer / editor", () => {
       (mockApi.put.mock.calls[0][1] as { body: string }).body,
     );
     expect(body.content_base64).toBe(btoa("motd=Caf\xe9\nmax-players=30\n"));
+  });
+
+  it("keeps a leading UTF-8 byte order mark through an unrelated edit", async () => {
+    routeGet({
+      detail: server(),
+      list: listing([{ name: "config.yml", kind: "file" }]),
+      content: {
+        path: "config.yml",
+        content_base64: btoa("\xef\xbb\xbfmotd: Caf\xc3\xa9\n"),
+      },
+    });
+    mockApi.put.mockResolvedValue(undefined);
+    renderPage();
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/config\.yml/));
+    const editor = (await screen.findByLabelText(
+      t("files.editorLabel"),
+    )) as HTMLTextAreaElement;
+    expect(editor.value).toBe("motd: Café\n");
+
+    fireEvent.change(editor, { target: { value: "motd: Cafés\n" } });
+    fireEvent.click(screen.getByRole("button", { name: t("files.save") }));
+
+    await waitFor(() => expect(mockApi.put).toHaveBeenCalled());
+    const body = JSON.parse(
+      (mockApi.put.mock.calls[0][1] as { body: string }).body,
+    );
+    expect(body.content_base64).toBe(btoa("\xef\xbb\xbfmotd: Caf\xc3\xa9s\n"));
   });
 
   it("refuses to save a character a latin-1 file cannot hold (#2851)", async () => {
@@ -1128,18 +1162,53 @@ describe("ServerFilesTab operations", () => {
     expect(mockApi.post).toHaveBeenCalledWith(`${FILES_BASE}/rename`, {
       body: JSON.stringify({ from: "plugins/a.yml", to }),
     });
-  it.each<[string, () => unknown, () => void, () => void]>([
-    [
-      "the row menu",
-      openRowMenu,
-      () => {},
-      () => expect(screen.queryByRole("menu")).toBeNull(),
-    ],
+  // The name of a dialog, what opens it, what confirms it, and what it sends.
+  type DialogCase = [string, () => unknown, () => void, () => void];
+  const menuDialogs: DialogCase[] = [
     [
       "the row delete",
       () => rowMenu("files.contextMenu.delete"),
       () => click("files.delete.confirm"),
       deletesA,
+    ],
+    [
+      "the rename",
+      () => {
+        rowMenu("files.contextMenu.rename");
+        type("files.newName", "b.yml");
+      },
+      () => click("files.rename"),
+      renames("plugins/b.yml"),
+    ],
+    [
+      "Move to…",
+      () => rowMenu("files.contextMenu.moveTo"),
+      () => {
+        type("files.bulk.move.destLabel", "archive");
+        click("files.bulk.move.confirm");
+      },
+      renames("archive/a.yml"),
+    ],
+    [
+      "New folder",
+      () => {
+        rowMenu("files.contextMenu.newFolder");
+        type("files.folderName", "datapacks");
+      },
+      () => click("files.create"),
+      () =>
+        expect(mockApi.post).toHaveBeenCalledWith(
+          `${FILES_BASE}/directories?path=plugins%2Fdatapacks`,
+        ),
+    ],
+  ];
+  it.each<DialogCase>([
+    ...menuDialogs,
+    [
+      "the row menu",
+      openRowMenu,
+      () => {},
+      () => expect(screen.queryByRole("menu")).toBeNull(),
     ],
     [
       "the Delete key",
@@ -1160,15 +1229,6 @@ describe("ServerFilesTab operations", () => {
       deletesA,
     ],
     [
-      "the rename",
-      () => {
-        rowMenu("files.contextMenu.rename");
-        type("files.newName", "b.yml");
-      },
-      () => click("files.rename"),
-      renames("plugins/b.yml"),
-    ],
-    [
       "F2",
       () => {
         selectA();
@@ -1177,15 +1237,6 @@ describe("ServerFilesTab operations", () => {
       },
       () => click("files.rename"),
       renames("plugins/b.yml"),
-    ],
-    [
-      "Move to…",
-      () => rowMenu("files.contextMenu.moveTo"),
-      () => {
-        type("files.bulk.move.destLabel", "archive");
-        click("files.bulk.move.confirm");
-      },
-      renames("archive/a.yml"),
     ],
     [
       "the bulk move",
@@ -1198,18 +1249,6 @@ describe("ServerFilesTab operations", () => {
         click("files.bulk.move.confirm");
       },
       renames("archive/a.yml"),
-    ],
-    [
-      "New folder",
-      () => {
-        rowMenu("files.contextMenu.newFolder");
-        type("files.folderName", "datapacks");
-      },
-      () => click("files.create"),
-      () =>
-        expect(mockApi.post).toHaveBeenCalledWith(
-          `${FILES_BASE}/directories?path=plugins%2Fdatapacks`,
-        ),
     ],
     [
       "the upload over a.yml",
@@ -1257,6 +1296,31 @@ describe("ServerFilesTab operations", () => {
 
       await browserGo(-1);
       await screen.findByRole("checkbox", { name: "plugins" });
+      confirm();
+
+      await waitFor(sent);
+    },
+  );
+
+  // A folder with no cached listing unmounts the rows while it loads.
+  it.each(menuDialogs)(
+    "keeps the dialog of %s open over a Back to a folder that is still loading",
+    async (_name, open, confirm, sent) => {
+      mockApi.get.mockImplementation((url: string) => {
+        if (!url.includes("/files?path=")) return Promise.resolve(server());
+        const path = new URL(url, "http://x").searchParams.get("path");
+        return path === "plugins"
+          ? Promise.resolve(listing([{ name: "a.yml", kind: "file" }]))
+          : new Promise(() => {});
+      });
+      mockApi.delete.mockResolvedValue(undefined);
+      mockApi.post.mockResolvedValue(undefined);
+      renderPageInBrowser("#files", "?dir=plugins#files");
+      await screen.findByRole("checkbox", { name: "a.yml" });
+      await open();
+
+      await browserGo(-1);
+      expect(screen.getByText(t("files.loading"))).toBeInTheDocument();
       confirm();
 
       await waitFor(sent);
@@ -3444,7 +3508,7 @@ describe("ServerFilesTab history diff view (#4989)", () => {
   });
 
   it("says only the bytes differ when a change drops a byte order mark", async () => {
-    // The charset rule drops the BOM, so the two texts are equal.
+    // The charset rule leaves the BOM out of the text, so the two are equal.
     mockHistory([version(VID1)], { [VID1]: "﻿key: 1\n" }, "key: 1\n");
     const dialog = await showChanges(0);
 

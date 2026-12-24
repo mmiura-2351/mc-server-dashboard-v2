@@ -8,7 +8,9 @@ Refresh-token transport: login delivers the refresh token solely via an httpOnly
 cookie and returns only the access token in the body. Refresh and logout take the
 token from the body, for non-browser clients, and *fall back* to the cookie when
 the body carries none. They re-set / clear the cookie only when the request itself
-carried it, so a body-only request gets no Set-Cookie it never asked for.
+carried it, so a body-only request gets no Set-Cookie it never asked for. A refresh
+returns the rotated refresh token in the body only to a request that sent one there,
+so page script never reads the cookie's successor.
 
 CSRF posture: the cookie is ``SameSite=Strict``, which keeps the browser from
 attaching it to cross-site requests, and ``Path=/api/auth`` confines it to the
@@ -135,10 +137,10 @@ class TokenResponse(BaseModel):
 
 
 class AccessTokenResponse(BaseModel):
-    """Access-token-only response, used by login and session restore.
+    """Access-token-only response: login, session restore, and a refresh by cookie.
 
-    No ``refresh_token``: login delivers it via the httpOnly cookie; restore
-    does not rotate, so there is no new refresh secret to hand back.
+    No ``refresh_token``: login and a refresh by cookie deliver it via the httpOnly
+    cookie; restore does not rotate, so there is no new refresh secret to hand back.
     """
 
     access_token: str
@@ -209,7 +211,7 @@ async def refresh(
     use_case: Annotated[RefreshSession, Depends(get_refresh_session)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
     settings: Annotated[Settings, Depends(get_settings)],
-) -> TokenResponse:
+) -> TokenResponse | AccessTokenResponse:
     token_cfg = settings.auth.token
     # Body wins; fall back to the cookie. With neither, return the uniform 401
     # without invoking the use case.
@@ -244,11 +246,13 @@ async def refresh(
     await recorder.record(
         AuditEvent(operation=ops.AUTH_REFRESH, outcome=Outcome.SUCCESS)
     )
-    # The rotated pair rides in the body, so no cache may keep this response.
+    # The body carries an access token, so no cache may keep this response.
     response.headers["Cache-Control"] = "no-store"
     # Rotate the cookie only for clients that carried it.
     if cookie_token is not None:
         _set_refresh_cookie(response, pair.refresh_token, token_cfg)
+    if body.refresh_token is None:
+        return AccessTokenResponse(access_token=pair.access_token)
     return TokenResponse.from_pair(pair)
 
 
