@@ -4424,11 +4424,14 @@ describe("ServerDetailPage delete (typed confirm)", () => {
       ),
     );
     await waitFor(() =>
-      expect(navigateMock).toHaveBeenCalledWith(`/communities/${CID}`),
+      expect(navigateMock).toHaveBeenCalledWith(`/communities/${CID}`, {
+        flushSync: true,
+      }),
     );
   });
 
-  it("keeps no copy of a deleted server once its page is left (#5534)", async () => {
+  // Confirm the delete of a cached server, and hold its answer.
+  async function confirmDelete() {
     routeGet({
       srv: {
         observed_state: "stopped",
@@ -4436,8 +4439,13 @@ describe("ServerDetailPage delete (typed confirm)", () => {
         assigned_worker_id: null,
       },
     });
-    mockApi.delete.mockResolvedValue(undefined);
-    const { queryClient, unmount } = renderPage();
+    let answer = () => {};
+    mockApi.delete.mockReturnValue(
+      new Promise<void>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const { queryClient } = renderPage();
     await screen.findByText("survival");
     openSettings();
     fireEvent.click(
@@ -4451,27 +4459,81 @@ describe("ServerDetailPage delete (typed confirm)", () => {
     fireEvent.click(
       screen.getByRole("button", { name: t("serverDetail.delete.confirm") }),
     );
-    await waitFor(() => expect(navigateMock).toHaveBeenCalled());
-    // The page stays as it is until the navigation renders.
-    expect(screen.getAllByText("survival")).not.toHaveLength(0);
+    await waitFor(() => expect(mockApi.delete).toHaveBeenCalled());
+    return { queryClient, answer };
+  }
+  const read = (queryClient: QueryClient) =>
+    act(async () => {
+      await queryClient.refetchQueries({ queryKey: serverKey(CID, SID) });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
 
-    unmount();
-    expect(queryClient.getQueryData(serverKey(CID, SID))).toBeUndefined();
+  it("keeps no copy of a deleted server once its page is left (#5534)", async () => {
+    const { queryClient, answer } = await confirmDelete();
+    answer();
+
+    await waitFor(() =>
+      expect(queryClient.getQueryData(serverKey(CID, SID))).toBeUndefined(),
+    );
   });
 
-  it("shows a cached server as gone once its read answers 404 (#5534)", async () => {
+  it("does not say not found when a read finds the server gone during its delete (#5534)", async () => {
+    const { queryClient, answer } = await confirmDelete();
+    const notFound = vi.fn();
+    const observer = new MutationObserver(() => {
+      if (screen.queryByText(t("serverDetail.notFound.title"))) notFound();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    mockApi.get.mockRejectedValue(new ApiError(404, {}));
+    await read(queryClient);
+    expect(screen.getAllByText("survival")).not.toHaveLength(0);
+
+    await act(async () => answer());
+    await screen.findByText(t("serverDetail.deleted"));
+    await waitFor(() => expect(screen.queryByText("survival")).toBeNull());
+    observer.disconnect();
+    expect(notFound).not.toHaveBeenCalled();
+  });
+
+  it("shows a cached server as gone from a 404 until a read succeeds (#5534)", async () => {
     routeGet({});
     const { queryClient } = renderPage();
     await screen.findByText("survival");
+    const key = serverKey(CID, SID);
+    const expectGone = () => {
+      expect(
+        screen.getByText(t("serverDetail.notFound.title")),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("survival")).toBeNull();
+    };
 
     mockApi.get.mockRejectedValue(new ApiError(404, {}));
-    await act(() =>
-      queryClient.invalidateQueries({ queryKey: serverKey(CID, SID) }),
-    );
-    expect(
-      await screen.findByText(t("serverDetail.notFound.title")),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("survival")).toBeNull();
+    await read(queryClient);
+    expectGone();
+
+    // A live frame patches the cached server.
+    await act(async () => {
+      queryClient.setQueryData(key, server({ observed_state: "stopping" }));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    expectGone();
+
+    mockApi.get.mockRejectedValue(new ApiError(500, {}));
+    await read(queryClient);
+    expectGone();
+
+    // The socket's last refusal resets the query, which reads again.
+    mockApi.get.mockReturnValue(new Promise(() => {}));
+    await act(async () => {
+      void queryClient.resetQueries({ queryKey: key });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    expectGone();
+
+    routeGet({});
+    await act(() => queryClient.cancelQueries({ queryKey: key }));
+    await read(queryClient);
+    expect(await screen.findByText("survival")).toBeInTheDocument();
   });
 
   it("hides the delete control without server:delete", async () => {
