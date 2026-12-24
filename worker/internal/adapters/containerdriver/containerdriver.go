@@ -1857,8 +1857,9 @@ type instance struct {
 	// eventual exit as stopped — not a spurious crash — even when the container
 	// survived the kill window and then died after the latch reset.
 	stopRequested bool
-	// exitObserved is set by supervise under the lock the moment it observes the
-	// container exit, before recording the terminal state. The survived-kill restore
+	// exitObserved is set by the supervisor under the lock the moment it observes the
+	// current container's exit, before recording the terminal state; publishing the
+	// next container resets it (publishContainerLocked). The survived-kill restore
 	// checks it under the same lock and skips the reset when set, so it cannot stomp
 	// a terminal state supervise reached during the post-kill wait window.
 	exitObserved bool
@@ -1880,8 +1881,15 @@ type instance struct {
 // install container during the install phase, the launch container after).
 func (i *instance) setContainerID(id string) {
 	i.mu.Lock()
-	i.containerID = id
+	i.publishContainerLocked(id)
 	i.mu.Unlock()
+}
+
+// publishContainerLocked makes id the instance's current container, whose exit
+// nothing has observed yet. The caller holds i.mu.
+func (i *instance) publishContainerLocked(id string) {
+	i.containerID = id
+	i.exitObserved = false
 }
 
 // currentContainerID returns the instance's current container id under the lock.
@@ -2133,8 +2141,7 @@ func (i *instance) superviseInstall(installID string) {
 			i.finishInstallCrash(execution.CrashReasonForgeInstallFailed, loader+" install retry failed: "+err.Error())
 			return
 		}
-		i.containerID = newID
-		i.exitObserved = false
+		i.publishContainerLocked(newID)
 		i.mu.Unlock()
 		installID = newID
 	}
@@ -2237,7 +2244,7 @@ func (i *instance) superviseInstall(installID string) {
 	if running {
 		i.launched.record(i.spec.ServerID, gamePort, rconDial)
 	}
-	i.containerID = id
+	i.publishContainerLocked(id)
 	i.mu.Unlock()
 
 	// The launch is now the current container; reap the exited install container.
