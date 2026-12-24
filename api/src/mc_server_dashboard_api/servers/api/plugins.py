@@ -411,6 +411,7 @@ class ResolutionEntryResponse(BaseModel):
     conflicting: bool
     disabled_providers: list[str]
     client_providers: list[str]
+    out_of_range_providers: list[str]
 
 
 class ResolutionPlanResponse(BaseModel):
@@ -444,6 +445,7 @@ class ResolutionPlanResponse(BaseModel):
                     conflicting=e.conflicting,
                     disabled_providers=list(e.disabled_providers),
                     client_providers=list(e.client_providers),
+                    out_of_range_providers=list(e.out_of_range_providers),
                 )
                 for e in plan.entries
             ],
@@ -778,6 +780,8 @@ async def resolve_plugin_dependencies(
     * ``needs_server_side`` -- a plugin on the server or an import requires it, and
       the copy to use is a ``client`` plugin, which is not on the server;
       ``client_providers`` names each. Nothing is imported beside it.
+    * ``needs_other_version`` -- a copy of the mod is installed, at a version outside
+      the range; ``out_of_range_providers`` names each. Nothing is imported beside it.
     * ``needs_import`` -- a Modrinth project@version to install
       (``will_import``).
     * ``unresolvable`` -- no Modrinth match.

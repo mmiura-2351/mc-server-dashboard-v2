@@ -2600,6 +2600,9 @@ export const en = {
   "plugins.resolve.needsServerSideHeading": "Installed for the client only",
   "plugins.resolve.needsServerSideItem":
     "{plugin} — set Runs on to Server or Both in the list.",
+  "plugins.resolve.needsOtherVersionHeading": "Installed at the wrong version",
+  "plugins.resolve.needsOtherVersionItem":
+    "{plugin} — {dependency} must be {range}. Update or replace it in the list.",
   "plugins.resolve.conflictsHeading": "Blocked by conflicts",
   "plugins.resolve.conflictItem":
     "{dependency} cannot be installed — it conflicts with another {noun}.",

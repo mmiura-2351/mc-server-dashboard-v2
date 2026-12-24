@@ -2138,6 +2138,10 @@ export const ja: Record<TranslationKey, string> = {
     "クライアント専用でインストール済み",
   "plugins.resolve.needsServerSideItem":
     "{plugin} — 一覧の動作環境を「サーバー」か「両方」にしてください。",
+  "plugins.resolve.needsOtherVersionHeading":
+    "インストール済みのバージョンが範囲外",
+  "plugins.resolve.needsOtherVersionItem":
+    "{plugin} — {dependency} は {range} が必要です。一覧で更新するか、入れ替えてください。",
   "plugins.resolve.conflictsHeading": "競合によりブロック",
   "plugins.resolve.conflictItem":
     "{dependency} はインストールできません（他の{noun}と競合します）。",

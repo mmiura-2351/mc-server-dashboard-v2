@@ -2494,6 +2494,8 @@ export interface paths {
          *     * ``needs_server_side`` -- a plugin on the server or an import requires it, and
          *       the copy to use is a ``client`` plugin, which is not on the server;
          *       ``client_providers`` names each. Nothing is imported beside it.
+         *     * ``needs_other_version`` -- a copy of the mod is installed, at a version outside
+         *       the range; ``out_of_range_providers`` names each. Nothing is imported beside it.
          *     * ``needs_import`` -- a Modrinth project@version to install
          *       (``will_import``).
          *     * ``unresolvable`` -- no Modrinth match.
@@ -5077,6 +5079,8 @@ export interface components {
             disabled_providers: string[];
             /** Kind */
             kind: string;
+            /** Out Of Range Providers */
+            out_of_range_providers: string[];
             /** Required By */
             required_by: string | null;
             /** Required Range */

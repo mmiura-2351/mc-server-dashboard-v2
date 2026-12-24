@@ -28,6 +28,9 @@ Classification of each required dependency:
   and a ``client`` plugin is a copy of the mod to import, which apply would refuse
   beside it, or provides the dep when there is nothing to import. The entry names
   those plugins (``client_providers``); the user sets the side of one.
+* ``needs_other_version`` -- Modrinth has a version in range, but a copy of the mod
+  is installed at another, which apply would refuse the import beside. The entry
+  names the copies (``out_of_range_providers``); the user updates or replaces one.
 * ``needs_import`` -- the id is missing from (or unsatisfiable by) the installed
   set, and Modrinth has a version compatible with the server's loader, MC
   version, and the required range (``will_import``), which apply installs.
@@ -111,6 +114,7 @@ ResolutionStatus = Literal[
     "already_satisfied",
     "needs_enable",
     "needs_server_side",
+    "needs_other_version",
     "needs_import",
     "unresolvable",
     "depth_exceeded",
@@ -194,6 +198,9 @@ class ResolutionEntry:
     client_providers: tuple[str, ...] = ()
     """For a ``needs_server_side`` dep, the display names of the ``client`` plugins
     that hold it: a side of ``server`` or ``both`` puts the jar on the server."""
+    out_of_range_providers: tuple[str, ...] = ()
+    """For a ``needs_other_version`` dep, the display names of the installed copies
+    whose version is not in ``required_range``."""
 
 
 @dataclass(frozen=True)
@@ -720,37 +727,43 @@ def _installed_entry(
     )
 
 
-def _client_providers(
-    client_plugins: list[ServerPlugin],
-    dep: _FrontierDep,
-    will_import: WillImport | None,
-    range_loader: str,
-) -> tuple[str, ...]:
-    """The ``client`` plugins to put on the server instead of importing ``dep``.
+def _copies_of_import(
+    plugins: list[ServerPlugin], dep: _FrontierDep, will_import: WillImport
+) -> list[ServerPlugin]:
+    """The installed copies of the mod to import, which apply would refuse it beside.
 
-    With a ``will_import``, those apply would refuse it beside: one that has its
-    project, or whose own mod id is the dep's. One that only nests the dep is not
-    in the way. With nothing to import, those that provide the dep in range.
+    One has its project, or a mod id of its own that is the dep's or the project's
+    slug. One that only nests the dep is not in the way.
     """
 
-    ids = {dep.identifier, *dep.slugs}
-    project_ids = {dep.project_id} - {None}
-    if will_import is not None:
-        ids.add(will_import.slug)
-        project_ids.add(will_import.project_id)
+    ids = {dep.identifier, *dep.slugs, will_import.slug}
+    project_ids = {dep.project_id, will_import.project_id} - {None}
+    return [
+        plugin
+        for plugin in plugins
+        if plugin.source_project_id in project_ids or plugin.mod_identifier in ids
+    ]
+
+
+def _client_providers(
+    plugins: list[ServerPlugin], dep: _FrontierDep, range_loader: str
+) -> list[ServerPlugin]:
+    """The ``client`` plugins that provide ``dep`` in range."""
 
     def provides(plugin: ServerPlugin) -> bool:
-        if plugin.source_project_id in project_ids:
-            return True
-        if will_import is not None:
-            return plugin.mod_identifier in ids
         provided = provided_set([plugin])
-        return any(
+        return dep.project_id in provided.project_ids or any(
             provided.satisfies(mod_id, dep.version_range, range_loader)
-            for mod_id in ids
+            for mod_id in (dep.identifier, *dep.slugs)
         )
 
-    return tuple(dict.fromkeys(p.display_name for p in client_plugins if provides(p)))
+    return [p for p in plugins if p.side == "client" and provides(p)]
+
+
+def _names(plugins: list[ServerPlugin]) -> tuple[str, ...]:
+    """The display names of ``plugins``, each once."""
+
+    return tuple(dict.fromkeys(plugin.display_name for plugin in plugins))
 
 
 def _conflict_edges(plugins: list[ServerPlugin]) -> list[tuple[str, str, str]]:
@@ -827,7 +840,6 @@ async def resolve_closure(
     # the project, is a manifest id the set provides.
     installed = provided_set(plugins)
     on_server = provided_set(server_side(plugins))
-    client_plugins = [plugin for plugin in plugins if plugin.side == "client"]
     # Collected per dep before the walk, since the walk classifies a dep once,
     # whichever requirer it meets first.
     needs = _needs(plugins)
@@ -906,11 +918,12 @@ async def resolve_closure(
                         )
                     )
                     continue
-            if any(need.on_server for need in unmet) and (
-                client_providers := _client_providers(
-                    client_plugins, dep, will_import, range_loader
-                )
-            ):
+            to_server = any(need.on_server for need in unmet)
+            if will_import is None:
+                copies = _client_providers(plugins, dep, range_loader)
+            else:
+                copies = _copies_of_import(plugins, dep, will_import)
+            if to_server and copies and not server_side(copies):
                 entries.append(
                     ResolutionEntry(
                         dep.identifier,
@@ -919,10 +932,31 @@ async def resolve_closure(
                         kind=dep.kind,
                         depth=dep.depth,
                         required_by=dep.required_by,
-                        client_providers=client_providers,
+                        client_providers=_names(copies),
                     )
                 )
                 continue
+            if will_import is not None and copies:
+                holders = [
+                    plugin
+                    for plugin in copies
+                    if dep.identifier in (plugin.mod_identifier, *plugin.provides)
+                ]
+                if holders:
+                    entries.append(
+                        ResolutionEntry(
+                            dep.identifier,
+                            dep.version_range,
+                            "needs_other_version",
+                            kind=dep.kind,
+                            depth=dep.depth,
+                            required_by=dep.required_by,
+                            out_of_range_providers=_names(holders),
+                        )
+                    )
+                    continue
+                # The project is installed and its jar does not provide the dep.
+                will_import = None
             status: ResolutionStatus = "needs_import" if will_import else "unresolvable"
             entries.append(
                 ResolutionEntry(
@@ -1254,6 +1288,7 @@ def _replace_entry_blocked(
         conflicting=conflicting,
         disabled_providers=entry.disabled_providers,
         client_providers=entry.client_providers,
+        out_of_range_providers=entry.out_of_range_providers,
     )
 
 
