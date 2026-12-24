@@ -33,7 +33,8 @@ one thing that fails the other way is the record: when it is missing or cannot
 be read, adding ``approved`` is refused.
 
 This is a guard against mistakes, not a security boundary. It reads, as bash
-does, the shell that agents write: words, ``'...'`` and ``"..."`` quotes,
+does, the shell that agents write: words, ``'...'``, ``"..."``, ``$'...'`` and
+``$"..."`` quotes,
 ``$(...)``, backticks in double quotes, ``#`` comments, line continuations
 that split no word or operator, and here-documents, when each ``<<`` in the
 command opens one. Of a here-document it reads a delimiter of letters, digits
@@ -223,6 +224,17 @@ BODY_QUOTE = "\0"
 BACKTICKS =re.compile(r"`([^`\\]*(?:\\.[^`\\]*)*)`", re.DOTALL)
 BACKTICKS_ESCAPE = re.compile(r'\\([\\`$"])')
 
+# A ``$'...'`` string outside quotes, and the backslash escapes bash reads in it: a
+# character by its number, a control character, or one of ESCAPED. A backslash
+# before any other character stays.
+ANSI_STRING = re.compile(r"\$'((?:[^'\\]|\\.)*)'", re.DOTALL)
+ANSI_ESCAPE = re.compile(
+    r"\\(?:([0-7]{1,3})|(?:x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{1,4})"
+    r"|U([0-9a-fA-F]{1,8}))|c(.)|([abeEfnrtv\\'\"?]))",
+    re.DOTALL,
+)
+ESCAPED = dict(zip("abeEfnrtv", "\a\b\x1b\x1b\f\n\r\t\v"))
+
 # An environment assignment before a command: ``GH_CONFIG_DIR=~/.config/gh gh``.
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
@@ -306,6 +318,22 @@ def with_unquoted_bodies(command: str) -> list[str]:
     return [text for text in dict.fromkeys(texts) if BODY_QUOTE in text]
 
 
+def ansi_text(string: str) -> str:
+    """The text of a ``$'...'`` string that holds ``string`` between its quotes."""
+
+    def read(match: re.Match[str]) -> str:
+        octal, *hexes, control, escaped = match.groups()
+        if control:
+            return chr(ord(control) & 0x1F)
+        if escaped:
+            return ESCAPED.get(escaped, escaped)
+        code = int(octal, 8) & 0xFF if octal else int(next(filter(None, hexes)), 16)
+        return chr(code) if code <= sys.maxunicode else match[0]
+
+    # As in bash, a NUL ends the string.
+    return ANSI_ESCAPE.sub(read, string).partition("\0")[0]
+
+
 def shell_tokens(
     command: str, backticks: bool, empty: bool = False
 ) -> list[tuple[str, bool]]:
@@ -318,7 +346,8 @@ def shell_tokens(
     the word and any quote around it go on after the ``)``. The word comes before
     the tokens of those commands and holds SUBSTITUTION in their place. Quotes
     and escaping backslashes are removed from words. A ``#`` comment is dropped,
-    and so is a backslash-newline outside single quotes, as in bash. Raises
+    and so is a backslash-newline outside single quotes, as in bash. A
+    ``$'...'`` string is read with its escapes, and ``$"..."`` as ``"..."``. Raises
     ValueError when a quote is left open.
     BODY_QUOTE quotes as a double quote does, and a ``"`` in it is text.
 
@@ -379,6 +408,17 @@ def shell_tokens(
                 index = substitution.end() - 1
             else:
                 extend(char)
+        elif char == "$" and following == "$":
+            extend("$$")  # the shell's process ID: no ``$`` is left for a quote
+            index += 1
+        elif char == "$" and following == '"':
+            pass
+        elif char == "$" and following == "'":
+            string = ANSI_STRING.match(command, index)
+            if string is None:
+                raise ValueError("unclosed quote")
+            extend(ansi_text(string[1]))
+            index = string.end() - 1
         elif char in ("'", '"', BODY_QUOTE):
             quote = char
             extend("")
@@ -961,6 +1001,14 @@ CASES = [
     # Without either word it runs.
     ("gh issue edit 3 --add-label bug\necho 'x", False, False),
     ("echo approved\necho 'x", False, False),
+    # ``$'...'`` and ``$"..."`` are quotes, and an escaped ``'`` does not end the first.
+    ("gh issue edit 3 --add-label $'approved'", False, True),
+    ("gh issue edit 3 --add-label appro$'\\x76'ed", False, True),
+    ('gh issue edit 3 --add-label $"approved"', False, True),
+    ("g$''h is$''sue edit 3 --add-label approved", False, True),
+    ("gh issue edit 3 -t $'it\\'s' --add-label approved; echo it\\'s", False, True),
+    ("gh issue edit 3 -t $'it\\'s#3' --add-label approved\necho 'x", False, True),
+    ("git commit -m $'it\\'s gh, approved'", False, False),
     ("gh issue create --title t --label bug,low-priority", True, True),
     ("gh api repos/o/r/issues -f title=t -f body=b", True, True),
     # gh sends the endpoint without its ``#`` fragment.
