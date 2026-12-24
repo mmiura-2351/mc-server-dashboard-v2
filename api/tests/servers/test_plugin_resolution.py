@@ -490,6 +490,24 @@ class TestResolveImportsFromCatalog:
         assert entry.status == "unresolvable"
         assert entry.will_import is None
 
+    async def test_a_slug_that_differs_only_in_case_is_the_dependency(self) -> None:
+        server = _server()
+        app = _plugin(
+            server_id=server.id, mod_identifier="App", dependencies=[_dep("WorldEdit")]
+        )
+        catalog = FakeCatalogProvider()
+        catalog.seed_project(
+            _project(project_id="WE", slug="worldedit"), versions=[_version()]
+        )
+
+        plan = await resolve_closure(
+            server_type="paper", mc_version="1.20.4", plugins=[app], catalog=catalog
+        )
+
+        assert [
+            (e.status, e.will_import and e.will_import.slug) for e in plan.entries
+        ] == [("needs_import", "worldedit")]
+
     async def test_no_exact_slug_match_stays_unresolvable(self) -> None:
         sid = ServerId.new()
         a = _plugin(
