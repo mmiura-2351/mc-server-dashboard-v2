@@ -6722,6 +6722,38 @@ describe("ServerFilesTab overwrite confirmation", () => {
     },
   );
 
+  it("asks about each file in turn when a paste and a drop both ask (#5574)", async () => {
+    await openReadme();
+    fireEvent.click(screen.getByRole("checkbox", { name: "readme.txt" }));
+    fireEvent.keyDown(document, { key: "c", ctrlKey: true });
+    fireEvent.keyDown(document, { key: "v", ctrlKey: true });
+    const question = (name: string) =>
+      screen.findByText(t("files.overwrite.body", { name }));
+    await question("readme.txt");
+    fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+      dataTransfer: {
+        files: [new File(["dropped"], "a.zip")],
+        types: ["Files"],
+      },
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+    await question("readme.txt");
+    await overwrite();
+    await question("a.zip");
+    await overwrite();
+
+    await waitFor(() =>
+      expect(mockPostFormWithProgress).toHaveBeenCalledTimes(2),
+    );
+    expect(
+      mockPostFormWithProgress.mock.calls.map(
+        ([, form]) => ((form as FormData).get("file") as File).name,
+      ),
+    ).toEqual(["readme.txt", "a.zip"]);
+    expect(screen.queryByText(t("files.overwrite.title"))).toBeNull();
+  });
+
   it("reads the listing and the open file again after an extract that failed part way (#5573)", async () => {
     const { editor } = await openReadme();
     const stored = mockApi.get.getMockImplementation();

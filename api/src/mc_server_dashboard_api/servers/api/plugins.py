@@ -412,6 +412,7 @@ class ResolutionEntryResponse(BaseModel):
     disabled_providers: list[str]
     client_providers: list[str]
     out_of_range_providers: list[str]
+    exclusive_ranges: bool
 
 
 class ResolutionPlanResponse(BaseModel):
@@ -446,6 +447,7 @@ class ResolutionPlanResponse(BaseModel):
                     disabled_providers=list(e.disabled_providers),
                     client_providers=list(e.client_providers),
                     out_of_range_providers=list(e.out_of_range_providers),
+                    exclusive_ranges=e.exclusive_ranges,
                 )
                 for e in plan.entries
             ],
@@ -785,7 +787,8 @@ async def resolve_plugin_dependencies(
     * ``needs_import`` -- a Modrinth project@version to install
       (``will_import``).
     * ``unresolvable`` -- no Modrinth match, or the project is installed and its jar
-      does not provide the dep.
+      does not provide the dep, or the plugins that require it need different
+      versions and no one copy meets them all (``exclusive_ranges``).
     * ``depth_exceeded`` -- missing at ``depth`` 10 or deeper, so it is
       reported rather than looked up.
 

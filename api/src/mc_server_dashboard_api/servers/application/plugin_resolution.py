@@ -36,9 +36,10 @@ Classification of each required dependency:
   version, and the required range (``will_import``), which apply installs.
 * ``unresolvable`` -- the id is missing and Modrinth has nothing compatible, or the
   project it has is installed and its jar does not provide the id, or each range has
-  a version but no version is in all of them. When only some of the ranges cannot be
-  met, they are an entry of their own, beside the one for the rest if the rest needs
-  a fix.
+  a version, or a ``client`` plugin in it, but no one copy is in all of them
+  (``exclusive_ranges``): a loader loads one copy of a mod. When nothing at all is in
+  some of the ranges, they are an entry of their own, beside the one for the rest if
+  the rest needs a fix.
 * ``depth_exceeded`` -- the dep sits at :data:`MAX_RESOLUTION_DEPTH` in the
   transitive walk and nothing installed satisfies it. It is reported rather than walked.
 
@@ -222,6 +223,9 @@ class ResolutionEntry:
     out_of_range_providers: tuple[str, ...] = ()
     """For a ``needs_other_version`` dep, the display names of the installed copies
     whose version is not in ``required_range``."""
+    exclusive_ranges: bool = False
+    """Whether an ``unresolvable`` dep is one because no one copy, installed or on
+    Modrinth, is in every range the requirers need."""
 
 
 @dataclass(frozen=True)
@@ -947,6 +951,10 @@ def _missing_entry(
         )
     ]
     if not outside:
+        # Nor can it replace one: what is left is to move another plugin.
+        to_move = _to_move(missing, plugins, plugins, range_loader)
+        if to_move:
+            return dep.entry("needs_server_side", client_providers=_names(to_move))
         return dep.entry("unresolvable")
     return dep.entry("needs_other_version", out_of_range_providers=_names(outside))
 
@@ -1105,14 +1113,12 @@ async def resolve_closure(
                     # A ``client`` plugin is in each: does moving one meet the rest?
                     rest = _Missing(dep, dep_needs, unmet, found, copies, [], [])
                     to_move = _to_move(rest, plugins, plugins, range_loader)
-                    if to_move:
-                        break
-                dropped = impossible or not_offered
-                left_out = sorted({*left_out, *dropped})
+                    break
+                left_out = sorted({*left_out, *impossible})
                 dep_needs = [
                     need
                     for need in dep_needs
-                    if need not in unmet or need.version_range not in dropped
+                    if need not in unmet or need.version_range not in impossible
                 ]
                 unmet = _unmet_needs(dep, dep_needs, installed, range_loader)
             if to_move or not unmet:
@@ -1156,6 +1162,12 @@ async def resolve_closure(
                 else None
             )
             entry = _missing_entry(item, will_import, plugins, range_loader)
+            if entry.status == "unresolvable" and len(item.ranges) > 1:
+                entry = replace(
+                    entry,
+                    exclusive_ranges=found is None
+                    or found.pick(item.ranges, range_loader) is None,
+                )
             if item.left_out and entry.status == "unresolvable":
                 text = _joined(sorted({*item.ranges, *item.left_out}))
                 entries.append(replace(entry, required_range=text))
@@ -1523,6 +1535,7 @@ def _replace_entry_blocked(
         disabled_providers=entry.disabled_providers,
         client_providers=entry.client_providers,
         out_of_range_providers=entry.out_of_range_providers,
+        exclusive_ranges=entry.exclusive_ranges,
     )
 
 
