@@ -3,7 +3,7 @@
 Each ``*_pb2_grpc.py`` raises at import on a grpcio older than the
 ``GRPC_GENERATED_VERSION`` it embeds, and that version moves whenever a newer
 grpcio-tools regenerates the stubs. Every install in the repository uses the
-lock, so nothing else notices a floor left behind (issue #4221).
+lock, so nothing else notices a floor left behind.
 """
 
 from __future__ import annotations

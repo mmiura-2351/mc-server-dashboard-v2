@@ -1,4 +1,4 @@
-"""Serving the built Web UI from the API origin (WEBUI_SPEC 7.7, issue #490).
+"""Serving the built Web UI from the API origin (WEBUI_SPEC 7.7).
 
 Covers the four behaviours of the conditional SPA mount: asset serving, SPA
 fallback for deep links/reloads, API-route precedence over the catch-all mount,
@@ -68,33 +68,27 @@ def test_deep_link_falls_back_to_index(webui_client: TestClient) -> None:
 def test_colliding_deep_links_reload_to_spa(
     webui_client: TestClient, deep_link: str
 ) -> None:
-    # Regression for issue #498: these three SPA routes used to collide with API
-    # GET routes on a hard reload and return JSON. With the API namespaced under
-    # /api, a non-/api browser navigation (Accept: text/html, no auth) now falls
-    # through to the SPA index.
+    # A hard reload of an SPA route is a browser navigation (Accept: text/html, no
+    # auth). Outside /api, no API GET route can answer it with JSON.
     resp = webui_client.get(deep_link, headers={"Accept": "text/html"})
     assert resp.status_code == 200
     assert "spa" in resp.text
 
 
 def test_api_route_takes_precedence(webui_client: TestClient) -> None:
-    # /api/healthz is a real API route and must NOT be shadowed by the SPA mount.
     resp = webui_client.get("/api/healthz")
     assert resp.status_code == 200
     assert resp.json()["database_reachable"] in (True, False)
 
 
 def test_openapi_takes_precedence(webui_client: TestClient) -> None:
-    # The generated schema must keep its real JSON, not the SPA fallback.
     resp = webui_client.get("/api/openapi.json")
     assert resp.status_code == 200
     assert resp.json()["openapi"].startswith("3.")
 
 
 def test_unmatched_api_path_is_404_problem_not_spa(webui_client: TestClient) -> None:
-    # Regression for issue #567: an unmatched /api/* path must return an RFC 9457
-    # problem 404, never the SPA index.html. The SPA fallback is reserved for
-    # non-/api paths ("everything non-/api serves the SPA").
+    # The SPA fallback is reserved for non-/api paths.
     resp = webui_client.get("/api/nonexistent")
     assert resp.status_code == 404
     assert resp.headers["content-type"] == "application/problem+json"
@@ -102,10 +96,9 @@ def test_unmatched_api_path_is_404_problem_not_spa(webui_client: TestClient) -> 
 
 
 def test_unmatched_asset_is_404_not_spa(webui_client: TestClient) -> None:
-    # Regression for issue #634: a missing/renamed file under the static-only
-    # /assets prefix is a stale chunk, never a client-side route, so it must
-    # return 404 (RFC 9457 problem) — not the SPA index.html — to give a stale
-    # client a clean cache-miss signal instead of HTML it cannot execute.
+    # A missing/renamed file under the static-only /assets prefix is a stale chunk,
+    # never a client-side route: a 404 gives a stale client a clean cache-miss signal
+    # instead of HTML it cannot execute.
     resp = webui_client.get("/assets/bogus-does-not-exist.js")
     assert resp.status_code == 404
     assert resp.headers["content-type"] == "application/problem+json"
@@ -113,8 +106,7 @@ def test_unmatched_asset_is_404_not_spa(webui_client: TestClient) -> None:
 
 
 def test_spa_route_still_serves_index(webui_client: TestClient) -> None:
-    # The counterpart to the /api 404: a non-/api path still falls back to the
-    # SPA index.html with 200 text/html (issue #567).
+    # The counterpart to the /api 404.
     resp = webui_client.get("/dashboard")
     assert resp.status_code == 200
     assert "text/html" in resp.headers["content-type"]

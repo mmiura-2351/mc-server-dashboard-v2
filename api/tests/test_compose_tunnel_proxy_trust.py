@@ -1,8 +1,8 @@
-"""The bundled deployment counts the client behind the tunnel (issue #4533).
+"""The bundled deployment counts the client behind the tunnel.
 
 Behind the Cloudflare Tunnel every request reaches the API from the cloudflared
 container. With the API's own ``auth.proxy`` defaults (trust off) the per-IP
-login lockout and registration cap counted that one peer, so they applied to
+login lockout and registration cap would count that one peer, and so apply to
 the whole site. ``compose.yaml`` therefore pins cloudflared at a fixed address
 on a network it shares with the api alone, and gives the api a default that
 trusts ``X-Forwarded-For`` from that address and from nothing else

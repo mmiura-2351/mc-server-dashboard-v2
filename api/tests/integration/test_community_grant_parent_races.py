@@ -1,16 +1,15 @@
-"""A grant must not outlive a concurrently removed membership or server (#3216).
+"""A grant must not outlive a concurrently removed membership or server.
 
-Each test pauses one :class:`CreateGrant` after all its checks have passed, right
-before it stages the grant, lets the membership removal or server deletion run on
-another connection, then resumes the paused creation. Its checks hold the
-membership instance and the server ``FOR KEY SHARE`` until it commits (#3241), so
-the removal or deletion waits for that hold and the creation commits first.
-``resource_grant`` carries foreign keys to the membership instance it belongs to
-(by id, so a re-added member's new membership is a different parent) and to the
-server it targets, both ``ON DELETE CASCADE``, so the deletion's cascade then
-removes the grant: no grant survives its parent. A creation that reaches its
-checks after the removal or deletion fails them, with the typed not-found error
-the route maps to 404; the foreign keys are the backstop behind the hold.
+Each test pauses one :class:`CreateGrant` after all its checks have passed, right before
+it stages the grant, lets the membership removal or server deletion run on another
+connection, then resumes the paused creation. Its checks hold the membership instance
+and the server ``FOR KEY SHARE`` until it commits, so the removal or deletion waits for
+that hold and the creation commits first. ``resource_grant`` carries foreign keys to the
+membership instance it belongs to (by id, so a re-added member's new membership is a
+different parent) and to the server it targets, both ``ON DELETE CASCADE``, so the
+deletion's cascade then removes the grant: no grant survives its parent. A creation that
+reaches its checks after the removal or deletion fails them, with the typed not-found
+error the route maps to 404; the foreign keys are the backstop behind the hold.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (a real PostgreSQL); skipped
 otherwise (TESTING.md Section 5), mirroring ``test_community_stale_role_writes.py``.
@@ -338,12 +337,11 @@ async def test_rejoining_after_a_raced_removal_restores_no_permission(
 async def test_grant_cannot_attach_to_a_membership_re_added_mid_creation(
     engine: AsyncEngine,
 ) -> None:
-    # The creation validated the original membership; the user is removed and
-    # re-added (without roles) before it resumes. The grant must not attach to
-    # the replacement membership, which nobody granted anything. Since the
-    # creation holds the membership it validated (#3241), the removal queues
-    # behind it and the re-add is refused as a duplicate meanwhile; either
-    # way, the user ends up without the grant.
+    # The creation validated the original membership; the user is removed and re-added
+    # (without roles) before it resumes. The grant must not attach to the replacement
+    # membership, which nobody granted anything. Since the creation holds the membership
+    # it validated, the removal queues behind it and the re-add is refused as a
+    # duplicate meanwhile; either way, the user ends up without the grant.
     world = await _world(engine)
 
     pause = _Pause()
@@ -428,11 +426,13 @@ async def test_grant_racing_server_deletion_leaves_no_grant(
 
 
 class _DeletePidServersUnitOfWork(ServersUnitOfWork):
-    """Servers unit of work reporting the pid of the transaction that deletes.
+    """Servers unit of work reporting the pid ``DeleteServer`` deletes on.
 
-    :class:`DeleteServer` enters its unit of work three times (a community check
-    before its lifecycle lock (issue #4220), an at-rest check, then the deleting
-    transaction); the third entry is the one a lock would block.
+    :class:`DeleteServer` enters its unit of work four times (a community check before
+    its lifecycle lock, an at-rest check, the deletion mark, then the deleting
+    transaction). The pid is read at the third entry; the fourth, the one a lock would
+    block, gets the same pooled connection unless ``await_settled`` polls before it
+    starts.
     """
 
     def __init__(

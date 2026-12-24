@@ -2067,8 +2067,8 @@ async def stop_server(
     backup_schedules: Annotated[
         EnabledBackupSchedules, Depends(get_enabled_backup_schedules)
     ],
-    # Default false is the graceful stop; ?force=true skips the Worker's graceful path
-    # and kills the process immediately.
+    # Default false is the graceful stop; with ?force=true the Worker skips the flush
+    # and the RCON stop.
     force: Annotated[bool, Query()] = False,
 ) -> ServerResponse:
     server = await _stop(

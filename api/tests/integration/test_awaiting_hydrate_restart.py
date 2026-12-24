@@ -1,11 +1,11 @@
-"""The hydrate a kept start owes survives an API restart (issue #3890).
+"""The hydrate a kept start owes survives an API restart.
 
 A start whose hydrate the Worker refused keeps that Worker, and until the Worker
-hydrates, nothing may publish its scratch. The periodic scheduler forgets its
-schedule on a restart and snapshots every running server within its jitter, so
-an in-memory mark would be gone exactly when it matters. These run the keep on
-PostgreSQL, then read the server through process objects built afresh, as a
-restarted API would.
+hydrates, nothing may publish its scratch. The periodic scheduler forgets its schedule
+on a restart and snapshots every running server within its jitter, so an in-memory mark
+would be gone exactly when it matters. These run the keep on PostgreSQL, then read the
+server through a lookup, a scheduler and a control plane built afresh, as a restarted
+API would.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set; skipped otherwise.
 """
@@ -126,8 +126,8 @@ def _start(
     )
 
 
-# A handful of fsyncs on the fs backend (the EULA write), at 10 s each plus 30 s
-# (issue #3651).
+# 6 fsyncs on the fs backend (the EULA write). The budget is 4 of them at 10 s each plus
+# 30 s.
 @pytest.mark.timeout(4 * 10 + 30)
 async def test_a_kept_start_owes_its_hydrate_across_an_api_restart(
     engine: AsyncEngine, tmp_path: Path
@@ -154,8 +154,8 @@ async def test_a_kept_start_owes_its_hydrate_across_an_api_restart(
             community_id=community_id, server_id=server_id
         )
 
-    # The restarted API: a fresh engine pool for the data plane's fence, a fresh
-    # scheduler with an empty schedule, and a fresh control plane.
+    # The restarted API: a fresh assignment lookup, a fresh scheduler with an empty
+    # schedule, and a fresh control plane.
     request = cast(
         Request,
         SimpleNamespace(

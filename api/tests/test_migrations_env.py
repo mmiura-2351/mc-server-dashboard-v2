@@ -1,12 +1,12 @@
-"""The Alembic environment reads the same configuration sources the app does (#2953).
+"""The Alembic environment reads the same configuration sources the app does.
 
 ``migrations/env.py`` resolves the database URL through ``load_settings``, and it
 must hand that loader the same config-file path the API process uses
-(``MCD_API_CONFIG_FILE``, CONFIGURATION.md Section 2). Passing ``None`` there
-made the ``migrate`` service ignore the file channel entirely: a deployment that
-puts ``database.url`` in the TOML file got an API on one database and Alembic on
-another -- or, with the key supplied *only* by file, an Alembic that failed on a
-missing required key, naming nothing about the cause.
+(``MCD_API_CONFIG_FILE``, CONFIGURATION.md Section 2). With ``None`` there the
+``migrate`` service would ignore the file channel: a deployment that puts
+``database.url`` in the TOML file would get an API on one database and Alembic on
+another, or, with the key supplied *only* by file, an Alembic that fails on a missing
+required key without naming the cause.
 
 The tests drive the real ``env.py`` in offline mode with the ``alembic.context``
 proxy stubbed, so what they observe is the URL the module actually configures
@@ -57,8 +57,7 @@ def test_config_file_supplies_the_database_url(
     """With ``MCD_API_CONFIG_FILE`` set, Alembic takes the file's URL.
 
     The environment variable is cleared so the file is the only source of
-    ``database.url`` -- exactly the deployment shape the issue describes, and the
-    one that previously left Alembic with no URL at all.
+    ``database.url``.
     """
 
     config_file = tmp_path / "api.toml"
