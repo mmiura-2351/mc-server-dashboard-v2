@@ -46,6 +46,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
 from mc_server_dashboard_api.servers.domain.plugin import (
     LoaderType,
     PluginId,
+    PluginSide,
     PluginSource,
     ServerPlugin,
 )
@@ -1454,6 +1455,123 @@ class TestResolveCatalogDeps:
         assert [(e.dep_identifier, e.status) for e in plan.entries] == [
             ("y", "already_satisfied")
         ]
+
+    @pytest.mark.parametrize(
+        ("side", "project_id", "mod_id", "status"),
+        [
+            ("both", "P7dR8mSH", "fabric-api", "needs_other_version"),
+            ("both", None, "fabric-api", "needs_other_version"),
+            ("client", "P7dR8mSH", "fabric-api", "needs_other_version"),
+            ("both", "P7dR8mSH", "other-id", "unresolvable"),
+        ],
+        ids=["catalog", "local", "client-only", "another-mod-id"],
+    )
+    async def test_an_installed_copy_out_of_range_is_named_and_not_imported_beside(
+        self, side: PluginSide, project_id: str | None, mod_id: str, status: str
+    ) -> None:
+        # mod-a needs a newer Fabric API than the one installed, on its own side. The
+        # catalog has it, and apply would refuse it as a second copy, each time. A jar
+        # of the project that declares another mod id would not provide the dep either.
+        server = _server()
+        mod_a = replace(
+            _plugin(
+                server_id=server.id,
+                mod_identifier="mod-a",
+                dependencies=[_dep("fabric-api", version_range=">=0.90.0")],
+            ),
+            side=side,
+        )
+        old = replace(
+            _plugin(
+                server_id=server.id,
+                mod_identifier=mod_id,
+                version="0.10.0",
+                display_name="Fabric API",
+                source=PluginSource.MODRINTH if project_id else PluginSource.LOCAL,
+                source_project_id=project_id,
+            ),
+            side=side,
+        )
+        uow = FakeUnitOfWork()
+        _seed(uow, server, mod_a, old)
+        catalog = FakeCatalogProvider()
+        jar = _fabric_jar(mod_id=mod_id)
+        version = _version(file_content=jar)
+        catalog.seed_project(_project(project_id="P7dR8mSH"), versions=[version])
+        _seed_downloadable(catalog, version, jar)
+        apply = ApplyPluginResolution(
+            uow,
+            catalog,
+            _install_uc(uow, catalog, FakeFileStore(), FakePluginCacheStore()),
+        )
+
+        for _ in range(2):
+            plan, installed, failed = await apply(
+                community_id=_COMMUNITY, server_id=server.id, applied_by=uuid.uuid4()
+            )
+
+            assert (installed, failed) == ([], [])
+            assert [
+                (e.dep_identifier, e.status, e.out_of_range_providers)
+                for e in plan.entries
+            ] == [
+                (
+                    "fabric-api",
+                    status,
+                    ("Fabric API",) if status == "needs_other_version" else (),
+                )
+            ]
+
+    @pytest.mark.parametrize(
+        ("version_range", "server_mod_id", "server_version"),
+        [(">=2.0.0", "lib", "1.0.0"), ("", "libcore", "2.0.0")],
+        ids=["older-copy", "another-mod-id"],
+    )
+    async def test_a_client_copy_in_range_is_moved_whatever_copy_the_server_has(
+        self, version_range: str, server_mod_id: str, server_version: str
+    ) -> None:
+        # The copy on the server is too old, or declares another id than app needs.
+        # The one on the client meets app as soon as it is on the server.
+        server = _server()
+        app = _plugin(
+            server_id=server.id,
+            mod_identifier="app",
+            dependencies=[_dep("lib", version_range=version_range)],
+        )
+        on_server = _plugin(
+            server_id=server.id,
+            mod_identifier=server_mod_id,
+            version=server_version,
+            display_name="Server lib",
+            source=PluginSource.MODRINTH,
+            source_project_id="LIB",
+        )
+        on_client = replace(
+            _plugin(
+                server_id=server.id,
+                mod_identifier="lib",
+                version="2.0.0",
+                display_name="Client lib",
+            ),
+            side="client",
+        )
+        catalog = FakeCatalogProvider()
+        catalog.seed_project(
+            _project(project_id="LIB", slug="lib"),
+            versions=[_version(version_number="2.0.0")],
+        )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[app, on_server, on_client],
+            catalog=catalog,
+        )
+
+        assert [
+            (e.status, e.client_providers, e.out_of_range_providers)
+            for e in plan.entries
+        ] == [("needs_server_side", ("Client lib",), ())]
 
     async def test_a_client_plugin_that_nests_a_dependency_does_not_stop_its_import(
         self,

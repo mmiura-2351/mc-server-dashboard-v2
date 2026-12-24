@@ -70,6 +70,16 @@ function LocationProbe() {
   return <span data-testid="url">{`${pathname}${search}${hash}`}</span>;
 }
 
+// The browser's Back button.
+function BackButton() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(-1)}>
+      test back
+    </button>
+  );
+}
+
 // Reports the current history entry and a way back from it.
 function HistoryProbe({
   onRender,
@@ -524,6 +534,74 @@ describe("App route guards", () => {
       expect(
         screen.queryByText(t("community.notFound.title")),
       ).not.toBeInTheDocument();
+    });
+
+    it("never shows the community as not found on the way out of a delete (#5514)", async () => {
+      const alpha = { id: "alpha", name: "Alpha" };
+      const release = ownerDeleting(
+        [alpha, { id: "beta", name: "Beta" }],
+        [alpha],
+      );
+      renderAt("/communities/beta/settings#general");
+      await screen.findByRole("button", {
+        name: t("communitySettings.general.deleteButton"),
+      });
+      // Every node the page adds, also one gone again before a query runs.
+      const added: string[] = [];
+      const observer = new MutationObserver((records) => {
+        for (const { addedNodes } of records) {
+          for (const node of addedNodes) added.push(node.textContent ?? "");
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+
+      await deleteCommunity("Beta");
+      await screen.findByRole("heading", { name: t("page.dashboard") });
+      release();
+      observer.disconnect();
+
+      const shown = added.join(" ");
+      expect(shown).toContain(t("communitySettings.general.deleted"));
+      expect(shown).not.toContain(t("community.notFound.title"));
+    });
+
+    it("shows a deleted community's settings as gone on Back (#5514)", async () => {
+      const alpha = { id: "alpha", name: "Alpha" };
+      const release = ownerDeleting(
+        [alpha, { id: "beta", name: "Beta" }],
+        [alpha],
+      );
+      renderApp({
+        path: "/communities/beta/settings#general",
+        extras: (
+          <>
+            <LocationProbe />
+            <BackButton />
+          </>
+        ),
+      });
+      await deleteCommunity("Beta");
+      await waitFor(() =>
+        expect(screen.getByTestId("url").textContent).toBe(
+          "/communities/alpha",
+        ),
+      );
+      release();
+
+      fireEvent.click(screen.getByRole("button", { name: "test back" }));
+      await waitFor(() =>
+        expect(screen.getByTestId("url").textContent).toBe(
+          "/communities/beta/settings#general",
+        ),
+      );
+      expect(
+        await screen.findByText(t("community.notFound.title")),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", {
+          name: t("communitySettings.general.deleteButton"),
+        }),
+      ).toBeNull();
     });
   });
 
