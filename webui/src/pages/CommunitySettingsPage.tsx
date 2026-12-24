@@ -39,18 +39,28 @@ const TAB_LABEL: Record<Tab, TranslationKey> = {
 
 export function CommunitySettingsPage() {
   const { cid } = useParams();
-  const { communities } = useActiveCommunity();
   if (cid === undefined) {
     return null;
   }
-  // As on the dashboard, a community not in the caller's list is not found. A
-  // deleted one may still be cached, so its own query does not say.
-  if (communities !== undefined && !communities.some((c) => c.id === cid)) {
-    return <NotFound />;
-  }
   // Keyed by the community, so a tab's state, and a delete still in flight,
   // belong to one community.
-  return <Loaded key={cid} communityId={cid} />;
+  return <Community key={cid} communityId={cid} />;
+}
+
+function Community({ communityId }: { communityId: string }) {
+  const { communities } = useActiveCommunity();
+  // Held here and not in what the page shows: during a delete the list may drop
+  // the community first, and the page, still open, says that it is not found.
+  const pageMounted = useMountedRef();
+  // As on the dashboard, a community not in the caller's list is not found. A
+  // deleted one may still be cached, so its own query does not say.
+  if (
+    communities !== undefined &&
+    !communities.some((c) => c.id === communityId)
+  ) {
+    return <NotFound />;
+  }
+  return <Loaded communityId={communityId} pageMounted={pageMounted} />;
 }
 
 function NotFound() {
@@ -62,12 +72,17 @@ function NotFound() {
   );
 }
 
-function Loaded({ communityId }: { communityId: string }) {
+function Loaded({
+  communityId,
+  pageMounted,
+}: {
+  communityId: string;
+  pageMounted: RefObject<boolean>;
+}) {
   const can = useCan();
   // Active tab lives in the URL hash so Back walks the tab history; #members is
   // the default and keeps a clean URL.
   const [tab, setTab] = useTabHash(TABS);
-  const pageMounted = useMountedRef();
   const query = useQuery({
     queryKey: ["communities", communityId],
     queryFn: ({ signal }) =>

@@ -660,6 +660,42 @@ describe("App route guards", () => {
       expect(seen.at(-1)).toEqual({ id: "gamma", len: 2 });
     });
 
+    it("leaves the page when the list drops the community before its delete ends (#5587)", async () => {
+      const alpha = { id: "alpha", name: "Alpha" };
+      const release = ownerDeleting(
+        [alpha, { id: "beta", name: "Beta" }],
+        [alpha],
+      );
+      const answer = fetchMock.getMockImplementation();
+      let endDelete = () => {};
+      const deleteEnds = new Promise<void>((resolve) => {
+        endDelete = resolve;
+      });
+      // The delete takes effect at once, and its answer is held.
+      fetchMock.mockImplementation(async (input, init) => {
+        const response = await answer?.(input, init);
+        if (init?.method === "DELETE") await deleteEnds;
+        return response;
+      });
+      const { queryClient } = renderApp({
+        path: "/communities/beta/settings#general",
+        extras: <LocationProbe />,
+      });
+      await deleteCommunity("Beta");
+      release();
+      await act(() =>
+        queryClient.refetchQueries({ queryKey: ["communities"], exact: true }),
+      );
+      await screen.findByText(t("community.notFound.title"));
+
+      await act(async () => endDelete());
+      await waitFor(() =>
+        expect(screen.getByTestId("url").textContent).toBe(
+          "/communities/alpha",
+        ),
+      );
+    });
+
     it("never shows the community as not found on the way out of a delete (#5514)", async () => {
       const alpha = { id: "alpha", name: "Alpha" };
       const release = ownerDeleting(
