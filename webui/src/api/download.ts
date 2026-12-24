@@ -22,6 +22,7 @@
  * without the tab reading them.
  */
 
+import { whileSessionLasts } from "../auth/sessionEnd.ts";
 import { getAccessToken, getAuthEpoch } from "../auth/tokenStore.ts";
 import { ApiError, getRefresher } from "./client.ts";
 
@@ -80,12 +81,21 @@ export function isAbortError(error: unknown): boolean {
  * do with the JSON client. An aborted `signal` rejects with the fetch
  * `AbortError` (see {@link isAbortError}). A body over `maxBytes` throws
  * {@link DownloadTooLargeError}; the bulk ZIP passes what remains of its
- * aggregate cap, so the item that passes it is not read to its end.
+ * aggregate cap, so the item that passes it is not read to its end. A download
+ * whose session has ended never settles, as in the JSON client.
  */
-export async function fetchFileBlob(
+export function fetchFileBlob(
   path: string,
   signal?: AbortSignal,
   maxBytes = MAX_DOWNLOAD_BYTES,
+): Promise<Blob> {
+  return whileSessionLasts(requestFileBlob(path, signal, maxBytes));
+}
+
+async function requestFileBlob(
+  path: string,
+  signal: AbortSignal | undefined,
+  maxBytes: number,
 ): Promise<Blob> {
   const epoch = getAuthEpoch();
   let response = await fetchDownload(path, signal);

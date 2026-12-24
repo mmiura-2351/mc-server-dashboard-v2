@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { onSessionEnd } from "../auth/sessionEnd.ts";
 import { t } from "../i18n/index.ts";
 import { isFocusVisible } from "./focusVisible.ts";
 import { isComposing } from "./isComposing.ts";
@@ -44,6 +45,8 @@ interface Stack {
   toasts: Toast[];
   dropped: number;
 }
+
+const EMPTY_STACK: Stack = { toasts: [], dropped: 0 };
 
 interface ToastContextValue {
   showToast: (
@@ -105,10 +108,8 @@ function makeRoom(toasts: Toast[], variant: ToastVariant): Toast[] {
 }
 
 export function ToastProvider({ children }: { children: ReactNode }) {
-  const [{ toasts, dropped }, setStack] = useState<Stack>({
-    toasts: [],
-    dropped: 0,
-  });
+  const [{ toasts, dropped }, setStack] = useState<Stack>(EMPTY_STACK);
+  useEffect(() => onSessionEnd(() => setStack(EMPTY_STACK)), []);
   const raisesRef = useRef(0);
   const zoneRef = useRef<HTMLDivElement>(null);
   // The pointer or keyboard focus anywhere in the zone pauses every countdown,
