@@ -575,6 +575,33 @@ describe("ServerFilesTab viewer / editor", () => {
     expect(body.content_base64).toBe(btoa("\xef\xbb\xbfmotd: Caf\xc3\xa9s\n"));
   });
 
+  it("keeps CRLF line endings through an edit (#5404)", async () => {
+    routeGet({
+      detail: server(),
+      list: listing([{ name: "config.yml", kind: "file" }]),
+      content: {
+        path: "config.yml",
+        content_base64: btoa("a=1\r\nb=2\r\n"),
+      },
+    });
+    mockApi.put.mockResolvedValue(undefined);
+    renderPage();
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/config\.yml/));
+    // A browser's textarea gives its value with LF only.
+    fireEvent.change(await screen.findByLabelText(t("files.editorLabel")), {
+      target: { value: "a=1\nb=2\nc=3\n" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: t("files.save") }));
+
+    await waitFor(() => expect(mockApi.put).toHaveBeenCalled());
+    const body = JSON.parse(
+      (mockApi.put.mock.calls[0][1] as { body: string }).body,
+    );
+    expect(atob(body.content_base64)).toBe("a=1\r\nb=2\r\nc=3\r\n");
+  });
+
   it("refuses to save a character a latin-1 file cannot hold (#2851)", async () => {
     routeGet({
       detail: server(),

@@ -68,6 +68,7 @@ import {
   decodeBase64Text,
   encodeTextBase64,
   isProbablyText,
+  withLineEndingOf,
 } from "./fileText.ts";
 import {
   fileChangeErrorPresentation,
@@ -2549,9 +2550,12 @@ function Viewer({
 
   const save = useMutation({
     mutationKey: saveKey(communityId, serverId, path),
-    // Written back in the charset the file was read in.
-    mutationFn: async ({ text, charset }: DecodedText) => {
-      const content_base64 = encodeTextBase64(text, charset);
+    // Written back in the charset and with the line ending the file was read in.
+    mutationFn: async ({ text, read }: { text: string; read: DecodedText }) => {
+      const content_base64 = encodeTextBase64(
+        withLineEndingOf(read.text, text),
+        read.charset,
+      );
       await api.put(
         `${filesBase(communityId, serverId)}?path=${encodeURIComponent(path)}` as never,
         { body: JSON.stringify({ content_base64 }) },
@@ -2722,8 +2726,7 @@ function Viewer({
               disabled={draft === null || save.isPending || held || rollingBack}
               aria-describedby={held ? heldId : undefined}
               onClick={() =>
-                draft !== null &&
-                save.mutate({ text: draft, charset: decoded.charset })
+                draft !== null && save.mutate({ text: draft, read: decoded })
               }
             >
               {t("files.save")}
