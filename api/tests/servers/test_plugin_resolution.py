@@ -20,6 +20,7 @@ from dataclasses import replace
 import pytest
 
 from mc_server_dashboard_api.servers.application.catalog import InstallFromCatalog
+from mc_server_dashboard_api.servers.application.plugin_manifest import parse_manifest
 from mc_server_dashboard_api.servers.application.plugin_resolution import (
     ApplyPluginResolution,
     ResolvePluginDependencies,
@@ -196,6 +197,7 @@ def _fabric_jar(
     mod_id: str,
     version: str = "0.92.0",
     depends: dict[str, str] | None = None,
+    provides: list[str] | None = None,
     environment: str = "*",
 ) -> bytes:
     """A jar whose ``fabric.mod.json`` declares ``mod_id`` (and optional depends).
@@ -212,6 +214,8 @@ def _fabric_jar(
     }
     if depends:
         manifest["depends"] = depends
+    if provides:
+        manifest["provides"] = provides
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("fabric.mod.json", json.dumps(manifest))
@@ -2094,7 +2098,7 @@ class TestApplyPluginResolution:
         ("requirer_side", "environment", "installs", "fails"),
         [
             ("server", "*", {"lib": "both", "deep": "both"}, []),
-            ("server", "client", {}, ["lib", "DEEP"]),
+            ("server", "client", {}, ["lib"]),
             ("client", "client", {"lib": "client", "deep": "client"}, []),
         ],
     )
@@ -2147,6 +2151,97 @@ class TestApplyPluginResolution:
         assert failed == fails
         # Success is reported only when nothing is missing.
         assert bool(plan.validation.missing_deps) == bool(failed)
+
+    async def test_a_dependency_on_fabric_installs_fabric_api(self) -> None:
+        manifest = parse_manifest(
+            _fabric_jar(mod_id="app", depends={"fabric": ">=0.90.0"}),
+            server_type="fabric",
+        )
+        server = _server()
+        app = _plugin(
+            server_id=server.id,
+            mod_identifier="app",
+            dependencies=manifest.dependencies,
+        )
+        uow = FakeUnitOfWork()
+        _seed(uow, server, app)
+        catalog = FakeCatalogProvider()
+        jar = _fabric_jar(mod_id="fabric-api", provides=["fabric"])
+        version = _version(file_content=jar)
+        catalog.seed_project(_project(), versions=[version])
+        _seed_downloadable(catalog, version, jar)
+
+        plan, installed, failed = await ApplyPluginResolution(
+            uow,
+            catalog,
+            _install_uc(uow, catalog, FakeFileStore(), FakePluginCacheStore()),
+        )(community_id=_COMMUNITY, server_id=server.id, applied_by=uuid.uuid4())
+
+        assert [p.mod_identifier for p in installed] == ["fabric-api"]
+        assert failed == []
+        assert [(e.dep_identifier, e.status) for e in plan.entries] == [
+            ("fabric", "already_satisfied")
+        ]
+
+    @pytest.mark.parametrize(
+        ("also_needs", "installs"),
+        [
+            (None, []),
+            ("DEEP", ["deep", "deeper"]),
+            ("OTHER", ["other", "deep", "deeper"]),
+        ],
+    )
+    async def test_a_refused_import_brings_no_dependency_of_its_own(
+        self, also_needs: str | None, installs: list[str]
+    ) -> None:
+        # somelib is on the server as a jar uploaded by hand, which the plan knows
+        # only by its slug, so apply refuses it. It needs deep, and deep needs deeper.
+        # other, which app may need, needs deep too.
+        server = _server()
+        somelib = _plugin(server_id=server.id, mod_identifier="some_lib")
+        app = _plugin(
+            server_id=server.id,
+            mod_identifier="app",
+            source=PluginSource.MODRINTH,
+            source_project_id="APP",
+            catalog_dependencies=[
+                _catalog_dep(dep) for dep in ("SOMELIB", also_needs) if dep
+            ],
+        )
+        uow = FakeUnitOfWork()
+        _seed(uow, server, somelib, app)
+        catalog = FakeCatalogProvider()
+        for slug, mod_id, deps in (
+            ("somelib", "some_lib", ["DEEP"]),
+            ("other", "other", ["DEEP"]),
+            ("deep", "deep", ["DEEPER"]),
+            ("deeper", "deeper", []),
+        ):
+            jar = _fabric_jar(mod_id=mod_id)
+            version = _version(
+                version_id=slug,
+                filename=f"{slug}.jar",
+                file_content=jar,
+                dependencies=[
+                    CatalogDependency(
+                        version_id=None, project_id=dep, dependency_type="required"
+                    )
+                    for dep in deps
+                ],
+            )
+            catalog.seed_project(
+                _project(project_id=slug.upper(), slug=slug), versions=[version]
+            )
+            _seed_downloadable(catalog, version, jar)
+
+        _, installed, failed = await ApplyPluginResolution(
+            uow,
+            catalog,
+            _install_uc(uow, catalog, FakeFileStore(), FakePluginCacheStore()),
+        )(community_id=_COMMUNITY, server_id=server.id, applied_by=uuid.uuid4())
+
+        assert failed == ["SOMELIB"]
+        assert [p.mod_identifier for p in installed] == installs
 
     @pytest.mark.parametrize(
         ("break_range", "installs"), [("<2.0.0", []), (">=2.0.0", ["1.5.0"])]
@@ -2608,6 +2703,60 @@ class TestBlockedModDepNoise:
         assert by_id["fabric-api"].blocked is True
         assert by_id["DEEPLIB"].status == "already_satisfied"
         assert by_id["DEEPLIB"].blocked is True
+
+    async def test_a_dep_of_a_blocked_import_is_blocked_though_a_jar_nests_the_import(
+        self,
+    ) -> None:
+        # bundle nests fabric-api, in a version that mod-a cannot use. rival blocks the
+        # import of a newer one, so nothing needs DEEPLIB.
+        server = _server()
+        plugins = [
+            _plugin(
+                server_id=server.id,
+                mod_identifier="mod-a",
+                dependencies=[_dep("fabric-api", version_range=">=0.90.0")],
+            ),
+            _plugin(
+                server_id=server.id,
+                mod_identifier="bundle",
+                version="0.1.0",
+                provides=["fabric-api"],
+            ),
+            _plugin(
+                server_id=server.id,
+                mod_identifier="rival",
+                dependencies=[_dep("fabric-api", conflict=True)],
+            ),
+        ]
+        catalog = FakeCatalogProvider()
+        version = _version(
+            dependencies=[
+                CatalogDependency(
+                    version_id=None,
+                    project_id="DEEPLIB",
+                    dependency_type="required",
+                )
+            ]
+        )
+        catalog.seed_project(_project(), versions=[version])
+        catalog.seed_project(
+            _project(project_id="DEEPLIB", slug="deeplib"),
+            versions=[_version(version_id="deep")],
+        )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=plugins,
+            catalog=catalog,
+        )
+
+        assert [
+            (e.dep_identifier, e.status, e.blocked, e.conflicting) for e in plan.entries
+        ] == [
+            ("fabric-api", "needs_import", True, True),
+            ("DEEPLIB", "needs_import", True, False),
+        ]
 
     @pytest.mark.parametrize("child_conflicts", [False, True])
     async def test_only_an_entry_with_its_own_conflict_is_conflicting(
