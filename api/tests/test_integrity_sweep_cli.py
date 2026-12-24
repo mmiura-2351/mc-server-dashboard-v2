@@ -1,4 +1,4 @@
-"""The integrity-sweep admin command's ``main`` (issues #744, #3942).
+"""The integrity-sweep admin command's ``main``.
 
 The wiring + DB/storage round-trip lives behind ``run`` (DB-gated). These unit
 tests mostly stub ``run`` so no database is touched, and pin what ``main`` does
@@ -69,7 +69,7 @@ _EMPTY = SweepSummary(
     snapshots_not_examined=0,
 )
 
-# ``main`` installs the app's log handler (issue #3942); take it off afterwards.
+# ``main`` installs the app's log handler; take it off afterwards.
 pytestmark = pytest.mark.usefixtures("app_log_handler_restored")
 
 
@@ -84,7 +84,7 @@ def test_main_prints_the_not_examined_snapshot_count(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The summary reports snapshots the backend never examined apart from the
-    scanned ones (issue #2377), so "0 flagged" cannot read as a real verdict."""
+    scanned ones, so "0 flagged" cannot read as a real verdict."""
 
     summary = replace(_EMPTY, servers_scanned=3, snapshots_not_examined=3)
 
@@ -104,8 +104,8 @@ def test_main_prints_the_not_examined_snapshot_count(
 def test_main_prints_the_busy_skipped_backup_count(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A backup skipped because its server's lifecycle lock was busy (issue
-    #3220) is reported on its own line, so the operator knows to re-run."""
+    """A backup skipped because its server's lifecycle lock was busy is reported on
+    its own line, so the operator knows to re-run."""
 
     summary = replace(_EMPTY, servers_scanned=2, backups_skipped_busy=1)
 
@@ -154,9 +154,8 @@ def test_main_scopes_to_a_single_server(monkeypatch: pytest.MonkeyPatch) -> None
 def test_main_reports_a_store_outage_cleanly(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A store outage stops the pass (issue #2371) — an outage is no verdict about a
-    backup. That is an expected operator-facing outcome, so it must exit non-zero
-    with a message naming the backup, not with a bare traceback."""
+    """A store outage stops the pass: an outage is no verdict about a backup. The
+    operator gets a non-zero exit and a message naming the backup, not a traceback."""
 
     async def _fake_run(
         _settings: Settings, *, server_id: ServerId | None
@@ -195,7 +194,7 @@ def test_main_reports_a_store_outage_cleanly(
             "terminating connection due to administrator command",
         ),
         # A new connection the database refused: the engine types it, and the
-        # line names the driver's error (issue #3994).
+        # line names the driver's error.
         (_refused_connect(), "ConnectionRefusedError: [Errno 111] refused"),
         # A pool that could not hand out a connection: an outage, and no
         # DBAPIError.
@@ -203,7 +202,7 @@ def test_main_reports_a_store_outage_cleanly(
             PoolTimeoutError("QueuePool limit reached"),
             "TimeoutError: QueuePool limit reached",
         ),
-        # A statement that outlasted the engine's bound (issue #4042).
+        # A statement that outlasted the engine's bound.
         (
             DatabaseTimeoutError("the database did not answer"),
             "DatabaseTimeoutError: the database did not answer",
@@ -223,10 +222,9 @@ def test_main_reports_a_database_failure_cleanly(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A database failure mid-sweep stops the pass (issue #3942). It is an
-    operator-facing outcome like a store outage, so it exits with its own status
-    and a message saying the re-run is safe, and no traceback at the default log
-    level."""
+    """A database failure mid-sweep stops the pass. It is an operator-facing outcome
+    like a store outage, so it exits with its own status and a message saying the
+    re-run is safe, and no traceback at the default log level."""
 
     async def _fake_run(
         _settings: Settings, *, server_id: ServerId | None
@@ -250,9 +248,9 @@ def test_main_reports_a_lost_lifecycle_lock_cleanly(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A lifecycle lock lost mid-sweep (issue #3927) stops the pass before the
-    verdict write it guarded. Like a database failure it exits 3 with a message
-    naming the server, and no traceback at the default log level (issue #3942)."""
+    """A lifecycle lock lost mid-sweep stops the pass before the verdict write it
+    guarded. Like a database failure it exits 3 with a message naming the server, and no
+    traceback at the default log level."""
 
     sid = str(uuid.uuid4())
 
@@ -292,9 +290,8 @@ def test_main_logs_in_the_configured_format(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The command logs through the app's handler at the configured ``log.level``
-    and ``log.format`` (issue #3942): the sweep's lines come out escaped, as the
-    API's do (issue #3938), and ``log.level=debug`` shows the traceback of the
-    failure that stopped the pass."""
+    and ``log.format``: the sweep's lines come out escaped, as the API's do, and
+    ``log.level=debug`` shows the traceback of the failure that stopped the pass."""
 
     monkeypatch.setenv("MCD_API_LOG__LEVEL", "debug")
     monkeypatch.setenv("MCD_API_LOG__FORMAT", "text")
@@ -326,8 +323,8 @@ def test_main_logs_in_the_configured_format(
 def test_main_lets_an_unexpected_error_propagate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Only a database failure or a lost lock is an expected outcome (issue
-    #3942); any other error is a bug and keeps its traceback."""
+    """A store outage, a database failure and a lost lock are expected outcomes; any
+    other error is a bug and keeps its traceback."""
 
     async def _fake_run(
         _settings: Settings, *, server_id: ServerId | None
@@ -343,9 +340,9 @@ def test_main_lets_an_unexpected_error_propagate(
 def test_main_lets_a_store_os_error_propagate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A raw ``OSError`` is not taken for a database outage (issue #3942): a store
-    read raises one for a full disk or a permission fault, which the fs adapter
-    keeps raw (STORAGE.md Section 7.3), and the database's own arrives typed."""
+    """A raw ``OSError`` is not taken for a database outage: a store read raises one
+    for a full disk or a permission fault, which the fs adapter keeps raw
+    (docs/app/STORAGE.md Section 7.3), and the database's own arrives typed."""
 
     async def _fake_run(
         _settings: Settings, *, server_id: ServerId | None
@@ -361,8 +358,8 @@ def test_main_lets_a_store_os_error_propagate(
 def test_main_lets_a_timeout_that_is_not_the_databases_propagate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A store's bare ``TimeoutError`` is not taken for a database outage either
-    (issue #4042): the engine's own arrives typed."""
+    """A store's bare ``TimeoutError`` is not taken for a database outage either:
+    the engine's own arrives typed."""
 
     async def _fake_run(
         _settings: Settings, *, server_id: ServerId | None
@@ -383,7 +380,7 @@ def test_main_reports_a_database_that_stopped_answering_cleanly(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A database that stops answering stops the sweep at the statement bound with
-    exit 3 and one line, as a refused one does (issue #4042)."""
+    exit 3 and one line, as a refused one does."""
 
     monkeypatch.setenv("MCD_API_STORAGE__BACKEND", "fs")
     monkeypatch.setenv("MCD_API_STORAGE__FS__ROOT", str(tmp_path))
@@ -405,8 +402,8 @@ def test_main_reports_a_refused_database_connection_cleanly(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A database that refuses connections from the start stops the sweep at its
-    first query with exit 3 and one line (issue #3942). asyncpg raises the refused
-    connect as a raw ``OSError``; the command's engines type it."""
+    first query with exit 3 and one line. asyncpg raises the refused connect as a raw
+    ``OSError``; the command's engines type it."""
 
     # A port bound and never listened on refuses every connection, and no other
     # process can take it while the sweep runs.
@@ -423,7 +420,7 @@ def test_main_reports_a_refused_database_connection_cleanly(
 
     err = capsys.readouterr().err
     assert err.count("\n") == 1
-    # One class, the driver's, as the store claim names it (issue #3994).
+    # One class, the driver's.
     assert err.startswith(
         "integrity sweep aborted: the database failed (ConnectionRefusedError: "
         "[Errno 111] "
@@ -479,7 +476,7 @@ def test_main_reports_a_configuration_fault_in_one_line(
 ) -> None:
     """A configuration the settings refuse, or a config file that cannot be read,
     exits 2 like a bad argument, with one line naming the first failing key and
-    how many failed rather than pydantic's message or a traceback (issue #3942)."""
+    how many failed rather than pydantic's message or a traceback."""
 
     for name, value in env.items():
         monkeypatch.setenv(name, value)
@@ -511,8 +508,8 @@ async def test_the_sweep_holds_a_database_that_stopped_answering_to_its_bounds(
     stalled: Callable[[], AbstractContextManager[str]],
     setting: str,
 ) -> None:
-    """A database that hangs fails the sweep at the configured bound (issue #4042)
-    rather than leaving it waiting, as an outage."""
+    """A database that hangs fails the sweep at the configured bound rather than
+    leaving it waiting, as an outage."""
 
     monkeypatch.setenv("MCD_API_STORAGE__BACKEND", "fs")
     monkeypatch.setenv("MCD_API_STORAGE__FS__ROOT", str(tmp_path))
@@ -532,7 +529,7 @@ async def test_the_sweep_bounds_each_engines_wait_for_a_free_connection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Both of the sweep's engines, its lock's included, wait the configured bound
-    for a free connection, not SQLAlchemy's 30 s (issue #4051)."""
+    for a free connection, not SQLAlchemy's 30 s."""
 
     monkeypatch.setenv("MCD_API_STORAGE__BACKEND", "fs")
     monkeypatch.setenv("MCD_API_STORAGE__FS__ROOT", str(tmp_path))
@@ -548,8 +545,6 @@ async def test_the_sweep_bounds_each_engines_wait_for_a_free_connection(
 
     assert engines.pool_timeouts() == [0.2, 0.2]
 
-
-# --- --delete-dangling (issue #4107) ---------------------------------------------
 
 _DANGLING_AT = dt.datetime(2026, 10, 15, 12, 19, 36, tzinfo=dt.timezone.utc)
 _DANGLING_COMMUNITY = CommunityId(uuid.UUID("00000000-0000-4000-8000-00000000c0de"))
@@ -642,7 +637,7 @@ def test_a_dry_run_lists_each_dangling_row_and_says_nothing_was_deleted(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # Each row names its community and storage_ref, which locate its archive,
-    # so the list can be reviewed against the store (issue #4162).
+    # so the list can be reviewed against the store.
     sid = ServerId.new()
     row = _dangling_row(sid)
     found = replace(

@@ -1,9 +1,9 @@
-"""Unit tests for WebSocket access-token extraction via subprotocol (#1596).
+"""Unit tests for WebSocket access-token extraction via subprotocol.
 
 The ``_ws_access_token`` helper resolves the Bearer token from either the
 ``Authorization`` header (non-browser clients / test client) or the
 ``Sec-WebSocket-Protocol`` subprotocol pair ``["access_token", "<jwt>"]``
-(browser path).  The query-parameter ``?token=`` path has been removed.
+(browser path).
 
 ``ws_accept_subprotocol`` returns the ``access_token`` marker when the client
 offered it, so the server can echo it in the accept (RFC 6455).
@@ -22,9 +22,7 @@ from mc_server_dashboard_api.dependencies import (
     ws_accept_subprotocol,
 )
 
-# ---------------------------------------------------------------------------
-# Minimal app with a single echo route — no create_app(), no DB, no lifespan.
-# ---------------------------------------------------------------------------
+# A minimal app with a single echo route: no create_app(), no DB, no lifespan.
 
 
 def _echo_app() -> FastAPI:
@@ -39,11 +37,6 @@ def _echo_app() -> FastAPI:
         await websocket.close()
 
     return app
-
-
-# ---------------------------------------------------------------------------
-# _ws_access_token
-# ---------------------------------------------------------------------------
 
 
 def test_extracts_token_from_authorization_header() -> None:
@@ -74,7 +67,7 @@ def test_returns_none_when_no_token_provided() -> None:
 
 
 def test_query_param_token_is_not_accepted() -> None:
-    """The old ``?token=`` query-parameter path must no longer work."""
+    # A token in the URL would reach the access log.
     with TestClient(_echo_app()) as client:
         with client.websocket_connect("/echo?token=leaked") as ws:
             data = ws.receive_json()
@@ -99,11 +92,6 @@ def test_authorization_header_takes_precedence_over_subprotocol() -> None:
         ) as ws:
             data = ws.receive_json()
     assert data["token"] == "header-jwt"
-
-
-# ---------------------------------------------------------------------------
-# Endpoint-level: accepted_subprotocol echoed on the real events routes
-# ---------------------------------------------------------------------------
 
 
 def _events_app() -> FastAPI:

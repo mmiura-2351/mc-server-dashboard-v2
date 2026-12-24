@@ -1,11 +1,10 @@
-"""Every container of the bundled deployment has a bounded log (issue #4150).
+"""Every container of the bundled deployment has a bounded log.
 
 Docker's ``json-file`` log driver, the daemon's default, keeps everything a
 container writes to stdout and stderr in one file that grows without limit,
-unless the daemon's own ``log-opts`` say otherwise. No service in
-``compose.yaml`` set ``logging:``, so on a host with the stock daemon config
-every service's log grew on the shared root filesystem until it had to be
-truncated by hand.
+unless the daemon's own ``log-opts`` say otherwise. So each service in
+``compose.yaml`` sets ``logging:``, or its log would grow on the shared root filesystem
+on a host with the stock daemon config.
 
 The Minecraft server containers are not compose services: the Worker creates
 them and bounds their logs itself (``driver.container.log_max_size`` and

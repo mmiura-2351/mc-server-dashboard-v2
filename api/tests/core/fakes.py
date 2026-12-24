@@ -26,7 +26,7 @@ class RecordingSleep:
     A call past them raises ``AssertionError``. With ``park``, it parks until its
     task is cancelled instead, and sets ``parked``, for a test that stops a loop
     at its next sleep. Parking is opt-in: a park inside a ``TestClient`` request
-    outlived pytest-timeout's signal, and the run had to be killed.
+    outlives pytest-timeout's signal, and the run has to be killed.
     """
 
     def __init__(self, *, returns: int, park: bool = False) -> None:
@@ -55,8 +55,7 @@ DBAPI = make_url("postgresql+asyncpg://").get_dialect().import_dbapi()
 
 # The dialect's error class for each SQLSTATE class the tests raise. Since
 # SQLAlchemy 2.1.10 (sqlalchemy/sqlalchemy#13636) it maps an SQLSTATE class to
-# the PEP 249 class
-# psycopg uses, and a real server gives these
+# the PEP 249 class psycopg uses, and a real server gives these
 # (tests/integration/test_transient_database_error.py): a connection exception
 # (08), a refused login (28), a rolled-back transaction (40), a full server (53)
 # and an operator's intervention (57) are ``OperationalError``; an unknown

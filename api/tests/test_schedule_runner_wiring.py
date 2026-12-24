@@ -1,9 +1,8 @@
 """The schedule runner bounds a held backup's deferral by the reconciler's grace.
 
-``app.py`` builds the runner inside the lifespan, which no test runs, so this
-checks the construction syntactically (issue #4047). A shorter bound, such as
-``held_start_grace_seconds``, would skip a backup while an ordinary final
-snapshot is still in flight.
+``app.py`` builds the runner inside the lifespan, and this checks the construction
+syntactically. A shorter bound, such as ``held_start_grace_seconds``, would skip a
+backup while an ordinary final snapshot is still in flight.
 """
 
 from __future__ import annotations
