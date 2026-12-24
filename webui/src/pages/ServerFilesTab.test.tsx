@@ -6730,6 +6730,105 @@ describe("ServerFilesTab overwrite confirmation", () => {
       expect(mockPostFormWithProgress).not.toHaveBeenCalled();
     });
 
+    // A drop of the folder `name`, which holds one file, and of `files`.
+    function folderDrop(name: string, files: File[] = []) {
+      const dt = new MockDataTransfer();
+      let read = false;
+      dt.addFile(new File([], ""), {
+        isFile: false,
+        isDirectory: true,
+        name,
+        createReader: () => ({
+          readEntries: (cb: (entries: unknown[]) => void) => {
+            const entries = read
+              ? []
+              : [
+                  {
+                    isFile: true,
+                    isDirectory: false,
+                    name: "inner.txt",
+                    file: (resolve: (f: File) => void) =>
+                      resolve(new File(["x"], "inner.txt")),
+                  },
+                ];
+            read = true;
+            cb(entries);
+          },
+        }),
+      });
+      for (const file of files) {
+        dt.addFile(file, { isFile: true, isDirectory: false, name: file.name });
+      }
+      return dt;
+    }
+    const dropOnTree = (dataTransfer: MockDataTransfer) =>
+      fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+        dataTransfer,
+      });
+
+    it.each<[string, () => MockDataTransfer, keyof typeof en]>([
+      [
+        "Cancel at an existing folder",
+        () => folderDrop("plugins"),
+        "common.cancel",
+      ],
+      [
+        "Skip at an existing folder",
+        () => folderDrop("plugins"),
+        "files.overwrite.skip",
+      ],
+      [
+        "Cancel at an existing file beside a new folder",
+        () => folderDrop("fresh", [new File(["x"], "readme.txt")]),
+        "common.cancel",
+      ],
+    ])("creates no folder on %s (#5464)", async (_name, drop, answer) => {
+      routeGet({
+        detail: server(),
+        list: listing([
+          { name: "plugins", kind: "directory" },
+          { name: "readme.txt", kind: "file" },
+        ]),
+      });
+      mockApi.post.mockResolvedValue(undefined);
+      renderPage();
+      await openFiles();
+      await screen.findByText(/readme\.txt/);
+
+      dropOnTree(drop());
+      await screen.findByText(t("files.overwrite.title"));
+      fireEvent.click(screen.getByRole("button", { name: t(answer) }));
+
+      await waitFor(() =>
+        expect(screen.queryByText(t("files.overwrite.title"))).toBeNull(),
+      );
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(mockApi.post).not.toHaveBeenCalled();
+      expect(mockPostFormWithProgress).not.toHaveBeenCalled();
+    });
+
+    it("lists a folder the drop created though its first upload is refused (#5464)", async () => {
+      let created = false;
+      mockApi.get.mockImplementation((path: string) =>
+        Promise.resolve(
+          path.includes("list=")
+            ? listing(created ? [{ name: "fresh", kind: "directory" }] : [])
+            : server(),
+        ),
+      );
+      mockApi.post.mockImplementation(async () => {
+        created = true;
+      });
+      mockPostFormWithProgress.mockRejectedValue(new ApiError(500, {}));
+      renderPage();
+      await openFiles();
+      await screen.findByText(t("files.empty"));
+
+      dropOnTree(folderDrop("fresh"));
+
+      expect(await screen.findByText(/fresh/)).toBeInTheDocument();
+    });
+
     it("skips folder files when user clicks skip on folder overwrite", async () => {
       routeGet({
         detail: server(),
