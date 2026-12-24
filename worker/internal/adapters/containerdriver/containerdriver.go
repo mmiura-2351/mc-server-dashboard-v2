@@ -13,12 +13,13 @@
 // is in flight is a crash (StateCrashed, FR-SRV-4); an exit during a Stop is a
 // clean StateStopped.
 //
-// Stop semantics (ARCHITECTURE.md Section 5.2): a graceful stop prefers the
-// in-band RCON "stop" command (reusing the ServerControl seam), then falls back
-// to SIGTERM, then a direct `docker kill`. A forced stop skips the RCON step.
-// Each wait lasts while the server's world files keep being written — its
-// shutdown save — and escalates after an idle window or at a hard cap
-// (stopWatch).
+// Stop semantics (ARCHITECTURE.md Section 5.2): a graceful stop first runs the
+// caller's flush of the world, and a flush that succeeds is followed by a direct
+// `docker kill` at once. After one that fails, the stop sends the in-band RCON
+// "stop" command (reusing the ServerControl seam), then falls back to SIGTERM,
+// then the kill. A forced stop skips the flush and the RCON step. Each wait lasts
+// while the server's world files keep being written — its shutdown save — and
+// escalates after an idle window or at a hard cap (stopWatch).
 //
 // Memory is enforced as a hard container limit: the create path sets the Docker
 // host-config Memory and MemorySwap fields from InstanceSpec.MemoryLimitMB
@@ -1414,8 +1415,8 @@ const containerStateRunning = "running"
 //
 // A RUNNING orphan is stopped gracefully first, so the MC server's shutdown hook
 // saves the world before the container goes away; a plain force-remove would
-// SIGKILL it and lose unsaved data. The stop follows the same rule as
-// a graceful stop of a tracked server (stopWatch): SIGTERM, then a
+// SIGKILL it and lose unsaved data. The stop follows the same rule as a tracked
+// server's graceful stop once its flush has failed (stopWatch): SIGTERM, then a
 // wait that lasts while the orphan's world keeps being written, and a SIGKILL only
 // once the world has gone the idle window without a write or the stop's cap has
 // passed. The world is the working set bind-mounted at the container's working
@@ -1508,7 +1509,7 @@ func (d *Driver) sweepContainer(ctx context.Context, c Container) error {
 	return errors.Join(errs...)
 }
 
-// sweepStop stops a running orphan under the graceful stop's rule:
+// sweepStop stops a running orphan under the rule of a graceful stop's escalation:
 // SIGTERM, a wait while its world keeps being written (stopWatch), and a SIGKILL
 // at the idle window or the cap. Without a working set to watch it falls back to
 // a fixed-grace `docker stop`.
@@ -2781,9 +2782,11 @@ func validPlayerName(name string) bool {
 		!strings.ContainsFunc(name, unicode.IsControl)
 }
 
-// Stop ends the instance. A graceful stop tries RCON "stop", then SIGTERM, then a
-// direct `docker kill`; a forced stop skips the RCON step. Each wait escalates on
-// the world's write progress rather than a fixed grace (stopWatch).
+// Stop ends the instance. A graceful stop first runs preFallback, the caller's
+// flush of the world, and if that succeeds sends a direct `docker kill` at once.
+// Otherwise it tries RCON "stop", then SIGTERM, then the kill; a forced stop skips
+// the flush and the RCON step. Each wait escalates on the world's write progress
+// rather than a fixed grace (stopWatch).
 // Any terminal state makes Stop a prompt no-op success.
 func (i *instance) Stop(ctx context.Context, graceful bool, preFallback ...func(context.Context) bool) error {
 	i.mu.Lock()
@@ -2997,7 +3000,7 @@ func (i *instance) Stop(ctx context.Context, graceful bool, preFallback ...func(
 		// The container survived the kill, so this Stop failed but the container is
 		// still alive. Reset the stopping latch (and the recorded state back to its
 		// pre-stop value, since the container is still alive) so a subsequent Stop
-		// re-runs the full graceful→SIGTERM→kill→confirm sequence instead
+		// re-runs the full sequence, flush included, instead
 		// of short-circuiting on the entry guard and returning a false success.
 		// Restoring the prior state rather than hardcoding running keeps a
 		// still-starting instance labelled starting. The reset is
