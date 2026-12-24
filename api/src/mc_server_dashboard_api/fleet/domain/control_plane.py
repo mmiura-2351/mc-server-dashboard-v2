@@ -380,11 +380,11 @@ class OpenBedrockTunnelCommand:
     """Tell the Worker to open a Bedrock relay tunnel for one server.
 
     Dispatched fire-and-forget, like ``TunnelDialCommand``, but from a different
-    trigger: not a relay-initiated ``ResolveJoin``, but the API's own observation
-    that a Bedrock-enabled server (non-null ``server.bedrock_port``) reached
-    running state, or a relay ``Register`` that changed the stored registration
+    trigger: not a relay-initiated ``ResolveJoin``, but the API recording a server
+    with a Bedrock port (``server.bedrock_port``) and an enabled Geyser plugin as
+    running, or a relay ``Register`` that changed the stored registration
     while it runs. ``token`` is the credential the Worker presents
-    on its future QUIC dial-out; unlike ``TunnelDialCommand.token``
+    on its QUIC dial-out; unlike ``TunnelDialCommand.token``
     (single-use, 10 s TTL, matched locally by the relay because it minted the
     waiter itself), this token is valid for the tunnel's whole lifetime -- until
     a matching ``CloseBedrockTunnelCommand`` or this process's exit -- and the

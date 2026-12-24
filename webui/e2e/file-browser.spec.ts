@@ -131,9 +131,9 @@ async function dropFileOnTree(
 
 // During a bulk download the toolbar keeps the selection count on one line at
 // 768 px, the narrowest width the UI supports (WEBUI_SPEC.md Section 8), in
-// either UI language, and does not widen the page. No worker runs here, so the
-// browser answers the listing itself and holds the download unanswered, which
-// keeps the progress label up.
+// either UI language, and does not widen the page. The browser answers the
+// listing itself, so the server needs none of these files, and holds the
+// download unanswered, which keeps the progress label up.
 test("the bulk toolbar keeps the selection count on one line at 768 px", async ({
   page,
   request,
@@ -203,8 +203,9 @@ test("the bulk toolbar keeps the selection count on one line at 768 px", async (
 });
 
 // The Files context menu is fixed at the pointer, so it has to be kept inside
-// the window wherever it opens. No worker runs here, so the browser answers the
-// listing: 11 files and, last, a .zip, whose menu has the most items.
+// the window wherever it opens. The browser answers the listing itself, so the
+// server needs none of these files: 11 files and, last, a .zip, whose menu has
+// the most items.
 async function openStubbedFilesAt(
   page: import("@playwright/test").Page,
   request: import("@playwright/test").APIRequestContext,
