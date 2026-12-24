@@ -6839,6 +6839,55 @@ describe("Copy/paste", () => {
   });
 });
 
+describe("Moving to the server's top-level folder (#5462)", () => {
+  it.each<[string, () => void]>([
+    [
+      "Move to…",
+      () => {
+        fireEvent.contextMenu(
+          screen
+            .getByRole("checkbox", { name: "a.txt" })
+            .closest("li") as HTMLElement,
+        );
+        fireEvent.click(
+          screen.getByRole("menuitem", { name: t("files.contextMenu.moveTo") }),
+        );
+      },
+    ],
+    [
+      "Move selected",
+      () => {
+        fireEvent.click(screen.getByRole("checkbox", { name: "a.txt" }));
+        fireEvent.click(
+          screen.getByRole("button", { name: t("files.bulk.move") }),
+        );
+      },
+    ],
+  ])("takes / as the destination in %s, and says so", async (_name, open) => {
+    routeGet({
+      detail: server(),
+      list: listing([{ name: "a.txt", kind: "file" }]),
+    });
+    mockApi.post.mockResolvedValue(undefined);
+    renderPage(`/communities/${CID}/servers/${SID}?dir=sub#files`);
+    await screen.findByRole("checkbox", { name: "a.txt" });
+    open();
+
+    const input = screen.getByLabelText(t("files.bulk.move.destLabel"));
+    expect(input).toHaveAccessibleDescription(t("files.bulk.move.destHint"));
+    fireEvent.change(input, { target: { value: "/" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.bulk.move.confirm") }),
+    );
+
+    await waitFor(() =>
+      expect(mockApi.post).toHaveBeenCalledWith(`${FILES_BASE}/rename`, {
+        body: JSON.stringify({ from: "sub/a.txt", to: "a.txt" }),
+      }),
+    );
+  });
+});
+
 describe("Move to... context menu", () => {
   it("opens a dialog and moves the file to the destination", async () => {
     routeGet({
