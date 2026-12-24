@@ -910,11 +910,7 @@ def reason_for(raw: str) -> str | None:
         if payload.get("tool_name") != "Bash":
             return None
         command = payload["tool_input"]["command"]
-        named = (
-            named_numbers(payload.get("session_id"))
-            if APPROVED in command.lower()
-            else frozenset()
-        )
+        named = named_numbers(payload.get("session_id"))
         return decide(command, bool(payload.get("agent_id")), named)
     except Exception:  # noqa: BLE001 -- never block unrelated work on a bug here
         return None
@@ -1278,6 +1274,10 @@ LABEL_12 = {
     "tool_name": "Bash",
     "tool_input": {"command": "gh issue edit 12 4101 --add-label approved"},
 }
+LABEL_SPLIT = {
+    "tool_name": "Bash",
+    "tool_input": {"command": 'gh issue edit 12 --add-label "appro""ved"'},
+}
 LABEL_77 = {
     "tool_name": "Bash",
     "tool_input": {"command": "gh issue edit 77 --add-label approved"},
@@ -1305,6 +1305,9 @@ FLOW = [
         },
         True,
     ),
+    # However the command spells the label, the named numbers decide.
+    ({**LABEL_SPLIT, "session_id": "s1"}, False),
+    ({**LABEL_SPLIT, "session_id": "s2"}, True),
     ({**LABEL_12, "session_id": "s2"}, True),
     ({**LABEL_12, "session_id": "s1", "agent_id": "a1"}, True),
     ({**LABEL_12}, True),
