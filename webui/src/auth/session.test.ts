@@ -23,7 +23,6 @@ function tokenResponse(accessToken = "fresh"): Response {
   return new Response(
     JSON.stringify({
       access_token: accessToken,
-      refresh_token: "ignored",
       token_type: "bearer",
     }),
     { status: 200, headers: { "content-type": "application/json" } },
