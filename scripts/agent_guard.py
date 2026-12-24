@@ -55,7 +55,9 @@ form takes no redirect, so even for a named issue it refuses
 ``gh issue edit 3 --add-label approved >/dev/null``; and a redirect between a
 flag and its value or a subcommand and its verb, or glued to one of them,
 hides the call. So are values known only when the command runs: a label from
-a variable or from a substitution's output passes. So is the repository a call
+a variable or from a substitution's output passes. So is a command that
+switches to another locale before a ``$'...'``: the guard decodes ``\\u`` and
+``\\U`` there as UTF-8. So is the repository a call
 labels in. With no ``--repo`` and no ``GH_REPO``, gh takes it from the remotes
 of the git checkout the call runs in, and the guard reads the command, not the
 checkouts: a ``cd`` or ``pushd`` into another checkout, ``GIT_DIR``, a remote
