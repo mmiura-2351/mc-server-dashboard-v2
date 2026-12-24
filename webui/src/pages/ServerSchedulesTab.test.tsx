@@ -105,8 +105,8 @@ function server(overrides: Record<string, unknown> = {}) {
     bedrock_port: null,
     cpu_millis: null,
     memory_limit_mb: null,
-    // A policy, so a backup create offers no retention step unless a test
-    // asks for a keep-all server (#4084).
+    // A policy, so a backup create offers no retention step unless a test asks
+    // for a keep-all server.
     backup_retention: { keep_last: 7 },
     ...overrides,
   };
@@ -203,12 +203,10 @@ describe("ServerSchedulesTab table", () => {
 
     expect(await screen.findByText("nightly backup")).toBeInTheDocument();
     expect(screen.getByText(t("schedules.action.backup"))).toBeInTheDocument();
-    // 3600s interval humanizes to "Every 1 h".
     expect(
       screen.getByText(t("schedules.cadence.everyHours", { count: 1 })),
     ).toBeInTheDocument();
     expect(screen.getByText("UTC")).toBeInTheDocument();
-    // Enabled toggle reflects the schedule state.
     expect(
       screen.getByLabelText(
         t("schedules.enabledLabel", { name: "nightly backup" }),
@@ -562,7 +560,7 @@ describe("ServerSchedulesTab create/edit dialog", () => {
     ).toEqual([]);
   });
 
-  // The API refuses both with a structural 422 the dialog cannot place (#4781).
+  // The API refuses both with a structural 422 the dialog cannot place.
   it("refuses a warning with an empty message before saving", async () => {
     routeGet({ schedules: [] });
     routePost({ create: schedule() });
@@ -594,8 +592,7 @@ describe("ServerSchedulesTab create/edit dialog", () => {
     ).toEqual([]);
   });
 
-  // 1e21 is a whole number to JavaScript, but too large for the API's int
-  // (#4853).
+  // 1e21 is a whole number to JavaScript, but too large for the API's int.
   it.each(["1.5", "1e21"])(
     "refuses a warning offset of %s before saving",
     async (offset) => {
@@ -700,7 +697,6 @@ describe("ServerSchedulesTab create/edit dialog", () => {
       expect(button).not.toBeNull();
       fireEvent.click(button as HTMLElement);
     }
-    // Sixth add is not offered.
     expect(addButton()).toBeNull();
   });
 
@@ -864,7 +860,7 @@ describe("ServerSchedulesTab toggle/delete/history", () => {
     expect(mockApi.delete.mock.calls[0][0]).toContain("/schedules/sch1");
   });
 
-  // Another member deleted it first (#4530).
+  // Another member deleted it first.
   it("re-reads the list and says so when the deleted schedule is gone", async () => {
     routeGet();
     mockApi.delete.mockImplementation(() => {
@@ -908,7 +904,7 @@ describe("ServerSchedulesTab toggle/delete/history", () => {
   });
 
   it("explains an unknown outcome instead of calling it a failure", async () => {
-    // Issue #3660: the host did not answer in time, so the action may have run.
+    // The Worker did not answer in time, so the action may have run.
     routeGet({
       runs: [run({ outcome: "unknown", detail: "worker timed out" })],
     });
@@ -960,7 +956,7 @@ function routePost(
 }
 
 // A create, an update and a toggle show the schedule the response carries,
-// before any refetch (#4097).
+// before any refetch.
 describe("ServerSchedulesTab mutation responses", () => {
   // Answer the first read of the list and hold every later one.
   function holdRefetch(schedules: object[]) {
@@ -1058,12 +1054,10 @@ describe("ServerSchedulesTab daily/weekly builder", () => {
     fireEvent.change(screen.getByLabelText(t("schedules.dialog.nameLabel")), {
       target: { value: "daily test" },
     });
-    // Switch to "Daily at a specific time".
     fireEvent.change(
       screen.getByLabelText(t("schedules.dialog.cadenceLabel")),
       { target: { value: "daily" } },
     );
-    // Set hour=4, minute=0 (defaults).
     fireEvent.change(screen.getByLabelText(t("schedules.dialog.hourLabel")), {
       target: { value: "4" },
     });
@@ -1099,12 +1093,10 @@ describe("ServerSchedulesTab daily/weekly builder", () => {
     fireEvent.change(screen.getByLabelText(t("schedules.dialog.nameLabel")), {
       target: { value: "weekday test" },
     });
-    // Switch to "Specific days of the week".
     fireEvent.change(
       screen.getByLabelText(t("schedules.dialog.cadenceLabel")),
       { target: { value: "weekly" } },
     );
-    // Check Mon (1), Wed (3), Fri (5) via their label text.
     fireEvent.click(screen.getByLabelText(t("schedules.dialog.day.mon")));
     fireEvent.click(screen.getByLabelText(t("schedules.dialog.day.wed")));
     fireEvent.click(screen.getByLabelText(t("schedules.dialog.day.fri")));
@@ -1150,7 +1142,6 @@ describe("ServerSchedulesTab daily/weekly builder", () => {
     expect(
       screen.getByLabelText(t("schedules.dialog.cadenceLabel")),
     ).toHaveValue("daily");
-    // The time fields should be prefilled from the parsed cron.
     expect(screen.getByLabelText(t("schedules.dialog.hourLabel"))).toHaveValue(
       4,
     );
@@ -1178,7 +1169,6 @@ describe("ServerSchedulesTab daily/weekly builder", () => {
     expect(
       screen.getByLabelText(t("schedules.dialog.cadenceLabel")),
     ).toHaveValue("weekly");
-    // The builder fields should be prefilled from the parsed cron.
     expect(screen.getByLabelText(t("schedules.dialog.hourLabel"))).toHaveValue(
       18,
     );
@@ -1208,7 +1198,6 @@ describe("ServerSchedulesTab daily/weekly builder", () => {
     await screen.findByText("nightly backup");
     fireEvent.click(screen.getByRole("button", { name: t("schedules.edit") }));
 
-    // The cadence select should show "cron".
     expect(
       screen.getByLabelText(t("schedules.dialog.cadenceLabel")),
     ).toHaveValue("cron");
@@ -1225,12 +1214,10 @@ describe("ServerSchedulesTab daily/weekly builder", () => {
     fireEvent.change(screen.getByLabelText(t("schedules.dialog.nameLabel")), {
       target: { value: "all days" },
     });
-    // Switch to "Specific days of the week".
     fireEvent.change(
       screen.getByLabelText(t("schedules.dialog.cadenceLabel")),
       { target: { value: "weekly" } },
     );
-    // Check all 7 days.
     for (const key of DAY_LABEL_KEYS) {
       fireEvent.click(screen.getByLabelText(t(key)));
     }
@@ -1265,7 +1252,7 @@ describe("ServerSchedulesTab daily/weekly builder", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: t("schedules.create") }),
     );
-    // Switch to "Specific days of the week" — zero days checked.
+    // No day is checked yet.
     fireEvent.change(
       screen.getByLabelText(t("schedules.dialog.cadenceLabel")),
       { target: { value: "weekly" } },
@@ -1343,7 +1330,6 @@ describe("ServerSchedulesTab next-runs preview", () => {
       await screen.findByRole("button", { name: t("schedules.create") }),
     );
 
-    // Wait for the preview to render (debounced).
     const preview = await screen.findByTestId("next-runs-preview");
     await waitFor(() => {
       const items = within(preview).getAllByRole("listitem");
@@ -1360,9 +1346,8 @@ describe("ServerSchedulesTab next-runs preview", () => {
       await screen.findByRole("button", { name: t("schedules.create") }),
     );
 
-    // Default mode is interval — wait for preview to render. A new schedule
-    // has no id to seed its offset, which is below 10% of the interval
-    // (#4796).
+    // The default mode is interval. A new schedule has no id to seed its
+    // offset, which is below 10% of the interval.
     const preview = await screen.findByTestId("next-runs-preview");
     await waitFor(() => {
       expect(
@@ -1401,7 +1386,7 @@ describe("ServerSchedulesTab next-runs preview", () => {
 
   it("shows loading indicator immediately on dialog open", async () => {
     routeGet({ schedules: [] });
-    // Return a promise that never resolves so loading stays true.
+    // Never resolves, so loading stays true.
     mockApi.post.mockReturnValue(new Promise(() => {}));
     renderTab(canFor(ALL_CODES));
 
@@ -1409,7 +1394,7 @@ describe("ServerSchedulesTab next-runs preview", () => {
       await screen.findByRole("button", { name: t("schedules.create") }),
     );
 
-    // Loading indicator should be visible synchronously — no blank gap.
+    // Visible synchronously: no blank gap.
     const preview = screen.getByTestId("next-runs-preview");
     expect(
       within(preview).getByText(t("schedules.dialog.nextRunsLoading")),
@@ -1425,22 +1410,21 @@ describe("ServerSchedulesTab next-runs preview", () => {
       await screen.findByRole("button", { name: t("schedules.create") }),
     );
 
-    // The preview POST should fire synchronously on mount — not behind
-    // a 500ms setTimeout. A synchronous assertion discriminates the fix.
+    // The first preview POST fires synchronously on mount, not behind the 500ms
+    // debounce.
     const previewCalls = () =>
       mockApi.post.mock.calls.filter((call) =>
         (call[0] as string).includes("/preview"),
       );
     expect(previewCalls().length).toBe(1);
 
-    // A subsequent cadence change should NOT fire immediately (debounced).
+    // A later cadence change is debounced.
     fireEvent.change(
       screen.getByLabelText(t("schedules.dialog.cadenceLabel")),
       { target: { value: "daily" } },
     );
     expect(previewCalls().length).toBe(1);
 
-    // After debounce, a second call arrives.
     await waitFor(() => expect(previewCalls().length).toBe(2));
   });
 
@@ -1454,7 +1438,6 @@ describe("ServerSchedulesTab next-runs preview", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: t("schedules.create") }),
     );
-    // Switch to cron mode and enter an invalid expression.
     fireEvent.change(
       screen.getByLabelText(t("schedules.dialog.cadenceLabel")),
       { target: { value: "cron" } },
@@ -1463,7 +1446,6 @@ describe("ServerSchedulesTab next-runs preview", () => {
       target: { value: "bad cron" },
     });
 
-    // Wait for the debounced preview error.
     const preview = await screen.findByTestId("next-runs-preview");
     await waitFor(() => {
       expect(
@@ -1534,7 +1516,7 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     within(screen.getByRole("dialog")).getByRole("status");
   const warning = () =>
     screen.queryByText(t("backups.retention.unboundedWarning"));
-  // No retention policy, and an enabled backup schedule (#4167).
+  // No retention policy, and an enabled backup schedule.
   const KEEP_ALL = {
     backup_retention: null,
     has_enabled_backup_schedule: true,
@@ -1640,8 +1622,8 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     expect(link()).not.toBeInTheDocument();
     noSchedule.unmount();
 
-    // Both, without schedule:read: the warning reads the server, not the
-    // list the member cannot see (#4167).
+    // Both, without schedule:read: the warning reads the server, not the list
+    // the member cannot see.
     renderTab(canFor(["backup:read", "backup:schedule"]), server(KEEP_ALL));
     expect(screen.getByText(t("schedules.noRead"))).toBeInTheDocument();
     expect(warning()).toBeInTheDocument();
@@ -1858,7 +1840,7 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
   it("asks to confirm the scheduled backups the policy deletes now", async () => {
     // Nine sized scheduled backups, one scheduled of unknown size, one manual
     // and one uploaded: keep-last 7 prunes two. The prune leaves the one of
-    // unknown size (#4162) and never deletes manual or uploaded backups.
+    // unknown size and never deletes manual or uploaded backups.
     routeGet({
       schedules: [],
       backups: [
@@ -2379,8 +2361,8 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
   });
 
   it("leaves a policy that was set after the dialog read the server", async () => {
-    // Another session set a policy; the cached server still reads none. The
-    // PUT sets the policy only while none is set, so it is refused (#4168).
+    // Another session set a policy; the cached server still reads none. The PUT
+    // sets the policy only while none is set, so it is refused.
     routeGet({ schedules: [] });
     routePost({ create: schedule() });
     mockApi.put.mockRejectedValue(
