@@ -887,16 +887,45 @@ function DependenciesView({
           <span className="badge">
             {dep.dependency_type === "required"
               ? t("plugins.dependencies.required")
-              : t("plugins.dependencies.optional")}
+              : dep.dependency_type === "incompatible"
+                ? t("plugins.dependencies.incompatible")
+                : dep.dependency_type === "embedded"
+                  ? t("plugins.dependencies.embedded")
+                  : t("plugins.dependencies.optional")}
           </span>{" "}
-          <span className={`pill ${dep.installed ? "running" : "crashed"}`}>
-            {dep.installed
-              ? t("plugins.dependencies.installed")
-              : t("plugins.dependencies.missing")}
-          </span>
+          {dep.dependency_type !== "embedded" && (
+            <DependencyPresence
+              installed={dep.installed}
+              incompatible={dep.dependency_type === "incompatible"}
+            />
+          )}
         </li>
       ))}
     </ul>
+  );
+}
+
+// An incompatible project is a problem when it is there, any other when it is not.
+function DependencyPresence({
+  installed,
+  incompatible,
+}: {
+  installed: boolean;
+  incompatible: boolean;
+}) {
+  if (installed) {
+    return (
+      <span className={`pill ${incompatible ? "crashed" : "running"}`}>
+        {t("plugins.dependencies.installed")}
+      </span>
+    );
+  }
+  return incompatible ? (
+    <span className="pill stopped">
+      {t("plugins.dependencies.notInstalled")}
+    </span>
+  ) : (
+    <span className="pill crashed">{t("plugins.dependencies.missing")}</span>
   );
 }
 

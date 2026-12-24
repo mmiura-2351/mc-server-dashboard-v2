@@ -2366,6 +2366,53 @@ describe("ServerPluginsTab dependencies toggle active state (#1357)", () => {
   });
 });
 
+describe("ServerPluginsTab Dependencies list", () => {
+  it.each([
+    ["required", true, "required installed", "running"],
+    ["required", false, "required missing", "crashed"],
+    ["incompatible", true, "incompatible installed", "crashed"],
+    ["incompatible", false, "incompatible not installed", "stopped"],
+    ["embedded", false, "included ", null],
+  ])(
+    "shows a dependency of type %s, installed: %s",
+    async (type, installed, text, pill) => {
+      mockGets({ plugins: [], validation: EMPTY_VALIDATION });
+      mockApi.get.mockImplementation((url: string) =>
+        Promise.resolve(
+          url.includes("/dependencies")
+            ? {
+                dependencies: [
+                  {
+                    project_id: "P",
+                    version_id: null,
+                    dependency_type: type,
+                    project_title: "Other mod",
+                    project_slug: "other",
+                    installed,
+                  },
+                ],
+              }
+            : url.endsWith("/plugins/validate")
+              ? EMPTY_VALIDATION
+              : url.endsWith("/plugins/updates")
+                ? { updates: [] }
+                : { plugins: [plugin({ source: "modrinth" })] },
+        ),
+      );
+      renderTab();
+      fireEvent.click(
+        await screen.findByText("Dependencies", { selector: "button" }),
+      );
+
+      const row = (await screen.findByText("Other mod")).closest("li");
+      expect(row?.textContent).toBe(`Other mod ${text}`);
+      expect(row?.querySelector(".pill")?.className ?? null).toBe(
+        pill && `pill ${pill}`,
+      );
+    },
+  );
+});
+
 describe("ServerPluginsTab download button position (#1360)", () => {
   beforeEach(() => {
     vi.clearAllMocks();

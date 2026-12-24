@@ -966,6 +966,8 @@ export const ja: Record<TranslationKey, string> = {
   "files.error.goToContentTab": "{noun}タブへ移動",
   "files.error.tooLarge":
     "ファイルサイズが512 MiBのアップロード上限を超えています。",
+  "files.error.folderNotListed":
+    "アップロードしませんでした。このフォルダの内容がまだ読み込まれていないため、既存のファイルを置き換えるおそれがあります。内容が表示されてから、もう一度お試しください。",
   "files.error.notFound": "ファイルまたはディレクトリが見つかりません。",
   "files.error.fileTooLarge":
     "ファイルサイズが上限を超えています（アップロード: 512 MiB、編集: 4 MiB）。server.properties は、編集・アップロード・名前の変更・ロールバックのいずれでも、次回の起動時にポートと RCON の設定が書き込まれた後も 4 MiB 以内に収まる必要があります。",
@@ -2049,7 +2051,10 @@ export const ja: Record<TranslationKey, string> = {
   "plugins.dependencies.empty": "依存関係なし。",
   "plugins.dependencies.required": "必須",
   "plugins.dependencies.optional": "オプション",
+  "plugins.dependencies.incompatible": "非互換",
+  "plugins.dependencies.embedded": "同梱",
   "plugins.dependencies.installed": "インストール済み",
+  "plugins.dependencies.notInstalled": "なし",
   "plugins.dependencies.missing": "未インストール",
   "plugins.search.title": "Modrinthで検索",
   "plugins.search.placeholder": "プラグインやModを検索…",
