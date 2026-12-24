@@ -13,10 +13,7 @@ import { ToastProvider } from "../components/Toast.tsx";
 import { t } from "../i18n/index.ts";
 import { AdminUsersPage } from "./AdminUsersPage.tsx";
 
-// Admin Users page tests (#475). The api client is mocked and dispatched by
-// path; useCurrentUser is mocked so a test controls who "you" is (self-action
-// edges). Each lifecycle action asserts the exact request shape the platform-
-// admin routes declare (admin_users.py / schema.ts).
+// useCurrentUser is mocked so a test controls who "you" is.
 
 const mockApi = vi.hoisted(() => ({
   get: vi.fn(),
@@ -60,8 +57,7 @@ function listResponse(over: Record<string, unknown> = {}) {
   };
 }
 
-// A history probe: drives navigate(-1) so a test can simulate the Back button
-// against the in-memory router (#514 offset history).
+// Drives navigate(-1), so a test can press Back against the in-memory router.
 function BackProbe() {
   const navigate = useNavigate();
   return (
@@ -169,7 +165,6 @@ describe("AdminUsersPage", () => {
     );
 
     mockApi.get.mockClear();
-    // Simulate the browser Back button: it pops the pushed offset entry.
     fireEvent.click(screen.getByText("router-back"));
     await waitFor(() =>
       expect(mockApi.get).toHaveBeenCalledWith(
@@ -264,7 +259,6 @@ describe("AdminUsersPage", () => {
     renderPage();
     await screen.findByText("alice");
 
-    // Revoke is offered for self; deactivate/delete are not.
     fireEvent.click(
       screen.getByRole("button", { name: t("admin.users.revokeAdmin") }),
     );
@@ -272,7 +266,6 @@ describe("AdminUsersPage", () => {
       screen.queryByRole("button", { name: t("admin.users.deactivate") }),
     ).not.toBeInTheDocument();
 
-    // No PUT until the self-revoke confirm.
     expect(mockApi.put).not.toHaveBeenCalled();
     fireEvent.click(
       screen.getByRole("button", { name: t("admin.users.selfRevokeConfirm") }),
@@ -344,8 +337,6 @@ describe("AdminUsersPage", () => {
     });
     fireEvent.click(deactivate);
 
-    // The row's actions disable while the mutation is pending so a second click
-    // can't double-fire.
     await waitFor(() => {
       expect(deactivate).toBeDisabled();
     });
@@ -451,8 +442,8 @@ describe("AdminUsersPage", () => {
     },
   );
 
-  // A value past the request's max_length is refused as a structural 422
-  // (#4727). The field error is chosen by `type`, never the English `msg`.
+  // A value past the request's max_length is refused as a structural 422. The
+  // field error is chosen by `type`, never the English `msg`.
   it.each([
     ["username", "admin.users.usernameLabel"],
     ["email", "admin.users.emailLabel"],
@@ -557,8 +548,8 @@ describe("AdminUsersPage", () => {
   });
 
   it("shows a generic inline error when create fails without a mapped reason", async () => {
-    // A 500 / network failure carries no problem reason; the dialog must still
-    // surface feedback rather than sit silent.
+    // A 500 or a network failure carries no reason this form maps; the dialog
+    // must still say something.
     mockApi.post.mockRejectedValue(new Error("network down"));
     renderPage();
     await screen.findByText("alice");
@@ -585,7 +576,7 @@ describe("AdminUsersPage", () => {
   });
 
   // Password managers offer their generator on a create-user form's
-  // new-password field and save the result against its username field (#4094).
+  // new-password field and save the result against its username field.
   it("marks the create-user username and named new-password fields for password managers", async () => {
     renderPage();
     await screen.findByText("alice");
@@ -602,8 +593,8 @@ describe("AdminUsersPage", () => {
     expect(password).toHaveAttribute("autocomplete", "new-password");
   });
 
-  // A script's form.submit() fires no submit event, so a GET form would put
-  // the named credentials in the URL (#4180).
+  // A script's form.submit() fires no submit event, so a GET form would put the
+  // named credentials in the URL.
   it("posts the create-user form", async () => {
     renderPage();
     await screen.findByText("alice");

@@ -3,12 +3,12 @@
 # test-post-checkout.sh: self-contained unit tests for .githooks/post-checkout.
 #
 # Creates an isolated temporary git repo to simulate the primary checkout
-# (toplevel path does NOT contain .claude/worktrees/) and exercises the four
-# behaviours: worktree exemption, clean-tree auto-restore, dirty-tree refusal,
+# (toplevel path does NOT contain .claude/worktrees/) and exercises the
+# worktree exemption, clean-tree auto-restore, dirty-tree refusal,
 # MCSD_ALLOW_PRIMARY_BRANCH override, in-operation guard (rebase/bisect), and
 # staged-only / dirty-detached-HEAD edge cases.
 #
-# Exit code: 0 = all pass, non-zero = first failure (set -e).
+# Exit code: 0 = all pass, non-zero = at least one failure.
 set -euo pipefail
 
 # When invoked from inside a git hook (pre-push runs `make check` -> `make
@@ -30,7 +30,6 @@ fail=0
 ok()  { echo "  PASS: $1"; pass=$((pass + 1)); }
 fail_test() { echo "  FAIL: $1"; fail=$((fail + 1)); }
 
-# ---------------------------------------------------------------------------
 # Helper: create a throwaway git repo with a 'main' branch and one commit.
 # Prints the repo path.
 make_repo() {
@@ -68,10 +67,9 @@ run_hook_stderr() {
 	)
 }
 
-# ---------------------------------------------------------------------------
 echo "=== post-checkout tests ==="
 
-# --- 1. File checkout ($3 == 0) is always a no-op ---
+# File checkout ($3 == 0) is always a no-op.
 {
 	repo="$(make_repo)"
 	run_hook "$repo" "abc" "def" "0"
@@ -79,7 +77,7 @@ echo "=== post-checkout tests ==="
 	rm -rf "$repo"
 }
 
-# --- 2. Worktree path (.claude/worktrees/) is exempt ---
+# Worktree path (.claude/worktrees/) is exempt.
 {
 	# Simulate a worktree by placing the repo inside a path containing
 	# .claude/worktrees/ and then having git report that as the toplevel.
@@ -105,7 +103,7 @@ echo "=== post-checkout tests ==="
 	rm -rf "$base"
 }
 
-# --- 3. Primary checkout on main -- no action ---
+# Primary checkout on main -- no action.
 {
 	repo="$(make_repo)"
 	# HEAD is already on main; hook should be silent.
@@ -118,7 +116,7 @@ echo "=== post-checkout tests ==="
 	rm -rf "$repo"
 }
 
-# --- 4. Clean-tree auto-restore ---
+# Clean-tree auto-restore.
 {
 	repo="$(make_repo)"
 	main_sha="$(git -C "$repo" rev-parse HEAD)"
@@ -138,7 +136,7 @@ echo "=== post-checkout tests ==="
 	rm -rf "$repo"
 }
 
-# --- 5. Clean-tree auto-restore prints AUTO-RESTORE message ---
+# Clean-tree auto-restore prints AUTO-RESTORE message.
 {
 	repo="$(make_repo)"
 	main_sha="$(git -C "$repo" rev-parse HEAD)"
@@ -149,12 +147,10 @@ echo "=== post-checkout tests ==="
 		bash "$HOOK" "$main_sha" "$feature_sha" "1" 2>&1 >/dev/null
 	)"
 	# A here-string rather than a pipe, here and at the two banner assertions
-	# below: `grep -q` exits at its first match, so the `echo` feeding it can
-	# still be mid-write and take SIGPIPE, and `pipefail` (set above) turns that
-	# 141 into the pipeline's status -- the assertion then reports the banner
-	# missing BECAUSE it was found (#2447, #2465). What is matched is unchanged:
-	# `echo "$out"` and `<<< "$out"` both present "$out" plus one newline, and
-	# the pattern is a plain substring either way.
+	# below: `grep -q` exits at its first match, so an `echo` feeding it can still
+	# be mid-write and take SIGPIPE, and `pipefail` (set above) turns that 141 into
+	# the pipeline's status -- the assertion then reports the banner missing
+	# BECAUSE it was found.
 	if grep -q "AUTO-RESTORE" <<< "$out"; then
 		ok "clean tree: auto-restore message printed"
 	else
@@ -163,7 +159,7 @@ echo "=== post-checkout tests ==="
 	rm -rf "$repo"
 }
 
-# --- 6. Dirty working tree (unstaged): auto-restore refused, exits non-zero ---
+# Dirty working tree (unstaged): auto-restore refused, exits non-zero.
 {
 	repo="$(make_repo)"
 	main_sha="$(git -C "$repo" rev-parse HEAD)"
@@ -191,7 +187,7 @@ echo "=== post-checkout tests ==="
 	rm -rf "$repo"
 }
 
-# --- 7. Dirty tree: ERROR message printed ---
+# Dirty tree: ERROR message printed.
 {
 	repo="$(make_repo)"
 	main_sha="$(git -C "$repo" rev-parse HEAD)"
@@ -202,9 +198,6 @@ echo "=== post-checkout tests ==="
 		cd "$repo"
 		bash "$HOOK" "$main_sha" "$feature_sha" "1" 2>&1 >/dev/null || true
 	)"
-	# This is the case that flaked in #2344 -- red once with the ERROR banner
-	# visibly present in the very output the failure message printed. Measured
-	# on the real banner: 5 inversions in 20000, exit status 141.
 	if grep -q "ERROR" <<< "$out"; then
 		ok "dirty tree: ERROR message printed"
 	else
@@ -213,7 +206,7 @@ echo "=== post-checkout tests ==="
 	rm -rf "$repo"
 }
 
-# --- 8. MCSD_ALLOW_PRIMARY_BRANCH=1: skip restore, stay on branch ---
+# MCSD_ALLOW_PRIMARY_BRANCH=1: skip restore, stay on branch.
 {
 	repo="$(make_repo)"
 	main_sha="$(git -C "$repo" rev-parse HEAD)"
@@ -232,7 +225,7 @@ echo "=== post-checkout tests ==="
 	rm -rf "$repo"
 }
 
-# --- 9. MCSD_ALLOW_PRIMARY_BRANCH=1: NOTICE message printed ---
+# MCSD_ALLOW_PRIMARY_BRANCH=1: NOTICE message printed.
 {
 	repo="$(make_repo)"
 	main_sha="$(git -C "$repo" rev-parse HEAD)"
@@ -250,7 +243,7 @@ echo "=== post-checkout tests ==="
 	rm -rf "$repo"
 }
 
-# --- 10. Detached HEAD: auto-restored to main ---
+# Detached HEAD: auto-restored to main.
 {
 	repo="$(make_repo)"
 	main_sha="$(git -C "$repo" rev-parse HEAD)"
@@ -270,7 +263,7 @@ echo "=== post-checkout tests ==="
 	rm -rf "$repo"
 }
 
-# --- 11. In-operation guard: rebase-merge dir present → hook skips ---
+# In-operation guard: rebase-merge dir present → hook skips.
 {
 	repo="$(make_repo)"
 	main_sha="$(git -C "$repo" rev-parse HEAD)"
@@ -293,7 +286,7 @@ echo "=== post-checkout tests ==="
 	rm -rf "$repo"
 }
 
-# --- 12. In-operation guard: BISECT_LOG present → hook skips ---
+# In-operation guard: BISECT_LOG present → hook skips.
 {
 	repo="$(make_repo)"
 	main_sha="$(git -C "$repo" rev-parse HEAD)"
@@ -315,7 +308,7 @@ echo "=== post-checkout tests ==="
 	rm -rf "$repo"
 }
 
-# --- 13. Staged-only dirty tree: auto-restore refused ---
+# Staged-only dirty tree: auto-restore refused.
 {
 	repo="$(make_repo)"
 	main_sha="$(git -C "$repo" rev-parse HEAD)"
@@ -343,7 +336,7 @@ echo "=== post-checkout tests ==="
 	rm -rf "$repo"
 }
 
-# --- 14. Dirty detached HEAD: auto-restore refused ---
+# Dirty detached HEAD: auto-restore refused.
 {
 	repo="$(make_repo)"
 	main_sha="$(git -C "$repo" rev-parse HEAD)"
@@ -371,7 +364,6 @@ echo "=== post-checkout tests ==="
 	rm -rf "$repo"
 }
 
-# ---------------------------------------------------------------------------
 echo
 echo "Results: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

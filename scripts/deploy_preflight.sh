@@ -4,14 +4,15 @@
 #
 # The primary checkout is the deploy build source -- `docker compose` builds it
 # from compose.yaml + .env at the repo root (docs/dev/DEPLOYMENT.md Sections 4
-# and 9). Agent sessions have repeatedly left it off `main` (#432), so a rebuild
-# would silently ship a stray branch or detached HEAD. Run this before any
-# `docker compose up -d --build`; it refuses (exit 1) when the checkout is not on
-# `main` or on the detached HEAD a hotfix deploy leaves (below), when the
-# working tree is dirty, when the db-data volume holds a
-# PostgreSQL cluster older than the major the incoming revision deploys (#2133),
-# or when the filesystem holding the seaweedfs-data volume has less free space
-# than the minimum the incoming revision gives SeaweedFS (#4204).
+# and 9) -- so a rebuild from a checkout left off `main` would silently ship a
+# stray branch or detached HEAD. Run this before any `docker compose up -d
+# --build`; it refuses (exit 1) when the checkout is not on `main` or on the
+# detached HEAD a hotfix deploy leaves (below), when the working tree is dirty,
+# when the db-data volume holds a PostgreSQL cluster older than the major the
+# incoming revision deploys, or when the filesystem holding the seaweedfs-data
+# volume has less free space than the minimum the incoming revision gives
+# SeaweedFS. Once that store is known to be in use, a free space it cannot read is
+# refused too.
 #
 #   scripts/deploy_preflight.sh               # the incoming revision is origin/main
 #   scripts/deploy_preflight.sh <ref> <sha>   # the incoming revision is <sha>
@@ -92,7 +93,7 @@ fi
 # 18 (docker-library/postgres#1259): a :18 container aborts during entrypoint
 # init when the mounted volume still holds an older cluster. The data is left
 # intact, but `migrate` and `api` gate on `db` being healthy, so the whole stack
-# stays down until an operator migrates it (#2133). Refuse the deploy instead.
+# stays down until an operator migrates it. Refuse the deploy instead.
 #
 # The facts come from scripts/pg_cluster_lib.sh, shared with the migration this
 # refusal points at (scripts/pg_major_upgrade.sh) so the guard and the fix agree
@@ -167,8 +168,8 @@ store_unchecked() {
 }
 
 # SeaweedFS keeps every volume read-only while the filesystem holding its data
-# has less free space than -volume.minFreeSpace (#4149): snapshots, backups and
-# uploads fail until space is freed. Refuse an update into that state (#4204).
+# has less free space than -volume.minFreeSpace: snapshots, backups and uploads
+# fail until space is freed. Refuse an update into that state.
 #
 # The rule is SeaweedFS 4.55's own: free space is Bavail over Blocks of that
 # filesystem, and it is low when strictly less than the percentage
@@ -180,9 +181,9 @@ store_unchecked() {
 # What it reads before it knows whether the `object` profile is in use -- the
 # incoming revision, python3, the compose render -- is a loud skip, as in the
 # Postgres check: an fs host is never refused here, and python3 is not a
-# requirement of an update. Once the store is known to be in use, anything this cannot
-# determine REFUSES (the owner's decision on #4204).
-# MCSD_ALLOW_LOW_STORE_SPACE=1 is the explicit way past it.
+# requirement of an update. Once the store is known to be in use, anything this
+# cannot determine REFUSES. MCSD_ALLOW_LOW_STORE_SPACE=1 is the explicit way past
+# it.
 #
 # Returns 1 to refuse the deploy, 0 otherwise.
 check_store_free_space() {
@@ -260,9 +261,10 @@ print(value)
 	fi
 
 	# No volume yet = a fresh deployment, nothing to turn read-only. Listed, not
-	# inspected, so a daemon that cannot answer is not read as an absent volume
-	# (#2301); matched exactly, from a here-string rather than a pipe (#2447).
-	# `docker run -v` below would create a missing volume, so this comes first.
+	# inspected, so a daemon that cannot answer is not read as an absent volume;
+	# matched exactly, from a here-string rather than a pipe
+	# (scripts/test_shell_pipefail.sh). `docker run -v` below would create a
+	# missing volume, so this comes first.
 	if ! volumes="$(pg_docker docker volume ls --quiet 2>/dev/null)"; then
 		store_unchecked "could not ask Docker whether volume '${store_volume}' exists."
 		return 1

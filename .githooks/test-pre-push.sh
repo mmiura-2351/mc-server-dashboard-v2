@@ -52,10 +52,9 @@ push() {
 	make_calls="$(cat "$tmp/make.log" 2> /dev/null || true)"
 }
 
-# ---------------------------------------------------------------------------
 echo "=== pre-push tests ==="
 
-# --- 1. A push of only tags skips the gate; one with a branch runs it ---
+# A push of only tags skips the gate; one with a branch runs it.
 {
 	git -C "$tmp/repo" tag -a v0.1.0 -m "v0.1.0"
 	push v0.1.0
@@ -75,7 +74,6 @@ echo "=== pre-push tests ==="
 	fi
 }
 
-# ---------------------------------------------------------------------------
 echo
 echo "Results: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

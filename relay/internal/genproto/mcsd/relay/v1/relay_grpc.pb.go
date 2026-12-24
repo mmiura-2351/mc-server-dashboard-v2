@@ -41,33 +41,34 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// RelayService is the gRPC service the relay calls on the API. All three RPCs
-// are unary (RELAY.md Section 6): the relay has no persistent stream and no
-// command inbox; every call is relay-initiated.
+// RelayService is the gRPC service the relay calls on the API. Every RPC is
+// unary (RELAY.md Section 6): the relay has no persistent stream and no command
+// inbox; every call is relay-initiated.
 type RelayServiceClient interface {
-	// Register is called at relay startup and on reconnect. The API stores the
-	// relay's tunnel endpoint and CA for use in TunnelDial commands, and closes
-	// any game_session rows open but absent from the relay's active set
-	// (orphan healing after a relay crash). RELAY.md Section 6.
+	// Register is called at relay startup, periodically after that, and when the
+	// API connection recovers. The API stores the relay's tunnel endpoint and CA
+	// for use in TunnelDial commands, and closes any game_session rows open but
+	// absent from the relay's active set (orphan healing after a relay crash).
+	// RELAY.md Section 6.
 	Register(ctx context.Context, in *RegisterRequest, opts ...grpc.CallOption) (*RegisterResponse, error)
 	// ResolveJoin is the per-connection routing decision. The relay calls it
-	// once per incoming player connection after parsing the Minecraft handshake.
-	// The API returns a routing decision and, on a TUNNEL decision, dispatches
-	// a TunnelDial command to the assigned Worker as a side effect (Section 4).
-	// RELAY.md Sections 4 and 6.
+	// after parsing the Minecraft handshake, for a login and for a status ping
+	// its status cache cannot answer. The API returns a routing decision and, on
+	// a TUNNEL decision, dispatches a TunnelDial command to the assigned Worker
+	// as a side effect. RELAY.md Sections 4, 6 and 7.
 	ResolveJoin(ctx context.Context, in *ResolveJoinRequest, opts ...grpc.CallOption) (*ResolveJoinResponse, error)
 	// ReportSessions delivers batched session lifecycle events (SessionStart and
 	// SessionEnd). The API persists them as game_session rows; upsert-on-id
 	// makes retries after transient errors safe. RELAY.md Sections 6 and 8.
 	ReportSessions(ctx context.Context, in *ReportSessionsRequest, opts ...grpc.CallOption) (*ReportSessionsResponse, error)
 	// ValidateBedrockTunnel is called by the relay when it accepts a Worker's
-	// QUIC dial-out for a Bedrock tunnel (epic #1540, issue #1544). Unlike the
-	// per-player join token -- which the relay matches locally because it
-	// minted the waiter itself via its own ResolveJoin call -- the Bedrock
-	// tunnel is opened API-initiated at server-running time, so the relay has
-	// no prior waiter to match against and asks the API to confirm the token
-	// instead. This keeps the relay itself free of a persistent server list;
-	// its own state stays limited to in-flight tunnel connections.
+	// QUIC dial-out for a Bedrock tunnel. Unlike the per-player join token --
+	// which the relay matches locally because it minted the waiter itself via its
+	// own ResolveJoin call -- the Bedrock tunnel is opened API-initiated at
+	// server-running time, so the relay has no prior waiter to match against and
+	// asks the API to confirm the token instead. This keeps the relay itself free
+	// of a persistent server list; its own state stays limited to in-flight
+	// tunnel connections.
 	ValidateBedrockTunnel(ctx context.Context, in *ValidateBedrockTunnelRequest, opts ...grpc.CallOption) (*ValidateBedrockTunnelResponse, error)
 }
 
@@ -123,33 +124,34 @@ func (c *relayServiceClient) ValidateBedrockTunnel(ctx context.Context, in *Vali
 // All implementations must embed UnimplementedRelayServiceServer
 // for forward compatibility.
 //
-// RelayService is the gRPC service the relay calls on the API. All three RPCs
-// are unary (RELAY.md Section 6): the relay has no persistent stream and no
-// command inbox; every call is relay-initiated.
+// RelayService is the gRPC service the relay calls on the API. Every RPC is
+// unary (RELAY.md Section 6): the relay has no persistent stream and no command
+// inbox; every call is relay-initiated.
 type RelayServiceServer interface {
-	// Register is called at relay startup and on reconnect. The API stores the
-	// relay's tunnel endpoint and CA for use in TunnelDial commands, and closes
-	// any game_session rows open but absent from the relay's active set
-	// (orphan healing after a relay crash). RELAY.md Section 6.
+	// Register is called at relay startup, periodically after that, and when the
+	// API connection recovers. The API stores the relay's tunnel endpoint and CA
+	// for use in TunnelDial commands, and closes any game_session rows open but
+	// absent from the relay's active set (orphan healing after a relay crash).
+	// RELAY.md Section 6.
 	Register(context.Context, *RegisterRequest) (*RegisterResponse, error)
 	// ResolveJoin is the per-connection routing decision. The relay calls it
-	// once per incoming player connection after parsing the Minecraft handshake.
-	// The API returns a routing decision and, on a TUNNEL decision, dispatches
-	// a TunnelDial command to the assigned Worker as a side effect (Section 4).
-	// RELAY.md Sections 4 and 6.
+	// after parsing the Minecraft handshake, for a login and for a status ping
+	// its status cache cannot answer. The API returns a routing decision and, on
+	// a TUNNEL decision, dispatches a TunnelDial command to the assigned Worker
+	// as a side effect. RELAY.md Sections 4, 6 and 7.
 	ResolveJoin(context.Context, *ResolveJoinRequest) (*ResolveJoinResponse, error)
 	// ReportSessions delivers batched session lifecycle events (SessionStart and
 	// SessionEnd). The API persists them as game_session rows; upsert-on-id
 	// makes retries after transient errors safe. RELAY.md Sections 6 and 8.
 	ReportSessions(context.Context, *ReportSessionsRequest) (*ReportSessionsResponse, error)
 	// ValidateBedrockTunnel is called by the relay when it accepts a Worker's
-	// QUIC dial-out for a Bedrock tunnel (epic #1540, issue #1544). Unlike the
-	// per-player join token -- which the relay matches locally because it
-	// minted the waiter itself via its own ResolveJoin call -- the Bedrock
-	// tunnel is opened API-initiated at server-running time, so the relay has
-	// no prior waiter to match against and asks the API to confirm the token
-	// instead. This keeps the relay itself free of a persistent server list;
-	// its own state stays limited to in-flight tunnel connections.
+	// QUIC dial-out for a Bedrock tunnel. Unlike the per-player join token --
+	// which the relay matches locally because it minted the waiter itself via its
+	// own ResolveJoin call -- the Bedrock tunnel is opened API-initiated at
+	// server-running time, so the relay has no prior waiter to match against and
+	// asks the API to confirm the token instead. This keeps the relay itself free
+	// of a persistent server list; its own state stays limited to in-flight
+	// tunnel connections.
 	ValidateBedrockTunnel(context.Context, *ValidateBedrockTunnelRequest) (*ValidateBedrockTunnelResponse, error)
 	mustEmbedUnimplementedRelayServiceServer()
 }

@@ -1,4 +1,4 @@
-"""An API start gives each Worker a full grace to re-register (issue #3916).
+"""An API start gives each Worker a full grace to re-register.
 
 The reconciler's first tick runs as the API starts, before any Worker has
 registered with the new process. These drive the real app against a real
