@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { t } from "../i18n/index.ts";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
 
-// Throws on render so the boundary catches it.
 function Bomb(): never {
   throw new Error("boom");
 }

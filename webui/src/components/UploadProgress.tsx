@@ -1,16 +1,16 @@
 import { humanizeBytes } from "../format.ts";
 import { t } from "../i18n/index.ts";
 
-// Shared upload progress bar (issue #1207): a percentage-filled bar plus the
-// transferred / total bytes and elapsed time, driven by `useUploadProgress`.
-// Used by every upload site (resource packs, backups, files, plugins, server
-// import, server from a modpack) so the feedback is identical everywhere.
+// Shared upload progress bar: a percentage-filled bar plus the transferred /
+// total bytes and elapsed time, driven by `useUploadProgress`. Used by every
+// upload site (resource packs, backups, files, plugins, server import, server
+// from a modpack) so the feedback is identical everywhere.
 interface UploadProgressProps {
   loaded: number;
   total: number;
   percent: number;
   elapsedMs: number;
-  /** When provided, a cancel button is rendered (issue #1780). */
+  /** When provided, a cancel button is rendered. */
   onCancel?: () => void;
 }
 
