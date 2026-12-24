@@ -1517,6 +1517,13 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   move, and the bulk delete and move. A change to another file leaves the
   open file and its draft alone (#4490, #4492). What each of them took also
   leaves the selection, so the toolbar stops counting it (#5308).
+- When an upload, a drop, a paste or "Extract here" replaces the open file, the
+  viewer drops the text it held and reads the file again. An extract counts as
+  replacing every file in its folder and below it. A draft stays while the
+  file is read, and if its content changed the tab asks whether to discard the
+  draft: Discard shows the new content, Cancel keeps the draft in the editor,
+  also when the new content is not text, and a Save then writes it over the new
+  content (#5460).
 - "Move to…" and the bulk move take the destination as a path from the
   server's top-level folder, with or without a leading `/`. A `/` alone is that
   folder, and both dialogs say so under the field (#5462).
