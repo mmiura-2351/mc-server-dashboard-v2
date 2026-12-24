@@ -6616,6 +6616,58 @@ describe("ServerFilesTab overwrite confirmation", () => {
     ).toBeInTheDocument();
   });
 
+  // Type a draft, start an upload of its file, ask to close the file, and let
+  // the upload end.
+  async function askToCloseDuringUpload() {
+    const { editor, queryClient } = await openReadme();
+    const store = mockPostFormWithProgress.getMockImplementation();
+    let finish = () => {};
+    mockPostFormWithProgress.mockImplementation(async () => {
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      await store?.();
+    });
+    fireEvent.change(editor, { target: { value: "DRAFT" } });
+    await pickReadme();
+    await waitFor(() => expect(mockPostFormWithProgress).toHaveBeenCalled());
+    fireEvent.click(screen.getByLabelText(t("files.closeViewer")));
+    await screen.findByText(t("files.unsaved.title"));
+    finish();
+    // The file is read again.
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryData(["files", "content", CID, SID, "readme.txt"]),
+      ).toMatchObject({ content_base64: encodeUtf8Base64("new") }),
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+    expect(screen.getAllByText(t("files.unsaved.title"))).toHaveLength(1);
+  }
+
+  it("closes the file on Discard though it was replaced meanwhile (#5528)", async () => {
+    await askToCloseDuringUpload();
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.unsaved.discard") }),
+    );
+
+    await waitFor(() =>
+      expect(document.querySelector(".file-viewer")).toBeNull(),
+    );
+    expect(screen.queryByText(t("files.unsaved.title"))).toBeNull();
+  });
+
+  it("asks about the replaced file once the user keeps it open (#5528)", async () => {
+    await askToCloseDuringUpload();
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    const save = screen.getByRole("button", { name: t("files.save") });
+    expect(save).toBeDisabled();
+
+    await screen.findByText(t("files.unsaved.title"));
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    expect(save).toBeEnabled();
+    expect(screen.queryByText(t("files.unsaved.title"))).toBeNull();
+  });
+
   it("does not ask about a draft written on the dropped content (#5485)", async () => {
     const { queryClient } = await openReadme();
     const finish = await dropTwo();

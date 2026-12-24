@@ -412,9 +412,14 @@ export function ServerFilesTab({
     | { type: "close" }
     | { type: "back" }
     | { type: "forward" }
-    | { type: "reread"; path: string }
     | null;
   const pendingActionRef = useRef<PendingAction>(null);
+  // The open file, once its content changed under its draft, until the user
+  // says whether to discard the draft. It is asked while no other question is
+  // open, and Save waits for the answer.
+  const [changedUnderDraft, setChangedUnderDraft] = useState<string | null>(
+    null,
+  );
   const hasDraftRef = useRef(false);
   hasDraftRef.current = hasDraft;
   // The content (base64) the open file's draft was written on, or that the user
@@ -513,25 +518,30 @@ export function ServerFilesTab({
       case "close":
         navigate({ dir: navRef.current.dir, openFile: null });
         break;
-      case "reread":
-        queryClient.resetQueries({
-          queryKey: fileContentKey(communityId, server.id, pending.path),
-        });
-        setViewerNumber((number) => number + 1);
-        break;
     }
-  }, [navigate, goBack, goForward, queryClient, communityId, server.id]);
+  }, [navigate, goBack, goForward]);
 
   const cancelDiscard = useCallback(() => {
     setDiscardConfirmOpen(false);
-    const pending = pendingActionRef.current;
     pendingActionRef.current = null;
-    if (pending?.type === "reread") {
-      draftBaseRef.current = queryClient.getQueryData<FileContent>(
-        fileContentKey(communityId, server.id, pending.path),
-      )?.content_base64;
-    }
-  }, [queryClient, communityId, server.id]);
+  }, []);
+
+  // The answers to the question about a file changed under its draft: Discard
+  // shows the new content, and Cancel keeps the draft over it.
+  const discardOverChange = (path: string) => {
+    setChangedUnderDraft(null);
+    setHasDraft(false);
+    queryClient.resetQueries({
+      queryKey: fileContentKey(communityId, server.id, path),
+    });
+    setViewerNumber((number) => number + 1);
+  };
+  const keepOverChange = (path: string) => {
+    setChangedUnderDraft(null);
+    draftBaseRef.current = queryClient.getQueryData<FileContent>(
+      fileContentKey(communityId, server.id, path),
+    )?.content_base64;
+  };
 
   // A navigation that unmounts the tab, to another tab of the server or another
   // page, asks before it drops a draft. The tab's own changes of the URL keep
@@ -579,6 +589,7 @@ export function ServerFilesTab({
     if (prevOpenFileRef.current !== openFile) {
       prevOpenFileRef.current = openFile;
       setHasDraft(false);
+      setChangedUnderDraft(null);
     }
   }, [openFile]);
 
@@ -692,8 +703,7 @@ export function ServerFilesTab({
       const stillDrafted =
         hasDraftRef.current && navRef.current.openFile === path;
       if (unchanged || !stillDrafted) return;
-      pendingActionRef.current = { type: "reread", path };
-      setDiscardConfirmOpen(true);
+      setChangedUnderDraft(path);
     },
     [queryClient, communityId, server.id],
   );
@@ -1745,7 +1755,9 @@ export function ServerFilesTab({
               onChangeError={onChangeError}
               onDraftChange={setHasDraft}
               draftBaseRef={draftBaseRef}
-              checking={!holdChecked || writeChecks > 0}
+              checking={
+                !holdChecked || writeChecks > 0 || changedUnderDraft !== null
+              }
             />
           </div>
         )}
@@ -1826,6 +1838,19 @@ export function ServerFilesTab({
           cancelDiscard();
         }}
       />
+      {changedUnderDraft !== null &&
+        !discardConfirmOpen &&
+        blocker.state !== "blocked" &&
+        overwritePrompt === null && (
+          <SimpleConfirmDialog
+            open
+            title={t("files.unsaved.title")}
+            body={t("files.unsaved.body")}
+            confirmLabel={t("files.unsaved.discard")}
+            onConfirm={() => discardOverChange(changedUnderDraft)}
+            onClose={() => keepOverChange(changedUnderDraft)}
+          />
+        )}
       {overwritePrompt !== null && (
         <OverwriteConfirmDialog
           fileName={overwritePrompt.fileName}
