@@ -3643,8 +3643,8 @@ describe("ServerDetailPage settings memory limit", () => {
     await screen.findByText("survival");
     openSettings();
 
-    // Wait for /api/meta to land before entering the value, so it is validated
-    // against the ceiling that answers, not the pre-meta fallback.
+    // Wait for /api/meta to land, so the default ceiling is the one an answer
+    // with no operator maximum leaves in place.
     await waitFor(() =>
       expect(queryClient.getQueryData(["meta"])).toBeDefined(),
     );
