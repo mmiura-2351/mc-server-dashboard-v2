@@ -52,10 +52,17 @@ fi
 
 # A rebase with the apply backend checks out its new base before it creates
 # rebase-apply/. git writes the reflog entry of a checkout before it runs this
-# hook, so HEAD's newest entry is this checkout's: "<action> (start): checkout
-# <base>" for a rebase, and "checkout: moving from ..." for a plain checkout.
+# hook: "<action> (start): checkout <base>" for a rebase, and "checkout: moving
+# from ..." for a plain checkout. A checkout that leaves HEAD as it is writes
+# none, and the newest entry can then be that of an earlier rebase. So the entry
+# counts only if it is this checkout's: it moved HEAD from $1. (It moved it to
+# $2 in any case, as HEAD is there.)
 case "$(git reflog -1 --format=%gs HEAD 2>/dev/null || true)" in
-	*" (start): checkout "*) exit 0 ;;
+	*" (start): checkout "*)
+		if [ "$(git rev-parse --verify --quiet 'HEAD@{1}' || true)" = "${1:-}" ]; then
+			exit 0
+		fi
+		;;
 esac
 
 # Colour helpers (only when stderr is a terminal).
