@@ -1,4 +1,4 @@
-"""Every destructive GC and sweep the app runs is gated on the owner marker (#3870).
+"""Every destructive GC and sweep the app runs is gated on the owner marker.
 
 These drive the real ``create_app`` lifespan on the object backend, over the
 in-memory S3 stub, with the control plane on so every GC is wired: the startup
@@ -7,15 +7,14 @@ GC and the resource-pack GC. The app suite's default stand-in for the marker
 (``tests/conftest.py``) is replaced with the real one, and the database's
 installation id is fixed.
 
-With a marker naming another installation, none of them deletes anything. With
-no marker, the app writes one naming its own installation and the startup sweep
-runs, but only on evidence that the store is this database's (issue #3886): an
-empty store, or one whose communities and resource packs are rows of the
-database. A probe database with a community of its own, on a store that holds
-another community, does not claim it, and every pass refuses. On the default fs
-backend, a marker file at the root naming another installation blocks the
-startup and periodic sweeps the same way, and so does an unmarked root such a
-database does not claim.
+With a marker naming another installation, none of them deletes anything. With no
+marker, the app writes one naming its own installation and the startup sweep runs, but
+only on evidence that the store is this database's: an empty store, or one whose
+communities and resource packs are rows of the database. A probe database with a
+community of its own, on a store that holds another community, does not claim it, and
+every pass refuses. On the default fs backend, a marker file at the root naming another
+installation blocks the startup and periodic sweeps the same way, and so does an
+unmarked root such a database does not claim.
 """
 
 from __future__ import annotations
@@ -189,15 +188,12 @@ async def test_a_bucket_another_database_owns_blocks_every_gc_and_sweep(
         async with app.router.lifespan_context(app):
             await asyncio.sleep(0)
             assert isinstance(app.state.storage, ObjectStorage)
-            # The startup sweep ran and was refused.
             assert _survivors(store) == _EVERYTHING
-            # So is each periodic pass.
             await captured.loops["run_storage_sweep_loop"]()
             with pytest.raises(StoreNotOwnedError):
                 await captured.loops["run_jar_gc_loop"]()
             await captured.loops["run_plugin_cache_gc_loop"]()
             await captured.loops["run_resource_pack_gc_loop"]()
-            # And the manual JAR-pool GC.
             with pytest.raises(StoreNotOwnedError):
                 await dependencies.get_jar_pool_gc(_request(app))()
 
@@ -223,7 +219,6 @@ async def test_an_unmarked_bucket_is_claimed_and_swept(
     async with app.router.lifespan_context(app):
         await asyncio.sleep(0)
         assert json.loads(store.objects[OWNER_MARKER])["installation_id"] == str(_OURS)
-        # The startup sweep reclaimed the orphan staging and the old upload.
         assert _STAGED not in store.objects
         assert "upload-old" not in store.multipart_uploads
 
@@ -253,8 +248,8 @@ async def test_a_probe_database_leaves_a_bucket_of_another_community_unclaimed(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # A probe or dev stack with a database of its own, pointed at the live bucket
-    # (issue #3886): claiming it would make every live object an orphan.
+    # A probe or dev stack with a database of its own, pointed at the live bucket:
+    # claiming it would make every live object an orphan.
     _use_database(monkeypatch, _probe())
     _seed(store)
     app = create_app()
@@ -263,19 +258,15 @@ async def test_a_probe_database_leaves_a_bucket_of_another_community_unclaimed(
         async with app.router.lifespan_context(app):
             await asyncio.sleep(0)
             assert OWNER_MARKER not in store.objects
-            # The startup sweep ran and was refused.
             assert _survivors(store) == _EVERYTHING
-            # The claim logged one ERROR naming the store and the operator step.
             (startup_error,) = _claim_errors(caplog)
             assert "'mcsd'" in startup_error
             assert _CLAIM_COMMAND in startup_error
-            # Each periodic pass refuses too.
             await captured.loops["run_storage_sweep_loop"]()
             with pytest.raises(StoreNotOwnedError):
                 await captured.loops["run_jar_gc_loop"]()
             await captured.loops["run_plugin_cache_gc_loop"]()
             await captured.loops["run_resource_pack_gc_loop"]()
-            # And the manual JAR-pool GC.
             with pytest.raises(StoreNotOwnedError):
                 await dependencies.get_jar_pool_gc(_request(app))()
 
@@ -289,7 +280,7 @@ async def test_an_fs_root_another_database_owns_blocks_both_sweeps(
     captured: _Captured,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # The default backend: the marker is a file at the fs root (issue #3870).
+    # The marker is a file at the fs root.
     monkeypatch.setenv("MCD_API_STORAGE__BACKEND", "fs")
     monkeypatch.setenv("MCD_API_STORAGE__FS__ROOT", str(tmp_path))
     monkeypatch.setattr(

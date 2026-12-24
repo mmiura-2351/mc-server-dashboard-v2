@@ -1,4 +1,4 @@
-"""The argon2 mismatch report a refused correct password fails with (#3748).
+"""The argon2 mismatch report a refused correct password fails with.
 
 A correct password has intermittently failed to verify against a hash the same
 process had just produced. The report is what that failure carries, so each of
@@ -60,7 +60,7 @@ def test_a_refused_password_reports_every_section(
         password=_WRONG_PASSWORD, stored_hash=stored, produced_hash=stored
     )
 
-    # The report's own round trips are exposed to #3748, so it is the message.
+    # The report's own round trips can fail the same way, so it is the message.
     sections = _sections(report)
     assert list(sections) == [
         "stored hash",
@@ -204,7 +204,7 @@ def test_skipped_probes_say_why_in_every_probe_section() -> None:
 def test_unreadable_build_info_does_not_break_the_report(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # A report that raised would replace the failure it was meant to explain.
+    # A report that raised would replace the failure it explains.
     def unreadable() -> str:
         raise RuntimeError("metadata gone")
 
@@ -221,9 +221,9 @@ def test_unreadable_build_info_does_not_break_the_report(
 def test_the_host_section_reads_the_host_around_the_refused_call(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    # Whether the host was swapping, stalled or preempting the process when
-    # argon2 went wrong (#3748), read before the probes add their own load. The
-    # kernel's files are faked: not every kernel has pressure stall information.
+    # Whether the host was swapping, stalled or preempting the process when argon2 went
+    # wrong, read before the probes add their own load. The kernel's files are faked:
+    # not every kernel has pressure stall information.
     proc = tmp_path / "proc"
     (proc / "pressure").mkdir(parents=True)
     for kind, avg10 in (("cpu", "41.66"), ("memory", "0.00"), ("io", "12.50")):
@@ -277,7 +277,7 @@ def test_the_host_section_reads_the_host_around_the_refused_call(
 def test_unreadable_host_state_does_not_break_the_report(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    # A report that raised would replace the failure it was meant to explain.
+    # A report that raised would replace the failure it explains.
     def unreadable(who: int) -> resource.struct_rusage:
         raise OSError("getrusage gone")
 

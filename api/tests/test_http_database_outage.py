@@ -1,4 +1,4 @@
-"""A database outage answers 503 ``database_unavailable`` on every REST route (#4010).
+"""A database outage answers 503 ``database_unavailable`` on every REST route.
 
 The problem handler maps it once, for every route: an engine that refuses the
 connect, a server that is full, starting up or shutting down, and a connection
@@ -154,14 +154,14 @@ def _get_me(client: TestClient, error: Exception) -> tuple[int, object, str | No
             ),
             id="08003-invalidated",
         ),
-        # A connection the driver found closed: lost, as SQLAlchemy says.
+        # A connection the driver found closed.
         pytest.param(
             interface_error(
                 asyncpg.InterfaceError("connection is closed"), invalidated=True
             ),
             id="interface-invalidated",
         ),
-        # A statement that outlasted the engine's bound (issue #4042).
+        # A statement that outlasted the engine's bound.
         pytest.param(
             DatabaseTimeoutError("the database did not answer"),
             id="statement-timeout",
@@ -240,7 +240,7 @@ def test_a_timeout_that_is_not_the_databases_stays_a_500(
     client: TestClient, logs: pytest.LogCaptureFixture
 ) -> None:
     # A store's or a Worker's bare ``TimeoutError`` is not taken for a database
-    # outage: the engine's own arrives typed (issue #4042).
+    # outage: the engine's own arrives typed.
     assert _get_me(client, TimeoutError("the store did not answer")) == (
         500,
         _INTERNAL,
@@ -268,7 +268,6 @@ def test_an_outage_warns_at_most_every_30_seconds(
     clock[0] = 1030.0
     assert _get_me(client, full)[0] == 503
     assert len(_records(logs, logging.WARNING)) == 2
-    # Every one of them left its traceback at DEBUG.
     assert len(_records(logs, logging.DEBUG)) == 5
 
 
@@ -415,7 +414,7 @@ def test_each_app_engine_bounds_a_connect_the_server_never_answers(
     monkeypatch: pytest.MonkeyPatch, engine: str
 ) -> None:
     # A database host that stopped responding fails a connect at the configured
-    # bound (issue #4042), typed as the refused connect is.
+    # bound, typed as the refused connect is.
     with black_hole_database() as url:
         client = _bounded_client(monkeypatch, url, setting="connect_timeout_seconds")
         error, elapsed = _first_query_failure(client, engine)
@@ -430,7 +429,7 @@ def test_a_statement_the_database_never_answers_answers_503(
     monkeypatch: pytest.MonkeyPatch, logs: pytest.LogCaptureFixture
 ) -> None:
     # The app's own engine at its configured bound: what the driver really
-    # raises, typed on its way out (issue #4042).
+    # raises, typed on its way out.
     with silent_database() as url:
         client = _bounded_client(monkeypatch, url, setting="statement_timeout_seconds")
         app = client.app
@@ -458,8 +457,8 @@ def test_a_statement_the_database_never_answers_answers_503(
 def test_each_app_engine_bounds_a_query_the_server_never_answers(
     monkeypatch: pytest.MonkeyPatch, engine: str
 ) -> None:
-    # A connection gone silent fails its statement at the configured bound
-    # (issue #4042), as an outage.
+    # A connection gone silent fails its statement at the configured bound,
+    # as an outage.
     with silent_database() as url:
         client = _bounded_client(monkeypatch, url, setting="statement_timeout_seconds")
         error, elapsed = _first_query_failure(client, engine)
@@ -471,8 +470,8 @@ def test_each_app_engine_bounds_a_query_the_server_never_answers(
 def test_each_app_engine_bounds_its_wait_for_a_free_connection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The configured wait, not SQLAlchemy's 30 s (issue #4051). A wait that runs
-    # out answers 503 (tests/integration/test_pool_timeout.py).
+    # The configured wait, not SQLAlchemy's 30 s. A wait that runs out answers 503
+    # (tests/integration/test_pool_timeout.py).
     engines = RecordingEngines()
     monkeypatch.setattr("mc_server_dashboard_api.app.create_engine", engines)
     client = _bounded_client(

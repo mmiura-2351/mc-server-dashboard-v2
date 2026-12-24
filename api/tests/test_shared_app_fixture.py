@@ -1,4 +1,4 @@
-"""Regression guards for the session-shared app fixture (issue #1736).
+"""Tests for the session-shared app fixture.
 
 The endpoint suites reuse one ``create_app`` per xdist worker via ``shared_app``.
 These tests pin the wrapper's ``dependency_overrides`` lifecycle so one test's
@@ -20,12 +20,11 @@ def _marker() -> None:  # a stand-in dependency key to register as an override
 
 def test_shared_app_clears_overrides_on_entry_and_exit() -> None:
     # Drive the fixture generator directly over a scratch app so the clear is
-    # pinned on BOTH sides within one test. A symmetric cross-test pair cannot:
-    # the wrapper clears on entry, so under ``-n auto --dist worksteal`` (the api
-    # suite's mode) the two tests may split across workers and the second's
-    # entry-clear masks a dropped exit-clear regardless of order. A pre-seeded
-    # override stands in for a prior test's leftover fakes — entry must drop it,
-    # and the exit-clear must drop this test's own addition.
+    # pinned on BOTH sides within one test. A pair of tests cannot: the wrapper
+    # clears on entry, so the second test's entry-clear masks a dropped exit-clear,
+    # and under ``--dist worksteal`` the two may run on different workers. A
+    # pre-seeded override stands in for a prior test's leftover fakes: entry must
+    # drop it, and the exit-clear must drop this test's own addition.
     from tests.conftest import shared_app
 
     app = FastAPI()
@@ -36,8 +35,8 @@ def test_shared_app_clears_overrides_on_entry_and_exit() -> None:
     lifecycle = inspect.unwrap(shared_app)(app)
     entered = next(lifecycle)
     assert entered is app
-    # Entry replaces the override dict with a _BaselineOverrides containing only
-    # the no-op audit recorder (issue #1758); the prior test's leftover is gone.
+    # Entry replaces the override dict with a _BaselineOverrides holding only the
+    # baseline; the prior test's leftover is gone.
     assert _marker not in entered.dependency_overrides
     assert get_audit_recorder in entered.dependency_overrides
 
@@ -47,14 +46,14 @@ def test_shared_app_clears_overrides_on_entry_and_exit() -> None:
 
 
 def test_shared_app_baseline_survives_clear() -> None:
-    """The no-op audit recorder baseline re-applies after .clear() (#1758)."""
+    """The baseline, seen by its no-op audit recorder, re-applies after ``.clear()``."""
     from tests.conftest import shared_app
 
     app = FastAPI()
     lifecycle = inspect.unwrap(shared_app)(app)
     entered = next(lifecycle)
 
-    # Simulate what an endpoint test's _app() helper does.
+    # As an endpoint test's _app() helper does.
     entered.dependency_overrides.clear()
     assert get_audit_recorder in entered.dependency_overrides
 

@@ -1,4 +1,4 @@
-"""A graceful API restart keeps a crashed server crashed (issue #3885).
+"""A graceful API restart keeps a crashed server crashed.
 
 Shutting the API down ends every Worker session, and each session's teardown
 runs the disconnect's bulk observed-state write, which the shutdown waits for

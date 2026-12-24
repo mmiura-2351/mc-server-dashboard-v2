@@ -249,10 +249,9 @@ async def test_an_unreachable_database_raises_a_transient_error() -> None:
 async def test_the_connect_hook_types_an_outage_alone(
     monkeypatch: pytest.MonkeyPatch, error: Exception, outage: bool
 ) -> None:
-    # The hook raises an outage at connect as DatabaseConnectError, caused by
-    # the driver's error, and any other failure as it was. A
-    # server's refusal reaches it as the dialect's bare error, so it reads the
-    # SQLSTATE there.
+    # The hook raises an outage at connect as DatabaseConnectError, caused by the
+    # driver's error, and any other failure as it was. A server's refusal reaches it as
+    # the dialect's bare error, so it reads the SQLSTATE there.
     engine = create_engine("postgresql+asyncpg://u:p@127.0.0.1:5/none")
     translate_connect_outages(engine)
 

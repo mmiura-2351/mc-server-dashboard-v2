@@ -198,7 +198,7 @@ class ControlSettings(_Section):
     # Separate, generous deadline for a SNAPSHOT dispatch, which must span a full
     # working-set upload (minutes for a large world). A stop holds the assignment
     # until its final snapshot settles. A dispatch that times out sooner keeps the
-    # hold until the late answer arrives.
+    # hold until the late answer or the reconciler's stale-stop arm.
     snapshot_timeout_seconds: int = 600
     # Separate, generous deadline for the STOP command's worker round-trip: a
     # graceful stop saves the world and then escalates (RCON stop, SIGTERM,

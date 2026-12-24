@@ -1,4 +1,4 @@
-"""The OpenAPI document declares what a binary download answers (issue #4757).
+"""The OpenAPI document declares what a binary download answers.
 
 These routes stream bytes, not JSON, so each one's 200 names the media type it
 sends, as a string of that media type, and no ``application/json``. The HEAD
