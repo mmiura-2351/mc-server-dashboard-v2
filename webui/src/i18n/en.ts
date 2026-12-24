@@ -234,6 +234,8 @@ export const en = {
   "dashboard.subtitle": "Servers in this community.",
   "dashboard.loading": "Loading servers…",
   "dashboard.loadError": "Could not load servers. Try refreshing.",
+  "dashboard.noRead":
+    "You do not have permission to view this community's servers.",
   "dashboard.empty": "No servers yet.",
   "dashboard.emptyHint": "Create your first server to get started.",
   "dashboard.createServer": "Create server",
@@ -2595,6 +2597,9 @@ export const en = {
   "plugins.resolve.satisfiedItem": "{dependency}",
   "plugins.resolve.needsEnableHeading": "Installed but disabled",
   "plugins.resolve.needsEnableItem": "{plugin} — enable it in the list.",
+  "plugins.resolve.needsServerSideHeading": "Installed for the client only",
+  "plugins.resolve.needsServerSideItem":
+    "{plugin} — set Runs on to Server or Both in the list.",
   "plugins.resolve.conflictsHeading": "Blocked by conflicts",
   "plugins.resolve.conflictItem":
     "{dependency} cannot be installed — it conflicts with another {noun}.",

@@ -1,9 +1,11 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { useEffect } from "react";
 import { useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAccessToken } from "../auth/tokenStore.ts";
 import { initLanguage, t } from "../i18n/index.ts";
 import { ja } from "../i18n/ja.ts";
+import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
 import { LANDING_PATH } from "../routes.ts";
 import { renderApp } from "../test/render.tsx";
 
@@ -51,6 +53,17 @@ function renderAt(path: string) {
 function LocationProbe() {
   const { pathname } = useLocation();
   return <span data-testid="url">{pathname}</span>;
+}
+
+// Reports the path and the active community of each commit that changes either.
+function CommitProbe({ onCommit }: { onCommit: (commit: string) => void }) {
+  const { pathname } = useLocation();
+  const { communityId } = useActiveCommunity();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `onCommit` is a new function on each render
+  useEffect(() => {
+    onCommit(`${pathname} ${communityId}`);
+  }, [pathname, communityId]);
+  return null;
 }
 
 beforeEach(() => {
@@ -114,6 +127,40 @@ describe("AppShell community switcher", () => {
       expect((switcher as HTMLSelectElement).value).toBe("beta"),
     );
     expect(dashboardLink()).toHaveAttribute("href", "/communities/beta");
+  });
+
+  it("changes the active community in the same commit as the URL (#5493)", async () => {
+    signedInWith([ALPHA, BETA]);
+    const commits: string[] = [];
+    renderApp({
+      path: "/account",
+      extras: <CommitProbe onCommit={(commit) => commits.push(commit)} />,
+    });
+    const switcher = await screen.findByRole("combobox", {
+      name: t("shell.switchCommunity"),
+    });
+
+    fireEvent.change(switcher, { target: { value: "beta" } });
+    await waitFor(() => expect(switcher).toHaveValue("beta"));
+
+    expect(commits).toEqual([
+      "/account null",
+      "/account alpha",
+      "/communities/beta beta",
+    ]);
+  });
+
+  it("a deep link requests no other community's permissions (#5493)", async () => {
+    signedInWith([ALPHA, BETA]);
+
+    renderAt("/communities/beta");
+
+    const permissionReads = () =>
+      fetchMock.mock.calls
+        .map(([input]) => String(input))
+        .filter((url) => url.endsWith("/me/permissions"));
+    await waitFor(() => expect(permissionReads()).not.toHaveLength(0));
+    expect(permissionReads()).toEqual(["/api/communities/beta/me/permissions"]);
   });
 
   it("a deep link to a non-member community renders not-found, not another community (#784)", async () => {
