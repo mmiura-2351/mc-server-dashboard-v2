@@ -45,14 +45,17 @@ Transitive closure (:func:`resolve_closure`):
 from __future__ import annotations
 
 import logging
+import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cmp_to_key
 from typing import Literal
 
 from mc_server_dashboard_api.servers.application.catalog import InstallFromCatalog
 from mc_server_dashboard_api.servers.application.catalog_deps import (
+    MAX_VERSION_CHARS,
     ProvidedSet,
+    add_copy,
     catalog_dep_slugs,
     has_catalog_project,
     incompatible_catalog_deps,
@@ -598,10 +601,10 @@ def _only_disabled_provide(provided: ProvidedSet, dep: _FrontierDep) -> bool:
     return installed and not loaded
 
 
-def _conflict_edges(plugins: list[ServerPlugin]) -> list[tuple[str, str]]:
-    """``(declaring_id, target_id)`` pairs for every ``conflict`` dep edge."""
+def _conflict_edges(plugins: list[ServerPlugin]) -> list[tuple[str, str, str]]:
+    """``(declaring_id, target_id, version_range)`` for every ``conflict`` dep edge."""
 
-    edges: list[tuple[str, str]] = []
+    edges: list[tuple[str, str, str]] = []
     for plugin in plugins:
         if not plugin.mod_identifier:
             continue
@@ -610,7 +613,9 @@ def _conflict_edges(plugins: list[ServerPlugin]) -> list[tuple[str, str]]:
                 continue
             target = dep.get("mod_identifier")
             if isinstance(target, str):
-                edges.append((plugin.mod_identifier, target))
+                raw_range = dep.get("version_range")
+                break_range = raw_range if isinstance(raw_range, str) else ""
+                edges.append((plugin.mod_identifier, target, break_range))
     return edges
 
 
@@ -797,6 +802,8 @@ async def resolve_closure(
         entries,
         plugins=plugins,
         provided=provided,
+        range_loader=range_loader,
+        mc_version=mc_version,
         requirers=requirers,
         import_incompatible_edges=import_incompatible_edges,
     )
@@ -856,6 +863,8 @@ def _block_and_prune(
     *,
     plugins: list[ServerPlugin],
     provided: ProvidedSet,
+    range_loader: str,
+    mc_version: str,
     requirers: dict[tuple[DependencyKind, str], set[str | None]],
     import_incompatible_edges: list[tuple[str, str]],
 ) -> list[ResolutionEntry]:
@@ -865,7 +874,10 @@ def _block_and_prune(
 
     * **Conflict** -- the mod it would add either declares a manifest ``conflict``
       edge against an id present/added, or is itself the target of such an edge
-      from another present/added plugin; or it sits on a Modrinth catalog
+      from another present/added plugin, judged by the edge's version range as the
+      validator judges it (:meth:`ProvidedSet.breaks`), or whatever the range when
+      an import's version cannot be read from its catalog label
+      (:func:`_label_version`); or it sits on a Modrinth catalog
       ``incompatible`` edge (keyed by ``project_id``) whose other endpoint is
       present/being-imported.
     * **Orphan-of-blocked** -- it exists in the closure *only* because a blocked
@@ -889,11 +901,13 @@ def _block_and_prune(
     blocked: set[int] = set()
     conflicting: set[int] = set()
     while True:
-        present_ids = _present_ids(entries, installed_ids, blocked)
-        edges = list(installed_conflict_edges)
-        broken_ids = {target for _d, target in edges if target in present_ids}
-        breaking_ids = {decl for decl, target in edges if target in present_ids}
-        conflict_ids = broken_ids | breaking_ids
+        present, unread_ids = _present_set(entries, provided, blocked, mc_version)
+        conflict_ids = {
+            mod_id
+            for decl, target, break_range in installed_conflict_edges
+            if target in unread_ids or present.breaks(target, break_range, range_loader)
+            for mod_id in (decl, target)
+        }
 
         present_project_ids = _present_project_ids(
             entries, installed_project_ids_present, blocked
@@ -980,21 +994,68 @@ def _incompatible_project_ids(
     return conflicting
 
 
-def _present_ids(
-    entries: list[ResolutionEntry],
-    installed_ids: set[str],
-    blocked: set[int],
-) -> set[str]:
-    """Every id present if the plan applies, excluding the blocked entries."""
+#: A catalog label that is a version: a dotted number, with or without ``+build``.
+_VERSION_LABEL = re.compile(r"([0-9]+(?:\.[0-9]+)+)(?:\+.*)?")
 
-    present_ids: set[str] = set(installed_ids)
+
+def _label_version(label: str, mc_version: str) -> str | None:
+    """The version a catalog ``version_number`` states, or ``None`` if unsure.
+
+    The jar's own version is not known before apply downloads it. A label may put a
+    Minecraft version or a loader name around it (``1.20.4-0.5.0``,
+    ``3.0.0-fabric``), and a pre-release is written as such a suffix is, so only a
+    plain number is read, and not one of the server's own Minecraft minor.
+    """
+
+    match = _VERSION_LABEL.fullmatch(label)
+    if match is None or len(label) > MAX_VERSION_CHARS:
+        return None
+    version = match[1]
+    if version.split(".")[:2] == mc_version.split(".")[:2]:
+        return None
+    return version
+
+
+def _present_set(
+    entries: list[ResolutionEntry],
+    provided: ProvidedSet,
+    blocked: set[int],
+    mc_version: str,
+) -> tuple[ProvidedSet, set[str]]:
+    """``provided`` with a copy of each import that is not blocked.
+
+    Apply installs one version of a project, the first it meets, and refuses any
+    other, so each entry for a project counts at that version. Also returns the ids
+    of the imports whose version is not known (:func:`_label_version`).
+    """
+
+    versions = {
+        mod_id: None if known is None else dict.fromkeys(known)
+        for mod_id, known in provided.versions.items()
+    }
+    unread_ids: set[str] = set()
+    installs: dict[str, WillImport] = {}
     for idx, entry in enumerate(entries):
         if idx in blocked:
             continue
         if entry.status == "needs_import" and entry.will_import is not None:
-            present_ids.add(entry.will_import.slug)
-            present_ids.add(entry.dep_identifier)
-    return present_ids
+            install = installs.setdefault(
+                entry.will_import.project_id, entry.will_import
+            )
+            version = _label_version(install.version_number, mc_version)
+            for mod_id in {install.slug, entry.dep_identifier}:
+                if version is None:
+                    unread_ids.add(mod_id)
+                else:
+                    add_copy(versions, mod_id, [version])
+    present = replace(
+        provided,
+        versions={
+            mod_id: None if known is None else tuple(known)
+            for mod_id, known in versions.items()
+        },
+    )
+    return present, unread_ids
 
 
 def _entry_added_id(entry: ResolutionEntry) -> str | None:

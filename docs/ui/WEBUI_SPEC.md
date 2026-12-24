@@ -1003,6 +1003,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - Quick actions on card: start / stop / restart (permission-scoped). Several
   rows can fail at once, so each action's toast names its server (7.4).
 - Empty state → CTA to the create wizard.
+- A member without `server:read`, whom the API refuses the list (403), sees
+  "You do not have permission to view this community's servers." in its place
+  (#5469).
 
 ### 6.3 Server create wizard
 1. **Type & version** — type cards from `GET /versions`; version dropdown
@@ -1509,14 +1512,20 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   the server starts to run, and when it is at rest with no Worker assigned.
   Until a stop's release the stored copy is the one from before the run, so
   this read waits for the release. An unsaved draft stays in the editor (#5461).
+- While a stop holds the server, the tab reads no file or folder. It keeps what
+  it read during the run, and in place of anything else it says "This can be
+  read once the server is released." Leaving the tab and opening it again during
+  the hold drops what it kept. A draft over a dropped text is hidden until the
+  release. At the release, if the content of a file with a draft changed, the
+  tab asks whether to discard the draft, as after an upload that replaced the
+  file (#5482).
 - While a server at rest still has a Worker assigned (6.4), the tab shows the
   release reason in place of that notice, and every write is held: the
   editor's Save and the rollback confirm show disabled with the reason, the
   viewer's Delete and the bulk delete and move are disabled with it as their
   tooltip, and the context menu, the drop zone and the Delete / F2 / paste
-  keys offer no edit. The reads stay: browsing, opening, the downloads, Copy
-  and the history. A draft typed while held is kept for the save once the
-  release frame frees it.
+  keys offer no edit. The downloads, the search, Copy and the history stay. A
+  draft typed while held is kept for the save once the release frame frees it.
 - Every delete, rename or move closes the open file only when it is among the
   targets or inside a target directory, and asks first when the file has
   unsaved changes, as other navigation does: the context menu's delete,
@@ -1524,6 +1533,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   move, and the bulk delete and move. A change to another file leaves the
   open file and its draft alone (#4490, #4492). What each of them took also
   leaves the selection, so the toolbar stops counting it (#5308).
+- Leaving the Files tab with an unsaved draft asks in the same way, for
+  another tab of the server, any link or the community switcher, and the
+  browser's Back and Forward. Cancel stays on the tab with the draft. A session
+  that ends goes to the login page unasked (#5463).
 - When an upload, a drop, a paste or "Extract here" replaces the open file, the
   viewer drops the text it held and reads the file again. An extract counts as
   replacing every file in its folder and below it. A draft stays while the
@@ -1533,7 +1546,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   content (#5460).
 - "Move to…" and the bulk move take the destination as a path from the
   server's top-level folder, with or without a leading `/`. A `/` alone is that
-  folder, and both dialogs say so under the field (#5462).
+  folder, and both dialogs say so under the field (#5462). An item already in
+  the destination stays there and is not reported as moved, and the open file
+  stays open (#5484).
 - Every dialog acts on what it was opened for. A delete, rename or move holds
   its paths from the click or key that opened it, the selection's included,
   and New folder and an upload's overwrite prompt hold their folder, so a

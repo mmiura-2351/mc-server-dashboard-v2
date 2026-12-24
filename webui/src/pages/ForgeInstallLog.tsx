@@ -108,7 +108,9 @@ function InstallLogPanel({
   loader: string;
 }) {
   const query = useQuery({
-    queryKey: ["files", "content", communityId, serverId, INSTALL_LOG_PATH],
+    // Not the Files tab's key: while a stop holds the server, that tab reads no
+    // file and drops what it holds from before the run.
+    queryKey: ["files", "install-log", communityId, serverId],
     queryFn: ({ signal }) =>
       api.get(
         `${apiPath(
