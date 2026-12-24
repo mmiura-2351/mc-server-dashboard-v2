@@ -4180,6 +4180,11 @@ class MockDataTransfer {
     return this._items.map((i) => i.file);
   }
 
+  // Files from the computer carry no data of the tab's own move drag.
+  getData() {
+    return "";
+  }
+
   /** Simulate browser clearing DataTransfer after sync handler completes. */
   seal() {
     this._sealed = true;
@@ -4223,6 +4228,28 @@ describe("ServerFilesTab drag-and-drop upload", () => {
     const [url, form] = mockPostFormWithProgress.mock.calls[0];
     expect(url).toBe(`${FILES_BASE}/upload?path=&extract=false`);
     expect((form as FormData).get("file")).toBe(file);
+  });
+
+  it("uploads a file dropped on a folder's row to the folder on screen, and closes the overlay (#5593)", async () => {
+    routeGet({
+      detail: server(),
+      list: listing([{ name: "world", kind: "directory" }]),
+    });
+    mockPostFormWithProgress.mockResolvedValue(undefined);
+    renderPage();
+    await openFiles();
+    const row = await screen.findByText("world");
+
+    const file = new File(["hello"], "readme.txt");
+    fireEvent.dragEnter(row, { dataTransfer: dataTransfer([file]) });
+    expect(screen.getByText(t("files.dropZone"))).toBeInTheDocument();
+    fireEvent.drop(row, { dataTransfer: dataTransfer([file]) });
+
+    expect(screen.queryByText(t("files.dropZone"))).toBeNull();
+    await waitFor(() => expect(mockPostFormWithProgress).toHaveBeenCalled());
+    expect(mockPostFormWithProgress.mock.calls[0][0]).toBe(
+      `${FILES_BASE}/upload?path=&extract=false`,
+    );
   });
 
   it("does not show overlay or upload when canEdit is false", async () => {
