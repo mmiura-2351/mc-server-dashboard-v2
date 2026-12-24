@@ -2464,8 +2464,10 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   `server_busy` cannot occur on either). The API dispatches after committing the
   intent and compensates only on start, so these failures leave something
   *pending* rather than undone.
-  A failed stop keeps `desired_state=stopped` over a still-running process — no
-  stop failure class proves the stop will not take effect — so the message says
+  A failed stop keeps `desired_state=stopped` over a still-running process — most
+  stop failures do not prove the stop will not take effect, and after
+  `command_expired`, which does prove the host never ran it and has its own
+  message above, the operator's intent still holds — so the message says
   the server is still running and that the system will keep trying to stop it,
   rather than asking for a retry that is already happening. `worker_busy` on stop
   gets the same message for the same reason: the stop intent is committed before
