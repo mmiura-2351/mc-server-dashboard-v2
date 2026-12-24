@@ -301,9 +301,11 @@ Each one succeeds, or appears to; the damage surfaces later.
   for a one-shot — the shell that runs the `pgrep` carries the pattern in its
   own command line (the `pgrep` entry), and here a self-match costs more than a
   stuck poll: it reads as a survivor, and killing its process group kills the
-  session doing the diagnosing. Nothing below those carries the path
-  (sub-makes, pytest and vitest all run with a bare argv), so a stray child is
-  identified only by `readlink /proc/<pid>/cwd`. Kill by process group rather
+  session doing the diagnosing. It also names a stray pytest or vitest: `uv
+  run` and `npm run` start them by the path of the worktree's own `api/.venv`
+  or `webui/node_modules`. Sub-makes, `uv run`, `npm run` and `go test` do not
+  carry the path, so a stray one of those is identified only by
+  `readlink /proc/<pid>/cwd`. Kill by process group rather
   than by pid — `pgid=$(ps -o pgid= -p <pid> | tr -d ' '); kill -- -"$pgid"` —
   because the script's own TERM trap reaches its subshells but not their
   sub-makes.
