@@ -11,9 +11,12 @@
  * sends it to these endpoints, and only when `credentials` are included.
  */
 
+import { endSession } from "./sessionEnd.ts";
+import { accessTokenClaims } from "./tokenClaims.ts";
 import {
   advanceAuthEpoch,
   clearAccessToken,
+  getAccessToken,
   getAuthEpoch,
   setAccessToken,
 } from "./tokenStore.ts";
@@ -45,12 +48,14 @@ export function setHardLogoutHandler(fn: LogoutHandler): void {
  * - `"auth-rejected"` — server authoritatively rejected the session (401/403).
  * - `"transient"` — network error, proxy 5xx, or garbled body; session may
  *   still be valid.
+ * - `"user-changed"` — the cookie, which every tab shares, now holds another
+ *   user's session: another tab signed in as them. Their token is not stored.
  * - `"superseded"` — the session ended (logout) or was replaced (sign-in)
  *   while the refresh was in flight; its outcome belonged to the old session
  *   and was discarded.
  */
 export type RefreshResult = {
-  status: "ok" | "auth-rejected" | "transient" | "superseded";
+  status: "ok" | "auth-rejected" | "transient" | "user-changed" | "superseded";
 };
 
 /** The shared in-flight refresh, or null when none is running. */
@@ -152,9 +157,19 @@ async function doRefresh(): Promise<RefreshResult> {
     return { status: "superseded" };
   }
   if (outcome.status === "ok") {
+    if (isAnotherUsers(outcome.accessToken)) {
+      return { status: "user-changed" };
+    }
     setAccessToken(outcome.accessToken);
   }
   return { status: outcome.status };
+}
+
+/** Whether `token` is of another user than the token held. */
+function isAnotherUsers(token: string): boolean {
+  const held = getAccessToken();
+  const user = held === null ? undefined : accessTokenClaims(held).sub;
+  return user !== undefined && accessTokenClaims(token).sub !== user;
 }
 
 /**
@@ -234,7 +249,9 @@ export function refreshSession(): Promise<RefreshResult> {
 
 /**
  * The refresh the API client retries 401s through. On an auth-definitive
- * rejection (401/403) it drives a hard logout and reports false. On a
+ * rejection (401/403) it drives a hard logout and reports false, and so it does
+ * when the refresh answered for another user, as a logout: the next sign-in is
+ * by whoever is there, so nothing says that this session expired. On a
  * transient failure (network error, 5xx) it reports false WITHOUT logging out,
  * so the original request surfaces its own error and the session survives for
  * a later retry. On success it reports true to trigger a request retry.
@@ -258,6 +275,8 @@ export async function refreshForRetry(requestEpoch: number): Promise<boolean> {
   }
   if (status === "auth-rejected") {
     hardLogout("expired");
+  } else if (status === "user-changed") {
+    hardLogout();
   }
   return status === "ok";
 }
@@ -286,11 +305,13 @@ export async function logout(): Promise<void> {
  * `reason` is forwarded to the React handler so an involuntary expiry can be
  * told apart from a deliberate logout; an absent reason is a deliberate logout.
  * Ends the authentication epoch, so nothing still in flight can revive the
- * session.
+ * session, and the session's toasts, upload and requests with it
+ * (`sessionEnd.ts`).
  */
 export function hardLogout(reason?: LogoutReason): void {
   beginEpoch();
   clearAccessToken();
+  endSession();
   onHardLogout?.(reason);
 }
 

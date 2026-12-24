@@ -785,8 +785,8 @@ family is unsupported on `vanilla` servers (422 `unsupported_server_type`).
 | POST | `…/{sid}/plugins` | Install a plugin jar via multipart upload (`plugin:manage`): `display_name` form field + `file`, jar ≤ 512 MiB (413 `file_too_large`). Returns `201`; a duplicate is 409 `plugin_already_exists`. A jar filename that cannot name a file is a 422 `invalid_filename`, refused before the upload is read, under the file upload's rule (Section 2.3, #3922) with a tighter bound: at most 246 bytes in UTF-8, so that the name a disabled plugin's file carries, `<name>.disabled`, stays within 255 bytes (#3988). The `display_name` is stored stripped, under the resource-pack upload's rule (#3957): stripped, one that is empty or shows as empty (#4002), over 200 characters, or carries a control character, a line or paragraph separator or a lone surrogate is a 422 `invalid_display_name`, also refused before the upload is read. The filename is checked first. The Web UI sends the file's name less `.jar` as the display name, so its toast for `invalid_display_name` asks for a file renamed to 1–200 characters before `.jar`. The install counts toward a limit it shares with `POST /resource-packs`, apart from the archive uploads' limit: at most four uploads at a time across the two routes. One past that is a `503` (`upload_busy`), refused after the two names are checked and before the upload is read, with nothing installed; sending it again shortly is the remedy, and the Plugins tab's message says so rather than naming the server agent (#3917). |
 | GET | `…/{sid}/plugins/updates` | Batch-check every installed catalog plugin for a newer catalog version (`plugin:read`). The Modrinth plugins are looked up by their files' SHA-512, 100 to a Modrinth request; a failure of such a request is 502 `catalog_upstream_failed` (#4773, #4860). A plugin that lookup does not answer (a GeyserMC plugin, one with no recorded SHA-512, a file Modrinth no longer lists, or a file Modrinth knows whose project has no version for the server's loader and game version) is checked on its own. An upstream failure there, or a project the catalog does not find (#4859), shows that plugin with no update. |
 | GET | `…/{sid}/plugins/validate` | Phase-B dependency/compatibility checklist — missing deps, unsatisfied version ranges, conflicts, MC-version mismatch (`plugin:read`). Read-only; never mutates the set. An enabled plugin's dependency that only disabled plugins provide is a missing dep with `disabled: true`, since a disabled plugin's jar is not loaded (#4744). A disabled plugin's own dependencies are judged against every plugin, enabled or not. A plugin with side `client` has no jar on the server, so it meets only another `client` plugin's dependency; for any other plugin's, it does not count, and the dep is missing with `disabled: false` (#5456). Two plugins conflict only where both load: on the server, or on a player's machine, where a `client` and a `both` plugin load. A disabled plugin loads nowhere, so it neither causes a conflict nor hides one (#5577). The checklist makes no catalog request, so a catalog dependency that a plugin matches only by a slug no plugin on the server stored is a missing dep with `disabled: false`, the plugin enabled or not (Section 6.14, #4915). |
-| POST | `…/{sid}/plugins/resolve` | Plan dependency auto-resolution: the transitive closure of required deps, each classified satisfied / needs-enable / needs-server-side / needs-other-version / needs-import / unresolvable / depth-exceeded / blocked (`plugin:read`). Read-only — nothing is downloaded or installed. A missing dep at depth 10 or deeper is `depth_exceeded`: it is reported rather than looked up. A dep that an enabled plugin or an import requires and that only disabled plugins provide is `needs_enable`, with those plugins' display names in `disabled_providers`: the user enables one, and the apply imports nothing for it (#4744). As in the checklist, a plugin with side `client` meets only another `client` plugin's dep (#5456): for any other plugin's, or an import's, the dep is `needs_server_side` when a `client` plugin is a copy of the mod the plan would import, or provides the dep and the catalog has nothing to import. Those plugins' display names are in `client_providers`: the user sets the side of one to `server` or `both`, and the apply imports nothing for it. A `client` plugin that only nests the dep in its jar does not stop the import. The plan knows a copy by its Modrinth project, or by a mod id equal to the dep's id or the project's slug: beside a `client` jar uploaded by hand under another mod id it still plans the import, and the apply lists it in `failed` (#4742). A dep the catalog has in range, but of which every installed copy is at a version outside it, is `needs_other_version`, with the copies' display names in `out_of_range_providers`: the user updates or replaces one, and the apply imports nothing for it (#5492). When the project is installed and its jar does not provide the dep, importing it again would not help, and the dep is `unresolvable`. When several plugins require the dep, the enabled ones decide, each by its own range: a proposed fix meets every range that the other installed plugins leave unmet, a Modrinth project is planned at one version for all the deps on it, and a dep whose ranges each have a version, but no version in common, is one `unresolvable` entry with all of them. A range that nothing can meet, no version in the catalog and no installed plugin, does not hold back the others, whether their fix is an import or a change to an installed plugin: it is an `unresolvable` entry of its own, with that range, beside the entry for the rest. When the installed plugins already meet the rest, it is the only entry. Several ranges are joined with `&` in `required_range` (#5543). Of the requirers, a disabled one's range counts only when no enabled plugin requires the dep in a range that can be met. A catalog dep that a plugin matches only by a slug no plugin on the server stored is found only when Resolve's catalog lookup returns its project with a version for the server; when the lookup fails or returns none, the dep is `unresolvable`, the plugin enabled or not (Section 6.14, #4915). Each entry's `kind` is `manifest` (its `dep_identifier` is a mod id a jar declares) or `catalog` (a Modrinth project id): a manifest and a catalog dependency with one id are two entries, each planned by its own rule (#5019). A `blocked` entry is `conflicting` when the mod it would add conflicts with a plugin present or being added; one that is blocked only because the blocked imports that require it will not be installed is not (#1304, #5028). |
-| POST | `…/{sid}/plugins/resolve/apply` | Apply that plan: install each non-blocked needs-import dep from the catalog, then re-plan (`plugin:manage`). Per-dep install failures are isolated in `failed`, among them a dep whose jar's name holds something the catalog install refuses as in the way, which is left as it was (#4684), and a dep whose jar declares as its own id a mod id a plugin on the server already has, which the apply does not install as a second copy (#4742). A dep of a plugin on the server is installed with side `both` even when Modrinth marks its project as unsupported on servers; when the jar itself is also for clients only, it is not installed and is in `failed`. A content directory that is a regular file is in the way of every jar written there, so it ends the apply with 409 `destination_exists` instead, and a storage outage ends it with 503 `storage_unavailable` (see **Storage outages** below). |
+| POST | `…/{sid}/plugins/resolve` | Plan dependency auto-resolution: the transitive closure of required deps, each classified satisfied / needs-enable / needs-server-side / needs-other-version / needs-import / unresolvable / depth-exceeded / blocked (`plugin:read`). Read-only — nothing is downloaded or installed. A missing dep at depth 10 or deeper is `depth_exceeded`: it is reported rather than looked up. A dep that an enabled plugin or an import requires and that only disabled plugins provide is `needs_enable`, with those plugins' display names in `disabled_providers`: the user enables one, and the apply imports nothing for it (#4744). As in the checklist, a plugin with side `client` meets only another `client` plugin's dep (#5456): for any other plugin's, or an import's, the dep is `needs_server_side` when a `client` plugin is a copy of the mod the plan would import, or provides the dep and the catalog has nothing to import. Those plugins' display names are in `client_providers`: the user sets the side of one to `server` or `both`, and the apply imports nothing for it. A `client` plugin that only nests the dep in its jar does not stop the import. The plan knows a copy by its Modrinth project, or by a mod id equal to the dep's id or the project's slug: beside a `client` jar uploaded by hand under another mod id it still plans the import, and the apply lists it in `failed` (#4742). A dep the catalog has in range, but of which every installed copy is at a version outside it, is `needs_other_version`, with the copies' display names in `out_of_range_providers`: the user updates or replaces one, and the apply imports nothing for it (#5492). When the project is installed and its jar does not provide the dep, importing it again would not help, and the dep is `unresolvable`. When several plugins require the dep, the enabled ones decide, each by its own range: a proposed fix meets every range that the other installed plugins leave unmet, a Modrinth project is planned at one version for all the deps on it, and a dep whose ranges each have a version or a `client` plugin in them, but no one copy in all of them, is one `unresolvable` entry with all of them and `exclusive_ranges` set, since a loader loads one copy of a mod (#5564). A range that nothing can meet, no version in the catalog and no installed plugin, does not hold back the others, whether their fix is an import or a change to an installed plugin: it is an `unresolvable` entry of its own, with that range, beside the entry for the rest. When the installed plugins already meet the rest, it is the only entry. Several ranges are joined with `&` in `required_range` (#5543). Of the requirers, a disabled one's range counts only when no enabled plugin requires the dep in a range that can be met. A catalog dep that a plugin matches only by a slug no plugin on the server stored is found only when Resolve's catalog lookup returns its project with a version for the server; when the lookup fails or returns none, the dep is `unresolvable`, the plugin enabled or not (Section 6.14, #4915). Each entry's `kind` is `manifest` (its `dep_identifier` is a mod id a jar declares) or `catalog` (a Modrinth project id): a manifest and a catalog dependency with one id are two entries, each planned by its own rule (#5019). A `blocked` entry is `conflicting` when the mod it would add conflicts with a plugin present or being added; one that is blocked only because the blocked imports that require it will not be installed is not (#1304, #5028). |
+| POST | `…/{sid}/plugins/resolve/apply` | Apply that plan: install each non-blocked needs-import dep from the catalog, then re-plan (`plugin:manage`). Per-dep install failures are isolated in `failed`, among them a dep whose jar's name holds something the catalog install refuses as in the way, which is left as it was (#4684), and a dep whose jar declares as its own id a mod id a plugin on the server already has, which the apply does not install as a second copy (#4742). A dep of a plugin on the server is installed with side `both` even when Modrinth marks its project as unsupported on servers; when the jar itself is also for clients only, it is not installed and is in `failed`. A dep that only a failed one requires is not installed either, and is not in `failed`. A content directory that is a regular file is in the way of every jar written there, so it ends the apply with 409 `destination_exists` instead, and a storage outage ends it with 503 `storage_unavailable` (see **Storage outages** below). |
 | GET | `…/{sid}/plugins/{pid}` | Read one installed plugin by id (`plugin:read`). |
 | DELETE | `…/{sid}/plugins/{pid}` | Remove an installed plugin (`plugin:manage`). Returns `204`; a storage outage is 503 `storage_unavailable` (see **Storage outages** below). |
 | GET | `…/{sid}/plugins/{pid}/updates` | Check a single plugin for a newer catalog version (`plugin:read`). A project the catalog does not find answers `200` with `latest_version: null`, the plugin with no update, as in the batch check (#5058). |
@@ -1108,12 +1108,17 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    dropped request may still have sent the API the whole pack, and points to
    the search for a large pack. A 503 `seed_failed` opens the server, as for
    a create or import.
+5. A create, an import or a modpack creation may end after the user has left
+   its form, for another tab of the wizard too. It then opens nothing: a toast
+   says how it ended, a refusal of a field included, and the server list is
+   read again (#5587).
 
 ### 6.4 Server detail — Overview
 - When the server's read answers 404, the page says "Server not found" in place
   of any cached copy, until a read succeeds. The cached copy is dropped, so a
   later visit does not show it either (#5567). A delete from the page itself
-  leaves for the dashboard without saying so (#5534).
+  leaves for the dashboard without saying so (#5534), unless the user has left
+  the page by then: its toast is all it shows (#5587).
 - Header: name, state pill (+ `detail` from last status event, e.g. crash
   category), desired-vs-observed mismatch hint ("applying…" while the
   reconciler converges; not shown for a crash it does not restart, see the
@@ -1546,16 +1551,26 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   that ends goes to the login page unasked (#5463).
 - When an upload, a drop, a paste or "Extract here" replaces the open file, the
   viewer drops the text it held and reads the file again. An extract counts as
-  replacing every file in its folder and below it, and a drop or a paste reads
+  replacing every file in its folder and below it, one that failed too, since it
+  may have written some of its files (#5573), and a drop or a paste reads
   the file again as soon as that file is stored (#5527). A draft stays while the
-  file is read, and Save waits for the read. If the content is not the one the
-  draft was written on, the tab asks whether to discard the draft: Discard shows
-  the new content, Cancel keeps the draft in the editor, also when the new
-  content is not text, and a Save then writes it over the new content (#5460,
-  #5485). The question says that the file changed on the server, in other words
-  than the one for closing or leaving a file. If the read failed, it says that
-  instead, and claims no change (#5556). It waits while another dialog of the
-  tab is open, and Save waits for its answer (#5528).
+  file is read. Whatever caused a read of the open file, a write of the tab, a
+  change of the server's state or the window's focus, Save waits for it, and if
+  the content is not the one the draft was written on, the tab asks whether to
+  discard the draft (#5572): Discard shows the new content, Cancel keeps the
+  draft in the editor, also when the new content is not text, and a Save then
+  writes it over the new content (#5460, #5485). The question says that the file
+  changed on the server, in other words than the one for closing or leaving a
+  file. If the read failed, it says that instead, and claims no change (#5556).
+  After a Cancel there it asks no more until a read succeeds, which the draft is
+  then judged by. While the server serves no copy, a refused read asks nothing,
+  then or once a copy is served again. It waits while another dialog of the tab
+  is open, and Save waits for its answer (#5528).
+- Files dropped anywhere on the listing go to the folder on screen, on a
+  folder's row too (#5593). A paste or a drop asks before it replaces a file of
+  that folder.
+  While that folder's listing is loading or has failed, what it would replace is
+  not known, so it uploads nothing and says so (#5571).
 - "Move to…" and the bulk move take the destination as a path from the
   server's top-level folder, with or without a leading `/`. A `/` alone is that
   folder, and both dialogs say so under the field (#5462). An item already in
@@ -1785,7 +1800,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 ### 6.10 Community settings
 - A community that is not in the caller's list, a deleted one say, shows as not
   found, as on the dashboard (#5514). So does one whose read answers 404
-  (#5547).
+  (#5547). A delete that ends after the user has left the page moves nobody,
+  as on the server page (6.4, #5587).
 - **Members**: table (username, roles as chips); add-member dialog by exact
   username (`POST …/members {username}` — no-match is a 422
   `user_not_found` rejection, same as an unknown `user_id`, already-member is
@@ -2042,7 +2058,10 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   version (`POST …/plugins/{id}/update`), remove (`DELETE …/plugins/{id}`, plain
   confirm dialog), and — for Modrinth-sourced rows — a **Dependencies** expander
   (`GET …/plugins/{id}/dependencies`) listing each dependency as
-  required/optional and installed/missing. A dependency is installed when a
+  required/optional and installed/missing. A project that the version marks
+  incompatible is listed as such, and is a problem when it is installed and not
+  when it is absent. An embedded one, which is inside the jar, is listed as
+  included, with no installed/missing state (#5580). A dependency is installed when a
   plugin on the server is that catalog project, or provides a mod id equal to
   the project's id or slug, as a jar uploaded by hand may (#4742, #4915).
   The expander takes the slug from its own catalog lookup of the dependency's
@@ -2149,12 +2168,22 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   under is still current, and the single-flight mutex is scoped to one epoch.
   This is what the webui's JS guarantees: a stale response's access token is
   never adopted, a stale rejection never logs the newer session out, and a
-  stale 401 is never retried as the newer user. The httpOnly refresh cookie a
+  stale 401 is never retried as the newer user. The refresh cookie is shared by
+  every tab, so a refresh may answer for another user, who has signed in in
+  another tab since. The token's `sub` claim says so: the tab does not adopt
+  the token or send the request again, and ends its own session as a logout
+  does, without ending the other user's (#5588). The httpOnly refresh cookie a
   late response sets is applied by the browser and is outside the webui's
   control; the API makes it harmless instead: logout revokes the session's whole
   rotation chain, so a successor delivered after logout is already dead and the
   newer session is at worst signed out, never authenticated as the previous user
-  (AUTH_API.md Section 4).
+  (AUTH_API.md Section 4). When a session ends, by a logout or an expiry,
+  nothing of it shows or acts any more (#5586): the query cache and the toasts
+  are emptied, an upload still being sent is cancelled, and the answer of a
+  request still in flight is dropped, a failure included, so it shows no toast,
+  opens no page and writes nothing to the cache. So is other work a page still
+  waits for: a bulk download whose ZIP is being built is not saved, and a
+  dropped folder that is being read is not uploaded.
 - WS connections carry the access token in the `Sec-WebSocket-Protocol`
   subprotocol header (`["access_token", "<jwt>"]`); on token
   rotation, sockets are reconnected (reconnect-on-rotate chosen). A socket
@@ -2295,19 +2324,19 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   names the server agent, and the lifecycle toasts map it by reason first, so
   the agent is not blamed; elsewhere it takes the page's generic message. The
   client adds no retry of its own: a query retries a 5xx as any query does.
-- **Toast timing.** An error toast stays until it is dismissed, since many
-  errors name a remedy to act on. Any other toast closes on its own after 2 s
-  plus 100 ms per character of its message, clamped to 3.2–12 s. It counts
-  characters, not words, because Japanese has no word breaks; about 10
-  characters a second suits Japanese and leaves English time to spare. The
-  pointer or keyboard focus anywhere in the toast stack pauses every
-  countdown, so no toast closes or slides out from under the one being read;
-  each resumes with the time it had left. Keyboard focus is focus the browser
-  shows (`:focus-visible`): the focus a click or a tap leaves on a dismiss
-  button shows none and does not pause the stack, and a pointer dismiss sends
-  focus back out of the stack (Toast focus, below), so the other toasts keep
-  counting down. On a touch screen only a finger held on the stack pauses it,
-  since a touch pointer leaves when the finger lifts.
+- **Toast timing.** An error toast stays until it is dismissed or the session
+  ends (Section 7.1), since many errors name a remedy to act on. Any other
+  toast closes on its own after 2 s plus 100 ms per character of its message,
+  clamped to 3.2–12 s. It counts characters, not words, because Japanese has no
+  word breaks; about 10 characters a second suits Japanese and leaves English
+  time to spare. The pointer or keyboard focus anywhere in the toast stack
+  pauses every countdown, so no toast closes or slides out from under the one
+  being read; each resumes with the time it had left. Keyboard focus is focus
+  the browser shows (`:focus-visible`): the focus a click or a tap leaves on a
+  dismiss button shows none and does not pause the stack, and a pointer dismiss
+  sends focus back out of the stack (Toast focus, below), so the other toasts
+  keep counting down. On a touch screen only a finger held on the stack pauses
+  it, since a touch pointer leaves when the finger lifts.
 - **Toast accessibility.** An error toast is a `role="alert"`, any other a
   `role="status"`, with no explicit `aria-live`: the role already sets it, and
   repeating it double-announces in VoiceOver. The dismiss button is in the tab

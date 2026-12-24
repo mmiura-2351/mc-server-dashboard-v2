@@ -20,7 +20,6 @@ import {
 import type { StructuredPatchHunk } from "diff";
 import { zip } from "fflate";
 import {
-  type RefObject,
   useCallback,
   useEffect,
   useId,
@@ -50,6 +49,7 @@ import {
 import { MAX_EDIT_BYTES } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import { whileSessionLasts } from "../auth/sessionEnd.ts";
 import { isComposing } from "../components/isComposing.ts";
 import { getToastZone, Modal, topmostDialog } from "../components/Modal.tsx";
 import { clampPopoverOffset, VIEWPORT_MARGIN } from "../components/Popover.tsx";
@@ -405,8 +405,6 @@ export function ServerFilesTab({
   // instead of navigating.
   const [hasDraft, setHasDraft] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
-  // Part of the viewer's key: a new number drops its draft.
-  const [viewerNumber, setViewerNumber] = useState(0);
   type PendingAction =
     | { type: "navigate"; state: NavState }
     | { type: "close" }
@@ -414,19 +412,8 @@ export function ServerFilesTab({
     | { type: "forward" }
     | null;
   const pendingActionRef = useRef<PendingAction>(null);
-  // The open file, once its content changed under its draft or could not be
-  // read again to tell (`unread`), until the user says whether to discard the
-  // draft. It is asked while no other dialog of the tab is open, and Save waits
-  // for the answer.
-  const [changedUnderDraft, setChangedUnderDraft] = useState<{
-    path: string;
-    unread: boolean;
-  } | null>(null);
   const hasDraftRef = useRef(false);
   hasDraftRef.current = hasDraft;
-  // The content (base64) the open file's draft was written on, or that the user
-  // kept the draft over since.
-  const draftBaseRef = useRef<string | undefined>(undefined);
 
   const routerNavigate = useRouterNavigate();
 
@@ -523,33 +510,10 @@ export function ServerFilesTab({
     }
   }, [navigate, goBack, goForward]);
 
-  // A rollback drops the draft, and the question about it.
-  const onDraftChange = useCallback((drafted: boolean) => {
-    setHasDraft(drafted);
-    if (!drafted) setChangedUnderDraft(null);
-  }, []);
-
   const cancelDiscard = useCallback(() => {
     setDiscardConfirmOpen(false);
     pendingActionRef.current = null;
   }, []);
-
-  // The answers to the question about a file changed under its draft: Discard
-  // shows the new content, and Cancel keeps the draft over it.
-  const discardOverChange = (path: string) => {
-    setChangedUnderDraft(null);
-    setHasDraft(false);
-    queryClient.resetQueries({
-      queryKey: fileContentKey(communityId, server.id, path),
-    });
-    setViewerNumber((number) => number + 1);
-  };
-  const keepOverChange = (path: string) => {
-    setChangedUnderDraft(null);
-    draftBaseRef.current = queryClient.getQueryData<FileContent>(
-      fileContentKey(communityId, server.id, path),
-    )?.content_base64;
-  };
 
   // A navigation that unmounts the tab, to another tab of the server or another
   // page, asks before it drops a draft. The tab's own changes of the URL keep
@@ -597,7 +561,6 @@ export function ServerFilesTab({
     if (prevOpenFileRef.current !== openFile) {
       prevOpenFileRef.current = openFile;
       setHasDraft(false);
-      setChangedUnderDraft(null);
     }
   }, [openFile]);
 
@@ -677,16 +640,10 @@ export function ServerFilesTab({
     if (copy === "stored") liveSinceRef.current = null;
   }, [copy]);
 
-  // Whether the open file has been read again since the last hold.
-  const [holdChecked, setHoldChecked] = useState(true);
-  // How many reads after a write to the drafted file are out.
-  const [writeChecks, setWriteChecks] = useState(0);
-
   // During a hold the tab shows only what it read during the run. The rest goes,
   // and so does a read in flight, which may answer with the stored copy.
   useLayoutEffect(() => {
     if (!held) return;
-    setHoldChecked(false);
     const since = liveSinceRef.current ?? Number.POSITIVE_INFINITY;
     for (const read of ["list", "content"]) {
       const queryKey = ["files", read, communityId, server.id];
@@ -697,44 +654,17 @@ export function ServerFilesTab({
     }
   }, [held, queryClient, communityId, server.id]);
 
-  // Asks whether to discard the draft of `path`, once the file is read again,
-  // if its content is not the one the draft was written on.
-  const askIfChanged = useCallback(
-    (path: string) => {
-      const after = queryClient.getQueryState<FileContent>(
-        fileContentKey(communityId, server.id, path),
-      );
-      const unread = after?.status !== "success";
-      const unchanged =
-        !unread && after.data?.content_base64 === draftBaseRef.current;
-      // The user may have saved or left the file meanwhile.
-      const stillDrafted =
-        hasDraftRef.current && navRef.current.openFile === path;
-      if (unchanged || !stillDrafted) return;
-      setChangedUnderDraft({ path, unread });
-    },
-    [queryClient, communityId, server.id],
-  );
-
   const copyRef = useRef(copy);
   useEffect(() => {
     if (copyRef.current === copy) return;
     copyRef.current = copy;
     if (copy === null) return;
-    const [, content] = ["list", "content"].map((read) =>
+    for (const read of ["list", "content"]) {
       queryClient.invalidateQueries({
         queryKey: ["files", read, communityId, server.id],
-      }),
-    );
-    if (holdChecked) return;
-    content.then(() => {
-      // The copy changed again: the read for that one decides.
-      if (copyRef.current !== copy) return;
-      setHoldChecked(true);
-      const { openFile } = navRef.current;
-      if (openFile !== null) askIfChanged(openFile);
-    });
-  }, [copy, holdChecked, queryClient, communityId, server.id, askIfChanged]);
+      });
+    }
+  }, [copy, queryClient, communityId, server.id]);
 
   // A delete, rename or rollback the store stopped answering during may have
   // landed in part or in full: say so, fetch the listing again, and run
@@ -782,11 +712,10 @@ export function ServerFilesTab({
   // goes: the viewer of one reads it again, and no old text is offered to a
   // Save.
   //
-  // A draft of the open file stays while the file is read again, and Save waits.
-  // If the content is not the one the draft was written on, the tab then asks
-  // whether to discard the draft, as it does after a delete that took the file.
+  // A draft of the open file stays while the file is read again: the viewer
+  // judges it against what is read.
   const onWritten = useCallback(
-    async (written: (path: string) => boolean) => {
+    (written: (path: string) => boolean) => {
       const { openFile } = navRef.current;
       const drafted =
         hasDraftRef.current && openFile !== null && written(openFile)
@@ -800,14 +729,11 @@ export function ServerFilesTab({
         },
       });
       if (drafted === null) return;
-      setWriteChecks((count) => count + 1);
-      await queryClient.invalidateQueries({
+      queryClient.invalidateQueries({
         queryKey: fileContentKey(communityId, serverId, drafted),
       });
-      setWriteChecks((count) => count - 1);
-      askIfChanged(drafted);
     },
-    [queryClient, communityId, serverId, askIfChanged],
+    [queryClient, communityId, serverId],
   );
 
   const progress = useUploadProgress();
@@ -979,7 +905,11 @@ export function ServerFilesTab({
       // The listing's entries as the drop saw them. The ref follows every
       // render, so a background refetch during an await below could change them
       // before the overwrite check runs.
-      const listingEntries = listingDataRef.current?.entries ?? [];
+      const listingEntries = listingDataRef.current?.entries;
+      if (listingEntries === undefined) {
+        showToast(t("files.error.folderNotListed"), "error");
+        return;
+      }
 
       // Show the preparing line before the potentially slow reading of folders.
       setUploadPreparing(true);
@@ -993,7 +923,9 @@ export function ServerFilesTab({
         }
 
         for (const dirEntry of droppedDirs) {
-          const dirFiles = await readAllFiles(dirEntry, dirEntry.name);
+          const dirFiles = await whileSessionLasts(
+            readAllFiles(dirEntry, dirEntry.name),
+          );
           for (const { file, relativeDirPath } of dirFiles) {
             const targetDir =
               dir === "" ? relativeDirPath : `${dir}/${relativeDirPath}`;
@@ -1263,9 +1195,6 @@ export function ServerFilesTab({
   // The toolbar's bulk delete and move: the selection each acts on.
   const [bulkDeleting, setBulkDeleting] = useState<string[] | null>(null);
   const [bulkMoving, setBulkMoving] = useState<string[] | null>(null);
-  // Whether the viewer shows its History drawer, which holds the dialogs it
-  // opens.
-  const [historyShown, setHistoryShown] = useState(false);
 
   // Each path is taken as its delete lands, so one that fails part way takes
   // the paths before it and leaves the rest, the failed one and those never
@@ -1322,8 +1251,13 @@ export function ServerFilesTab({
   const pasteFilesRef = useRef(async () => {});
   pasteFilesRef.current = async () => {
     if (clipboard.length === 0) return;
+    // What a paste would replace is not known before the folder is listed.
+    if (listing.data === undefined) {
+      showToast(t("files.error.folderNotListed"), "error");
+      return;
+    }
     const existingNames = new Set(
-      (listing.data?.entries ?? [])
+      listing.data.entries
         .filter((e) => e.kind !== "directory")
         .map((e) => e.name),
     );
@@ -1721,6 +1655,12 @@ export function ServerFilesTab({
                 const form = new FormData();
                 form.append("file", file);
                 const signal = progress.start(file.size);
+                // The archive's members are not known here: any file in the
+                // folder or below it may be one.
+                const readAgain = () => {
+                  refetchList();
+                  onWritten((path) => dir === "" || path.startsWith(`${dir}/`));
+                };
                 postFormWithProgress(
                   `${apiPath(
                     "/api/communities/{community_id}/servers/{server_id}/files/upload",
@@ -1733,17 +1673,14 @@ export function ServerFilesTab({
                   () => {
                     progress.reset();
                     showToast(t("files.uploaded"), "success");
-                    refetchList();
-                    // The archive's members are not known here: any file in the
-                    // folder or below it may be one.
-                    onWritten(
-                      (path) => dir === "" || path.startsWith(`${dir}/`),
-                    );
+                    readAgain();
                   },
                   (error) => {
                     progress.reset();
                     if (isUploadAbortError(error)) return;
                     onError(error);
+                    // The members before the failure are written.
+                    readAgain();
                   },
                 );
               }}
@@ -1753,7 +1690,7 @@ export function ServerFilesTab({
         {openFile !== null && (
           <div className="card file-viewer">
             <Viewer
-              key={`${viewerNumber}:${openFile}`}
+              key={openFile}
               path={openFile}
               communityId={communityId}
               serverId={server.id}
@@ -1772,11 +1709,19 @@ export function ServerFilesTab({
               onDelete={() => setDeleting({ path: openFile })}
               onError={onError}
               onChangeError={onChangeError}
-              onDraftChange={onDraftChange}
-              onHistoryShown={setHistoryShown}
-              draftBaseRef={draftBaseRef}
-              checking={
-                !holdChecked || writeChecks > 0 || changedUnderDraft !== null
+              onDraftChange={setHasDraft}
+              copy={copy}
+              otherDialogOpen={
+                discardConfirmOpen ||
+                blocker.state === "blocked" ||
+                overwritePrompt !== null ||
+                deleting !== null ||
+                kbDeleting !== null ||
+                renaming !== null ||
+                mkdirIn !== null ||
+                moving !== null ||
+                bulkDeleting !== null ||
+                bulkMoving !== null
               }
             />
           </div>
@@ -1858,35 +1803,6 @@ export function ServerFilesTab({
           cancelDiscard();
         }}
       />
-      {changedUnderDraft !== null &&
-        !discardConfirmOpen &&
-        blocker.state !== "blocked" &&
-        overwritePrompt === null &&
-        deleting === null &&
-        kbDeleting === null &&
-        renaming === null &&
-        mkdirIn === null &&
-        moving === null &&
-        bulkDeleting === null &&
-        bulkMoving === null &&
-        !historyShown && (
-          <SimpleConfirmDialog
-            open
-            title={t(
-              changedUnderDraft.unread
-                ? "files.unreadUnderDraft.title"
-                : "files.changed.title",
-            )}
-            body={t(
-              changedUnderDraft.unread
-                ? "files.unreadUnderDraft.body"
-                : "files.changed.body",
-            )}
-            confirmLabel={t("files.unsaved.discard")}
-            onConfirm={() => discardOverChange(changedUnderDraft.path)}
-            onClose={() => keepOverChange(changedUnderDraft.path)}
-          />
-        )}
       {overwritePrompt !== null && (
         <OverwriteConfirmDialog
           fileName={overwritePrompt.fileName}
@@ -2258,12 +2174,13 @@ function Listing({
   const handleFolderDragLeave = () => setFolderDropTarget(null);
 
   const handleFolderDrop = (e: React.DragEvent, entry: DirEntry) => {
+    // Files from the computer go on to the drop zone around the rows.
+    if (!e.dataTransfer.types.includes("application/x-file-move")) return;
     e.preventDefault();
     e.stopPropagation();
     setFolderDropTarget(null);
     if (!dropEnabled) return;
     const raw = e.dataTransfer.getData("application/x-file-move");
-    if (!raw) return;
     const paths = JSON.parse(raw) as string[];
     const destDir = joinPath(dir, entry.name);
     void onMoveTo(paths, destDir);
@@ -2737,9 +2654,8 @@ function Viewer({
   onError,
   onChangeError,
   onDraftChange,
-  onHistoryShown,
-  draftBaseRef,
-  checking,
+  copy,
+  otherDialogOpen,
 }: {
   path: string;
   communityId: string;
@@ -2761,11 +2677,11 @@ function Viewer({
   /** A failed rollback: it may have landed. */
   onChangeError: (error: unknown, refresh?: () => void) => void;
   onDraftChange: (hasDraft: boolean) => void;
-  onHistoryShown: (shown: boolean) => void;
-  /** Set to the content (base64) the draft is written on. */
-  draftBaseRef: RefObject<string | undefined>;
-  /** The file under the draft may have changed and is read again: Save waits. */
-  checking: boolean;
+  /** The copy the API serves the reads from. With none a read is refused. The
+   * tab reads again when the copy changes. */
+  copy: "live" | "stored" | null;
+  /** Whether another dialog of the tab is open: a question waits for it. */
+  otherDialogOpen: boolean;
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
@@ -2773,11 +2689,7 @@ function Viewer({
   const nextDownloadSignal = useDownloadSignal();
   // `null` until the user edits, so an untouched view always reflects the
   // server's content even after a save invalidates and refetches it.
-  const [draft, setDraft] = useState<string | null>(null);
-  // The content the draft was last typed over. It keeps the draft in the
-  // editor, and tells a Save its charset and line ending, when a refetch answers
-  // with content that is not text.
-  const [draftedOver, setDraftedOver] = useState<DecodedText | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
   useEffect(() => {
     onDraftChange(draft !== null);
   }, [draft, onDraftChange]);
@@ -2828,9 +2740,13 @@ function Viewer({
         (old) => old && { ...old, content_base64 },
       );
       queryClient.invalidateQueries({ queryKey: contentKey });
-      // Text typed since the click on Save is a new draft: keep it.
-      draftBaseRef.current = content_base64;
-      setDraft((current) => (current === text ? null : current));
+      // Text typed since the click on Save is a new draft, on what was saved:
+      // keep it.
+      setDraft((current) =>
+        current === null || current.text === text
+          ? null
+          : { ...current, base: content_base64 },
+      );
     },
     // A save has one message of its own; every other failure is the tab's to
     // present.
@@ -2843,6 +2759,61 @@ function Viewer({
       showToast(t(presentation.key), "error");
     },
   });
+
+  // The query keeps a failure until the next read settles. One from before the
+  // copy changed says nothing about the copy now served.
+  const [earlier, setEarlier] = useState({ copy, failedAt: 0 });
+  if (earlier.copy !== copy) {
+    setEarlier({ copy, failedAt: content.errorUpdatedAt });
+  }
+  // The API may serve no copy before the tab hears of it. The change is still to
+  // come then, and the read after it with it.
+  const refused =
+    copy === null ||
+    content.errorUpdatedAt === earlier.failedAt ||
+    (content.error instanceof ApiError &&
+      content.error.reason === "server_unsettled");
+  // A Cancel after a failed read holds until a read succeeds.
+  if (draft?.unreadKept && content.isSuccess) {
+    setDraft({ ...draft, unreadKept: false });
+  }
+
+  // What to ask about the draft: the file is read with other content than the
+  // draft was written on, or could not be read again, so that it is not known.
+  // This follows the reads, whatever caused them, and Save waits for a read that
+  // is out and for the answer. A read during a save may already hold what it
+  // saves.
+  let question: "changed" | "unread" | null = null;
+  if (draft !== null && !save.isPending) {
+    if (content.isError) {
+      if (!refused && !draft.unreadKept) {
+        question = "unread";
+      }
+    } else if (
+      content.data !== undefined &&
+      content.data.content_base64 !== draft.base
+    ) {
+      question = "changed";
+    }
+  }
+  const discardDraft = () => {
+    setDraft(null);
+    if (question === "unread") {
+      queryClient.resetQueries({ queryKey: contentKey });
+    }
+  };
+  // The draft stays, over the content read. After a failed read there is none:
+  // the next one that succeeds is judged against the same base.
+  const keepDraft = () =>
+    setDraft(
+      (current) =>
+        current && {
+          ...current,
+          ...(question === "unread"
+            ? { unreadKept: true }
+            : { base: content.data?.content_base64 ?? null }),
+        },
+    );
 
   const contentState = classifyQueryResult(content);
   // A refetch that answers 404 says the file is gone, whoever deleted it: the
@@ -2892,11 +2863,15 @@ function Viewer({
     return <p className="sub">{t("files.loading")}</p>;
   }
   // Error when there is nothing to show or the file is gone. Any other failed
-  // background refetch keeps `data`, so the cached content keeps rendering.
+  // background refetch keeps `data`, so the cached content keeps rendering, and
+  // a draft keeps the editor.
   //
   // The head keeps the path and the close, so a pane opened on a file that is
   // not there, from a stale search hit say, still says which file and closes.
-  if (!contentTooLarge && (contentState.kind === "error" || contentGone)) {
+  if (
+    !contentTooLarge &&
+    ((contentState.kind === "error" && draft === null) || contentGone)
+  ) {
     const presentation = fileReadErrorPresentation(content.error, running);
     return (
       <>
@@ -2926,14 +2901,14 @@ function Viewer({
     contentState.kind === "data" && !contentTooLarge
       ? contentState.data.content_base64
       : null;
+  // With a draft, the editor stays when the content is not text or could not be
+  // read. It is hidden while the server is held, as the text under it is.
   const decoded =
-    current === null
-      ? null
-      : isProbablyText(current)
-        ? decodeBase64Text(current, { path, mcVersion })
-        : draft !== null
-          ? draftedOver
-          : null;
+    current !== null && isProbablyText(current)
+      ? decodeBase64Text(current, { path, mcVersion })
+      : draft !== null && (current !== null || !held)
+        ? draft.read
+        : null;
   const isText = decoded !== null;
   const downloadName = path.split("/").at(-1) ?? path;
 
@@ -2992,11 +2967,13 @@ function Viewer({
                 save.isPending ||
                 held ||
                 rollingBack ||
-                checking
+                content.fetchStatus !== "idle" ||
+                question !== null
               }
               aria-describedby={held ? heldId : undefined}
               onClick={() =>
-                draft !== null && save.mutate({ text: draft, read: decoded })
+                draft !== null &&
+                save.mutate({ text: draft.text, read: decoded })
               }
             >
               {t("files.save")}
@@ -3042,7 +3019,6 @@ function Viewer({
           running={running}
           held={held}
           heldReason={heldReason}
-          onShown={onHistoryShown}
           onClose={() => setHistoryOpen(false)}
           onRolledBack={(versionId) => {
             // A version's text the drawer read, for a preview or a diff, is
@@ -3074,7 +3050,23 @@ function Viewer({
           }
         />
       )}
-      {current === null ? (
+      <SimpleConfirmDialog
+        open={question !== null && !historyOpen && !otherDialogOpen}
+        title={t(
+          question === "unread"
+            ? "files.unreadUnderDraft.title"
+            : "files.changed.title",
+        )}
+        body={t(
+          question === "unread"
+            ? "files.unreadUnderDraft.body"
+            : "files.changed.body",
+        )}
+        confirmLabel={t("files.unsaved.discard")}
+        onConfirm={discardDraft}
+        onClose={keepDraft}
+      />
+      {current === null && !isText ? (
         contentTooLarge ? (
           <p className="field-error">
             {t(fileTooLargePresentation(running).key)}
@@ -3097,16 +3089,22 @@ function Viewer({
             spellCheck={false}
             readOnly={!canEdit || rollingBack}
             aria-label={t("files.editorLabel")}
-            value={draft ?? decoded.text}
+            value={draft?.text ?? decoded.text}
             onChange={
               rollingBack
                 ? undefined
                 : (e) => {
-                    if (draft === null) {
-                      draftBaseRef.current = current;
-                    }
-                    setDraft(e.target.value);
-                    setDraftedOver(decoded);
+                    // A failed read from before the draft is not asked about.
+                    const { base, unreadKept } = draft ?? {
+                      base: current,
+                      unreadKept: content.isError,
+                    };
+                    setDraft({
+                      text: e.target.value,
+                      read: decoded,
+                      base,
+                      unreadKept,
+                    });
                   }
             }
           />
@@ -3123,6 +3121,21 @@ function Viewer({
       )}
     </>
   );
+}
+
+/** Unsaved text in the editor. */
+interface Draft {
+  text: string;
+  /** The content the text was last typed over. It keeps the draft in the editor,
+   * and tells a Save its charset and line ending, when a refetch answers with
+   * content that is not text, or fails. */
+  read: DecodedText;
+  /** The content (base64) the draft was written on, or that the user kept it
+   * over since. */
+  base: string | null;
+  /** The user kept the draft over a failed read. Further failures ask nothing
+   * until a read succeeds. */
+  unreadKept: boolean;
 }
 
 /** The key of a file's current content. */
@@ -3404,7 +3417,6 @@ function HistoryDrawer({
   running,
   held,
   heldReason,
-  onShown,
   onClose,
   onRolledBack,
   onChangeError,
@@ -3426,17 +3438,10 @@ function HistoryDrawer({
   held: boolean;
   /** Why it is held, shown beside the held confirm. */
   heldReason: TranslationKey;
-  /** Called with `true` as the drawer mounts, and `false` as it goes. */
-  onShown: (shown: boolean) => void;
   onClose: () => void;
   onRolledBack: (versionId: string) => void;
   onChangeError: (error: unknown, refresh?: () => void) => void;
 }) {
-  useLayoutEffect(() => {
-    onShown(true);
-    return () => onShown(false);
-  }, [onShown]);
-
   const { showToast } = useToast();
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -3877,7 +3882,7 @@ function Toolbar({
           signal,
           maxBulkDownloadBytes - fetchedBytes,
         );
-        const buf = new Uint8Array(await blob.arrayBuffer());
+        const buf = new Uint8Array(await whileSessionLasts(blob.arrayBuffer()));
         fetchedBytes += buf.byteLength;
         // The full path as the key, so that no two entries share a basename's.
         files[zipKey(path)] = buf;
@@ -3903,13 +3908,13 @@ function Toolbar({
     }
 
     if (done > 0) {
-      const zipped = await new Promise<Uint8Array<ArrayBuffer>>(
-        (resolve, reject) => {
+      const zipped = await whileSessionLasts(
+        new Promise<Uint8Array<ArrayBuffer>>((resolve, reject) => {
           zip(files, (err, data) => {
             if (err) reject(err);
             else resolve(data);
           });
-        },
+        }),
       );
       const zipBlob = new Blob([zipped], { type: "application/zip" });
       const url = URL.createObjectURL(zipBlob);

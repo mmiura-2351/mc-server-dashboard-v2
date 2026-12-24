@@ -15,7 +15,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { unzipSync } from "fflate";
+import { type AsyncZippable, unzipSync, zip } from "fflate";
 import type { ComponentProps } from "react";
 import { Route, Routes } from "react-router";
 import {
@@ -31,6 +31,7 @@ import { ApiError } from "../api/client.ts";
 import { DownloadTooLargeError } from "../api/download.ts";
 import { MAX_EDIT_BYTES } from "../api/limits.ts";
 import type { components } from "../api/schema.ts";
+import { hardLogout, signIn } from "../auth/session.ts";
 import { setAccessToken } from "../auth/tokenStore.ts";
 import { ToastProvider } from "../components/Toast.tsx";
 import { _resetForTesting as resetUploadProgress } from "../components/useUploadProgress.ts";
@@ -83,6 +84,12 @@ vi.mock("../api/download.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/download.ts")>()),
   ...mockDownload,
 }));
+
+// The real compression, wrapped so that a test can hold it.
+vi.mock("fflate", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("fflate")>();
+  return { ...actual, zip: vi.fn(actual.zip) };
+});
 
 let mockCan: Can = () => true;
 vi.mock("../permissions/ActiveCommunityProvider.tsx", () => ({
@@ -4180,6 +4187,11 @@ class MockDataTransfer {
     return this._items.map((i) => i.file);
   }
 
+  // Files from the computer carry no data of the tab's own move drag.
+  getData() {
+    return "";
+  }
+
   /** Simulate browser clearing DataTransfer after sync handler completes. */
   seal() {
     this._sealed = true;
@@ -4223,6 +4235,28 @@ describe("ServerFilesTab drag-and-drop upload", () => {
     const [url, form] = mockPostFormWithProgress.mock.calls[0];
     expect(url).toBe(`${FILES_BASE}/upload?path=&extract=false`);
     expect((form as FormData).get("file")).toBe(file);
+  });
+
+  it("uploads a file dropped on a folder's row to the folder on screen, and closes the overlay (#5593)", async () => {
+    routeGet({
+      detail: server(),
+      list: listing([{ name: "world", kind: "directory" }]),
+    });
+    mockPostFormWithProgress.mockResolvedValue(undefined);
+    renderPage();
+    await openFiles();
+    const row = await screen.findByText("world");
+
+    const file = new File(["hello"], "readme.txt");
+    fireEvent.dragEnter(row, { dataTransfer: dataTransfer([file]) });
+    expect(screen.getByText(t("files.dropZone"))).toBeInTheDocument();
+    fireEvent.drop(row, { dataTransfer: dataTransfer([file]) });
+
+    expect(screen.queryByText(t("files.dropZone"))).toBeNull();
+    await waitFor(() => expect(mockPostFormWithProgress).toHaveBeenCalled());
+    expect(mockPostFormWithProgress.mock.calls[0][0]).toBe(
+      `${FILES_BASE}/upload?path=&extract=false`,
+    );
   });
 
   it("does not show overlay or upload when canEdit is false", async () => {
@@ -5016,6 +5050,79 @@ describe("ServerFilesTab bulk operations", () => {
     await waitFor(() => expect(mockApi.delete).toHaveBeenCalledTimes(2));
     expect(mockApi.delete).toHaveBeenCalledWith(`${FILES_BASE}?path=a.txt`);
     expect(mockApi.delete).toHaveBeenCalledWith(`${FILES_BASE}?path=b.txt`);
+  });
+
+  it("saves no bulk download, and says nothing, once the session has ended (#5586)", async () => {
+    routeGet({
+      detail: server(),
+      list: listing([
+        { name: "a.txt", kind: "file" },
+        { name: "b.txt", kind: "file" },
+      ]),
+    });
+    mockDownload.fetchFileBlob.mockResolvedValue(new Blob(["A"]));
+    let finish: () => void = () => {};
+    vi.mocked(zip).mockImplementationOnce(((
+      _files: AsyncZippable,
+      done: (error: null, data: Uint8Array<ArrayBuffer>) => void,
+    ) => {
+      finish = () => done(null, new Uint8Array(1));
+    }) as typeof zip);
+    const createObjectURL = vi.spyOn(URL, "createObjectURL");
+    renderPage();
+    await openFiles();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "a.txt" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "b.txt" }), {
+      ctrlKey: true,
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.bulk.download") }),
+    );
+    await waitFor(() => expect(zip).toHaveBeenCalled());
+
+    act(() => hardLogout());
+    signIn("bob");
+    finish();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+    expect(createObjectURL).not.toHaveBeenCalled();
+    expect(document.querySelector(".toast")).toBeNull();
+  });
+
+  it("uploads no dropped folder still being read when the session ended (#5586)", async () => {
+    routeGet({ detail: server(), list: listing([]) });
+    renderPage();
+    await openFiles();
+    await screen.findByText(t("files.empty"));
+    const reads: Array<(entries: unknown[]) => void> = [];
+    const folder = new MockDataTransfer();
+    folder.addFile(new File([], ""), {
+      isFile: false,
+      isDirectory: true,
+      name: "my-folder",
+      createReader: () => ({ readEntries: (cb) => reads.push(cb) }),
+    });
+    fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+      dataTransfer: folder,
+    });
+    await waitFor(() => expect(reads).toHaveLength(1));
+
+    act(() => hardLogout());
+    signIn("bob");
+    reads[0]([
+      {
+        isFile: true,
+        isDirectory: false,
+        name: "readme.txt",
+        file: (resolve: (f: File) => void) =>
+          resolve(new File(["hello"], "readme.txt")),
+      },
+    ]);
+    reads[1]([]);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+    expect(mockApi.post).not.toHaveBeenCalled();
+    expect(mockPostFormWithProgress).not.toHaveBeenCalled();
   });
 
   it("bulk downloads selected files as a single ZIP", async () => {
@@ -6484,6 +6591,55 @@ describe("ServerFilesTab overwrite confirmation", () => {
     await waitFor(() => expect(mockPostFormWithProgress).toHaveBeenCalled());
   });
 
+  it.each([
+    ["a paste", "is loading"],
+    ["a drop", "is loading"],
+    ["a paste", "failed to load"],
+    ["a drop", "failed to load"],
+  ])("refuses %s into a folder whose listing %s (#5571)", async (how, when) => {
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("path=sub&list=")) {
+        return when === "is loading"
+          ? new Promise(() => {})
+          : Promise.reject(new ApiError(500, {}));
+      }
+      return Promise.resolve(
+        path.includes("list=")
+          ? listing([
+              { name: "readme.txt", kind: "file" },
+              { name: "sub", kind: "directory" },
+            ])
+          : server(),
+      );
+    });
+    mockDownload.fetchFileBlob.mockResolvedValue(new Blob(["new"]));
+    mockPostFormWithProgress.mockResolvedValue(undefined);
+    renderPage();
+    await openFiles();
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: "readme.txt" }),
+    );
+    fireEvent.keyDown(document, { key: "c", ctrlKey: true });
+    fireEvent.click(screen.getByText(/sub/));
+    await screen.findByText(
+      t(when === "is loading" ? "files.loading" : "files.listError"),
+    );
+
+    if (how === "a paste") {
+      fireEvent.keyDown(document, { key: "v", ctrlKey: true });
+    } else {
+      fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+        dataTransfer: {
+          files: [new File(["new"], "readme.txt")],
+          types: ["Files"],
+        },
+      });
+    }
+    await screen.findByText(t("files.error.folderNotListed"));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(mockPostFormWithProgress).not.toHaveBeenCalled();
+  });
+
   // Open readme.txt beside a.zip. The API stores "new" in it on an upload.
   async function openReadme(stored = "new") {
     let text = "old";
@@ -6565,6 +6721,41 @@ describe("ServerFilesTab overwrite confirmation", () => {
       );
     },
   );
+
+  it("reads the listing and the open file again after an extract that failed part way (#5573)", async () => {
+    const { editor } = await openReadme();
+    const stored = mockApi.get.getMockImplementation();
+    fireEvent.change(editor, { target: { value: "DRAFT" } });
+    mockPostFormWithProgress.mockImplementation(async () => {
+      mockApi.get.mockImplementation((path: string) => {
+        if (path.includes("list=")) {
+          return Promise.resolve(
+            listing([
+              { name: "readme.txt", kind: "file" },
+              { name: "new.txt", kind: "file" },
+            ]),
+          );
+        }
+        return path.includes("/files?path=")
+          ? Promise.resolve({
+              path: "readme.txt",
+              content_base64: encodeUtf8Base64("EXTRACTED"),
+            })
+          : stored?.(path);
+      });
+      throw new ApiError(503, { reason: "storage_unavailable" });
+    });
+    menuItem("a.zip", "files.contextMenu.extractHere");
+
+    await screen.findByText(t("files.changed.title"));
+    expect(screen.getByText(/new\.txt/)).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.unsaved.discard") }),
+    );
+    expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue(
+      "EXTRACTED",
+    );
+  });
 
   it("asks before it drops the draft of an open file an upload replaced (#5460)", async () => {
     const { editor } = await openReadme();
@@ -8223,6 +8414,208 @@ describe("ServerFilesTab reads while a stop holds the server (#5482)", () => {
     api.content = "after";
     await enter(CRASHED);
     expect(await screen.findByText("after")).toBeInTheDocument();
+  });
+
+  const refocus = () =>
+    act(async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      focusManager.setFocused(undefined);
+    });
+  type Enter = ReturnType<typeof renderIn>["enter"];
+
+  it.each<[string, Record<string, unknown>, (enter: Enter) => unknown]>([
+    ["a stop whose hold was not seen", RUNNING, (enter) => enter({})],
+    [
+      "a start",
+      {},
+      async (enter) => {
+        await enter({ ...RUNNING, observed_state: "starting" });
+        await enter(RUNNING);
+      },
+    ],
+    [
+      "a failed rollback that landed",
+      {},
+      async () => {
+        const get = mockApi.get.getMockImplementation();
+        mockApi.get.mockImplementation((path: string) =>
+          path.includes("/files/history")
+            ? Promise.resolve({ path: "a.txt", versions: [version(VID1)] })
+            : get?.(path),
+        );
+        mockApi.post.mockRejectedValue(
+          new ApiError(503, { reason: "storage_unavailable" }),
+        );
+        fireEvent.click(
+          screen.getByRole("button", { name: t("files.history") }),
+        );
+        fireEvent.click(
+          await screen.findByRole("button", {
+            name: t("files.history.rollback"),
+          }),
+        );
+        fireEvent.click(
+          screen.getByRole("button", { name: t("files.rollback.confirm") }),
+        );
+        await screen.findByText(t("files.error.storageMayHaveApplied"));
+        fireEvent.click(
+          screen.getAllByRole("button", {
+            name: t("files.history.close"),
+          })[0],
+        );
+      },
+    ],
+    ["a focus refetch", {}, refocus],
+  ])(
+    "judges a draft by the read after %s, and holds Save for it (#5572)",
+    async (_name, from, cause) => {
+      const { api, enter } = renderIn(from);
+      await openFiles();
+      await openRow("a.txt");
+      fireEvent.change(await editor(), { target: { value: "DRAFT" } });
+      const save = screen.getByRole("button", { name: t("files.save") });
+      expect(save).toBeEnabled();
+
+      let answer = () => {};
+      api.content = "after";
+      api.wait = new Promise((resolve) => {
+        answer = resolve;
+      });
+      await cause(enter);
+      await waitFor(() => expect(save).toBeDisabled());
+      expect(screen.queryByText(t("files.changed.title"))).toBeNull();
+
+      await act(async () => answer());
+      await screen.findByText(t("files.changed.title"));
+      expect(save).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+      expect(save).toBeEnabled();
+      expect(await editor()).toHaveValue("DRAFT");
+    },
+  );
+
+  it("does not judge a draft by the save of another file (#5572)", async () => {
+    const { enter } = renderIn({});
+    let saved = () => {};
+    mockApi.put.mockReturnValue(
+      new Promise<void>((resolve) => {
+        saved = resolve;
+      }),
+    );
+    await openFiles();
+    await openRow("a.txt");
+    fireEvent.change(await editor(), { target: { value: "SAVED IN A" } });
+    fireEvent.click(screen.getByRole("button", { name: t("files.save") }));
+    await openRow("b.txt");
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("files.unsaved.discard") }),
+    );
+    await waitFor(async () => expect(await editor()).toHaveValue("before"));
+    fireEvent.change(await editor(), { target: { value: "DRAFT OF B" } });
+
+    await act(async () => saved());
+    await screen.findByText(t("files.saved"));
+    await enter(HELD);
+    await enter({});
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.queryByText(t("files.changed.title"))).toBeNull();
+    expect(screen.getByRole("button", { name: t("files.save") })).toBeEnabled();
+  });
+
+  it("keeps the draft in the editor after a failed read at the release, and judges it by the next (#5572)", async () => {
+    const { api, enter } = renderIn({});
+    await openFiles();
+    await openRow("a.txt");
+    fireEvent.change(await editor(), { target: { value: "DRAFT" } });
+    // A start that never came to run: the hold drops the text under the draft.
+    await enter({ ...RUNNING, observed_state: "starting" });
+    await enter(HELD);
+    api.wait = Promise.reject(new ApiError(500, {}));
+    api.wait.catch(() => {});
+    await enter({});
+    await screen.findByText(t("files.unreadUnderDraft.title"));
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    expect(await editor()).toHaveValue("DRAFT");
+    // A read that fails again asks nothing new.
+    await refocus();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    api.content = "after";
+    api.wait = Promise.resolve();
+    await refocus();
+    expect(
+      await screen.findByText(t("files.changed.title")),
+    ).toBeInTheDocument();
+    expect(await editor()).toHaveValue("DRAFT");
+  });
+
+  // The query keeps a refusal as its error until the next read settles.
+  it.each<[string, ...Record<string, unknown>[]]>([
+    ["a start", {}, { ...RUNNING, observed_state: "starting" }, RUNNING],
+    ["a stop", RUNNING, { ...HELD, observed_state: "stopping" }, {}],
+    ["a start not seen yet", {}, {}, RUNNING],
+  ])(
+    "asks nothing about a read refused during %s (#5572)",
+    async (_name, from, during, after) => {
+      const { api, enter } = renderIn(from);
+      await openFiles();
+      await openRow("a.txt");
+      fireEvent.change(await editor(), { target: { value: "DRAFT" } });
+      const unread = vi.fn();
+      const observer = new MutationObserver(() => {
+        if (screen.queryByText(t("files.unreadUnderDraft.title"))) unread();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      await enter(during);
+      api.wait = Promise.reject(
+        new ApiError(409, { reason: "server_unsettled" }),
+      );
+      api.wait.catch(() => {});
+      await refocus();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+      let answer = () => {};
+      api.wait = new Promise((resolve) => {
+        answer = resolve;
+      });
+      await enter(after);
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      await act(async () => answer());
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: t("files.save") }),
+        ).toBeEnabled(),
+      );
+      observer.disconnect();
+      expect(unread).not.toHaveBeenCalled();
+      expect(await editor()).toHaveValue("DRAFT");
+    },
+  );
+
+  it("asks about a failed read again once one succeeded after a Cancel (#5572)", async () => {
+    const { api, enter } = renderIn({});
+    await openFiles();
+    await openRow("a.txt");
+    fireEvent.change(await editor(), { target: { value: "DRAFT" } });
+    // A start that never came to run: the hold drops the text under the draft.
+    const failedRelease = async () => {
+      await enter({ ...RUNNING, observed_state: "starting" });
+      await enter(HELD);
+      api.wait = Promise.reject(new ApiError(500, {}));
+      api.wait.catch(() => {});
+      await enter({});
+      await screen.findByText(t("files.unreadUnderDraft.title"));
+    };
+    await failedRelease();
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    api.wait = Promise.resolve();
+    await refocus();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await failedRelease();
   });
 
   it("holds Save at the release until the file is read again (#5485)", async () => {

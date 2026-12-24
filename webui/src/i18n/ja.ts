@@ -966,6 +966,8 @@ export const ja: Record<TranslationKey, string> = {
   "files.error.goToContentTab": "{noun}タブへ移動",
   "files.error.tooLarge":
     "ファイルサイズが512 MiBのアップロード上限を超えています。",
+  "files.error.folderNotListed":
+    "アップロードしませんでした。このフォルダの内容がまだ読み込まれていないため、既存のファイルを置き換えるおそれがあります。内容が表示されてから、もう一度お試しください。",
   "files.error.notFound": "ファイルまたはディレクトリが見つかりません。",
   "files.error.fileTooLarge":
     "ファイルサイズが上限を超えています（アップロード: 512 MiB、編集: 4 MiB）。server.properties は、編集・アップロード・名前の変更・ロールバックのいずれでも、次回の起動時にポートと RCON の設定が書き込まれた後も 4 MiB 以内に収まる必要があります。",
@@ -1311,6 +1313,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.modpack.fileLabel": "モッドパックファイル（.mrpack）",
   "serverCreate.modpack.running":
     "モッドパックからの作成では、パックのファイルをすべてダウンロードするため、大きなパックでは数分かかることがあります。完了するとサーバー一覧に表示されます。",
+  "serverCreate.created": "サーバー「{name}」を作成しました。",
   "serverCreate.modpack.created":
     "サーバーを作成しました。Mod は {mods} 個で、そのうち {clientOnly} 個はクライアント専用のため配置されていません。パックが指定するローダーは {loader} {loaderVersion} ですが、サーバーはこのダッシュボードが決めるビルドを実行します。",
   "serverCreate.modpack.error.noAnswer":
@@ -2049,7 +2052,10 @@ export const ja: Record<TranslationKey, string> = {
   "plugins.dependencies.empty": "依存関係なし。",
   "plugins.dependencies.required": "必須",
   "plugins.dependencies.optional": "オプション",
+  "plugins.dependencies.incompatible": "非互換",
+  "plugins.dependencies.embedded": "同梱",
   "plugins.dependencies.installed": "インストール済み",
+  "plugins.dependencies.notInstalled": "なし",
   "plugins.dependencies.missing": "未インストール",
   "plugins.search.title": "Modrinthで検索",
   "plugins.search.placeholder": "プラグインやModを検索…",
@@ -2159,6 +2165,8 @@ export const ja: Record<TranslationKey, string> = {
     "{dependency} — これを満たすためにインストールできる Modrinth バージョンがありません。",
   "plugins.resolve.unresolvableRangeItem":
     "{dependency}（{range}）— これを満たすためにインストールできる Modrinth バージョンがありません。",
+  "plugins.resolve.exclusiveRangesItem":
+    "{dependency}（{range}）— 必要なバージョンの範囲が互いに両立しません。すべてを満たすバージョンがありません。",
   "plugins.resolve.catalogDependency": "{dependency}（Modrinth の依存関係）",
   "plugins.resolve.manifestDependency": "{dependency}（JAR の依存関係）",
   "plugins.resolve.apply": "依存関係をインストール",

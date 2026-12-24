@@ -7,7 +7,14 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import {
+  MemoryRouter,
+  type NavigateFunction,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client.ts";
 import { ToastProvider } from "../components/Toast.tsx";
@@ -82,9 +89,11 @@ function defaultGet(path: string) {
 // A location probe mirrors the current path so tests can assert the
 // post-create redirect (the URL the page navigates to).
 let lastPath = "";
+let go: NavigateFunction;
 function LocationProbe() {
   const loc = useLocation();
   lastPath = loc.pathname;
+  go = useNavigate();
   return null;
 }
 
@@ -1092,26 +1101,25 @@ describe("Step 2 — join address name (slug) field (issue #981, gated on relay 
   });
 });
 
+async function submitImport() {
+  renderPage();
+  fireEvent.click(await screen.findByText(t("serverCreate.tab.import")));
+  fireEvent.change(await screen.findByLabelText(t("serverCreate.nameLabel")), {
+    target: { value: "restored" },
+  });
+  const file = new File(["zip-bytes"], "export.zip", {
+    type: "application/zip",
+  });
+  fireEvent.change(screen.getByLabelText(t("serverCreate.import.fileLabel")), {
+    target: { files: [file] },
+  });
+  fireEvent.click(screen.getByText(t("serverCreate.import.submit")));
+}
+
 describe("import tab", () => {
   it("imports a ZIP and navigates to the new server", async () => {
     mockPostFormWithProgress.mockResolvedValue({ id: "s-imported" });
-    renderPage();
-    fireEvent.click(await screen.findByText(t("serverCreate.tab.import")));
-
-    fireEvent.change(
-      await screen.findByLabelText(t("serverCreate.nameLabel")),
-      { target: { value: "restored" } },
-    );
-    const file = new File(["zip-bytes"], "export.zip", {
-      type: "application/zip",
-    });
-    fireEvent.change(
-      screen.getByLabelText(t("serverCreate.import.fileLabel")),
-      {
-        target: { files: [file] },
-      },
-    );
-    fireEvent.click(screen.getByText(t("serverCreate.import.submit")));
+    await submitImport();
 
     await waitFor(() => {
       expect(lastPath).toBe(`/communities/${CID}/servers/s-imported`);
@@ -1579,6 +1587,72 @@ describe("modpack tab (#4987)", () => {
     expect(form).toBeInstanceOf(FormData);
     expect((form.get("file") as File).name).toBe("pack.mrpack");
     expect(form.get("name")).toBe("packed");
+  });
+
+  // The form left, and the request it sent answered after that.
+  describe("an answer after the form was left (#5587)", () => {
+    async function submitNew() {
+      renderPage();
+      await reachConfigStep();
+      fireEvent.click(
+        screen.getByRole("button", { name: t("serverCreate.create") }),
+      );
+    }
+    const created = (name: string) => t("serverCreate.created", { name });
+    const BAD_NAME = new ApiError(422, { reason: "invalid_server_name" });
+    const INCOMPLETE = new ApiError(503, {
+      reason: "seed_failed",
+      server_id: "s-partial",
+    });
+
+    it.each([
+      ["a create", submitNew, { id: "s-new" }, () => created("survival")],
+      ["an import", submitImport, { id: "s-new" }, () => created("restored")],
+      [
+        "a modpack creation",
+        pickFromSearch,
+        CREATED,
+        () =>
+          t("serverCreate.modpack.created", {
+            mods: 3,
+            clientOnly: 1,
+            loader: "fabric-loader",
+            loaderVersion: "0.16.14",
+          }),
+      ],
+      [
+        "a create left incomplete",
+        submitNew,
+        INCOMPLETE,
+        () => t("serverCreate.error.seed_failed"),
+      ],
+      [
+        "a refusal of a field",
+        submitNew,
+        BAD_NAME,
+        () => t("serverCreate.error.invalid_server_name"),
+      ],
+    ])(
+      "shows a toast and opens nothing, for %s",
+      async (_label, submit, answer, message) => {
+        let settle = () => {};
+        const answered = new Promise((resolve, reject) => {
+          settle = () =>
+            answer instanceof Error ? reject(answer) : resolve(answer);
+        });
+        mockApi.post.mockReturnValue(answered);
+        mockPostFormWithProgress.mockReturnValue(answered);
+        await submit();
+
+        act(() => void go("/elsewhere"));
+        await act(async () => settle());
+
+        expect(lastPath).toBe("/elsewhere");
+        expect(
+          (await screen.findByText(message())).closest(".toast"),
+        ).not.toBeNull();
+      },
+    );
   });
 
   it("names the loader of a pack no server type runs", async () => {

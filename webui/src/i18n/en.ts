@@ -1271,6 +1271,8 @@ export const en = {
     "This directory is managed by the {noun} tab. Use the {noun} tab to add or remove content.",
   "files.error.goToContentTab": "Go to {noun} tab",
   "files.error.tooLarge": "That file exceeds the 512 MiB upload limit.",
+  "files.error.folderNotListed":
+    "Nothing was uploaded: this folder's contents have not loaded, so files in it could be replaced. Try again once they show.",
   "files.error.notFound": "File or directory not found.",
   "files.error.fileTooLarge":
     "The file exceeds the maximum allowed size (512 MiB for uploads, 4 MiB for edits). Whether edited, uploaded, renamed or rolled back, server.properties must also stay within 4 MiB once the server's next start writes its port and RCON settings to it.",
@@ -1704,6 +1706,7 @@ export const en = {
   "serverCreate.modpack.fileLabel": "Modpack file (.mrpack)",
   "serverCreate.modpack.running":
     "Creating a server from a modpack downloads every file of the pack, which can take several minutes for a large one. The server appears in the server list once it is done.",
+  "serverCreate.created": "Server “{name}” created.",
   "serverCreate.modpack.created":
     "Server created with {mods} mods, {clientOnly} of them client-only and not deployed. The pack asks for {loader} {loaderVersion}; the server runs the build this dashboard resolves.",
   // No answer came: a lost connection, or a proxy that gave up, such as the
@@ -2503,7 +2506,10 @@ export const en = {
   "plugins.dependencies.empty": "No dependencies.",
   "plugins.dependencies.required": "required",
   "plugins.dependencies.optional": "optional",
+  "plugins.dependencies.incompatible": "incompatible",
+  "plugins.dependencies.embedded": "included",
   "plugins.dependencies.installed": "installed",
+  "plugins.dependencies.notInstalled": "not installed",
   "plugins.dependencies.missing": "missing",
   "plugins.search.title": "Browse Modrinth",
   "plugins.search.placeholder": "Search plugins or mods…",
@@ -2620,6 +2626,8 @@ export const en = {
     "{dependency} — no Modrinth version can be installed to meet it.",
   "plugins.resolve.unresolvableRangeItem":
     "{dependency} ({range}) — no Modrinth version can be installed to meet it.",
+  "plugins.resolve.exclusiveRangesItem":
+    "{dependency} ({range}) — these ranges exclude each other: no one version meets them all.",
   // A manifest and a catalog dependency that share an id.
   "plugins.resolve.catalogDependency": "{dependency} (Modrinth dependency)",
   "plugins.resolve.manifestDependency": "{dependency} (JAR dependency)",

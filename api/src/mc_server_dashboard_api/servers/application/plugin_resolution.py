@@ -36,9 +36,10 @@ Classification of each required dependency:
   version, and the required range (``will_import``), which apply installs.
 * ``unresolvable`` -- the id is missing and Modrinth has nothing compatible, or the
   project it has is installed and its jar does not provide the id, or each range has
-  a version but no version is in all of them. When only some of the ranges cannot be
-  met, they are an entry of their own, beside the one for the rest if the rest needs
-  a fix.
+  a version, or a ``client`` plugin in it, but no one copy is in all of them
+  (``exclusive_ranges``): a loader loads one copy of a mod. When nothing at all is in
+  some of the ranges, they are an entry of their own, beside the one for the rest if
+  the rest needs a fix.
 * ``depth_exceeded`` -- the dep sits at :data:`MAX_RESOLUTION_DEPTH` in the
   transitive walk and nothing installed satisfies it. It is reported rather than walked.
 
@@ -202,6 +203,9 @@ class ResolutionEntry:
     :data:`MAX_RESOLUTION_DEPTH`."""
     required_by: str | None = None
     """The id whose resolution surfaced this dep, or ``None`` for a depth-0 dep."""
+    requirers: frozenset[str | None] = frozenset({None})
+    """The slugs of the planned imports that require this dep, with ``None`` when an
+    installed plugin does. Apply installs it only once one of them is there."""
     blocked: bool = False
     """Whether apply skips this entry: it is ``conflicting``, or it is in the
     plan only because blocked imports require it. The user must resolve the
@@ -222,6 +226,9 @@ class ResolutionEntry:
     out_of_range_providers: tuple[str, ...] = ()
     """For a ``needs_other_version`` dep, the display names of the installed copies
     whose version is not in ``required_range``."""
+    exclusive_ranges: bool = False
+    """Whether an ``unresolvable`` dep is one because no one copy, installed or on
+    Modrinth, is in every range the requirers need."""
 
 
 @dataclass(frozen=True)
@@ -356,6 +363,10 @@ def _select_import_version(
     )
 
 
+#: The Modrinth slug of a mod id that names another project than its own slug would.
+_SLUG_OF_MOD_ID = {"fabric": "fabric-api"}
+
+
 async def _locate_project(
     catalog: CatalogProvider,
     *,
@@ -367,19 +378,22 @@ async def _locate_project(
     """Locate the Modrinth project for a dep, by captured id else by search.
 
     With a captured ``project_id`` the project is fetched directly. Otherwise a
-    search by ``dep_identifier`` accepts only a hit whose ``slug`` *exactly*
-    equals the dep id -- a Modrinth slug frequently differs from a manifest id, so
-    a loose top-hit fallback could import an unrelated project. ``None`` when no
-    hit's slug matches (the dep stays ``unresolvable``).
+    search by ``dep_identifier`` accepts only a hit whose ``slug`` equals the dep
+    id, apart from case: a Bukkit plugin's name is often capitalised. A Modrinth
+    slug frequently differs from a manifest id, so a loose top-hit fallback could
+    import an unrelated project. An id in :data:`_SLUG_OF_MOD_ID` is searched by the
+    slug given there. ``None`` when no hit's slug matches (the dep stays
+    ``unresolvable``).
     """
 
     if project_id is not None:
         return await catalog.get_project(project_id)
 
-    result = await catalog.search(
-        query=dep_identifier, loader=loader, game_versions=[mc_version]
+    slug = _SLUG_OF_MOD_ID.get(dep_identifier, dep_identifier)
+    result = await catalog.search(query=slug, loader=loader, game_versions=[mc_version])
+    chosen = next(
+        (hit for hit in result.hits if hit.slug.lower() == slug.lower()), None
     )
-    chosen = next((hit for hit in result.hits if hit.slug == dep_identifier), None)
     if chosen is None:
         return None
     return await catalog.get_project(chosen.project_id)
@@ -419,7 +433,7 @@ async def _find_project(
 ) -> _Found | None:
     """The Modrinth project for a dep, ``None`` when it has no version for the server.
 
-    Located by captured id else by exact slug. Isolates a per-dep Modrinth failure,
+    Located by captured id else by slug. Isolates a per-dep Modrinth failure,
     also ``None``, so it never aborts the whole plan.
     """
 
@@ -937,6 +951,10 @@ def _missing_entry(
         )
     ]
     if not outside:
+        # Nor can it replace one: what is left is to move another plugin.
+        to_move = _to_move(missing, plugins, plugins, range_loader)
+        if to_move:
+            return dep.entry("needs_server_side", client_providers=_names(to_move))
         return dep.entry("unresolvable")
     return dep.entry("needs_other_version", out_of_range_providers=_names(outside))
 
@@ -1095,14 +1113,12 @@ async def resolve_closure(
                     # A ``client`` plugin is in each: does moving one meet the rest?
                     rest = _Missing(dep, dep_needs, unmet, found, copies, [], [])
                     to_move = _to_move(rest, plugins, plugins, range_loader)
-                    if to_move:
-                        break
-                dropped = impossible or not_offered
-                left_out = sorted({*left_out, *dropped})
+                    break
+                left_out = sorted({*left_out, *impossible})
                 dep_needs = [
                     need
                     for need in dep_needs
-                    if need not in unmet or need.version_range not in dropped
+                    if need not in unmet or need.version_range not in impossible
                 ]
                 unmet = _unmet_needs(dep, dep_needs, installed, range_loader)
             if to_move or not unmet:
@@ -1146,6 +1162,12 @@ async def resolve_closure(
                 else None
             )
             entry = _missing_entry(item, will_import, plugins, range_loader)
+            if entry.status == "unresolvable" and len(item.ranges) > 1:
+                entry = replace(
+                    entry,
+                    exclusive_ranges=found is None
+                    or found.pick(item.ranges, range_loader) is None,
+                )
             if item.left_out and entry.status == "unresolvable":
                 text = _joined(sorted({*item.ranges, *item.left_out}))
                 entries.append(replace(entry, required_range=text))
@@ -1176,6 +1198,13 @@ async def resolve_closure(
     )
     # Again, since a blocked import needs nothing.
     entries = _mark_on_server(entries, needs, requirers)
+    entries = [
+        replace(
+            entry,
+            requirers=frozenset(requirers[(entry.kind, entry.dep_identifier)]),
+        )
+        for entry in entries
+    ]
     validation = validate_plugin_set(
         server_type=server_type, mc_version=mc_version, plugins=plugins
     )
@@ -1305,7 +1334,6 @@ def _block_and_prune(
     and ``conflicting`` on every conflicting one.
     """
 
-    installed_ids = set(provided_set(plugins).versions)
     on_server, on_player = loaded_together(plugins)
     # With the imports that do not go to each place.
     places = [
@@ -1362,10 +1390,7 @@ def _block_and_prune(
             edge_requirers = requirers.get(
                 (entry.kind, entry.dep_identifier), {entry.required_by}
             )
-            if any(
-                req is None or req in installed_ids or req in added_ids
-                for req in edge_requirers
-            ):
+            if any(req is None or req in added_ids for req in edge_requirers):
                 continue
             new_blocked.add(idx)
 
@@ -1555,6 +1580,7 @@ def _replace_entry_blocked(
         disabled_providers=entry.disabled_providers,
         client_providers=entry.client_providers,
         out_of_range_providers=entry.out_of_range_providers,
+        exclusive_ranges=entry.exclusive_ranges,
     )
 
 
@@ -1618,7 +1644,8 @@ class ApplyPluginResolution:
     A per-dep Modrinth lookup/install failure is isolated: that dep's id is added
     to the returned ``failed`` list and the remaining deps still apply. The
     lifecycle/at-rest gate is not swallowed: a server that is not at rest aborts
-    the whole apply. A ``blocked`` entry is reported but never installed.
+    the whole apply. A ``blocked`` entry is reported but never installed. Nor is a
+    dep that only a failed import requires, and it is not listed in ``failed``.
     """
 
     uow: UnitOfWork
@@ -1645,11 +1672,12 @@ class ApplyPluginResolution:
         installed: list[ServerPlugin] = []
         failed: list[str] = []
         seen_versions: set[str] = set()
-        for entry in plan.entries:
+        present: set[str | None] = {None}
+        waiting = [e for e in plan.entries if e.will_import and not e.blocked]
+        while entry := next((e for e in waiting if e.requirers & present), None):
+            waiting.remove(entry)
             wi = entry.will_import
-            if wi is None or entry.blocked:
-                continue
-            if wi.version_id in seen_versions:
+            if wi is None or wi.version_id in seen_versions:
                 continue
             seen_versions.add(wi.version_id)
             # Per-dep isolation covers install failures (catalog unreachable,
@@ -1694,6 +1722,7 @@ class ApplyPluginResolution:
                 )
                 continue
             installed.append(plugin)
+            present.add(wi.slug)
 
         new_plan = await ResolvePluginDependencies(self.uow, self.catalog)(
             community_id=community_id, server_id=server_id
