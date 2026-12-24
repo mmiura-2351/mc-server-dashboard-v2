@@ -1517,6 +1517,12 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   move, and the bulk delete and move. A change to another file leaves the
   open file and its draft alone (#4490, #4492). What each of them took also
   leaves the selection, so the toolbar stops counting it (#5308).
+- Every dialog acts on what it was opened for. A delete, rename or move holds
+  its paths from the click or key that opened it, the selection's included,
+  and New folder and an upload's overwrite prompt hold their folder, so a
+  browser Back or Forward while the dialog is open, which shows another
+  folder and clears the selection, changes nothing it sends. The same Back or
+  Forward closes the context menu (#5307).
 - File-API failure reasons (see `CONTROL_PLANE.md` Section 7.2 for the
   authoritative catalog). The client switches on the `reason` field; the set is
   additive — handle unknown reasons gracefully.
