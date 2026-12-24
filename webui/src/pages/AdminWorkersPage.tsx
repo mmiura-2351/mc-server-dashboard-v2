@@ -16,21 +16,17 @@ import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
 
 // Platform admin Workers page (WEBUI_SPEC.md 6.12): the full fleet table with a
-// per-worker drain/undrain toggle. Drain is `PUT /workers/{id}/drain` (200 with
-// a `DrainResponse` body) and undrain is `DELETE /workers/{id}/drain` (204, the
-// worker:manage axis). The toggle follows the `drained` flag, not `status`:
-// liveness wins in `status`, so a drained Worker that went offline reads
-// `offline` and still needs Undrain (#4804).
-// The status pill and heartbeat-age helpers are shared with the Overview page
-// rather than duplicated (#477).
-// Above the table, the API's own version (`GET /version`); a Worker on another
-// release is marked beside its version (see `onAnotherRelease`).
+// per-worker drain/undrain toggle. The toggle follows the `drained` flag, not
+// `status`: liveness wins in `status`, so a drained Worker that went offline
+// reads `offline` and still needs Undrain. Above the table, the API's own
+// version (`GET /version`); a Worker on another release is marked beside its
+// version (see `onAnotherRelease`).
 
 type WorkerResponse = components["schemas"]["WorkerResponse"];
 type DrainResponse = components["schemas"]["DrainResponse"];
 
-// A modest poll keeps the fleet view fresh without a WS: heartbeats and drain
-// state change on the order of seconds, so 12s is a reasonable middle ground.
+// Heartbeats and drain state change on the order of seconds, and the fleet has
+// no live stream.
 const REFRESH_INTERVAL_MS = 12_000;
 
 // A release tag as scripts/deploy_ref.sh accepts one: vX.Y.Z or vX.Y.Z-rc.N.
@@ -89,9 +85,8 @@ export function AdminWorkersPage() {
         <p className="sub" role="status">
           {t("admin.workers.loading")}
         </p>
-      ) : /* Error only when there is nothing to show (initial load failed).
-           A failed background refetch retains `data`, so the cached page
-           keeps rendering through transient API blips (#1805). */
+      ) : /* Error only when there is nothing to show: a failed background
+           refetch keeps `data`, so the cached page keeps rendering. */
       workersState.kind === "error" ? (
         <p className="field-error" role="alert">
           {t("admin.workers.loadError")}
@@ -113,8 +108,7 @@ function Loaded({
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
   const queryClient = useQueryClient();
-  // The worker pending confirmation; `drained` distinguishes the action so the
-  // one dialog serves both directions of the toggle.
+  // The worker pending confirmation; its `drained` picks the action.
   const [confirming, setConfirming] = useState<WorkerResponse | null>(null);
 
   const drain = useMutation({

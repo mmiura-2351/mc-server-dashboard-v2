@@ -14,10 +14,8 @@ import { classifyQueryResult } from "../queryState.ts";
 type UserResponse = components["schemas"]["UserResponse"];
 type CommunityResponse = components["schemas"]["CommunityResponse"];
 
-// Map an API error to a localised message. Every domain error here is an RFC
-// 9457 problem+json carrying a machine `reason` (WEBUI_SPEC.md 7.4); the
-// account endpoints' reasons are enumerated under the `account.error.` prefix.
-// Anything unrecognised falls back to a generic message.
+// Map a problem's `reason` (WEBUI_SPEC.md 7.4) to its message under the
+// `account.error.` prefix; an unrecognised one gets the generic message.
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError && error.reason !== undefined) {
     const key = `account.error.${error.reason}` as TranslationKey;
@@ -67,9 +65,8 @@ export function AccountPage() {
       </div>
     );
   }
-  // Full-page error only when there is nothing to show (the initial load
-  // failed). A failed background refetch retains `data`, so the cached page
-  // keeps rendering through transient API blips (#1797).
+  // Error only when there is nothing to show: a failed background refetch keeps
+  // `data`, so the cached page keeps rendering.
   if (userState.kind === "error") {
     return (
       <div className="account">
@@ -273,8 +270,8 @@ function PasswordSection({
       setError(null);
       return;
     }
-    // Client-side match check before spending a request (mirrors the register
-    // form, FR-AUTH-4). The API enforces the real strength policy server-side.
+    // Client-side match check, as on the register form. The API enforces the
+    // password policy.
     if (next !== confirm) {
       setError(t("account.password.mismatch"));
       return;
@@ -286,9 +283,9 @@ function PasswordSection({
     <form className="card" method="post" onSubmit={onSubmit}>
       <h2>{t("account.password.heading")}</h2>
       {/* The signed-in username, for password managers to match the saved
-          credential and save a new one against (#4093, #4094). Visually
-          hidden rather than type="hidden", which some managers ignore; out
-          of the tab order and the accessibility tree. */}
+          credential and save a new one against. Visually hidden rather than
+          type="hidden", which some managers ignore; out of the tab order and
+          the accessibility tree. */}
       <input
         type="text"
         name="username"
@@ -400,8 +397,8 @@ function DangerZone({ user, showToast, onDeleted }: DangerZoneProps) {
       api.delete("/api/users/me", { body: JSON.stringify({ password }) }),
     onSuccess: () => {
       setOpen(false);
-      // Hard logout: the account is gone, so reset the local session and route
-      // to /login (WEBUI_SPEC.md 7.1).
+      // The account is gone, so drop the local session and go to /login
+      // (WEBUI_SPEC.md 7.1).
       onDeleted();
     },
     onError: (error) => {

@@ -85,9 +85,9 @@ jobs:
           POSTGRES_DB: mcsd_test
           # A throwaway cluster needs no durability, and durability is what
           # makes test time depend on the runner's disk: every COMMIT waits for
-          # its WAL fsync (#3257). A service container takes no command
-          # arguments, so the settings go in through initdb, which writes them
-          # to postgresql.conf. Never for a database whose data matters.
+          # its WAL fsync. A service container takes no command arguments, so
+          # the settings go in through initdb, which writes them to
+          # postgresql.conf. Never for a database whose data matters.
           POSTGRES_INITDB_ARGS: >-
             -c synchronous_commit=off
             -c fsync=off
@@ -116,15 +116,12 @@ jobs:
         run: uv sync --locked
 
       # Fast, non-DB guard against migration numbering collisions between
-      # parallel PRs (issue #284). The pull_request event checks out the merge
-      # ref (actions/checkout's default: PR combined with the target branch),
-      # so this sees PR + current main together and fails the moment main moves
-      # under a stale migration. Limitation: CI does not auto-re-run when main
-      # moves, so the collision is caught at the next push or re-run; merge-time
-      # protection is GitHub's "require branches up to date" setting, which is
-      # out of repo scope. `alembic heads` is the authoritative single-head
-      # check; check_migrations.py adds duplicate revision-id / filename-prefix
-      # detection and is self-tested (--self-test).
+      # parallel PRs. The pull_request event checks out the merge ref, so this
+      # sees the PR combined with the main of that moment. CI does not re-run
+      # when main moves; the branch protection setting that requires branches to
+      # be up to date covers that. `alembic heads` is the authoritative
+      # single-head check; check_migrations.py adds duplicate revision-id /
+      # filename-prefix detection.
       - name: Migration guard (single head, no number collisions)
         run: |
           ../scripts/check_migrations.py --self-test
@@ -156,36 +153,33 @@ jobs:
         # MCD_TEST_DATABASE_URL enables the DB-touching integration tests
         # (tests/integration) against the Postgres service; the unit suite is
         # hermetic and ignores it. The test session treats this as a base URL
-        # and creates a fresh per-run `<dbname>_<uuid>` database off it (#379),
-        # so the service's fresh `mcsd_test` is just the maintenance connection.
+        # and creates a fresh per-run `<dbname>_<uuid>` database off it, so the
+        # service's `mcsd_test` is just the maintenance connection.
         env:
           MCD_TEST_DATABASE_URL: postgresql+asyncpg://mcsd:mcsd@localhost:5432/mcsd_test
           # coverage.py's sys.monitoring core (Python 3.13, coverage >= 7.4)
           # instruments at near-zero cost, versus the default sys.settrace
-          # CTracer that was eating the -n auto parallel speedup (#1730).
+          # CTracer, which slows the parallel run.
           COVERAGE_CORE: sysmon
-        # Coverage is CI-only (#325): local `uv run pytest` / `make api-test`
-        # stay fast and uncluttered; CI surfaces the number and the missing
-        # lines per source path. No floor enforced.
+        # Coverage is CI-only: local `uv run pytest` / `make api-test` stay fast
+        # and uncluttered; CI surfaces the number and the missing lines per
+        # source path. No floor enforced.
         run: make -C .. api-test API_TEST_EXTRA_ARGS="--cov=src --cov-report=term-missing"
 
-  # The MCD_TEST_S3_ENDPOINT-gated modules, run against a real SeaweedFS
-  # (issue #2331). They pin the one dimension the in-memory stub cannot: a
-  # backend whose `head` ContentLength disagrees with its `get` body
-  # (tests/storage/fake_s3.py returns len(objects[key]) by construction, so the
-  # two agree definitionally there). Both resource-pack download routes declare
-  # Content-Length from store.size() while streaming the body from store.open()
-  # (#2317), and backup downloads have the same shape (#2312); a disagreement
-  # hangs the client over HTTP/2.
+  # The MCD_TEST_S3_ENDPOINT-gated modules, run against a real SeaweedFS. They
+  # pin what the in-memory stub cannot: that a real backend's `head`
+  # ContentLength agrees with its `get` body. The resource-pack and backup
+  # downloads declare Content-Length from the stored size while streaming the
+  # body; a disagreement hangs the client over HTTP/2.
   #
-  # A separate job, not part of `check`: only these modules need the
-  # container, so the rest of the api suite neither waits on it nor fails when
-  # the registry is unreachable.
+  # A separate job, not part of `check`: only these modules need the container,
+  # so the rest of the api suite neither waits on it nor fails when the registry
+  # is unreachable.
   #
-  # `live-s3` IS a required status check on `main` (#2349), which is why
-  # sanity.yml carries an unfiltered job of the same name: this workflow is
-  # path-filtered, so on a PR that touches no api path it never runs, and a
-  # required context that never reports blocks the merge forever (#303).
+  # `live-s3` IS a required status check on `main`, which is why sanity.yml
+  # carries an unfiltered job of the same name: this workflow is path-filtered,
+  # so on a PR that touches no api path it never runs, and a required context
+  # that never reports blocks the merge forever.
   live-s3:
     runs-on: ubuntu-latest
     steps:
@@ -295,11 +289,11 @@ jobs:
         if: failure()
         run: docker logs seaweedfs || true
 
-  # Builds the api image the deployment runs (issue #5142), so a change to
-  # api/Dockerfile, api/uv.lock or api/pyproject.toml alone is built in CI. The
-  # api/ files the build reads are under api/** and .dockerignore is listed
-  # above; the webui/ files it reads trigger webui.yml, which runs the same
-  # `npm run build`. Not a required check, so sanity.yml needs no twin of it.
+  # Builds the api image the deployment runs, so a change to api/Dockerfile,
+  # api/uv.lock or api/pyproject.toml alone is built in CI. The api/ files the
+  # build reads are under api/** and .dockerignore is listed above; the webui/
+  # files it reads trigger webui.yml, which runs the same `npm run build`. Not a
+  # required check, so sanity.yml needs no twin of it.
   image:
     runs-on: ubuntu-latest
     steps:

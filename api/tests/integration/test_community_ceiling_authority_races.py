@@ -1,4 +1,4 @@
-"""A conferral must not commit after the authority it relied on was revoked (#3241).
+"""A conferral must not commit after the authority it relied on was revoked.
 
 The permission ceiling lets an actor confer only what they hold. Each race test
 pauses one conferral -- role create, role update, member role change or grant
@@ -11,9 +11,9 @@ commits first, while the actor still held the permission) or, had it committed
 first, the conferral is rejected. A conferral never commits after the revocation.
 
 The same holds for the gate that admitted the conferral, ``role:manage`` or
-``grant:manage`` (#3245): the route checks it before the conferral's
-transaction, so a revocation can commit in between, and the conferral's own
-check under the ceiling's locks then refuses it.
+``grant:manage``: the route checks it before the conferral's transaction, so a
+revocation can commit in between, and the conferral's own check under the ceiling's
+locks then refuses it.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (a real PostgreSQL); skipped
 otherwise (TESTING.md Section 5), mirroring ``test_community_stale_role_writes.py``.
@@ -597,10 +597,10 @@ async def _conferred_rows(engine: AsyncEngine) -> list[list[object]]:
 async def test_conferral_admitted_before_its_gate_is_revoked_is_refused(
     engine: AsyncEngine, conferral: _Conferral, gate: Permission
 ) -> None:
-    # The route's gate admits the manager in a transaction of its own. The owner
-    # then takes the gate's permission, and only it, from Managers before the
-    # conferral's transaction starts. The manager keeps server:start, so the
-    # ceiling alone would let the conferral commit (#3245).
+    # The route's gate admits the manager in a transaction of its own. The owner then
+    # takes the gate's permission, and only it, from Managers before the conferral's
+    # transaction starts. The manager keeps server:start, so the ceiling alone would let
+    # the conferral commit.
     world = await _world(engine)
     checker = RoleGrantPermissionChecker(SqlAlchemyUnitOfWork(world.factory))
     assert await checker.can(
@@ -699,14 +699,13 @@ async def _actor_rows(world: _World, actor: UserId) -> int:
 async def test_self_conferral_racing_the_actor_removal_does_not_deadlock(
     engine: AsyncEngine, kind: str, actor_is_owner: bool, removal_first: bool
 ) -> None:
-    # The actor confers to themselves -- a role assignment or a grant, both
-    # inserting a row under their own membership -- while they are removed. The
-    # conferral locks the actor's authority below that membership, and the
-    # removal deletes the membership and cascades to the same rows; whichever
-    # holds its first lock is paused there, the other runs into it, and both
-    # must then settle without a deadlock: the removal succeeds and the
-    # conferral either committed first (and was cascaded away) or is rejected,
-    # the membership and the authority under it being gone.
+    # The actor confers to themselves -- a role assignment or a grant, both inserting a
+    # row under their own membership -- while they are removed. The conferral locks the
+    # actor's authority below that membership, and the removal deletes the membership
+    # and cascades to the same rows; whichever goes first is paused holding its locks,
+    # the other runs into it, and both must then settle without a deadlock: the removal
+    # succeeds and the conferral either committed first (and was cascaded away) or is
+    # rejected, the membership and the authority under it being gone.
     world = await _world(engine)
     actor = await _add_co_owner(world) if actor_is_owner else world.manager
 
@@ -750,12 +749,11 @@ async def test_self_conferral_racing_the_actor_removal_does_not_deadlock(
 
 async def test_crossed_role_changes_do_not_deadlock(engine: AsyncEngine) -> None:
     # Two Owners each take the Owner role from the other, in one change that also
-    # assigns a role. Each change locks the other's membership for update and
-    # holds its own actor's. A third transaction holds the lower membership until
-    # both wait, the change of that membership first: had the other change locked
-    # the higher one before waiting, the two would deadlock. The second to run
-    # would take the last Owner role (#4097), but its actor lost role:manage with
-    # the Owner role the first took (#3245).
+    # assigns a role. Each change locks the other's membership for update and holds its
+    # own actor's. A third transaction holds the lower membership until both wait, the
+    # change of that membership first: had the other change locked the higher one before
+    # waiting, the two would deadlock. The second to run would take the last Owner role,
+    # but its actor lost role:manage with the Owner role the first took.
     world = await _world(engine)
     owners = [world.owner, await _add_co_owner(world)]
     async with SqlAlchemyUnitOfWork(world.factory) as uow:
@@ -803,8 +801,8 @@ async def test_crossed_role_changes_do_not_deadlock(engine: AsyncEngine) -> None
 async def test_concurrent_role_changes_of_a_member_lose_neither(
     engine: AsyncEngine,
 ) -> None:
-    # Two changes of one member from the same set of roles. The second waits for
-    # the first, and is then refused: it would undo it unseen (#4097).
+    # Two changes of one member from the same set of roles. The second waits for the
+    # first, and is then refused: it would undo it unseen.
     world = await _world(engine)
 
     def change(
@@ -835,11 +833,13 @@ async def test_concurrent_role_changes_of_a_member_lose_neither(
 
 
 class _DeletePidServersUnitOfWork(ServersUnitOfWork):
-    """Servers unit of work reporting the pid of the transaction that deletes.
+    """Servers unit of work reporting the pid ``DeleteServer`` deletes on.
 
-    :class:`DeleteServer` enters its unit of work three times (a community check
-    before its lifecycle lock (issue #4220), an at-rest check, then the deleting
-    transaction); the third entry is the one a lock would block.
+    :class:`DeleteServer` enters its unit of work four times (a community check before
+    its lifecycle lock, an at-rest check, the deletion mark, then the deleting
+    transaction). The pid is read at the third entry; the fourth, the one a lock would
+    block, gets the same pooled connection unless ``await_settled`` polls before it
+    starts.
     """
 
     def __init__(

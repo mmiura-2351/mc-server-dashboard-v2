@@ -1,9 +1,8 @@
 """Integration test for the real SqlAlchemyDatabasePing against PostgreSQL.
 
-Runs only when a real database is provided via ``MCD_TEST_DATABASE_URL`` (set by
-the CI Postgres service); skipped otherwise so the unit suite stays fast and
-hermetic (TESTING.md Section 5). This is the one place the real async-SQLAlchemy
-adapter is exercised end-to-end.
+Runs only when a real database is provided via ``MCD_TEST_DATABASE_URL`` (set by the CI
+Postgres service); skipped otherwise so the unit suite stays fast and hermetic
+(TESTING.md Section 5).
 """
 
 from __future__ import annotations

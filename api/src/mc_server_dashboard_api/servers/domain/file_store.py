@@ -43,7 +43,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 
 
 class FileEntryKind(enum.Enum):
-    """What a listed entry itself is, judged without following a link (#3359).
+    """What a listed entry itself is, judged without following a link.
 
     Only a ``FILE`` can be opened and only a ``DIRECTORY`` browsed into; a running
     server's listing can also hold a ``SYMLINK`` or an ``OTHER`` (FIFO, socket,

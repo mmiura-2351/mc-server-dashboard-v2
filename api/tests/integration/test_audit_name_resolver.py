@@ -1,12 +1,11 @@
 """Integration tests for the audit :class:`SqlAlchemyNameResolver` on PostgreSQL.
 
-Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
-skipped otherwise (TESTING.md Section 5). The real migrations create the
-``user``/``server``/``community`` tables the resolver reads, so it runs against
-the documented shape (DATABASE.md Sections 4, 5, 7). Verifies the batched
-``WHERE id IN (...)`` lookups return display names and that a deleted/absent
-subject simply drops out of the returned map (the read-time enrichment fallback,
-issue #682).
+Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service); skipped
+otherwise (TESTING.md Section 5). The real migrations create the
+``user``/``server``/``community`` tables the resolver reads, so it runs against the
+documented shape (DATABASE.md Sections 4, 5, 7). Verifies the batched ``WHERE id IN
+(...)`` lookups return display names and that an absent subject simply drops out of the
+returned map (the read-time enrichment fallback).
 """
 
 from __future__ import annotations

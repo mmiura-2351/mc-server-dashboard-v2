@@ -1,13 +1,12 @@
 """A superseded session's report still being written lands behind what came after.
 
-Issue #4118: a report's first attempt is not re-checked against the current
-session once it has started, so a superseded session's attempt can land after
-the newer session's reports, or after the newer session's teardown. It used to
-be stamped as it was written, after its read of the server, so it overwrote the
-newer state, or kept a disconnected Worker's server reading its old state
-through both the teardown and the reconciler's backstop (issue #4130). A report
-is now stamped as the API receives it, so the monotonic guard orders it behind
-everything the newer session wrote.
+A report's first attempt is not re-checked against the current session once it has
+started, so a superseded session's attempt can land after the newer session's reports,
+or after the newer session's teardown. Stamped as it was written, after its read of the
+server, it would overwrite the newer state, or keep a disconnected Worker's server
+reading its old state through both the teardown and the reconciler's backstop. A report
+is stamped as the API receives it, so the monotonic guard orders it behind everything
+the newer session wrote.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set; skipped otherwise (TESTING.md
 Section 5). Everything comes over the real control-plane stream into the real
@@ -75,8 +74,8 @@ _ANSWER_GUARD_SECONDS = 10.0
 # Long enough that the old session's watchdog never polls during a test: it
 # would end that session, and cancel its attempt, once it saw the newer one.
 _SESSION_TIMEOUT = dt.timedelta(hours=1)
-# Each mark of the backstop logs it: at INFO when the mark changed a server's
-# state, and otherwise at DEBUG (issue #4144).
+# Each mark of the backstop logs it: at INFO when the mark changed a server's state, and
+# otherwise at DEBUG.
 _BACKSTOP_SELECTED = "has had no session since"
 _RECONCILER_LOGGER = "mc_server_dashboard_api.servers.application.reconciler"
 
@@ -248,13 +247,12 @@ async def test_a_superseded_sessions_late_report_does_not_outlive_the_disconnect
     caplog: pytest.LogCaptureFixture,
     ending: str,
 ) -> None:
-    # The Worker has no session once the refused registration's teardown has
-    # run, so its server ends unknown, whichever of the two writes lands
-    # first. Landing after the teardown's write, the old report must not set
-    # it back to running; landing between the teardown's stamp and its write,
-    # it was read before that stamp, so the write marks it. Nor does the
-    # reconciler's backstop then select the Worker on every tick for a write
-    # that changes nothing (issue #4144).
+    # The Worker has no session once the refused registration's teardown has run, so its
+    # server ends unknown, whichever of the two writes lands first. Landing after the
+    # teardown's write, the old report must not set it back to running; landing between
+    # the teardown's stamp and its write, it was read before that stamp, so the write
+    # marks it. Nor does the reconciler's backstop then select the Worker on every tick
+    # for a write that changes nothing.
     registry, observed = await _supersede_a_report_in_flight(
         world, monkeypatch, ending=ending
     )

@@ -2,12 +2,12 @@
 """Preflight for the api/ gate: fail loud when the active Python environment
 resolves ``mc_server_dashboard_api`` from a *different* checkout than this one.
 
-Agent worktrees under ``.claude/worktrees/`` inherit ``VIRTUAL_ENV`` pointing at
-the primary checkout's ``api/.venv``. Depending on the ``uv`` version, ``uv run``
-may then type-check / test against the primary checkout's sources (on ``main``)
-instead of the worktree's branch, emitting only a benign-looking ``VIRTUAL_ENV
-... does not match`` warning that agents ignore. The result is a false-passing
-local ``make check`` that fails CI against the real sources (#566).
+Agent worktrees under ``.claude/worktrees/`` inherit ``VIRTUAL_ENV`` pointing at the
+primary checkout's ``api/.venv``. Depending on the ``uv`` version, ``uv run`` may then
+type-check / test against the primary checkout's sources (on ``main``) instead of the
+worktree's branch, emitting only a benign-looking ``VIRTUAL_ENV ... does not match``
+warning that agents ignore. The result is a false-passing local ``make check`` that
+fails CI against the real sources.
 
 This check resolves the importable ``mc_server_dashboard_api`` package and
 verifies its source lives under *this* checkout's ``api/src``. On mismatch it

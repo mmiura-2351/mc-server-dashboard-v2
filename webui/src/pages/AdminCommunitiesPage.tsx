@@ -34,19 +34,14 @@ import {
 import { useOffsetParam } from "./urlState.ts";
 import { transitionalState } from "./useLifecycleMutation.ts";
 
-// Platform admin Communities page (WEBUI_SPEC.md 6.12): list ALL communities and
-// provision new ones (name + initial owner). The listing reads the platform-axis
-// endpoint GET /admin/communities (#489) — admin sees every community with its
-// member/server counts, regardless of membership — paginated like
-// GET /admin/users.
-// Provision (and delete) invalidate both this admin list and the membership-
-// scoped ["communities"] query the community switcher reuses.
+// Platform admin Communities page (WEBUI_SPEC.md 6.12): list ALL communities,
+// member or not, and provision and delete them.
 //
 // A community that still has servers cannot be deleted (409
-// community_has_servers, #3218), so its Delete is held and it offers its
-// servers instead (#3275): the admin routes under
-// /admin/communities/{cid}/servers list them with their name and state only,
-// and stop or delete one, member or not (SECURITY.md Section 7).
+// community_has_servers), so its Delete is held and it offers its servers
+// instead: the admin routes under /admin/communities/{cid}/servers list them,
+// with none of a server's content, and stop or delete one, member or not
+// (SECURITY.md Section 7).
 
 type AdminCommunityResponse = components["schemas"]["AdminCommunityResponse"];
 type AdminServerResponse = components["schemas"]["AdminServerResponse"];
@@ -67,7 +62,7 @@ export function AdminCommunitiesPage() {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
   const [provisionOpen, setProvisionOpen] = useState(false);
-  // Page offset lives in `?offset=N` (#514) so Back restores the prior page.
+  // Page offset lives in `?offset=N` so Back restores the prior page.
   const [offset, setOffset] = useOffsetParam();
   const [deleteTarget, setDeleteTarget] =
     useState<AdminCommunityResponse | null>(null);
@@ -103,10 +98,9 @@ export function AdminCommunitiesPage() {
         invalidate();
         return;
       }
-      // 409 community_has_servers: the API never deletes a community that still
-      // holds servers (#3218), so say what has to happen first. Delete is held
-      // while the listed count is above zero; this is a count read before a
-      // server was created.
+      // The API never deletes a community that still holds servers. Delete is
+      // held while the listed count is above zero, so this is a count read
+      // before a server was created.
       showToast(
         t(
           reason === "community_has_servers"
@@ -155,9 +149,8 @@ export function AdminCommunitiesPage() {
         <p className="sub" role="status">
           {t("admin.communities.loading")}
         </p>
-      ) : /* Error only when there is nothing to show (initial load failed).
-           A failed background refetch retains `data`, so the cached page
-           keeps rendering through transient API blips (#1805). */
+      ) : /* Error only when there is nothing to show: a failed background
+           refetch keeps `data`, so the cached page keeps rendering. */
       communitiesState.kind === "error" ? (
         <p className="field-error" role="alert">
           {t("admin.communities.loadError")}
@@ -302,10 +295,10 @@ function deleteHeldId(communityId: string): string {
   return `admin-community-delete-held-${communityId}`;
 }
 
-// The servers of one community, for a platform admin who need not be a member
-// (#3275): name and state only, with Stop and Delete offered where the member
-// controls offer them. No live stream: the community stream is
-// membership-scoped, so each stop and delete refetches instead.
+// The servers of one community, for a platform admin who need not be a member:
+// Stop and Delete are offered where the member controls offer them. No live
+// stream: the community stream is membership-scoped, so each action refetches
+// instead.
 function CommunityServersDialog({
   community,
   onClose,
@@ -429,8 +422,8 @@ function CommunityServersDialog({
 }
 
 // The members' stop messages, except the one that sends the reader to the
-// server's page, which a non-member admin cannot open (#4282). The refusal
-// words a held server's stop apart, as on the member pages (#4344).
+// server's page, which a non-member admin cannot open. The refusal words a held
+// server's stop apart, as on the member pages.
 function adminStopErrorMessage(
   error: unknown,
   refusal: FinalSnapshotRefusal | null,
@@ -484,8 +477,8 @@ function AdminServerRow({
       }),
   });
 
-  // The hold of a server whose world a host found damaged (#3204), cleared
-  // once the world is recovered (STORAGE.md Section 4.7).
+  // The hold of a server whose world a host found damaged, cleared once the
+  // world is recovered (STORAGE.md Section 4.7).
   const clearTorn = useMutation({
     mutationFn: () =>
       api.post(
@@ -515,7 +508,7 @@ function AdminServerRow({
   // held wherever it refuses, with the reason, as on the server's own danger
   // zone: a stop holds its Worker until the final snapshot settles (409
   // server_assigned), and a running intent no Worker has taken is not at rest
-  // (409 server_not_stopped, #4428).
+  // (409 server_not_stopped).
   const deleteHeld =
     atRestWriteRefusal(state, server.desired_state, server.worker_assigned) !==
     null;
@@ -577,10 +570,9 @@ function AdminServerRow({
   );
 }
 
-// Map a provision rejection to a specific inline message. The provision
-// endpoint returns 409 name_taken, 422 invalid_name, 422 owner_not_found and
-// 422 invalid_owner_user_id (communities.py). The owner picker only ever sends a
-// known id, so invalid_owner_user_id falls through to the generic message.
+// Map a provision rejection to its inline message (communities.py). The owner
+// picker only ever sends a known id, so invalid_owner_user_id falls through to
+// the generic message.
 function provisionErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.reason === "name_taken") {
@@ -609,12 +601,9 @@ function ProvisionDialog({
   const [ownerId, setOwnerId] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  // Owner picker source: GET /admin/users is the only listing endpoint
-  // (admin-only, paginated; max limit=100, default 50 — admin_users.py). The
-  // provision API takes a user UUID, so the picker shows username/email and
-  // submits the selected user's id. Request the max page so deployments with
-  // >50 accounts are not silently truncated; when total exceeds it we surface a
-  // hint below. Only fetched while open.
+  // The provision API takes a user UUID, so the picker shows username/email and
+  // submits the id. It requests one page of the most the API serves at once
+  // (admin_users.py); when more accounts exist, a hint below says so.
   const users = useQuery({
     queryKey: ["users"],
     queryFn: ({ signal }) =>
@@ -664,8 +653,6 @@ function ProvisionDialog({
   };
 
   const userList: AdminUserResponse[] = users.data?.users ?? [];
-  // The API caps the page at 100; if more accounts exist, the owner picker is
-  // incomplete — say so rather than silently omitting the later users (#476).
   const userTotal = users.data?.total ?? 0;
   const usersTruncated = userTotal > userList.length;
 
