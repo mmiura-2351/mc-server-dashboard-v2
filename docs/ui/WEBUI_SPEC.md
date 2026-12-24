@@ -1548,14 +1548,18 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   viewer drops the text it held and reads the file again. An extract counts as
   replacing every file in its folder and below it, and a drop or a paste reads
   the file again as soon as that file is stored (#5527). A draft stays while the
-  file is read, and Save waits for the read. If the content is not the one the
-  draft was written on, the tab asks whether to discard the draft: Discard shows
-  the new content, Cancel keeps the draft in the editor, also when the new
-  content is not text, and a Save then writes it over the new content (#5460,
-  #5485). The question says that the file changed on the server, in other words
-  than the one for closing or leaving a file. If the read failed, it says that
-  instead, and claims no change (#5556). It waits while another dialog of the
-  tab is open, and Save waits for its answer (#5528).
+  file is read. Whatever caused a read of the open file, a write of the tab, a
+  change of the server's state or the window's focus, Save waits for it, and if
+  the content is not the one the draft was written on, the tab asks whether to
+  discard the draft (#5572): Discard shows the new content, Cancel keeps the
+  draft in the editor, also when the new content is not text, and a Save then
+  writes it over the new content (#5460, #5485). The question says that the file
+  changed on the server, in other words than the one for closing or leaving a
+  file. If the read failed, it says that instead, and claims no change (#5556).
+  After a Cancel there it asks no more until a read succeeds, which the draft is
+  then judged by. While the server serves no copy, a refused read asks nothing,
+  then or once a copy is served again. It waits while another dialog of the tab
+  is open, and Save waits for its answer (#5528).
 - Files dropped anywhere on the listing go to the folder on screen, on a
   folder's row too (#5593). A paste or a drop asks before it replaces a file of
   that folder.
