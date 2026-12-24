@@ -1555,6 +1555,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   than the one for closing or leaving a file. If the read failed, it says that
   instead, and claims no change (#5556). It waits while another dialog of the
   tab is open, and Save waits for its answer (#5528).
+- A paste or a drop asks before it replaces a file of the folder on screen.
+  While that folder's listing is loading or has failed, what it would replace is
+  not known, so it uploads nothing and says so (#5571).
 - "Move to…" and the bulk move take the destination as a path from the
   server's top-level folder, with or without a leading `/`. A `/` alone is that
   folder, and both dialogs say so under the field (#5462). An item already in
