@@ -8409,6 +8409,73 @@ describe("ServerFilesTab reads while a stop holds the server (#5482)", () => {
     expect(await editor()).toHaveValue("DRAFT");
   });
 
+  // The query keeps a refusal as its error until the next read settles.
+  it.each<[string, ...Record<string, unknown>[]]>([
+    ["a start", {}, { ...RUNNING, observed_state: "starting" }, RUNNING],
+    ["a stop", RUNNING, { ...HELD, observed_state: "stopping" }, {}],
+    ["a start not seen yet", {}, {}, RUNNING],
+  ])(
+    "asks nothing about a read refused during %s (#5572)",
+    async (_name, from, during, after) => {
+      const { api, enter } = renderIn(from);
+      await openFiles();
+      await openRow("a.txt");
+      fireEvent.change(await editor(), { target: { value: "DRAFT" } });
+      const unread = vi.fn();
+      const observer = new MutationObserver(() => {
+        if (screen.queryByText(t("files.unreadUnderDraft.title"))) unread();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      await enter(during);
+      api.wait = Promise.reject(
+        new ApiError(409, { reason: "server_unsettled" }),
+      );
+      api.wait.catch(() => {});
+      await refocus();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+      let answer = () => {};
+      api.wait = new Promise((resolve) => {
+        answer = resolve;
+      });
+      await enter(after);
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      await act(async () => answer());
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: t("files.save") }),
+        ).toBeEnabled(),
+      );
+      observer.disconnect();
+      expect(unread).not.toHaveBeenCalled();
+      expect(await editor()).toHaveValue("DRAFT");
+    },
+  );
+
+  it("asks about a failed read again once one succeeded after a Cancel (#5572)", async () => {
+    const { api, enter } = renderIn({});
+    await openFiles();
+    await openRow("a.txt");
+    fireEvent.change(await editor(), { target: { value: "DRAFT" } });
+    // A start that never came to run: the hold drops the text under the draft.
+    const failedRelease = async () => {
+      await enter({ ...RUNNING, observed_state: "starting" });
+      await enter(HELD);
+      api.wait = Promise.reject(new ApiError(500, {}));
+      api.wait.catch(() => {});
+      await enter({});
+      await screen.findByText(t("files.unreadUnderDraft.title"));
+    };
+    await failedRelease();
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    api.wait = Promise.resolve();
+    await refocus();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await failedRelease();
+  });
+
   it("holds Save at the release until the file is read again (#5485)", async () => {
     const { api, enter } = renderIn(RUNNING);
     await openFiles();

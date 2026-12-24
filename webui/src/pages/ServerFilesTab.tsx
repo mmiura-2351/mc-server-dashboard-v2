@@ -1704,7 +1704,7 @@ export function ServerFilesTab({
               onError={onError}
               onChangeError={onChangeError}
               onDraftChange={setHasDraft}
-              served={copy !== null}
+              copy={copy}
               otherDialogOpen={
                 discardConfirmOpen ||
                 blocker.state === "blocked" ||
@@ -2647,7 +2647,7 @@ function Viewer({
   onError,
   onChangeError,
   onDraftChange,
-  served,
+  copy,
   otherDialogOpen,
 }: {
   path: string;
@@ -2670,9 +2670,9 @@ function Viewer({
   /** A failed rollback: it may have landed. */
   onChangeError: (error: unknown, refresh?: () => void) => void;
   onDraftChange: (hasDraft: boolean) => void;
-  /** Whether the API serves a copy of the files. With none a read is refused,
-   * and the tab reads again once there is one. */
-  served: boolean;
+  /** The copy the API serves the reads from. With none a read is refused. The
+   * tab reads again when the copy changes. */
+  copy: "live" | "stored" | null;
   /** Whether another dialog of the tab is open: a question waits for it. */
   otherDialogOpen: boolean;
 }) {
@@ -2753,6 +2753,24 @@ function Viewer({
     },
   });
 
+  // The query keeps a failure until the next read settles. One from before the
+  // copy changed says nothing about the copy now served.
+  const [earlier, setEarlier] = useState({ copy, failedAt: 0 });
+  if (earlier.copy !== copy) {
+    setEarlier({ copy, failedAt: content.errorUpdatedAt });
+  }
+  // The API may serve no copy before the tab hears of it. The change is still to
+  // come then, and the read after it with it.
+  const refused =
+    copy === null ||
+    content.errorUpdatedAt === earlier.failedAt ||
+    (content.error instanceof ApiError &&
+      content.error.reason === "server_unsettled");
+  // A Cancel after a failed read holds until a read succeeds.
+  if (draft?.unreadKept && content.isSuccess) {
+    setDraft({ ...draft, unreadKept: false });
+  }
+
   // What to ask about the draft: the file is read with other content than the
   // draft was written on, or could not be read again, so that it is not known.
   // This follows the reads, whatever caused them, and Save waits for a read that
@@ -2761,7 +2779,7 @@ function Viewer({
   let question: "changed" | "unread" | null = null;
   if (draft !== null && !save.isPending) {
     if (content.isError) {
-      if (served && draft.unreadKeptAt !== content.dataUpdatedAt) {
+      if (!refused && !draft.unreadKept) {
         question = "unread";
       }
     } else if (
@@ -2785,7 +2803,7 @@ function Viewer({
         current && {
           ...current,
           ...(question === "unread"
-            ? { unreadKeptAt: content.dataUpdatedAt }
+            ? { unreadKept: true }
             : { base: content.data?.content_base64 ?? null }),
         },
     );
@@ -3070,17 +3088,15 @@ function Viewer({
                 ? undefined
                 : (e) => {
                     // A failed read from before the draft is not asked about.
-                    const { base, unreadKeptAt } = draft ?? {
+                    const { base, unreadKept } = draft ?? {
                       base: current,
-                      unreadKeptAt: content.isError
-                        ? content.dataUpdatedAt
-                        : undefined,
+                      unreadKept: content.isError,
                     };
                     setDraft({
                       text: e.target.value,
                       read: decoded,
                       base,
-                      unreadKeptAt,
+                      unreadKept,
                     });
                   }
             }
@@ -3110,9 +3126,9 @@ interface Draft {
   /** The content (base64) the draft was written on, or that the user kept it
    * over since. */
   base: string | null;
-  /** When the content was last read as the user kept the draft over a failed
-   * read. Further failures ask nothing until a read succeeds. */
-  unreadKeptAt: number | undefined;
+  /** The user kept the draft over a failed read. Further failures ask nothing
+   * until a read succeeds. */
+  unreadKept: boolean;
 }
 
 /** The key of a file's current content. */
