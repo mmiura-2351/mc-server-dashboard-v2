@@ -216,6 +216,9 @@ export function CommunityGroupsTab({
                   communityId={communityId}
                   group={group}
                   serversState={classifyQueryResult(servers)}
+                  serversFailed={
+                    servers.data === undefined && servers.errorUpdateCount > 0
+                  }
                   canReadServers={canReadServers}
                   canManage={canManage}
                 />
@@ -261,6 +264,7 @@ function GroupDetail({
   communityId,
   group,
   serversState,
+  serversFailed,
   canReadServers,
   canManage,
 }: {
@@ -268,6 +272,9 @@ function GroupDetail({
   group: GroupResponse;
   /** The community's servers. */
   serversState: QueryResultState<ServerResponse[]>;
+  /** A read of them failed and none has succeeded. It stays so while they are
+   * read again, when `serversState` is pending. */
+  serversFailed: boolean;
   canReadServers: boolean;
   canManage: boolean;
 }) {
@@ -372,9 +379,17 @@ function GroupDetail({
   const serverById = new Map(servers.map((s) => [s.id, s]));
   const attachedServersState = classifyQueryResult(attachedServers);
   const attachedIds = attachedServers.data ?? [];
-  // Without `server:read` the list is not requested, so it stays pending.
+  // Without `server:read` this tab does not request the list, and the state is
+  // whatever the dashboard's read of the same query left, so it says nothing
+  // about the names.
+  const namesFailed = canReadServers && serversFailed;
+  // The rows stay while a failed list is read again, and so does the focus on a
+  // Remove.
   const namesPending =
-    canReadServers && serversState.kind === "pending" && attachedIds.length > 0;
+    canReadServers &&
+    !serversFailed &&
+    serversState.kind === "pending" &&
+    attachedIds.length > 0;
   const attachedSet = new Set(attachedIds);
   const candidates = servers.filter((s) => !attachedSet.has(s.id));
   const serverBusy = attach.isPending || detach.isPending;
@@ -431,7 +446,7 @@ function GroupDetail({
                 <span className="server-name">
                   {serverById.get(serverId)?.name ??
                     t(
-                      serversState.kind === "error"
+                      namesFailed
                         ? "communitySettings.groups.serverNameLoadError"
                         : "communitySettings.groups.unknownServer",
                     )}

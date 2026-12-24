@@ -871,6 +871,58 @@ describe("CommunityGroupsTab", () => {
     },
   );
 
+  it("calls an attached server unknown without server:read, though the dashboard's read of the list failed (#5447)", async () => {
+    mockCan = (code: string) => code === "group:read";
+    routeGet({ groups: [group()], groupServers: ["s1"] });
+    const { queryClient } = renderPage();
+    // The dashboard reads the same query for every member.
+    await queryClient.prefetchQuery({
+      queryKey: ["communities", CID, "servers"],
+      queryFn: () => Promise.reject(new ApiError(403, {})),
+    });
+    await openGroupsTab();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("communitySettings.groups.expand"),
+      }),
+    );
+    expect(
+      await screen.findByText(t("communitySettings.groups.unknownServer")),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the attached rows and the focus while a failed list is read again (#5447)", async () => {
+    const servers = vi.fn(() => Promise.reject(new ApiError(500, {})));
+    routeGet({ groups: [group()], groupServers: ["s1"], servers });
+    const { queryClient } = renderPage();
+    await openGroupsTab();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("communitySettings.groups.expand"),
+      }),
+    );
+    const failed = await screen.findByText(
+      t("communitySettings.groups.serverNameLoadError"),
+    );
+    const detach = screen.getByRole("button", {
+      name: t("communitySettings.groups.detach"),
+    });
+    detach.focus();
+
+    servers.mockImplementation(() => new Promise<never>(() => {}));
+    act(() => {
+      queryClient.invalidateQueries({
+        queryKey: ["communities", CID, "servers"],
+      });
+    });
+    // The picker says that the list is being read again.
+    await screen.findByText(t("communitySettings.groups.serversLoading"));
+    expect(failed).toBeInTheDocument();
+    expect(detach).toHaveFocus();
+  });
+
   it("names the attached servers with server:read but without group:manage", async () => {
     mockCan = (code: string) => code === "group:read" || code === "server:read";
     routeGet({ groups: [group()], groupServers: ["s1"], servers: [server()] });
