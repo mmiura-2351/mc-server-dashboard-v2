@@ -360,6 +360,10 @@ def _select_import_version(
     )
 
 
+#: The Modrinth slug of a mod id that names another project than its own slug would.
+_SLUG_OF_MOD_ID = {"fabric": "fabric-api"}
+
+
 async def _locate_project(
     catalog: CatalogProvider,
     *,
@@ -371,19 +375,22 @@ async def _locate_project(
     """Locate the Modrinth project for a dep, by captured id else by search.
 
     With a captured ``project_id`` the project is fetched directly. Otherwise a
-    search by ``dep_identifier`` accepts only a hit whose ``slug`` *exactly*
-    equals the dep id -- a Modrinth slug frequently differs from a manifest id, so
-    a loose top-hit fallback could import an unrelated project. ``None`` when no
-    hit's slug matches (the dep stays ``unresolvable``).
+    search by ``dep_identifier`` accepts only a hit whose ``slug`` equals the dep
+    id, apart from case: a Bukkit plugin's name is often capitalised. A Modrinth
+    slug frequently differs from a manifest id, so a loose top-hit fallback could
+    import an unrelated project. An id in :data:`_SLUG_OF_MOD_ID` is searched by the
+    slug given there. ``None`` when no hit's slug matches (the dep stays
+    ``unresolvable``).
     """
 
     if project_id is not None:
         return await catalog.get_project(project_id)
 
-    result = await catalog.search(
-        query=dep_identifier, loader=loader, game_versions=[mc_version]
+    slug = _SLUG_OF_MOD_ID.get(dep_identifier, dep_identifier)
+    result = await catalog.search(query=slug, loader=loader, game_versions=[mc_version])
+    chosen = next(
+        (hit for hit in result.hits if hit.slug.lower() == slug.lower()), None
     )
-    chosen = next((hit for hit in result.hits if hit.slug == dep_identifier), None)
     if chosen is None:
         return None
     return await catalog.get_project(chosen.project_id)
@@ -426,7 +433,7 @@ async def _find_project(
 ) -> _Found | None:
     """The Modrinth project for a dep, ``None`` when it has no version for the server.
 
-    Located by captured id else by exact slug. Isolates a per-dep Modrinth failure,
+    Located by captured id else by slug. Isolates a per-dep Modrinth failure,
     also ``None``, so it never aborts the whole plan.
     """
 

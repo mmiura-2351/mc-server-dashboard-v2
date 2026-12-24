@@ -316,6 +316,25 @@ describe("refreshForRetry", () => {
     expect(onLogout).not.toHaveBeenCalled();
   });
 
+  it("ends the session, and asks for no retry, when the refresh answers for another user (#5588)", async () => {
+    const tokenOf = (sub: string, jti: string) =>
+      `h.${btoa(JSON.stringify({ sub, jti }))}.s`;
+    const onLogout = vi.fn();
+    setHardLogoutHandler(onLogout);
+    setAccessToken(tokenOf("alice", "1"));
+
+    fetchMock.mockResolvedValueOnce(tokenResponse(tokenOf("alice", "2")));
+    expect(await refreshForRetry(getAuthEpoch())).toBe(true);
+    expect(onLogout).not.toHaveBeenCalled();
+
+    fetchMock.mockResolvedValueOnce(tokenResponse(tokenOf("bob", "3")));
+    expect(await refreshForRetry(getAuthEpoch())).toBe(false);
+    expect(getAccessToken()).toBeNull();
+    expect(onLogout).toHaveBeenCalledExactlyOnceWith(undefined);
+    // The other user's session, which the cookie now holds, goes on.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("does not log out when the refresh succeeds", async () => {
     fetchMock.mockResolvedValue(tokenResponse());
     const onLogout = vi.fn();

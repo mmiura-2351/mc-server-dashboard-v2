@@ -424,7 +424,7 @@ describe("App route guards", () => {
     // A reload, signed out, in the same tab.
     function reload(options: Parameters<typeof renderApp>[0]) {
       fetchMock.mockResolvedValueOnce(new Response("", { status: 401 }));
-      renderApp({ ...options, extras });
+      return renderApp({ ...options, extras });
     }
 
     it("is the default page after a reload of another page and Back", async () => {
@@ -437,6 +437,45 @@ describe("App route guards", () => {
 
       expect(screen.getByTestId("url").textContent).toBe("/communities/alpha");
     });
+
+    it("is the page of that link after the login page is loaded again (#5589)", async () => {
+      const { unmount } = await logOutOnBeta();
+      unmount();
+      const fresh = reload({ path: "/communities/beta", newEntry: true });
+      await screen.findByLabelText(t("auth.fieldUsername"));
+      const login = entry;
+      fresh.unmount();
+      reload({ history: [login] });
+      await signIn();
+
+      expect(screen.getByTestId("url").textContent).toBe("/communities/beta");
+    });
+
+    // Stored before the logout: by a link that needed a sign-in, or an expiry.
+    it.each<[string, InitialEntry]>([
+      [
+        "state",
+        {
+          pathname: "/login",
+          state: { from: { pathname: "/communities/beta" } },
+        },
+      ],
+      ["URL", "/login?reason=expired&next=%2Fcommunities%2Fbeta"],
+    ])(
+      "is not the page an earlier login entry holds in its %s (#5589)",
+      async (_where, earlier) => {
+        const { login, unmount } = await logOutOnBeta();
+        unmount();
+        reload({ history: [earlier, login] });
+        await screen.findByLabelText(t("auth.fieldUsername"));
+        await act(async () => go(-1));
+        await signIn();
+
+        expect(screen.getByTestId("url").textContent).toBe(
+          "/communities/alpha",
+        );
+      },
+    );
 
     it("is the page again once someone has signed in since", async () => {
       const { login, unmount } = await logOutOnBeta();
@@ -610,6 +649,90 @@ describe("App route guards", () => {
       expect(
         screen.queryByText(t("community.notFound.title")),
       ).not.toBeInTheDocument();
+    });
+
+    it("does not move a user who left before the delete ended (#5587)", async () => {
+      const alpha = { id: "alpha", name: "Alpha" };
+      const gamma = { id: "gamma", name: "Gamma" };
+      const release = ownerDeleting(
+        [alpha, { id: "beta", name: "Beta" }, gamma],
+        [alpha, gamma],
+      );
+      const answer = fetchMock.getMockImplementation();
+      let endDelete = () => {};
+      const deleteEnds = new Promise<void>((resolve) => {
+        endDelete = resolve;
+      });
+      fetchMock.mockImplementation(async (input, init) => {
+        if (init?.method === "DELETE") await deleteEnds;
+        return answer?.(input, init);
+      });
+      renderApp({
+        history: [
+          "/communities/gamma/settings#general",
+          "/communities/beta/settings#general",
+        ],
+        extras: (
+          <>
+            <LocationProbe />
+            <BackButton />
+            <CommunityProbe />
+          </>
+        ),
+      });
+      await deleteCommunity("Beta");
+      fireEvent.click(screen.getByRole("button", { name: "test back" }));
+      await screen.findByRole("heading", { name: "Gamma" });
+
+      endDelete();
+      await screen.findByText(t("communitySettings.general.deleted"));
+      release();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+      expect(screen.getByTestId("url").textContent).toBe(
+        "/communities/gamma/settings#general",
+      );
+      expect(screen.getByRole("heading", { name: "Gamma" })).toBeVisible();
+      const seen = JSON.parse(
+        screen.getByTestId("community-log").textContent ?? "[]",
+      );
+      expect(seen.at(-1)).toEqual({ id: "gamma", len: 2 });
+    });
+
+    it("leaves the page when the list drops the community before its delete ends (#5587)", async () => {
+      const alpha = { id: "alpha", name: "Alpha" };
+      const release = ownerDeleting(
+        [alpha, { id: "beta", name: "Beta" }],
+        [alpha],
+      );
+      const answer = fetchMock.getMockImplementation();
+      let endDelete = () => {};
+      const deleteEnds = new Promise<void>((resolve) => {
+        endDelete = resolve;
+      });
+      // The delete takes effect at once, and its answer is held.
+      fetchMock.mockImplementation(async (input, init) => {
+        const response = await answer?.(input, init);
+        if (init?.method === "DELETE") await deleteEnds;
+        return response;
+      });
+      const { queryClient } = renderApp({
+        path: "/communities/beta/settings#general",
+        extras: <LocationProbe />,
+      });
+      await deleteCommunity("Beta");
+      release();
+      await act(() =>
+        queryClient.refetchQueries({ queryKey: ["communities"], exact: true }),
+      );
+      await screen.findByText(t("community.notFound.title"));
+
+      await act(async () => endDelete());
+      await waitFor(() =>
+        expect(screen.getByTestId("url").textContent).toBe(
+          "/communities/alpha",
+        ),
+      );
     });
 
     it("never shows the community as not found on the way out of a delete (#5514)", async () => {

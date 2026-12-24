@@ -1108,12 +1108,17 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    dropped request may still have sent the API the whole pack, and points to
    the search for a large pack. A 503 `seed_failed` opens the server, as for
    a create or import.
+5. A create, an import or a modpack creation may end after the user has left
+   its form, for another tab of the wizard too. It then opens nothing: a toast
+   says how it ended, a refusal of a field included, and the server list is
+   read again (#5587).
 
 ### 6.4 Server detail — Overview
 - When the server's read answers 404, the page says "Server not found" in place
   of any cached copy, until a read succeeds. The cached copy is dropped, so a
   later visit does not show it either (#5567). A delete from the page itself
-  leaves for the dashboard without saying so (#5534).
+  leaves for the dashboard without saying so (#5534), unless the user has left
+  the page by then: its toast is all it shows (#5587).
 - Header: name, state pill (+ `detail` from last status event, e.g. crash
   category), desired-vs-observed mismatch hint ("applying…" while the
   reconciler converges; not shown for a crash it does not restart, see the
@@ -1546,17 +1551,24 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   that ends goes to the login page unasked (#5463).
 - When an upload, a drop, a paste or "Extract here" replaces the open file, the
   viewer drops the text it held and reads the file again. An extract counts as
-  replacing every file in its folder and below it, and a drop or a paste reads
+  replacing every file in its folder and below it, one that failed too, since it
+  may have written some of its files (#5573), and a drop or a paste reads
   the file again as soon as that file is stored (#5527). A draft stays while the
-  file is read, and Save waits for the read. If the content is not the one the
-  draft was written on, the tab asks whether to discard the draft: Discard shows
-  the new content, Cancel keeps the draft in the editor, also when the new
-  content is not text, and a Save then writes it over the new content (#5460,
-  #5485). The question says that the file changed on the server, in other words
-  than the one for closing or leaving a file. If the read failed, it says that
-  instead, and claims no change (#5556). It waits while another dialog of the
-  tab is open, and Save waits for its answer (#5528).
-- A paste or a drop asks before it replaces a file of the folder on screen.
+  file is read. Whatever caused a read of the open file, a write of the tab, a
+  change of the server's state or the window's focus, Save waits for it, and if
+  the content is not the one the draft was written on, the tab asks whether to
+  discard the draft (#5572): Discard shows the new content, Cancel keeps the
+  draft in the editor, also when the new content is not text, and a Save then
+  writes it over the new content (#5460, #5485). The question says that the file
+  changed on the server, in other words than the one for closing or leaving a
+  file. If the read failed, it says that instead, and claims no change (#5556).
+  After a Cancel there it asks no more until a read succeeds, which the draft is
+  then judged by. While the server serves no copy, a refused read asks nothing,
+  then or once a copy is served again. It waits while another dialog of the tab
+  is open, and Save waits for its answer (#5528).
+- Files dropped anywhere on the listing go to the folder on screen, on a
+  folder's row too (#5593). A paste or a drop asks before it replaces a file of
+  that folder.
   While that folder's listing is loading or has failed, what it would replace is
   not known, so it uploads nothing and says so (#5571).
 - "Move to…" and the bulk move take the destination as a path from the
@@ -1788,7 +1800,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 ### 6.10 Community settings
 - A community that is not in the caller's list, a deleted one say, shows as not
   found, as on the dashboard (#5514). So does one whose read answers 404
-  (#5547).
+  (#5547). A delete that ends after the user has left the page moves nobody,
+  as on the server page (6.4, #5587).
 - **Members**: table (username, roles as chips); add-member dialog by exact
   username (`POST …/members {username}` — no-match is a 422
   `user_not_found` rejection, same as an unknown `user_id`, already-member is
@@ -2155,12 +2168,22 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   under is still current, and the single-flight mutex is scoped to one epoch.
   This is what the webui's JS guarantees: a stale response's access token is
   never adopted, a stale rejection never logs the newer session out, and a
-  stale 401 is never retried as the newer user. The httpOnly refresh cookie a
+  stale 401 is never retried as the newer user. The refresh cookie is shared by
+  every tab, so a refresh may answer for another user, who has signed in in
+  another tab since. The token's `sub` claim says so: the tab does not adopt
+  the token or send the request again, and ends its own session as a logout
+  does, without ending the other user's (#5588). The httpOnly refresh cookie a
   late response sets is applied by the browser and is outside the webui's
   control; the API makes it harmless instead: logout revokes the session's whole
   rotation chain, so a successor delivered after logout is already dead and the
   newer session is at worst signed out, never authenticated as the previous user
-  (AUTH_API.md Section 4).
+  (AUTH_API.md Section 4). When a session ends, by a logout or an expiry,
+  nothing of it shows or acts any more (#5586): the query cache and the toasts
+  are emptied, an upload still being sent is cancelled, and the answer of a
+  request still in flight is dropped, a failure included, so it shows no toast,
+  opens no page and writes nothing to the cache. So is other work a page still
+  waits for: a bulk download whose ZIP is being built is not saved, and a
+  dropped folder that is being read is not uploaded.
 - WS connections carry the access token in the `Sec-WebSocket-Protocol`
   subprotocol header (`["access_token", "<jwt>"]`); on token
   rotation, sockets are reconnected (reconnect-on-rotate chosen). A socket
@@ -2301,19 +2324,19 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   names the server agent, and the lifecycle toasts map it by reason first, so
   the agent is not blamed; elsewhere it takes the page's generic message. The
   client adds no retry of its own: a query retries a 5xx as any query does.
-- **Toast timing.** An error toast stays until it is dismissed, since many
-  errors name a remedy to act on. Any other toast closes on its own after 2 s
-  plus 100 ms per character of its message, clamped to 3.2–12 s. It counts
-  characters, not words, because Japanese has no word breaks; about 10
-  characters a second suits Japanese and leaves English time to spare. The
-  pointer or keyboard focus anywhere in the toast stack pauses every
-  countdown, so no toast closes or slides out from under the one being read;
-  each resumes with the time it had left. Keyboard focus is focus the browser
-  shows (`:focus-visible`): the focus a click or a tap leaves on a dismiss
-  button shows none and does not pause the stack, and a pointer dismiss sends
-  focus back out of the stack (Toast focus, below), so the other toasts keep
-  counting down. On a touch screen only a finger held on the stack pauses it,
-  since a touch pointer leaves when the finger lifts.
+- **Toast timing.** An error toast stays until it is dismissed or the session
+  ends (Section 7.1), since many errors name a remedy to act on. Any other
+  toast closes on its own after 2 s plus 100 ms per character of its message,
+  clamped to 3.2–12 s. It counts characters, not words, because Japanese has no
+  word breaks; about 10 characters a second suits Japanese and leaves English
+  time to spare. The pointer or keyboard focus anywhere in the toast stack
+  pauses every countdown, so no toast closes or slides out from under the one
+  being read; each resumes with the time it had left. Keyboard focus is focus
+  the browser shows (`:focus-visible`): the focus a click or a tap leaves on a
+  dismiss button shows none and does not pause the stack, and a pointer dismiss
+  sends focus back out of the stack (Toast focus, below), so the other toasts
+  keep counting down. On a touch screen only a finger held on the stack pauses
+  it, since a touch pointer leaves when the finger lifts.
 - **Toast accessibility.** An error toast is a `role="alert"`, any other a
   `role="status"`, with no explicit `aria-live`: the role already sets it, and
   repeating it double-announces in VoiceOver. The dismiss button is in the tab

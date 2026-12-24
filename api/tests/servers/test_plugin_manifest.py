@@ -179,6 +179,7 @@ class TestFabric:
             "depends": {
                 "fabricloader": ">=0.15.0",
                 "minecraft": "1.20.4",
+                "mixinextras": ">=0.3.2",
                 "java": ">=17",
                 "fabric-api": ">=0.90.0",
             },
@@ -188,6 +189,7 @@ class TestFabric:
         )
         deps = {d["mod_identifier"]: d for d in meta.dependencies}
         assert "fabricloader" not in deps
+        assert "mixinextras" not in deps
         assert "minecraft" not in deps
         assert "java" not in deps
         assert deps["fabric-api"] == {

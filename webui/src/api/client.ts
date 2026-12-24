@@ -17,9 +17,12 @@
  * retries the request once. Before it sends a body past the API's anonymous
  * limit with an access token that has expired or is about to, it refreshes
  * first. The refresh itself is owned by the session layer and registered here,
- * so the client does not depend on it.
+ * so the client does not depend on it. A request whose session has ended never
+ * settles.
  */
 
+import { whileSessionLasts } from "../auth/sessionEnd.ts";
+import { accessTokenClaims } from "../auth/tokenClaims.ts";
 import { getAccessToken, getAuthEpoch } from "../auth/tokenStore.ts";
 import { ANONYMOUS_MAX_REQUEST_BODY_BYTES, utf8ByteLength } from "./limits.ts";
 import type { paths } from "./schema";
@@ -217,29 +220,6 @@ function asksForRefresh(
 const EXPIRY_MARGIN_SECONDS = 30;
 
 /**
- * The `exp` claim of a JWT access token, in seconds since the epoch, read
- * without verifying the token (the API verifies it); `undefined` for anything
- * that is not a JWT carrying one.
- */
-function accessTokenExpiry(token: string): number | undefined {
-  const payload = token.split(".")[1];
-  if (payload === undefined) {
-    return undefined;
-  }
-  try {
-    const base64 = payload.replace(/-/g, "+").replace(/_/g, "/");
-    const claims: unknown = JSON.parse(atob(base64));
-    const exp =
-      typeof claims === "object" && claims !== null
-        ? (claims as { exp?: unknown }).exp
-        : undefined;
-    return typeof exp === "number" ? exp : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
  * The body's size as sent, near enough: a JSON string's UTF-8 bytes, a
  * FormData's parts without their multipart envelope. A body that crosses the
  * limit by its envelope alone is still caught by the 413 retry.
@@ -281,7 +261,7 @@ function refreshesBeforeSending(
   ) {
     return false;
   }
-  const expiry = accessTokenExpiry(token);
+  const expiry = accessTokenClaims(token).exp;
   return (
     expiry !== undefined && expiry - EXPIRY_MARGIN_SECONDS <= Date.now() / 1000
   );
@@ -458,7 +438,16 @@ function sendForm(
  * auth, single-flight refresh, and typed error/JSON handling as
  * {@link request}.
  */
-export async function postFormWithProgress<P extends PathsWith<"post">>(
+export function postFormWithProgress<P extends PathsWith<"post">>(
+  path: P,
+  body: FormData,
+  onProgress?: UploadProgress,
+  signal?: AbortSignal,
+): Promise<JsonResponse<Op<P, "post">>> {
+  return whileSessionLasts(requestUpload(path, body, onProgress, signal));
+}
+
+async function requestUpload<P extends PathsWith<"post">>(
   path: P,
   body: FormData,
   onProgress?: UploadProgress,
@@ -519,13 +508,13 @@ export async function postFormWithProgress<P extends PathsWith<"post">>(
 
 export const api = {
   get: <P extends PathsWith<"get">>(path: P, init?: RequestInit) =>
-    request("get", path, init),
+    whileSessionLasts(request("get", path, init)),
   post: <P extends PathsWith<"post">>(path: P, init?: RequestInit) =>
-    request("post", path, init),
+    whileSessionLasts(request("post", path, init)),
   put: <P extends PathsWith<"put">>(path: P, init?: RequestInit) =>
-    request("put", path, init),
+    whileSessionLasts(request("put", path, init)),
   patch: <P extends PathsWith<"patch">>(path: P, init?: RequestInit) =>
-    request("patch", path, init),
+    whileSessionLasts(request("patch", path, init)),
   delete: <P extends PathsWith<"delete">>(path: P, init?: RequestInit) =>
-    request("delete", path, init),
+    whileSessionLasts(request("delete", path, init)),
 };
