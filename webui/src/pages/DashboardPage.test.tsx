@@ -198,6 +198,20 @@ describe("DashboardPage list", () => {
     ).toBeInTheDocument();
   });
 
+  it("says a member without server:read has no permission (#5469)", async () => {
+    mockApi.get.mockRejectedValue(
+      new ApiError(403, { reason: "permission_denied" }),
+    );
+    renderPage();
+
+    expect(
+      await screen.findByText(
+        "You do not have permission to view this community's servers.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(t("dashboard.loadError"))).toBeNull();
+  });
+
   it("keeps rendering cached servers when a background refetch fails (#1724)", async () => {
     mockApi.get.mockResolvedValue([server()]);
     const { queryClient } = renderPage();
