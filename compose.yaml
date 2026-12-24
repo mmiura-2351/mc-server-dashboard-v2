@@ -1,52 +1,51 @@
-# Single-host container deployment for mc-server-dashboard v2 (issue #189).
+# Single-host container deployment for mc-server-dashboard v2.
 #
 # Services:
 #   db        — PostgreSQL, the API's authoritative metadata store.
 #   migrate   — one-shot `alembic upgrade head` (same image as api), runs after db.
-#   seaweedfs — the S3-compatible object store the API uses by default (issue #702);
-#               gated behind the `object` compose profile (default-on via
-#               COMPOSE_PROFILES in .env.example, issue #940).
+#   seaweedfs — the S3-compatible object store the API uses by default; gated
+#               behind the `object` compose profile (default-on via
+#               COMPOSE_PROFILES in .env.example).
 #   api       — the FastAPI app + control-plane gRPC server, runs after migrate.
 #   worker    — the execution agent; container driver only, talks to the host
 #               Docker daemon via the mounted socket and creates sibling Minecraft
 #               containers.
-#   relay     — the game ingress relay (epic #659, issue #960); gated behind the
-#               `relay` compose profile (opt-in). Accepts player TCP on :25565,
-#               and the Worker dial-back on :25665 (TLS). Requires a wildcard DNS
-#               record and TLS material — see docs/dev/DEPLOYMENT.md "Relay".
-#               Also carries Bedrock (RakNet/UDP): the Worker's QUIC tunnel on
-#               :25675/udp plus the client-facing per-server UDP window
-#               19132-19231/udp (epic #1540) — see docs/app/BEDROCK.md and
+#   relay     — the game ingress relay; gated behind the `relay` compose profile
+#               (opt-in). Accepts player TCP on :25565, and the Worker dial-back on
+#               :25665 (TLS). Requires a wildcard DNS record and TLS material — see
+#               docs/dev/DEPLOYMENT.md "Relay". Also carries Bedrock (RakNet/UDP):
+#               the Worker's QUIC tunnel on :25675/udp plus the client-facing
+#               per-server UDP window 19132-19231/udp — see docs/app/BEDROCK.md and
 #               docs/app/BEDROCK_TUNNEL.md.
-#   cloudflared — Cloudflare Tunnel for HTTPS access without opening inbound ports
-#               (issue #1090); gated behind the `tunnel` compose profile (opt-in).
-#               The tunnel is configured in the Cloudflare Zero Trust dashboard;
-#               only the tunnel token is needed locally. It runs on its own
-#               `tunnel` network with the api alone, at the fixed address the api
-#               trusts for X-Forwarded-For (issue #4533).
+#   cloudflared — Cloudflare Tunnel for HTTPS access without opening inbound ports;
+#               gated behind the `tunnel` compose profile (opt-in). The tunnel is
+#               configured in the Cloudflare Zero Trust dashboard; only the tunnel
+#               token is needed locally. It runs on its own `tunnel` network with
+#               the api alone, at the fixed address the api trusts for
+#               X-Forwarded-For.
 #
-# Storage backend (issue #702): the shipped default is the `object` backend on the
-# SeaweedFS service below (STORAGE.md Section 7.3). To run the fs backend instead,
-# see docs/dev/DEPLOYMENT.md "Opting back to the fs backend".
+# Storage backend: the shipped default is the `object` backend on the SeaweedFS
+# service below (STORAGE.md Section 7.3). To run the fs backend instead, see
+# docs/dev/DEPLOYMENT.md "Opting back to the fs backend".
 #
 # Secrets and host-specific values come from .env (see .env.example). MC server
 # containers are NOT compose services: the worker creates them at runtime, on
 # their own `mcsd-servers` network — they run untrusted third-party code and are
-# kept off the control plane (see the `networks:` block at the bottom, issue
-# #2590). See docs/dev/DEPLOYMENT.md.
+# kept off the control plane (see the `networks:` block at the bottom). See
+# docs/dev/DEPLOYMENT.md.
 
-# The compose project name. Pinned so it no longer defaults to the checkout's
-# directory name, which made the network names below depend on where the repo
-# happened to be cloned (issue #2609). Every name compose derives — networks,
-# volumes, container names — hangs off this value, and the networks and the
-# worker's target network are interpolated from it via ${COMPOSE_PROJECT_NAME}
-# so a second stack gets its own fabric instead of joining this one.
+# The compose project name. Pinned, so it does not default to the checkout's
+# directory name and make the names below depend on where the repo is cloned.
+# Every name compose derives — networks, volumes, container names — hangs off
+# this value, and the networks and the worker's target network are interpolated
+# from it via ${COMPOSE_PROJECT_NAME} so a second stack gets its own fabric
+# instead of joining this one.
 #
 # The images this file builds are named from it the same way,
-# `<project>-api:dev`, `<project>-worker:dev` and `<project>-relay:dev`
-# (issue #3297): an image name is global to the Docker daemon, so a literal one
-# let a second stack's `--build` retag the images this project runs. The api,
-# migrate and seaweedfs-lifecycle services share the one api image, which is why
+# `<project>-api:dev`, `<project>-worker:dev` and `<project>-relay:dev`: an
+# image name is global to the Docker daemon, so with a literal one a second
+# stack's `--build` would retag the images this project runs. The api, migrate
+# and seaweedfs-lifecycle services share the one api image, which is why
 # `image:` stays rather than leaving compose to name an image per service.
 # scripts/deploy.sh, scripts/update.sh and `make build` build these images with
 # plain `docker build` and tag them with the same names.
@@ -56,17 +55,17 @@
 # i.e. THE LIVE DEPLOYMENT: it recreates the live containers and mounts the live
 # volumes. `-p <name>` / COMPOSE_PROJECT_NAME=<name> is what makes a second
 # stack a second stack; both override this key and flow into the interpolations
-# below (verified on Compose v5.1.4). See docs/dev/AGENTS.md Section 1.
+# below. See docs/dev/AGENTS.md Section 1.
 name: mcsd
 
-# Every service's container log is bounded (issue #4150). Docker's json-file
-# driver keeps one file per container that grows without limit, on the host's
-# root filesystem, unless the daemon's own log-opts say otherwise. This rotates
-# it at 50 MB and keeps at most five files (the live one included), so a
-# container holds at most 250 MB of log. A container's own setting takes
-# precedence over the daemon's log-opts. The Minecraft containers the worker
-# creates are not compose services: the worker bounds their logs itself, with
-# the driver.container.log_max_size / log_max_file keys forwarded below. See
+# Every service's container log is bounded. Docker's json-file driver keeps one
+# file per container that grows without limit, on the host's root filesystem,
+# unless the daemon's own log-opts say otherwise. This rotates it at 50 MB and
+# keeps at most five files (the live one included), so a container holds at most
+# 250 MB of log. A container's own setting takes precedence over the daemon's
+# log-opts. The Minecraft containers the worker creates are not compose
+# services: the worker bounds their logs itself, with the
+# driver.container.log_max_size / log_max_file keys forwarded below. See
 # docs/dev/DEPLOYMENT.md "Container log rotation".
 x-logging: &bounded-logging
   driver: json-file
@@ -83,7 +82,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       # `:?` rejects unset OR empty so a blank DB password (which the api's
       # MCD_API_DATABASE__URL is built from) fails loudly rather than booting an
-      # unauthenticated/unconnectable DB (#939).
+      # unauthenticated/unconnectable DB.
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env, e.g. openssl rand -base64 32}"
       POSTGRES_DB: ${POSTGRES_DB}
     volumes:
@@ -91,9 +90,9 @@ services:
       # to /var/lib/postgresql/<major>/docker and declares VOLUME
       # /var/lib/postgresql (docker-library/postgres#1259). With the legacy
       # .../data mount the entrypoint sees that path as a mountpoint and aborts
-      # before postgres ever starts, so the healthcheck has nothing to probe
-      # (#2133). Upgrading an existing deployment needs a dump/restore first --
-      # see docs/dev/DEPLOYMENT.md Section 9.
+      # before postgres ever starts, so the healthcheck has nothing to probe.
+      # Upgrading an existing deployment needs a dump/restore first -- see
+      # docs/dev/DEPLOYMENT.md Section 9.
       - db-data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
@@ -103,7 +102,7 @@ services:
 
   migrate:
     # Build context is the repo root so the api image's webui stage can reach
-    # webui/ (issue #490); the Dockerfile copies the python app from api/.
+    # webui/; the Dockerfile copies the python app from api/.
     build:
       context: .
       dockerfile: api/Dockerfile
@@ -123,140 +122,93 @@ services:
         condition: service_healthy
 
   seaweedfs:
-    # The S3-compatible object store backing the default `object` storage backend
-    # (issue #702, STORAGE.md Section 7.3). SeaweedFS is Apache-2.0, master/volume,
+    # The S3-compatible object store backing the default `object` storage
+    # backend (STORAGE.md Section 7.3). SeaweedFS is Apache-2.0, master/volume,
     # and designed for many small files — the object adapter's hot path is
-    # CopyObject-heavy and small-object-heavy (thousands of region/.mca per world).
-    # Pinned to an explicit version tag (never `latest`) so a rebuild is
+    # CopyObject-heavy and small-object-heavy (thousands of region/.mca per
+    # world). Pinned to an explicit version tag (never `latest`) so a rebuild is
     # reproducible.
     image: chrislusf/seaweedfs:4.57
     restart: unless-stopped
     logging: *bounded-logging
-    # Gated behind the `object` compose profile so an fs-backend operator can drop
-    # the service entirely (issue #940). `.env.example` ships COMPOSE_PROFILES=object
-    # as the default, so the default experience is unchanged: seaweedfs runs and its
-    # entrypoint guard enforces non-blank credentials. An fs operator sets
-    # COMPOSE_PROFILES= (empty) + MCD_API_STORAGE__BACKEND=fs and is then free of both
-    # this service and the running instance — and of the credential requirement (the
+    # Gated behind the `object` compose profile so an fs-backend operator can
+    # drop the service entirely. `.env.example` ships COMPOSE_PROFILES=object as
+    # the default, so by default seaweedfs runs and its entrypoint guard
+    # enforces non-blank credentials. An fs operator sets COMPOSE_PROFILES=
+    # (empty) + MCD_API_STORAGE__BACKEND=fs and is then free of both this
+    # service and the running instance — and of the credential requirement (the
     # env below uses `:-`, not `:?`, so `config`/`up` resolve with no keys set).
     profiles: ["object"]
-    # stop_grace_period covers the waits that weed 4.57 bounds in its own
-    # code when it stops this store. weed stops its four servers one at a
-    # time, so the waits add up: the S3 gateway's drain, 15 s; the filer's
-    # wait for the master to drop it, 5 s, its drain, 15 s, and its last
-    # flush of the metadata log, 15 s; the volume server's HTTP drain, 30 s,
-    # after which it closes what is left at once. That is 80 s, and 90s
-    # leaves room for the rest. The filer's 10 s bound on leaving its lock
-    # ring is not among them: with no other filer the leave returns at once.
+    # stop_grace_period covers the waits that weed 4.57 bounds in its own code
+    # when it stops this store. weed stops its four servers one at a time, so
+    # the waits add up: the S3 gateway's drain, 15 s; the filer's wait for the
+    # master to drop it, 5 s, its drain, 15 s, and its last flush of the
+    # metadata log, 15 s; the volume server's HTTP drain, 30 s, after which it
+    # closes what is left at once. That is 80 s, and 90s leaves room for the
+    # rest. The filer's 10 s bound on leaving its lock ring is not among them:
+    # with no other filer the leave returns at once.
     # test_compose_seaweedfs_stop.py (api/tests) lists the waits with their
-    # place in weed's source, to read again on an image bump, and fails if
-    # the grace drops to their sum.
-    # Docker's 10 s default is shorter than either 15 s wait of the filer,
-    # and both run out in practice. The flush writes to the volume server,
-    # and when weed has closed the volume server first, it retries for its
-    # whole 15 s, then keeps what it could not write for the next start;
-    # the filer writes that log once a minute, so a stop within a minute of
-    # a write can wait for it. On 4.57 (2026-12-22/23) the drain ran out in
-    # 2 of 10 stops of a store at rest, and the flush in 7 of 8 stops of a
-    # store on tmpfs, where weed closed the volume server first. In each of
-    # those stops weed took 15 to 19 s, and exited 0 under this grace.
-    # Other waits have no bound in weed's code, and the grace is not sized
-    # for them: among them, the volume server syncs what is not yet on disk
-    # for as long as the disk needs, and waits for a compaction in progress
-    # to end. Docker kills weed if one outlasts the grace. In the drills of
-    # 2026-12-22 no such kill lost an object, and weed recovers an
-    # unfinished compaction at its next start.
+    # place in weed's source, to read again on an image bump, and fails if the
+    # grace drops to their sum.
+    #
+    # Docker's 10 s default is shorter than either 15 s wait of the filer, and
+    # both run out in practice. The flush writes to the volume server, and
+    # retries for its whole 15 s when that write does not succeed, for example
+    # because weed has closed the volume server first; it then keeps what it
+    # could not write for the next start. The filer writes that log once a
+    # minute, so a stop within a minute of a write can wait for it.
+    #
+    # Other waits have no bound in weed's code, and the grace is not sized for
+    # them: among them, the volume server syncs what is not yet on disk for as
+    # long as the disk needs, and waits for a compaction in progress to end.
+    # Docker kills weed if one outlasts the grace; weed recovers an unfinished
+    # compaction at its next start.
     stop_grace_period: 90s
     # All-in-one `server` (master+volume+filer) with the S3 gateway. The S3
     # identities file is written from .env at startup so the access/secret keys
     # live only in .env (matching the db-password posture) and never in the image
-    # or a committed config. The bucket is auto-created by SeaweedFS on first PUT,
-    # so no init job is needed.
+    # or a committed config.
     #
-    # WHAT THIS BINDS, and who can reach it. `netstat -ltnup` inside this
-    # container on chrislusf/seaweedfs:4.54, run outside compose with the
-    # entrypoint and command line below as they stood before -s3.port.lance=0 was
-    # added (2026-11-28, issue #4207), shows NINE TCP listeners, not one, each on
-    # the container address and on 127.0.0.1, and no UDP listener of weed's:
+    # WHAT THIS BINDS, and who can reach it. Eight TCP listeners, each on the
+    # container address and on 127.0.0.1, and no UDP listener of weed's (listed
+    # with `netstat -ltnup` on chrislusf/seaweedfs:4.54, not on the version pinned
+    # above):
     #
     #   8333   S3 gateway (access/secret keys from .env)
     #   8888   filer HTTP        9333   master HTTP     8080   volume HTTP
-    #   9101   Lance Namespace  18333   S3 gRPC        18080  volume gRPC
+    #  18333   S3 gRPC          18080   volume gRPC
     #  18888   filer gRPC       19333   master gRPC
     #
     # Two catalog listeners are closed by flag below: 8181 Iceberg REST
-    # (-s3.port.iceberg=0, already on the line for that listing, so 8181 is not
-    # in it) and 9101 Lance Namespace (-s3.port.lance=0). The other eight bind.
-    # The first enumeration, on 4.40 with the flags as they stood on 2026-08-02
-    # (the surface was first reported in #2599 / #2616), showed the same eight
-    # and 8181; 9101 is new since then.
+    # (-s3.port.iceberg=0) and 9101 Lance Namespace (-s3.port.lance=0). The
+    # evidence and the re-check commands are in docs/app/SECURITY.md, the (‡)
+    # footnote.
     #
-    # Credential enforcement, probed uncredentialed on 2026-08-02 against 4.40:
-    # 8333 rejects every data-path call (403; its /status probe answers 200,
-    # which is what the healthcheck below uses). 8181 rejects catalog calls
-    # (/v1/namespaces 403) but serves /v1/config open. 8888 filer answers 200
-    # with no credential at all and serves the same object bytes the S3 gateway
-    # does; 9333 master and 8080 volume are likewise uncredentialed, and a
-    # master /dir/lookup followed by a volume read reaches those same bytes in
-    # two hops. 18333 answers gRPC reflection uncredentialed
-    # (`SeaweedS3IamCache`, `SeaweedS3LifecycleInternal`). So every member of the
-    # `mcsd` network below is effectively an object-store admin over every
-    # tenant's data. None of these ports is published to the host.
+    # Only 8333 asks for a credential, on its data path; its /status probe
+    # answers 200 without one, which is what the healthcheck below uses. The
+    # filer, master, volume and gRPC listeners ask for none: 8888 serves the
+    # same object bytes the S3 gateway does, and a master /dir/lookup followed
+    # by a volume read reaches them in two hops (probed against 4.40, not
+    # against the version pinned above). 18333 also serves the S3 IAM RPCs
+    # (PutIdentity, RemoveIdentity, PutPolicy, …), so a peer can mint itself an
+    # identity 8333 then accepts. So every member of the `mcsd` network below is
+    # effectively an object-store admin over every tenant's data. None of these
+    # ports is published to the host.
     #
     # What keeps that off attacker-controlled code is the TOPOLOGY, not this
     # service's configuration: the Minecraft server containers run third-party
-    # plugins and are attached to `mcsd-servers`, a different network (issue
-    # #2590). Do not attach anything that runs untrusted code to `mcsd`.
+    # plugins and are attached to `mcsd-servers`, a different network. Do not
+    # attach anything that runs untrusted code to `mcsd`.
     #
-    # 8181 NO LONGER BINDS: the entrypoint below passes -s3.port.iceberg=0, which
-    # `weed server -h` on 4.41 documents as "Iceberg REST Catalog server listen
-    # port (0 to disable)". Verified 2026-08-21 against chrislusf/seaweedfs:4.41
-    # outside compose, on a throwaway internal network: with the flag 8181 is
-    # absent from `netstat -lnt` and a peer container's GET /v1/config on 8181 is
-    # refused; without it that same GET answers 200. The other eight listeners are
-    # unchanged. That probe ran on 4.41 and has not been repeated since the image
-    # above moved off 4.41 (#2804), so it does not cover the pinned version. The
-    # re-probe from an `mcsd` peer has since been done, and #2626 was closed on
-    # its result: 2026-08-25, on the canonical host after a deploy, GET
-    # http://seaweedfs:8181/ from the `api` container was refused (Errno 111).
-    # That deploy ran 4.41 too — the pin moved on 2026-08-26 — so it does not
-    # extend the record to the pinned version either. On 4.54 the 2026-11-28
-    # listing above has no 8181, with the flag; it sent no request to 8181.
-    # Re-check command and long form: docs/app/SECURITY.md, the (‡) footnote.
-    #
-    # 9101 NO LONGER BINDS: the entrypoint below passes -s3.port.lance=0, which
-    # `weed server -h` on 4.54 documents as "Lance Namespace server listen port
-    # (0 to disable) (default 9101)". Verified 2026-11-28 against
-    # chrislusf/seaweedfs:4.54 outside compose, on a throwaway internal network:
-    # with the flag 9101 is absent from `netstat -ltnup` and a peer container's
-    # connect to 9101 is refused; without it a peer's GET / on 9101 answers 404.
-    # The other eight listeners are unchanged. The re-probe from an `mcsd`
-    # peer after a deploy has not been run yet. Re-check command and long form:
-    # docs/app/SECURITY.md, the (‡) footnote.
-    #
-    # THE LISTING DOES NOT RE-PROBE CREDENTIALS. The 2026-11-28 run read
-    # `netstat` and sent peer requests to 9101 and 8333/status only, and the
-    # 2026-08-25 probe was a single connect to 8181 from one peer. Neither re-ran the uncredentialed calls
-    # behind the other eight rows. Those still rest on the 2026-08-02 probe
-    # against 4.40, by the owner decision on #2626 (2026-08-20): the rest of the
-    # surface is unchanged by design and needs no re-probe.
-    #
-    # THE OTHER EIGHT ARE UNCHANGED, and that is an ACCEPTED RESIDUAL, not a
-    # pending fix (decided on #2626, 2026-08-20). The peers left on `mcsd` are
-    # api, db, worker and relay (the networks block below names three
-    # more: seaweedfs itself, and the one-shots migrate and seaweedfs-lifecycle,
-    # which run to completion and exit). Of the eight listeners, only 8333 asks
-    # for a credential — the filer, master, volume and gRPC listeners answer all
-    # four peers with none, and 18333 also serves the S3 IAM RPCs (PutIdentity,
-    # RemoveIdentity, PutPolicy, …), so any of the four can mint itself an
-    # identity 8333 then accepts. One of them, relay, terminates internet
-    # traffic. cloudflared, which terminates the tunnel, is not on `mcsd`: it
-    # reaches only the api, on `tunnel` (issue #4533). Accepted because each is a
+    # What the peers left on `mcsd` can do is an ACCEPTED RESIDUAL, not a pending
+    # fix. The long-running ones are api, db, worker and relay, and relay
+    # terminates internet traffic. cloudflared, which terminates the tunnel, is not
+    # on `mcsd`: it reaches only the api, on `tunnel`. Accepted because each is a
     # first-party control-plane service and the only control that closes the
-    # surface is cluster-wide mTLS — `weed server` has no -jwt.* flags (JWT
-    # lives in security.toml), and security.toml's grpc.s3 mTLS cannot be scoped
-    # to one port, it escalates to the whole cluster (#2608). Long form:
-    # docs/app/SECURITY.md Section 6.
+    # surface is cluster-wide mTLS — `weed server` has no -jwt.* flags (JWT lives
+    # in security.toml), and security.toml's grpc.s3 mTLS cannot be scoped to one
+    # port, it escalates to the whole cluster. Long form: docs/app/SECURITY.md
+    # Section 6.
     entrypoint:
       - sh
       - -c
@@ -357,23 +309,22 @@ services:
         # left.
         exec su-exec seaweed weed -logtostderr=true server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -master.garbageThreshold=0.1 -master.telemetry=false -s3.port.iceberg=0 -s3.port.lance=0 -s3.allowBackslashInKey -volume.minFreeSpace=5 -volume.max=70 -volume.preStopSeconds=0
     environment:
-      # `:-` (empty default), NOT `:?`: compose interpolates a service's env even
-      # when its profile is inactive, so a `:?` here would break the fs opt-out
-      # (empty profile, no creds) at `config`/`up` time. The blank-key fail-fast for
-      # this service is the entrypoint guard above; it runs only under the `object`
-      # profile (issue #940, #702).
+      # `:-` (empty default), NOT `:?`: compose interpolates a service's env
+      # even when its profile is inactive, so a `:?` here would break the fs
+      # opt-out (empty profile, no creds) at `config`/`up` time. The blank-key
+      # fail-fast for this service is the entrypoint guard above; it runs only
+      # under the `object` profile.
       MCD_API_STORAGE__OBJECT__ACCESS_KEY: "${MCD_API_STORAGE__OBJECT__ACCESS_KEY:-}"
       MCD_API_STORAGE__OBJECT__SECRET_KEY: "${MCD_API_STORAGE__OBJECT__SECRET_KEY:-}"
       # The filer refuses a key whose last segment, the object's own name, is
-      # over max_file_name_length bytes, 255 when unset (issue #3979). The
-      # object store escapes each name byte that is not UTF-8 into 3 key bytes,
-      # so a name the member-name rule admits can take up to 765, and a restore
-      # holding one answered 503. 1024 holds every such name. weed reads this
-      # variable as filer.toml's [filer.options] max_file_name_length. It is not
-      # set by mounting a filer.toml: that file replaces the image's own
-      # /etc/seaweedfs/filer.toml, which names the filer's store, and the filer
-      # then does not start. Checked 2026-12-08 on 4.55, outside compose
-      # (docs/dev/DEPLOYMENT.md Section 5, "A long name in an object key").
+      # over max_file_name_length bytes, 255 when unset. The object store
+      # escapes each name byte that is not UTF-8 into 3 key bytes, so a name the
+      # member-name rule admits can take up to 765; 1024 holds every such name.
+      # weed reads this variable as filer.toml's [filer.options]
+      # max_file_name_length. It is not set by mounting a filer.toml: that file
+      # replaces the image's own /etc/seaweedfs/filer.toml, which names the
+      # filer's store, and the filer then does not start (docs/dev/DEPLOYMENT.md
+      # Section 5, "A long name in an object key").
       WEED_FILER_OPTIONS_MAX_FILE_NAME_LENGTH: "1024"
     volumes:
       - seaweedfs-data:/data
@@ -385,15 +336,16 @@ services:
       retries: 20
 
   seaweedfs-lifecycle:
-    # One-shot bucket provisioner (issue #2260), mirroring `migrate`: it applies
-    # the `AbortIncompleteMultipartUpload` lifecycle rule on the mcsd bucket — the
-    # storage-layer backstop the object sweep's own comments recommend for orphan
-    # multipart parts (STORAGE.md Section 7.3, DEPLOYMENT.md Section 5). Reuses the
-    # api image (its `aioboto3` ships a working SYNC boto3) with the script
-    # bind-mounted, so no new image or dependency. Gated behind the `object`
-    # profile like seaweedfs, and waits for the S3 gateway to be healthy before
-    # provisioning. The script self-verifies (GetBucketLifecycleConfiguration) and
-    # exits non-zero if the rule is not honored, so this service never no-ops.
+    # One-shot bucket provisioner, mirroring `migrate`: it creates the mcsd
+    # bucket if it is absent and applies the `AbortIncompleteMultipartUpload`
+    # lifecycle rule on it — the storage-layer backstop the object sweep's own
+    # comments recommend for orphan multipart parts (STORAGE.md Section 7.3,
+    # DEPLOYMENT.md Section 5). Reuses the api image (its `aioboto3` ships a
+    # working SYNC boto3) with the script bind-mounted, so no new image or
+    # dependency. Gated behind the `object` profile like seaweedfs, and waits
+    # for the S3 gateway to be healthy before provisioning. The script
+    # self-verifies (GetBucketLifecycleConfiguration) and exits non-zero if the
+    # rule is not honored, so this service never no-ops.
     build:
       context: .
       dockerfile: api/Dockerfile
@@ -407,10 +359,10 @@ services:
     environment:
       MCD_API_STORAGE__OBJECT__ENDPOINT: http://seaweedfs:8333
       MCD_API_STORAGE__OBJECT__BUCKET: ${MCD_API_STORAGE__OBJECT__BUCKET:-mcsd}
-      # `:-` (empty default), NOT `:?`: compose interpolates a service's env even
-      # when its profile is inactive, matching the seaweedfs/api posture. The
-      # blank-key fail-fast lives in the script (it exits non-zero on empty keys);
-      # it runs only under the `object` profile (#940, #702).
+      # `:-` (empty default), NOT `:?`: compose interpolates a service's env
+      # even when its profile is inactive, matching the seaweedfs/api posture.
+      # The blank-key fail-fast lives in the script (it exits non-zero on empty
+      # keys); it runs only under the `object` profile.
       MCD_API_STORAGE__OBJECT__ACCESS_KEY: "${MCD_API_STORAGE__OBJECT__ACCESS_KEY:-}"
       MCD_API_STORAGE__OBJECT__SECRET_KEY: "${MCD_API_STORAGE__OBJECT__SECRET_KEY:-}"
     depends_on:
@@ -418,74 +370,70 @@ services:
         condition: service_healthy
 
   api:
-    # Build context is the repo root so the webui stage can reach webui/
-    # (issue #490); the Dockerfile copies the python app from api/.
+    # Build context is the repo root so the webui stage can reach webui/; the
+    # Dockerfile copies the python app from api/.
     build:
       context: .
       dockerfile: api/Dockerfile
     image: ${COMPOSE_PROJECT_NAME:-mcsd}-api:dev
     restart: unless-stopped
     logging: *bounded-logging
-    # NO stop_grace_period, and this is the one service where that is the answer
-    # (issue #2934, owner decision 2026-09-23). The worker and the relay each got
-    # a value because each has a FINITE code-level bound to cover — 550 s and
-    # ~40 s. The api has none to match: serve.py gives uvicorn no shutdown
-    # timeout, so its graceful shutdown waits on in-flight requests
-    # indefinitely, and a data-plane snapshot upload outlives any value worth
-    # setting. There is no number that is "the bound" here, only an arbitrary one.
-    # Nothing durable rides on it either: killing an upload is a failed upload the
-    # Worker re-runs at its next snapshot, and the half-written object is
-    # reclaimed by the app-level multipart sweep plus the bucket's
-    # AbortIncompleteMultipartUpload rule (DEPLOYMENT.md Section 5). The lifespan's
-    # own teardown is prompt: it cancels its background tasks, stops the gRPC
-    # server with grace=None (every RPC aborted immediately, so the long-lived
-    # worker/relay session streams do not hold it) and disposes the engine.
+    # NO stop_grace_period, and this is the one service built here where that is
+    # the answer. The worker and the relay each have a FINITE code-level bound
+    # to cover, 550 s and 30 s. The api has none to match: serve.py gives
+    # uvicorn no shutdown timeout, so its graceful shutdown waits on in-flight
+    # requests indefinitely, and a data-plane snapshot upload outlives any value
+    # worth setting. There is no number that is "the bound" here, only an
+    # arbitrary one. Nothing durable rides on it either: killing an upload is a
+    # failed upload the Worker re-runs at its next snapshot, and the
+    # half-written object is reclaimed by the app-level multipart sweep plus the
+    # bucket's AbortIncompleteMultipartUpload rule (DEPLOYMENT.md Section 5).
     #
-    # Issue #4109 adds code-level bounds to that teardown: the scheduler's
-    # shutdown drain, schedule.shutdown_drain_seconds, and then up to 5 s for a
-    # scheduled backup it cancels to delete its archive. The drain defaults to 0,
-    # which cancels at once, so the default adds the 5 s. They are not the whole
-    # teardown. It also waits for the Worker sessions' teardowns, up to 1 s plus
-    # 2 s (#3555, cut from 10 s plus 2 s by #4185), which normally take
-    # milliseconds; and a cancel that lands during a backup's archive write is
-    # not under the 5 s at all: the store finishes or abandons that write itself
-    # (#4186). So the default teardown's bounded waits add up to 8 s, inside the
-    # 10 s default (CONFIGURATION.md Section 5.14, "The shutdown budget").
-    # test_compose_api_stop_grace.py (api/tests) pins that the default drain plus
-    # the 5 s stay below this service's grace, and
+    # The lifespan's own teardown cancels its background tasks, stops the gRPC
+    # server with grace=None (every RPC aborted immediately, so the long-lived
+    # worker/relay session streams do not hold it) and disposes the engine. Its
+    # bounded waits are the scheduler's shutdown drain,
+    # schedule.shutdown_drain_seconds (0 by default, which cancels at once),
+    # then up to 5 s for a scheduled backup it cancels to delete its archive,
+    # and up to 1 s plus 2 s for the Worker sessions' teardowns, which normally
+    # take milliseconds. So by default they add up to 8 s, inside Docker's 10 s
+    # default (CONFIGURATION.md Section 5.14, "The shutdown budget"). They are
+    # not the whole teardown: a cancel that lands during a backup's archive
+    # write is not under the 5 s, as the store finishes or abandons that write
+    # itself. test_compose_api_stop_grace.py (api/tests) pins that the default
+    # drain plus the 5 s stay below this service's grace, and
     # test_drain_gives_up_on_a_teardown_that_ignores_its_cancel
     # (api/tests/fleet/test_grpc_session.py) that the sessions' wait fits after
     # them. An operator who sets the drain must also give this service a
     # stop_grace_period above the drain, the 5 s and the rest of the teardown,
-    # or Docker kills the API mid-drain and no cleanup runs. Decide #4185 kept
-    # the default: no grace here, and a drain of 0.
+    # or Docker kills the API mid-drain and no cleanup runs.
     environment:
       # An entry below with a LITERAL value is a pin this deployment owns, not a
       # default: setting that same MCD_API_* name in .env changes nothing,
-      # because what compose puts in the container wins (issue #2585). Those are
-      # DATABASE__URL (composed from the POSTGRES_* values), WEBUI__DIST_DIR and
+      # because what compose puts in the container wins. Those are DATABASE__URL
+      # (composed from the POSTGRES_* values), WEBUI__DIST_DIR and
       # STORAGE__FS__ROOT (paths inside the image / the mounted volume),
       # STORAGE__OBJECT__ENDPOINT (the in-compose gateway),
       # STORAGE__OBJECT__SEAWEEDFS_VOLUME_URL (the in-compose volume server) and
       # CONTROL__TLS__INSECURE (the private-network posture) — each pinned for
       # the reason given where it appears. Every other entry is a knob an
       # operator sets in .env: a `${VAR:-default}`, or a bare name at the end of
-      # the block. A setting with no entry is inert under compose; which ones get
-      # one is the rule in CONFIGURATION.md Section 2, and
+      # the block. A setting with no entry is inert under compose; which ones
+      # get one is the rule in CONFIGURATION.md Section 2, and
       # api/tests/test_compose_api_env_allow_list.py fails when this block and
-      # that rule disagree (issue #2955).
+      # that rule disagree.
       MCD_API_DATABASE__URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
       # `:?` rejects unset OR empty so a blank signing key / worker credential
-      # fails loudly here rather than slipping past the api's fail-fast (#939).
+      # fails loudly here rather than slipping past the api's fail-fast.
       MCD_API_AUTH__TOKEN__SIGNING_KEY: "${MCD_API_AUTH__TOKEN__SIGNING_KEY:?set MCD_API_AUTH__TOKEN__SIGNING_KEY in .env, e.g. openssl rand -base64 48}"
       MCD_API_CONTROL__WORKER_CREDENTIAL: "${MCD_API_CONTROL__WORKER_CREDENTIAL:?set MCD_API_CONTROL__WORKER_CREDENTIAL in .env, e.g. openssl rand -base64 48}"
       # Serve the built SPA from the api origin (no reverse proxy, no CORS): the
-      # image builds webui/dist into this path (WEBUI_SPEC 7.7, issue #490).
+      # image builds webui/dist into this path (WEBUI_SPEC 7.7).
       MCD_API_WEBUI__DIST_DIR: /app/webui/dist
       # Plaintext gRPC control listener on the private `mcsd` network. Cross-host
       # workers require real TLS instead (see docs/dev/DEPLOYMENT.md).
       MCD_API_CONTROL__TLS__INSECURE: "true"
-      # The container-side HTTP bind (issue #2585). The image no longer hardcodes
+      # The container-side HTTP bind. The image's command passes no
       # `--host/--port`, so these two settings ARE the bind; forwarded with `:-`
       # defaults so the .env knobs are not silently inert here, the same posture
       # as the metrics listener below. They are the CONTAINER side of the split:
@@ -507,17 +455,17 @@ services:
       MCD_API_SERVER__PUBLIC_BASE_URL: ${MCD_API_SERVER__PUBLIC_BASE_URL:-http://api:${MCD_API_SERVER__HTTP_PORT:-8000}}
       # Worker-facing data-plane base URL, kept pinned to the internal
       # compose-network address regardless of what PUBLIC_BASE_URL above is set
-      # to (issue #1549). An operator behind an edge proxy with a body-size cap
-      # (e.g. Cloudflare Tunnel, ~100 MB) may override PUBLIC_BASE_URL to the
+      # to. An operator behind an edge proxy with a body-size cap (e.g.
+      # Cloudflare Tunnel, ~100 MB) may override PUBLIC_BASE_URL to the
       # externally reachable tunnel hostname for public-facing links; without a
       # separate internal URL the co-located worker's snapshot/hydrate uploads
-      # would hairpin through that edge and 413 on every booted server. See
+      # would hairpin through that edge and fail 413 over the cap. See
       # docs/dev/DEPLOYMENT.md Section 8.
       MCD_API_SERVER__DATA_PLANE_BASE_URL: ${MCD_API_SERVER__DATA_PLANE_BASE_URL:-http://api:${MCD_API_SERVER__HTTP_PORT:-8000}}
-      # Storage backend (issue #702): the shipped default is `object` on the
-      # seaweedfs service. Set MCD_API_STORAGE__BACKEND=fs in .env to opt back to
-      # the local-volume fs backend (the fs root + volume below stay wired so the
-      # opt-out needs no other change). See docs/dev/DEPLOYMENT.md.
+      # Storage backend: the shipped default is `object` on the seaweedfs
+      # service. Set MCD_API_STORAGE__BACKEND=fs in .env to opt back to the
+      # local-volume fs backend (the fs root + volume below stay wired so the
+      # opt-out needs no other change here). See docs/dev/DEPLOYMENT.md.
       MCD_API_STORAGE__BACKEND: ${MCD_API_STORAGE__BACKEND:-object}
       MCD_API_STORAGE__FS__ROOT: /data/storage
       # Object-backend wiring (read only when backend=object): the in-compose
@@ -525,89 +473,89 @@ services:
       # access/secret keys come from .env (matching the db-password posture).
       MCD_API_STORAGE__OBJECT__ENDPOINT: http://seaweedfs:8333
       MCD_API_STORAGE__OBJECT__BUCKET: ${MCD_API_STORAGE__OBJECT__BUCKET:-mcsd}
-      # `:-` (empty default), NOT `:?`: this env evaluates ALWAYS, including in fs
-      # mode where no creds exist, so a `:?` here would break the fs opt-out
-      # (issue #940). The fail-fast for object mode lives where the backend is
-      # actually known: the api's `_build_storage` rejects blank object creds at boot
-      # (naming the variables), and the seaweedfs entrypoint guard refuses a
-      # blank-key identities file when the `object` profile is active (#702).
+      # `:-` (empty default), NOT `:?`: this env evaluates ALWAYS, including in
+      # fs mode where no creds exist, so a `:?` here would break the fs opt-out.
+      # The fail-fast for object mode lives where the backend is actually known:
+      # the api's `_build_storage` rejects blank object creds at boot (naming
+      # the variables), and the seaweedfs entrypoint guard refuses a blank-key
+      # identities file when the `object` profile is active.
       MCD_API_STORAGE__OBJECT__ACCESS_KEY: "${MCD_API_STORAGE__OBJECT__ACCESS_KEY:-}"
       MCD_API_STORAGE__OBJECT__SECRET_KEY: "${MCD_API_STORAGE__OBJECT__SECRET_KEY:-}"
       # The volume server's HTTP port, whose GET /status reports the free space
-      # of the store's /data filesystem (issue #4151). The API reads it once a
-      # minute to warn before the disk fills (docs/app/STORAGE.md Section 7.5).
-      # Read only when backend=object.
+      # of the store's /data filesystem. The API reads it once a minute to warn
+      # before the disk fills (docs/app/STORAGE.md Section 7.5). Read only when
+      # backend=object.
       MCD_API_STORAGE__OBJECT__SEAWEEDFS_VOLUME_URL: http://seaweedfs:8080
-      # Relay API-side settings (lands with #956). `:-` defaults so default
-      # bring-up is unchanged: ENABLED defaults to `false` and the credential /
-      # base domain to empty, leaving the relay off unless explicitly configured.
+      # Relay API-side settings. ENABLED defaults to `false` and the credential
+      # / base domain to empty, leaving the relay off unless explicitly
+      # configured.
       MCD_API_RELAY__ENABLED: "${MCD_API_RELAY__ENABLED:-false}"
       MCD_API_RELAY__CREDENTIAL: "${MCD_API_RELAY__CREDENTIAL:-}"
       MCD_API_RELAY__BASE_DOMAIN: "${MCD_API_RELAY__BASE_DOMAIN:-}"
-      # Bedrock ingress capability gate (epic #1540, issue #1541): `:-` default
-      # so default bring-up is unchanged (Geyser detection allocates nothing and
-      # server responses carry no bedrock_address/bedrock_port until this is set
-      # true). See docs/app/BEDROCK.md and docs/dev/DEPLOYMENT.md "Relay".
+      # Bedrock ingress capability gate, off by default: Geyser detection
+      # allocates nothing and server responses carry no
+      # bedrock_address/bedrock_port until this is set true. See
+      # docs/app/BEDROCK.md and docs/dev/DEPLOYMENT.md "Relay".
       MCD_API_RELAY__BEDROCK_ENABLED: "${MCD_API_RELAY__BEDROCK_ENABLED:-false}"
-      # Reconciler tuning (issue #985). Defaults preserve existing behavior.
-      # To speed self-heal after an API restart, lower HELD_START_GRACE_SECONDS
-      # (default 90 s) rather than GRACE_SECONDS (which has a ~630 s safety floor).
+      # Reconciler tuning. To speed self-heal after a Worker restart, lower
+      # HELD_START_GRACE_SECONDS (default 90 s), the grace of a start whose
+      # Worker still holds the working set, rather than GRACE_SECONDS, which has
+      # to cover a hydrate and has a ~630 s safety floor.
       MCD_API_RECONCILER__INTERVAL_SECONDS: "${MCD_API_RECONCILER__INTERVAL_SECONDS:-60}"
       MCD_API_RECONCILER__GRACE_SECONDS: "${MCD_API_RECONCILER__GRACE_SECONDS:-660}"
       MCD_API_RECONCILER__HELD_START_GRACE_SECONDS: "${MCD_API_RECONCILER__HELD_START_GRACE_SECONDS:-90}"
       MCD_API_RECONCILER__REFUSED_STOP_GRACE_SECONDS: "${MCD_API_RECONCILER__REFUSED_STOP_GRACE_SECONDS:-30}"
       MCD_API_RECONCILER__BACKOFF_BASE_SECONDS: "${MCD_API_RECONCILER__BACKOFF_BASE_SECONDS:-30}"
       MCD_API_RECONCILER__BACKOFF_MAX_SECONDS: "${MCD_API_RECONCILER__BACKOFF_MAX_SECONDS:-3600}"
-      # Game-port auto-assignment range (issue #1002). Defaults match the api's
-      # built-in window (25565..25664); set these in .env to shift the range as a
-      # fallback (e.g. off the relay's host binds). In relay mode the api already
-      # excludes the relay game/tunnel ports from this range automatically.
+      # Game-port auto-assignment range. Defaults match the api's built-in
+      # window (25565..25664); set these in .env to shift the range as a
+      # fallback (e.g. off the relay's host binds). In relay mode the api
+      # already excludes the relay game/tunnel ports from this range
+      # automatically.
       MCD_API_PORTS__RANGE_START: "${MCD_API_PORTS__RANGE_START:-25565}"
       MCD_API_PORTS__RANGE_END: "${MCD_API_PORTS__RANGE_END:-25664}"
-      # Prometheus exposition on its own listener (issue #2565), off by default.
-      # It is NOT served on 8000: cloudflared forwards the whole public hostname
-      # to api:8000, so a route there is a route on the internet. Set
+      # Prometheus exposition on its own listener, off by default. It is NOT
+      # served on 8000: cloudflared forwards the whole public hostname to
+      # api:8000, so a route there is a route on the internet. Set
       # MCD_API_METRICS__ENABLED=true in .env to bind it, then scrape it from a
-      # service on `mcsd` at http://api:9090/metrics -- the port is
-      # deliberately absent from `ports:` below, which is what keeps it private.
-      # HOST/PORT are forwarded so the .env knobs are not silently inert here,
-      # but under compose the default 0.0.0.0 is the CORRECT value: the bind is
-      # inside the container's own network namespace, and narrowing it to
-      # loopback only makes the endpoint unscrapeable by any sibling service.
+      # service on `mcsd` at http://api:9090/metrics -- the port is deliberately
+      # absent from `ports:` below, which is what keeps it private. HOST/PORT
+      # are forwarded so the .env knobs are not silently inert here, but under
+      # compose the default 0.0.0.0 is the CORRECT value: the bind is inside the
+      # container's own network namespace, and narrowing it to loopback only
+      # makes the endpoint unscrapeable by any sibling service.
       MCD_API_METRICS__ENABLED: "${MCD_API_METRICS__ENABLED:-false}"
       MCD_API_METRICS__HOST: "${MCD_API_METRICS__HOST:-0.0.0.0}"
       MCD_API_METRICS__PORT: "${MCD_API_METRICS__PORT:-9090}"
-      # OpenAPI schema and docs pages (/api/openapi.json, /api/docs, /api/redoc),
-      # off by default (issue #2568). Unlike the metrics listener these are on
+      # OpenAPI schema and docs pages (/api/openapi.json, /api/docs,
+      # /api/redoc), off by default. Unlike the metrics listener these are on
       # 8000, so enabling them publishes the full route inventory to the
       # internet through cloudflared (SECURITY.md Section 5).
       MCD_API_DOCS__ENABLED: "${MCD_API_DOCS__ENABLED:-false}"
       # Log verbosity and format (CONFIGURATION.md Section 5.10), forwarded with
-      # `:-` defaults so the .env knobs are not silently inert here (issue
-      # #2794). This is the pair an operator reaches for during an incident, and
-      # without these two lines raising verbosity meant editing this file. The
-      # worker and relay carry the same pair under their own prefixes.
+      # `:-` defaults so the .env knobs are not silently inert here. The worker
+      # and relay carry the same pair under their own prefixes.
       MCD_API_LOG__LEVEL: "${MCD_API_LOG__LEVEL:-info}"
       MCD_API_LOG__FORMAT: "${MCD_API_LOG__FORMAT:-json}"
-      # Count the client behind the Cloudflare Tunnel, not the tunnel (issue
-      # #4533). Every tunnelled request reaches the api from cloudflared, so
-      # with the API's own default (trust off) the per-IP login lockout and
-      # registration cap counted one peer for the whole site. cloudflared sits
-      # at a fixed address on the `tunnel` network (the networks block at the
-      # bottom), and these defaults trust X-Forwarded-For from that one address
-      # and from no other peer. A connection through the published port arrives
-      # from a bridge gateway or from its own address, never from that one, so
-      # a deployment without the tunnel accepts no forged header either. A
-      # value in .env replaces the default (CONFIGURATION.md Section 7.3).
-      # Trust one address, never a bridge subnet: a bridge's gateway is the
-      # peer of every connection through a published port.
+      # Count the client behind the Cloudflare Tunnel, not the tunnel. Every
+      # tunnelled request reaches the api from cloudflared, so with the API's
+      # own default (trust off) the per-IP login lockout and registration cap
+      # would count one peer for the whole site. cloudflared sits at a fixed
+      # address on the `tunnel` network (the networks block at the bottom), and
+      # these defaults trust X-Forwarded-For from that one address and from no
+      # other peer. A connection through the published port arrives from a
+      # bridge gateway or from its own address, never from that one, so a
+      # deployment without the tunnel accepts no forged header either. A value
+      # in .env replaces the default (CONFIGURATION.md Section 7.3). Trust one
+      # address, never a bridge subnet: a bridge's gateway is the peer of every
+      # connection through a published port.
       MCD_API_AUTH__PROXY__TRUST_FORWARDED_HEADERS: "${MCD_API_AUTH__PROXY__TRUST_FORWARDED_HEADERS:-true}"
       MCD_API_AUTH__PROXY__TRUSTED_PROXIES: '${MCD_API_AUTH__PROXY__TRUSTED_PROXIES:-["${MCSD_TUNNEL_SUBNET_PREFIX:-10.61.47}.2"]}'
-      # Bare names, with no value (issue #2955). Compose passes the value .env
-      # sets, and leaves the variable out of the container when .env sets none,
-      # so the API's own default applies and no default is copied here to drift.
-      # Unlike a `${VAR:-default}` entry, a name set BLANK in .env (`NAME=`)
-      # reaches the API as an empty string, and the API refuses to start.
+      # Bare names, with no value. Compose passes the value .env sets, and
+      # leaves the variable out of the container when .env sets none, so the
+      # API's own default applies and no default is copied here to drift. Unlike
+      # a `${VAR:-default}` entry, a name set BLANK in .env (`NAME=`) reaches
+      # the API as an empty string, and the API refuses to start.
       MCD_API_AUTH__TOKEN__REFRESH_COOKIE_SECURE:
       MCD_API_AUTH__TOKEN__DOWNLOAD_COOKIE_SECURE:
       MCD_API_AUTH__PASSWORD__POLICY:
@@ -627,13 +575,12 @@ services:
       # and the plaintext control listener must never be reachable off-host.
       # A cross-host worker requires control-plane TLS (see docs/dev/DEPLOYMENT.md).
       # The metrics listener (9090, when MCD_API_METRICS__ENABLED=true) is NOT
-      # published either: it is scraped from inside this network, and publishing
-      # it would undo the fix for issue #2565.
-    # On `default` (mcsd) like every first-party service, and on `tunnel`, which
-    # it shares with cloudflared alone (issue #4533). gw_priority keeps the
-    # default route on `default`, as before the second attachment, and with it
-    # the gateway a client through the published port arrives from. Trust does
-    # not depend on it: neither bridge gateway is cloudflared's address.
+      # published either: it is scraped from inside this network.
+    # On `default` (mcsd) like every first-party service but cloudflared, and on
+    # `tunnel`, which it shares with cloudflared alone. gw_priority keeps the
+    # default route on `default`, and with it the gateway a client through the
+    # published port arrives from. Trust does not depend on it: neither bridge
+    # gateway is cloudflared's address.
     networks:
       default:
         gw_priority: 100
@@ -646,16 +593,16 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-      # `required: false` so the api still starts when the `object` profile is off
-      # (fs opt-out, issue #940): the dependency is enforced (wait for healthy) only
+      # `required: false` so the api still starts when the `object` profile is
+      # off (fs opt-out): the dependency is enforced (wait for healthy) only
       # when seaweedfs is part of the active profile set, and ignored otherwise.
       seaweedfs:
         condition: service_healthy
         required: false
-      # Block the api until the mcsd bucket's lifecycle rule is provisioned
-      # (issue #2260). `required: false` for the same reason as seaweedfs above:
-      # the one-shot is `object`-profile-gated, so in fs mode it is not in the
-      # active profile set and this dependency is ignored.
+      # Block the api until the mcsd bucket's lifecycle rule is provisioned.
+      # `required: false` for the same reason as seaweedfs above: the one-shot
+      # is `object`-profile-gated, so in fs mode it is not in the active profile
+      # set and this dependency is ignored.
       seaweedfs-lifecycle:
         condition: service_completed_successfully
         required: false
@@ -665,47 +612,44 @@ services:
     image: ${COMPOSE_PROJECT_NAME:-mcsd}-worker:dev
     restart: unless-stopped
     logging: *bounded-logging
-    # Covers Manager.Close's own worst case, which is 550 s (issue #2934, owner
-    # decision 2026-09-23; lengthened by the progress-aware stop, issue #3436).
-    # SIGTERM ends the control-plane session and then runs Close, which JOINS the
-    # manager's background goroutines and every stop already executing (#3168);
-    # Docker's 10 s default cut that join, and
-    # the code-level bound is far longer: 90 s flush + 370 s escalation (the
-    # stop's 360 s cap + 10 s) + 30 s kill call + 30 s exit confirmation + 30 s
-    # save-on restore, at the containerdriver defaults. The last three each run
-    # on a context detached from the deadline before them, so they ADD rather
-    # than share — see Manager.Close's doc comment
-    # (worker/internal/application/instancemanager/instancemanager.go), which
-    # carries the leg-by-leg derivation. 600s is that bound plus headroom, and
-    # TestComposeWorkerStopGraceCoversClose (worker/cmd/worker) fails if it ever
-    # drops below instancemanager.CloseBound(containerdriver.MaxStopDuration).
+    # Covers Manager.Close's own worst case, which is 550 s. SIGTERM ends the
+    # control-plane session and then runs Close, which JOINS the manager's
+    # background goroutines and every stop already executing. The bound is 90 s
+    # flush + 370 s escalation (the stop's 360 s cap + 10 s) + 30 s kill call +
+    # 30 s exit confirmation + 30 s save-on restore, at the containerdriver
+    # defaults. The last three each run on a context detached from the deadline
+    # before them, so they ADD rather than share — see Manager.Close's doc
+    # comment (worker/internal/application/instancemanager/instancemanager.go),
+    # which carries the leg-by-leg derivation. 600s is that bound plus headroom,
+    # and TestComposeWorkerStopGraceCoversClose (worker/cmd/worker) fails if it
+    # ever drops below
+    # instancemanager.CloseBound(containerdriver.MaxStopDuration).
     #
-    # WHAT IT BUYS is one leg: the stop escalation a Close finds in flight gets to
-    # finish instead of being cut half-issued. The other legs never needed it — the
-    # reservations and orphan records are in memory and die with the process at any
-    # value, and a reclaim cut mid-body leaves the scratch dir that keeps the id in
-    # held_servers, so the next registration's reclaim finishes it.
+    # WHAT IT BUYS is one leg: the stop escalation a Close finds in flight gets
+    # to finish instead of being cut half-issued. The other legs do not need it
+    # — the reservations and orphan records are in memory and die with the
+    # process at any value, and a reclaim cut mid-body leaves the scratch dir
+    # that keeps the id in held_servers, so the next registration's reclaim
+    # finishes it.
     #
-    # It no longer carries the auto-save leg (#3166). A retry stop cut between the
-    # flush's save-off and restoreSaveOnAfterFailedStop leaves a surviving Minecraft
-    # container saving nothing, and Close now issues that save-on itself the moment
-    # the shutdown starts, beside its join — which is why the leg did not need a
-    # larger number here. That drain is bounded by closingSaveOnTimeout (5 s,
-    # instancemanager.go): it is the only latency the fix can add, it is paid once
-    # however many servers are draining and only when one does not answer, and it
-    # sits well inside the 30 s save-on leg the bound above already counts — so it
-    # did not move this value and does not need to. The boot repair stays the backstop,
-    # not the plan: containerdriver.sweepSaveOn (#1710) issues an RCON save-on to
-    # every running orphan before stopping it, but only at the NEXT Worker boot, and
-    # `restart: unless-stopped` does not restart a container after an explicit stop,
-    # so `make down` brings no boot — while the Minecraft containers, not being
-    # Compose services, keep running until the stack returns.
+    # It does not carry the auto-save leg. A retry stop cut between the flush's
+    # save-off and restoreSaveOnAfterFailedStop would leave a surviving
+    # Minecraft container saving nothing, but Close issues that save-on itself
+    # the moment the shutdown starts, beside its join, bounded by
+    # closingSaveOnTimeout (5 s, instancemanager.go). The boot repair is the
+    # backstop, not the plan: containerdriver.sweepSaveOn issues an RCON save-on
+    # to a running orphan before stopping it, but only at the NEXT Worker boot,
+    # and `restart: unless-stopped` does not restart a container after an
+    # explicit stop, so `make down` brings no boot — while the Minecraft
+    # containers, not being Compose services, keep running until the stack
+    # returns.
     #
-    # The cost is bounded and rarely paid: the timer is a CEILING, not a wait, so
-    # a Close that finds nothing in flight still exits in milliseconds. The full
-    # ~9 min is only reachable while a stop is executing against a wedged daemon
-    # or a server that keeps writing until the stop's cap: a converger's retry
-    # stop, or a StopServer or a restart's stop leg, which Close joins too (#3168).
+    # The cost is bounded and rarely paid: the timer is a CEILING, not a wait,
+    # so a Close that finds nothing in flight still exits in milliseconds. The
+    # full ~9 min is only reachable while a stop is executing against a wedged
+    # daemon or a server that keeps writing until the stop's cap: a converger's
+    # retry stop, or a StopServer or a restart's stop leg, which Close joins
+    # too.
     stop_grace_period: 600s
     environment:
       MCD_WORKER_API_GRPC_ENDPOINT: api:50051
@@ -721,29 +665,31 @@ services:
       # Major 7 deviates from the Temurin family because Adoptium publishes no
       # Java 7 image; `azul/zulu-openjdk:7` provides the JRE MC <= 1.7.9 needs.
       MCD_WORKER_DRIVER_CONTAINER_IMAGES: "25=eclipse-temurin:25-jre,21=eclipse-temurin:21-jre,17=eclipse-temurin:17-jre,16=eclipse-temurin:16-jdk,11=eclipse-temurin:11-jre,8=eclipse-temurin:8-jre,7=azul/zulu-openjdk:7"
-      # Publish each server's game port on all host interfaces so players connect
-      # from outside the host (the code default is 127.0.0.1, loopback-only). The
-      # host firewall governs which game ports are actually reachable. RCON always
-      # stays on loopback regardless of this value.
-      # Set MCD_WORKER_GAME_BIND_IP=127.0.0.1 in .env when the relay is enabled
-      # (relay path: Worker dials its own loopback, no inbound game-port range needed).
+      # Publish each server's game port on all host interfaces so players
+      # connect from outside the host (the code default is 127.0.0.1,
+      # loopback-only). The host firewall governs which game ports are actually
+      # reachable. RCON does not follow this value: it is not published on the
+      # host at all here (see the network below). Set
+      # MCD_WORKER_GAME_BIND_IP=127.0.0.1 in .env when the relay is enabled
+      # (relay path: the Worker dials the container over the docker network, no
+      # inbound game-port range needed).
       MCD_WORKER_DRIVER_CONTAINER_GAME_BIND_IP: "${MCD_WORKER_GAME_BIND_IP:-0.0.0.0}"
       # Attach the MC containers the worker creates to the dedicated `servers`
       # network, NOT to the control-plane `default` network the api/db/seaweedfs
-      # sit on (issue #2590): those containers run operator- and
-      # community-supplied JARs, plugins and mods, so they are untrusted
-      # workloads and must not share a network with the services that hold every
-      # tenant's data. RCON is still reached over the docker network at the
-      # container's name, never the host loopback. Inside this containerized
-      # worker the host loopback is the worker's own namespace, so the historical
-      # loopback-published RCON is unreachable (issue #218). With this set the
-      # worker also DROPS the host RCON publication: RCON never leaves the network.
+      # sit on: those containers run operator- and community-supplied JARs,
+      # plugins and mods, so they are untrusted workloads and must not share a
+      # network with the services that hold every tenant's data. RCON is reached
+      # over the docker network at the container's name, never the host
+      # loopback: inside this containerized worker the loopback is the worker's
+      # own namespace, so an RCON port published on the host's loopback is
+      # unreachable. With this set the worker also DROPS the host RCON
+      # publication: RCON never leaves the network.
       #
       # This is the worker's ONLY source for that network name (config.go
-      # `DRIVER_CONTAINER_NETWORK` -> main.go containerdriver.Options.Network), so
-      # it MUST render the same string as `networks.servers.name` at the bottom of
-      # this file — hence the identical expression rather than a literal (issue
-      # #2609). A second stack's worker then attaches its MC containers to that
+      # `DRIVER_CONTAINER_NETWORK` -> main.go containerdriver.Options.Network),
+      # so it MUST render the same string as `networks.servers.name` at the
+      # bottom of this file — hence the identical expression rather than a
+      # literal. A second stack's worker then attaches its MC containers to that
       # stack's `servers` network, not to this one's.
       MCD_WORKER_DRIVER_CONTAINER_NETWORK: ${COMPOSE_PROJECT_NAME:-mcsd}-servers
       # The uid:gid the MC containers run as (CONFIGURATION.md Section 6.3). Empty
@@ -751,14 +697,13 @@ services:
       # hands each working set under MCSD_SCRATCH_DIR to that user itself.
       MCD_WORKER_DRIVER_CONTAINER_USER: "${MCD_WORKER_DRIVER_CONTAINER_USER:-}"
       # The bound on each MC container's json-file log (CONFIGURATION.md Section
-      # 6.3, issue #4150). Empty keeps the worker's defaults, 50m and 5 files.
+      # 6.3). Empty keeps the worker's defaults, 50m and 5 files.
       MCD_WORKER_DRIVER_CONTAINER_LOG_MAX_SIZE: "${MCD_WORKER_DRIVER_CONTAINER_LOG_MAX_SIZE:-}"
       MCD_WORKER_DRIVER_CONTAINER_LOG_MAX_FILE: "${MCD_WORKER_DRIVER_CONTAINER_LOG_MAX_FILE:-}"
-      # Log verbosity and format (CONFIGURATION.md Section 6.4) — the same
-      # forwarding gap the api had, fixed the same way (issue #2794). The Go
-      # services' keys are FLAT, so these read LOG_LEVEL where the api's nested
-      # keys read LOG__LEVEL, and they take `warn` where the api takes
-      # `warning`.
+      # Log verbosity and format (CONFIGURATION.md Section 6.4), forwarded like
+      # the api's. The Go services' keys are FLAT, so these read LOG_LEVEL where
+      # the api's nested keys read LOG__LEVEL, and they take `warn` where the
+      # api takes `warning`.
       MCD_WORKER_LOG_LEVEL: "${MCD_WORKER_LOG_LEVEL:-info}"
       MCD_WORKER_LOG_FORMAT: "${MCD_WORKER_LOG_FORMAT:-json}"
     # The Docker socket is how the container driver creates sibling MC containers.
@@ -772,24 +717,21 @@ services:
       # paths. Identical paths make the worker's in-container path a valid host
       # path. The worker-id under it also survives container recreation this way.
       - ${MCSD_SCRATCH_DIR}:${MCSD_SCRATCH_DIR}
-    # The only service on both `default` and `servers` (issue #2590), and it
-    # has to be: it dials api:50051 (control plane) and api:8000 (data-plane
-    # transfers) on `default` (mcsd), and resolves each MC container's name for
-    # its RCON and relay game dials on `servers` (mcsd-servers). Listing networks
-    # explicitly opts this service out of the implicit default-only attachment,
-    # so both must appear.
+    # The only service on both `default` and `servers`, and it has to be: it
+    # dials api:50051 (control plane) and api:8000 (data-plane transfers) on
+    # `default` (mcsd), and resolves each MC container's name for its RCON and
+    # relay game dials on `servers` (mcsd-servers). Listing networks explicitly
+    # opts this service out of the implicit default-only attachment, so both
+    # must appear.
     #
     # gw_priority pins which endpoint provides the worker's DEFAULT ROUTE. With
     # two attachments Docker picks one, and the choice is not a documented
-    # contract -- it currently lands on `default` because of endpoint ordering,
-    # which a rename of either network could silently flip. It has to be
+    # contract: a rename of either network could silently flip it. It has to be
     # `default`: everything the worker sends off-subnet (a cross-host api or
-    # relay) would otherwise egress through the bridge that hostile MC containers
-    # sit on (SECURITY.md Section 6).
-    # Verified 2026-08-02: default route via 172.19.0.1, the mcsd gateway, and
-    # moving the priority to the other attachment moves the route with it.
-    # Needs Engine 28.0+ / Compose 2.34.0+ (DEPLOYMENT.md Section 2 tables what
-    # each under-floor version band actually does; two of them fail silently).
+    # relay) would otherwise egress through the bridge that hostile MC
+    # containers sit on (SECURITY.md Section 6). Needs Engine 28.0+ / Compose
+    # 2.34.0+ (DEPLOYMENT.md Section 2 tables what each under-floor version band
+    # actually does; two of them fail silently).
     networks:
       default:
         gw_priority: 100
@@ -807,44 +749,42 @@ services:
     image: ${COMPOSE_PROJECT_NAME:-mcsd}-relay:dev
     restart: unless-stopped
     logging: *bounded-logging
-    # Covers the relay's own 30 s shutdown bound (issues #2934, #3169):
-    # gameLn.Drain(drainTimeout) waits up to 20 s for in-flight handlers to tear
-    # down, and only THEN does svcStop() release Reporter.Run into its separate
-    # DefaultShutdownTimeout (10 s) final flush — the two are sequential, so they
-    # add (relay/cmd/relay/main.go, relay/internal/session/reporter.go). The
-    # Bedrock listener's drain and the metrics server's 5 s Shutdown run
-    # concurrently with the game drain and add nothing. 35s is 30 s plus headroom.
+    # Covers the relay's own 30 s shutdown bound: gameLn.Drain(drainTimeout)
+    # waits up to 20 s for in-flight handlers to tear down, and only THEN does
+    # svcStop() release Reporter.Run into its separate DefaultShutdownTimeout
+    # (10 s) final flush — the two are sequential, so they add
+    # (relay/cmd/relay/main.go, relay/internal/session/reporter.go). The Bedrock
+    # listener's drain and the metrics server's 5 s Shutdown run concurrently
+    # with the game drain and add nothing. 35s is 30 s plus headroom.
     #
-    # WHAT IT BUYS is a session's REAL End. SIGTERM ends every established player
-    # session at once — the relay closes both ends of each splice — so the 20 s is
-    # not spent waiting for players to leave: it is the worst-case teardown of a
-    # handler that has NOT spliced (a stalled login, 15 s; derivation next to
-    # drainTimeout), and an ordinary stop finishes in well under a second plus one
-    # ReportSessions RPC. What must not be cut short is the order: every handler's
-    # End is buffered before the reporter's final flush carries it to the API.
-    # Under the 10 s default that could be killed mid-way, and the row was healed
-    # approximately instead: the relay's next Register carries active_session_ids
-    # and the API closes every open game_session row absent from it (close_absent
-    # — "orphan healing after a relay crash", proto/mcsd/relay/v1/relay.proto,
-    # RELAY.md Sections 6 and 10), stamping ended_at at REGISTRATION time rather
-    # than at the true close. The heal stays the backstop for an actual crash;
-    # this timer keeps an orderly stop from needing it.
+    # WHAT IT BUYS is a session's REAL End. SIGTERM ends every established
+    # player session at once — the relay closes both ends of each splice — so
+    # the 20 s is not spent waiting for players to leave: it is the worst-case
+    # teardown of a handler that has NOT spliced (a stalled login, 15 s;
+    # derivation next to drainTimeout), and an ordinary stop finishes in well
+    # under a second plus one ReportSessions RPC. What must not be cut short is
+    # the order: every handler's End is buffered before the reporter's final
+    # flush carries it to the API. A relay killed mid-way loses that End, and
+    # the row is healed approximately instead: the relay's next Register carries
+    # active_session_ids and the API closes every open game_session row absent
+    # from it (close_absent, RELAY.md Sections 6 and 10), stamping ended_at at
+    # REGISTRATION time rather than at the true close. The heal is the backstop
+    # for an actual crash; this timer keeps an orderly stop from needing it.
     stop_grace_period: 35s
-    # Gated behind the `relay` compose profile so default bring-up is unchanged
-    # (issue #960, epic #659). Add `relay` to COMPOSE_PROFILES in .env to enable
-    # it, then configure the required relay keys in .env (see .env.example and
-    # docs/dev/DEPLOYMENT.md "Relay").
+    # Gated behind the `relay` compose profile. Add `relay` to COMPOSE_PROFILES
+    # in .env to enable it, then configure the required relay keys in .env (see
+    # .env.example and docs/dev/DEPLOYMENT.md "Relay").
     profiles: ["relay"]
     environment:
       MCD_RELAY_API_GRPC_ENDPOINT: api:50051
-      # `:-` (empty default), NOT `:?`: compose interpolates a service's env even
-      # when its profile is inactive, so a `:?` here would break plain
+      # `:-` (empty default), NOT `:?`: compose interpolates a service's env
+      # even when its profile is inactive, so a `:?` here would break plain
       # `docker compose config` / `up` when the relay profile is off (same
-      # reason as the seaweedfs object keys, issue #940). The blank-credential
-      # fail-fast for this service is the relay binary's own config validation,
-      # which refuses an empty api.credential at startup. Only runs under the
-      # `relay` profile, so reaching here with a blank key is a real
-      # misconfiguration — the relay exits immediately with a clear error.
+      # reason as the seaweedfs object keys). The blank-credential fail-fast for
+      # this service is the relay binary's own config validation, which refuses
+      # an empty api.credential at startup. Only runs under the `relay` profile,
+      # so reaching here with a blank key is a real misconfiguration — the relay
+      # exits immediately with a clear error.
       MCD_RELAY_API_CREDENTIAL: "${MCD_API_RELAY__CREDENTIAL:-}"
       # Plaintext control dial on the private `mcsd` network (same posture as
       # the worker; the gRPC port is not published to the host).
@@ -854,13 +794,13 @@ services:
       # /etc/mcsd/; self-signed is fine — the CA travels in-band to Workers.
       MCD_RELAY_TUNNEL_TLS_CERT_FILE: /etc/mcsd/tunnel-cert.pem
       MCD_RELAY_TUNNEL_TLS_KEY_FILE: /etc/mcsd/tunnel-key.pem
-      # Reads the same operator setting as the API's relay.bedrock_enabled
-      # (issue #1584): a single flag gates the Bedrock QUIC/UDP listener on
-      # both services. Default false, so a Java-only relay neither binds nor
-      # requires the Bedrock UDP ports below.
+      # Reads the same operator setting as the API's relay.bedrock_enabled: a
+      # single flag gates the Bedrock QUIC/UDP listener on both services.
+      # Default false, so a Java-only relay neither binds nor requires the
+      # Bedrock UDP ports below.
       MCD_RELAY_BEDROCK_ENABLED: "${MCD_API_RELAY__BEDROCK_ENABLED:-false}"
       # Log verbosity and format (RELAY.md Section 13), forwarded like the api's
-      # and the worker's (issue #2794); same flat key spelling as the worker's.
+      # and the worker's; same flat key spelling as the worker's.
       MCD_RELAY_LOG_LEVEL: "${MCD_RELAY_LOG_LEVEL:-info}"
       MCD_RELAY_LOG_FORMAT: "${MCD_RELAY_LOG_FORMAT:-json}"
     volumes:
@@ -872,12 +812,12 @@ services:
     ports:
       - "25565:25565"    # game listener (players join here)
       # Tunnel listener (Workers dial back here), published on LOOPBACK by
-      # default (issue #2627). A publication with no host IP is DNATed from
-      # every interface, so it stays reachable from the Minecraft containers on
-      # mcsd-servers through the bridge gateways and the host's LAN address --
-      # the network split (issue #2590) removes the docker-network path to the
-      # relay but not the host-published one (docs/app/SECURITY.md Section 6).
-      # The in-compose Worker needs no host publication at all: it dials
+      # default. A publication with no host IP is DNATed from every interface,
+      # so it would be reachable from the Minecraft containers on mcsd-servers
+      # through the bridge gateways and the host's LAN address -- the network
+      # split removes the docker-network path to the relay but not a
+      # host-published one (docs/app/SECURITY.md Section 6). The in-compose
+      # Worker needs no host publication at all: it dials
       # MCD_RELAY_TUNNEL_PUBLIC_ENDPOINT, which is relay:25665 on mcsd for a
       # single-host deployment. A Worker on ANOTHER host does need it -- set
       # RELAY_CONTROL_BIND_IP to an address that Worker can reach and point
@@ -885,16 +825,15 @@ services:
       # (docs/dev/DEPLOYMENT.md Section 8).
       - "${RELAY_CONTROL_BIND_IP:-127.0.0.1}:25665:25665"
       # Bedrock QUIC tunnel listener (docs/app/BEDROCK_TUNNEL.md): carries only
-      # the Worker's outbound tunnel dial, not player traffic. Published here
-      # unconditionally -- Compose has no clean per-port conditional syntax on
-      # a single service -- but the relay process itself binds this port only
-      # when MCD_RELAY_BEDROCK_ENABLED is true (default false, issue #1584);
-      # see the upgrade note in docs/dev/DEPLOYMENT.md "Relay" for the
+      # the Worker's outbound tunnel dial, not a player's own connection.
+      # Published here unconditionally -- Compose has no clean per-port
+      # conditional syntax on a single service -- but the relay process itself
+      # binds this port only when MCD_RELAY_BEDROCK_ENABLED is true (default
+      # false); see the upgrade note in docs/dev/DEPLOYMENT.md "Relay" for the
       # residual host-port-conflict caveat this leaves on a Bedrock-off relay.
-      # Not bind-scoped like 25665 above: the decision on issue #2627 took a
-      # single bind variable, for the Java control port, so this one stays
-      # published on every interface and its residual is recorded in
-      # docs/app/SECURITY.md Section 6.
+      # Not bind-scoped like 25665 above: RELAY_CONTROL_BIND_IP covers the Java
+      # control port only, so this one stays published on every interface and
+      # its residual is recorded in docs/app/SECURITY.md Section 6.
       - "25675:25675/udp"
       # Client-facing per-server Bedrock UDP window (docs/app/BEDROCK.md):
       # matches the API's ports.bedrock_range_start..end default
@@ -911,35 +850,34 @@ services:
     image: cloudflare/cloudflared:2026.12.0
     restart: unless-stopped
     logging: *bounded-logging
-    # Gated behind the `tunnel` compose profile so default bring-up is unchanged
-    # (issue #1090). Add `tunnel` to COMPOSE_PROFILES in .env to enable it, then
-    # set CLOUDFLARE_TUNNEL_TOKEN in .env (see .env.example). The tunnel's public
-    # hostname and routing are configured in the Cloudflare Zero Trust dashboard;
-    # only the token is needed locally.
+    # Gated behind the `tunnel` compose profile. Add `tunnel` to
+    # COMPOSE_PROFILES in .env to enable it, then set CLOUDFLARE_TUNNEL_TOKEN in
+    # .env (see .env.example). The tunnel's public hostname and routing are
+    # configured in the Cloudflare Zero Trust dashboard; only the token is
+    # needed locally.
     profiles: ["tunnel"]
     # `:-` (empty default), NOT `:?`: compose interpolates a service's command
     # even when its profile is inactive, so a `:?` here would break plain
-    # `docker compose config` / `up` when the tunnel profile is off (same
-    # reason as the relay credential, issue #940). The blank-token fail-fast
-    # for this service is cloudflared itself, which refuses an empty token at
-    # startup. Only runs under the `tunnel` profile.
+    # `docker compose config` / `up` when the tunnel profile is off (same reason
+    # as the relay credential). The blank-token fail-fast for this service is
+    # cloudflared itself, which refuses an empty token at startup. Only runs
+    # under the `tunnel` profile.
     #
     # `--metrics 127.0.0.1:20241` binds cloudflared's metrics/diagnostics
-    # listener to container-loopback (issue #2601). Left unset it binds
-    # 0.0.0.0:20241 and answers `/metrics`, `/debug/pprof/` and `/diag/*`
-    # unauthenticated to every peer on this network. `--metrics` is a flag of
-    # the `tunnel` command, not of its `run` subcommand
-    # (`cloudflared tunnel [tunnel command options] run [subcommand options]`),
-    # so it must precede `run`. Nothing scrapes or health-checks this port.
-    # This is the control that does not depend on topology; network
-    # segmentation (issue #2590) is the other one.
+    # listener to container-loopback. Left unset it binds 0.0.0.0:20241 and
+    # answers `/metrics`, `/debug/pprof/` and `/diag/*` unauthenticated to every
+    # peer on this network. `--metrics` is a flag of the `tunnel` command, not
+    # of its `run` subcommand (`cloudflared tunnel [tunnel command options] run
+    # [subcommand options]`), so it must precede `run`. Nothing scrapes or
+    # health-checks this port. This is the control that does not depend on
+    # topology; network segmentation is the other one.
     command: tunnel --metrics 127.0.0.1:20241 run --token ${CLOUDFLARE_TUNNEL_TOKEN:-}
-    # Alone on `tunnel`, at the fixed address the api trusts for X-Forwarded-For
-    # (issue #4533; the networks block at the bottom). NOT on `default` as well:
-    # a container on both resolved `api` to the api's `mcsd` address and
-    # connected from its own dynamic address there, which the api does not
+    # Alone with the api on `tunnel`, at the fixed address the api trusts for
+    # X-Forwarded-For (the networks block at the bottom). NOT on `default` as
+    # well: a container on both can resolve `api` to the api's `mcsd` address
+    # and connect from its own dynamic address there, which the api does not
     # trust. Compose gives the api the alias `api` on this network too, so the
-    # dashboard's public hostname target, http://api:8000, is unchanged.
+    # dashboard's public hostname target is http://api:8000.
     networks:
       tunnel:
         ipv4_address: ${MCSD_TUNNEL_SUBNET_PREFIX:-10.61.47}.2
@@ -953,33 +891,32 @@ volumes:
   seaweedfs-data:
 
 networks:
-  # `default` and `servers` split the stack by trust (issue #2590). Both carry an
-  # explicit name because the worker attaches the sibling MC containers it
-  # creates (via the Docker socket) to a network by NAME, and only a
-  # user-defined network provides the container-name DNS its RCON dial needs —
-  # the default bridge does not (issue #218).
+  # `default` and `servers` split the stack by trust. Both carry an explicit
+  # name because the worker attaches the sibling MC containers it creates (via
+  # the Docker socket) to a network by NAME, and only a user-defined network
+  # provides the container-name DNS its RCON dial needs — the default bridge
+  # does not.
   #
-  # The names derive from the project name rather than being pinned literals
-  # (issue #2609): a named network is shared, not namespaced by project, so a
-  # literal `mcsd` put every stack brought up from any checkout onto the live
+  # The names derive from the project name rather than being pinned literals: a
+  # named network is shared, not namespaced by project, so a literal `mcsd`
+  # would put every stack brought up from any checkout onto the live
   # deployment's L2, container-name DNS included. With this form the project
-  # pinned at the top of this file renders `mcsd` / `mcsd-servers` — today's
-  # names, unchanged — and `-p <name>` / COMPOSE_PROJECT_NAME=<name> renders
-  # `<name>` / `<name>-servers` instead, a separate fabric. The `:-mcsd`
-  # fallback only matters on a Compose that does not populate the variable from
-  # the top-level `name:` key; it keeps the shipped names in that case.
+  # pinned at the top of this file renders `mcsd` / `mcsd-servers`, and `-p
+  # <name>` / COMPOSE_PROJECT_NAME=<name> renders `<name>` / `<name>-servers`
+  # instead, a separate fabric. The `:-mcsd` fallback only matters on a Compose
+  # that does not populate the variable from the top-level `name:` key; it keeps
+  # the shipped names in that case.
   #
   # `default` (mcsd) carries every first-party service but cloudflared: api, db,
   # seaweedfs, migrate, seaweedfs-lifecycle, relay and the worker. First-party
   # is not the same as authenticated — most of what binds here takes no
-  # credential (see the seaweedfs block above: of the eight ports it still binds,
-  # only the S3 gateway enforces on its data path), so membership of `mcsd` is
-  # itself the privilege. That is why the containers running third-party plugin
-  # code are on `servers` below instead (issue #2590).
-  # `relay` is still here, and terminates internet traffic, so a compromise of
-  # it lands on `mcsd`. cloudflared is on `tunnel` below, with the api alone.
-  # CAUTION: renaming the default network recreates every service container on the
-  # next `docker compose up` (the old default network is replaced).
+  # credential (see the seaweedfs block above: only its S3 gateway enforces, on
+  # its data path), so membership of `mcsd` is itself the privilege. That is why
+  # the containers running third-party plugin code are on `servers` below
+  # instead. `relay` is here, and terminates internet traffic, so a compromise
+  # of it lands on `mcsd`. cloudflared is on `tunnel` below, with the api alone.
+  # CAUTION: renaming the default network recreates every service container on
+  # the next `docker compose up` (the old default network is replaced).
   default:
     name: ${COMPOSE_PROJECT_NAME:-mcsd}
   # `servers` (mcsd-servers) holds the Minecraft server containers the worker
@@ -991,9 +928,9 @@ networks:
   # removes is the lateral reach into the control plane, not egress.
   servers:
     name: ${COMPOSE_PROJECT_NAME:-mcsd}-servers
-  # `tunnel` (mcsd-tunnel) holds cloudflared and the api, and nothing else
-  # (issue #4533). cloudflared sits at the fixed address .2, the one peer the
-  # api trusts for X-Forwarded-For (the api service's auth.proxy entries).
+  # `tunnel` (mcsd-tunnel) holds cloudflared and the api, and nothing else.
+  # cloudflared sits at the fixed address .2, the one peer the api trusts for
+  # X-Forwarded-For (the api service's auth.proxy entries).
   # - A network of its own, because a subnet added to `default` changes that
   #   network's config, and compose then stops every service on it and
   #   recreates the network at the next `up`. A new network leaves the others,

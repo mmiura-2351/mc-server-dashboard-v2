@@ -2,12 +2,11 @@
 #
 # test-hooks-check.sh: unit tests for the hooks-check Make target logic.
 #
-# Exercises the four behaviours: CI skip, worktree-path skip, wrong-hooksPath
-# failure, test-identity failure.  Uses a temp git repo + a self-contained
-# copy of the hooks-check shell fragment so the tests do not depend on the
-# Makefile being present in the temp dir.
+# Exercises the CI skip, the worktree-path skip, the hooksPath check with its
+# symlink fallback, and the test-identity failure.  Uses a self-contained copy of
+# the hooks-check shell fragment, so the tests do not run the Makefile.
 #
-# Exit code: 0 = all pass, non-zero = first failure (set -e).
+# Exit code: 0 = all pass, non-zero = at least one failure.
 set -euo pipefail
 
 # Drop GIT_* leaks from any enclosing hook / test runner.
@@ -19,11 +18,9 @@ fail=0
 ok()        { echo "  PASS: $1"; pass=$((pass + 1)); }
 fail_test() { echo "  FAIL: $1"; fail=$((fail + 1)); }
 
-# ---------------------------------------------------------------------------
 # The hooks-check logic extracted as a testable shell function.
-# Mirrors the Makefile hooks-check target exactly: CI skip, worktree skip,
-# hooksPath assertion, identity assertion.
-# ---------------------------------------------------------------------------
+# Mirrors the Makefile hooks-check target: CI skip, worktree skip, hooksPath
+# assertion, identity assertion.
 run_hooks_check() {
 	# Caller may set: CI, _FORCE_TOPLEVEL, _FORCE_HOOKSPATH, _FORCE_NAME,
 	# _FORCE_EMAIL, _FORCE_GITDIR.  All default to values that pass.
@@ -58,10 +55,9 @@ run_hooks_check() {
 	return "$_fail"
 }
 
-# ---------------------------------------------------------------------------
 echo "=== hooks-check tests ==="
 
-# --- 1. CI=true: always exits 0, regardless of hooksPath ---
+# CI=true: always exits 0, regardless of hooksPath.
 {
 	exit_code=0
 	(
@@ -76,7 +72,7 @@ echo "=== hooks-check tests ==="
 	fi
 }
 
-# --- 2. Worktree path: exits 0 regardless of hooksPath ---
+# Worktree path: exits 0 regardless of hooksPath.
 {
 	exit_code=0
 	(
@@ -92,7 +88,7 @@ echo "=== hooks-check tests ==="
 	fi
 }
 
-# --- 3. Wrong hooksPath (absolute): exits non-zero ---
+# Wrong hooksPath (absolute): exits non-zero.
 {
 	exit_code=0
 	(
@@ -108,7 +104,7 @@ echo "=== hooks-check tests ==="
 	fi
 }
 
-# --- 4. Unset hooksPath: exits non-zero ---
+# Unset hooksPath: exits non-zero.
 {
 	exit_code=0
 	(
@@ -124,7 +120,7 @@ echo "=== hooks-check tests ==="
 	fi
 }
 
-# --- 5. Test identity (name): exits non-zero ---
+# Test identity (name): exits non-zero.
 {
 	exit_code=0
 	(
@@ -142,7 +138,7 @@ echo "=== hooks-check tests ==="
 	fi
 }
 
-# --- 6. Test identity (email): exits non-zero ---
+# Test identity (email): exits non-zero.
 {
 	exit_code=0
 	(
@@ -160,7 +156,7 @@ echo "=== hooks-check tests ==="
 	fi
 }
 
-# --- 7. Correct config: exits 0 ---
+# Correct config: exits 0.
 {
 	exit_code=0
 	(
@@ -178,7 +174,7 @@ echo "=== hooks-check tests ==="
 	fi
 }
 
-# --- 8. Wrong hooksPath + all symlinks present: exits 0 (WARN) ---
+# Wrong hooksPath + all symlinks present: exits 0 (WARN).
 {
 	tmpdir="$(mktemp -d)"
 	mkdir -p "$tmpdir/hooks"
@@ -196,12 +192,10 @@ echo "=== hooks-check tests ==="
 		_FORCE_GITDIR="$tmpdir" \
 		run_hooks_check 2>/dev/null
 	)" || exit_code=$?
-	# A here-string rather than a pipe: `grep -q` exits at its first match, so
-	# the `echo` feeding it can still be mid-write and take SIGPIPE, and
-	# `pipefail` (set above) turns that 141 into the pipeline's status -- the
-	# assertion then reports the WARN missing BECAUSE it was found (#2447,
-	# #2465). What is matched is unchanged: `echo "$out"` and `<<< "$out"` both
-	# present "$out" plus one newline, and the pattern is a plain substring.
+	# A here-string rather than a pipe: `grep -q` exits at its first match, so an
+	# `echo` feeding it can still be mid-write and take SIGPIPE, and `pipefail`
+	# (set above) turns that 141 into the pipeline's status -- the assertion then
+	# reports the WARN missing BECAUSE it was found.
 	if [ "$exit_code" -eq 0 ] && grep -q "WARN" <<< "$out"; then
 		ok "wrong hooksPath + symlinks present: exits 0 (WARN)"
 	else
@@ -210,7 +204,7 @@ echo "=== hooks-check tests ==="
 	rm -rf "$tmpdir"
 }
 
-# --- 9. Wrong hooksPath + no symlinks: exits non-zero (FAIL) ---
+# Wrong hooksPath + no symlinks: exits non-zero (FAIL).
 {
 	tmpdir="$(mktemp -d)"
 	mkdir -p "$tmpdir/hooks"
@@ -230,7 +224,7 @@ echo "=== hooks-check tests ==="
 	rm -rf "$tmpdir"
 }
 
-# --- 10. Wrong hooksPath + partial symlinks (2 of 3): exits non-zero (FAIL) ---
+# Wrong hooksPath + partial symlinks (2 of 3): exits non-zero (FAIL).
 {
 	tmpdir="$(mktemp -d)"
 	mkdir -p "$tmpdir/hooks"
@@ -255,7 +249,7 @@ echo "=== hooks-check tests ==="
 	rm -rf "$tmpdir"
 }
 
-# --- 11. Both wrong hooksPath and test identity: exits non-zero ---
+# Both wrong hooksPath and test identity: exits non-zero.
 {
 	exit_code=0
 	(
@@ -273,7 +267,6 @@ echo "=== hooks-check tests ==="
 	fi
 }
 
-# ---------------------------------------------------------------------------
 echo
 echo "Results: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
