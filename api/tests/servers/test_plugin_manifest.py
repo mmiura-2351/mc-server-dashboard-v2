@@ -437,6 +437,27 @@ versionRange = "[1.0,2.0)"
             "bothlib": (False, True),
         }
 
+    def test_the_dependency_type_is_read_in_any_case(self) -> None:
+        types = ("REQUIRED", "OPTIONAL", "Incompatible", "Discouraged")
+        toml = '[[mods]]\nmodId = "m"\nversion = "1.0.0"\n' + "".join(
+            f'[[dependencies.m]]\nmodId = "{kind.lower()}lib"\ntype = "{kind}"\n'
+            for kind in types
+        )
+
+        meta = parse_manifest(
+            _make_jar({"META-INF/neoforge.mods.toml": toml}), server_type="forge"
+        )
+
+        assert {
+            d["mod_identifier"]: (d["required"], d["conflict"])
+            for d in meta.dependencies
+        } == {
+            "requiredlib": (True, False),
+            "optionallib": (False, False),
+            "incompatiblelib": (False, True),
+            "discouragedlib": (False, True),
+        }
+
     def test_optional_dependency_is_not_conflict(self) -> None:
         toml = """
 [[mods]]

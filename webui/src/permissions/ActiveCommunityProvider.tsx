@@ -20,7 +20,7 @@ import {
   useMemo,
   useState,
 } from "react";
-import { matchPath, useLocation } from "react-router";
+import { useMatch } from "react-router";
 import { api } from "../api/client.ts";
 import type { components } from "../api/schema";
 import { useSession } from "../auth/SessionProvider.tsx";
@@ -77,8 +77,10 @@ export function ActiveCommunityProvider({ children }: { children: ReactNode }) {
   // Select the community the URL names, if the caller belongs to it, while
   // rendering: the community and the page then change in the same commit, and
   // no request goes out for the one left.
-  const { pathname } = useLocation();
-  const urlId = matchPath("/communities/:cid/*", pathname)?.params.cid;
+  //
+  // No `/*` pattern: it does not match a rest that decodes to a line terminator,
+  // which a route's parameter does (see `RoutesOrNotFound` in App.tsx).
+  const urlId = useMatch({ path: "/communities/:cid", end: false })?.params.cid;
   if (
     signedIn &&
     urlId !== undefined &&
