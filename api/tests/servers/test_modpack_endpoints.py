@@ -10,14 +10,17 @@ their requests with a mock transport. No test reaches Modrinth or its CDN.
 from __future__ import annotations
 
 import datetime as dt
+import errno
 import hashlib
 import io
 import json
+import logging
+import tempfile
 import uuid
 import zipfile
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, BinaryIO
 
 import httpx2
 import pytest
@@ -49,7 +52,11 @@ from mc_server_dashboard_api.servers.application import modpack
 from mc_server_dashboard_api.servers.application.archive_validation import (
     ArchiveUploadAdmission,
 )
-from mc_server_dashboard_api.servers.application.files import MAX_EDIT_BYTES
+from mc_server_dashboard_api.servers.application.files import (
+    MAX_EDIT_BYTES,
+    ArchiveSpill,
+    SpilledMember,
+)
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
 from mc_server_dashboard_api.servers.application.modpack import (
     CreateServerFromModpack,
@@ -857,6 +864,48 @@ def test_with_every_archive_upload_slot_held_the_route_is_503() -> None:
     assert resp.status_code == 503
     assert resp.json()["reason"] == "upload_busy"
     assert env.uow.servers.by_id == {}
+
+
+class _SpillFullOnAdd(ArchiveSpill):
+    def add(self, path: str, data: bytes) -> SpilledMember:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+
+def _on_a_full_disk() -> BinaryIO:
+    # A real buffered file whose every write fails with ENOSPC, so its flush and
+    # its close meet the full disk too.
+    return open("/dev/full", "w+b")  # noqa: SIM115
+
+
+@pytest.mark.parametrize("step", ["unpack", "spill-a-download", "download-the-pack"])
+def test_a_full_temporary_directory_is_507_and_creates_nothing(
+    step: str, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = _env()
+    pack = _mrpack(_index([_served(env, "config/c.json", b"{}")]))
+    client = _client(env)
+    caplog.set_level(logging.WARNING)
+
+    if step == "download-the-pack":
+        _pack_version(env, pack)
+        monkeypatch.setattr(tempfile, "TemporaryFile", _on_a_full_disk)
+        resp = client.post(_CATALOG_URL, json=_CATALOG_BODY)
+    else:
+        spill = (
+            _SpillFullOnAdd
+            if step == "spill-a-download"
+            else lambda: ArchiveSpill(_file=_on_a_full_disk())
+        )
+        monkeypatch.setattr(modpack, "ArchiveSpill", spill)
+        resp = _post(client, pack)
+
+    assert resp.status_code == 507
+    assert resp.json()["reason"] == "insufficient_storage"
+    [record] = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert "ENOSPC" in record.getMessage()
+    assert tempfile.gettempdir() in record.getMessage()
+    assert env.uow.servers.by_id == {}
+    assert env.file_store.files == {}
 
 
 def test_a_member_without_server_create_is_403() -> None:

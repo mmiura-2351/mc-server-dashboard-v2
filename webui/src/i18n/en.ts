@@ -1362,6 +1362,8 @@ export const en = {
   "files.bulk.move": "Move selected",
   "files.bulk.move.dialogTitle": "Move selected items",
   "files.bulk.move.destLabel": "Destination directory",
+  "files.bulk.move.destHint":
+    "Enter / to move to the server's top-level folder.",
   "files.bulk.move.confirm": "Move",
   "files.bulk.move.progress": "Moving {done}/{total}…",
   "files.bulk.move.done": "Moved {done} item(s).",
@@ -2147,6 +2149,8 @@ export const en = {
     "Every community server already has this group applied.",
   "communitySettings.groups.attach": "Apply",
   "communitySettings.groups.attached": "Group applied to the server.",
+  "communitySettings.groups.serverNameLoadError":
+    "(could not load the server's name)",
   "communitySettings.groups.unknownServer": "(unknown server)",
 
   // Platform admin area (WEBUI_SPEC.md 6.12, Section 3).

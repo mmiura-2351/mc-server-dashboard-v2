@@ -38,7 +38,11 @@ from mc_server_dashboard_api.http_body_limit import (
     RequestBodyLimitRoute,
     request_body_limit,
 )
-from mc_server_dashboard_api.http_problem import ProblemException, problem
+from mc_server_dashboard_api.http_problem import (
+    INSUFFICIENT_STORAGE_REASON,
+    ProblemException,
+    problem,
+)
 from mc_server_dashboard_api.http_upload import (
     FormFile,
     upload_form_openapi,
@@ -87,6 +91,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     CatalogUpstreamFailedError,
     CommunityNotFoundError,
     FileTooLargeError,
+    InsufficientStorageError,
     InvalidFilePathError,
     InvalidMemoryLimitError,
     InvalidModpackIndexError,
@@ -238,7 +243,8 @@ async def create_server_from_modpack(
     ``name_too_long``, ``path_too_long`` or ``invalid_filename`` for a path the
     working set cannot hold; 502 ``catalog_upstream_failed`` when Modrinth or a
     download fails or the fetch passes 45 minutes; 503 ``storage_unavailable``
-    when the plugin cache fails; and the import's 409 ``port_taken`` /
+    when the plugin cache fails; 507 ``insufficient_storage`` when the API's
+    temporary directory fills; and the import's 409 ``port_taken`` /
     ``slug_taken`` and 503 ``port_range_exhausted`` / ``slug_exhausted``. A
     failure after the row is created is 503 ``seed_failed``, as for an import.
     """
@@ -412,6 +418,11 @@ async def _create(
         raise _conflict("server_name_exists") from exc
     except FileTooLargeError as exc:
         raise _too_large() from exc
+    except InsufficientStorageError as exc:
+        # The temporary directory filled before the row; the use case logged it.
+        raise problem(
+            status.HTTP_507_INSUFFICIENT_STORAGE, INSUFFICIENT_STORAGE_REASON
+        ) from exc
     except ModpackTooLargeError as exc:
         raise problem(status.HTTP_413_CONTENT_TOO_LARGE, "modpack_too_large") from exc
     except UnreadableArchiveError as exc:

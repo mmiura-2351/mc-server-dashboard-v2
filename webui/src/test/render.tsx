@@ -4,17 +4,17 @@
  *
  * Test-friendly differences from `main.tsx`: a fresh `QueryClient` per call
  * with retries off (so error cases fail fast and state never leaks between
- * cases), and `MemoryRouter` in place of `BrowserRouter` so a test can drive
- * the route via `initialEntries`. Network mocks stay file-local.
+ * cases), and a memory router in place of the browser one so a test can drive
+ * the route via `path`. Network mocks stay file-local.
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { MemoryRouter } from "react-router";
 import { App } from "../App.tsx";
 import { SessionProvider } from "../auth/SessionProvider.tsx";
 import { ActiveCommunityProvider } from "../permissions/ActiveCommunityProvider.tsx";
+import { MemoryDataRouter } from "./routers.tsx";
 
 function testQueryClient(): QueryClient {
   return new QueryClient({
@@ -26,7 +26,7 @@ function testQueryClient(): QueryClient {
 }
 
 interface RenderAppOptions {
-  /** Initial router entry; mirrors `MemoryRouter`'s `initialEntries[0]`. */
+  /** Initial router entry; the memory router's `initialEntries[0]`. */
   path?: string;
   /**
    * Extra nodes rendered as siblings of `<App/>` inside the provider stack,
@@ -40,14 +40,14 @@ export function renderApp({ path = "/", extras }: RenderAppOptions = {}) {
   const queryClient = testQueryClient();
   const result = render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={[path]}>
+      <MemoryDataRouter initialEntries={[path]}>
         <SessionProvider>
           <ActiveCommunityProvider>
             {extras}
             <App />
           </ActiveCommunityProvider>
         </SessionProvider>
-      </MemoryRouter>
+      </MemoryDataRouter>
     </QueryClientProvider>,
   );
   return { ...result, queryClient };
