@@ -261,9 +261,12 @@ here.
 | `ServerControl` (RCON) | `save-all`, commands, graceful stop on the running process (FR-SRV-5, REQUIREMENTS.md Section 6.9) | RCON client |
 | `APIClient` (control-plane) | Maintain the bidi stream; emit events; accept commands | gRPC stream client (`proto/`) |
 
-A graceful stop through `ExecutionDriver` uses `ServerControl` for the in-band
-`stop` and falls back to SIGTERM, then SIGKILL. Each step waits while the
-server's world files keep being written, and escalates after an idle window or
+A graceful stop through `ExecutionDriver` first flushes the world through
+`ServerControl` (`save-off`, `save-all`, then a wait for the region files to
+settle). If the flush succeeds, the Worker kills the container at once, since the
+world is already on disk. Otherwise it sends the in-band `stop` and falls back
+to SIGTERM, then SIGKILL. Each of these steps waits while the server's world
+files keep being written, and escalates after an idle window or
 at a hard cap (issue #3436). Since the Worker, not Docker, now sends the final
 SIGKILL, a Worker that shuts down mid-stop first hands each stop in flight back
 to the Docker daemon as `docker stop` with the grace it had left (the driver's

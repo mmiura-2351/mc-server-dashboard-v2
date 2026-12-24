@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { useRef } from "react";
 import { useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { refreshForRetry } from "./auth/session.ts";
+import { logout, refreshForRetry } from "./auth/session.ts";
 import { clearAccessToken, getAuthEpoch } from "./auth/tokenStore.ts";
 import { t } from "./i18n/index.ts";
 import { useActiveCommunity } from "./permissions/ActiveCommunityProvider.tsx";
@@ -236,7 +236,7 @@ describe("App route guards", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("returns to the requested deep link (path + query) after login", async () => {
+  it("returns to the requested deep link, query and hash included, after login (#5513)", async () => {
     // Bootstrap signed-out, but let /api/auth/login succeed and the community
     // list resolve so the shell can render the originally requested route.
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
@@ -253,7 +253,7 @@ describe("App route guards", () => {
       return Promise.resolve(tokenResponse());
     });
 
-    renderAt("/communities/demo/servers/s1?tab=logs");
+    renderAt("/communities/demo/servers/s1?tab=logs#files");
 
     // Bounced to /login with the deep link stashed in router state.
     const button = await screen.findByRole("button", {
@@ -271,7 +271,7 @@ describe("App route guards", () => {
 
     await waitFor(() =>
       expect(screen.getByTestId("url").textContent).toBe(
-        "/communities/demo/servers/s1?tab=logs",
+        "/communities/demo/servers/s1?tab=logs#files",
       ),
     );
   });
@@ -298,6 +298,27 @@ describe("App route guards", () => {
     expect(screen.getByTestId("url").textContent).toBe(
       "/communities/alpha?q=1#part",
     );
+  });
+
+  it("lands on the default page at the sign-in after a logout (#5499)", async () => {
+    signedInWith([
+      { id: "alpha", name: "Alpha" },
+      { id: "beta", name: "Beta" },
+    ]);
+    renderAt("/communities/beta?q=1");
+    await screen.findByRole("heading", { name: t("page.dashboard") });
+
+    await act(() => logout());
+    fireEvent.change(await screen.findByLabelText(t("auth.fieldUsername")), {
+      target: { value: "bob" },
+    });
+    fireEvent.change(screen.getByLabelText(t("auth.fieldPassword")), {
+      target: { value: "secret" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: t("login.submit") }));
+
+    await screen.findByRole("heading", { name: t("page.dashboard") });
+    expect(screen.getByTestId("url").textContent).toBe("/communities/alpha");
   });
 
   it("keeps the shell mounted while a lazy route chunk loads", async () => {
