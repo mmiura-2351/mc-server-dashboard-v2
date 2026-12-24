@@ -23,8 +23,8 @@ export const VIEWPORT_MARGIN = 8;
  * both edges. `start` is the panel's un-shifted viewport coordinate on that
  * axis; this shifts it back when it would overflow the far edge, but never past
  * the near margin, and degrades to a near-margin alignment when the panel is
- * larger than the available extent (#2239 narrow-viewport overflow). The
- * popover clamps its x with it, the Files context menu its x and y (#5015).
+ * larger than the available extent. The popover clamps its x with it, the Files
+ * context menu its x and y.
  */
 export function clampPopoverOffset(
   start: number,
@@ -68,7 +68,7 @@ export function Popover({
   // Once the panel is laid out, shift it horizontally so it never overflows the
   // viewport at either edge — measured before paint (no flash), and recomputed
   // on resize while open. The panel renders left-aligned to the trigger, so the
-  // clamp works from the wrapper's viewport x (#2239).
+  // clamp works from the wrapper's viewport x.
   useLayoutEffect(() => {
     if (!open) {
       return;
@@ -105,17 +105,16 @@ export function Popover({
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      // An Escape that cancels an IME conversion is the IME's (#3993).
+      // An Escape that cancels an IME conversion is the IME's.
       if (event.key !== "Escape" || isComposing(event)) {
         return;
       }
-      // Escape under a modal that does not hold this popover is the modal's
-      // (#3920).
+      // Escape under a modal that does not hold this popover is the modal's.
       const dialog = topmostDialog();
       if (dialog !== null && !dialog.contains(wrapperRef.current)) {
         return;
       }
-      // Handled, so a dialog that holds this popover stays open (#3971).
+      // Handled, so a dialog that holds this popover stays open.
       event.preventDefault();
       setOpen(false);
       triggerRef.current?.focus();
@@ -138,7 +137,7 @@ export function Popover({
         className={buttonClassName}
         // No aria-haspopup: the panel is a plain content region (a checkbox
         // group in the dashboard filter's use), not a menu/listbox, so the
-        // disclosure leans on aria-expanded + aria-controls instead (#2668).
+        // disclosure leans on aria-expanded + aria-controls instead.
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-label={buttonAriaLabel}

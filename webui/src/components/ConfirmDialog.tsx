@@ -15,11 +15,11 @@ import { PasswordInput } from "./PasswordInput.tsx";
 // The password field then sits in a form, so Enter in it confirms through the
 // confirm button, and password managers see a sign-in form: the field is named
 // and, when the caller passes the signed-in username, a hidden read-only
-// username field names the account (#4121, as on the change-password form).
-// The form posts, so a script's form.submit(), which fires no submit event,
-// never puts the credentials in the URL (#4180). The typed phrase stays
-// outside that form, unnamed and opted out of autofill: on account deletion it
-// is the username, and a filled phrase would bypass the typed confirm.
+// username field names the account. The form posts, so a script's
+// form.submit(), which fires no submit event, never puts the credentials in the
+// URL. The typed phrase stays outside that form, unnamed and opted out of
+// autofill: on account deletion it is the username, and a filled phrase would
+// bypass the typed confirm.
 
 const PASSWORD_FORM_ID = "confirm-dialog-password-form";
 
@@ -51,7 +51,7 @@ export function ConfirmDialog({
   const [typed, setTyped] = useState("");
   const [password, setPassword] = useState("");
   // Both gates must pass: the typed phrase matches and, when re-auth is
-  // required, a password has been entered (the API verifies it server-side).
+  // required, a password has been entered (the API verifies it).
   const matches =
     typed === confirmPhrase && (passwordLabel === undefined || password !== "");
 
