@@ -743,7 +743,6 @@ describe("CommunityEventsClient", () => {
       new Response(
         JSON.stringify({
           access_token: "late-tok-1",
-          refresh_token: "ignored",
           token_type: "bearer",
         }),
         { status: 200, headers: { "content-type": "application/json" } },

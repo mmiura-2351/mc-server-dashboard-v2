@@ -65,7 +65,7 @@ needs only membership.
 | POST | `/users` | Register (username, email, password). Public. |
 | POST | `/auth/login` | username + password → `{access_token, token_type}` (bearer); refresh token via cookie only. |
 | POST | `/auth/session` | refresh cookie → `{access_token}` only; non-rotating bootstrap (7.1). |
-| POST | `/auth/refresh` | refresh token → new pair (rotates). |
+| POST | `/auth/refresh` | refresh token → new access token (rotates). The cookie's successor comes back in the cookie only; a token sent in the body gets its successor in the body (AUTH_API.md Section 3). |
 | POST | `/auth/logout` | invalidates the refresh token. |
 | GET / PATCH / DELETE | `/users/me` | Profile read / update (username, email) / account deletion. |
 | PUT | `/users/me/password` | Change password (current + new). |
@@ -1478,10 +1478,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   with three lines of context under `@@` hunk headers, each line prefixed `+`,
   `-` or a space so colour is not the only signal, at most 1,000 lines with a
   count of the rest. Two sides whose text is the same but whose bytes are not,
-  which the charset rule makes of a byte order mark it drops or of a change
-  between UTF-8 and latin-1, show "The text is the same, but the bytes differ:
-  only the byte order mark or the character encoding changed." with both
-  sizes. Identical sides show "No differences". A rollback
+  which the charset rule makes of a byte order mark, which it leaves out of the
+  text and a save writes back, or of a change between UTF-8 and latin-1, show
+  "The text is the same, but the bytes differ: only the byte order mark or the
+  character encoding changed." with both sizes. Identical sides show "No differences". A rollback
   republishes the at-rest copy, so while the server is not at rest (running,
   transitional or under a running intent) the confirm shows disabled with
   "Stop the server before rolling back a file." A `409 server_not_stopped`
