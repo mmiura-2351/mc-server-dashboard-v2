@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { type RefObject, useState } from "react";
 import { useNavigate } from "react-router";
 import { ApiError, api } from "../api/client.ts";
 import { MAX_NAME_LENGTH, nameFits } from "../api/limits.ts";
@@ -32,9 +32,12 @@ function renameErrorMessage(error: unknown): TranslationKey {
 export function CommunityGeneralTab({
   community,
   can,
+  pageMounted,
 }: {
   community: CommunityResponse;
   can: Can;
+  // Whether this community's settings are still open, on any of their tabs.
+  pageMounted: RefObject<boolean>;
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
@@ -78,7 +81,6 @@ export function CommunityGeneralTab({
       ),
     onSuccess: () => {
       showToast(t("communitySettings.general.deleted"), "success");
-      setCommunityId(null);
       // Drop the deleted community from the cached list before leaving for the
       // landing: until the refetch lands, the landing and the active community
       // read that list, and a stale entry sends the caller back to it.
@@ -86,9 +88,12 @@ export function CommunityGeneralTab({
         list?.filter((c) => c.id !== community.id),
       );
       queryClient.invalidateQueries({ queryKey: ["communities"] });
-      // Leave at once: a Back before the landing rendered would keep this page,
-      // with the deleted community on it.
-      navigate(LANDING_PATH, { flushSync: true });
+      if (pageMounted.current) {
+        setCommunityId(null);
+        // Leave at once: a Back before the landing rendered would keep this
+        // page, with the deleted community on it.
+        navigate(LANDING_PATH, { flushSync: true });
+      }
     },
     onError: (error) => {
       setConfirmOpen(false);

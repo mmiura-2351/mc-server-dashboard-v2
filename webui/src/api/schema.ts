@@ -2499,7 +2499,8 @@ export interface paths {
          *     * ``needs_import`` -- a Modrinth project@version to install
          *       (``will_import``).
          *     * ``unresolvable`` -- no Modrinth match, or the project is installed and its jar
-         *       does not provide the dep.
+         *       does not provide the dep, or the plugins that require it need different
+         *       versions and no one copy meets them all (``exclusive_ranges``).
          *     * ``depth_exceeded`` -- missing at ``depth`` 10 or deeper, so it is
          *       reported rather than looked up.
          *
@@ -5078,6 +5079,8 @@ export interface components {
             depth: number;
             /** Disabled Providers */
             disabled_providers: string[];
+            /** Exclusive Ranges */
+            exclusive_ranges: boolean;
             /** Kind */
             kind: string;
             /** Out Of Range Providers */
