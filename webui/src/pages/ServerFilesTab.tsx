@@ -83,6 +83,7 @@ import {
 import {
   atRestWriteRefusal,
   finalSnapshotRefusal,
+  isTransitional,
   normalizeState,
   serverAssignedKey,
 } from "./serverState.ts";
@@ -600,6 +601,25 @@ export function ServerFilesTab({
 
   const refetchList = () =>
     queryClient.invalidateQueries({ queryKey: listKey });
+
+  // The copy the API serves the reads from follows the server's state: the
+  // stored one at rest, which the final snapshot replaces before the release,
+  // and the Worker's live one while it runs. In a transition it serves neither
+  // (409 server_unsettled). So each settled state the server enters reads the
+  // listing and the open file again.
+  const observed = normalizeState(server.observed_state);
+  const copy = isTransitional(observed) ? null : `${observed} ${held}`;
+  const copyRef = useRef(copy);
+  useEffect(() => {
+    if (copyRef.current === copy) return;
+    copyRef.current = copy;
+    if (copy === null) return;
+    for (const read of ["list", "content"]) {
+      queryClient.invalidateQueries({
+        queryKey: ["files", read, communityId, server.id],
+      });
+    }
+  }, [copy, queryClient, communityId, server.id]);
 
   // A delete, rename or rollback the store stopped answering during may have
   // landed in part or in full: say so, fetch the listing again, and run

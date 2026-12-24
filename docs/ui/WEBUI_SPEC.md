@@ -1502,6 +1502,11 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   Files operation the API refuses with `409 server_unsettled` toasts the same
   words, a Save in a transitional state included; opening a file shows its
   own message in the viewer instead (#4183).
+- The API reads the stored copy of a server at rest and the Worker's live copy
+  of a running one, and a stop's final snapshot replaces the stored copy before
+  the release. So the tab reads the listing and the open file again when the
+  server settles in another state and when the release frame arrives. An
+  unsaved draft stays in the editor (#5461).
 - While a server at rest still has a Worker assigned (6.4), the tab shows the
   release reason in place of that notice, and every write is held: the
   editor's Save and the rollback confirm show disabled with the reason, the

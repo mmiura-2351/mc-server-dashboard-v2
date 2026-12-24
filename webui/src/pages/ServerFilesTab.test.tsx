@@ -7252,6 +7252,80 @@ describe("ServerFilesTab directory downloads (minted grant, #2354)", () => {
 // every write to the files until the release (409 server_assigned), while it
 // still serves the reads. The writes are held, with the reason, and the
 // downloads stay.
+describe("ServerFilesTab when the server's state changes (#5461)", () => {
+  // The API serves the stored copy at rest and the Worker's live one while the
+  // server runs, and the stop's final snapshot replaces the stored copy before
+  // the release.
+  it.each([
+    {
+      change: "a start",
+      from: {},
+      frames: [
+        { desired_state: "running", assigned_worker_id: "worker-a" },
+        { state: "starting" },
+        { state: "running" },
+      ],
+    },
+    {
+      change: "a stop",
+      from: {
+        desired_state: "running",
+        observed_state: "running",
+        assigned_worker_id: "worker-a",
+      },
+      frames: [
+        { desired_state: "stopped" },
+        { state: "stopping" },
+        { state: "stopped" },
+      ],
+    },
+    {
+      change: "the release after a stop",
+      from: { assigned_worker_id: "worker-a" },
+      frames: [{ assigned_worker_id: null }],
+    },
+  ])(
+    "reads the listing and the open file again after $change",
+    async ({ from, frames }) => {
+      let after = false;
+      mockApi.get.mockImplementation((path: string) => {
+        if (!path.includes("/files?path="))
+          return Promise.resolve(server(from));
+        if (path.includes("list=")) {
+          return Promise.resolve(
+            listing([
+              { name: "a.txt", kind: "file" },
+              ...(after ? [{ name: "world", kind: "directory" as const }] : []),
+            ]),
+          );
+        }
+        return Promise.resolve({
+          path: "a.txt",
+          content_base64: encodeUtf8Base64(after ? "new" : "old"),
+        });
+      });
+      renderPage();
+      await openFiles();
+      fireEvent.click(await screen.findByText(/a\.txt/));
+      const editor = await screen.findByLabelText(t("files.editorLabel"));
+      expect(editor).toHaveValue("old");
+
+      after = true;
+      act(() => MockWebSocket.last().open());
+      for (const payload of frames) {
+        act(() =>
+          MockWebSocket.last().message(
+            JSON.stringify({ stream: "status", ts: "t", payload }),
+          ),
+        );
+      }
+
+      await waitFor(() => expect(editor).toHaveValue("new"));
+      expect(await screen.findByText(/world/)).toBeInTheDocument();
+    },
+  );
+});
+
 describe("ServerFilesTab a stopped server its Worker still holds", () => {
   const held = { assigned_worker_id: "worker-a" };
 
