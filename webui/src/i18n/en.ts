@@ -2147,6 +2147,8 @@ export const en = {
     "Every community server already has this group applied.",
   "communitySettings.groups.attach": "Apply",
   "communitySettings.groups.attached": "Group applied to the server.",
+  "communitySettings.groups.serverNameLoadError":
+    "(could not load the server's name)",
   "communitySettings.groups.unknownServer": "(unknown server)",
 
   // Platform admin area (WEBUI_SPEC.md 6.12, Section 3).
