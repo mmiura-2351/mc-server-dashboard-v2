@@ -61,9 +61,10 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerNotFoundError,
 )
 from mc_server_dashboard_api.servers.domain.snapshot_cadence import (
+    MAX_OVERRIDE_SECONDS,
     effective_interval_seconds,
     jitter_seconds,
-    override_from_config,
+    stored_override,
 )
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
@@ -195,6 +196,18 @@ class RunSnapshotCadenceTick:
         if due_at is None:
             # First time we see this server: schedule its first snapshot a jitter
             # offset out so a fleet sharing one interval does not fire in lockstep.
+            # A clamp is logged here only, not on every tick.
+            override = stored_override(server.config)
+            if override is not None and override != interval:
+                _LOG.warning(
+                    "server %s stores a snapshot interval override of %s s, out of "
+                    "the range %s to %s s; it is snapshotted every %s s",
+                    server.id.value,
+                    override,
+                    self.min_interval_seconds,
+                    MAX_OVERRIDE_SECONDS,
+                    interval,
+                )
             self._next_due[server.id] = now + dt.timedelta(
                 seconds=jitter_seconds(server.id, interval_seconds=interval)
             )
@@ -240,13 +253,11 @@ class RunSnapshotCadenceTick:
 
     def _interval_for(self, server: Server) -> int | None:
         try:
-            override = override_from_config(
-                server.config, floor=self.min_interval_seconds
-            )
+            override = stored_override(server.config)
         except InvalidSnapshotIntervalError:
             # The create and update use cases validate on write, but a row written
-            # before those checks existed may hold an override out of range. Skip
-            # it rather than fail the tick; log it for an operator to fix.
+            # before those checks existed may hold an override that is no integer.
+            # Skip it rather than fail the tick; log it for an operator to fix.
             _LOG.warning(
                 "server %s has an invalid snapshot interval override; skipping",
                 server.id.value,

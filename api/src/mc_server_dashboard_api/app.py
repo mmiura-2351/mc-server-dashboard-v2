@@ -1424,7 +1424,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             create_session_factory(engine), clock=AuditSystemClock()
                         )
                     ),
-                    clock=ServersSystemClock(),
                     lifecycle_lock=PgLifecycleLock(engine=engine),
                 ),
             )
