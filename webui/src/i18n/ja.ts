@@ -2147,7 +2147,7 @@ export const ja: Record<TranslationKey, string> = {
     "{dependency} はインストールできません（他の{noun}と競合します）。",
   "plugins.resolve.unresolvableHeading": "解決できません",
   "plugins.resolve.unresolvableItem":
-    "{dependency} — 互換性のある Modrinth バージョンが見つかりません。",
+    "{dependency} — これを満たすためにインストールできる Modrinth バージョンがありません。",
   "plugins.resolve.catalogDependency": "{dependency}（Modrinth の依存関係）",
   "plugins.resolve.manifestDependency": "{dependency}（JAR の依存関係）",
   "plugins.resolve.apply": "依存関係をインストール",

@@ -28,13 +28,14 @@ Classification of each required dependency:
   and a ``client`` plugin is a copy of the mod to import, which apply would refuse
   beside it, or provides the dep when there is nothing to import. The entry names
   those plugins (``client_providers``); the user sets the side of one.
-* ``needs_other_version`` -- Modrinth has a version in range, but a copy of the mod
-  is installed at another, which apply would refuse the import beside. The entry
+* ``needs_other_version`` -- Modrinth has a version in range, but the mod is
+  installed only at others, and apply would refuse the import beside them. The entry
   names the copies (``out_of_range_providers``); the user updates or replaces one.
 * ``needs_import`` -- the id is missing from (or unsatisfiable by) the installed
   set, and Modrinth has a version compatible with the server's loader, MC
   version, and the required range (``will_import``), which apply installs.
-* ``unresolvable`` -- the id is missing and Modrinth has nothing compatible.
+* ``unresolvable`` -- the id is missing and Modrinth has nothing compatible, or the
+  project it has is installed and its jar does not provide the id.
 * ``depth_exceeded`` -- the dep sits at :data:`MAX_RESOLUTION_DEPTH` in the
   transitive walk and nothing installed satisfies it. It is reported rather than walked.
 
@@ -745,19 +746,16 @@ def _copies_of_import(
     ]
 
 
-def _client_providers(
-    plugins: list[ServerPlugin], dep: _FrontierDep, range_loader: str
-) -> list[ServerPlugin]:
-    """The ``client`` plugins that provide ``dep`` in range."""
+def _provides_in_range(
+    plugin: ServerPlugin, dep: _FrontierDep, range_loader: str
+) -> bool:
+    """Whether ``plugin`` alone, enabled and on the server, would meet ``dep``."""
 
-    def provides(plugin: ServerPlugin) -> bool:
-        provided = provided_set([plugin])
-        return dep.project_id in provided.project_ids or any(
-            provided.satisfies(mod_id, dep.version_range, range_loader)
-            for mod_id in (dep.identifier, *dep.slugs)
-        )
-
-    return [p for p in plugins if p.side == "client" and provides(p)]
+    provided = provided_set([plugin])
+    return dep.project_id in provided.project_ids or any(
+        provided.satisfies(mod_id, dep.version_range, range_loader)
+        for mod_id in (dep.identifier, *dep.slugs)
+    )
 
 
 def _names(plugins: list[ServerPlugin]) -> tuple[str, ...]:
@@ -919,11 +917,19 @@ async def resolve_closure(
                     )
                     continue
             to_server = any(need.on_server for need in unmet)
-            if will_import is None:
-                copies = _client_providers(plugins, dep, range_loader)
-            else:
-                copies = _copies_of_import(plugins, dep, will_import)
-            if to_server and copies and not server_side(copies):
+            copies = _copies_of_import(plugins, dep, will_import) if will_import else []
+            # In range on the client, whatever copy is on the server: moving it is
+            # enough. With nothing to import, any plugin that provides the dep will do.
+            to_move = [
+                plugin
+                for plugin in (copies if will_import else plugins)
+                if to_server
+                and plugin.side == "client"
+                and _provides_in_range(plugin, dep, range_loader)
+            ]
+            if to_server and not to_move and not server_side(copies):
+                to_move = copies
+            if to_move:
                 entries.append(
                     ResolutionEntry(
                         dep.identifier,
@@ -932,15 +938,16 @@ async def resolve_closure(
                         kind=dep.kind,
                         depth=dep.depth,
                         required_by=dep.required_by,
-                        client_providers=_names(copies),
+                        client_providers=_names(to_move),
                     )
                 )
                 continue
-            if will_import is not None and copies:
+            if copies:
                 holders = [
                     plugin
                     for plugin in copies
                     if dep.identifier in (plugin.mod_identifier, *plugin.provides)
+                    and not _provides_in_range(plugin, dep, range_loader)
                 ]
                 if holders:
                     entries.append(

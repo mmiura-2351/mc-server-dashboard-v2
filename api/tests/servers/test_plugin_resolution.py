@@ -1522,6 +1522,57 @@ class TestResolveCatalogDeps:
                 )
             ]
 
+    @pytest.mark.parametrize(
+        ("version_range", "server_mod_id", "server_version"),
+        [(">=2.0.0", "lib", "1.0.0"), ("", "libcore", "2.0.0")],
+        ids=["older-copy", "another-mod-id"],
+    )
+    async def test_a_client_copy_in_range_is_moved_whatever_copy_the_server_has(
+        self, version_range: str, server_mod_id: str, server_version: str
+    ) -> None:
+        # The copy on the server is too old, or declares another id than app needs.
+        # The one on the client meets app as soon as it is on the server.
+        server = _server()
+        app = _plugin(
+            server_id=server.id,
+            mod_identifier="app",
+            dependencies=[_dep("lib", version_range=version_range)],
+        )
+        on_server = _plugin(
+            server_id=server.id,
+            mod_identifier=server_mod_id,
+            version=server_version,
+            display_name="Server lib",
+            source=PluginSource.MODRINTH,
+            source_project_id="LIB",
+        )
+        on_client = replace(
+            _plugin(
+                server_id=server.id,
+                mod_identifier="lib",
+                version="2.0.0",
+                display_name="Client lib",
+            ),
+            side="client",
+        )
+        catalog = FakeCatalogProvider()
+        catalog.seed_project(
+            _project(project_id="LIB", slug="lib"),
+            versions=[_version(version_number="2.0.0")],
+        )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[app, on_server, on_client],
+            catalog=catalog,
+        )
+
+        assert [
+            (e.status, e.client_providers, e.out_of_range_providers)
+            for e in plan.entries
+        ] == [("needs_server_side", ("Client lib",), ())]
+
     async def test_a_client_plugin_that_nests_a_dependency_does_not_stop_its_import(
         self,
     ) -> None:

@@ -1236,7 +1236,7 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "P7dR8mSH (JAR dependency) — no compatible Modrinth version found.",
+        "P7dR8mSH (JAR dependency) — no Modrinth version can be installed to meet it.",
       ),
     ).toBeInTheDocument();
   });
