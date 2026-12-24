@@ -314,13 +314,12 @@ async def delete_account(
 
 
 class SessionResponse(BaseModel):
-    """Safe metadata for one active refresh-token session (issue #387).
+    """Safe metadata for one active refresh-token session.
 
-    Addressed by ``id``, an opaque session id that stays the same across every
-    refresh of the session (issue #4829). ``created_at`` and ``expires_at`` are
-    those of the session's newest active refresh token, so a refresh moves them.
-    The token hash/secret is deliberately never exposed. No client-hint field is
-    included because none is stored.
+    Addressed by ``id``, an opaque session id that stays the same across every refresh
+    of the session. ``created_at`` and ``expires_at`` are those of the session's newest
+    active refresh token, so a refresh moves them. The token hash/secret is deliberately
+    never exposed. No client-hint field is included because none is stored.
     """
 
     id: str
@@ -356,7 +355,7 @@ async def list_sessions(
     user: Annotated[User, Depends(get_current_user)],
     use_case: Annotated[ListSessions, Depends(get_list_sessions)],
 ) -> list[SessionResponse]:
-    """List the caller's active (non-revoked, non-expired) sessions (issue #387)."""
+    """List the caller's active (non-revoked, non-expired) sessions."""
 
     tokens = await use_case(user_id=user.id)
     # A per-user body, so no cache may keep it.

@@ -274,13 +274,13 @@ class UpdatePluginRequest(BaseModel):
 
 
 class SetPluginSideRequest(BaseModel):
-    """Manual side override for an installed plugin (issue #1308)."""
+    """Manual side override for an installed plugin."""
 
     side: str
 
 
 class ClientModsResponse(BaseModel):
-    """A server's enabled client-relevant plugins (issue #1308)."""
+    """A server's enabled client-relevant plugins."""
 
     plugins: list[PluginResponse]
 
@@ -306,7 +306,7 @@ class MissingDependencyResponse(BaseModel):
 
 
 class MissingCatalogDependencyResponse(BaseModel):
-    """A required Modrinth catalog dep no installed project covers (issue #1321)."""
+    """A required Modrinth catalog dep no installed project covers."""
 
     mod_id: str
     project_id: str
@@ -334,7 +334,7 @@ class McMismatchResponse(BaseModel):
 
 
 class PluginValidationResponse(BaseModel):
-    """The phase-B dependency/compatibility checklist for a server's plugin set."""
+    """The dependency/compatibility checklist for a server's plugin set."""
 
     missing_deps: list[MissingDependencyResponse]
     missing_catalog_deps: list[MissingCatalogDependencyResponse]
@@ -413,7 +413,7 @@ class ResolutionEntryResponse(BaseModel):
 
 
 class ResolutionPlanResponse(BaseModel):
-    """The dependency-resolution plan plus the phase-B validation checklist."""
+    """The dependency-resolution plan plus the validation checklist."""
 
     entries: list[ResolutionEntryResponse]
     validation: PluginValidationResponse
@@ -536,25 +536,22 @@ async def install_plugin(
 ) -> PluginResponse:
     """Install a plugin jar via multipart upload (plugin:manage).
 
-    The jar's filename names its file in the server's content directory, so a
-    name no file can carry is 422 ``invalid_filename``: one that is blank,
-    carries a control character, a line or paragraph separator, a lone surrogate
-    or a Unicode noncharacter, contains ``/`` or ``\\``, or is over 246 bytes in
-    UTF-8, which leaves room for the ``.disabled`` a disabled plugin's file
-    carries (issue #3988). The display name is stored stripped, under the
-    resource-pack upload's rule (issue #3957). Stripped, one that is empty or
-    shows as empty (no character outside Unicode ``Cf``, ``Zs``, ``Zl`` and
-    ``Zp``, issue #4002), over 200 characters, or carries a control character, a
-    line or paragraph separator or a lone surrogate is 422
-    ``invalid_display_name``. Both are refused before the upload is read
-    (the API has spooled it by then, issue #3922), the filename first.
+    The jar's filename names its file in the server's content directory, so a name no
+    file can carry is 422 ``invalid_filename``: one that is blank, carries a control
+    character, a line or paragraph separator, a lone surrogate or a Unicode
+    noncharacter, contains ``/`` or ``\\``, or is over 246 bytes in UTF-8, which leaves
+    room for the ``.disabled`` a disabled plugin's file carries. The display name is
+    stored stripped, under the resource-pack upload's rule. Stripped, one that is empty
+    or shows as empty (no character outside Unicode ``Cf``, ``Zs``, ``Zl`` and ``Zp``),
+    over 200 characters, or carries a control character, a line or paragraph separator
+    or a lone surrogate is 422 ``invalid_display_name``. Both are refused before the
+    upload is read (the API has spooled it by then), the filename first.
 
-    **Only a few at a time (issue #3917).** The jar's manifest is read on the
-    small pool the archive uploads validate on. This route and the resource-pack
-    upload admit at most four uploads at a time between them, apart from the
-    archive uploads' four. One past that is 503 ``upload_busy``, refused after
-    the two names are checked and before the upload is read, with nothing
-    installed; sending it again shortly is the remedy.
+    **Only a few at a time.** The jar's manifest is read on the small pool the archive
+    uploads validate on. This route and the resource-pack upload admit at most four
+    uploads at a time between them, apart from the archive uploads' four. One past that
+    is 503 ``upload_busy``, refused after the two names are checked and before the
+    upload is read, with nothing installed; sending it again shortly is the remedy.
     """
 
     form = uploaded_form(request, _PluginUploadForm)
@@ -731,11 +728,11 @@ async def validate_plugins(
     ],
     use_case: Annotated[ValidatePluginSet, Depends(get_validate_plugin_set)],
 ) -> PluginValidationResponse:
-    """Validate the server's installed plugin set (plugin:read, issue #1307).
+    """Validate the server's installed plugin set (plugin:read).
 
-    Returns the phase-B dependency/compatibility checklist (missing required
-    deps, version-unsatisfied deps, conflicts, MC-version mismatch). Read-only:
-    it never mutates the set.
+    Returns the dependency/compatibility checklist (missing required deps,
+    version-unsatisfied deps, conflicts, MC-version mismatch). Read-only: it never
+    mutates the set.
     """
 
     try:
@@ -768,7 +765,7 @@ async def resolve_plugin_dependencies(
         ResolvePluginDependencies, Depends(get_resolve_plugin_dependencies)
     ],
 ) -> ResolutionPlanResponse:
-    """Plan dependency auto-resolution (plugin:read, issue #1309).
+    """Plan dependency auto-resolution (plugin:read).
 
     Computes the transitive closure of the server's required deps. Each entry's
     ``status`` is one of:
@@ -818,16 +815,15 @@ async def apply_plugin_resolution(
     use_case: Annotated[ApplyPluginResolution, Depends(get_apply_plugin_resolution)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> ApplyResolutionResponse:
-    """Apply dependency auto-resolution (plugin:manage, issue #1309).
+    """Apply dependency auto-resolution (plugin:manage).
 
-    Installs each non-blocked needs-import dep from Modrinth onto the server via
-    the catalog install path, then re-plans. At-rest gated (409
-    ``server_unsettled`` while the server is running); a per-dep install failure
-    is isolated and reported in ``failed``; a blocked dep (conflicting, or
-    required only by blocked imports) is never installed. A store outage stops
-    the apply with ``503`` ``storage_unavailable`` (issue #3317): each dep it
-    reached is installed whole or taken back, so a repeat plans again from what
-    stands and installs the rest.
+    Installs each non-blocked needs-import dep from Modrinth onto the server via the
+    catalog install path, then re-plans. At-rest gated (409 ``server_unsettled`` while
+    the server is running); a per-dep install failure is isolated and reported in
+    ``failed``; a blocked dep (conflicting, or required only by blocked imports) is
+    never installed. A store outage stops the apply with ``503``
+    ``storage_unavailable``: each dep it reached is installed whole or taken back, so a
+    repeat plans again from what stands and installs the rest.
     """
 
     try:
@@ -1170,12 +1166,11 @@ async def remove_plugin(
 ) -> None:
     """Remove an installed plugin (plugin:manage).
 
-    The jar is deleted before the plugin's record (issue #3317). A store outage
-    on that delete is read back: when the read-back finds the jar gone the
-    removal finishes and the route answers ``204``; otherwise it answers ``503``
-    ``storage_unavailable`` with the plugin still listed and its jar in place, or
-    already gone when the delete landed and the read-back failed too, so the
-    request is safe to send again.
+    The jar is deleted before the plugin's record. A store outage on that delete is read
+    back: when the read-back finds the jar gone the removal finishes and the route
+    answers ``204``; otherwise it answers ``503`` ``storage_unavailable`` with the
+    plugin still listed and its jar in place, or already gone when the delete landed and
+    the read-back failed too, so the request is safe to send again.
     """
 
     try:
@@ -1249,20 +1244,17 @@ async def enable_plugin(
 ) -> PluginResponse:
     """Enable a disabled plugin (plugin:manage).
 
-    The new state is committed before the working set is reconciled, and taken
-    back when that step fails (issue #4001), so the plugin list stays as it was,
-    unless a store outage struck after the step landed: then the state stands
-    and the route answers as on success (issue #4231). A store outage otherwise
-    answers ``503`` ``storage_unavailable``, and the request is safe to send
-    again (issue #3317), unless it struck the check of the name the jar goes
-    to: the name is checked again, and an entry it refuses as in the way is a
-    ``409`` ``destination_exists`` (issue #4699). A path the store or the
-    member-name rule refuses (issue #4008) is a 422 that names it, such as
-    ``name_too_long``.
-    When that step needs the plugin's jar -- the working-set file is gone -- and
-    the jar is missing from the content-addressed cache too, the route answers
-    ``409`` ``plugin_jar_missing`` (issue #3323) over the committed state: the
-    plugin list shows it, the working set holds no file for the plugin, and
+    The new state is committed before the working set is reconciled, and taken back when
+    that step fails, so the plugin list stays as it was, unless a store outage struck
+    after the step landed: then the state stands and the route answers as on success. A
+    store outage otherwise answers ``503`` ``storage_unavailable``, and the request is
+    safe to send again, unless it struck the check of the name the jar goes to: the name
+    is checked again, and an entry it refuses as in the way is a ``409``
+    ``destination_exists``. A path the store or the member-name rule refuses is a 422
+    that names it, such as ``name_too_long``. When that step needs the plugin's jar --
+    the working-set file is gone -- and the jar is missing from the content-addressed
+    cache too, the route answers ``409`` ``plugin_jar_missing`` over the committed
+    state: the plugin list shows it, the working set holds no file for the plugin, and
     repeating the request is a no-op. Removing the plugin and installing it again
     restores its jar.
     """
@@ -1362,20 +1354,17 @@ async def disable_plugin(
 ) -> PluginResponse:
     """Disable an enabled plugin (plugin:manage).
 
-    The new state is committed before the working set is reconciled, and taken
-    back when that step fails (issue #4001), so the plugin list stays as it was,
-    unless a store outage struck after the step landed: then the state stands
-    and the route answers as on success (issue #4231). A store outage otherwise
-    answers ``503`` ``storage_unavailable``, and the request is safe to send
-    again (issue #3317), unless it struck the check of the name the jar goes
-    to: the name is checked again, and an entry it refuses as in the way is a
-    ``409`` ``destination_exists`` (issue #4699). A path the store or the
-    member-name rule refuses (issue #4008) is a 422 that names it, such as
-    ``name_too_long``.
-    When that step needs the plugin's jar -- the working-set file is gone -- and
-    the jar is missing from the content-addressed cache too, the route answers
-    ``409`` ``plugin_jar_missing`` (issue #3323) over the committed state: the
-    plugin list shows it, the working set holds no file for the plugin, and
+    The new state is committed before the working set is reconciled, and taken back when
+    that step fails, so the plugin list stays as it was, unless a store outage struck
+    after the step landed: then the state stands and the route answers as on success. A
+    store outage otherwise answers ``503`` ``storage_unavailable``, and the request is
+    safe to send again, unless it struck the check of the name the jar goes to: the name
+    is checked again, and an entry it refuses as in the way is a ``409``
+    ``destination_exists``. A path the store or the member-name rule refuses is a 422
+    that names it, such as ``name_too_long``. When that step needs the plugin's jar --
+    the working-set file is gone -- and the jar is missing from the content-addressed
+    cache too, the route answers ``409`` ``plugin_jar_missing`` over the committed
+    state: the plugin list shows it, the working set holds no file for the plugin, and
     repeating the request is a no-op. Removing the plugin and installing it again
     restores its jar.
     """
@@ -1473,25 +1462,22 @@ async def set_plugin_side(
     use_case: Annotated[SetPluginSide, Depends(get_set_plugin_side)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> PluginResponse:
-    """Override an installed plugin's side (plugin:manage, issue #1308).
+    """Override an installed plugin's side (plugin:manage).
 
-    Changing the side re-materializes the working set: a client-only jar is
-    removed from the running server, and a server-relevant jar is materialized
-    from the content-addressed cache. At-rest gated (409 ``server_unsettled``).
+    Changing the side re-materializes the working set: a jar made client-only is removed
+    from it, and a server-relevant jar is materialized from the content-addressed cache.
+    At-rest gated (409 ``server_unsettled``).
 
-    The new side is committed before the working set is reconciled, and taken
-    back when that step fails (issue #4001), so the plugin list stays as it was,
-    unless a store outage struck after the step landed: then the side stands
-    and the route answers as on success (issue #4231). A store outage otherwise
-    answers ``503`` ``storage_unavailable``, and the request is safe to send
-    again (issue #3317), unless it struck the check of the name the jar goes
-    to: the name is checked again, and an entry it refuses as in the way is a
-    ``409`` ``destination_exists`` (issue #4699). A path the store or the
-    member-name rule refuses (issue #4008) is a 422 that names it, such as
-    ``name_too_long``.
-    When the jar to materialize is missing from the cache, the route answers
-    ``409`` ``plugin_jar_missing`` (issue #3323) over the committed side: the
-    plugin list shows it, the working set holds no file for the plugin, and
+    The new side is committed before the working set is reconciled, and taken back when
+    that step fails, so the plugin list stays as it was, unless a store outage struck
+    after the step landed: then the side stands and the route answers as on success. A
+    store outage otherwise answers ``503`` ``storage_unavailable``, and the request is
+    safe to send again, unless it struck the check of the name the jar goes to: the name
+    is checked again, and an entry it refuses as in the way is a ``409``
+    ``destination_exists``. A path the store or the member-name rule refuses is a 422
+    that names it, such as ``name_too_long``. When the jar to materialize is missing
+    from the cache, the route answers ``409`` ``plugin_jar_missing`` over the committed
+    side: the plugin list shows it, the working set holds no file for the plugin, and
     repeating the request is a no-op. Removing the plugin and installing it again
     restores its jar.
     """
@@ -1586,7 +1572,7 @@ async def list_client_mods(
     ],
     use_case: Annotated[ListClientMods, Depends(get_list_client_mods)],
 ) -> ClientModsResponse:
-    """List a server's enabled client-relevant plugins (plugin:read, issue #1308)."""
+    """List a server's enabled client-relevant plugins (plugin:read)."""
 
     try:
         plugins = await use_case(
@@ -1635,25 +1621,23 @@ async def download_client_modpack(
     ],
     use_case: Annotated[DownloadClientModpack, Depends(get_download_client_modpack)],
 ) -> StreamingResponse:
-    """Download a server's client mods as a zip (plugin:read, issue #1308).
+    """Download a server's client mods as a zip (plugin:read).
 
-    **Probe** (issue #2560): a ``HEAD`` answers with the ``GET``'s status and
-    headers and no body, so a client learns the modpack is available under the
-    same ``plugin:read`` gate without building it. The zip is assembled on the fly
-    from a variable jar set, so its size is not known ahead of the stream: neither
-    the ``GET`` nor the probe declares a ``Content-Length``, and the probe learns
-    existence rather than size.
+    **Probe**: a ``HEAD`` answers with the ``GET``'s status and headers and no body, so
+    a client learns the modpack is available under the same ``plugin:read`` gate without
+    building it. The zip is assembled on the fly from a variable jar set, so its size is
+    not known ahead of the stream: neither the ``GET`` nor the probe declares a
+    ``Content-Length``, and the probe learns existence rather than size.
 
-    A jar the modpack needs that is missing from the content-addressed cache
-    answers ``409`` ``plugin_jar_missing`` (issue #3323), and a cache outage
-    ``503`` ``storage_unavailable`` (issue #3233) -- both for the first jar, which
-    the ``GET`` opens before the headers. Nothing changes either way; removing the
-    plugin and installing it again restores its jar. The probe opens no jar, so it
-    answers neither.
+    A jar the modpack needs that is missing from the content-addressed cache answers
+    ``409`` ``plugin_jar_missing``, and a cache outage ``503`` ``storage_unavailable``
+    -- both for the first jar, which the ``GET`` opens before the headers. Nothing
+    changes either way; removing the plugin and installing it again restores its jar.
+    The probe opens no jar, so it answers neither.
 
     A later jar missing or unreachable is met with the body already flowing: the
     connection closes before the zip's final chunk, so the client sees an
-    incomplete transfer rather than a complete ``mods.zip`` (issue #3321).
+    incomplete transfer rather than a complete ``mods.zip``.
     """
 
     try:
@@ -1746,7 +1730,7 @@ async def download_client_mrpack(
     ],
     use_case: Annotated[DownloadClientMrpack, Depends(get_download_client_mrpack)],
 ) -> StreamingResponse:
-    """Download a server's client mods as a Modrinth modpack (plugin:read, #4990).
+    """Download a server's client mods as a Modrinth modpack (plugin:read).
 
     The mods of ``mods.zip``, as ``<server name>.mrpack``: an index naming the
     Minecraft version and the loader build a start resolves, which lists each

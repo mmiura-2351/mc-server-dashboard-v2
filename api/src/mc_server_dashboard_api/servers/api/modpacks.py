@@ -121,7 +121,7 @@ router = APIRouter(route_class=RequestBodyLimitRoute)
 
 
 class ModpackSummary(BaseModel):
-    """What a creation from a modpack did (issue #4987).
+    """What a creation from a modpack did.
 
     ``loader`` and ``loader_version`` are what the pack asked for; the server
     runs the loader build the platform resolves. ``mods`` counts the plugin rows
@@ -145,7 +145,7 @@ class ModpackServerResponse(BaseModel):
 
 
 class ModpackCatalogCreateRequest(BaseModel):
-    """A pack's version on Modrinth to create a server from (issue #4987).
+    """A pack's version on Modrinth to create a server from.
 
     ``project_id`` is the project's id or slug.
     """
@@ -195,7 +195,7 @@ async def create_server_from_modpack(
     bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
     admission: Annotated[ArchiveUploadAdmission, Depends(get_archive_upload_admission)],
 ) -> ModpackServerResponse:
-    """Create a server from an uploaded Modrinth modpack (server:create, #4987).
+    """Create a server from an uploaded Modrinth modpack (server:create).
 
     Multipart: ``file`` is the ``.mrpack``; ``name``, ``accept_eula`` and
     ``memory_limit_mb`` are create's. The server's type and version are the
@@ -281,7 +281,7 @@ async def create_server_from_catalog_modpack(
     bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
     admission: Annotated[ArchiveUploadAdmission, Depends(get_archive_upload_admission)],
 ) -> ModpackServerResponse:
-    """Create a server from a pack's version on Modrinth (server:create, #4987).
+    """Create a server from a pack's version on Modrinth (server:create).
 
     JSON: ``project_id`` (the id or slug) and ``version_id`` name the version,
     as the two read routes list them; ``name``, ``accept_eula`` and
@@ -330,7 +330,7 @@ async def search_modpacks(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> CatalogSearchListResponse:
-    """Search Modrinth for modpacks to create a server from (server:create, #4987).
+    """Search Modrinth for modpacks to create a server from (server:create).
 
     The hits are modpack projects with a version for Fabric or Forge, the
     loaders a pack can make a server of. A ``q`` over 256 characters is a 422
@@ -361,7 +361,7 @@ async def get_modpack_project(
     ],
     use_case: Annotated[GetModpackProject, Depends(get_get_modpack_project)],
 ) -> CatalogProjectDetailResponse:
-    """A modpack project on Modrinth and every version of it (server:create, #4987).
+    """A modpack project on Modrinth and every version of it (server:create).
 
     Each version carries its ``loaders`` and ``game_versions``. A version for a
     loader no server type runs is listed too; a creation from it is 422

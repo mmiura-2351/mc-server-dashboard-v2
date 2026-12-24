@@ -305,7 +305,7 @@ class DirListingResponse(BaseModel):
 
 class FileVersionResponse(BaseModel):
     """One retained version: the content from before a change, with who made
-    that change and how (issue #4989)."""
+    that change and how."""
 
     version_id: str
     size: int
@@ -343,7 +343,7 @@ class RollbackRequest(BaseModel):
 
 
 class RenameRequest(BaseModel):
-    """Source and destination rel-paths for a rename (issue #259)."""
+    """Source and destination rel-paths for a rename."""
 
     # ``from`` is a Python keyword, so the model attribute is ``from_``.
     from_: str = Field(alias="from", min_length=1)
@@ -351,7 +351,7 @@ class RenameRequest(BaseModel):
 
 
 class SearchRequest(BaseModel):
-    """A name/content search query with a result cap (issue #259)."""
+    """A name/content search query with a result cap."""
 
     query: str
     by: str = Field(default="name")
@@ -485,48 +485,43 @@ async def write_file(
     """Edit a file, branching on server state (Section 6.9).
 
     A successful write is audited (``file:write``); a write refused because the
-    server is unsettled is recorded DENIED, matching the upload posture (issue
-    #263).
+    server is unsettled is recorded DENIED, matching the upload posture.
 
-    **Platform-managed keys (issue #2623).** A write to the root-level
-    ``server.properties`` may not change the keys the platform owns —
-    ``server-port`` (tracks the DB ``game_port``), the RCON triple the control
-    plane reaches the server with, and the resource-pack keys written from the
-    assignment row. Such a write is 422 ``platform_managed_key`` with the
-    offending key in the ``key`` member. The comparison is against the file's
+    **Platform-managed keys.** A write to the root-level ``server.properties`` may not
+    change the keys the platform owns — ``server-port`` (tracks the DB ``game_port``),
+    the RCON triple the control plane reaches the server with, and the resource-pack
+    keys written from the assignment row. Such a write is 422 ``platform_managed_key``
+    with the offending key in the ``key`` member. The comparison is against the file's
     current bytes, so leaving those keys untouched — the ordinary case for editing
-    ``motd`` or ``max-players`` — passes; removing one, or appending a second line
-    for one, counts as changing it.
+    ``motd`` or ``max-players`` — passes; removing one, or appending a second line for
+    one, counts as changing it.
 
-    **Size (issue #5125).** For a server with a port, a write of the root
-    ``server.properties`` that the server's next start would take past 4 MiB,
-    the most the Worker reads, writing its port and RCON settings over it
-    (before and after the file's other lines, with a 43-character password),
-    is 413 ``file_too_large``, as a file past 4 MiB is.
+    **Size.** For a server with a port, a write of the root ``server.properties`` that
+    the server's next start would take past 4 MiB, the most the Worker reads, writing
+    its port and RCON settings over it (before and after the file's other lines, with a
+    43-character password), is 413 ``file_too_large``, as a file past 4 MiB is.
 
-    **No directory may stand at that path (issue #2846).** A write to a path
-    UNDER the root ``server.properties`` name creates the name as a directory on
-    the way, which the key guard above cannot see (a directory carries no keys)
-    and the platform's own writes cannot survive; it is 422
-    ``platform_managed_path``. Writing the file itself is unaffected.
+    **No directory may stand at that path.** A write to a path UNDER the root
+    ``server.properties`` name creates the name as a directory on the way, which the key
+    guard above cannot see (a directory carries no keys) and the platform's own writes
+    cannot survive; it is 422 ``platform_managed_path``. Writing the file itself is
+    unaffected.
 
-    **The generation marker's name is reserved (issue #3433).** A write, at rest
-    or running, to a root name starting ``.mcsd_generation`` — the Worker's
-    generation marker — or under one is 422 ``reserved_name``. A same-named entry
-    deeper in the tree is ordinary user data. A path with a component named
-    exactly ``.dir``, at any depth, is 422 ``reserved_name`` too: the object
-    store's directory marker (issue #4538).
+    **The generation marker's name is reserved.** A write, at rest or running, to a root
+    name starting ``.mcsd_generation`` — the Worker's generation marker — or under one
+    is 422 ``reserved_name``. A same-named entry deeper in the tree is ordinary user
+    data. A path with a component named exactly ``.dir``, at any depth, is 422
+    ``reserved_name`` too: the object store's directory marker.
 
-    **The member-name rule (issues #3969, #3973).** A path more than 128
-    directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
-    directories count, so a file path may have 129 components), one with a
-    component past 255 bytes in UTF-8 ``name_too_long`` and one past 847 bytes
-    ``path_too_long``, on either storage backend. A path carrying a ``\\``, a C1
-    control character, a line or paragraph separator, a lone surrogate or a
-    Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
-    and DEL stay ``invalid_path``. A NUL in a request string never reaches that
-    check: the request rule refuses it as ``validation_error`` (issue #4520).
-    Running or at rest alike, before the Worker is asked.
+    **The member-name rule.** A path more than 128 directory levels deep is 422
+    ``path_too_deep`` (the root is level 0 and only directories count, so a file path
+    may have 129 components), one with a component past 255 bytes in UTF-8
+    ``name_too_long`` and one past 847 bytes ``path_too_long``, on either storage
+    backend. A path carrying a ``\\``, a C1 control character, a line or paragraph
+    separator, a lone surrogate or a Unicode noncharacter in any component is 422
+    ``invalid_name_character``; C0 and DEL stay ``invalid_path``. A NUL in a request
+    string never reaches that check: the request rule refuses it as
+    ``validation_error``. Running or at rest alike, before the Worker is asked.
     """
 
     if len(body.content_base64) > MAX_EDIT_BASE64_CHARS:
@@ -631,10 +626,10 @@ async def list_file_history(
 ) -> FileVersionsResponse:
     """List retained prior versions of a file, newest first (file:history).
 
-    Each version is the content from before a change, with its size and the
-    change that replaced it: the user who made it, their username, and its
-    audit operation code (issue #4989). The three are null when nothing was
-    recorded, and the username is null when the user no longer exists.
+    Each version is the content from before a change, with its size and the change that
+    replaced it: the user who made it, their username, and its audit operation code. The
+    three are null when nothing was recorded, and the username is null when the user no
+    longer exists.
     """
 
     try:
@@ -676,15 +671,15 @@ async def read_file_version(
 ) -> FileContentResponse:
     """Read a specific retained version's content (file:read, preview).
 
-    Reached from the history drawer (``file:history``-gated to list versions),
-    this previews a prior version's bytes read-only before a rollback. It returns
-    file content, so it is gated by ``file:read`` like the current-file read
-    route — ``file:history`` enumerates versions but does not grant content
-    access. Authoritative-only like ``/history``; an unknown path/version is 404,
-    a traversal-unsafe path is 422 ``invalid_path``, a malformed version id is
-    422 ``invalid_version_id``, and a version past the read route's cap is 413
-    ``file_too_large`` (issue #5044). The bytes are base64-encoded for JSON
-    transport, matching the read route.
+    Reached from the history drawer (``file:history``-gated to list versions), this
+    previews a prior version's bytes read-only before a rollback. It returns file
+    content, so it is gated by ``file:read`` like the current-file read route —
+    ``file:history`` enumerates versions but does not grant content access.
+    Authoritative-only like ``/history``; an unknown path/version is 404, a
+    traversal-unsafe path is 422 ``invalid_path``, a malformed version id is 422
+    ``invalid_version_id``, and a version past the read route's cap is 413
+    ``file_too_large``. The bytes are base64-encoded for JSON transport, matching the
+    read route.
     """
 
     try:
@@ -738,37 +733,35 @@ async def rollback_file(
     Requires the server at rest (Section 6.9): rollback republishes the
     authoritative copy, so it is 409 while running. A successful rollback is
     audited (``file:rollback``); a rollback refused because the server is not
-    stopped is recorded DENIED (issue #263).
+    stopped is recorded DENIED.
 
-    **Platform-managed keys (issue #2809).** Republishing a retained version of
-    the root ``server.properties`` is a write of those bytes, so a version that
-    differs from the file's current content in a platform-owned key — a stale
-    ``server-port`` or ``rcon.password`` — is 422 ``platform_managed_key`` with
-    the offending key in the ``key`` member. A version differing only in the
-    user's own keys rolls back normally.
+    **Platform-managed keys.** Republishing a retained version of the root
+    ``server.properties`` is a write of those bytes, so a version that differs from the
+    file's current content in a platform-owned key — a stale ``server-port`` or
+    ``rcon.password`` — is 422 ``platform_managed_key`` with the offending key in the
+    ``key`` member. A version differing only in the user's own keys rolls back normally.
 
-    **Size (issue #5127).** For a server with a port, a version of the root
+    **Size.** For a server with a port, a version of the root
     ``server.properties`` that the server's next start would take past 4 MiB is
     413 ``file_too_large``, as a ``PUT`` of it is, with nothing changed.
 
-    A path at a root name starting ``.mcsd_generation`` — the Worker's generation
-    marker — or under one is 422 ``reserved_name`` (issue #3433), even for a
-    version retained before the name was reserved. So is a path with a component
-    named exactly ``.dir``, the object store's directory marker (issue #4538).
+    A path at a root name starting ``.mcsd_generation`` — the Worker's generation marker
+    — or under one is 422 ``reserved_name``, even for a version retained before the name
+    was reserved. So is a path with a component named exactly ``.dir``, the object
+    store's directory marker.
 
     A rollback of a file that no longer exists creates its name again, so the
-    member-name rule judges it first (issue #4008): 422 ``path_too_deep``,
-    ``name_too_long`` or ``path_too_long``, as a write of that path answers. A
-    file still there rolls back in place whatever its name.
+    member-name rule judges it first: 422 ``path_too_deep``, ``name_too_long`` or
+    ``path_too_long``, as a write of that path answers. A file still there rolls back in
+    place whatever its name.
 
     The content directory's own name, a managed jar in it -- a ``.jar`` or
-    ``.jar.disabled`` at its top level -- or a path below such a name (issue
-    #4557) is 409 ``content_dir_protected`` (issue #4542), as a write of it is:
-    the Plugin API alone manages it.
+    ``.jar.disabled`` at its top level -- or a path below such a name is 409
+    ``content_dir_protected``, as a write of it is: the Plugin API alone manages it.
 
-    **A store outage is 503 ``storage_unavailable``** (issue #3317). The file
-    may already hold the restored bytes. A failed edit evicts no version (issue
-    #4475), so the same rollback again restores it.
+    **A store outage is 503 ``storage_unavailable``**. The file may already hold the
+    restored bytes. A failed edit evicts no version, so the same rollback again restores
+    it.
     """
 
     try:
@@ -888,102 +881,92 @@ async def upload_file(
     ``extract=true`` a zip / tar.gz is expanded under ``path`` with per-entry
     traversal validation (zip-slip defence) and a total-extracted-size cap.
 
-    **An archive that does not read (issue #3769).** With ``extract=true``, a body
-    the zip / tar.gz reader fails on (not an archive at all, cut short, damage the
-    reader detects, an encrypted member or an unsupported compression method) is
-    422 ``invalid_archive``. The whole archive is read before the first write, so
-    nothing is written. A tar.gz is read to its gzip end (issue #3778), so these
-    are ``invalid_archive`` too: a header past the first that does not read, no
-    end-of-archive marker, anything but zeros past it, a gzip CRC32 or ISIZE
-    that does not match, and bytes after the gzip stream that are neither
-    another gzip member nor zero padding. So are more than 10,000 gzip members,
-    and a gzip member header whose CRC does not match or that sets a reserved
-    flag bit (issue #3835). So are a sparse member whose map
-    reaches past its stored data, which would make the reader seek back, and a
-    chain of extended headers too long for the reader (issue #3810). So is a
-    sparse member whose map has more than 10,000 regions (issue #3869). So is a
-    walk over the header limits, whose ``detail`` names the limit: more than
-    1 MiB of headers before a member, extended headers included, or members that
-    hold more than 32 PAX records each, global ones included, or more than 8 Mi
-    characters of names, link names and PAX records in all (issue #3810), or
-    more than 1,000,000 GNU sparse regions in all (issue #3869).
-    Every byte a tar.gz decompresses counts toward the extracted-size cap,
-    headers, extended-header data and skipped member data included (issue
-    #3810).
+    **An archive that does not read.** With ``extract=true``, a body the zip / tar.gz
+    reader fails on (not an archive at all, cut short, damage the reader detects, an
+    encrypted member or an unsupported compression method) is 422 ``invalid_archive``.
+    The whole archive is read before the first write, so nothing is written. A tar.gz is
+    read to its gzip end, so these are ``invalid_archive`` too: a header past the first
+    that does not read, no end-of-archive marker, anything but zeros past it, a gzip
+    CRC32 or ISIZE that does not match, and bytes after the gzip stream that are neither
+    another gzip member nor zero padding. So are more than 10,000 gzip members, and a
+    gzip member header whose CRC does not match or that sets a reserved flag bit. So are
+    a sparse member whose map reaches past its stored data, which would make the reader
+    seek back, and a chain of extended headers too long for the reader. So is a sparse
+    member whose map has more than 10,000 regions. So is a walk over the header limits,
+    whose ``detail`` names the limit: more than 1 MiB of headers before a member,
+    extended headers included, or members that hold more than 32 PAX records each,
+    global ones included, or more than 8 Mi characters of names, link names and PAX
+    records in all, or more than 1,000,000 GNU sparse regions in all. Every byte a
+    tar.gz decompresses counts toward the extracted-size cap, headers, extended-header
+    data and skipped member data included.
 
-    **Platform-managed keys (issue #2809).** An upload landing on the root
-    ``server.properties`` — directly, or as an archive member — may not change
-    the keys the platform owns; such an upload is 422 ``platform_managed_key``
-    with the offending key in the ``key`` member. An offending archive member is
-    caught before any write, so the whole extract is refused with nothing
-    written.
+    **Platform-managed keys.** An upload landing on the root ``server.properties`` —
+    directly, or as an archive member — may not change the keys the platform owns; such
+    an upload is 422 ``platform_managed_key`` with the offending key in the ``key``
+    member. An offending archive member is caught before any write, so the whole extract
+    is refused with nothing written.
 
-    **Size (issue #5127).** For a server with a port, an upload landing on the
-    root ``server.properties``, directly or as an archive member, that the
-    server's next start would take past 4 MiB is 413 ``file_too_large``, as a
-    ``PUT`` of it is, caught before any write, so nothing is written.
+    **Size.** For a server with a port, an upload landing on the root
+    ``server.properties``, directly or as an archive member, that the server's next
+    start would take past 4 MiB is 413 ``file_too_large``, as a ``PUT`` of it is, caught
+    before any write, so nothing is written.
 
-    **No directory may stand at that path (issue #2846).** An upload landing
-    UNDER the root ``server.properties`` name — ``path`` naming it, or an archive
-    member named ``server.properties/…`` — creates the name as a directory, which
-    the platform's own writes cannot survive; it is 422
-    ``platform_managed_path``, refused in the same pre-write scan (nothing
-    written). The check is on the resulting path, so the same member extracted
-    into a subdirectory is ordinary user data.
+    **No directory may stand at that path.** An upload landing UNDER the root
+    ``server.properties`` name — ``path`` naming it, or an archive member named
+    ``server.properties/…`` — creates the name as a directory, which the platform's own
+    writes cannot survive; it is 422 ``platform_managed_path``, refused in the same
+    pre-write scan (nothing written). The check is on the resulting path, so the same
+    member extracted into a subdirectory is ordinary user data.
 
-    **The generation marker's name is reserved (issue #3433).** An upload or
-    archive member landing at a root name starting ``.mcsd_generation`` — the
-    Worker's generation marker — or under one is 422 ``reserved_name``, refused in
-    the same pre-write scan on the resulting path. So is one whose resulting path
-    has a component named exactly ``.dir``, the object store's directory marker
-    (issue #4538), with one exception on extract: an empty member whose last
-    component is ``.dir`` is that marker, as a backup of the object store holds
-    an empty folder. It makes its folder as a make-dir would, judged as one, and
-    is not written as a file; a ``.dir`` member with content is refused.
+    **The generation marker's name is reserved.** An upload or archive member landing at
+    a root name starting ``.mcsd_generation`` — the Worker's generation marker — or
+    under one is 422 ``reserved_name``, refused in the same pre-write scan on the
+    resulting path. So is one whose resulting path has a component named exactly
+    ``.dir``, the object store's directory marker, with one exception on extract: an
+    empty member whose last component is ``.dir`` is that marker, as a backup of the
+    object store holds an empty folder. It makes its folder as a make-dir would, judged
+    as one, and is not written as a file; a ``.dir`` member with content is refused.
 
-    **The member-name rule (issues #3969, #3973).** A path more than 128
-    directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
-    directories count, so a file path may have 129 components), one with a
-    component past 255 bytes in UTF-8 ``name_too_long`` and one past 847 bytes
-    ``path_too_long``, on either storage backend. A path carrying a ``\\``, a C1
-    control character, a line or paragraph separator, a lone surrogate or a
-    Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
-    and DEL stay ``invalid_path``. A NUL in a request string never reaches that
-    check: the request rule refuses it as ``validation_error`` (issue #4520).
-    Judged on the resulting path, of the upload and of each member once
-    joined to ``path``, in the same pre-write scan, so one refused member
-    refuses the whole extract with nothing written.
+    **The member-name rule.** A path more than 128 directory levels deep is 422
+    ``path_too_deep`` (the root is level 0 and only directories count, so a file path
+    may have 129 components), one with a component past 255 bytes in UTF-8
+    ``name_too_long`` and one past 847 bytes ``path_too_long``, on either storage
+    backend. A path carrying a ``\\``, a C1 control character, a line or paragraph
+    separator, a lone surrogate or a Unicode noncharacter in any component is 422
+    ``invalid_name_character``; C0 and DEL stay ``invalid_path``. A NUL in a request
+    string never reaches that check: the request rule refuses it as
+    ``validation_error``. Judged on the resulting path, of the upload and of each member
+    once joined to ``path``, in the same pre-write scan, so one refused member refuses
+    the whole extract with nothing written.
 
-    **A member the store cannot hold (issue #4317).** With ``extract=true``, a
-    member landing on the working-set root or a directory is 422
-    ``invalid_path``, and one landing below a file is 409 ``destination_exists``,
-    whether the store holds that directory or file already or an earlier member
-    creates it. Every member is judged before the first write, so one such member
-    refuses the whole extract with nothing written. Duplicate members are
-    admitted, and the last one wins.
+    **A member the store cannot hold.** With ``extract=true``, a member landing on the
+    working-set root or a directory is 422 ``invalid_path``, and one landing below a
+    file is 409 ``destination_exists``, whether the store holds that directory or file
+    already or an earlier member creates it. Every member is judged before the first
+    write, so one such member refuses the whole extract with nothing written. Duplicate
+    members are admitted, and the last one wins.
 
-    **The archive is read before the server is locked (issue #3917).** With
-    ``extract=true`` the archive is read, and each member judged by its own path,
-    before the server's lifecycle lock is taken, so no lifecycle operation on the
-    server waits while it is read. A refusal from that read comes ahead of a 409
-    ``server_unsettled``, ``server_assigned`` or ``server_busy``. The checks
-    against the stored files (``platform_managed_key``, and a member landing on a
-    directory or below a file) still come after them.
+    **The archive is read before the server is locked.** With ``extract=true`` the
+    archive is read, and each member judged by its own path, before the server's
+    lifecycle lock is taken, so no lifecycle operation on the server waits while it is
+    read. A refusal from that read comes ahead of a 409 ``server_unsettled``,
+    ``server_assigned`` or ``server_busy``. The checks against the stored files
+    (``platform_managed_key``, and a member landing on a directory or below a file)
+    still come after them.
 
-    **Only a few extracts at a time (issue #3843).** With ``extract=true`` this
-    route and the backup upload validate on one small pool of two threads, and
-    admit at most four archive uploads at a time between them. One
-    past that is 503 ``upload_busy``, refused before its body is read, with
+    **Only a few archive uploads at a time.** With ``extract=true`` this route, the
+    backup upload, the server import and the creation from a modpack validate on one
+    small pool of two threads, and admit at most four archive uploads at a time between
+    them. One past that is 503 ``upload_busy``, refused before its body is read, with
     nothing written; sending it again shortly is the remedy. An upload without
     ``extract`` is never refused this way.
 
-    **A name no file can carry (issue #3922).** The part's filename names the file
-    written under ``path``, so one that is blank, carries a control character, a
-    line or paragraph separator (issue #3988), a lone surrogate or a Unicode
-    noncharacter, contains ``/`` or ``\\``, or is over 255 bytes in UTF-8 is 422
-    ``invalid_filename``, refused before a slot is taken
-    or the upload is read (the API has spooled it by then). The path
-    rules above still apply to the name that passes.
+    **A name no file can carry.** The part's filename names the file written under
+    ``path``, so one that is blank, carries a control character, a line or paragraph
+    separator, a lone surrogate or a Unicode noncharacter, contains ``/`` or ``\\``, or
+    is over 255 bytes in UTF-8 is 422 ``invalid_filename``, refused before a slot is
+    taken or the upload is read (the API has spooled it by then). The path rules above
+    still apply to the name that passes.
     """
 
     form = uploaded_form(request, _FileUploadForm)
@@ -1101,27 +1084,25 @@ async def download_file(
     directory streams as a zip built incrementally over the Storage read stream
     (bounded memory); a file streams its bytes with an attachment disposition.
 
-    The directory zip is built incrementally, so it carries no ``Content-Length``
-    and a browser cannot cap it up front; a multi-GB ``world`` is therefore fetched
-    as a plain navigation to a URL carrying a short-lived ``?grant=`` minted by
-    ``POST .../files/download-grant`` instead of being buffered into a Blob to
-    attach a Bearer header (issue #2352). Redeeming a grant also sets an httpOnly
-    download cookie, which authenticates the browser's retry of an interrupted
-    transfer once the grant's own window has closed (issue #2373). Every
-    credential runs the same ``file:read`` gate, and the response is identical.
+    The directory zip is built incrementally, so it carries no ``Content-Length`` and a
+    browser cannot cap it up front; a multi-GB ``world`` is therefore fetched as a plain
+    navigation to a URL carrying a short-lived ``?grant=`` minted by ``POST
+    .../files/download-grant`` instead of being buffered into a Blob to attach a Bearer
+    header. Redeeming a grant also sets an httpOnly download cookie, which authenticates
+    the browser's retry of an interrupted transfer once the grant's own window has
+    closed. Every credential runs the same ``file:read`` gate, and the response is
+    identical.
 
-    **Probe** (issue #2383): a ``HEAD`` answers with the ``GET``'s status and
-    headers and no body — a single file's ``Content-Length`` when it is known, and
-    none at all for the incrementally built directory zip, exactly as the ``GET``
-    declares them. It is the same endpoint behind the same gate; only the bytes
-    and the audit record are skipped.
+    **Probe**: a ``HEAD`` answers with the ``GET``'s status and headers and no body — a
+    single file's ``Content-Length`` when it is known, and none at all for the
+    incrementally built directory zip, exactly as the ``GET`` declares them. It is the
+    same endpoint behind the same gate; only the bytes and the audit record are skipped.
 
-    **Status before bytes** (issue #3234): the ``GET`` begins its stream before
-    the response headers are written, so a path that went away after the
-    file/directory dispatch is a 404 and a storage outage a 503
-    ``storage_unavailable``, not a 200 whose body never arrives. A failure once
-    the body is flowing closes the connection with the body unfinished, so the
-    client sees an incomplete transfer, never a complete file (issue #3321).
+    **Status before bytes**: the ``GET`` begins its stream before the response headers
+    are written, so a path that went away after the file/directory dispatch is a 404 and
+    a storage outage a 503 ``storage_unavailable``, not a 200 whose body never arrives.
+    A failure once the body is flowing closes the connection with the body unfinished,
+    so the client sees an incomplete transfer, never a complete file.
     """
 
     probing = request.method == "HEAD"
@@ -1255,7 +1236,7 @@ async def download_file(
 
 
 class FileDownloadGrantResponse(BaseModel):
-    """A short-lived, self-authenticating file download URL (issue #2352).
+    """A short-lived, self-authenticating file download URL.
 
     ``download_url`` is same-origin relative (WEBUI_SPEC.md Section 7.7) and
     already carries the path and the grant, so a client hands it straight to
@@ -1288,7 +1269,7 @@ async def issue_file_download_grant(
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
     path: Annotated[str, Query()] = _DEFAULT_DOWNLOAD_PATH,
 ) -> FileDownloadGrantResponse:
-    """Mint a self-authenticating download URL for one path (file:read, #2352).
+    """Mint a self-authenticating download URL for one path (file:read).
 
     A multi-GB directory zip cannot be buffered into a Blob just to attach a
     Bearer header, so the browser needs a URL that authenticates itself. The grant
@@ -1305,11 +1286,10 @@ async def issue_file_download_grant(
 
     The pre-flight reuses ``DownloadFile.is_dir``, so a missing path is 404, a
     traversal-unsafe one 422 ``invalid_path``, one with a path-component symlink 422
-    ``symlink_refused`` (issue #2432), and a running server 409
-    ``server_unsettled`` — exactly what the download returns. The 409 records the
-    DENIED ``file:download`` row the download would have recorded; once the Web UI
-    mints first the download is never reached, and the denial would otherwise
-    vanish from the audit log.
+    ``symlink_refused``, and a running server 409 ``server_unsettled`` — exactly what
+    the download returns. The 409 records the DENIED ``file:download`` row the download
+    would have recorded; once the Web UI mints first the download is never reached, and
+    the denial would otherwise vanish from the audit log.
 
     Nothing is audited on success: bytes leave the system at redemption, which
     records ``file:download`` with this same subject as actor.
@@ -1379,56 +1359,51 @@ async def rename_file(
     paths are traversal-validated (422 on a bad path); a missing source is 404 and
     an existing destination is 409 ``destination_exists`` (rename never clobbers).
 
-    **Platform-managed keys (issue #2809).** Both ends are guarded: renaming the
-    root ``server.properties`` away removes the keys the platform owns, and
-    renaming another file onto that name publishes its bytes there — either is
-    422 ``platform_managed_key`` with the offending key in the ``key`` member. A
-    source larger than the edit cap is 413 rather than compared.
+    **Platform-managed keys.** Both ends are guarded: renaming the root
+    ``server.properties`` away removes the keys the platform owns, and renaming another
+    file onto that name publishes its bytes there — either is 422
+    ``platform_managed_key`` with the offending key in the ``key`` member. A source
+    larger than the edit cap is 413 rather than compared.
 
-    **Size (issue #5127).** For a server with a port, renaming onto the root
+    **Size.** For a server with a port, renaming onto the root
     ``server.properties`` a file that the server's next start would take past
     4 MiB is 413 ``file_too_large``, as a ``PUT`` of it is, with nothing moved.
 
-    **A directory may not land on that path (issues #2812, #2846).** Renaming a
-    DIRECTORY onto the root ``server.properties`` name — or renaming anything, a
-    FILE included, to a path under it, whose missing parents the rename creates —
-    is 422 ``platform_managed_path``: the platform's writes need a file there.
-    Moving a directory already standing at that name away is the cleanup path and
-    still works.
+    **A directory may not land on that path.** Renaming a DIRECTORY onto the root
+    ``server.properties`` name — or renaming anything, a FILE included, to a path under
+    it, whose missing parents the rename creates — is 422 ``platform_managed_path``: the
+    platform's writes need a file there. Moving a directory already standing at that
+    name away is the cleanup path and still works.
 
-    **The generation marker's name is reserved (issue #3433).** A destination at
-    a root name starting ``.mcsd_generation`` — the Worker's generation marker —
-    or under one is 422 ``reserved_name``, and so is a destination with a
-    component named exactly ``.dir``, the object store's directory marker (issue
-    #4538). The source is not guarded, so an entry planted there before the guard
-    can still be moved away.
+    **The generation marker's name is reserved.** A destination at a root name starting
+    ``.mcsd_generation`` — the Worker's generation marker — or under one is 422
+    ``reserved_name``, and so is a destination with a component named exactly ``.dir``,
+    the object store's directory marker. The source is not guarded, so an entry already
+    there can be moved away.
 
-    **The member-name rule (issues #3969, #3973).** A path more than 128
-    directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
-    directories count, so a file path may have 129 components), one with a
-    component past 255 bytes in UTF-8 ``name_too_long`` and one past 847 bytes
-    ``path_too_long``, on either storage backend. A path carrying a ``\\``, a C1
-    control character, a line or paragraph separator, a lone surrogate or a
-    Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
-    and DEL stay ``invalid_path``. A NUL in a request string never reaches that
-    check: the request rule refuses it as ``validation_error`` (issue #4520).
-    A rename's destination is judged for depth and length only where the move
-    grows them: the depth when it has more components than the source, a
-    directory's destination counting as a level, the length when it has more
-    bytes. A directory rename also judges the names the move creates below the
-    destination the same way, so a subtree that would end up too deep or too
-    long is refused with nothing moved. So a name already past a limit can still
-    be renamed at its own level, to a longer name too, and the names below are
-    not judged by their characters. The source is not judged, so a name created
-    before the rule can be renamed to one it admits.
+    **The member-name rule.** A path more than 128 directory levels deep is 422
+    ``path_too_deep`` (the root is level 0 and only directories count, so a file path
+    may have 129 components), one with a component past 255 bytes in UTF-8
+    ``name_too_long`` and one past 847 bytes ``path_too_long``, on either storage
+    backend. A path carrying a ``\\``, a C1 control character, a line or paragraph
+    separator, a lone surrogate or a Unicode noncharacter in any component is 422
+    ``invalid_name_character``; C0 and DEL stay ``invalid_path``. A NUL in a request
+    string never reaches that check: the request rule refuses it as
+    ``validation_error``. A rename's destination is judged for depth and length only
+    where the move grows them: the depth when it has more components than the source, a
+    directory's destination counting as a level, the length when it has more bytes. A
+    directory rename also judges the names the move creates below the destination the
+    same way, so a subtree that would end up too deep or too long is refused with
+    nothing moved. So a name already past a limit can still be renamed at its own level,
+    to a longer name too, and the names below are not judged by their characters. The
+    source is not judged, so a name the rule refuses can be renamed to one it admits.
 
-    **A store outage is 503 ``storage_unavailable``** (issue #3317). The rename
-    may have been applied, in part or in whole. On the object backend it copies
-    the source, then deletes it, so both names can stand. For a directory, the
-    destination can be complete while the source is partial, or the reverse, so
-    check both before deleting either. A repeat finishes it, or answers 409
-    ``destination_exists`` while both names stand and 404 once the source is
-    gone.
+    **A store outage is 503 ``storage_unavailable``**. The rename may have been applied,
+    in part or in whole. On the object backend it copies the source, then deletes it, so
+    both names can stand. For a directory, the destination can be complete while the
+    source is partial, or the reverse, so check both before deleting either. A repeat
+    finishes it, or answers 409 ``destination_exists`` while both names stand and 404
+    once the source is gone.
     """
 
     try:
@@ -1523,15 +1498,15 @@ async def delete_file(
     traversal-unsafe one is 422. A file delete retains the prior content (rollback
     can resurrect it); a directory delete does not (backups cover whole subtrees).
 
-    **Platform-managed keys (issue #2809).** Deleting the root
-    ``server.properties`` removes every key in it, ``rcon.password`` — which
-    lives nowhere else — included, so a delete that would drop a platform-owned
-    key is 422 ``platform_managed_key`` with that key in the ``key`` member. A
-    root ``server.properties`` carrying none of those keys still deletes.
+    **Platform-managed keys.** Deleting the root ``server.properties`` removes every key
+    in it, ``rcon.password`` — which lives nowhere else — included, so a delete that
+    would drop a platform-owned key is 422 ``platform_managed_key`` with that key in the
+    ``key`` member. A root ``server.properties`` carrying none of those keys still
+    deletes.
 
-    **A store outage is 503 ``storage_unavailable``** (issue #3317). The delete
-    may have been applied, in part or in whole: a directory goes entry by entry.
-    A repeat deletes what is left, or answers 404 once nothing is.
+    **A store outage is 503 ``storage_unavailable``**. The delete may have been applied,
+    in part or in whole: a directory goes entry by entry. A repeat deletes what is left,
+    or answers 404 once nothing is.
     """
 
     try:
@@ -1611,36 +1586,32 @@ async def make_directory(
 ) -> None:
     """Create an (empty) directory at rest (file:edit, FR-FILE-*).
 
-    At rest only (Section 6.9): a running server is 409 ``server_unsettled``. The
-    path is traversal-validated (422); the root path is rejected since the root
-    always exists (issue #1944). The root ``server.properties`` path — and
-    anything under it, whose missing parents make_dir creates — is 422
-    ``platform_managed_path``: the platform's writes need a file there, not a
-    directory (issue #2812). Both backends materialize the directory
-    (fs: real empty directory; object storage: zero-byte ``.dir`` marker,
-    issue #1125). A root name starting ``.mcsd_generation`` — the Worker's
-    generation marker — or a path under one is 422 ``reserved_name`` (issue
-    #3433); a same-named directory deeper in the tree is ordinary user data. A
-    path with a component named exactly ``.dir``, that marker's name, is 422
-    ``reserved_name`` at any depth (issue #4538).
+    At rest only (Section 6.9): a running server is 409 ``server_unsettled``. The path
+    is traversal-validated (422); the root path is rejected since the root always
+    exists. The root ``server.properties`` path — and anything under it, whose missing
+    parents make_dir creates — is 422 ``platform_managed_path``: the platform's writes
+    need a file there, not a directory. Both backends materialize the directory (fs:
+    real empty directory; object storage: zero-byte ``.dir`` marker). A root name
+    starting ``.mcsd_generation`` — the Worker's generation marker — or a path under one
+    is 422 ``reserved_name``; a same-named directory deeper in the tree is ordinary user
+    data. A path with a component named exactly ``.dir``, that marker's name, is 422
+    ``reserved_name`` at any depth.
 
     The content directory's own name, a managed jar in it -- a ``.jar`` or
     ``.jar.disabled`` at its top level -- or a path below such a name is 409
-    ``content_dir_protected`` (issue #4557), as a write of it is: the Plugin API
-    alone manages it.
+    ``content_dir_protected``, as a write of it is: the Plugin API alone manages it.
 
-    **The member-name rule (issues #3969, #3973).** A path more than 128
-    directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
-    directories count, so a file path may have 129 components), one with a
-    component past 255 bytes in UTF-8 ``name_too_long`` and one past 842 bytes,
-    the path cap of 847 less the 5 bytes of the object store's ``.dir`` marker,
-    ``path_too_long``, on either storage backend (issue #3979). A path carrying
-    a ``\\``, a C1 control character, a line or paragraph separator, a lone
-    surrogate or a Unicode noncharacter in any component is 422
-    ``invalid_name_character``; C0 and DEL stay ``invalid_path``. A NUL in a
-    request string never reaches that check: the request rule refuses it as
-    ``validation_error`` (issue #4520). The new directory counts as a level, so
-    it may have 128 components.
+    **The member-name rule.** A path more than 128 directory levels deep is 422
+    ``path_too_deep`` (the root is level 0 and only directories count, so a file path
+    may have 129 components), one with a component past 255 bytes in UTF-8
+    ``name_too_long`` and one past 842 bytes, the path cap of 847 less the 5 bytes of
+    the object store's ``.dir`` marker, ``path_too_long``, on either storage backend. A
+    path carrying a ``\\``, a C1 control character, a line or paragraph separator, a
+    lone surrogate or a Unicode noncharacter in any component is 422
+    ``invalid_name_character``; C0 and DEL stay ``invalid_path``. A NUL in a request
+    string never reaches that check: the request rule refuses it as
+    ``validation_error``. The new directory counts as a level, so it may have 128
+    components.
     """
 
     try:
@@ -1721,11 +1692,10 @@ async def search_files(
 ) -> SearchResponse:
     """Search the authoritative copy by name or content at rest (file:read).
 
-    At rest only (Section 6.9): a running server is 409 ``server_unsettled``,
-    matching the other three mutations' posture (search reads the authoritative
-    Storage copy, which is only well-defined at rest). ``by`` must be ``name`` or
-    ``content`` (else 422). Results are bounded; ``truncated`` flags a clipped
-    result.
+    At rest only (Section 6.9): a running server is 409 ``server_unsettled``, as the
+    search reads the authoritative Storage copy, which is only well-defined at rest.
+    ``by`` must be ``name`` or ``content`` (else 422). Results are bounded;
+    ``truncated`` flags a clipped result.
     """
 
     try:
