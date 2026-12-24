@@ -385,6 +385,9 @@ function NewServerWizard({ communityId }: { communityId: string }) {
   const [step, setStep] = useState(1);
   const choice = useTypeVersionChoice();
   const { type, version } = choice;
+  // The version step 1 showed on Next. Step 2 does not show it, so a version
+  // list read again there does not change what Create sends.
+  const [confirmedVersion, setConfirmedVersion] = useState("");
   const [port, setPort] = useState("");
   // Once the user edits the port, the auto-suggest must never overwrite it.
   const [portTouched, setPortTouched] = useState(false);
@@ -477,7 +480,7 @@ function NewServerWizard({ communityId }: { communityId: string }) {
           body: JSON.stringify({
             name,
             mc_edition: "java",
-            mc_version: version,
+            mc_version: confirmedVersion,
             server_type: type,
             config,
             accept_eula: acceptEula,
@@ -522,7 +525,10 @@ function NewServerWizard({ communityId }: { communityId: string }) {
               type="button"
               className="btn primary"
               disabled={type === null || version === ""}
-              onClick={() => setStep(2)}
+              onClick={() => {
+                setConfirmedVersion(version);
+                setStep(2);
+              }}
             >
               {t("serverCreate.next")}
             </button>
