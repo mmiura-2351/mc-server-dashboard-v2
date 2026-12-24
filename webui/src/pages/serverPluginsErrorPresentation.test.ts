@@ -27,7 +27,7 @@ describe("pluginErrorPresentation", () => {
       "plugins.error.busy",
     ],
     [
-      // A change the stop's Worker still holds the server for (#3998, #4003).
+      // A change the stop's Worker still holds the server for.
       "maps server_assigned",
       new ApiError(409, { reason: "server_assigned" }),
       "common.serverAssigned",
@@ -38,8 +38,8 @@ describe("pluginErrorPresentation", () => {
       "plugins.error.invalidPath",
     ],
     [
-      // A file where the content folder should be (#4233), or anything that is
-      // not the jar at the name its file takes (#4684).
+      // A file where the content folder should be, or anything that is not the
+      // jar at the name its file takes.
       "maps destination_exists",
       new ApiError(409, { reason: "destination_exists" }),
       "plugins.error.inTheWay",
@@ -80,7 +80,7 @@ describe("pluginErrorPresentation", () => {
       "plugins.error.bedrockPortRangeExhausted",
     ],
     [
-      // A 503 that blames no server agent (#3917).
+      // A 503 that blames no server agent.
       "maps upload_busy",
       new ApiError(503, { reason: "upload_busy" }),
       "plugins.error.uploadBusy",
@@ -144,8 +144,8 @@ describe("pluginErrorPresentation", () => {
     expect(pluginErrorPresentation(error, "catalog")).toBe(expected);
   });
 
-  // The jar's file name (#3922): the user can rename an upload, but not a
-  // catalog's file (#3988).
+  // The jar's file name: the user can rename an upload, but not a catalog's
+  // file.
   it.each([
     ["upload", "plugins.error.invalidFilename"],
     ["catalog", "plugins.error.catalogInvalidFilename"],

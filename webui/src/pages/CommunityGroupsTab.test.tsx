@@ -780,6 +780,20 @@ describe("CommunityGroupsTab", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("names the attached servers with server:read but without group:manage", async () => {
+    mockCan = (code: string) => code === "group:read" || code === "server:read";
+    routeGet({ groups: [group()], groupServers: ["s1"], servers: [server()] });
+    renderPage();
+    await openGroupsTab();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("communitySettings.groups.expand"),
+      }),
+    );
+    expect(await screen.findByText("Survival")).toBeInTheDocument();
+  });
+
   it("shows the denied notice when group:read is absent", async () => {
     mockCan = (code: string) => code !== "group:read";
     routeGet({ groups: [] });

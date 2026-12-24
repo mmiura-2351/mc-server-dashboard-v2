@@ -187,7 +187,7 @@ describe("useLifecycleMutation", () => {
   });
 
   // A mounted observer keeps the detail query active, so the settle
-  // invalidation refetches it rather than only marking it stale (#3860).
+  // invalidation refetches it rather than only marking it stale.
   describe("the settle refetch", () => {
     function renderObserved(read: () => Promise<unknown>) {
       const key = serverKey(CID, "s1");
