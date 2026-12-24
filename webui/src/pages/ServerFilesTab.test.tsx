@@ -1109,6 +1109,171 @@ describe("ServerFilesTab operations", () => {
     },
   );
 
+  // A dialog opened in plugins/ acts on plugins/a.yml after a Back to the
+  // root, which shows another a.yml and clears the selection. The menu, whose
+  // items read the folder shown, closes.
+  const openRowMenu = () =>
+    fireEvent.contextMenu(
+      screen
+        .getByRole("checkbox", { name: "a.yml" })
+        .closest("li") as HTMLElement,
+      { clientX: 100, clientY: 200 },
+    );
+  const rowMenu = (item: keyof typeof en) => {
+    openRowMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: t(item) }));
+  };
+  const selectA = () =>
+    fireEvent.click(screen.getByRole("checkbox", { name: "a.yml" }));
+  const type = (label: keyof typeof en, value: string) =>
+    fireEvent.change(screen.getByLabelText(t(label)), { target: { value } });
+  const click = (name: keyof typeof en) =>
+    fireEvent.click(
+      screen.getAllByRole("button", { name: t(name) }).at(-1) as HTMLElement,
+    );
+  const deletesA = () =>
+    expect(mockApi.delete).toHaveBeenCalledWith(
+      `${FILES_BASE}?path=plugins%2Fa.yml`,
+    );
+  const renames = (to: string) => () =>
+    expect(mockApi.post).toHaveBeenCalledWith(`${FILES_BASE}/rename`, {
+      body: JSON.stringify({ from: "plugins/a.yml", to }),
+    });
+  it.each<[string, () => unknown, () => void, () => void]>([
+    [
+      "the row menu",
+      openRowMenu,
+      () => {},
+      () => expect(screen.queryByRole("menu")).toBeNull(),
+    ],
+    [
+      "the row delete",
+      () => rowMenu("files.contextMenu.delete"),
+      () => click("files.delete.confirm"),
+      deletesA,
+    ],
+    [
+      "the Delete key",
+      () => {
+        selectA();
+        fireEvent.keyDown(document, { key: "Delete" });
+      },
+      () => click("files.delete.confirm"),
+      deletesA,
+    ],
+    [
+      "the bulk delete",
+      () => {
+        selectA();
+        click("files.bulk.delete");
+      },
+      () => click("files.bulk.delete.confirm"),
+      deletesA,
+    ],
+    [
+      "the rename",
+      () => {
+        rowMenu("files.contextMenu.rename");
+        type("files.newName", "b.yml");
+      },
+      () => click("files.rename"),
+      renames("plugins/b.yml"),
+    ],
+    [
+      "F2",
+      () => {
+        selectA();
+        fireEvent.keyDown(document, { key: "F2" });
+        type("files.newName", "b.yml");
+      },
+      () => click("files.rename"),
+      renames("plugins/b.yml"),
+    ],
+    [
+      "Move to…",
+      () => rowMenu("files.contextMenu.moveTo"),
+      () => {
+        type("files.bulk.move.destLabel", "archive");
+        click("files.bulk.move.confirm");
+      },
+      renames("archive/a.yml"),
+    ],
+    [
+      "the bulk move",
+      () => {
+        selectA();
+        click("files.bulk.move");
+      },
+      () => {
+        type("files.bulk.move.destLabel", "archive");
+        click("files.bulk.move.confirm");
+      },
+      renames("archive/a.yml"),
+    ],
+    [
+      "New folder",
+      () => {
+        rowMenu("files.contextMenu.newFolder");
+        type("files.folderName", "datapacks");
+      },
+      () => click("files.create"),
+      () =>
+        expect(mockApi.post).toHaveBeenCalledWith(
+          `${FILES_BASE}/directories?path=plugins%2Fdatapacks`,
+        ),
+    ],
+    [
+      "the upload over a.yml",
+      () => {
+        rowMenu("files.contextMenu.upload");
+        fireEvent.change(screen.getByLabelText(t("files.contextMenu.upload")), {
+          target: { files: [new File(["x"], "a.yml")] },
+        });
+        return screen.findByText(t("files.overwrite.title"));
+      },
+      () => click("files.overwrite.overwrite"),
+      () =>
+        expect(mockPostFormWithProgress.mock.calls[0]?.[0]).toBe(
+          `${FILES_BASE}/upload?path=plugins&extract=false`,
+        ),
+    ],
+  ])(
+    "acts on what %s was opened for after a Back while its dialog is open",
+    async (_name, open, confirm, sent) => {
+      mockApi.get.mockImplementation((url: string) => {
+        if (!url.includes("/files?path=")) return Promise.resolve(server());
+        const path = new URL(url, "http://x").searchParams.get("path");
+        return Promise.resolve(
+          listing(
+            path === "plugins"
+              ? [{ name: "a.yml", kind: "file" }]
+              : [
+                  { name: "plugins", kind: "directory" },
+                  { name: "a.yml", kind: "file" },
+                ],
+          ),
+        );
+      });
+      mockApi.delete.mockResolvedValue(undefined);
+      mockApi.post.mockResolvedValue(undefined);
+      mockPostFormWithProgress.mockResolvedValue(undefined);
+      renderPageInBrowser();
+      await openFiles();
+      fireEvent.click(await screen.findByText(/plugins/));
+      await waitFor(() =>
+        expect(screen.queryByRole("checkbox", { name: "plugins" })).toBeNull(),
+      );
+      await screen.findByRole("checkbox", { name: "a.yml" });
+      await open();
+
+      await browserGo(-1);
+      await screen.findByRole("checkbox", { name: "plugins" });
+      confirm();
+
+      await waitFor(sent);
+    },
+  );
+
   // Open a.txt, type a draft into it, then delete `name` from its context menu
   // with the API answering `answer`.
   async function deleteBesideADraft(name: string, answer: () => Promise<void>) {

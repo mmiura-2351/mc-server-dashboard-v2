@@ -1,12 +1,12 @@
-"""A request value past what the API can hold is refused 422 (issue #4521).
+"""A request value past what the API can hold is refused 422.
 
-Drives the real app against PostgreSQL. Without the bounds each request below
-answers 500: an ``offset`` past PostgreSQL's ``bigint``, an audit instant with
-no UTC equivalent, a non-finite number in a server's config, an interval past
-the ``integer`` column or ``timedelta``, and a cron number past the 4300 digits
-``int()`` reads all reach a query or a computation that overflows. A name
-longer than 100 characters is refused as a server name is (issue #3915); a few
-thousand would overflow the name's unique index.
+Drives the real app against PostgreSQL. Without the bounds on numbers and instants, the
+requests below that carry one past them would answer 500: an ``offset`` past
+PostgreSQL's ``bigint``, an audit instant with no UTC equivalent, a non-finite number in
+a server's config, an interval past the ``integer`` column or ``timedelta``, and a cron
+number past the 4300 digits ``int()`` reads would each reach a query or a computation
+that cannot take it. A name longer than 100 characters is refused as a server name is; a
+few thousand would overflow the name's unique index.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5).
@@ -269,7 +269,7 @@ def test_a_cron_number_of_5000_digits_is_422(
 ) -> None:
     response = seeded.client.request(method, seeded.path(path), json=body)
 
-    # Past the cron's length bound too, which refuses it first (issue #5095).
+    # Past the cron's length bound too, which refuses it first.
     assert response.status_code == 422, response.text
     body = response.json()
     assert body["reason"] == "validation_error"

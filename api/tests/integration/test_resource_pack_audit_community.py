@@ -1,4 +1,4 @@
-"""Resource-pack assign and unassign show in the community audit (issue #4537).
+"""Resource-pack assign and unassign show in the community audit.
 
 Drives the real assign and unassign routes with their use cases faked (the
 route builds the audit event), then reads the trail through the real

@@ -1,11 +1,10 @@
-"""Round-trip for the 0047 server awaiting-hydrate migration (issue #3890).
+"""Round-trip for the 0047 server awaiting-hydrate migration.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5). Verifies that:
 
-- upgrade adds the NOT NULL ``awaiting_hydrate`` column, an existing assigned
-  row reading ``false``, which is what the API assumed of an assigned Worker
-  before the column existed;
+- upgrade adds the NOT NULL ``awaiting_hydrate`` column, an existing assigned row
+  reading ``false``: its Worker counts as having hydrated the server;
 - a row inserted without the column reads ``false`` too;
 - downgrade drops the column again.
 """

@@ -24,8 +24,8 @@ pytestmark = pytest.mark.skipif(
 
 async def test_user_active_column_present_and_defaults_true() -> None:
     # The 0011 migration adds ``user.active`` NOT NULL defaulting to ``true`` so
-    # existing rows backfill active (#278). Insert a row without the column and
-    # read it back to prove the server default applies.
+    # existing rows backfill active. A row inserted without the column shows the
+    # server default applies.
     assert _DB_URL is not None
     await downgrade_base(_DB_URL)
     await upgrade_head(_DB_URL)

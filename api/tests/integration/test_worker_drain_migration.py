@@ -1,4 +1,4 @@
-"""Round-trip for the 0043 ``worker_drain`` migration (issue #3535).
+"""Round-trip for the 0043 ``worker_drain`` migration.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5). Verifies that upgrade creates the table

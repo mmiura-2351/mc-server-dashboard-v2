@@ -24,8 +24,8 @@ pytestmark = pytest.mark.skipif(
 
 
 async def test_check_admits_fabric_server_type() -> None:
-    # Guards the issue #267 drift: the ORM/enum accept ``fabric`` but the live
-    # ``ck_server_type`` CHECK must too, or a fabric INSERT 500s on a migrated DB.
+    # The ORM/enum accept ``fabric``, so the live ``ck_server_type`` CHECK must too, or
+    # a fabric INSERT 500s on a migrated DB.
     assert _DB_URL is not None
     await downgrade_base(_DB_URL)
     await upgrade_head(_DB_URL)
