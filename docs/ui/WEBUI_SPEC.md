@@ -653,8 +653,9 @@ write holds the server's row until it commits, so two such writes of one
 server publish in the order they commit. A write that leaves the value as it
 was publishes it again, which is harmless. A write whose transaction rolls
 back publishes nothing. A schedule of another action publishes no such frame.
-A server is created or imported with no schedule, and its deletion deletes
-them. The schedule runner's quarantine of a backup schedule it cannot load
+A server is created with no schedule. An import creates the schedules its
+archive carries, each one disabled, so an imported server has no enabled one
+either. A server's deletion deletes its schedules. The schedule runner's quarantine of a backup schedule it cannot load
 disables it without a frame, so a client keeps the old value until its next
 read or snapshot.
 

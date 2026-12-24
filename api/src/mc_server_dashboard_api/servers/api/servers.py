@@ -735,7 +735,7 @@ async def create_server(
         server,
         join_config,
         has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
-        # A server just created or imported has no schedule.
+        # A server just created has no schedule.
         has_enabled_backup_schedule=False,
     )
 
@@ -1054,7 +1054,7 @@ async def import_server(
         server,
         join_config,
         has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
-        # A server just created or imported has no schedule.
+        # An import creates the archive's schedules disabled.
         has_enabled_backup_schedule=False,
     )
 
