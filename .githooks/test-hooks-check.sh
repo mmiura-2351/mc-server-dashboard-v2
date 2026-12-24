@@ -38,7 +38,8 @@ run_hooks_check() {
 		if [ -n "$gitdir" ] && \
 		   [ -x "$gitdir/hooks/post-checkout" ] && \
 		   [ -x "$gitdir/hooks/pre-commit" ] && \
-		   [ -x "$gitdir/hooks/pre-push" ]; then
+		   [ -x "$gitdir/hooks/pre-push" ] && \
+		   [ -x "$gitdir/hooks/pre-rebase" ]; then
 			echo "WARN: core.hooksPath is not '.githooks' but symlinks exist in .git/hooks/ -- hooks will fire."
 			echo "  Run 'make hooks-install' to also fix the config value."
 		else
@@ -179,7 +180,7 @@ echo "=== hooks-check tests ==="
 	tmpdir="$(mktemp -d)"
 	mkdir -p "$tmpdir/hooks"
 	# Create executable symlink targets (real files, simulating .githooks/).
-	for h in post-checkout pre-commit pre-push; do
+	for h in post-checkout pre-commit pre-push pre-rebase; do
 		printf '#!/bin/sh\n' > "$tmpdir/$h"
 		chmod +x "$tmpdir/$h"
 		ln -s "../$h" "$tmpdir/hooks/$h"
@@ -224,11 +225,11 @@ echo "=== hooks-check tests ==="
 	rm -rf "$tmpdir"
 }
 
-# Wrong hooksPath + partial symlinks (2 of 3): exits non-zero (FAIL).
+# Wrong hooksPath + all symlinks but pre-rebase: exits non-zero (FAIL).
 {
 	tmpdir="$(mktemp -d)"
 	mkdir -p "$tmpdir/hooks"
-	for h in post-checkout pre-commit; do
+	for h in post-checkout pre-commit pre-push; do
 		printf '#!/bin/sh\n' > "$tmpdir/$h"
 		chmod +x "$tmpdir/$h"
 		ln -s "../$h" "$tmpdir/hooks/$h"
@@ -242,9 +243,9 @@ echo "=== hooks-check tests ==="
 		run_hooks_check 2>/dev/null
 	) || exit_code=$?
 	if [ "$exit_code" -ne 0 ]; then
-		ok "wrong hooksPath + partial symlinks (2/3): exits non-zero (FAIL)"
+		ok "wrong hooksPath + all symlinks but pre-rebase: exits non-zero (FAIL)"
 	else
-		fail_test "wrong hooksPath + partial symlinks: expected non-zero, got 0"
+		fail_test "wrong hooksPath + all symlinks but pre-rebase: expected non-zero, got 0"
 	fi
 	rm -rf "$tmpdir"
 }

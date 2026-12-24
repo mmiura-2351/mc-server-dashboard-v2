@@ -389,7 +389,8 @@ hooks-install:
 # PRIMARY checkout; skip silently on CI runners and on agent worktrees (which
 # live under .claude/worktrees/ and are expected to leave main).
 # Parallel-worktree tooling can reset hooksPath to the absolute .git/hooks path,
-# silently disabling the pre-commit / pre-push / post-checkout gates. That FAILs
+# silently disabling the pre-commit / pre-push / post-checkout gates, and the
+# pre-rebase hook that post-checkout relies on. That FAILs
 # here, or only warns when the .git/hooks/* symlinks still fire the hooks. Run
 # `make hooks-install` to restore.
 #
@@ -405,14 +406,15 @@ hooks-check:
 		_gitdir="$$(git rev-parse --git-dir 2>/dev/null)"; \
 		if [ -x "$$_gitdir/hooks/post-checkout" ] && \
 		   [ -x "$$_gitdir/hooks/pre-commit" ] && \
-		   [ -x "$$_gitdir/hooks/pre-push" ]; then \
+		   [ -x "$$_gitdir/hooks/pre-push" ] && \
+		   [ -x "$$_gitdir/hooks/pre-rebase" ]; then \
 			echo "WARN: core.hooksPath is not '.githooks' but symlinks exist in .git/hooks/ -- hooks will fire."; \
 			echo "  Run 'make hooks-install' to also fix the config value."; \
 		else \
 			echo "============================================================"; \
 			echo "FAIL: git core.hooksPath is not '.githooks'"; \
 			echo "  current: $$(git config core.hooksPath || echo '<unset>')"; \
-			echo "  The pre-commit / pre-push / post-checkout hooks are DISABLED"; \
+			echo "  The pre-commit / pre-push / pre-rebase / post-checkout hooks are DISABLED"; \
 			echo "  for every checkout sharing this .git/config (see #551/#867)."; \
 			echo "  Restore them with: make hooks-install"; \
 			echo "============================================================"; \
