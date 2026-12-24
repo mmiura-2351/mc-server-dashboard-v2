@@ -2651,6 +2651,60 @@ class TestBlockedModDepNoise:
         assert by_id["DEEPLIB"].status == "already_satisfied"
         assert by_id["DEEPLIB"].blocked is True
 
+    async def test_a_dep_of_a_blocked_import_is_blocked_though_a_jar_nests_the_import(
+        self,
+    ) -> None:
+        # bundle nests fabric-api, in a version that mod-a cannot use. rival blocks the
+        # import of a newer one, so nothing needs DEEPLIB.
+        server = _server()
+        plugins = [
+            _plugin(
+                server_id=server.id,
+                mod_identifier="mod-a",
+                dependencies=[_dep("fabric-api", version_range=">=0.90.0")],
+            ),
+            _plugin(
+                server_id=server.id,
+                mod_identifier="bundle",
+                version="0.1.0",
+                provides=["fabric-api"],
+            ),
+            _plugin(
+                server_id=server.id,
+                mod_identifier="rival",
+                dependencies=[_dep("fabric-api", conflict=True)],
+            ),
+        ]
+        catalog = FakeCatalogProvider()
+        version = _version(
+            dependencies=[
+                CatalogDependency(
+                    version_id=None,
+                    project_id="DEEPLIB",
+                    dependency_type="required",
+                )
+            ]
+        )
+        catalog.seed_project(_project(), versions=[version])
+        catalog.seed_project(
+            _project(project_id="DEEPLIB", slug="deeplib"),
+            versions=[_version(version_id="deep")],
+        )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=plugins,
+            catalog=catalog,
+        )
+
+        assert [
+            (e.dep_identifier, e.status, e.blocked, e.conflicting) for e in plan.entries
+        ] == [
+            ("fabric-api", "needs_import", True, True),
+            ("DEEPLIB", "needs_import", True, False),
+        ]
+
     @pytest.mark.parametrize("child_conflicts", [False, True])
     async def test_only_an_entry_with_its_own_conflict_is_conflicting(
         self, child_conflicts: bool

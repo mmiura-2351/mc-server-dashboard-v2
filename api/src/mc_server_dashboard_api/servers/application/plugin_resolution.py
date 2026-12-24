@@ -1310,7 +1310,6 @@ def _block_and_prune(
     and ``conflicting`` on every conflicting one.
     """
 
-    installed_ids = set(provided.versions)
     installed_conflict_edges = _conflict_edges(plugins)
     installed_project_ids_present = set(provided.project_ids)
     incompatible_edges = (
@@ -1364,10 +1363,7 @@ def _block_and_prune(
             edge_requirers = requirers.get(
                 (entry.kind, entry.dep_identifier), {entry.required_by}
             )
-            if any(
-                req is None or req in installed_ids or req in added_ids
-                for req in edge_requirers
-            ):
+            if any(req is None or req in added_ids for req in edge_requirers):
                 continue
             new_blocked.add(idx)
 
