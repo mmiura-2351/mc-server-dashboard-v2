@@ -8,18 +8,19 @@ import { t } from "../i18n/index.ts";
 import { postLoginPath, safeNextPath } from "../routes.ts";
 
 // Login page (WEBUI_SPEC.md 6.1). Posts credentials to /auth/login; the API
-// returns the token pair and sets the refresh cookie. We adopt the access token
-// through the session layer and land on the dashboard. A 401 collapses every
-// failure mode (unknown user / wrong password / lockout) to one generic inline
-// message — the API leaks no distinguishing detail (AUTH_API.md 1).
+// returns the access token and sets the refresh cookie. We adopt the access
+// token through the session layer and land on the page the caller was sent
+// from, or on the dashboard. A 401 collapses every credential failure (unknown
+// user / wrong password / lockout) to one generic inline message that does not
+// say which it was (AUTH_API.md Section 1).
 export function LoginPage() {
   const { signIn } = useSession();
   const navigate = useNavigate();
   const from = (useLocation().state as { from?: unknown } | null)?.from;
   const [searchParams] = useSearchParams();
-  // The session-expiry flow (#565) carries the return-to target and the reason
-  // on the URL so a refresh/bookmark of /login stays consistent. `next` is
-  // validated against open redirects; `expired` drives the explanatory notice.
+  // The session-expiry flow carries the return-to target and the reason on the
+  // URL so a refresh/bookmark of /login stays consistent. `next` is validated
+  // against open redirects; `expired` drives the explanatory notice.
   const nextPath = safeNextPath(searchParams.get("next"));
   const expired = searchParams.get("reason") === "expired";
   const [username, setUsername] = useState("");
@@ -38,12 +39,12 @@ export function LoginPage() {
         }),
       );
       if (accessToken === null) {
-        // A 200 without a usable token (#3418) is a generic fault below.
+        // A 200 without a usable token is a generic fault below.
         throw new Error("login response carried no access token");
       }
       signIn(accessToken);
-      // A validated `next` (session-expiry return-to) wins over the #424 guard
-      // stash; both fall back to the post-login landing.
+      // A validated `next` (session-expiry return-to) wins over the target the
+      // route guard stashed; without either, the post-login landing.
       navigate(nextPath ?? postLoginPath(from), { replace: true });
     } catch (err) {
       // 401 is the only credential outcome; everything else is a generic fault.
