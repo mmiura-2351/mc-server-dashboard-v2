@@ -1509,14 +1509,20 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   the server starts to run, and when it is at rest with no Worker assigned.
   Until a stop's release the stored copy is the one from before the run, so
   this read waits for the release. An unsaved draft stays in the editor (#5461).
+- While a stop holds the server, the tab reads no file or folder. It keeps what
+  it read during the run, and in place of anything else it says "This can be
+  read once the server is released." Leaving the tab and opening it again during
+  the hold drops what it kept. A draft over a dropped text is hidden until the
+  release. At the release, if the content of a file with a draft changed, the
+  tab asks whether to discard the draft, as after an upload that replaced the
+  file (#5482).
 - While a server at rest still has a Worker assigned (6.4), the tab shows the
   release reason in place of that notice, and every write is held: the
   editor's Save and the rollback confirm show disabled with the reason, the
   viewer's Delete and the bulk delete and move are disabled with it as their
   tooltip, and the context menu, the drop zone and the Delete / F2 / paste
-  keys offer no edit. The reads stay: browsing, opening, the downloads, Copy
-  and the history. A draft typed while held is kept for the save once the
-  release frame frees it.
+  keys offer no edit. The downloads, the search, Copy and the history stay. A
+  draft typed while held is kept for the save once the release frame frees it.
 - Every delete, rename or move closes the open file only when it is among the
   targets or inside a target directory, and asks first when the file has
   unsaved changes, as other navigation does: the context menu's delete,
@@ -1537,7 +1543,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   content (#5460).
 - "Move to…" and the bulk move take the destination as a path from the
   server's top-level folder, with or without a leading `/`. A `/` alone is that
-  folder, and both dialogs say so under the field (#5462).
+  folder, and both dialogs say so under the field (#5462). An item already in
+  the destination stays there and is not reported as moved, and the open file
+  stays open (#5484).
 - Every dialog acts on what it was opened for. A delete, rename or move holds
   its paths from the click or key that opened it, the selection's included,
   and New folder and an upload's overwrite prompt hold their folder, so a
