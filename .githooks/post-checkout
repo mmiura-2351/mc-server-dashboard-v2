@@ -21,7 +21,8 @@
 #
 # In-operation guard: git rebase, bisect, cherry-pick, and merge all invoke
 # post-checkout internally. Auto-restoring during these operations would corrupt
-# them. The hook exits silently when any of their marker files/dirs are present.
+# them. The hook exits silently when any of their marker files/dirs are present,
+# or when HEAD's reflog says that a rebase made this checkout.
 #
 # Args (git post-checkout): $1 prev HEAD, $2 new HEAD, $3 flag (1 = branch
 # checkout, 0 = file checkout).
@@ -48,6 +49,14 @@ if [ -d "$gitdir/rebase-merge" ] || [ -d "$gitdir/rebase-apply" ] \
    || [ -f "$gitdir/MERGE_HEAD" ]; then
 	exit 0
 fi
+
+# A rebase with the apply backend checks out its new base before it creates
+# rebase-apply/. git writes the reflog entry of a checkout before it runs this
+# hook, so HEAD's newest entry is this checkout's: "<action> (start): checkout
+# <base>" for a rebase, and "checkout: moving from ..." for a plain checkout.
+case "$(git reflog -1 --format=%gs HEAD 2>/dev/null || true)" in
+	*" (start): checkout "*) exit 0 ;;
+esac
 
 # Colour helpers (only when stderr is a terminal).
 if [ -t 2 ]; then

@@ -1738,6 +1738,8 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.groups.detach": "解除",
   "communitySettings.groups.detached": "サーバーへの適用を解除しました。",
   "communitySettings.groups.attachHeading": "サーバーに適用",
+  "communitySettings.groups.attachNoRead":
+    "このコミュニティのサーバーを表示する権限がありません。",
   "communitySettings.groups.attachEmpty":
     "すべてのコミュニティサーバーに適用済みです。",
   "communitySettings.groups.attach": "適用",
