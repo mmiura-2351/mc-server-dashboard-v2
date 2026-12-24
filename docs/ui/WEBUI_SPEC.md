@@ -2525,8 +2525,11 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   nothing sent to the host, as it does one whose row reads `crashed` and
   records no refusal. "Not
   reachable" also fits a Worker already back on a new session, which the
-  same 503 can name. A host back after the release keeps its instance, and
-  nothing stops it. A second stop while the host is down releases the server
+  same 503 can name. When a host back after the release reports a live instance
+  of the server, the API stops it there while the server is still stopped, but
+  not once it has been started again (`CONFIGURATION.md` Section 5.6, "A Worker
+  that never reconnects"). A second stop while the host is down releases the
+  server
   without a final snapshot, and a start then moves it to another host. While a
   save the host already sent is still being stored, that stop answers
   `409 transition_conflict` instead (#4483), so the message says to stop again
