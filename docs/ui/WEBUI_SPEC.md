@@ -1518,7 +1518,7 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   the hold drops what it kept. A draft over a dropped text is hidden until the
   release. At the release, if the content of a file with a draft changed, the
   tab asks whether to discard the draft, as after an upload that replaced the
-  file (#5482).
+  file (#5482). Save waits for that read (#5485).
 - While a server at rest still has a Worker assigned (6.4), the tab shows the
   release reason in place of that notice, and every write is held: the
   editor's Save and the rollback confirm show disabled with the reason, the
@@ -1539,11 +1539,12 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   that ends goes to the login page unasked (#5463).
 - When an upload, a drop, a paste or "Extract here" replaces the open file, the
   viewer drops the text it held and reads the file again. An extract counts as
-  replacing every file in its folder and below it. A draft stays while the
-  file is read, and if its content changed the tab asks whether to discard the
-  draft: Discard shows the new content, Cancel keeps the draft in the editor,
-  also when the new content is not text, and a Save then writes it over the new
-  content (#5460).
+  replacing every file in its folder and below it, and a drop reads the file
+  again as soon as that file is stored. A draft stays while the file is read,
+  and Save waits for the read. If the content is not the one the draft was
+  written on, the tab asks whether to discard the draft: Discard shows the new
+  content, Cancel keeps the draft in the editor, also when the new content is
+  not text, and a Save then writes it over the new content (#5460, #5485).
 - "Move to…" and the bulk move take the destination as a path from the
   server's top-level folder, with or without a leading `/`. A `/` alone is that
   folder, and both dialogs say so under the field (#5462). An item already in

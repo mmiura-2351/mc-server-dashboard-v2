@@ -6581,9 +6581,8 @@ describe("ServerFilesTab overwrite confirmation", () => {
     );
   });
 
-  it("asks about the draft though the file was read again before the drop ended (#5460)", async () => {
-    const { editor, queryClient } = await openReadme();
-    fireEvent.change(editor, { target: { value: "DRAFT" } });
+  // Drop readme.txt and b.txt, and hold b.txt's upload until `finish`.
+  async function dropTwo() {
     const upload = mockPostFormWithProgress.getMockImplementation();
     let finish = () => {};
     mockPostFormWithProgress
@@ -6604,14 +6603,72 @@ describe("ServerFilesTab overwrite confirmation", () => {
     await waitFor(() =>
       expect(mockPostFormWithProgress).toHaveBeenCalledTimes(2),
     );
-    // As the page does when it becomes visible again.
-    await act(() => queryClient.invalidateQueries({ queryKey: ["files"] }));
-    expect(screen.queryByText(t("files.unsaved.title"))).toBeNull();
-    await act(async () => finish());
+    return () => act(async () => finish());
+  }
+
+  it("asks about the draft as its file lands, with the drop still running (#5485)", async () => {
+    const { editor } = await openReadme();
+    fireEvent.change(editor, { target: { value: "DRAFT" } });
+    await dropTwo();
 
     expect(
       await screen.findByText(t("files.unsaved.title")),
     ).toBeInTheDocument();
+  });
+
+  it("does not ask about a draft written on the dropped content (#5485)", async () => {
+    const { queryClient } = await openReadme();
+    const finish = await dropTwo();
+    // As the page does when it becomes visible again.
+    await act(() => queryClient.invalidateQueries({ queryKey: ["files"] }));
+    await waitFor(() =>
+      expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue("new"),
+    );
+    fireEvent.change(screen.getByLabelText(t("files.editorLabel")), {
+      target: { value: "DRAFT" },
+    });
+    await finish();
+
+    await screen.findByText(t("files.bulk.upload.done", { done: 2 }));
+    expect(screen.queryByText(t("files.unsaved.title"))).toBeNull();
+  });
+
+  it("does not ask about a draft of a file first read during an extract that left it alone (#5485)", async () => {
+    let finish = () => {};
+    routeGet({
+      detail: server(),
+      list: listing([
+        { name: "readme.txt", kind: "file" },
+        { name: "a.zip", kind: "file" },
+      ]),
+      content: { path: "readme.txt", content_base64: encodeUtf8Base64("old") },
+    });
+    mockDownload.fetchFileBlob.mockResolvedValue(new Blob(["zip"]));
+    mockPostFormWithProgress.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    renderPage();
+    await openFiles();
+    await screen.findByRole("checkbox", { name: "a.zip" });
+    menuItem("a.zip", "files.contextMenu.extractHere");
+    await waitFor(() => expect(mockPostFormWithProgress).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByText(/readme\.txt/));
+    fireEvent.change(await screen.findByLabelText(t("files.editorLabel")), {
+      target: { value: "DRAFT" },
+    });
+    await act(async () => finish());
+
+    await screen.findByText(t("files.uploaded"));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: t("files.save") }),
+      ).toBeEnabled(),
+    );
+    expect(screen.queryByText(t("files.unsaved.title"))).toBeNull();
   });
 
   it("keeps the draft in the editor on Cancel when the new content is not text (#5460)", async () => {
@@ -7822,12 +7879,19 @@ describe("ServerFilesTab reads while a stop holds the server (#5482)", () => {
   const HELD = { assigned_worker_id: "worker-a" };
 
   // The page of a server in the state `from`. `content` is what the API answers
-  // for each file, and `reads` counts the reads of files and folders.
+  // for each file, once `wait` settles, and `reads` counts the reads of files
+  // and folders.
   function renderIn(from: Record<string, unknown>) {
-    const api = { detail: server(from), content: "before", reads: 0 };
-    mockApi.get.mockImplementation((path: string) => {
-      if (!path.includes("/files?path=")) return Promise.resolve(api.detail);
+    const api = {
+      detail: server(from),
+      content: "before",
+      reads: 0,
+      wait: Promise.resolve(),
+    };
+    mockApi.get.mockImplementation(async (path: string) => {
+      if (!path.includes("/files?path=")) return api.detail;
       api.reads++;
+      await api.wait;
       return Promise.resolve(
         path.includes("list=")
           ? listing([
@@ -7937,6 +8001,29 @@ describe("ServerFilesTab reads while a stop holds the server (#5482)", () => {
       crash_reason: "forge_install_failed",
     });
     expect(screen.getByText("before")).toBeInTheDocument();
+  });
+
+  it("holds Save at the release until the file is read again (#5485)", async () => {
+    const { api, enter } = renderIn(RUNNING);
+    await openFiles();
+    await openRow("a.txt");
+    fireEvent.change(await editor(), { target: { value: "DRAFT" } });
+    await enter(HELD);
+
+    let answer = () => {};
+    api.content = "after";
+    api.wait = new Promise((resolve) => {
+      answer = resolve;
+    });
+    await enter({});
+    const save = screen.getByRole("button", { name: t("files.save") });
+    expect(screen.queryByText(t("common.serverAssigned"))).toBeNull();
+    expect(save).toBeDisabled();
+
+    await act(async () => answer());
+    await screen.findByText(t("files.unsaved.title"));
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    expect(save).toBeEnabled();
   });
 
   it("asks at the release before a draft of older text can be saved", async () => {
