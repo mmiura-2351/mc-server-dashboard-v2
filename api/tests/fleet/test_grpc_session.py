@@ -242,56 +242,30 @@ def _auth(credential: str | None) -> list[tuple[str, str]]:
     return [("authorization", f"Bearer {credential}")]
 
 
-# Connection-level statuses that mean "the transport went away", not "the
-# server made a per-call decision". Under full-suite load a channel can emit a
-# GOAWAY (surfacing as INTERNAL/UNAVAILABLE) before the per-call abort's
-# trailing status is read, masking the real rejection code.
-_GOAWAY_CODES = frozenset({grpc.StatusCode.INTERNAL, grpc.StatusCode.UNAVAILABLE})
+async def _rejection_code(call: aio.StreamStreamCall) -> grpc.StatusCode:
+    """Return the status that the server rejects ``call`` with.
 
-
-async def _drive_terminal_code(
-    call: aio.StreamStreamCall, message: pb.WorkerMessage | None = None
-) -> grpc.StatusCode:
-    """Drive a rejected ``Session`` to its terminal status, race-free.
-
-    The server aborts the stream (e.g. UNAUTHENTICATED) immediately on connect,
-    so the abort may surface on the client's ``write`` or on its ``read``
-    depending on timing — asserting on either one alone is flaky. The
-    authoritative trailing status is always available via ``call.code()`` once
-    the call terminates, so we let the abort land wherever it does and read the
-    final code from the call object. ``code()`` is bounded by a timeout so an
-    auth-bypass regression that wrongly accepts the session fails fast instead
-    of hanging the suite.
+    Bounded, so that a session wrongly let in fails the test early.
     """
 
-    with contextlib.suppress(aio.AioRpcError):
-        await call.write(message if message is not None else _register_message())
-    with contextlib.suppress(aio.AioRpcError):
-        await call.read()
-    return await asyncio.wait_for(call.code(), timeout=5)
+    with pytest.raises(aio.AioRpcError) as exc:
+        await asyncio.wait_for(call.read(), timeout=5)
+    return exc.value.code()
 
 
-async def _terminal_code(
-    harness: _Harness,
-    metadata: list[tuple[str, str]],
-    message: pb.WorkerMessage | None = None,
+async def _credential_rejection_code(
+    harness: _Harness, metadata: list[tuple[str, str]]
 ) -> grpc.StatusCode:
-    """Return the terminal status of a rejected ``Session``, GOAWAY-tolerant.
+    """Return the status that ends a ``Session`` opened with ``metadata``.
 
-    The server's per-call abort is authoritative, but a connection-level GOAWAY
-    can race it and surface as INTERNAL/UNAVAILABLE instead. That
-    is a transport artifact, not the rejection: retry once on a *fresh* channel,
-    which cannot inherit the prior connection's teardown. One retry is enough —
-    two independent GOAWAYs back-to-back would itself be a real bug worth a
-    failure.
+    The server checks the credential before it reads a message, so this sends
+    none. A write that loses the race with the server's abort makes grpc.aio's
+    client end the call with an INTERNAL of its own ("Internal error from
+    Core"), and the status the server sent is lost.
     """
 
     stub = await harness.new_stub()
-    code = await _drive_terminal_code(stub.Session(metadata=metadata), message)
-    if code in _GOAWAY_CODES:
-        stub = await harness.new_stub()
-        code = await _drive_terminal_code(stub.Session(metadata=metadata), message)
-    return code
+    return await _rejection_code(stub.Session(metadata=metadata))
 
 
 async def test_register_returns_ack(harness: _Harness) -> None:
@@ -332,7 +306,7 @@ async def test_register_records_held_servers(harness: _Harness) -> None:
 async def test_missing_credential_is_rejected(harness: _Harness) -> None:
     await harness.start()
 
-    code = await _terminal_code(harness, _auth(None))
+    code = await _credential_rejection_code(harness, _auth(None))
 
     assert code == grpc.StatusCode.UNAUTHENTICATED
     assert harness.registry.list_workers() == []
@@ -341,7 +315,7 @@ async def test_missing_credential_is_rejected(harness: _Harness) -> None:
 async def test_wrong_credential_is_rejected(harness: _Harness) -> None:
     await harness.start()
 
-    code = await _terminal_code(harness, _auth("wrong"))
+    code = await _credential_rejection_code(harness, _auth("wrong"))
 
     assert code == grpc.StatusCode.UNAUTHENTICATED
 
@@ -358,7 +332,7 @@ async def test_unencodable_configured_credential_rejects_every_session() -> None
     try:
         await h.start()
 
-        code = await _terminal_code(h, _auth(_CREDENTIAL))
+        code = await _credential_rejection_code(h, _auth(_CREDENTIAL))
 
         assert code == grpc.StatusCode.UNAUTHENTICATED
         assert h.registry.list_workers() == []
@@ -419,11 +393,11 @@ async def test_non_ascii_presented_credential_is_rejected() -> None:
 
 
 async def test_non_register_first_message_is_rejected(harness: _Harness) -> None:
-    await harness.start()
+    stub = await harness.start()
+    call = stub.Session(metadata=_auth(_CREDENTIAL))
+    await call.write(_heartbeat_message())
 
-    code = await _terminal_code(
-        harness, _auth(_CREDENTIAL), message=_heartbeat_message()
-    )
+    code = await _rejection_code(call)
 
     assert code == grpc.StatusCode.FAILED_PRECONDITION
 
