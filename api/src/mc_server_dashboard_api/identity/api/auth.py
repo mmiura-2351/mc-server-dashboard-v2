@@ -135,7 +135,7 @@ class TokenResponse(BaseModel):
 
 
 class AccessTokenResponse(BaseModel):
-    """Access-token-only response — used by login (#636) and session restore (#512).
+    """Access-token-only response, used by login and session restore.
 
     No ``refresh_token``: login delivers it via the httpOnly cookie; restore
     does not rotate, so there is no new refresh secret to hand back.

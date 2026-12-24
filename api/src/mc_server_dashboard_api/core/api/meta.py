@@ -26,7 +26,7 @@ router = APIRouter(route_class=RequestBodyLimitRoute)
 
 
 class MetaResponse(BaseModel):
-    """Deployment facts the Web UI reads before a server exists (issue #1002)."""
+    """Deployment facts the Web UI reads before a server exists."""
 
     relay_enabled: bool
     # Relay enabled AND the Bedrock capability flag. When true, installing Geyser on
