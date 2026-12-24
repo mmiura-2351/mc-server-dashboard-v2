@@ -3798,10 +3798,10 @@ export interface components {
     schemas: {
         /**
          * AccessTokenResponse
-         * @description Access-token-only response, used by login and session restore.
+         * @description Access-token-only response: login, session restore, and a refresh by cookie.
          *
-         *     No ``refresh_token``: login delivers it via the httpOnly cookie; restore
-         *     does not rotate, so there is no new refresh secret to hand back.
+         *     No ``refresh_token``: login and a refresh by cookie deliver it via the httpOnly
+         *     cookie; restore does not rotate, so there is no new refresh secret to hand back.
          */
         AccessTokenResponse: {
             /** Access Token */
@@ -6480,7 +6480,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TokenResponse"];
+                    "application/json": components["schemas"]["TokenResponse"] | components["schemas"]["AccessTokenResponse"];
                 };
             };
             /** @description Validation Error */

@@ -65,7 +65,7 @@ needs only membership.
 | POST | `/users` | Register (username, email, password). Public. |
 | POST | `/auth/login` | username + password → `{access_token, token_type}` (bearer); refresh token via cookie only. |
 | POST | `/auth/session` | refresh cookie → `{access_token}` only; non-rotating bootstrap (7.1). |
-| POST | `/auth/refresh` | refresh token → new pair (rotates). |
+| POST | `/auth/refresh` | refresh token → new access token (rotates). The cookie's successor comes back in the cookie only; a token sent in the body gets its successor in the body (AUTH_API.md Section 3). |
 | POST | `/auth/logout` | invalidates the refresh token. |
 | GET / PATCH / DELETE | `/users/me` | Profile read / update (username, email) / account deletion. |
 | PUT | `/users/me/password` | Change password (current + new). |
