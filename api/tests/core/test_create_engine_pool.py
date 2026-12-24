@@ -1,7 +1,7 @@
 """Unit tests: create_engine forwards pool_size / max_overflow / pool_timeout.
 
-These tests use unittest.mock to intercept ``create_async_engine`` so no real
-database is needed and the inner loop stays fast (TESTING.md Section 4/5).
+``create_async_engine`` is intercepted, so no real database is needed (TESTING.md
+Section 4/5).
 """
 
 from __future__ import annotations
@@ -36,7 +36,6 @@ def test_create_engine_forwards_max_overflow() -> None:
 
 
 def test_create_engine_forwards_pool_timeout() -> None:
-    # The wait for a free connection.
     with patch(
         "mc_server_dashboard_api.core.adapters.database.create_async_engine",
         wraps=create_async_engine,
@@ -47,8 +46,8 @@ def test_create_engine_forwards_pool_timeout() -> None:
 
 
 def test_create_engine_uses_defaults_when_not_supplied() -> None:
-    # When neither keyword is passed the SQLAlchemy defaults (5 / 10) apply;
-    # the important thing is that our wrapper does not override them with None.
+    # The SQLAlchemy defaults (5 / 10) apply; the wrapper must not override them with
+    # None.
     with patch(
         "mc_server_dashboard_api.core.adapters.database.create_async_engine",
         wraps=create_async_engine,
@@ -63,9 +62,8 @@ def test_create_engine_uses_defaults_when_not_supplied() -> None:
 def test_the_pool_logs_under_sqlalchemys_namespace(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # The engines' pool subclass logs as the stock pool does, so
-    # its INFO lines stay under SQLAlchemy's quiet logger rather than the app's.
-    # Disposing of a pool logs at INFO.
+    # The engines' pool subclass logs as the stock pool does, so its INFO lines, a
+    # dispose among them, stay under SQLAlchemy's quiet logger rather than the app's.
     engine = create_engine("postgresql+asyncpg://u:p@h/db")
 
     with caplog.at_level(logging.INFO):

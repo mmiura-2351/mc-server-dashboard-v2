@@ -1,4 +1,4 @@
-"""What a store outage leaves behind a use case, and what a repeat then does (#3233).
+"""What a store outage leaves behind a use case, and what a repeat then does.
 
 The seam-level aftermath is pinned in ``test_file_store_storage_unavailable.py``.
 These tests add the half a route's status depends on that the seam cannot show:
@@ -11,21 +11,18 @@ injected at a chosen call); only the database is a fake.
   ``storage_unavailable``: file write / upload / archive extract, a start's EULA
   read and ``accept_eula`` write, a resource pack assign's properties read and an
   unassign's read and write, and every plugin route (below).
-- Where it does not — the mutation already landed — the repeat answers a 404 or
-  a 409 that shows what stands, and the route answers 503 too (issue #3317):
-  file delete and rename.
+- Where it does not, because the mutation already landed, the repeat answers a 404 or
+  a 409 that shows what stands, and the route answers 503 too: file delete and rename.
 - A plugin change's working-set step follows its commit. The working set is
-  read back: a step that landed keeps the row and succeeds (issue #4231); one
-  that did not, or whose read-back fails too, takes the row back out (issue
-  #4001), so a repeat converges. An update's delete of its old file is taken
-  back the same way (issue #4472). A removal deletes its jar before its row and
-  reads the delete back too (issue #3317).
+  read back: a step that landed keeps the row and succeeds; one that did not, or
+  whose read-back fails too, takes the row back out, so a repeat converges. An
+  update's delete of its old file is taken back the same way. A removal deletes its
+  jar before its row and reads the delete back too.
 - A group attach or detach writes the server's player file after its commit,
   and that write is best-effort: the change succeeds, and the server's next
-  start writes the file it owes (issue #3317).
+  start writes the file it owes.
 - A snapshot commit that published and then answered an outage left its world
-  at an advanced generation, so the next scheduled backup archives it (issue
-  #4495).
+  at an advanced generation, so the next scheduled backup archives it.
 """
 
 from __future__ import annotations
@@ -152,15 +149,14 @@ _PROPERTIES = b"motd=hi\nresource-pack=url\nresource-pack-sha1=sha\n"
 
 def _pointer_rewrite(op: str, key: str) -> bool:
     """The last step of an in-place edit, after its mutation has landed: the
-    pointer rewrite. The generation was bumped before the mutation (#3279)."""
+    pointer rewrite. The generation was bumped before the mutation."""
 
     return op == "put_object" and key.endswith("/current.json")
 
 
 def _working_set_put(name: str) -> Any:
     """The step that replaces ``name`` in the live working set: one PUT of its
-    bytes, or the multipart upload of a file such as an upload's spool (issue
-    #3365)."""
+    bytes, or the multipart upload of a file such as an upload's spool."""
 
     return lambda op, key: (
         op in ("put_object", "upload_multipart")
@@ -222,9 +218,6 @@ def _zip(members: dict[str, bytes]) -> bytes:
         for name, content in members.items():
             archive.writestr(name, content)
     return buffer.getvalue()
-
-
-# --- file routes -----------------------------------------------------------
 
 
 async def test_archive_extract_interrupted_partway_is_finished_by_a_repeat() -> None:
@@ -300,9 +293,6 @@ async def test_rename_interrupted_after_its_copy_answers_a_repeat_conflict() -> 
         await rename(**rig.scope, from_path="notes.txt", to_path="renamed.txt")
 
 
-# --- start -----------------------------------------------------------------
-
-
 def _start(rig: _Rig, control_plane: FakeControlPlane) -> StartServer:
     return StartServer(
         uow=rig.uow,
@@ -354,9 +344,6 @@ async def test_start_whose_eula_write_hits_an_outage_is_finished_by_a_repeat() -
 
     assert await rig.read("eula.txt") == b"eula=true\n"
     assert control_plane.dispatched[-1] == ("start", worker, rig.server.id)
-
-
-# --- resource pack assignment ----------------------------------------------
 
 
 def _seed_pack(rig: _Rig) -> ResourcePack:
@@ -453,9 +440,6 @@ async def test_unassign_whose_write_hits_an_outage_is_finished_by_a_repeat() -> 
     assert b"resource-pack=url" not in await rig.read("server.properties")
 
 
-# --- plugins ---------------------------------------------------------------
-
-
 def _install(rig: _Rig) -> InstallPlugin:
     return InstallPlugin(
         uow=rig.uow, file_store=rig.files, cache=rig.cache, clock=FakeClock(_NOW)
@@ -494,8 +478,8 @@ async def test_install_whose_cache_ingest_hits_an_outage_is_finished_by_a_repeat
 
 async def test_install_whose_working_set_write_hits_an_outage_can_be_repeated() -> None:
     """The jar is written after the row commits, and the failed write takes the
-    row back out (issue #4001), so no row is left without its jar and the repeat
-    installs normally."""
+    row back out, so no row is left without its jar and the repeat installs
+    normally."""
 
     rig = _Rig(server_type=ServerType.FABRIC)
     await rig.seed({"eula.txt": b"eula=true\n"})
@@ -530,10 +514,10 @@ def _jar_delete(op: str, key: str) -> bool:
 async def test_remove_whose_working_set_delete_hits_an_outage_converges(
     fault: tuple[str, Any], landed: bool
 ) -> None:
-    """The jar is deleted before the row (the owner's decision on #3317), and an
-    outage there is read back. A delete that landed finishes the removal. One
-    that did not, or whose read-back fails too, leaves the row, and the jar
-    unless the delete landed, and the repeat removes both."""
+    """The jar is deleted before the row, and an outage there is read back. A delete
+    that landed finishes the removal. One that did not, or whose read-back fails too,
+    leaves the row, and the jar unless the delete landed, and the repeat removes
+    both."""
 
     rig = _Rig(server_type=ServerType.FABRIC)
     await rig.seed({"eula.txt": b"eula=true\n"})
@@ -556,8 +540,6 @@ async def test_remove_whose_working_set_delete_hits_an_outage_converges(
     assert await rig.uow.plugins.list_for_server(rig.server.id) == []
     assert not await rig.files.path_exists(**rig.scope, rel_path=plugin.rel_path)
 
-
-# --- a plugin change the store applied before it answered (issue #4231) -----
 
 _JAR = b"jar-bytes"
 _V1 = b"jar-v1"
@@ -740,7 +722,7 @@ async def test_a_plugin_change_whose_store_step_answers_an_outage_leaves_row_and
 
 
 class _AccessDenied(ClientError):  # type: ignore[misc]  # botocore is untyped
-    """A 403 ``AccessDenied``, which the object client lets through raw (#4817)."""
+    """A 403 ``AccessDenied``, which the object client lets through raw."""
 
     def __init__(self, message: str) -> None:
         super().__init__(
@@ -760,10 +742,10 @@ async def test_a_toggle_whose_old_name_delete_is_refused_leaves_row_and_files_ag
     enable: bool, answered: bool
 ) -> None:
     """The store refuses every delete with a standing 403 and allows writes, so
-    the rename copies the jar to its new name and keeps the old one (issue
-    #4817). The refusal is read back as an outage is. An enable put the jar at
-    the clean name the server loads, so it stands. A disable left it there, so
-    the row goes back to enabled and the refusal goes on to the route."""
+    the rename copies the jar to its new name and keeps the old one. The refusal is
+    read back as an outage is. An enable put the jar at the clean name the server
+    loads, so it stands. A disable left it there, so the row goes back to enabled and
+    the refusal goes on to the route."""
 
     rig = _Rig(server_type=ServerType.FABRIC)
     await rig.seed({"eula.txt": b"eula=true\n"})
@@ -821,11 +803,10 @@ async def test_a_landed_step_whose_read_back_also_fails_is_taken_back_and_repeat
 async def test_an_update_whose_old_jar_delete_fails_is_taken_back_and_finished_by_a_repeat(  # noqa: E501
     put_answer_lost: bool,
 ) -> None:
-    """An update to a new file name writes the new jar, then deletes the old
-    one (issue #4472). The store refuses that delete, after a write that was
-    answered or whose answer was lost after it landed. The row goes back to
-    the old version, so the repeat sees a file to replace and an old one to
-    delete, and finishes the update."""
+    """An update to a new file name writes the new jar, then deletes the old one.
+    The store refuses that delete, after a write that was answered or whose answer was
+    lost after it landed. The row goes back to the old version, so the repeat sees a
+    file to replace and an old one to delete, and finishes the update."""
 
     rig = _Rig(server_type=ServerType.FABRIC)
     await rig.seed({"eula.txt": b"eula=true\n"})
@@ -848,9 +829,6 @@ async def test_an_update_whose_old_jar_delete_fails_is_taken_back_and_finished_b
 
     assert await rows() == [("mods/mod-2.jar", _sha256(_V2))]
     assert await _mods(rig) == {"mod-2.jar": _V2}
-
-
-# --- group attach / detach (issue #3317) ------------------------------------
 
 
 async def _op_uuids(rig: _Rig) -> list[str] | None:
@@ -903,8 +881,6 @@ async def test_group_change_whose_file_write_hits_an_outage_stands_and_starts_sy
     assert await _op_uuids(rig) == ([str(alice.uuid)] if attached else [])
 
 
-# --- a write a repeat finds already done (issue #3279) ----------------------
-#
 # These callers write a file only when it does not already say what they need,
 # so after a write that failed late nothing writes the file again. Only the
 # generation that write bumped before it landed tells the Worker still holding
@@ -997,9 +973,6 @@ async def test_a_port_change_left_by_a_late_failure_is_hydrated_at_start() -> No
     assert ("hydrate", worker, rig.server.id) in control_plane.dispatched
 
 
-# --- a snapshot commit that published and answered an outage (issue #4495) --
-
-
 async def _commit(rig: _Rig, level: bytes) -> None:
     scope = (StorageCommunityId(_COMMUNITY.value), StorageServerId(rig.server.id.value))
     handle = await rig.storage.begin_snapshot(*scope)
@@ -1036,11 +1009,8 @@ async def test_a_commit_whose_flip_answer_is_lost_is_archived_by_the_next_backup
     assert (first.generation, second.generation) == (1, 2)
 
 
-# --- the same writes with the file's version ring full ----------------------
-
 # The adapter's default retention. A full ring evicts its oldest entry once each
-# further edit that captured a version has landed (issue #4475), re-examined here
-# for each write whose route answers 503.
+# further edit that captured a version has landed.
 _RING = 10
 
 
@@ -1117,9 +1087,6 @@ async def test_start_eula_write_over_a_full_ring_is_still_finished_by_a_repeat()
 
     assert await rig.read("eula.txt") == b"eula=true\n"
     assert control_plane.dispatched[-1] == ("start", worker, rig.server.id)
-
-
-# --- a closed client-mods download holds nothing (issue #3234) --------------
 
 
 async def _client_modpack(rig: _Rig) -> Any:

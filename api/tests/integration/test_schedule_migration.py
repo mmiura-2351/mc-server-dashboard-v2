@@ -1,4 +1,4 @@
-"""Data-bearing schedule migration scenarios (issue #1835).
+"""Data-bearing schedule migration scenarios.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5). Exercises the action / outcome CHECK

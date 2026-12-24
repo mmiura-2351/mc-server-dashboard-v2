@@ -1,4 +1,4 @@
-"""Upload display names, sent the way an attacker can send them (issues #3922, #3957).
+"""Upload display names, sent the way an attacker can send them.
 
 Every multipart upload that takes a ``display_name`` form field (the
 resource-pack upload and the plugin upload) is tested against the same shapes,
@@ -23,13 +23,13 @@ def refused_display_names() -> list[object]:
         # stored; a declared charset decodes one.
         pytest.param(b"a+2AA-b", "utf-7", id="lone-surrogate"),
         # The line and paragraph separators (Unicode ``Zl`` and ``Zp``) break the
-        # line the name is shown on, as a control character does (issue #3988).
+        # line the name is shown on, as a control character does.
         pytest.param("a\u2028b".encode(), None, id="u+2028"),
         pytest.param("a\u2029b".encode(), None, id="u+2029"),
         pytest.param(b"   ", None, id="blank"),
         # A name with no character outside the format characters (Unicode
         # ``Cf``) and the spaces and separators (``Zs``, ``Zl``, ``Zp``) renders
-        # as empty, so it is refused as a blank one is (issue #4002).
+        # as empty, so it is refused as a blank one is.
         pytest.param("\u200b".encode(), None, id="u+200b"),
         pytest.param("\u200b\u3000\ufeff".encode(), None, id="cf-and-zs"),
         pytest.param(("x" * 201).encode(), None, id="201-characters"),
@@ -47,7 +47,7 @@ def accepted_display_names() -> list[object]:
             "\U0001f468\u200d\U0001f469 a\u202eb",
             id="zwj-and-bidi",
         ),
-        # A format character inside a name stays (issue #4002).
+        # A format character inside a name stays.
         pytest.param(
             "\U0001f468\u200d\U0001f469",
             "\U0001f468\u200d\U0001f469",

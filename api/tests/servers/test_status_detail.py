@@ -1,4 +1,4 @@
-"""The bound on a Worker report's free-text ``detail`` (issue #3281).
+"""The bound on a Worker report's free-text ``detail``.
 
 The last crash's detail is persisted with the observed state, so the text a
 Worker sends is bounded before it reaches the column or the live frame: at most

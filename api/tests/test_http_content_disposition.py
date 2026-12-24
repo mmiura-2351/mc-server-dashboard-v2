@@ -1,9 +1,9 @@
-"""The shared attachment ``Content-Disposition`` builder (issue #2357).
+"""The shared attachment ``Content-Disposition`` builder.
 
 The names reaching this helper are attacker-influenced (a server name, an
 uploaded resource-pack name, a working-set path segment), and each hostile shape
-has a different failure mode -- header injection, a 500 on encoding, a saved file
-escaping the download directory -- so every one is pinned here.
+has a different failure mode: header injection, a 500 on encoding, a saved file
+escaping the download directory.
 """
 
 from __future__ import annotations

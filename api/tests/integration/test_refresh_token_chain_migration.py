@@ -1,4 +1,4 @@
-"""Round-trip for the 0040 ``refresh_token.chain_id`` migration (issue #3249).
+"""Round-trip for the 0040 ``refresh_token.chain_id`` migration.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5). Verifies that:

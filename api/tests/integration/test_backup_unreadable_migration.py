@@ -1,16 +1,16 @@
-"""Round-trip for the 0038 backup ``unreadable`` health migration (issue #2374).
+"""Round-trip for the 0038 backup ``unreadable`` health migration.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5). Verifies that:
 
-- the widened ``ck_backup_health`` admits ``unreadable`` at head and still rejects
-  a value outside the enum;
-- upgrade leaves existing ``quarantined`` rows exactly as they are (owner decision:
-  the next integrity sweep re-classifies them; rewriting them to ``unknown`` would
-  make known-damaged backups look unexamined);
-- downgrade remaps ``unreadable`` rows to ``quarantined`` — the verdict the sweep
-  recorded for the same finding before this change — so the re-narrowed CHECK
-  never rejects data that was valid at head.
+- after the upgrade ``ck_backup_health`` admits ``unreadable`` and still rejects a value
+  outside the enum;
+- upgrade leaves existing ``quarantined`` rows exactly as they are: the next integrity
+  sweep re-classifies them, and rewriting them to ``unknown`` would make known-damaged
+  backups look unexamined;
+- downgrade remaps ``unreadable`` rows to ``quarantined``, the state that covers the
+  same finding at 0037, so the re-narrowed CHECK never rejects data that was valid
+  before it.
 """
 
 from __future__ import annotations

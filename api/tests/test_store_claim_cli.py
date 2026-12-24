@@ -1,4 +1,4 @@
-"""The operator's claim of the store (STORAGE.md Section 4.3, issue #3886).
+"""The operator's claim of the store (STORAGE.md Section 4.3).
 
 At startup the API leaves an unmarked store that already holds objects unclaimed
 when no row of its database names a stored object. The command claims such a
@@ -45,7 +45,7 @@ from tests.core.fakes import (
 )
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 
-# ``main`` installs the app's log handler (issue #3942); take it off afterwards.
+# ``main`` installs the app's log handler; take it off afterwards.
 pytestmark = pytest.mark.usefixtures("app_log_handler_restored")
 
 _OURS = uuid.UUID("00000000-0000-4000-8000-000000000001")
@@ -167,7 +167,7 @@ def _unmigrated() -> sqlalchemy.exc.ProgrammingError:
             id="refused",
         ),
         # A server that refuses the connect: the DBAPIError's own message runs
-        # over 2 lines, so the line is the driver's reason (issue #3994).
+        # over 2 lines, so the line is the driver's reason.
         pytest.param(
             server_error(
                 asyncpg.InvalidCatalogNameError('database "mcsd" does not exist')
@@ -263,7 +263,7 @@ def test_a_store_fault_exits_2_without_a_traceback(
             None, "database: Field required (1 error)\n", id="invalid-settings"
         ),
         # A config file that cannot be read or parsed is its error's type and
-        # message (issue #3994): exit 1 would mean a refusal.
+        # message: exit 1 would mean a refusal.
         pytest.param(
             "absent.toml",
             "FileNotFoundError: [Errno 2] No such file or directory: ",
@@ -314,9 +314,8 @@ def test_a_bad_argument_exits_2_before_the_configuration_is_read(
 def test_the_command_logs_in_the_configured_format(
     store: _Store, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The command logs through the app's handler at the configured ``log.level``
-    and ``log.format`` (issue #3942), so its lines come out escaped, as the API's
-    do (issue #3938)."""
+    """The command logs through the app's handler at the configured ``log.level`` and
+    ``log.format``, so its lines come out escaped, as the API's do."""
 
     monkeypatch.setenv("MCD_API_LOG__LEVEL", "debug")
     monkeypatch.setenv("MCD_API_LOG__FORMAT", "text")
@@ -352,8 +351,8 @@ async def test_the_command_holds_a_database_that_stopped_answering_to_its_bounds
     stalled: Callable[[], AbstractContextManager[str]],
     setting: str,
 ) -> None:
-    # A database that hangs fails the claim at the configured bound (issue
-    # #4042), as an outage, before the store is touched.
+    # A database that hangs fails the claim at the configured bound, as an outage,
+    # before the store is touched.
     monkeypatch.setenv("MCD_API_STORAGE__BACKEND", "fs")
     monkeypatch.setenv("MCD_API_STORAGE__FS__ROOT", str(tmp_path))
     monkeypatch.setenv(f"MCD_API_DATABASE__{setting.upper()}", "0.2")
@@ -369,7 +368,7 @@ async def test_the_command_holds_a_database_that_stopped_answering_to_its_bounds
 async def test_the_command_bounds_its_wait_for_a_free_connection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The configured wait, not SQLAlchemy's 30 s (issue #4051).
+    # The configured wait, not SQLAlchemy's 30 s.
     monkeypatch.setenv("MCD_API_STORAGE__BACKEND", "fs")
     monkeypatch.setenv("MCD_API_STORAGE__FS__ROOT", str(tmp_path))
     monkeypatch.setenv(

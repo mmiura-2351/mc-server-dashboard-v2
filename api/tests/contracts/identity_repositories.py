@@ -1,4 +1,4 @@
-"""Reusable contracts for the identity persistence Ports (#3135)."""
+"""Reusable contracts for the identity persistence Ports."""
 
 from __future__ import annotations
 
@@ -510,11 +510,11 @@ class RefreshTokenRepositoryContract:
     async def test_revoke_by_id_ends_the_whole_session_of_a_replaced_token(
         self, refresh_token_repository_harness: RefreshTokenRepositoryHarness
     ) -> None:
-        # The session id is the chain's: a rotation since the listing replaced
-        # its token, and the session lives on in the successor, which must end
-        # with it (#3254, #4829). Another user's session is a miss and keeps its
-        # tokens. One whose tokens have all expired is a miss too, and its
-        # tokens are revoked for a refresh with an earlier clock to find.
+        # The session id is the chain's: a rotation since the listing replaced its
+        # token, and the session lives on in the successor, which must end with it.
+        # Another user's session is a miss and keeps its tokens. One whose tokens have
+        # all expired is a miss too, and its tokens are revoked for a refresh with an
+        # earlier clock to find.
         harness = refresh_token_repository_harness
         chain = RotationChainId.new()
         earlier = _NOW - dt.timedelta(minutes=5)

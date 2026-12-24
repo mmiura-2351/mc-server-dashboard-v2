@@ -1,4 +1,4 @@
-"""The lifespan shutdown drains the schedule loop (issue #4109).
+"""The lifespan shutdown drains the schedule loop.
 
 These drive the real ``create_app`` lifespan with the control plane on, so the
 schedule loop runs, over a runner whose tick the test holds open: the tick in

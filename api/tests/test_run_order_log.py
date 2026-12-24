@@ -1,6 +1,6 @@
-"""The gate's api run records each test's worker, outcome and duration (#3750).
+"""The gate's api run records each test's worker, outcome and duration.
 
-The gate's pytest output is dots only, so after a flake nothing said which
+The gate's pytest output is dots only, so after a flake nothing there says which
 tests had run before the failing one on the same xdist worker. With
 ``--run-order-log=PATH`` the controller writes one tab-separated line per test,
 ``worker  outcome  duration  nodeid``, as each test finishes; each worker runs

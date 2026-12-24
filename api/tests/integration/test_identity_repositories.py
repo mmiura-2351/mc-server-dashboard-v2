@@ -110,7 +110,7 @@ async def test_lookup_user_by_username_is_case_insensitive(
 
 
 # PostgreSQL lower-cases U+0130 to a bare "i" and a word-final capital sigma to
-# a medial one; Python's str.lower() does neither (#4759).
+# a medial one; Python's str.lower() does neither.
 @pytest.mark.parametrize(
     "username",
     ["İnan", "ΝΙΚΟΣ"],
@@ -187,7 +187,6 @@ async def test_rollback_when_block_not_committed(engine: AsyncEngine) -> None:
 
     async with SqlAlchemyUnitOfWork(factory) as uow:
         await uow.users.add(user)
-        # No commit: leaving the block must roll back.
 
     async with SqlAlchemyUnitOfWork(factory) as uow:
         assert await uow.users.get_by_id(user.id) is None
@@ -205,8 +204,6 @@ async def test_add_refresh_token_and_read_back(engine: AsyncEngine) -> None:
         expires_at=_NOW + dt.timedelta(days=30),
     )
 
-    # The user is created first (registration), then a session token is issued
-    # for it — two separate units of work, as the real use cases will be.
     async with SqlAlchemyUnitOfWork(factory) as uow:
         await uow.users.add(user)
         await uow.commit()
@@ -253,7 +250,7 @@ async def test_revoke_marks_token_revoked(engine: AsyncEngine) -> None:
     assert loaded is not None
     assert loaded.revoked_at == revoked_at
     # The revocation cause round-trips so the reuse grace can distinguish a
-    # rotated predecessor from a family / logout revoke (issue #369).
+    # rotated predecessor from a family / logout revoke.
     assert loaded.revoked_reason == REVOKED_ROTATED
     assert loaded.is_active(now=_NOW + dt.timedelta(hours=2)) is False
 
@@ -299,7 +296,7 @@ async def test_revoke_all_for_user_revokes_only_active_tokens(
         loaded_revoked = await uow.refresh_tokens.get_by_token_hash("revoked")
     assert loaded_active is not None and loaded_active.revoked_at == sweep_at
     # A family revoke stamps the cause so the swept token is never graceable in
-    # the reuse window (issue #369).
+    # the reuse window.
     assert loaded_active.revoked_reason == REVOKED_FAMILY
     # An already-revoked token keeps its original timestamp (only active swept).
     assert loaded_revoked is not None
@@ -309,7 +306,7 @@ async def test_revoke_all_for_user_revokes_only_active_tokens(
 async def test_revoke_all_for_user_restamps_rotated_preserving_revoked_at(
     engine: AsyncEngine,
 ) -> None:
-    """Issue #1960: rotated predecessors are re-stamped to 'family' with COALESCE."""
+    """Rotated predecessors are re-stamped to 'family' with COALESCE."""
     factory = create_session_factory(engine)
     user = _user()
     rotated_at = _NOW - dt.timedelta(seconds=30)
@@ -345,7 +342,7 @@ async def test_revoke_all_for_user_restamps_rotated_preserving_revoked_at(
         await uow.refresh_tokens.add(rotated)
         await uow.refresh_tokens.add(superseded)
         await uow.commit()
-    # Seed revoked state via revoke() — add() does not persist revoked_reason.
+    # Seed revoked state via revoke(): add() does not persist revoked_reason.
     async with SqlAlchemyUnitOfWork(factory) as uow:
         await uow.refresh_tokens.revoke(
             "rotated", revoked_at=rotated_at, reason=REVOKED_ROTATED
@@ -365,7 +362,6 @@ async def test_revoke_all_for_user_restamps_rotated_preserving_revoked_at(
         loaded_rotated = await uow.refresh_tokens.get_by_token_hash("rotated")
         loaded_superseded = await uow.refresh_tokens.get_by_token_hash("superseded")
 
-    # Active token: newly revoked as 'family' at the sweep time.
     assert loaded_active is not None
     assert loaded_active.revoked_at == sweep_at
     assert loaded_active.revoked_reason == REVOKED_FAMILY
@@ -458,7 +454,6 @@ async def test_revoke_by_id_scoped_to_user(engine: AsyncEngine) -> None:
         cross = await uow.refresh_tokens.revoke_by_id(
             bobs.chain_id, alice.id, revoked_at=revoked_at, reason=REVOKED_USER
         )
-        # An unknown id reports a miss.
         unknown = await uow.refresh_tokens.revoke_by_id(
             RotationChainId.new(), alice.id, revoked_at=revoked_at, reason=REVOKED_USER
         )
@@ -513,14 +508,13 @@ async def test_revoke_all_for_user_except_keeps_current(
     assert loaded_other is not None
     assert loaded_other.revoked_at == sweep_at
     assert loaded_other.revoked_reason == REVOKED_USER
-    # Another user's session is never swept.
     assert loaded_bob is not None and loaded_bob.revoked_at is None
 
 
 async def test_revoke_all_for_user_except_restamps_rotated_preserving_revoked_at(
     engine: AsyncEngine,
 ) -> None:
-    """#2172: rotated predecessors re-stamped, COALESCE preserves revoked_at."""
+    """Rotated predecessors are re-stamped; COALESCE preserves revoked_at."""
     factory = create_session_factory(engine)
     alice = _user(username="alice", email="alice@example.com")
     bob = _user(username="bob", email="bob@example.com")
@@ -573,7 +567,7 @@ async def test_revoke_all_for_user_except_restamps_rotated_preserving_revoked_at
         for tok in (kept, active_other, rotated, superseded, bobs):
             await uow.refresh_tokens.add(tok)
         await uow.commit()
-    # Seed revoked state via revoke() — add() does not persist revoked_reason.
+    # Seed revoked state via revoke(): add() does not persist revoked_reason.
     async with SqlAlchemyUnitOfWork(factory) as uow:
         await uow.refresh_tokens.revoke(
             "rotated", revoked_at=rotated_at, reason=REVOKED_ROTATED
@@ -600,10 +594,8 @@ async def test_revoke_all_for_user_except_restamps_rotated_preserving_revoked_at
         loaded_superseded = await uow.refresh_tokens.get_by_token_hash("superseded")
         loaded_bob = await uow.refresh_tokens.get_by_token_hash("bobs")
 
-    # Kept session: untouched.
     assert loaded_kept is not None and loaded_kept.revoked_at is None
 
-    # Active other: newly revoked with the sweep reason and time.
     assert loaded_active is not None
     assert loaded_active.revoked_at == sweep_at
     assert loaded_active.revoked_reason == REVOKED_USER
@@ -618,7 +610,6 @@ async def test_revoke_all_for_user_except_restamps_rotated_preserving_revoked_at
     assert loaded_superseded.revoked_at == rotated_at
     assert loaded_superseded.revoked_reason == REVOKED_SUPERSEDED
 
-    # Other user: untouched.
     assert loaded_bob is not None and loaded_bob.revoked_at is None
 
 
@@ -866,9 +857,8 @@ async def test_count_active_platform_admins_excludes_deactivated(
 async def test_lock_with_active_admins_returns_target_and_active_admin_count(
     engine: AsyncEngine,
 ) -> None:
-    # The locking read (#260, #3239) returns the target whatever its role, and
-    # counts like count_active_platform_admins: only active admins, deactivated
-    # admins excluded. (The lock itself is exercised in
+    # The locking read returns the target whatever its role, and counts like
+    # count_active_platform_admins. (The lock itself is exercised in
     # test_identity_admin_invariant_races.py.)
     factory = create_session_factory(engine)
 
