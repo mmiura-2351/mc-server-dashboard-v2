@@ -16,10 +16,10 @@ import { t } from "../i18n/index.ts";
 import { installMockXhrUpload } from "../test/mockXhrUpload.ts";
 import { renderApp } from "../test/render.tsx";
 
-// Resource packs library page (#1178). Driven through the real router +
-// providers via renderApp; a fetch mock dispatches on URL + method so a single
-// case can stand up bootstrap (/users/me, /communities, permissions) plus the
-// resource pack list, upload, download, and delete.
+// Resource packs library page. Driven through the real router + providers via
+// renderApp; a fetch mock dispatches on URL + method so a single case can stand
+// up bootstrap (/users/me, /communities, permissions) plus the resource pack
+// list, upload, download, and delete.
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -199,8 +199,8 @@ beforeEach(() => {
   fetchMock.mockReset();
   calls = [];
   clearAccessToken();
-  // Uploads go through postFormWithProgress (XHR, #1207); route XHR through the
-  // same fetch dispatcher so the upload hits the mocked POST handler.
+  // Uploads go through postFormWithProgress (XHR); route XHR through the same
+  // fetch dispatcher so the upload hits the mocked POST handler.
   restoreXhr = installMockXhrUpload(fetchMock);
 });
 
@@ -338,7 +338,7 @@ describe("resource packs library", () => {
   });
 
   // Once its body is sent the API stores the pack even if the client goes, so
-  // an abort would only hide it (#5009).
+  // an abort would only hide it.
   it("offers Cancel while the body uploads, not once it is all sent (#5009)", async () => {
     resetUploadProgress();
     signedIn({ uploadHeld: true });
@@ -411,7 +411,7 @@ describe("resource packs library", () => {
 
   it("names the storage outage when an upload answers 503 storage_unavailable", async () => {
     // Nothing was stored and no pack was created, so the upload is worth
-    // sending again — which the generic toast would not say (issue #2458).
+    // sending again — which the generic toast would not say.
     signedIn({ uploadStorageUnavailable: true });
 
     renderApp({ path: "/resource-packs" });
@@ -446,8 +446,8 @@ describe("resource packs library", () => {
   });
 
   it("names the filename when an upload answers 422 invalid_filename", async () => {
-    // The file's name cannot be stored as a pack's (issue #3907): renaming the
-    // file is the remedy, which the generic toast would not say.
+    // The file's name cannot be stored as a pack's: renaming the file is the
+    // remedy, which the generic toast would not say.
     signedIn({ uploadInvalidFilename: true });
 
     renderApp({ path: "/resource-packs" });
@@ -482,8 +482,8 @@ describe("resource packs library", () => {
   });
 
   it("names the display name when an upload answers 422 invalid_display_name", async () => {
-    // A control character or a name over 200 characters (issue #3922): the
-    // remedy is in the name field, which the generic toast would not say.
+    // A control character or a name over 200 characters: the remedy is in the
+    // name field, which the generic toast would not say.
     signedIn({ uploadInvalidDisplayName: true });
 
     renderApp({ path: "/resource-packs" });

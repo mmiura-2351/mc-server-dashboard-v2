@@ -79,8 +79,8 @@ vi.mock("../permissions/ActiveCommunityProvider.tsx", () => ({
 }));
 vi.mock("../permissions/useCan.ts", () => ({ useCan: () => mockCan }));
 
-// Use the real router (incl. useNavigate): switching to the Backups tab now
-// drives the URL hash (#514), so navigate must update the location, not no-op.
+// The real router (incl. useNavigate) is used: switching to the Backups tab
+// drives the URL hash, so navigate must update the location, not no-op.
 
 function server(overrides: Record<string, unknown> = {}) {
   return {
@@ -122,9 +122,8 @@ const STATS = {
 };
 
 // Route api.get by path: server detail, backups list, statistics, schedules.
-// Per-endpoint (never a catch-all reject, #2247/#2359/#2525): `listError` /
-// `statsError` reject only their own endpoint so the others keep resolving —
-// the server detail query must still succeed for the tab to mount.
+// `listError` / `statsError` reject only their own endpoint so the others keep
+// resolving — the server detail query must still succeed for the tab to mount.
 function routeGet(
   opts: {
     srv?: Record<string, unknown>;
@@ -198,7 +197,7 @@ beforeEach(() => {
   mockDownload.downloadFile.mockReset();
   mockCan = () => true;
   // The detail page opens a per-server events socket; without a mock the events
-  // client onDown fires invalidate and refetches mid-test (prior CI flakes).
+  // client onDown fires invalidate and refetches mid-test.
   restoreWs = installMockWebSocket();
 });
 
@@ -215,7 +214,7 @@ describe("ServerBackupsTab stats + table", () => {
     // "1.5 GiB" appears for both the total-size stat and the single row.
     expect((await screen.findAllByText("1.5 GiB")).length).toBe(2);
     expect(screen.getByText("manual")).toBeInTheDocument();
-    // The creator cell carries the full value as a hover title (#519).
+    // The creator cell carries the full value as a hover title.
     expect(screen.getByText("miura").closest("td")).toHaveAttribute(
       "title",
       "miura",
@@ -233,7 +232,7 @@ describe("ServerBackupsTab stats + table", () => {
     });
     await openBackups();
 
-    // The raw ISO no longer leaks: rendered via toLocaleString (no "T", no
+    // The raw ISO does not leak: rendered via toLocaleString (no "T", no
     // microseconds).
     const formatted = new Date(createdAt).toLocaleString();
     expect(await screen.findByText(formatted)).toBeInTheDocument();
@@ -276,9 +275,9 @@ describe("ServerBackupsTab stats + table", () => {
   });
 
   it("renders an unknown-size row and flags the total as partial", async () => {
-    // A legacy NULL-size backup (predates size tracking, #281): the row shows
-    // "unknown" and the total-size stat is flagged as a partial sum so the
-    // figure is not silently misread as full usage (#640).
+    // A legacy NULL-size backup: the row shows "unknown" and the total-size
+    // stat is flagged as a partial sum so the figure is not silently misread as
+    // full usage.
     routeGet({
       backups: [backup(), backup({ id: "b-old", size_bytes: null })],
       stats: { ...STATS, count: 2, unknown_size_count: 1 },
@@ -363,8 +362,8 @@ describe("ServerBackupsTab create / upload / download / delete", () => {
   });
 
   // A stop holds its Worker until the final snapshot settles, and the API
-  // refuses a manual backup until the release (409 server_assigned, #3998):
-  // Create is held, with the reason (#4146).
+  // refuses a manual backup until the release (409 server_assigned): Create is
+  // held, with the reason.
   it("holds Create with the reason while a stopped server is still assigned", async () => {
     routeGet({
       srv: {
@@ -401,8 +400,8 @@ describe("ServerBackupsTab create / upload / download / delete", () => {
   });
 
   // The upload bar is one shared store, so a server import still pending shows
-  // its bar here too. Once its body is sent the API runs the import to its
-  // end, so no surface offers Cancel for it (#4996, #4827).
+  // its bar here too. Once its body is sent the API runs the import to its end,
+  // so no surface offers Cancel for it.
   it("offers no Cancel on a server import's bar once its body is sent (#4996)", async () => {
     resetUploadProgress();
     routeGet();
@@ -428,8 +427,8 @@ describe("ServerBackupsTab create / upload / download / delete", () => {
     act(() => result.current.reset());
   });
 
-  // Once its body is sent the API stores the backup even if the client goes,
-  // so an abort would only hide it (#5009).
+  // Once its body is sent the API stores the backup even if the client goes, so
+  // an abort would only hide it.
   it("offers Cancel while the body uploads, not once it is all sent (#5009)", async () => {
     resetUploadProgress();
     routeGet();
@@ -556,7 +555,7 @@ describe("ServerBackupsTab create / upload / download / delete", () => {
       expect(clicks).toHaveLength(0);
     });
 
-    // The same stale row as a delete's (#4530).
+    // The same stale row as a delete's.
     it("re-reads the list and says so when the backup is gone", async () => {
       routeGet();
       mockApi.post.mockImplementation(() => {
@@ -602,8 +601,8 @@ describe("ServerBackupsTab create / upload / download / delete", () => {
     );
   });
 
-  // A keep-last prune runs after its PUT answers (#4494), so the list can hold
-  // a backup the API no longer has (#4530).
+  // A keep-last prune runs after its PUT answers, so the list can hold a backup
+  // the API no longer has.
   it("re-reads the list and says so when the deleted backup is gone", async () => {
     routeGet();
     mockApi.delete.mockImplementation(() => {
@@ -661,8 +660,8 @@ describe("ServerBackupsTab restore (at-rest-only two-step)", () => {
     );
   });
 
-  // The API takes a restore from any server at rest and released, and a
-  // server that crashed and was then stopped is one (#4546).
+  // The API takes a restore from any server at rest and released, and a server
+  // that crashed and was then stopped is one.
   it.each(["stopped", "crashed"])(
     "restores after typed confirm when %s under a stopped intent",
     async (observed) => {
@@ -749,8 +748,9 @@ describe("ServerBackupsTab restore (at-rest-only two-step)", () => {
     });
     await openBackups();
 
-    // The archive cannot be read back, so there is no override to offer: the
-    // restore action is disabled and says why instead of opening the dialog.
+    // The backup cannot be restored, forced or not, so there is no override to
+    // offer: the restore action is disabled and says why instead of opening the
+    // dialog.
     const restore = await screen.findByRole("button", {
       name: t("backups.restore"),
     });
@@ -820,8 +820,7 @@ describe("ServerBackupsTab restore (at-rest-only two-step)", () => {
   });
 
   // The stop's failures are a stop's, worded as the header and the dashboard
-  // word them, not as a backup's (#4156). A held server's offline stop is
-  // worded apart (#4057).
+  // word them, not as a backup's. A held server's offline stop is worded apart.
   it.each([
     {
       name: "busy",
@@ -897,7 +896,7 @@ describe("ServerBackupsTab restore (at-rest-only two-step)", () => {
   });
 
   // The stop is a lifecycle action, and its toasts name the server as the
-  // dashboard's and the header's do (#3862).
+  // dashboard's and the header's do.
   it("names the server in the toast of a stop from the restore dialog", async () => {
     routeGet({ srv: { observed_state: "running" } });
     mockApi.post.mockResolvedValue(undefined);
@@ -953,7 +952,7 @@ describe("ServerBackupsTab restore (at-rest-only two-step)", () => {
     ).toHaveValue("RESTORE");
   });
 
-  // No retry can restore a backup the API no longer has (#4530).
+  // No retry can restore a backup the API no longer has.
   it("closes the dialog and re-reads the list when the backup is gone", async () => {
     const stopped = {
       observed_state: "stopped",
@@ -987,11 +986,11 @@ describe("ServerBackupsTab restore (at-rest-only two-step)", () => {
     expect(await screen.findByText(t("backups.empty"))).toBeInTheDocument();
   });
 
-  // The API records a backup unreadable as it refuses it, whether the archive
-  // could not be read or is missing (#3230, #4824): no retry can restore it, so
-  // the dialog closes and the list is read again (#4899). One whose
-  // server.properties is past 4 MiB says so in its `detail`, which the toast
-  // shows under a message that blames no storage (#5065).
+  // The API records a backup unreadable as it refuses one whose archive could
+  // not be read or is missing: no retry can restore it, so the dialog closes
+  // and the list is read again. One whose server.properties is past 4 MiB says
+  // so in its `detail`, which the toast shows under a message that blames no
+  // storage.
   it("closes the dialog and re-reads the list when the backup is unreadable", async () => {
     const detail =
       "The backup's server.properties is larger than 4 MiB (4194304 bytes), the largest a server can start with.";
@@ -1043,7 +1042,7 @@ describe("ServerBackupsTab restore (at-rest-only two-step)", () => {
   });
 
   // The API refuses an unverified backup whose world is corrupt and marks it
-  // quarantined, and ?force=true restores it anyway (#4547).
+  // quarantined, and ?force=true restores it anyway.
   it("re-reads the list and offers the forced restore when the backup is corrupt", async () => {
     const stopped = {
       observed_state: "stopped",
@@ -1101,9 +1100,9 @@ describe("ServerBackupsTab restore (at-rest-only two-step)", () => {
   });
 });
 
-// A stop holds its Worker until the final snapshot settles, and the API
-// refuses a restore until the release (409 server_assigned, #3998): the server
-// reads stopped, so the confirm is held, with the reason (#4003).
+// A stop holds its Worker until the final snapshot settles, and the API refuses
+// a restore until the release (409 server_assigned): the server reads stopped,
+// so the confirm is held, with the reason.
 describe("ServerBackupsTab restore of a stopped server its Worker still holds", () => {
   const held = {
     observed_state: "stopped",
@@ -1133,7 +1132,7 @@ describe("ServerBackupsTab restore of a stopped server its Worker still holds", 
     expect(confirm).toHaveAccessibleDescription(t("common.serverAssigned"));
   });
 
-  // A refusal hold has no bound, so the reason names the refusal (#4057).
+  // A refusal hold has no bound, so the reason names the refusal.
   it("names the refusal a held server is held for", async () => {
     routeGet({ srv: { ...held, final_snapshot_refusal: "busy" } });
     const confirm = await openRestoreAndType();
@@ -1175,8 +1174,8 @@ describe("ServerBackupsTab restore of a stopped server its Worker still holds", 
 
 describe("ServerBackupsTab schedule note", () => {
   it("points a backup:schedule holder at the Schedules surface (#1840)", async () => {
-    // The FR-BAK-3 inline cadence field is retired: the tab now only shows a
-    // note pointing at Schedules, and never PATCHes a backup_interval_hours key.
+    // Backup cadence is not a field of this tab: it shows a note pointing at
+    // Schedules, and never PATCHes a backup_interval_hours key.
     routeGet({ srv: { config: { motd: "hi" } } });
     await openBackups();
 
@@ -1261,8 +1260,7 @@ describe("ServerBackupsTab permission gating", () => {
 
   it("names the platform-managed path on a 422 platform_managed_path upload (#2790)", async () => {
     // A member under the root server.properties path is refused before the
-    // archive is stored (issue #2869). Without an arm for the reason the switch
-    // fell through to the generic toast, which says nothing about the member.
+    // archive is stored. The generic toast would say nothing about the member.
     routeGet();
     mockPostFormWithProgress.mockRejectedValue(
       new ApiError(422, { reason: "platform_managed_path" }),
@@ -1278,10 +1276,10 @@ describe("ServerBackupsTab permission gating", () => {
     const toast = await screen.findByText(
       t("backups.error.platformManagedPath"),
     );
-    // The route refuses two member shapes (backups.py `_validate_backup_archive`,
-    // issue #3037): a directory member by its own name, and any file member by
-    // its parent. An archive carrying only `server.properties/foo.txt` has no
-    // directory entry to find, so the message names both and the action.
+    // The API refuses two member shapes: a directory member by its own name,
+    // and any file member by its parent. An archive carrying only
+    // `server.properties/foo.txt` has no directory entry to find, so the
+    // message names both and the action.
     expect(toast.textContent).toMatch(/server\.properties directory/);
     expect(toast.textContent).toMatch(/entry under server\.properties\//);
     expect(toast.textContent).toMatch(/upload again/);
@@ -1291,8 +1289,8 @@ describe("ServerBackupsTab permission gating", () => {
   });
 
   it("shows the API's detail under the invalid-archive message (#3892)", async () => {
-    // The 422 names the refused member in its `detail` (issue #3586), which the
-    // fixed message cannot, so the toast shows the API's own English words.
+    // The 422 names the refused member in its `detail`, which the fixed message
+    // cannot, so the toast shows the API's own English words.
     const detail =
       "unsafe member: 'world//level.dat' has an empty or '.' segment";
     routeGet();
@@ -1419,7 +1417,7 @@ describe("ServerBackupsTab retention editor (#1843)", () => {
 
   it("names Damaged backups in the hint only for a pruning mode", async () => {
     // Keep-all prunes nothing, so its hint must not say when Damaged backups
-    // are kept; keep-last-N and tiered both do (#1864).
+    // are kept; keep-last-N and tiered both do.
     routeGet();
     await openBackups();
 
@@ -1476,9 +1474,9 @@ describe("ServerBackupsTab retention editor (#1843)", () => {
   }
 
   it("refetches only the backups and stats, once each, after a pruning save (#4097)", async () => {
-    // A PUT that prunes deletes rows server-side before responding; the table
-    // and stats must refetch so stale deleted rows don't linger (#1865 review).
-    // The status frame carries the policy, so the server is not read again.
+    // The PUT starts a prune that deletes rows server-side; the table and stats
+    // must refetch so stale deleted rows don't linger. The status frame carries
+    // the policy, so the server is not read again.
     mockApi.put.mockImplementation(() => {
       announce({ keep_last: 1 });
       return Promise.resolve({
@@ -1708,7 +1706,7 @@ describe("ServerBackupsTab keep-all retention warning (#4084)", () => {
     screen.queryByText(t("backups.retention.unboundedWarning"));
   const setBelow = () =>
     screen.queryByText(t("backups.retention.unboundedSetBelow"));
-  // No retention policy, and an enabled backup schedule (#4167).
+  // No retention policy, and an enabled backup schedule.
   const KEEP_ALL = {
     backup_retention: null,
     has_enabled_backup_schedule: true,

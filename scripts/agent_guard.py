@@ -239,6 +239,12 @@ FALLBACK_LABEL = re.compile(
     re.IGNORECASE,
 )
 
+# A backslash and the character after it. FALLBACK_LABEL also searches a command
+# with each backslash-newline removed, which joins two lines into one command as
+# bash does outside comments and single quotes; a backslash before another
+# character escapes it, so ``\\`` before a line break joins nothing.
+ESCAPE = re.compile(r"\\(?:(\n)|.)")
+
 
 def plain_text(command: str) -> str | None:
     """``command`` with each here-document operator and body removed, or None.
@@ -776,9 +782,11 @@ def creates_issue(args: list[str], command: list[int]) -> bool:
     if words[:1] == ["api"]:
         methods, fields, positionals, _ = api_call(args, command[0])
         methods = [method.upper() for method in methods]
-        # gh sends the last method named, and the fields of a GET as query
-        # parameters, so a call that names only GET creates nothing.
-        if methods and all(method == "GET" for method in methods):
+        # gh sends the last method named, or POST when none is named and the call
+        # has fields, and only a POST creates an issue. So a call that names only
+        # other methods creates nothing, whatever its endpoint reads as. A method
+        # the guard cannot read, such as ``$M`` or a substitution, may be POST.
+        if methods and all(method.isalpha() and method != "POST" for method in methods):
             return False
         endpoint = api_path(positionals)
         return endpoint.endswith("/issues") and (bool(fields) or "POST" in methods)
@@ -852,7 +860,10 @@ def decide(
         try:
             calls += gh_invocations(text, backticks=False)
         except ValueError:
-            if FALLBACK_LABEL.search(text):
+            joined = ESCAPE.sub(lambda escape: "" if escape[1] else escape[0], text)
+            # Both texts: bash does not continue a comment, and the join glues
+            # one that ends in a backslash to the call on the next line.
+            if FALLBACK_LABEL.search(text) or FALLBACK_LABEL.search(joined):
                 return LABEL_FORM_REASON
         try:
             calls += gh_invocations(text, backticks=True)
@@ -927,6 +938,10 @@ CASES = [
     ("gh issue edit 12 --add-label 'approved", False, True),
     # The fallback for a quote left open finds the label wherever flags stand.
     ("gh -R o/r issue edit 3 --add-label approved\necho 'x", False, True),
+    # A backslash-newline joins two lines into one command there too.
+    ("gh issue edit 5 \\\n  --add-label approved\necho 'x", False, True),
+    # But not a comment and the line after it.
+    ("# note\\\ngh issue edit 3 --add-label approved\necho 'x", False, True),
     ("gh issue create --title t --label bug,low-priority", True, True),
     ("gh api repos/o/r/issues -f title=t -f body=b", True, True),
     # gh sends the endpoint without its ``#`` fragment.
@@ -1098,6 +1113,9 @@ CASES = [
     ("gh api -X POST repos/o/r/issues -f title=t", False, False),
     ("gh api -X GET repos/o/r/issues", True, False),
     ("gh api -X GET search/issues -f q='repo:o/r is:issue x'", True, False),
+    # Only a POST files an issue, whatever stands in the endpoint.
+    ('gh api -X PATCH "repos/o/r/issues/$(cat n.txt)" -f state=closed', True, False),
+    ('gh api -X POST "repos/o/r/issues/$(cat n.txt)" -f title=t', True, True),
     ("gh api -t --method=POST repos/o/r/issues -ftitle=x", True, True),
     ("gh api repos/o/r/issues -f title=x\r-X\rGET", True, True),
     # gh's flags may stand before and between its command words.

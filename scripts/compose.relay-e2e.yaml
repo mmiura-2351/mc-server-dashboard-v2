@@ -1,24 +1,17 @@
-# Compose override for the relay protocol-level E2E harness (issue #962).
+# Compose override for the relay protocol-level E2E harness.
 #
 # The base compose.yaml has two networks split by trust — `mcsd` (the control
 # plane) and `mcsd-servers` (where the worker attaches the sibling MC containers
-# it creates, so it reaches their RCON by container name; issue #2590). Its third,
-# `tunnel` (issue #4533), is left to the project name here. Since issue
-# #2609 it derives both names from the project name, so the `-p mcsd-relay-e2e`
-# this harness passes would already isolate them; this override keeps naming
-# them explicitly because the harness's own names predate that and are what its
-# diagnostics refer to. Either way the E2E stack is fully isolated from a live
-# stack, and the worker's container-network must name the same network this file
-# gives `servers`.
+# it creates, so it reaches their RCON by container name). It derives both names
+# from the project name; this override names them explicitly instead. Its third,
+# `tunnel`, is left to the project name here. The E2E stack shares no network
+# with a live stack, and the worker's container-network must name the same
+# network this file gives `servers`.
 #
-# Image tags: Docker image tags are daemon-global, so a `--build` under the base
-# compose.yaml's old literal `image: mcsd-*:dev` tags retagged the live deploy's
-# images from whatever branch the harness ran on (issue #1948). This override
-# gave every built service a :relay-e2e tag instead. Since issue #3297 the base
-# file derives those names from the project name too, so `-p mcsd-relay-e2e`
-# alone would render `mcsd-relay-e2e-*:dev`; the :relay-e2e tags stay because
-# run_relay_e2e.sh removes them by name, and its MCD_RELAY_E2E_NO_BUILD path
-# expects them pre-built under these names.
+# Image tags: Docker image tags are daemon-global, so this override gives every
+# built service a :relay-e2e tag that no live deploy uses. run_relay_e2e.sh
+# removes the tags by name, and its MCD_RELAY_E2E_NO_BUILD path expects the
+# images pre-built under them.
 #
 # Port remapping: the base compose.yaml hard-codes 25565:25565 and 25665:25665 for
 # the relay service. This override replaces those bindings with parameterized

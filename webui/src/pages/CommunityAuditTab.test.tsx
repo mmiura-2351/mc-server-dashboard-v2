@@ -56,8 +56,6 @@ function record(over: Record<string, unknown> = {}) {
   };
 }
 
-// Route `api.get` by path: the page reads the bare community, the Audit tab
-// reads the community audit endpoint (path + query string).
 function routeGet(opts: { records?: unknown[] }) {
   mockApi.get.mockImplementation((path: string) => {
     if (path.startsWith(`/api/communities/${CID}/audit`)) {
@@ -88,7 +86,6 @@ function renderPage(entry = `/communities/${CID}/settings`) {
   return { ...result, queryClient };
 }
 
-// Open the Audit tab (the default landing tab is Members).
 async function openAuditTab() {
   await screen.findAllByText("Sakura");
   fireEvent.click(
@@ -96,7 +93,6 @@ async function openAuditTab() {
   );
 }
 
-// Pull the audit-endpoint calls (the path carries the query string).
 function auditCalls(): string[] {
   return mockApi.get.mock.calls
     .map((c) => c[0] as string)
@@ -130,13 +126,11 @@ describe("CommunityAuditTab", () => {
     renderPage();
     await openAuditTab();
 
-    // Operation code humanized to its readable label (#643).
     expect(
       await screen.findByText(t("communitySettings.audit.op.server:start")),
     ).toBeInTheDocument();
     expect(screen.getByText("u1")).toBeInTheDocument();
     expect(screen.getByText("success")).toBeInTheDocument();
-    // Target prefix humanized; the id is kept ("<Type>: <id>", #643).
     expect(
       screen.getByText(`${t("communitySettings.audit.targetType.server")}: s1`),
     ).toBeInTheDocument();
@@ -157,7 +151,7 @@ describe("CommunityAuditTab", () => {
     renderPage();
     await openAuditTab();
 
-    // An unmapped operation falls back to its raw code, both as text and title.
+    // An unmapped operation falls back to its raw code.
     const op = await screen.findByText("community.permission_grant_revoke");
     expect(op.closest("td")).toHaveAttribute(
       "title",
@@ -167,7 +161,6 @@ describe("CommunityAuditTab", () => {
       "title",
       actor,
     );
-    // Target displays the humanized prefix; the title keeps the raw "type:id".
     expect(
       screen
         .getByText(`${t("communitySettings.audit.targetType.server")}: s1`)
@@ -263,7 +256,6 @@ describe("CommunityAuditTab", () => {
       expect(url.searchParams.get("operation")).toBe("member:add");
       expect(url.searchParams.get("actor")).toBe(ACTOR);
     });
-    // The inputs reflect the restored filters.
     expect(
       (
         screen.getByLabelText(
@@ -306,7 +298,6 @@ describe("CommunityAuditTab", () => {
     await openAuditTab();
     await screen.findAllByText(t("communitySettings.audit.op.server:start"));
 
-    // First page requests offset 0.
     await waitFor(() => {
       const first = new URL(auditCalls()[0], "http://x");
       expect(first.searchParams.get("offset")).toBe("0");

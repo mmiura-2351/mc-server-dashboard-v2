@@ -4,7 +4,7 @@ import { clearAccessToken } from "../auth/tokenStore.ts";
 import { t } from "../i18n/index.ts";
 import { renderApp } from "../test/render.tsx";
 
-// No-community empty state (#584). Driven through the real router + providers via
+// No-community empty state. Driven through the real router + providers via
 // renderApp; the fetch mock returns an empty community list so Landing falls
 // through to the empty state, and a per-test current-user controls the admin
 // branch.
@@ -64,7 +64,7 @@ describe("no-community empty state", () => {
       await screen.findByRole("heading", { name: t("noCommunity.title") }),
     ).toBeInTheDocument();
     expect(screen.getByText(t("noCommunity.body"))).toBeInTheDocument();
-    // The generic placeholder copy must be gone.
+    // The generic placeholder copy must not show.
     expect(screen.queryByText(t("page.placeholder"))).not.toBeInTheDocument();
   });
 

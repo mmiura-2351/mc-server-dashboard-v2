@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Parallel make-check orchestrator (issue #1735).
+# Parallel make-check orchestrator.
 #
 # Runs the same gates as `make check` but overlaps independent module chains
 # in Phase 1, then runs the generation-based drift checks (proto-check,
@@ -20,9 +20,9 @@
 #   G: docs-check                       (docs/)
 #   H: scripts-test                     (scripts/)
 #   I: migrations-check                 (api/migrations/)
-#   J: test-client-check                (api/tests/, issue #1980)
-#   K: image-pins-check                 (compose.yaml vs CI pins, issue #2905)
-#   L: workflow-paths-check             (workflow paths vs test reads, #4795)
+#   J: test-client-check                (api/tests/)
+#   K: image-pins-check                 (compose.yaml vs CI pins)
+#   L: workflow-paths-check             (workflow paths vs test reads)
 #
 # Phase 2 — drift checks (serial; generators write files read by Phase 1):
 #   proto-check  (proto-gen + git diff; writes api/worker/relay stubs)
@@ -37,36 +37,32 @@
 # uses -n auto (4 workers). Oversubscription is transient and tolerable.
 #
 # That budget assumes the run owns the host, so the run takes a host-global
-# flock first and waits, naming the holder, when another gate has it (#2513).
+# flock first and waits, naming the holder, when another gate has it.
 #
-# Beside chain A runs the argon2 canary (scripts/argon2_canary.py, #3748), a
-# watcher rather than a check: it never fails the run.
+# Beside chain A runs the argon2 canary (scripts/argon2_canary.py), a watcher
+# rather than a check: it never fails the run.
 
 set -uo pipefail
 
-# The worktree this run belongs to, carried in our own command line (#2605).
-# `make check` passes $(CURDIR); a direct invocation falls back to the current
-# directory. Nothing this script spawns carries the path -- the sub-makes,
-# pytest and vitest below all run with a bare argv -- so this argument is the
-# only thing in the process listing that ties a running gate to its worktree.
-# It is what makes `pgrep -f <worktree>` find a gate orphaned by a killed
-# `git push`, whose process group then holds the rest of the tree
-# (docs/dev/AGENTS.md Section 3). Printing it also stamps the worktree on the
+# The worktree this run belongs to, carried in our own command line. `make
+# check` passes $(CURDIR); a direct invocation falls back to the current
+# directory. The sub-makes this script spawns do not carry the path, so this
+# argument is what ties a running gate to its worktree in the process listing,
+# whatever step it is at. It is what makes `pgrep -f <worktree>` find a gate
+# orphaned by a killed `git push`, whose process group then holds the rest of the
+# tree (docs/dev/AGENTS.md Section 3). Printing it also stamps the worktree on the
 # run's own output, so a pasted log says which one produced it.
 worktree=${1:-$PWD}
 echo "=== check: $worktree ==="
 
-# --- One gate at a time per host (#2513) ---
+# One gate at a time per host.
 #
-# The measured cause of the timeout reds: several agent worktrees each ran a
-# gate at once on a 4-core box, and every one of them fans pytest out with
-# `-n auto`, which sizes the pool to the host's core count. Four gates therefore
-# claimed ~16 pytest workers plus four vitest pools and four Go suites (observed
-# load average 7-17). The fs-heavy api tests lost first, because an fsync under
-# that load waits on the other runs' writeback: tests that take 3.6 s alone were
-# killed at the 120 s per-test cap (~33x), on diffs containing no Python. The
-# answer is mutual exclusion rather than a bigger budget -- with runs serialised,
-# `-n auto` on an otherwise idle box is the right size again.
+# Every gate fans pytest out with `-n auto`, which sizes the pool to the host's
+# core count, and adds a vitest pool and the Go suites. Several agent worktrees
+# gating at once oversubscribe the box, and the fs-heavy api tests time out
+# first, because an fsync under that load waits on the other runs'
+# writeback. The answer is mutual exclusion rather than a bigger per-test budget:
+# with runs serialised, `-n auto` on an otherwise idle box is the right size.
 #
 # The lock is host-global, so it must not live inside a worktree or under a
 # per-shell TMPDIR (which would silently give each shell its own lock and no
@@ -77,16 +73,15 @@ echo "=== check: $worktree ==="
 # indistinguishable from a hang. The holder is often the SAME worktree: the
 # descriptor is inherited by everything this script spawns, so a gate orphaned
 # by a killed `git push` keeps the lock until it finishes, and the next run in
-# that worktree now waits for it and says so -- where before it raced the
-# survivor and died mid-suite (#2605, docs/dev/AGENTS.md Section 3).
+# that worktree waits for it and says so (docs/dev/AGENTS.md Section 3).
 #
 # MCSD_CHECK_LOCK_HELD makes the lock re-entrant. `make scripts-test` runs this
 # script (test_check_parallel_lock.sh, test_check_parallel_identity.sh,
 # test_check_parallel_logs.sh) from inside a running gate, which would otherwise
 # wait for the lock its own parent holds, forever. It is internal -- the script
 # exports it for the processes it spawns -- and setting it by hand is a silent
-# opt-out of the serialisation above, which puts the #2513 timeout reds back on
-# a host where nothing in the output says why.
+# opt-out of the serialisation above, which brings the timeouts back on a host
+# where nothing in the output says why.
 lock_file=${MCSD_CHECK_LOCK_FILE:-/tmp/mcsd-check.lock}
 if [ -z "${MCSD_CHECK_LOCK_HELD:-}" ]; then
     # Append rather than truncate: opening the file must not erase the holder
@@ -97,11 +92,11 @@ if [ -z "${MCSD_CHECK_LOCK_HELD:-}" ]; then
     }
     # The recorded pid is the orchestrator's own, but the lock outlives it: fd 9
     # is inherited by everything the run spawns, so an orchestrator killed while
-    # its sub-makes are still running leaves the lock held by processes that
-    # carry a bare argv. A waiter told only that pid runs the `pgrep` recipe in
-    # docs/dev/AGENTS.md Section 3, finds nothing, and reads the whole message as
-    # a stale lock file -- so when the pid is gone, name the one command that
-    # does find the holders (#2776).
+    # its sub-makes are still running leaves the lock held by processes that need
+    # not carry the worktree path. A waiter told only that pid could run the
+    # `pgrep` recipe in docs/dev/AGENTS.md Section 3, find nothing, and read the
+    # whole message as a stale lock file -- so when the pid is gone, name the one
+    # command that does find the holders.
     lock_holder() {
         local line rest
         line=$(head -n 1 "$lock_file" 2>/dev/null) || line=""
@@ -136,20 +131,17 @@ if [ -z "${MCSD_CHECK_LOCK_HELD:-}" ]; then
     export MCSD_CHECK_LOCK_HELD=1
 fi
 
-# Per-chain logs persist after the run (#2031). These used to go to a mktemp
-# dir deleted on exit, so a failure left nothing behind once the terminal
-# output scrolled or was truncated: three of eight reported failures could not
-# even name which chain broke, and the run that produced the error is gone by
-# the time anyone knows they want it. Writing under the worktree's git dir
+# Per-chain logs persist after the run, so a failure can be read once the terminal
+# output has scrolled or was truncated. Writing under the worktree's git dir
 # keeps them unique per worktree, never tracked, and swept with the worktree
 # (same rationale as GOLANGCI_LINT_CACHE in the Makefile). Each run starts
 # clean, so the logs always describe the most recent run.
 #
-# The previous run's logs move to check-logs.prev rather than being deleted
-# (#3750): re-running a red gate is the documented response to a flake, and
-# deleting first destroyed the failing run's logs before anyone had read them.
-# One generation is kept. The lock above makes this safe: the dir is per
-# worktree, and a gate still running in this worktree holds the lock.
+# The previous run's logs move to check-logs.prev rather than being deleted:
+# re-running a red gate is the documented response to a flake, and deleting would
+# destroy the failing run's logs before anyone had read them. One generation is
+# kept. The lock above makes this safe: the dir is per worktree, and a gate still
+# running in this worktree holds the lock.
 #
 # Every step is checked, and a failed one stops the run: carrying on would put
 # this run's output in the previous run's check-logs (appended, by run_chain)
@@ -159,7 +151,7 @@ fi
 #
 # A step that fails part-way is not undone: an entry in .prev that cannot be
 # removed stops the run after `rm -rf` has removed the rest of .prev. That is
-# accepted (#3774). What goes is the generation this rotation discards anyway,
+# accepted. What goes is the generation this rotation discards anyway,
 # check-logs is untouched, and the gate writes only plain files into its log
 # dir, so such an entry was put there by something else. Moving .prev aside
 # first would lose the same entries when the moved copy is removed, and add a
@@ -175,12 +167,12 @@ fi && mkdir "$LOGDIR" || {
     echo "FAIL: cannot rotate the gate logs ($LOGDIR -> $LOGDIR.prev)" >&2
     exit 1
 }
-# `make api-test` writes the api suite's per-worker run order here (#3750).
+# `make api-test` writes the api suite's per-worker run order here.
 export MCSD_CHECK_LOGDIR="$LOGDIR"
 # On INT/TERM: kill background jobs first, then exit.
 trap 'jobs -p | xargs -r kill 2>/dev/null; exit 1' INT TERM
 
-# --- The argon2 canary beside the api chain (#3748) ---
+# The argon2 canary beside the api chain.
 #
 # A correct password has intermittently failed to verify inside the api suite,
 # only ever during a gate, and only a process that shares nothing with the suite
@@ -256,30 +248,28 @@ run_chain() {
     return $rc
 }
 
-# --- Pre-flight: ensure golangci-lint binary exists before Phase 1 ---
-# worker-lint and relay-lint both depend on worker/.bin/golangci-lint.
-# Running both concurrently without the binary would race on `go install`.
+# Installed on its own before Phase 1a, so that a failed install stops the run
+# and is reported as one.
 make worker/.bin/golangci-lint >"$LOGDIR/golangci-install.log" 2>&1 || {
     echo "FAIL: golangci-lint install" >&2
     cat "$LOGDIR/golangci-install.log" >&2
     exit 1
 }
 
-# --- Phase 1a: Go lint serial (golangci-lint mutual exclusion) ---
+# Phase 1a: Go lint, serial.
 # golangci-lint v2 takes an exclusive flock on $TMPDIR/golangci-lint.lock for
 # every run. The lock is host-global -- it lives outside GOLANGCI_LINT_CACHE, so
 # the Makefile's per-worktree cache does not decouple it and any two concurrent
 # runs on this host contend, worktree-local or not. The Makefile passes
 # --allow-serial-runners so a contender queues rather than aborting with
-# "parallel golangci-lint is running" (#2031). Running the two lint targets
-# (~0.8s each) serially here keeps them off each other's lock instead of paying
-# that wait, then tests run in parallel.
+# "parallel golangci-lint is running". Running the two lint targets serially here
+# keeps them off each other's lock.
 echo "=== Phase 1a: Go lint (serial) ==="
 
 run_chain worker-lint worker-lint || failed_chains+=(worker-lint)
 run_chain relay-lint  relay-lint  || failed_chains+=(relay-lint)
 
-# --- Phase 1b: reader chains in parallel ---
+# Phase 1b: reader chains, in parallel.
 echo "=== Phase 1b: reader chains (parallel) ==="
 
 start_argon2_canary
@@ -346,7 +336,7 @@ if (( ${#failed_chains[@]} > 0 )); then
     exit 1
 fi
 
-# --- Phase 2: drift checks (serial, after all readers) ---
+# Phase 2: drift checks, serial, after all readers.
 echo "=== Phase 2: drift checks ==="
 
 # proto-check runs proto-gen (writes api/worker/relay stubs) then diffs.
@@ -363,7 +353,6 @@ for target in proto-check openapi-check; do
     fi
 done
 
-# --- Final verdict ---
 if (( ${#failed_chains[@]} > 0 )); then
     echo "FAILED chains: ${failed_chains[*]}" >&2
     echo "Full output per chain: $LOGDIR/<chain>.log" >&2
