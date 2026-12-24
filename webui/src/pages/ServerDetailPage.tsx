@@ -1,4 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  hashKey,
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   type KeyboardEvent,
   memo,
@@ -164,6 +170,47 @@ function TabPanel({ name, children }: { name: Tab; children: ReactNode }) {
   );
 }
 
+/** The key of a server's delete, which the page watches while it is out. */
+function deleteKey(communityId: string, serverId: string) {
+  return ["servers", "delete", communityId, serverId];
+}
+
+/**
+ * Whether the last answered read of the server said that it is gone (404). It
+ * holds until a read succeeds: through a failure of another kind, a live frame
+ * written to the cached server, and a reset of the query.
+ */
+function useServerGone(communityId: string, serverId: string): boolean {
+  const queryClient = useQueryClient();
+  const [gone, setGone] = useState(() =>
+    isNotFound(
+      queryClient.getQueryState(serverKey(communityId, serverId))?.error,
+    ),
+  );
+  const goneRef = useRef(gone);
+  useEffect(() => {
+    // A read that changes nothing sets no state.
+    const update = (next: boolean) => {
+      if (next === goneRef.current) return;
+      goneRef.current = next;
+      setGone(next);
+    };
+    const hash = hashKey(serverKey(communityId, serverId));
+    return queryClient.getQueryCache().subscribe((event) => {
+      if (event.type !== "updated" || event.query.queryHash !== hash) return;
+      const { action } = event;
+      if (action.type === "error" && isNotFound(action.error)) update(true);
+      // `manual` marks a write to the cache, not a read.
+      if (action.type === "success" && !action.manual) update(false);
+    });
+  }, [queryClient, communityId, serverId]);
+  return gone;
+}
+
+function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
+
 export function ServerDetailPage() {
   const { cid, sid } = useParams();
   if (cid === undefined || sid === undefined) {
@@ -205,12 +252,27 @@ function Loaded({
     ),
   });
 
+  const gone = useServerGone(communityId, serverId);
+  const deleting =
+    useIsMutating({ mutationKey: deleteKey(communityId, serverId) }) > 0;
+
   const queryState = classifyQueryResult(query);
 
+  // A deleted server, or one of a community the user is no longer in, whatever
+  // is cached of it. A read during a delete from this page may find the server
+  // gone first: the page then stays as it is until the delete leaves it.
+  if (gone && !deleting) {
+    return (
+      <div className="empty">
+        <div className="big">{t("serverDetail.notFound.title")}</div>
+        <p className="sub">{t("serverDetail.notFound.body")}</p>
+      </div>
+    );
+  }
   if (queryState.kind === "pending") {
     return <p className="sub">{t("serverDetail.loading")}</p>;
   }
-  // Error only when there is nothing to show: a failed background refetch keeps
+  // Any other error only when there is nothing to show: a failed refetch keeps
   // `data`, so the cached page keeps rendering, and the degraded pill already
   // says that live updates are down.
   if (queryState.kind === "error") {
@@ -2051,6 +2113,7 @@ function Settings({
   });
 
   const remove = useMutation({
+    mutationKey: deleteKey(communityId, server.id),
     mutationFn: () =>
       api.delete(
         apiPath("/api/communities/{community_id}/servers/{server_id}", {
@@ -2058,10 +2121,16 @@ function Settings({
           server_id: server.id,
         }),
       ),
-    onSuccess: () => {
+    onSuccess: async () => {
       showToast(t("serverDetail.deleted"), "success");
       queryClient.invalidateQueries({ queryKey: serversKey(communityId) });
-      navigate(dashboardPath(communityId));
+      // Leave at once, also while the dashboard's code still loads.
+      await navigate(dashboardPath(communityId), { flushSync: true });
+      // The page needed the cached copy until now. Without it, Back does not
+      // show the deleted server.
+      queryClient.removeQueries({
+        queryKey: serverKey(communityId, server.id),
+      });
     },
     onError: (error) => {
       setConfirmOpen(false);

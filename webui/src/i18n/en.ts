@@ -473,6 +473,9 @@ export const en = {
   // Server detail page (WEBUI_SPEC.md 6.4 / 6.9).
   "serverDetail.loading": "Loading server…",
   "serverDetail.loadError": "Could not load this server. Try refreshing.",
+  "serverDetail.notFound.title": "Server not found",
+  "serverDetail.notFound.body":
+    "This server does not exist or you are not a member of its community.",
   "serverDetail.breadcrumb": "Servers",
   "serverDetail.crashDetail": "Crash reason:",
   "serverDetail.crashBanner.guidance":
