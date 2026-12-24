@@ -2626,6 +2626,8 @@ export const en = {
     "{dependency} — no Modrinth version can be installed to meet it.",
   "plugins.resolve.unresolvableRangeItem":
     "{dependency} ({range}) — no Modrinth version can be installed to meet it.",
+  "plugins.resolve.exclusiveRangesItem":
+    "{dependency} ({range}) — these ranges exclude each other: no one version meets them all.",
   // A manifest and a catalog dependency that share an id.
   "plugins.resolve.catalogDependency": "{dependency} (Modrinth dependency)",
   "plugins.resolve.manifestDependency": "{dependency} (JAR dependency)",
