@@ -27,7 +27,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { useNavigate as useRouterNavigate } from "react-router";
+import {
+  Link,
+  useBlocker,
+  useNavigate as useRouterNavigate,
+} from "react-router";
 import {
   ApiError,
   api,
@@ -518,6 +522,18 @@ export function ServerFilesTab({
     setDiscardConfirmOpen(false);
     pendingActionRef.current = null;
   }, []);
+
+  // A navigation that unmounts the tab, to another tab of the server or another
+  // page, asks before it drops a draft. The tab's own changes of the URL keep
+  // the path and the hash, and ask above. A session that ended goes to /login
+  // unasked: nothing could be saved.
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      hasDraft &&
+      nextLocation.pathname !== "/login" &&
+      (nextLocation.pathname !== currentLocation.pathname ||
+        nextLocation.hash !== currentLocation.hash),
+  );
 
   // A tab close, a refresh or a full-page navigation asks before it drops a
   // draft.
@@ -1747,12 +1763,21 @@ export function ServerFilesTab({
         />
       )}
       <SimpleConfirmDialog
-        open={discardConfirmOpen}
+        open={discardConfirmOpen || blocker.state === "blocked"}
         title={t("files.unsaved.title")}
         body={t("files.unsaved.body")}
         confirmLabel={t("files.unsaved.discard")}
-        onConfirm={confirmDiscard}
-        onClose={cancelDiscard}
+        onConfirm={() => {
+          if (blocker.state === "blocked") {
+            blocker.proceed();
+          } else {
+            confirmDiscard();
+          }
+        }}
+        onClose={() => {
+          blocker.reset?.();
+          cancelDiscard();
+        }}
       />
       {overwritePrompt !== null && (
         <OverwriteConfirmDialog
@@ -1860,7 +1885,7 @@ function ContentDirNotice({
 
   return (
     <div className="notice warn" role="alert">
-      <span>{message}</span> <a href="#plugins">{linkLabel}</a>
+      <span>{message}</span> <Link to="#plugins">{linkLabel}</Link>
       <button
         type="button"
         className="btn sm ghost"
