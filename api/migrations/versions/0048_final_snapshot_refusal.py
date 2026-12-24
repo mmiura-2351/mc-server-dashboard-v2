@@ -1,9 +1,9 @@
 """server: record that the assigned Worker refused a stop's final snapshot
 
 ``final_snapshot_refusal`` is why the assigned Worker refused a stop's final snapshot,
-``busy`` or ``unavailable``. The server keeps its Worker until the snapshot succeeds or
-an operator releases it, and this column is what tells such a hold from a snapshot
-still in progress.
+``busy`` or ``unavailable``. The server keeps its Worker until a retry of the snapshot
+gets any other answer, its Worker stays away a full grace, or an operator releases it.
+This column is what tells such a hold from a snapshot still in progress.
 
 Existing rows read NULL: no stop was held by a refusal before this column.
 
