@@ -13,12 +13,13 @@
 // is in flight is a crash (StateCrashed, FR-SRV-4); an exit during a Stop is a
 // clean StateStopped.
 //
-// Stop semantics (ARCHITECTURE.md Section 5.2): a graceful stop prefers the
-// in-band RCON "stop" command (reusing the ServerControl seam), then falls back
-// to SIGTERM, then a direct `docker kill`. A forced stop skips the RCON step.
-// Each wait lasts while the server's world files keep being written — its
-// shutdown save — and escalates after an idle window or at a hard cap
-// (stopWatch).
+// Stop semantics (ARCHITECTURE.md Section 5.2): a graceful stop first runs the
+// caller's flush of the world, and a flush that succeeds is followed by a direct
+// `docker kill` at once. After one that fails, the stop sends the in-band RCON
+// "stop" command (reusing the ServerControl seam), then falls back to SIGTERM,
+// then the kill. A forced stop skips the flush and the RCON step. Each wait lasts
+// while the server's world files keep being written — its shutdown save — and
+// escalates after an idle window or at a hard cap (stopWatch).
 //
 // Memory is enforced as a hard container limit: the create path sets the Docker
 // host-config Memory and MemorySwap fields from InstanceSpec.MemoryLimitMB
@@ -2781,9 +2782,11 @@ func validPlayerName(name string) bool {
 		!strings.ContainsFunc(name, unicode.IsControl)
 }
 
-// Stop ends the instance. A graceful stop tries RCON "stop", then SIGTERM, then a
-// direct `docker kill`; a forced stop skips the RCON step. Each wait escalates on
-// the world's write progress rather than a fixed grace (stopWatch).
+// Stop ends the instance. A graceful stop first runs preFallback, the caller's
+// flush of the world, and if that succeeds sends a direct `docker kill` at once.
+// Otherwise it tries RCON "stop", then SIGTERM, then the kill; a forced stop skips
+// the flush and the RCON step. Each wait escalates on the world's write progress
+// rather than a fixed grace (stopWatch).
 // Any terminal state makes Stop a prompt no-op success.
 func (i *instance) Stop(ctx context.Context, graceful bool, preFallback ...func(context.Context) bool) error {
 	i.mu.Lock()
