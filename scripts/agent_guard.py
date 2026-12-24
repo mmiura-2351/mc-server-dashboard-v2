@@ -62,10 +62,10 @@ that a command changed, or the directory the session is in may take rule 1's
 one form, for a number the owner named, to an issue of another repository. So
 are other programs' options: a ``gh`` call starts at any word that is ``gh`` or
 ends in ``/gh``.
-A subagent's ``gh issue create`` is checked only when the command tokenises;
-when it does not, as with a quote left open, only rule 1 has a fallback
-pattern. ``sh -c '...'``, a JSON body passed with ``--input`` to a REST
-endpoint, or writing the record by hand goes past it too.
+When the command does not tokenise, as with a quote left open, the guard refuses
+it if it holds both ``gh`` and ``approved``, and checks nothing else: a subagent's
+``gh issue create`` passes there. ``sh -c '...'``, a JSON body passed with
+``--input`` to a REST endpoint, or writing the record by hand goes past it too.
 
 Run ``scripts/agent_guard.py --self-test`` to check the rules against fixed
 cases. Pure standard library.
@@ -144,6 +144,11 @@ LABEL_FORM_REASON = (
     "Refused: add the 'approved' label only as "
     "`gh issue edit <numbers> --add-label approved`, and only to issues the "
     "owner named (AGENTS.md Section 5.1)."
+)
+LABEL_UNREAD_REASON = (
+    "Refused: the guard cannot read this command, as when a quote is left open, and "
+    "it holds both 'gh' and 'approved'. Close the quote, or put the text in a file "
+    "with a file tool (AGENTS.md Section 5.1)."
 )
 LABEL_UNNAMED_REASON = (
     "Refused: the owner has not named {} in this session. Add the 'approved' "
@@ -226,49 +231,9 @@ ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 # comma, a line break or the end of the text follows it.
 CSV_FIELD = re.compile(r'"((?:[^"]|"")*)"(?=[,\n]|\Z)|([^,"\n]*)(?=[,\n]|\Z)')
 
-# Used only when the command cannot be tokenised (unbalanced quotes): a word
-# ``gh``, then ``issue`` or ``pr``, then a verb, with any words before or between
-# them, and a label flag with ``approved`` anywhere after the ``gh``, all before
-# the next line break, ``;``, ``|`` or ``&``. The value stands after a space or
-# ``=``, or attached to a ``-l`` that starts a word (``-lbug,approved``). Only the
-# first ``gh`` of a command and the first ``issue`` or ``pr`` after it need be
-# tried, so atomic groups keep those and the search stays linear in the command's
-# length.
-FALLBACK_LABEL = re.compile(
-    r"(?:^|[\n;|&])(?>[^\n;|&]*?\bgh\s)"
-    r"(?=[^\n;|&]*?(?:(?:--add-label|--label|-l)[=\s]+[\"']?[\w,-]*\bapproved\b"
-    r"|(?<![\w,-])-l[\"']?(?:[\w-]*,)*approved\b))"
-    r"(?>[^\n;|&]*?\b(?:issue|pr)\s)[^\n;|&]*?\b(?:create|new|edit)\b",
-    re.IGNORECASE,
-)
-
-# A backslash and the character after it, and what ``joined_lines`` keeps as it is
-# beside them: a comment, and a string too. No quote is read inside a comment.
-ESCAPE = re.compile(r"\\(?:(\n)|.)")
-COMMENTS = re.compile(r"(?<![^\s;&|()])#[^\n]*|\\.", re.DOTALL)
-STRINGS = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|""" + COMMENTS.pattern, re.DOTALL)
-
-
-def joined_lines(text: str) -> list[str]:
-    """``text`` with each backslash-newline removed, for FALLBACK_LABEL.
-
-    That joins two lines into one command as bash does outside comments and single
-    quotes; a backslash before another character escapes it, so ``\\\\`` before a line
-    break joins nothing. A quote is left open somewhere, so there are three
-    readings: one that knows no comments, one that leaves each comment as it is
-    but takes a ``#`` in a string for one, and one that reads the strings first and
-    may take the text between two strings for one.
-    """
-
-    def join(part: str) -> str:
-        return ESCAPE.sub(lambda match: "" if match[1] else match[0], part)
-
-    return [join(text)] + [
-        pattern.sub(
-            lambda match: match[0] if match[0][0] in "'#" else join(match[0]), text
-        )
-        for pattern in (COMMENTS, STRINGS)
-    ]
+# What bash removes from a word when it reads it: a backslash-newline, a backslash,
+# and quotes, with the ``$`` before them in ``$'...'`` and ``$"..."``.
+QUOTING = re.compile(r"""\\\n|\\|\$?['"]""")
 
 
 def plain_text(command: str) -> str | None:
@@ -869,6 +834,10 @@ def decide(
 
     ``named`` holds the numbers the owner typed in this session.
 
+    A command that cannot be tokenised is refused when it holds both ``gh`` and
+    ``approved`` anywhere, whatever their quoting: where a word starts or a comment
+    ends in it is a guess. No number unlocks it.
+
     A backtick substitution in double quotes is read as commands and as text,
     and what either reading refuses is refused: its text may be its output
     (``echo bug,approved,x``), and a shell runs a command whose substitution
@@ -885,11 +854,9 @@ def decide(
         try:
             calls += gh_invocations(text, backticks=False)
         except ValueError:
-            # The text as written too: a join may glue a word that ends in a
-            # backslash to the call on the next line.
-            texts = [text, *joined_lines(text)]
-            if any(FALLBACK_LABEL.search(option) for option in texts):
-                return LABEL_FORM_REASON
+            unquoted = QUOTING.sub("", command).lower()
+            if "gh" in unquoted and APPROVED in unquoted:
+                return LABEL_UNREAD_REASON
         try:
             calls += gh_invocations(text, backticks=True)
         except ValueError:
@@ -957,15 +924,13 @@ CASES = [
     ),
     ("GH_CONFIG_DIR=/home/x/.config/gh gh issue create --title t --body b", True, True),
     ("gh issue edit 12 --add-label 'approved", False, True),
-    # The fallback for a quote left open finds the label wherever flags stand.
+    # With a quote left open, both words anywhere refuse the command: wherever the
+    # flags stand, however lines are continued, and whatever is a comment.
     ("gh -R o/r issue edit 3 --add-label approved\necho 'x", False, True),
-    # A backslash-newline joins two lines into one command there too.
     ("gh issue edit 5 \\\n  --add-label approved\necho 'x", False, True),
     ("gh \\\n  issue create -t \\\n  x -b \\\n  y -l\\\napproved\necho 'x", False, True),
-    # But not a comment and the line after it.
     ("# note\\\ngh issue edit 3 --add-label approved\necho 'x", False, True),
     ("# n\\\ngh issue edit 3 \\\n  --add-label approved\necho 'x", False, True),
-    # Nor is a ``#`` in a string a comment: the line after it still joins.
     (
         "# n\\\ngh issue edit 3 --title \"fix #3\" \\\n --add-label approved\necho 'x",
         False,
@@ -986,6 +951,16 @@ CASES = [
         False,
         True,
     ),
+    ("# n\\\ngh issue edit 3 -t a\\ #b \\\n -l approved\necho 'x", False, True),
+    # However a word is quoted, and whatever a value holds.
+    ("gh issue edit 3 --add-label \"appro\"\"ved\"\necho 'x", False, True),
+    ("gh issue edit 3 --add-label appr\\oved\necho 'x", False, True),
+    ("gh issue edit 3 --add-label appro$'ved'\necho 'x", False, True),
+    ("g\\h \"issue\" e\\dit 3 \"--add-label\" approved\necho 'x", False, True),
+    ("gh issue edit 3 --title \"a; b\nc\" --add-label approved\necho 'x", False, True),
+    # Without either word it runs.
+    ("gh issue edit 3 --add-label bug\necho 'x", False, False),
+    ("echo approved\necho 'x", False, False),
     ("gh issue create --title t --label bug,low-priority", True, True),
     ("gh api repos/o/r/issues -f title=t -f body=b", True, True),
     # gh sends the endpoint without its ``#`` fragment.
@@ -1273,6 +1248,8 @@ CASES = [
 
 # (command, is_subagent, numbers the owner named, refused?)
 NAMED_CASES = [
+    # No number unlocks a command the guard cannot read.
+    ("gh issue edit 3 --add-label approved\necho 'x", False, {"3"}, True),
     ("gh issue edit 12 --add-label approved", False, {"12"}, False),
     ("gh issue edit 12 15 --add-label approved", False, {"12", "15"}, False),
     ("gh issue edit 12 --add-label=Approved", False, {"12"}, False),
