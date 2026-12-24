@@ -308,6 +308,38 @@ done
 	rm -rf "$repo"
 }
 
+# In-operation guard: HEAD's newest reflog entry is a rebase's checkout, but an
+# earlier one's, as a checkout that does not move HEAD writes none. git fires the
+# hook itself.
+for how in "rebase -i, quit" "rebase --merge, fast-forward"; do
+	repo="$(make_repo)"
+	git -C "$repo" checkout -q -b up
+	touch "$repo/up.txt"
+	git -C "$repo" add up.txt
+	git -C "$repo" commit -q -m "up"
+	git -C "$repo" checkout -q main
+	git -C "$repo" config core.hooksPath "$(dirname "$HOOK")"
+	if [ "$how" = "rebase -i, quit" ]; then
+		touch "$repo/local.txt"
+		git -C "$repo" add local.txt
+		git -C "$repo" commit -q -m "local"
+		GIT_SEQUENCE_EDITOR="sed -i -e 1ibreak" git -C "$repo" rebase -q -i up >/dev/null 2>&1
+		git -C "$repo" rebase --quit
+	else
+		MCSD_ALLOW_PRIMARY_BRANCH=1 git -C "$repo" checkout -q --detach main 2>/dev/null
+		git -C "$repo" rebase -q --merge up >/dev/null 2>&1
+	fi
+	before="$(git -C "$repo" symbolic-ref --short HEAD 2>/dev/null || git -C "$repo" log -1 --format=%gs -g HEAD)"
+	git -C "$repo" checkout -q >/dev/null 2>&1 || true
+	current="$(git -C "$repo" symbolic-ref --short HEAD 2>/dev/null || echo detached)"
+	if [[ "$before" == *" (start): checkout "* ]] && [ "$current" = "main" ]; then
+		ok "$how, then a checkout that stays at HEAD: auto-restores main"
+	else
+		fail_test "$how, then a checkout that stays at HEAD: before='$before' now on $current"
+	fi
+	rm -rf "$repo"
+done
+
 # In-operation guard: BISECT_LOG present → hook skips.
 {
 	repo="$(make_repo)"
