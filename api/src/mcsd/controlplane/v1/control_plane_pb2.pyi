@@ -196,8 +196,9 @@ class _FileAccessReasonEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_File
     FILE_ACCESS_REASON_UNSPECIFIED: _FileAccessReason.ValueType  # 0
     """Unspecified is the default for a non-file failure, for a genuine path
     denial (a traversal-unsafe path: absolute, a ".." component, or a
-    resolution refusal) and for a read of a FIFO, socket or device. The API
-    maps it to 422 invalid_path.
+    resolution refusal), for an edit whose path is too deep or too long to
+    snapshot, and for a read of a FIFO, socket or device. The API maps it to
+    422 invalid_path.
     """
     FILE_ACCESS_REASON_IS_A_DIRECTORY: _FileAccessReason.ValueType  # 1
     """The target path resolves to a directory where a file was required (a read or
@@ -227,8 +228,9 @@ class FileAccessReason(_FileAccessReason, metaclass=_FileAccessReasonEnumTypeWra
 FILE_ACCESS_REASON_UNSPECIFIED: FileAccessReason.ValueType  # 0
 """Unspecified is the default for a non-file failure, for a genuine path
 denial (a traversal-unsafe path: absolute, a ".." component, or a
-resolution refusal) and for a read of a FIFO, socket or device. The API
-maps it to 422 invalid_path.
+resolution refusal), for an edit whose path is too deep or too long to
+snapshot, and for a read of a FIFO, socket or device. The API maps it to
+422 invalid_path.
 """
 FILE_ACCESS_REASON_IS_A_DIRECTORY: FileAccessReason.ValueType  # 1
 """The target path resolves to a directory where a file was required (a read or

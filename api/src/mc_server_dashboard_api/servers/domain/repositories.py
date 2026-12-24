@@ -281,8 +281,9 @@ class ServerRepository(abc.ABC):
         remain: clearing the assignment then lets a later start re-place under
         the unassigned-only CAS. Crash/disconnect paths leave the
         assignment intact (the stickiness invariant), so they do not set it.
-        A write that unassigns is a release, so like every other release it lands
-        only while the row is still ``desired_state=stopped``.
+        A write that unassigns lands only while the row is still
+        ``desired_state=stopped``, as
+        :meth:`clear_assignment_after_final_snapshot` does.
 
         ``expected_worker`` makes the ownership check part of the guarded write:
         when set, the write lands only while the row is STILL

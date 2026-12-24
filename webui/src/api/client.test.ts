@@ -1,5 +1,5 @@
 // @vitest-environment node
-// DOM-free logic test; runs under Node to skip per-file jsdom setup (issue #1734).
+// No DOM here, so the test skips the per-file DOM setup.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   refreshForRetry,
@@ -353,7 +353,7 @@ describe("transparent 401 refresh", () => {
   });
 
   // A 401 belongs to the session the request was sent under; the refresh and
-  // the retry must not act for a session that replaced it (#3224).
+  // the retry must not act for a session that replaced it.
   it("hands the refresher the epoch the request was sent in", async () => {
     let respond: (r: Response) => void = () => {};
     fetchMock.mockImplementationOnce(
@@ -466,10 +466,10 @@ describe("transparent refresh on a body refused for want of a credential", () =>
   });
 });
 
-// A minimal XMLHttpRequest test double: progress feedback needs the real upload
-// progress events, which fetch cannot surface, so postFormWithProgress is built
-// on XHR (issue #1207). The double records each constructed instance, captures
-// the request, and lets a test drive the response and the upload progress.
+// A minimal XMLHttpRequest test double, since postFormWithProgress is built on
+// XHR for its upload progress events. The double records each constructed
+// instance, captures the request, and lets a test drive the response and the
+// upload progress.
 class MockXHR {
   static instances: MockXHR[] = [];
 
@@ -516,8 +516,6 @@ class MockXHR {
   send(body: unknown): void {
     this.body = body;
   }
-
-  // --- test drivers --------------------------------------------------------
 
   reqHeaders(): Record<string, string> {
     return this.headers;
@@ -944,8 +942,7 @@ describe("refresh before sending a body past the anonymous limit", () => {
   });
 
   // Another user signs in while the refresh ahead is in flight: the body was
-  // meant for the session it was made in, so it is not sent under the new one
-  // (#3224).
+  // meant for the session it was made in, so it is not sent under the new one.
   function switchingUserRefresher() {
     return vi.fn(async () => {
       advanceAuthEpoch();

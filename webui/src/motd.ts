@@ -1,5 +1,5 @@
 /**
- * A server's MOTD with Minecraft's legacy § formatting codes (issue #1655).
+ * A server's MOTD with Minecraft's legacy § formatting codes.
  *
  * The codes are read by the rules the relay uses for a stopped server's status,
  * which follow how the Java Edition client draws a MOTD in its server list

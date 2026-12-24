@@ -11,9 +11,9 @@ import { signIn } from "./ui.ts";
 const API_URL = process.env.MCD_E2E_API_URL ?? "http://127.0.0.1:8000";
 
 // Owner deletes their community from the General tab of community settings
-// (WEBUI_SPEC.md 6.10, 7.4, issue #1594). The community holds no server, the
-// state the API deletes in. The confirm stays disabled until the exact
-// community name is typed, and Cancel keeps the community.
+// (WEBUI_SPEC.md 6.10, 7.4). The community holds no server, the state the API
+// deletes in. The confirm stays disabled until the exact community name is
+// typed, and Cancel keeps the community.
 test("owner deletes a community after typing its name", async ({
   page,
   request,

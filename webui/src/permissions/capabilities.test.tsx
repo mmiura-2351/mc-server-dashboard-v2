@@ -101,7 +101,6 @@ describe("default-community selection", () => {
     await waitFor(() =>
       expect(screen.getByTestId("cid")).toHaveTextContent("none"),
     );
-    // No community means no permissions fetch.
     expect(
       fetchMock.mock.calls.some((c) => urlOf(c).includes("/me/permissions")),
     ).toBe(false);
@@ -168,7 +167,6 @@ describe("per-community cache isolation", () => {
           jsonResponse({ permissions: ["server:start"], grants: [] }),
         );
       }
-      // c2 lacks the code.
       return Promise.resolve(jsonResponse({ permissions: [], grants: [] }));
     });
 
@@ -246,12 +244,10 @@ describe("selection reconciliation when the active community vanishes", () => {
     const client = newClient();
     render(wrap(<ReconciliationSwitcher />, client));
 
-    // Wait for the default to be selected.
     await waitFor(() =>
       expect(screen.getByTestId("cid")).toHaveTextContent("c1"),
     );
 
-    // User explicitly picks c2.
     act(() => {
       screen.getByRole("button", { name: "to-c2" }).click();
     });
@@ -259,14 +255,13 @@ describe("selection reconciliation when the active community vanishes", () => {
       expect(screen.getByTestId("cid")).toHaveTextContent("c2"),
     );
 
-    // Simulate the server removing c2 from the user's community list, then
-    // trigger a refetch (as window-focus would).
+    // The server removes c2 from the user's community list, then a refetch runs
+    // (as window-focus would trigger).
     communitiesResponse = [{ id: "c1", name: "First" }];
     await act(async () => {
       await client.invalidateQueries({ queryKey: ["communities"] });
     });
 
-    // The provider should reconcile and fall back to c1.
     await waitFor(() =>
       expect(screen.getByTestId("cid")).toHaveTextContent("c1"),
     );
@@ -299,7 +294,6 @@ describe("selection reconciliation when the active community vanishes", () => {
       expect(screen.getByTestId("cid")).toHaveTextContent("c2"),
     );
 
-    // Both communities are removed; the user has none left.
     communitiesResponse = [];
     await act(async () => {
       await client.invalidateQueries({ queryKey: ["communities"] });
@@ -507,8 +501,8 @@ describe("selection reconciliation when the active community vanishes", () => {
       expect(screen.getByTestId("cid")).toHaveTextContent("c1"),
     );
 
-    // Simulate the self-delete flow: setCommunityId(null) with communities
-    // still available. The provider should fall back to the first community.
+    // The self-delete flow: setCommunityId(null) with communities still
+    // available. The provider should fall back to the first community.
     act(() => {
       screen.getByRole("button", { name: "clear" }).click();
     });

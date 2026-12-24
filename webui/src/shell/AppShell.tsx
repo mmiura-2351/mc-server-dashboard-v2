@@ -17,9 +17,8 @@ import { dashboardPath, LANDING_PATH } from "../routes.ts";
 
 // Authenticated shell chrome: left nav (community scope + admin group) and a
 // top bar (community switcher + user menu) (WEBUI_SPEC.md Section 5). The
-// community scope resolves from the active community (#412); the switcher lists
-// the caller's communities and switching navigates to that community's
-// dashboard.
+// community scope resolves from the active community; the switcher lists the
+// caller's communities and switching navigates to that community's dashboard.
 
 interface NavSpec {
   to: string;
@@ -27,8 +26,7 @@ interface NavSpec {
   labelKey: TranslationKey;
 }
 
-// Community-scoped nav for the active community. Computed per-render from the
-// active id so switching re-targets every link.
+// Community-scoped nav for the community `cid`.
 function communityNav(cid: string): NavSpec[] {
   const base = dashboardPath(cid);
   return [
@@ -64,8 +62,8 @@ function NavItem({ to, icon, labelKey }: NavSpec) {
 }
 
 // Top-bar switcher: lists the caller's communities and switches the active one.
-// While the list is loading it renders a non-interactive placeholder so the bar
-// does not flicker; with no communities it shows a disabled hint.
+// While the list is loading, or when it is empty, a non-interactive label
+// stands in its place.
 function CommunitySwitcher() {
   const {
     communityId,
@@ -150,8 +148,8 @@ function useUrlCommunitySync() {
   }, [cid, communityId, communities, setCommunityId]);
 }
 
-// Top-bar language selector. Switching persists the choice and reloads so the
-// module-level `t()` re-evaluates against the new dictionary (see i18n/index).
+// Top-bar language selector. Switching persists the choice and re-renders the
+// app in place against the new dictionary (see i18n/index).
 function LanguageSwitcher() {
   return (
     <select
@@ -167,8 +165,8 @@ function LanguageSwitcher() {
 }
 
 // The message the storage banner shows at each capacity level, with the
-// threshold it names, or null where it shows none (#4151). Keyed by the API's
-// level enum, so a new level fails typecheck until it is given an entry here.
+// threshold it names, or null where it shows none. Keyed by the API's level
+// enum, so a new level fails typecheck until it is given an entry here.
 const STORAGE_BANNER: Record<
   components["schemas"]["CapacityLevel"],
   {
@@ -208,7 +206,7 @@ function StorageBanner() {
 
 export function AppShell() {
   const { communityId } = useActiveCommunity();
-  // The admin nav group renders only for platform admins (#474). Same shared
+  // The admin nav group renders only for platform admins. Same shared
   // current-user query the admin-route guard reads, so there is one fetch.
   const isAdmin = useCurrentUser().data?.is_platform_admin === true;
   useUrlCommunitySync();
@@ -264,14 +262,14 @@ export function AppShell() {
           </NavLink>
         </header>
         {/* Mounted only once the admin flag is known, so a non-admin never
-            requests the [A] endpoint (#4151). */}
+            requests the [A] endpoint. */}
         {isAdmin && <StorageBanner />}
         <main className="content">
           {/* The lazy-route Suspense boundary lives here, around <Outlet>, so a
-              not-yet-cached page chunk (#553) suspends only the content area —
-              the sidebar/top bar stay mounted instead of the whole shell
-              flashing through the app-level fallback (#602). The fallback
-              mirrors App's SessionLoading. */}
+              not-yet-cached page chunk suspends only the content area: the
+              sidebar/top bar stay mounted instead of the whole shell flashing
+              through the app-level fallback. The fallback mirrors App's
+              SessionLoading. */}
           <Suspense
             fallback={
               <div className="auth-wrap" role="status">

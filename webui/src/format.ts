@@ -18,25 +18,22 @@ export function humanizeBytes(bytes: number): string {
 }
 
 // Render an ISO timestamp in the viewer's locale and timezone, e.g. a raw
-// `2026-06-05T13:46:35.411582Z` → "6/5/2026, 1:46:35 PM". Mirrors the audit
-// log's inline `toLocaleString()` (auditShared.tsx) so "created" times read
-// consistently across the app (#644).
+// `2026-06-05T13:46:35.411582Z` → "6/5/2026, 1:46:35 PM". The audit log renders
+// its times the same way (auditShared.tsx).
 export function formatDateTime(iso: string): string {
   return new Date(iso).toLocaleString();
 }
 
-// Shorten a UUID to its leading segment for display, keeping the full id for a
-// hover title. The API exposes no friendly name for workers (WorkerResponse is
-// id-only) nor for a backup's author (created_by is a bare UUID), so those ids
-// are labelled and abbreviated rather than dumped in full (#644).
+// Shorten a UUID to its leading segment for display; callers keep the full id
+// in a hover title. The API gives no friendly name for a worker, nor for a
+// backup's author (created_by is a bare UUID).
 export function shortId(id: string): string {
   return id.split("-")[0];
 }
 
-// The pill class mirrors the workers mockup: online → running (green),
-// draining → starting (amber), anything else (offline) → crashed (red).
-// Shared across the Overview and Workers fleet pages (#477) so the mapping
-// lives in one place.
+// The pill class of a worker's status: online → running (green), draining →
+// starting (amber), anything else (offline) → crashed (red). Shared across the
+// Overview and Workers fleet pages.
 export function statusPill(status: string): string {
   if (status === "online") {
     return "running";
@@ -48,15 +45,14 @@ export function statusPill(status: string): string {
 }
 
 // A Worker's load as "assigned / max". max_servers 0 means the Worker sets no
-// cap (CONFIGURATION.md worker.max_servers), shown as ∞ rather than "/ 0"
-// (#4540). Shared across the Overview and Workers fleet pages.
+// cap (CONFIGURATION.md worker.max_servers), shown as ∞ rather than "/ 0".
 export function workerLoad(assigned: number, maxServers: number): string {
   return `${assigned} / ${maxServers === 0 ? "∞" : maxServers}`;
 }
 
-// Convert a Maven-style version interval (e.g. "[1.9.10,)") to a
-// human-readable string (e.g. "1.9.10+"). Non-Maven ranges (fabric semver,
-// plain versions) pass through unchanged. Wildcard / empty returns "" (#1361).
+// Convert a Maven-style version interval (e.g. "[1.9.10,)") to a human-readable
+// string (e.g. "1.9.10+"). Non-Maven ranges (fabric semver, plain versions)
+// pass through unchanged. Wildcard / empty returns "".
 const MAVEN_RE = /^([[(])\s*([^,]*?)\s*,\s*([^\])]*?)\s*([\])])$/;
 
 export function formatRange(range: string): string {
@@ -75,19 +71,16 @@ export function formatRange(range: string): string {
   if (!lo && hi) {
     return closeBracket === "]" ? `<= ${hi}` : `< ${hi}`;
   }
-  // Both bounds: range display
   if (lo && hi) {
     return `${lo} – ${hi}`;
   }
-  // (,) — degenerate, pass through
+  // Neither bound, as in "(,)": pass through.
   return range;
 }
 
-// Compact heartbeat age, e.g. "2s ago" / "4m ago" / "3h ago". A negative or
-// missing delta falls back to seconds so the cell always renders.
-// Shared across the Overview and Workers fleet pages (#477).
-// Accepts a translation function so the output respects the active locale
-// (#1214).
+// Compact heartbeat age, e.g. "2s ago" / "4m ago" / "3h ago". A heartbeat ahead
+// of this clock reads 0 seconds. Takes a translation function so the output
+// respects the active locale.
 export function heartbeatAge(
   iso: string,
   tr: (key: TranslationKey, params?: Record<string, string | number>) => string,
