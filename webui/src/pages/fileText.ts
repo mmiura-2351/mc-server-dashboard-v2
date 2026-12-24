@@ -12,9 +12,9 @@
  * non-UTF-8 bytes are ordinary. It also keeps the round trip free of
  * replacement characters: latin-1 maps each byte to one character and back,
  * where a UTF-8-only decode turns each invalid byte into U+FFFD for good. The
- * one byte sequence an edit does not write back is a leading UTF-8 byte order
- * mark, which the UTF-8 decode drops. The one exception to the rule mirrors the
- * older reader: a pre-1.20 server reads its root `server.properties` with
+ * UTF-8 decode drops a leading byte order mark, so an edit does not write one
+ * back. The one exception to the rule mirrors the older reader: a pre-1.20
+ * server reads its root `server.properties` with
  * `Properties.load(InputStream)`, latin-1 only, so that file on that server is
  * read and written as latin-1 whatever its bytes are — written as UTF-8, a
  * non-ASCII character reaches the server mangled.
