@@ -17,9 +17,9 @@ dependency. The script:
 
 1. creates the bucket if absent,
 2. puts the AbortIncompleteMultipartUpload lifecycle rule,
-3. **self-verifies** by reading it back and exits non-zero with a clear message
-   if the rule did not round-trip — this is the SeaweedFS-support gate, so the
-   service fails loudly rather than silently no-op'ing (issue #2260).
+3. **self-verifies** by reading it back and exits non-zero with a clear message if the
+   rule did not round-trip — this is the SeaweedFS-support gate, so the service fails
+   loudly rather than silently no-op'ing.
 
 Self-verify proves the config was *accepted and persisted*, not that an abort
 actually executed (``DaysAfterInitiation`` is integer-days, so real execution is
