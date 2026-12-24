@@ -2155,6 +2155,8 @@ backend support; the tab body also self-guards with an "unsupported" notice).
     the server detail, or the dashboard's servers list (refetching the
     communities list too, which drops a community the user left) — so the
     page shows its own no-access / not-found state instead of a cached copy.
+    The dashboard treats a 403 on its servers list as the same loss, and
+    connects again once a read of that list succeeds (#5510).
   - **1013** (Try Again Later: the API's database could not answer, Section
     2.6) and any other close: an ordinary backoff reconnect with the same token.
   - **Repeated failed handshakes.** A handshake the API refuses reaches the
