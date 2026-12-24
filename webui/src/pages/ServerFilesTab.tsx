@@ -610,6 +610,32 @@ export function ServerFilesTab({
   const refetchList = () =>
     queryClient.invalidateQueries({ queryKey: listKey });
 
+  // The copy the API serves the reads from: the stored one at rest, the Worker's
+  // live one while the server runs, and otherwise neither (409
+  // server_unsettled), as `ReadFile` in servers/application/files.py decides.
+  // The listing and the open file are read again when the copy changes, and
+  // when one is served again.
+  //
+  // A stop holds its Worker until the final snapshot replaces the stored copy,
+  // which until then is the one from before the run. So a held server counts as
+  // serving neither, and the read waits for the release.
+  const running =
+    server.desired_state === "running" &&
+    server.observed_state === "running" &&
+    server.assigned_worker_id !== null;
+  const copy = running ? "live" : writeRefusal === null ? "stored" : null;
+  const copyRef = useRef(copy);
+  useEffect(() => {
+    if (copyRef.current === copy) return;
+    copyRef.current = copy;
+    if (copy === null) return;
+    for (const read of ["list", "content"]) {
+      queryClient.invalidateQueries({
+        queryKey: ["files", read, communityId, server.id],
+      });
+    }
+  }, [copy, queryClient, communityId, server.id]);
+
   // A delete, rename or rollback the store stopped answering during may have
   // landed in part or in full: say so, fetch the listing again, and run
   // `refresh`, which updates the rest of the tab as the change's success would,

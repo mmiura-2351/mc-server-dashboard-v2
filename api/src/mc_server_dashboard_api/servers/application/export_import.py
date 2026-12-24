@@ -54,7 +54,8 @@ import math
 import tempfile
 import uuid
 import zipfile
-from collections.abc import AsyncIterator, Callable, Iterable, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import PurePosixPath
@@ -183,6 +184,32 @@ _logger = logging.getLogger(__name__)
 
 # The errnos of a full disk and of a full quota.
 _FULL_DISK_ERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT})
+
+
+@contextmanager
+def refuse_full_temp_dir(creation: str, step: str) -> Iterator[None]:
+    """Answer a full temporary directory in the block: the errnos of a full disk or
+    quota are :class:`InsufficientStorageError`, with a ``WARNING`` naming the errno
+    and the directory.
+
+    The block must write to the temporary directory alone: a full store is not
+    answered so.
+    """
+
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno not in _FULL_DISK_ERRNOS:
+            raise
+        _logger.warning(
+            "%s refused: %s %s into %s",
+            creation,
+            errno.errorcode[exc.errno],
+            step,
+            tempfile.gettempdir(),
+        )
+        raise InsufficientStorageError(str(exc)) from exc
+
 
 # The export-format version (the metadata ``format`` field). Bumped only on a breaking
 # change to the descriptor shape; the import refuses any other value so a legacy /
@@ -1051,7 +1078,7 @@ class ImportServer:
         # lifecycle lock is taken, so the lock is not held while this waits for a thread
         # of that pool. The same call maps each to the path it is written at. A spill
         # that fills the temporary directory is an operator's to clear, before the row.
-        try:
+        with refuse_full_temp_dir("server import", "spilling the archive's members"):
             writes = await run_archive_validation(
                 _spill_writes,
                 spill,
@@ -1060,15 +1087,6 @@ class ImportServer:
                 max_bytes=self.max_decompressed_bytes,
                 max_entries=self.max_entries,
             )
-        except OSError as exc:
-            if exc.errno not in _FULL_DISK_ERRNOS:
-                raise
-            _logger.warning(
-                "server import refused: %s spilling the archive's members into %s",
-                errno.errorcode[exc.errno],
-                tempfile.gettempdir(),
-            )
-            raise InsufficientStorageError(str(exc)) from exc
         # The platform keys must not take the server.properties past 4 MiB, judged
         # before the row with the password it gets.
         rcon_password = self.create_server.token_generator()
