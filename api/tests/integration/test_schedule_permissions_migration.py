@@ -1,11 +1,11 @@
 """Round-trip for the 0030 backfill of the schedule permissions onto Owner roles.
 
-Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
-skipped otherwise (TESTING.md Section 5). Seeds an old-style preset Owner role
-(its permission array missing ``schedule:read`` / ``schedule:manage``) at revision
-0029, then upgrades to 0030 and asserts the codes were appended; also asserts the
-migration leaves a non-preset role and a non-Owner preset role untouched, and that
-downgrade strips the codes from the preset Owner role again (issue #1837).
+Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service); skipped
+otherwise (TESTING.md Section 5). Seeds an old-style preset Owner role (its permission
+array missing ``schedule:read`` / ``schedule:manage``) at revision 0029, then upgrades
+to 0030 and asserts the codes were appended; also asserts the migration leaves a
+non-preset role and a non-Owner preset role untouched, and that downgrade strips the
+codes from the preset Owner role again.
 """
 
 from __future__ import annotations

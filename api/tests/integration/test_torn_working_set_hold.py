@@ -1,10 +1,10 @@
 """A server whose working set a Worker reports torn is held until an admin clears it.
 
-Issue #3204: a Worker that finds a server's working set torn keeps it, and
-refuses to launch it or hydrate over it. Its registration reports the set
-(``HeldServer.torn``), and the API marks the server with that Worker, so that no
-start is sent while the set may hold the only copy of the world: not to that
-Worker, and not to another, which would boot the store's copy.
+A Worker that finds a server's working set torn keeps it, and refuses to launch it or
+hydrate over it. Its registration reports the set (``HeldServer.torn``), and the API
+marks the server with that Worker, so that no start is sent while the set may hold the
+only copy of the world: not to that Worker, and not to another, which would boot the
+store's copy.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set; skipped otherwise (TESTING.md
 Section 5). The registrations come over the real control-plane stream, and the
@@ -157,9 +157,9 @@ async def _register(
         call.read(), timeout=_ANSWER_GUARD_SECONDS
     )
     await call.done_writing()
-    # The session's teardown marks the Worker's servers unknown, and the call
-    # ends only once it has (issue #4833): left in flight, that write lands in
-    # whatever step the test takes next.
+    # The session's teardown marks the Worker's servers unknown, and the call ends only
+    # once it has: left in flight, that write lands in whatever step the test takes
+    # next.
     await asyncio.wait_for(call.code(), timeout=_ANSWER_GUARD_SECONDS)
     return ack
 
@@ -183,10 +183,9 @@ async def test_a_registration_reporting_torn_sets_marks_their_servers(
     world: _World,  # noqa: F811
     harness: _Harness,
 ) -> None:
-    # B1. Owner decision Q1: only a server that is unassigned or assigned to
-    # the reporting Worker is marked, and the mark's status frame tells its
-    # page. The sets are not recorded as held, and a deleted server's torn set
-    # is reported back for the Worker to reclaim.
+    # Only a server that is unassigned or assigned to the reporting Worker is marked,
+    # and the mark's status frame tells its page. The sets are not recorded as held, and
+    # a deleted server's torn set is reported back for the Worker to reclaim.
     unassigned, own, elsewhere = await _servers(world)
     deleted = str(uuid.uuid4())
     ids = [str(s.id.value) for s in (unassigned, own, elsewhere)] + [deleted]
@@ -209,9 +208,9 @@ async def test_a_start_after_an_api_restart_is_refused_for_a_marked_server(
     world: _World,  # noqa: F811
     harness: _Harness,
 ) -> None:
-    # B2. A fresh unit of work and an empty registry, as after an API restart.
-    # The server is pinned to a Worker other than the one that holds its set
-    # (issue #4096): the start is refused for the mark, and places nothing.
+    # A fresh unit of work and an empty registry, as after an API restart. The server is
+    # pinned to a Worker other than the one that holds its set: the start is refused for
+    # the mark, and places nothing.
     unassigned, _, _ = await _servers(world)
     sid = str(unassigned.id.value)
     await _register(harness, held={sid: 7}, torn=(sid,))
@@ -238,10 +237,9 @@ async def test_a_mark_written_during_a_start_refuses_its_placement(
     world: _World,  # noqa: F811
     path: str,
 ) -> None:
-    # Issue #4809. The mark commits after the start has read the row and
-    # before its flip: the user's start and the reconciler's placement of a
-    # desired-running orphan alike place and dispatch nothing, and the mark
-    # stands.
+    # The mark commits after the start has read the row and before its flip: the user's
+    # start and the reconciler's placement of a desired-running orphan alike place and
+    # dispatch nothing, and the mark stands.
     server = await world.server("unassigned")
     if path == "place_and_start":
         async with world.uow() as uow:
@@ -271,9 +269,9 @@ async def test_a_later_registration_and_a_stop_leave_the_mark(
     world: _World,  # noqa: F811
     harness: _Harness,
 ) -> None:
-    # B5. Only a platform admin clears the mark: not the Worker's next
-    # registration, which no longer reports the set, and not a stop's release,
-    # even after a final snapshot that published.
+    # Only a platform admin clears the mark: not the Worker's next registration, which
+    # no longer reports the set, and not a stop's release, even after a final snapshot
+    # that published.
     _, own, _ = await _servers(world)
     sid = str(own.id.value)
     await _register(harness, held={sid: 7}, torn=(sid,))
