@@ -4428,6 +4428,52 @@ describe("ServerDetailPage delete (typed confirm)", () => {
     );
   });
 
+  it("keeps no copy of a deleted server once its page is left (#5534)", async () => {
+    routeGet({
+      srv: {
+        observed_state: "stopped",
+        desired_state: "stopped",
+        assigned_worker_id: null,
+      },
+    });
+    mockApi.delete.mockResolvedValue(undefined);
+    const { queryClient, unmount } = renderPage();
+    await screen.findByText("survival");
+    openSettings();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("serverDetail.danger.deleteButton"),
+      }),
+    );
+    fireEvent.change(screen.getByPlaceholderText("survival"), {
+      target: { value: "survival" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverDetail.delete.confirm") }),
+    );
+    await waitFor(() => expect(navigateMock).toHaveBeenCalled());
+    // The page stays as it is until the navigation renders.
+    expect(screen.getAllByText("survival")).not.toHaveLength(0);
+
+    unmount();
+    expect(queryClient.getQueryData(serverKey(CID, SID))).toBeUndefined();
+  });
+
+  it("shows a cached server as gone once its read answers 404 (#5534)", async () => {
+    routeGet({});
+    const { queryClient } = renderPage();
+    await screen.findByText("survival");
+
+    mockApi.get.mockRejectedValue(new ApiError(404, {}));
+    await act(() =>
+      queryClient.invalidateQueries({ queryKey: serverKey(CID, SID) }),
+    );
+    expect(
+      await screen.findByText(t("serverDetail.notFound.title")),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("survival")).toBeNull();
+  });
+
   it("hides the delete control without server:delete", async () => {
     mockCan = (code) => code !== "server:delete";
     routeGet({ srv: { observed_state: "stopped" } });

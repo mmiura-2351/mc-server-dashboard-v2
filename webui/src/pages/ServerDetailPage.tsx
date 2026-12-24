@@ -210,7 +210,17 @@ function Loaded({
   if (queryState.kind === "pending") {
     return <p className="sub">{t("serverDetail.loading")}</p>;
   }
-  // Error only when there is nothing to show: a failed background refetch keeps
+  // A deleted server, or one of a community the user is no longer in, whatever
+  // is cached of it.
+  if (query.error instanceof ApiError && query.error.status === 404) {
+    return (
+      <div className="empty">
+        <div className="big">{t("serverDetail.notFound.title")}</div>
+        <p className="sub">{t("serverDetail.notFound.body")}</p>
+      </div>
+    );
+  }
+  // Any other error only when there is nothing to show: a failed refetch keeps
   // `data`, so the cached page keeps rendering, and the degraded pill already
   // says that live updates are down.
   if (queryState.kind === "error") {
@@ -2052,6 +2062,20 @@ function Settings({
     onError,
   });
 
+  // A deleted server's cached copy goes once its page is left, so Back does not
+  // show it. Until then the page needs it.
+  const deletedRef = useRef(false);
+  useEffect(
+    () => () => {
+      if (deletedRef.current) {
+        queryClient.removeQueries({
+          queryKey: serverKey(communityId, server.id),
+        });
+      }
+    },
+    [queryClient, communityId, server.id],
+  );
+
   const remove = useMutation({
     mutationFn: () =>
       api.delete(
@@ -2061,6 +2085,7 @@ function Settings({
         }),
       ),
     onSuccess: () => {
+      deletedRef.current = true;
       showToast(t("serverDetail.deleted"), "success");
       queryClient.invalidateQueries({ queryKey: serversKey(communityId) });
       navigate(dashboardPath(communityId));

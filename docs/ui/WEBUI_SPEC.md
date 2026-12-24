@@ -1110,6 +1110,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    a create or import.
 
 ### 6.4 Server detail — Overview
+- When the server's read answers 404, the page says "Server not found" in place
+  of any cached copy (#5534).
 - Header: name, state pill (+ `detail` from last status event, e.g. crash
   category), desired-vs-observed mismatch hint ("applying…" while the
   reconciler converges; not shown for a crash it does not restart, see the
