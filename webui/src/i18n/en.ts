@@ -1169,6 +1169,8 @@ export const en = {
     "While the server is running, file edits apply to it immediately. Uploading, downloading, creating folders, renaming, moving, deleting, extracting, pasting and rolling back require the server to be stopped.",
   "files.root": "/",
   "files.loading": "Loading…",
+  // A stop holds the server, and the tab has not read this during its run.
+  "files.heldRead": "This can be read once the server is released.",
   "files.listError": "Could not list this directory. Try refreshing.",
   "files.openError": "Could not open this file.",
   "files.empty": "This directory is empty.",

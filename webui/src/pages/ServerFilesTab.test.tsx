@@ -2,7 +2,11 @@
 // Pinned to jsdom: the drag-and-drop tests rely on jsdom's DataTransfer /
 // DataTransferItem / webkitGetAsEntry behavior, which happy-dom implements
 // differently, so drop handlers never fire.
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  focusManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import {
   act,
   fireEvent,
@@ -42,6 +46,7 @@ import { MAX_DIFF_EDIT_LENGTH } from "./fileDiff.ts";
 import { encodeUtf8Base64 } from "./fileText.ts";
 import { ServerDetailPage } from "./ServerDetailPage.tsx";
 import { ServerFilesTab, versionDate } from "./ServerFilesTab.tsx";
+import { serverKey } from "./serverKey.ts";
 
 const CID = "c1";
 const SID = "s1";
@@ -216,6 +221,31 @@ async function openFiles() {
   fireEvent.click(
     screen.getByRole("tab", { name: t("serverDetail.tab.files") }),
   );
+}
+
+// Put a server detail in the page, as a status frame does, and let it render.
+function showDetail(queryClient: QueryClient, detail: unknown) {
+  return act(async () => {
+    queryClient.setQueryData(serverKey(CID, SID), detail);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+}
+
+// Open the Files tab on a running server, then stop it into a hold: at rest but
+// still assigned. The tab keeps the listing it read, and the stop control shows
+// beside it.
+async function openFilesThenHold(entries: Parameters<typeof listing>[0]) {
+  const list = listing(entries);
+  const held = server({ assigned_worker_id: "w1" });
+  routeGet({
+    detail: { ...held, desired_state: "running", observed_state: "running" },
+    list,
+  });
+  const { queryClient } = renderPage();
+  await openFiles();
+  await screen.findByRole("checkbox", { name: entries[0]?.name });
+  routeGet({ detail: held, list });
+  await showDetail(queryClient, held);
 }
 
 // Render ServerFilesTab on its own so a test can pass the bulk download's cap,
@@ -1643,6 +1673,28 @@ describe("ServerFilesTab operations", () => {
     moveToArchive();
 
     await expectViewerClosed();
+  });
+
+  it("moves nothing when a bulk move's folder is the items' own (#5484)", async () => {
+    await openAndSelectA();
+
+    fireEvent.click(screen.getByRole("button", { name: t("files.bulk.move") }));
+    fireEvent.change(screen.getByLabelText(t("files.bulk.move.destLabel")), {
+      target: { value: "/" },
+    });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: t("files.bulk.move.confirm") }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+
+    expect(screen.queryByLabelText(t("files.bulk.move.destLabel"))).toBeNull();
+    expect(mockApi.post).not.toHaveBeenCalled();
+    expect(
+      screen.queryByText(t("files.bulk.move.done", { done: 1 })),
+    ).toBeNull();
+    expect(screen.getByLabelText(t("files.editorLabel"))).toBeInTheDocument();
   });
 
   // Open a.txt and bulk-delete it, with the delete held until the returned
@@ -5742,14 +5794,7 @@ describe("Keyboard shortcuts", () => {
   );
 
   it("Escape in the stop menu closes it and leaves the selection", async () => {
-    // At rest but still assigned: the stop control shows beside the listing.
-    routeGet({
-      detail: server({ assigned_worker_id: "w1" }),
-      list: listing([{ name: "readme.txt", kind: "file" }]),
-    });
-    renderPage();
-    await openFiles();
-    await screen.findByText(/readme\.txt/);
+    await openFilesThenHold([{ name: "readme.txt", kind: "file" }]);
     fireEvent.click(screen.getByRole("checkbox", { name: "readme.txt" }));
     fireEvent.click(
       screen.getByRole("button", { name: `${t("serverDetail.stop")} ▾` }),
@@ -5762,13 +5807,7 @@ describe("Keyboard shortcuts", () => {
   });
 
   it("Escape with focus outside the open stop menu closes it and leaves the selection", async () => {
-    routeGet({
-      detail: server({ assigned_worker_id: "w1" }),
-      list: listing([{ name: "readme.txt", kind: "file" }]),
-    });
-    renderPage();
-    await openFiles();
-    await screen.findByText(/readme\.txt/);
+    await openFilesThenHold([{ name: "readme.txt", kind: "file" }]);
     fireEvent.click(screen.getByRole("checkbox", { name: "readme.txt" }));
     fireEvent.click(
       screen.getByRole("button", { name: `${t("serverDetail.stop")} ▾` }),
@@ -6147,19 +6186,20 @@ describe.each(["context", "stop"])(
     // returns what holds focus: the stop menu's first item, or the page body,
     // where the context menu leaves it.
     async function openMenuOverSelection({ copyFirst = false } = {}) {
-      routeGet({
-        // The stop menu's server is at rest but still assigned, so the stop
-        // control shows beside the listing. The context menu needs no
-        // Worker, so its server is released and every shortcut would act.
-        detail: server({ assigned_worker_id: menu === "stop" ? "w1" : null }),
-        list: listing([
-          { name: "a.txt", kind: "file" },
-          { name: "b.txt", kind: "file" },
-        ]),
-      });
-      renderPage();
-      await openFiles();
-      await screen.findByText(/a\.txt/);
+      const entries = [
+        { name: "a.txt", kind: "file" as const },
+        { name: "b.txt", kind: "file" as const },
+      ];
+      if (menu === "stop") {
+        await openFilesThenHold(entries);
+      } else {
+        // The context menu needs no Worker, so its server is released and every
+        // shortcut would act.
+        routeGet({ detail: server(), list: listing(entries) });
+        renderPage();
+        await openFiles();
+        await screen.findByText(/a\.txt/);
+      }
       fireEvent.click(screen.getByRole("checkbox", { name: "a.txt" }));
       if (copyFirst) {
         fireEvent.keyDown(document, { key: "c", ctrlKey: true });
@@ -7622,8 +7662,16 @@ describe("ServerFilesTab when the server's state changes (#5461)", () => {
     },
     {
       change: "the release after a stop",
-      from: { assigned_worker_id: "worker-a" },
-      frames: [{ assigned_worker_id: null }],
+      from: {
+        desired_state: "running",
+        observed_state: "running",
+        assigned_worker_id: "worker-a",
+      },
+      frames: [
+        { desired_state: "stopped" },
+        { state: "stopped" },
+        { assigned_worker_id: null },
+      ],
     },
   ])(
     "reads the listing and the open file again after $change",
@@ -7765,14 +7813,170 @@ describe("ServerFilesTab when the server's state changes (#5461)", () => {
   });
 });
 
+describe("ServerFilesTab reads while a stop holds the server (#5482)", () => {
+  const RUNNING = {
+    desired_state: "running",
+    observed_state: "running",
+    assigned_worker_id: "worker-a",
+  };
+  const HELD = { assigned_worker_id: "worker-a" };
+
+  // The page of a server in the state `from`. `content` is what the API answers
+  // for each file, and `reads` counts the reads of files and folders.
+  function renderIn(from: Record<string, unknown>) {
+    const api = { detail: server(from), content: "before", reads: 0 };
+    mockApi.get.mockImplementation((path: string) => {
+      if (!path.includes("/files?path=")) return Promise.resolve(api.detail);
+      api.reads++;
+      return Promise.resolve(
+        path.includes("list=")
+          ? listing([
+              { name: "a.txt", kind: "file" },
+              { name: "b.txt", kind: "file" },
+              { name: "sub", kind: "directory" },
+            ])
+          : { path: "a.txt", content_base64: encodeUtf8Base64(api.content) },
+      );
+    });
+    const { queryClient } = renderPage();
+    const enter = (state: Record<string, unknown>) => {
+      api.detail = server(state);
+      return showDetail(queryClient, api.detail);
+    };
+    return { api, enter };
+  }
+  const openRow = async (name: string) =>
+    fireEvent.click(await screen.findByRole("button", { name }));
+  const editor = () => screen.findByLabelText(t("files.editorLabel"));
+
+  it.each<[string, () => unknown]>([
+    ["opening a file", () => openRow("b.txt")],
+    ["entering a folder", () => openRow("sub")],
+    [
+      "opening the tab",
+      async () => {
+        fireEvent.click(
+          screen.getByRole("tab", { name: t("serverDetail.tab.console") }),
+        );
+        await openFiles();
+      },
+    ],
+  ])("reads nothing on %s, and says when it can", async (_name, action) => {
+    const { api, enter } = renderIn(RUNNING);
+    await openFiles();
+    await screen.findByRole("button", { name: "sub" });
+    await enter(HELD);
+    api.reads = 0;
+
+    await action();
+    expect(await screen.findByText(t("files.heldRead"))).toBeInTheDocument();
+    expect(api.reads).toBe(0);
+    const close = screen.queryByLabelText(t("files.closeViewer"));
+
+    await enter({});
+    // The viewer's head stays through the read.
+    expect(screen.queryByLabelText(t("files.closeViewer"))).toBe(close);
+    await waitFor(() =>
+      expect(screen.queryByText(t("files.heldRead"))).toBeNull(),
+    );
+    expect(api.reads).toBeGreaterThan(0);
+  });
+
+  it("keeps the text read during the run when the window regains focus", async () => {
+    const { api, enter } = renderIn(RUNNING);
+    await openFiles();
+    await openRow("a.txt");
+    expect(await editor()).toHaveValue("before");
+    await enter(HELD);
+    api.reads = 0;
+
+    api.content = "stored before the run";
+    await act(async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    focusManager.setFocused(undefined);
+    expect(api.reads).toBe(0);
+    expect(await editor()).toHaveValue("before");
+  });
+
+  it("does not show a file cached before the run", async () => {
+    const { enter } = renderIn({});
+    await openFiles();
+    await openRow("a.txt");
+    await editor();
+    await openRow("b.txt");
+    await editor();
+    await enter(RUNNING);
+    await enter(HELD);
+
+    await openRow("a.txt");
+    expect(await screen.findByText(t("files.heldRead"))).toBeInTheDocument();
+    expect(screen.queryByLabelText(t("files.editorLabel"))).toBeNull();
+  });
+
+  it("leaves the install log of a crashed server in place", async () => {
+    const { enter } = renderIn({
+      ...HELD,
+      observed_state: "crashed",
+      crash_reason: "forge_install_failed",
+    });
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("serverDetail.installLog.view"),
+      }),
+    );
+    await screen.findByText("before");
+
+    await openFiles();
+    await screen.findByText(t("files.heldRead"));
+    await enter({
+      ...HELD,
+      observed_state: "crashed",
+      crash_reason: "forge_install_failed",
+    });
+    expect(screen.getByText("before")).toBeInTheDocument();
+  });
+
+  it("asks at the release before a draft of older text can be saved", async () => {
+    const { api, enter } = renderIn({});
+    await openFiles();
+    await openRow("a.txt");
+    fireEvent.change(await editor(), { target: { value: "DRAFT" } });
+    // A start that never came to run: the text under the draft is not live.
+    await enter({ ...RUNNING, observed_state: "starting" });
+    await enter(HELD);
+    expect(screen.queryByLabelText(t("files.editorLabel"))).toBeNull();
+
+    api.content = "after";
+    await enter({});
+    await screen.findByText(t("files.unsaved.title"));
+    expect(await editor()).toHaveValue("DRAFT");
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.unsaved.discard") }),
+    );
+    await waitFor(async () => expect(await editor()).toHaveValue("after"));
+  });
+});
+
 // A stop holds its Worker until the final snapshot settles, and the API refuses
-// every write to the files until the release (409 server_assigned), while it
-// still serves the reads. The writes are held, with the reason, and the
-// downloads stay.
+// every write to the files until the release (409 server_assigned). The writes
+// are held, with the reason, and the downloads stay.
 describe("ServerFilesTab a stopped server its Worker still holds", () => {
   const held = { assigned_worker_id: "worker-a" };
 
-  function routeHeld(srv: Record<string, unknown> = held) {
+  // Show the listing, and a.txt too with `file`, on a running server, then stop
+  // it into the hold `srv`: the tab reads neither while held.
+  async function openHeldFiles(
+    srv: Record<string, unknown> = held,
+    file = false,
+  ) {
+    let detail = server({
+      ...held,
+      desired_state: "running",
+      observed_state: "running",
+    });
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("/files/history")) {
         return Promise.resolve({ path: "a.txt", versions: [version(VID1)] });
@@ -7786,20 +7990,21 @@ describe("ServerFilesTab a stopped server its Worker still holds", () => {
       if (path.includes("/files?path=")) {
         return Promise.resolve(listing([{ name: "a.txt", kind: "file" }]));
       }
-      return Promise.resolve(server(srv));
+      return Promise.resolve(detail);
     });
-  }
-
-  async function openHeldFiles(srv: Record<string, unknown> = held) {
-    routeHeld(srv);
-    renderPage();
+    const { queryClient } = renderPage();
     await openFiles();
-    await screen.findByText(/a\.txt/);
+    const row = await screen.findByText(/a\.txt/);
+    if (file) {
+      fireEvent.click(row);
+      await screen.findByLabelText(t("files.editorLabel"));
+    }
+    detail = server(srv);
+    await showDetail(queryClient, detail);
   }
 
-  async function editOpenFile() {
-    fireEvent.click(screen.getByText(/a\.txt/));
-    fireEvent.change(await screen.findByLabelText(t("files.editorLabel")), {
+  function editOpenFile() {
+    fireEvent.change(screen.getByLabelText(t("files.editorLabel")), {
       target: { value: "edited\n" },
     });
     return screen.getByRole("button", { name: t("files.save") });
@@ -7888,9 +8093,9 @@ describe("ServerFilesTab a stopped server its Worker still holds", () => {
   });
 
   it("holds the editor's Save with the reason, but not the download", async () => {
-    await openHeldFiles();
+    await openHeldFiles(held, true);
 
-    const save = await editOpenFile();
+    const save = editOpenFile();
     expect(save).toBeDisabled();
     expect(save).toHaveAccessibleDescription(t("common.serverAssigned"));
     expect(
@@ -7899,10 +8104,8 @@ describe("ServerFilesTab a stopped server its Worker still holds", () => {
   });
 
   it("holds the rollback confirm with the reason", async () => {
-    await openHeldFiles();
+    await openHeldFiles(held, true);
 
-    fireEvent.click(screen.getByText(/a\.txt/));
-    await screen.findByLabelText(t("files.editorLabel"));
     fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
     await screen.findByText(versionDate(VID1).toLocaleString());
     fireEvent.click(
@@ -7919,15 +8122,17 @@ describe("ServerFilesTab a stopped server its Worker still holds", () => {
   // A hold the Worker's refusal of the final snapshot keeps names that refusal
   // on every held write.
   it("words every held write's reason by the refusal", async () => {
-    await openHeldFiles({ ...held, final_snapshot_refusal: "busy" });
+    await openHeldFiles({ ...held, final_snapshot_refusal: "busy" }, true);
     const reason = t("common.serverHeld.busy");
 
-    expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(
+      screen.getByText(reason, { selector: ".notice" }),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: "a.txt" }));
     expect(
       screen.getByRole("button", { name: t("files.bulk.delete") }),
     ).toHaveAttribute("title", reason);
-    const save = await editOpenFile();
+    const save = editOpenFile();
     expect(save).toHaveAccessibleDescription(reason);
     fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
     await screen.findByText(versionDate(VID1).toLocaleString());
@@ -7943,8 +8148,8 @@ describe("ServerFilesTab a stopped server its Worker still holds", () => {
   });
 
   it("frees the writes on the release frame", async () => {
-    await openHeldFiles();
-    const save = await editOpenFile();
+    await openHeldFiles(held, true);
+    const save = editOpenFile();
     expect(save).toBeDisabled();
 
     act(() => {

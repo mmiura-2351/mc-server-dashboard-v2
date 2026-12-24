@@ -867,6 +867,7 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーの稼働中は、ファイルの編集が即座に反映されます。アップロード、ダウンロード、フォルダの作成、名前の変更、移動、削除、展開、貼り付け、ロールバックにはサーバーの停止が必要です。",
   "files.root": "/",
   "files.loading": "読み込み中…",
+  "files.heldRead": "サーバーが切り離されると読み込めるようになります。",
   "files.listError":
     "このディレクトリを一覧表示できませんでした。更新してみてください。",
   "files.openError": "このファイルを開けませんでした。",
