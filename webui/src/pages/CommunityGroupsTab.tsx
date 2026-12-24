@@ -36,8 +36,7 @@ const KIND_CLASS: Record<string, string> = {
 };
 
 // Map a create/rename/add-player/lookup rejection to a specific message;
-// otherwise the generic one (groups.py: 409 group_name_exists, 422
-// invalid_player, 404 player_not_found, 502 player_lookup_failed).
+// otherwise the generic one.
 function groupErrorMessage(error: unknown): TranslationKey {
   if (error instanceof ApiError) {
     if (error.reason === "group_name_exists") {
@@ -61,10 +60,10 @@ function groupErrorMessage(error: unknown): TranslationKey {
 // the URL path (WEBUI_SPEC.md 6.10).
 const JAVA_NAME = /^[A-Za-z0-9_]{1,16}$/;
 
-// Groups tab (WEBUI_SPEC.md 6.10): op/whitelist groups with create/rename/
-// delete; an expandable detail panel per group manages its players (uuid +
-// username) and its server attachments. Reads gate on `group:read`, every
-// mutation on `group:manage`.
+// Groups tab (WEBUI_SPEC.md 6.10): op/whitelist groups; an expandable detail
+// panel per group manages its players (uuid + username) and its server
+// attachments. Reads gate on `group:read`, every mutation and the player lookup
+// on `group:manage`.
 export function CommunityGroupsTab({
   communityId,
   can,
@@ -93,7 +92,7 @@ export function CommunityGroupsTab({
       ),
   });
 
-  // Community servers feed the attach picker; only needed to manage attachments.
+  // Only the attach picker needs the community's servers.
   const servers = useQuery({
     queryKey: ["communities", communityId, "servers"],
     queryFn: ({ signal }) =>
@@ -121,7 +120,7 @@ export function CommunityGroupsTab({
       showToast(t("communitySettings.groups.deleted"), "success");
       invalidateGroups();
       // A deleted group also disappears from each server's attached-group list,
-      // which ServerPlayersTab reads under the attachments prefix (#473).
+      // which ServerPlayersTab reads under the attachments prefix.
       queryClient.invalidateQueries({
         queryKey: attachmentsKeys.all(communityId),
       });
@@ -141,9 +140,8 @@ export function CommunityGroupsTab({
   if (groupsState.kind === "pending") {
     return <p className="sub">{t("communitySettings.groups.loading")}</p>;
   }
-  // Error only when there is nothing to show (the initial load failed). A
-  // failed background refetch retains `data`, so the cached list keeps
-  // rendering through transient API blips (#1797).
+  // Error only when there is nothing to show: a failed background refetch keeps
+  // `data`, so the cached list keeps rendering.
   if (groupsState.kind === "error") {
     return (
       <p className="field-error">{t("communitySettings.groups.loadError")}</p>
@@ -281,11 +279,9 @@ function GroupDetail({
   };
   const invalidateGroups = () =>
     queryClient.invalidateQueries({ queryKey: groupsKeys.list(communityId) });
-  // Attach/detach and player add/remove both change the relation rendered from
-  // both ends, so invalidate the whole attachment prefix: this refreshes this
-  // group's server list here and the server's group list (with its
-  // group.players.length count) in ServerPlayersTab wherever it is mounted
-  // (#473, #611).
+  // Attach/detach and player add/remove change what both ends render, so
+  // invalidate the whole attachment prefix: this group's server list here and
+  // the server's group list (with its player count) in ServerPlayersTab.
   const invalidateAttachments = () =>
     queryClient.invalidateQueries({
       queryKey: attachmentsKeys.all(communityId),
@@ -369,7 +365,6 @@ function GroupDetail({
   const attachedServersState = classifyQueryResult(attachedServers);
   const attachedIds = attachedServers.data ?? [];
   const attachedSet = new Set(attachedIds);
-  // Picker = community servers not already attached.
   const candidates = servers.filter((s) => !attachedSet.has(s.id));
   const serverBusy = attach.isPending || detach.isPending;
 
@@ -410,9 +405,8 @@ function GroupDetail({
         <h3>{t("communitySettings.groups.serversHeading")}</h3>
         {attachedServersState.kind === "pending" ? (
           <p className="sub">{t("communitySettings.groups.serversLoading")}</p>
-        ) : /* Error only when there is nothing to show (the initial load
-               failed). A failed background refetch retains `data`, so the
-               cached list keeps rendering through transient blips (#1797). */
+        ) : /* Error only when there is nothing to show: a failed background
+             refetch keeps `data`, so the cached list keeps rendering. */
         attachedServersState.kind === "error" ? (
           <p className="field-error">
             {t("communitySettings.groups.serversLoadError")}
@@ -610,8 +604,7 @@ function AddPlayerForm({
     onSuccess: () => {
       showToast(t("communitySettings.groups.playerAdded"), "success");
       queryClient.invalidateQueries({ queryKey: groupsKeys.list(communityId) });
-      // Refresh the server's-groups projection too so the Players tab's
-      // group.players.length count stops being stale (#611).
+      // The server's-groups projection carries the Players tab's player count.
       queryClient.invalidateQueries({
         queryKey: attachmentsKeys.all(communityId),
       });

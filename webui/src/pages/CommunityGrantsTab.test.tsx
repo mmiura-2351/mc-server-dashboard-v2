@@ -67,8 +67,8 @@ function grant(over: Record<string, unknown> = {}) {
   };
 }
 
-// Route `api.get` by path. The grants list endpoint may carry a `?user_id=`
-// filter, so match on the path prefix and surface the query string to the test.
+// The grants list endpoint may carry a `?user_id=` filter, so match on the path
+// prefix and keep the full path for the test.
 let lastGrantsPath = "";
 function routeGet(opts: {
   members?: unknown[];
@@ -112,7 +112,6 @@ function renderPage() {
   return { ...result, queryClient };
 }
 
-// The page lands on Members; switch to the Grants tab.
 async function openGrants() {
   await screen.findAllByText("Sakura");
   fireEvent.click(
@@ -282,13 +281,11 @@ describe("CommunityGrantsTab", () => {
       }),
     );
 
-    // Grantable (per-server resource) families are offered…
     expect(screen.getByLabelText("server:start")).toBeInTheDocument();
     expect(screen.getByLabelText("file:read")).toBeInTheDocument();
     expect(screen.getByLabelText("backup:create")).toBeInTheDocument();
     expect(screen.getByLabelText("plugin:manage")).toBeInTheDocument();
     expect(screen.getByLabelText("schedule:manage")).toBeInTheDocument();
-    // …a non-grantable family code is not.
     expect(screen.queryByLabelText("member:add")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("role:manage")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("grant:manage")).not.toBeInTheDocument();
@@ -357,8 +354,8 @@ describe("CommunityGrantsTab", () => {
   });
 
   it("degrades a 403 on the secondary member/server reads to raw-id rows without failing the tab", async () => {
-    // Caller holds grant:read but not member:read / server:read: the secondary
-    // label reads 403 and must degrade to raw ids, not collapse the tab (#471).
+    // The caller holds grant:read but not member:read / server:read: the label
+    // reads answer 403 and must degrade to raw ids, not collapse the tab.
     mockApi.get.mockImplementation((path: string) => {
       if (path === `/api/communities/${CID}/members`) {
         return Promise.reject(
@@ -378,10 +375,8 @@ describe("CommunityGrantsTab", () => {
     renderPage();
     await openGrants();
 
-    // Row falls back to the raw user_id and resource_id…
     expect(await screen.findByText("u9")).toBeInTheDocument();
     expect(screen.getByText("s9")).toBeInTheDocument();
-    // …and the tab is not collapsed into its generic load error.
     expect(
       screen.queryByText(t("communitySettings.grants.loadError")),
     ).not.toBeInTheDocument();
@@ -411,8 +406,8 @@ describe("CommunityGrantsTab", () => {
   });
 
   it("does not swallow a non-403 error on a secondary read", async () => {
-    // A 500 on a secondary read is a real outage, not an authorization gap: it
-    // must still surface the tab error rather than degrade silently.
+    // A 500 on a label read is an outage, not an authorization gap, so it must
+    // show the tab's error.
     mockApi.get.mockImplementation((path: string) => {
       if (path === `/api/communities/${CID}/members`) {
         return Promise.reject(new ApiError(500, { reason: "internal_error" }));
@@ -450,11 +445,9 @@ describe("CommunityGrantsTab", () => {
   });
 
   it("403 on servers label in grants tab does not poison the shared servers cache (#791)", async () => {
-    // The grants tab uses a distinct query key ("grants-labels" suffix) so a
-    // 403→[] fallback is isolated and does not write [] into the shared
-    // ["communities", cid, "servers"] key that the Groups/Dashboard use.
-    // Simulate: grants tab gets a 403 on servers; groups tab (which uses the
-    // shared key) must still see real server data, not [].
+    // The grants tab reads servers under a key of its own, so its 403→[]
+    // fallback does not write [] into the shared ["communities", cid,
+    // "servers"] key that the Groups tab and the Dashboard read.
     let groupsTabServersCallCount = 0;
     mockApi.get.mockImplementation((path: string) => {
       if (path === `/api/communities/${CID}/members`) {
@@ -463,7 +456,7 @@ describe("CommunityGrantsTab", () => {
       if (path === `/api/communities/${CID}/servers`) {
         groupsTabServersCallCount++;
         if (groupsTabServersCallCount === 1) {
-          // First call comes from grants tab; 403 to force the fallback.
+          // The first call is the grants tab's.
           return Promise.reject(
             new ApiError(403, {
               reason: "forbidden",
@@ -471,7 +464,6 @@ describe("CommunityGrantsTab", () => {
             }),
           );
         }
-        // Subsequent calls (e.g., from groups tab) return real data.
         return Promise.resolve([server({ id: "s1", name: "survival" })]);
       }
       if (path.startsWith(`/api/communities/${CID}/grants`)) {
@@ -485,17 +477,13 @@ describe("CommunityGrantsTab", () => {
     renderPage();
     await openGrants();
 
-    // Grants tab is visible with degraded raw ids (403 on servers).
+    // The grants tab renders with raw ids.
     await screen.findAllByText(t("communitySettings.grants.colMember"));
 
-    // The shared cache key must NOT have been poisoned with []. Switching to
-    // the Groups tab should trigger a fresh fetch (distinct key → no stale hit)
-    // and successfully load the server list.
     fireEvent.click(
       screen.getByRole("tab", { name: t("communitySettings.tab.groups") }),
     );
 
-    // Groups tab loads without showing a "no servers" error caused by stale [].
     expect(
       await screen.findByText(t("communitySettings.groups.heading")),
     ).toBeInTheDocument();

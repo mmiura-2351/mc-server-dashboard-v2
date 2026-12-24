@@ -13,12 +13,10 @@ import { humanizeBytes } from "../format.ts";
 import { t } from "../i18n/index.ts";
 import { classifyQueryResult } from "../queryState.ts";
 
-// Platform admin Versions page (WEBUI_SPEC.md 6.12): per-type catalog freshness,
-// refresh (all or one type), and the shared JAR pool stats + GC. The catalog
-// endpoints carry no freshness timestamp — GET /versions returns only the type
-// names and GET /versions/{type} only the ordered version list (newest-first per
-// the adapters) — so this renders version count + latest, not an invented
-// "refreshed at" column (#478).
+// Platform admin Versions page (WEBUI_SPEC.md 6.12): the version catalog per
+// type with refresh (all or one type), and the shared JAR pool's stats and GC.
+// The catalog endpoints carry no freshness timestamp, so this shows each type's
+// version count and its latest, the first of the newest-first list.
 
 export function AdminVersionsPage() {
   const typesQuery = useQuery({
@@ -40,9 +38,8 @@ export function AdminVersionsPage() {
         <p className="sub" role="status">
           {t("admin.versions.loading")}
         </p>
-      ) : /* Error only when there is nothing to show (initial load failed).
-           A failed background refetch retains `data`, so the cached page
-           keeps rendering through transient API blips (#1805). */
+      ) : /* Error only when there is nothing to show: a failed background
+           refetch keeps `data`, so the cached page keeps rendering. */
       typesState.kind === "error" ? (
         <p className="field-error" role="alert">
           {t("admin.versions.loadError")}
@@ -60,8 +57,6 @@ function Catalog({ types }: { types: string[] }) {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
 
-  // Per-type version lists feed the count + latest cells. They are independent of
-  // the type list query, so a refresh invalidates them by key.
   const versionQueries = useQueries({
     queries: types.map((type) => ({
       queryKey: ["versions", type],
@@ -80,10 +75,9 @@ function Catalog({ types }: { types: string[] }) {
           : `/api/versions/refresh?server_type=${encodeURIComponent(serverType)}`) as never,
       ),
     onSuccess: (_data, serverType) => {
-      // The catalog cache is invalidated server-side; drop the local copies so the
-      // next read refetches. Scope to the catalog keys (`["versions","types"]` and
-      // the per-type `["versions", <type>]`) so the JAR-pool stats key
-      // (`["versions","jar-pool","stats"]`) is left to GC's own invalidation.
+      // The API dropped its catalog cache, so refetch the catalog queries
+      // (`["versions","types"]` and the per-type `["versions", <type>]`), but
+      // not the JAR pool's stats, which GC invalidates.
       void queryClient.invalidateQueries({
         predicate: (query) =>
           query.queryKey[0] === "versions" && query.queryKey[1] !== "jar-pool",
@@ -100,8 +94,8 @@ function Catalog({ types }: { types: string[] }) {
     },
   });
 
-  // The button busy state is per target: "all" while refreshing all, or the type
-  // name while refreshing one, so only the clicked button shows a busy label.
+  // "all" while refreshing all, or the type name while refreshing one, so only
+  // the clicked button shows a busy label.
   const busyTarget =
     refresh.isPending && refresh.variables !== undefined
       ? (refresh.variables ?? "all")
@@ -202,8 +196,7 @@ function JarPool() {
         bytes: humanizeBytes(data?.freed_bytes ?? 0),
         count: data?.deleted ?? 0,
       };
-      // A pass that skipped JARs it could not delete is a partial success,
-      // which takes the error tone as elsewhere (issue #3887).
+      // A partial success takes the error tone, as elsewhere.
       const failed = data?.failed ?? 0;
       if (failed > 0) {
         showToast(
@@ -237,9 +230,8 @@ function JarPool() {
         <p className="sub" role="status">
           {t("admin.versions.loading")}
         </p>
-      ) : /* Error only when there is nothing to show (initial load failed).
-           A failed background refetch retains `data`, so the cached page
-           keeps rendering through transient API blips (#1805). */
+      ) : /* Error only when there is nothing to show: a failed background
+           refetch keeps `data`, so the cached page keeps rendering. */
       statsState.kind === "error" ? (
         <p className="field-error" role="alert">
           {t("admin.versions.loadError")}
