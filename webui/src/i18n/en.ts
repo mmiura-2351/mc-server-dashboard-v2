@@ -1706,6 +1706,7 @@ export const en = {
   "serverCreate.modpack.fileLabel": "Modpack file (.mrpack)",
   "serverCreate.modpack.running":
     "Creating a server from a modpack downloads every file of the pack, which can take several minutes for a large one. The server appears in the server list once it is done.",
+  "serverCreate.created": "Server “{name}” created.",
   "serverCreate.modpack.created":
     "Server created with {mods} mods, {clientOnly} of them client-only and not deployed. The pack asks for {loader} {loaderVersion}; the server runs the build this dashboard resolves.",
   // No answer came: a lost connection, or a proxy that gave up, such as the

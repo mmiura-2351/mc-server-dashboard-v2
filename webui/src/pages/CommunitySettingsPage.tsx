@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import type { RefObject } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError, api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
@@ -14,6 +15,7 @@ import { CommunityGroupsTab } from "./CommunityGroupsTab.tsx";
 import { CommunityMembersTab } from "./CommunityMembersTab.tsx";
 import { CommunityRolesTab } from "./CommunityRolesTab.tsx";
 import { handleTabKeyDown, panelId, tabId, useTabHash } from "./urlState.ts";
+import { useMountedRef } from "./useMountedRef.ts";
 
 // Tab order mirrors the mockup (docs/ui/mockup/community-settings.html).
 const TABS = [
@@ -37,16 +39,28 @@ const TAB_LABEL: Record<Tab, TranslationKey> = {
 
 export function CommunitySettingsPage() {
   const { cid } = useParams();
-  const { communities } = useActiveCommunity();
   if (cid === undefined) {
     return null;
   }
+  // Keyed by the community, so a tab's state, and a delete still in flight,
+  // belong to one community.
+  return <Community key={cid} communityId={cid} />;
+}
+
+function Community({ communityId }: { communityId: string }) {
+  const { communities } = useActiveCommunity();
+  // Held here and not in what the page shows: during a delete the list may drop
+  // the community first, and the page, still open, says that it is not found.
+  const pageMounted = useMountedRef();
   // As on the dashboard, a community not in the caller's list is not found. A
   // deleted one may still be cached, so its own query does not say.
-  if (communities !== undefined && !communities.some((c) => c.id === cid)) {
+  if (
+    communities !== undefined &&
+    !communities.some((c) => c.id === communityId)
+  ) {
     return <NotFound />;
   }
-  return <Loaded communityId={cid} />;
+  return <Loaded communityId={communityId} pageMounted={pageMounted} />;
 }
 
 function NotFound() {
@@ -58,7 +72,13 @@ function NotFound() {
   );
 }
 
-function Loaded({ communityId }: { communityId: string }) {
+function Loaded({
+  communityId,
+  pageMounted,
+}: {
+  communityId: string;
+  pageMounted: RefObject<boolean>;
+}) {
   const can = useCan();
   // Active tab lives in the URL hash so Back walks the tab history; #members is
   // the default and keeps a clean URL.
@@ -133,6 +153,7 @@ function Loaded({ communityId }: { communityId: string }) {
           communityId={communityId}
           community={community}
           can={can}
+          pageMounted={pageMounted}
         />
       </div>
     </>
@@ -144,11 +165,13 @@ function TabContent({
   communityId,
   community,
   can,
+  pageMounted,
 }: {
   tab: Tab;
   communityId: string;
   community: { id: string; name: string };
   can: Can;
+  pageMounted: RefObject<boolean>;
 }) {
   switch (tab) {
     case "members":
@@ -178,6 +201,12 @@ function TabContent({
     case "audit":
       return <CommunityAuditTab communityId={communityId} can={can} />;
     case "general":
-      return <CommunityGeneralTab community={community} can={can} />;
+      return (
+        <CommunityGeneralTab
+          community={community}
+          can={can}
+          pageMounted={pageMounted}
+        />
+      );
   }
 }

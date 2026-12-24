@@ -1108,12 +1108,17 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    dropped request may still have sent the API the whole pack, and points to
    the search for a large pack. A 503 `seed_failed` opens the server, as for
    a create or import.
+5. A create, an import or a modpack creation may end after the user has left
+   its form, for another tab of the wizard too. It then opens nothing: a toast
+   says how it ended, a refusal of a field included, and the server list is
+   read again (#5587).
 
 ### 6.4 Server detail — Overview
 - When the server's read answers 404, the page says "Server not found" in place
   of any cached copy, until a read succeeds. The cached copy is dropped, so a
   later visit does not show it either (#5567). A delete from the page itself
-  leaves for the dashboard without saying so (#5534).
+  leaves for the dashboard without saying so (#5534), unless the user has left
+  the page by then: its toast is all it shows (#5587).
 - Header: name, state pill (+ `detail` from last status event, e.g. crash
   category), desired-vs-observed mismatch hint ("applying…" while the
   reconciler converges; not shown for a crash it does not restart, see the
@@ -1795,7 +1800,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 ### 6.10 Community settings
 - A community that is not in the caller's list, a deleted one say, shows as not
   found, as on the dashboard (#5514). So does one whose read answers 404
-  (#5547).
+  (#5547). A delete that ends after the user has left the page moves nobody,
+  as on the server page (6.4, #5587).
 - **Members**: table (username, roles as chips); add-member dialog by exact
   username (`POST …/members {username}` — no-match is a 422
   `user_not_found` rejection, same as an unknown `user_id`, already-member is
