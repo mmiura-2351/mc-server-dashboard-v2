@@ -20,6 +20,7 @@ from dataclasses import replace
 import pytest
 
 from mc_server_dashboard_api.servers.application.catalog import InstallFromCatalog
+from mc_server_dashboard_api.servers.application.plugin_manifest import parse_manifest
 from mc_server_dashboard_api.servers.application.plugin_resolution import (
     ApplyPluginResolution,
     ResolvePluginDependencies,
@@ -196,6 +197,7 @@ def _fabric_jar(
     mod_id: str,
     version: str = "0.92.0",
     depends: dict[str, str] | None = None,
+    provides: list[str] | None = None,
     environment: str = "*",
 ) -> bytes:
     """A jar whose ``fabric.mod.json`` declares ``mod_id`` (and optional depends).
@@ -212,6 +214,8 @@ def _fabric_jar(
     }
     if depends:
         manifest["depends"] = depends
+    if provides:
+        manifest["provides"] = provides
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("fabric.mod.json", json.dumps(manifest))
@@ -2129,6 +2133,37 @@ class TestApplyPluginResolution:
         assert failed == fails
         # Success is reported only when nothing is missing.
         assert bool(plan.validation.missing_deps) == bool(failed)
+
+    async def test_a_dependency_on_fabric_installs_fabric_api(self) -> None:
+        manifest = parse_manifest(
+            _fabric_jar(mod_id="app", depends={"fabric": ">=0.90.0"}),
+            server_type="fabric",
+        )
+        server = _server()
+        app = _plugin(
+            server_id=server.id,
+            mod_identifier="app",
+            dependencies=manifest.dependencies,
+        )
+        uow = FakeUnitOfWork()
+        _seed(uow, server, app)
+        catalog = FakeCatalogProvider()
+        jar = _fabric_jar(mod_id="fabric-api", provides=["fabric"])
+        version = _version(file_content=jar)
+        catalog.seed_project(_project(), versions=[version])
+        _seed_downloadable(catalog, version, jar)
+
+        plan, installed, failed = await ApplyPluginResolution(
+            uow,
+            catalog,
+            _install_uc(uow, catalog, FakeFileStore(), FakePluginCacheStore()),
+        )(community_id=_COMMUNITY, server_id=server.id, applied_by=uuid.uuid4())
+
+        assert [p.mod_identifier for p in installed] == ["fabric-api"]
+        assert failed == []
+        assert [(e.dep_identifier, e.status) for e in plan.entries] == [
+            ("fabric", "already_satisfied")
+        ]
 
     @pytest.mark.parametrize(
         ("break_range", "installs"), [("<2.0.0", []), (">=2.0.0", ["1.5.0"])]
