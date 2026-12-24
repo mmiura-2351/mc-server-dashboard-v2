@@ -92,8 +92,8 @@ export function ServerCreatePage() {
   // two can disagree on a stale bookmark or a community the user has left, and
   // creating in the active community while the URL says another is wrong. The
   // active-community list is the caller's membership; the URL cid must be in
-  // it. `useUrlCommunitySync` (AppShell) adopts an in-membership cid as the
-  // active community, so the `server:create` capability resolves for this cid.
+  // it. `ActiveCommunityProvider` adopts an in-membership cid as the active
+  // community, so the `server:create` capability resolves for this cid.
   const { cid } = useParams();
   const { communities } = useActiveCommunity();
   const canCreate = useCanCode("server:create");
