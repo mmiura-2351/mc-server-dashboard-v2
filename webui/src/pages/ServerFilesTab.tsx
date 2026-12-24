@@ -521,6 +521,12 @@ export function ServerFilesTab({
     }
   }, [navigate, goBack, goForward]);
 
+  // A rollback drops the draft, and the question about it.
+  const onDraftChange = useCallback((drafted: boolean) => {
+    setHasDraft(drafted);
+    if (!drafted) setChangedUnderDraft(null);
+  }, []);
+
   const cancelDiscard = useCallback(() => {
     setDiscardConfirmOpen(false);
     pendingActionRef.current = null;
@@ -1255,6 +1261,9 @@ export function ServerFilesTab({
   // The toolbar's bulk delete and move: the selection each acts on.
   const [bulkDeleting, setBulkDeleting] = useState<string[] | null>(null);
   const [bulkMoving, setBulkMoving] = useState<string[] | null>(null);
+  // Whether the viewer shows its History drawer, which holds the dialogs it
+  // opens.
+  const [historyShown, setHistoryShown] = useState(false);
 
   // Each path is taken as its delete lands, so one that fails part way takes
   // the paths before it and leaves the rest, the failed one and those never
@@ -1761,7 +1770,8 @@ export function ServerFilesTab({
               onDelete={() => setDeleting({ path: openFile })}
               onError={onError}
               onChangeError={onChangeError}
-              onDraftChange={setHasDraft}
+              onDraftChange={onDraftChange}
+              onHistoryShown={setHistoryShown}
               draftBaseRef={draftBaseRef}
               checking={
                 !holdChecked || writeChecks > 0 || changedUnderDraft !== null
@@ -1856,7 +1866,8 @@ export function ServerFilesTab({
         mkdirIn === null &&
         moving === null &&
         bulkDeleting === null &&
-        bulkMoving === null && (
+        bulkMoving === null &&
+        !historyShown && (
           <SimpleConfirmDialog
             open
             title={t("files.changed.title")}
@@ -2716,6 +2727,7 @@ function Viewer({
   onError,
   onChangeError,
   onDraftChange,
+  onHistoryShown,
   draftBaseRef,
   checking,
 }: {
@@ -2739,6 +2751,7 @@ function Viewer({
   /** A failed rollback: it may have landed. */
   onChangeError: (error: unknown, refresh?: () => void) => void;
   onDraftChange: (hasDraft: boolean) => void;
+  onHistoryShown: (shown: boolean) => void;
   /** Set to the content (base64) the draft is written on. */
   draftBaseRef: RefObject<string | undefined>;
   /** The file under the draft may have changed and is read again: Save waits. */
@@ -3019,6 +3032,7 @@ function Viewer({
           running={running}
           held={held}
           heldReason={heldReason}
+          onShown={onHistoryShown}
           onClose={() => setHistoryOpen(false)}
           onRolledBack={(versionId) => {
             // A version's text the drawer read, for a preview or a diff, is
@@ -3380,6 +3394,7 @@ function HistoryDrawer({
   running,
   held,
   heldReason,
+  onShown,
   onClose,
   onRolledBack,
   onChangeError,
@@ -3401,10 +3416,17 @@ function HistoryDrawer({
   held: boolean;
   /** Why it is held, shown beside the held confirm. */
   heldReason: TranslationKey;
+  /** Called with `true` as the drawer mounts, and `false` as it goes. */
+  onShown: (shown: boolean) => void;
   onClose: () => void;
   onRolledBack: (versionId: string) => void;
   onChangeError: (error: unknown, refresh?: () => void) => void;
 }) {
+  useLayoutEffect(() => {
+    onShown(true);
+    return () => onShown(false);
+  }, [onShown]);
+
   const { showToast } = useToast();
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState<string | null>(null);

@@ -1,19 +1,15 @@
 """servers: record the player-group file regenerations a server is owed
 
-Issue #3223: an OP / whitelist group change made while a server runs cannot be
-written to the server's authoritative ``ops.json`` / ``whitelist.json`` -- the
-Worker's live working set, and the final snapshot taken from it at stop, would
-overwrite it -- and nothing recorded that the write was owed, so it was never
-made. A removed operator kept level 4 across every restart.
+A change to an OP or whitelist group cannot be written to ``ops.json`` or
+``whitelist.json`` while the server runs, because the final snapshot at its stop
+would overwrite the file. ``server_group_sync_pending`` holds one row per
+``(server, kind)`` whose file is owed. The change records it in its own transaction,
+and the server's next start writes the file and clears the row. ``token`` changes
+each time the row is recorded again, so a start clears only the mark it read. Rows go
+with their server (``ON DELETE CASCADE``).
 
-``server_group_sync_pending`` holds one row per ``(server, kind)`` whose file a
-group change has made stale. The change records it in its own transaction and
-the server's next start regenerates the file and clears the row. ``token``
-changes each time the row is recorded again, so a start clears only the mark it
-read. Rows go with their server (``ON DELETE CASCADE``).
-
-No backfill: which running servers missed a change before this migration is not
-recorded anywhere. Editing a group, or re-attaching it, marks its servers.
+No backfill: which running servers missed an earlier change is not recorded. Editing
+a group, or attaching it again, marks its servers.
 
 Revision ID: 0041_server_group_sync_pending
 Revises: 0040_refresh_token_chain

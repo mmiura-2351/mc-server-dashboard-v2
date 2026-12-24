@@ -6750,6 +6750,61 @@ describe("ServerFilesTab overwrite confirmation", () => {
     ).toBeInTheDocument();
   });
 
+  // Opens the Version history of a drafted readme.txt, and its rollback confirm,
+  // while an upload replaces the file.
+  async function openRollbackDuringUpload() {
+    await openDuringUpload(() => {
+      const get = mockApi.get.getMockImplementation();
+      mockApi.get.mockImplementation((path: string) =>
+        path.includes("/files/history")
+          ? Promise.resolve({
+              path: "readme.txt",
+              versions: [version(VID1)],
+            })
+          : get?.(path),
+      );
+      fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("files.history.rollback") }),
+    );
+    expect(screen.getAllByRole("dialog")).toHaveLength(2);
+    expect(screen.queryByText(t("files.changed.title"))).toBeNull();
+  }
+
+  // The drawer's head and foot each have a Close.
+  const closeHistory = () =>
+    fireEvent.click(
+      within(
+        screen.getByRole("dialog", { name: t("files.history.title") }),
+      ).getAllByRole("button", { name: t("files.history.close") })[0],
+    );
+
+  it("asks about the replaced file once the Version history is closed (#5555)", async () => {
+    await openRollbackDuringUpload();
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    expect(screen.queryByText(t("files.changed.title"))).toBeNull();
+    closeHistory();
+
+    expect(screen.getByText(t("files.changed.title"))).toBeInTheDocument();
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  });
+
+  it("does not ask about a draft that a rollback dropped (#5555)", async () => {
+    await openRollbackDuringUpload();
+    mockApi.post.mockResolvedValue(undefined);
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.rollback.confirm") }),
+    );
+    await screen.findByText(t("files.rolledBack"));
+    closeHistory();
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.change(editor, { target: { value: "DRAFT 2" } });
+    expect(screen.getByRole("button", { name: t("files.save") })).toBeEnabled();
+  });
+
   it("does not ask about a draft written on the dropped content (#5485)", async () => {
     const { queryClient } = await openReadme();
     const finish = await dropTwo();

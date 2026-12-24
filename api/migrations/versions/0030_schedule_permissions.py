@@ -1,15 +1,7 @@
 """scheduler permissions: backfill schedule:read/schedule:manage onto Owner
 
-Backfills the new ``schedule:read`` and ``schedule:manage`` permission codes
-(epic #649, issue #1837) onto every existing **preset** Owner role, mirroring
-0008/0012/0017/0019: the codes were added to the catalog (the seed for *new*
-communities' Owner role), so already-provisioned communities' Owner roles lack
-them and this data backfill grants them. Only preset Owner rows
-(``is_preset = true`` AND ``name = 'Owner'``) are touched; a non-preset role or a
-differently-named preset role is left untouched. Idempotent both ways.
-
-The ``schedule`` / ``schedule_run`` tables themselves were created by 0029; this
-migration carries no schema change.
+Adds ``schedule:read`` and ``schedule:manage`` to the existing preset Owner roles,
+as 0008 does for its code.
 
 Revision ID: 0030_schedule_permissions
 Revises: 0029_schedules

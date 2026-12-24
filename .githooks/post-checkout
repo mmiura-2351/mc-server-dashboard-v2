@@ -48,14 +48,24 @@ branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || echo "")"
 # In-operation guard: skip auto-restore when git is mid-rebase, mid-bisect,
 # mid-cherry-pick, or mid-merge. These operations invoke post-checkout internally;
 # restoring to main would corrupt the in-progress operation.
-if [ -d "$gitdir/rebase-merge" ] || [ -d "$gitdir/rebase-apply" ] \
+#
+# A rebase's directory that holds only its autostash does not say that a rebase
+# runs: `git rebase --autostash <upstream> <branch>` of a branch that is up to date
+# makes one, checks the branch out and stops there. That is a stray checkout, and
+# git applies the autostash after this hook, on main again. The record of
+# pre-rebase, which git does not run then, tells a real one.
+rebasing=0
+for dir in "$gitdir/rebase-merge" "$gitdir/rebase-apply"; do
+	[ ! -d "$dir" ] || [ "$(ls -A "$dir")" = "autostash" ] || rebasing=1
+done
+if [ "$rebasing" = "1" ] \
    || [ -f "$gitdir/BISECT_LOG" ] || [ -f "$gitdir/CHERRY_PICK_HEAD" ] \
    || [ -f "$gitdir/MERGE_HEAD" ]; then
 	exit 0
 fi
 
-# A rebase with the apply backend checks out its new base before it creates
-# rebase-apply/. pre-rebase recorded the git process that is about to do so.
+# A rebase with the apply backend checks out its new base before it writes its
+# state to rebase-apply/. pre-rebase recorded the git process that is about to do so.
 [ "$rebase_pid" = "$PPID" ] && exit 0
 
 # Colour helpers (only when stderr is a terminal).

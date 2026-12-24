@@ -1,24 +1,12 @@
 """servers: player groups (op / whitelist) + server attachments
 
-Creates the three tables for player groups (issue #276), per
-docs/app/DATABASE.md Section 7:
+Creates the three tables for player groups (DATABASE.md Section 7):
+``player_group``, a community's named group of one ``kind``; ``group_player``, its
+players, keyed by ``player_uuid``; and ``server_group``, which attaches groups to
+servers. Rows go with their community, group or server (``ON DELETE CASCADE``).
 
-- ``player_group`` — a community-scoped group of one ``kind`` (op / whitelist),
-  ``UNIQUE(community_id, kind, name)`` with a ``kind`` CHECK enum and a
-  community FK (``ON DELETE CASCADE``).
-- ``group_player`` — a player (uuid + username) under a group,
-  ``UNIQUE(group_id, player_uuid)`` (the upsert key); ``ON DELETE CASCADE`` from
-  its group.
-- ``server_group`` — the many-to-many attachment join (composite PK
-  ``(group_id, server_id)``); rows cascade when either the group or the server is
-  deleted.
-
-It also backfills the two new permission codes (``group:read`` / ``group:manage``)
-onto every existing **preset** Owner role, mirroring 0008's audit:read backfill:
-the codes were added to the catalog (the seed for *new* communities' Owner role),
-so already-provisioned communities' Owner roles lack them and a data backfill
-grants them. Only preset Owner rows (``is_preset = true`` AND ``name = 'Owner'``)
-are touched; non-preset and non-Owner roles are left alone. Idempotent both ways.
+Also adds ``group:read`` and ``group:manage`` to the existing preset Owner roles,
+as 0008 does for its code.
 
 Revision ID: 0012_player_groups
 Revises: 0011_user_active
@@ -100,7 +88,6 @@ def upgrade() -> None:
         ),
     )
 
-    # Backfill the new codes onto existing preset Owner roles (mirrors 0008).
     for permission in _NEW_PERMISSIONS:
         op.execute(
             f"""
