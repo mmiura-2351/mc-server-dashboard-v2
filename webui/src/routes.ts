@@ -8,18 +8,6 @@
 /** Community-agnostic post-sign-in landing; resolves to the active dashboard. */
 export const LANDING_PATH = "/";
 
-/**
- * The router state of the /login entry a logout leads to. It is kept with the
- * history entry, so a reload of the login page still knows of the logout, while
- * a page opened afresh has none.
- */
-export const LOGGED_OUT_STATE = { loggedOut: true };
-
-/** Whether a history entry's router state is {@link LOGGED_OUT_STATE}. */
-export function isLoggedOutState(state: unknown): boolean {
-  return (state as { loggedOut?: unknown } | null)?.loggedOut === true;
-}
-
 /** The dashboard route for a given community. */
 export function dashboardPath(communityId: string): string {
   return `/communities/${communityId}`;

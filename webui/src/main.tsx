@@ -33,11 +33,14 @@ function LanguageRoot() {
   return <App key={language} />;
 }
 
+// Read before the router starts, which writes its own state to the entry.
+const newEntry = window.history.state === null;
+
 // A data router, for `useBlocker`: the Files tab holds a navigation that would
 // drop an unsaved draft. `App` declares the routes itself.
 const router = createBrowserRouter(
   rootRoutes(
-    <SessionProvider>
+    <SessionProvider newEntry={newEntry}>
       <ActiveCommunityProvider>
         <LanguageRoot />
       </ActiveCommunityProvider>

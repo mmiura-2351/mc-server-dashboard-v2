@@ -74,11 +74,11 @@ function LocationProbe() {
 function HistoryProbe({
   onRender,
 }: {
-  onRender: (entry: InitialEntry, goBack: () => void) => void;
+  onRender: (entry: InitialEntry, go: (delta: number) => void) => void;
 }) {
   const entry = useLocation();
   const navigate = useNavigate();
-  onRender(entry, () => navigate(-1));
+  onRender(entry, (delta) => navigate(delta));
   return null;
 }
 
@@ -102,6 +102,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
   fetchMock.mockReset();
   clearAccessToken();
+  sessionStorage.clear();
 });
 
 afterEach(() => {
@@ -344,9 +345,9 @@ describe("App route guards", () => {
       <>
         <LocationProbe />
         <HistoryProbe
-          onRender={(entry, goBack) => {
+          onRender={(entry, go) => {
             login = entry;
-            back = goBack;
+            back = () => go(-1);
           }}
         />
       </>
@@ -372,6 +373,81 @@ describe("App route guards", () => {
     fireEvent.click(screen.getByRole("button", { name: t("login.submit") }));
     await screen.findByRole("heading", { name: t("page.dashboard") });
     expect(screen.getByTestId("url").textContent).toBe("/communities/alpha");
+  });
+
+  describe("the return target after a logout, across a reload (#5540)", () => {
+    let entry: InitialEntry = "/";
+    let go = (_delta: number) => {};
+    const extras = (
+      <>
+        <LocationProbe />
+        <HistoryProbe
+          onRender={(current, move) => {
+            entry = current;
+            go = move;
+          }}
+        />
+      </>
+    );
+    async function signIn() {
+      fireEvent.change(await screen.findByLabelText(t("auth.fieldUsername")), {
+        target: { value: "bob" },
+      });
+      fireEvent.change(screen.getByLabelText(t("auth.fieldPassword")), {
+        target: { value: "secret" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: t("login.submit") }));
+      await screen.findByRole("heading", { name: t("page.dashboard") });
+    }
+    // Sign in on Beta's dashboard and out again. Returns the login entry.
+    async function logOutOnBeta() {
+      signedInWith([
+        { id: "alpha", name: "Alpha" },
+        { id: "beta", name: "Beta" },
+      ]);
+      const { unmount } = renderApp({ path: "/communities/beta", extras });
+      await screen.findByRole("heading", { name: t("page.dashboard") });
+      await act(() => logout());
+      await screen.findByLabelText(t("auth.fieldUsername"));
+      return { login: entry, unmount };
+    }
+    // A reload, signed out, in the same tab.
+    function reload(options: Parameters<typeof renderApp>[0]) {
+      fetchMock.mockResolvedValueOnce(new Response("", { status: 401 }));
+      renderApp({ ...options, extras });
+    }
+
+    it("is the default page after a reload of another page and Back", async () => {
+      const { login, unmount } = await logOutOnBeta();
+      unmount();
+      reload({ history: ["/communities/beta", login, "/register"] });
+      await screen.findByRole("button", { name: t("register.submit") });
+      await act(async () => go(-2));
+      await signIn();
+
+      expect(screen.getByTestId("url").textContent).toBe("/communities/alpha");
+    });
+
+    it("is the page again once someone has signed in since", async () => {
+      const { login, unmount } = await logOutOnBeta();
+      await signIn();
+      unmount();
+      reload({ history: [login, "/communities/beta"], index: 0 });
+      await screen.findByLabelText(t("auth.fieldUsername"));
+      await act(async () => go(1));
+      await signIn();
+
+      expect(screen.getByTestId("url").textContent).toBe("/communities/beta");
+    });
+
+    it("is the page of a link opened afresh in the tab", async () => {
+      const { unmount } = await logOutOnBeta();
+      unmount();
+      reload({ path: "/communities/beta", newEntry: true });
+      await signIn();
+
+      expect(screen.getByTestId("url").textContent).toBe("/communities/beta");
+    });
   });
 
   it("keeps the shell mounted while a lazy route chunk loads", async () => {

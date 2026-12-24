@@ -29,8 +29,12 @@ function testQueryClient(): QueryClient {
 interface RenderAppOptions {
   /** Initial router entry; the memory router's `initialEntries[0]`. */
   path?: string;
-  /** The history to start from, at its last entry, in place of `path`. */
+  /** The history to start from, in place of `path`. */
   history?: InitialEntry[];
+  /** Whether the page starts on a history entry the app has not seen. */
+  newEntry?: boolean;
+  /** The entry of `history` to start at; the last by default. */
+  index?: number;
   /**
    * Extra nodes rendered as siblings of `<App/>` inside the provider stack,
    * e.g. a probe that reads router/session context for assertions.
@@ -42,13 +46,15 @@ interface RenderAppOptions {
 export function renderApp({
   path = "/",
   history = [path],
+  index,
+  newEntry,
   extras,
 }: RenderAppOptions = {}) {
   const queryClient = testQueryClient();
   const result = render(
     <QueryClientProvider client={queryClient}>
-      <MemoryDataRouter initialEntries={history}>
-        <SessionProvider>
+      <MemoryDataRouter initialEntries={history} initialIndex={index}>
+        <SessionProvider newEntry={newEntry}>
           <ActiveCommunityProvider>
             {extras}
             <App />
