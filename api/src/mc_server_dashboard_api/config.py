@@ -201,8 +201,9 @@ class ControlSettings(_Section):
     # hold until the late answer or the reconciler's stale-stop arm.
     snapshot_timeout_seconds: int = 600
     # Separate, generous deadline for the STOP command's worker round-trip: a
-    # graceful stop saves the world and then escalates (RCON stop, SIGTERM,
-    # SIGKILL), 550 s at worst (CONFIGURATION.md Section 5.1). A dispatch that
+    # graceful stop flushes the world and then kills the server, or, if the flush
+    # fails, escalates (RCON stop, SIGTERM, SIGKILL), 550 s at worst
+    # (CONFIGURATION.md Section 5.1). A dispatch that
     # times out first answers 503 for a stop the worker completes, and leaves the
     # row at (stopped, stopped, assigned) until the reconciler's stale-stop arm
     # clears it. ``reconciler.grace_seconds`` must stay above this
