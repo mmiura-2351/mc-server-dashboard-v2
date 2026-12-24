@@ -17,7 +17,8 @@ A required catalog dep is satisfied when some installed plugin has a matching
 installed plugin stored it (:func:`catalog_dep_slugs`), equals a manifest id
 some installed plugin provides: a jar uploaded by hand records no project id, and
 a mod id often equals its project's slug. An incompatible catalog dep is a
-conflict iff some installed or imported plugin has that ``source_project_id``.
+conflict iff some installed or imported plugin that loads where its own plugin does
+(:func:`loaded_together`) has that ``source_project_id``.
 Only a Modrinth-sourced plugin's catalog deps are evaluated.
 """
 
@@ -225,6 +226,19 @@ def server_side(plugins: list[ServerPlugin]) -> list[ServerPlugin]:
     """The plugins whose side is not ``client``: those with a file on the server."""
 
     return [plugin for plugin in plugins if plugin.side != "client"]
+
+
+def loaded_together(
+    plugins: list[ServerPlugin],
+) -> tuple[list[ServerPlugin], list[ServerPlugin]]:
+    """The plugins that load on the server, and those that load on a player's machine.
+
+    Two plugins conflict only where both load. A disabled plugin loads on neither, a
+    ``client`` plugin not on the server, and a ``server`` plugin on no player's machine.
+    """
+
+    enabled = [plugin for plugin in plugins if plugin.enabled]
+    return server_side(enabled), [p for p in enabled if p.side != "server"]
 
 
 def provided_set(plugins: list[ServerPlugin]) -> ProvidedSet:

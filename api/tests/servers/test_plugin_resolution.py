@@ -1940,6 +1940,66 @@ class TestResolveIncompatibleCatalogEdges:
         entry = next(e for e in plan.entries if e.dep_identifier == "ARCH")
         assert entry.blocked is True
 
+    @pytest.mark.parametrize("on_modrinth", [False, True])
+    @pytest.mark.parametrize(
+        ("side", "enabled", "client_side", "server_side", "blocked"),
+        [
+            pytest.param("both", False, "required", "required", False, id="disabled"),
+            pytest.param("client", True, "unsupported", "required", False, id="apart"),
+            pytest.param("client", True, "required", "required", True, id="on-players"),
+            pytest.param(
+                "server", True, "required", "unsupported", True, id="installed-as-both"
+            ),
+        ],
+    )
+    async def test_an_import_conflicts_only_where_the_other_plugin_loads(
+        self,
+        side: PluginSide,
+        enabled: bool,
+        client_side: str,
+        server_side: str,
+        blocked: bool,
+        on_modrinth: bool,
+    ) -> None:
+        server = _server()
+        app = _plugin(
+            server_id=server.id, mod_identifier="app", dependencies=[_dep("lib")]
+        )
+        breaker = replace(
+            _plugin(
+                server_id=server.id,
+                mod_identifier="breaker",
+                source=PluginSource.MODRINTH,
+                source_project_id="BREAKER",
+                dependencies=[] if on_modrinth else [_dep("lib", conflict=True)],
+                catalog_dependencies=(
+                    [_incompatible_catalog_dep("LIB")] if on_modrinth else []
+                ),
+            ),
+            side=side,
+            enabled=enabled,
+        )
+        catalog = FakeCatalogProvider()
+        catalog.seed_project(
+            replace(
+                _project(project_id="LIB", slug="lib"),
+                client_side=client_side,
+                server_side=server_side,
+            ),
+            versions=[_version()],
+        )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[app, breaker],
+            catalog=catalog,
+        )
+
+        assert [(e.status, e.blocked, e.conflicting) for e in plan.entries] == [
+            ("needs_import", blocked, blocked)
+        ]
+
     async def test_incompatible_target_absent_does_not_block(self) -> None:
         # "rei" requires ARCH and declares ARCH incompatible with RIVAL, but RIVAL
         # is not installed, so the incompatible edge is inert: ARCH still imports.
