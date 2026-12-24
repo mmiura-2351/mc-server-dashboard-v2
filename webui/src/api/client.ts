@@ -22,6 +22,7 @@
  */
 
 import { whileSessionLasts } from "../auth/sessionEnd.ts";
+import { accessTokenClaims } from "../auth/tokenClaims.ts";
 import { getAccessToken, getAuthEpoch } from "../auth/tokenStore.ts";
 import { ANONYMOUS_MAX_REQUEST_BODY_BYTES, utf8ByteLength } from "./limits.ts";
 import type { paths } from "./schema";
@@ -219,29 +220,6 @@ function asksForRefresh(
 const EXPIRY_MARGIN_SECONDS = 30;
 
 /**
- * The `exp` claim of a JWT access token, in seconds since the epoch, read
- * without verifying the token (the API verifies it); `undefined` for anything
- * that is not a JWT carrying one.
- */
-function accessTokenExpiry(token: string): number | undefined {
-  const payload = token.split(".")[1];
-  if (payload === undefined) {
-    return undefined;
-  }
-  try {
-    const base64 = payload.replace(/-/g, "+").replace(/_/g, "/");
-    const claims: unknown = JSON.parse(atob(base64));
-    const exp =
-      typeof claims === "object" && claims !== null
-        ? (claims as { exp?: unknown }).exp
-        : undefined;
-    return typeof exp === "number" ? exp : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
  * The body's size as sent, near enough: a JSON string's UTF-8 bytes, a
  * FormData's parts without their multipart envelope. A body that crosses the
  * limit by its envelope alone is still caught by the 413 retry.
@@ -283,7 +261,7 @@ function refreshesBeforeSending(
   ) {
     return false;
   }
-  const expiry = accessTokenExpiry(token);
+  const expiry = accessTokenClaims(token).exp;
   return (
     expiry !== undefined && expiry - EXPIRY_MARGIN_SECONDS <= Date.now() / 1000
   );
