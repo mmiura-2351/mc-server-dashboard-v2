@@ -1293,6 +1293,29 @@ ADVANCEEOF
 	rm -rf "$base"
 }
 
+# 13e. The old major is many compose.yaml commits back.
+# The recovery revision is the newest one on the old major, however many commits
+# have touched compose.yaml since.
+{
+	base="$(make_fixture postgres:17 postgres:17.6)"
+	old_rev="$(git -C "$base/repo" rev-parse HEAD)"
+	for minor in $(seq 30); do
+		write_compose "$base/repo" "postgres:18.$minor"
+		git -C "$base/repo" commit -q -am "move to PostgreSQL 18.$minor"
+	done
+	git -C "$base/repo" push -q origin main
+	run_upgrade "$base" MOCK_PG_VERSION=17 MOCK_RESTORE_FAILS=1
+
+	recovery_rev="$(printf '%s\n' "$output" |
+		sed -n 's/.*git checkout \([0-9a-f]\{7,\}\).*/\1/p' | head -n 1)"
+	if [ "$recovery_rev" = "$old_rev" ]; then
+		ok "distant old revision: the recovery block names the newest revision on the old major"
+	else
+		fail_test "distant old revision: the block names '$recovery_rev', not $old_rev -- $output"
+	fi
+	rm -rf "$base"
+}
+
 # 15. A volume name the shell would rewrite crosses both boundaries.
 # `sg` has only a `-c <string>` interface, so every docker command this script
 # runs is a string exactly once and is re-parsed by a shell on the way to the

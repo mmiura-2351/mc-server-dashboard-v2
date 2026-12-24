@@ -2,7 +2,7 @@
   "components": {
     "schemas": {
       "AccessTokenResponse": {
-        "description": "Access-token-only response, used by login and session restore.\n\nNo ``refresh_token``: login delivers it via the httpOnly cookie; restore\ndoes not rotate, so there is no new refresh secret to hand back.",
+        "description": "Access-token-only response: login, session restore, and a refresh by cookie.\n\nNo ``refresh_token``: login and a refresh by cookie deliver it via the httpOnly\ncookie; restore does not rotate, so there is no new refresh secret to hand back.",
         "properties": {
           "access_token": {
             "title": "Access Token",
@@ -6022,7 +6022,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TokenResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/TokenResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AccessTokenResponse"
+                    }
+                  ],
+                  "title": "Response Refresh Api Auth Refresh Post"
                 }
               }
             },
