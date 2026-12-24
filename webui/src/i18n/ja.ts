@@ -1744,6 +1744,8 @@ export const ja: Record<TranslationKey, string> = {
     "すべてのコミュニティサーバーに適用済みです。",
   "communitySettings.groups.attach": "適用",
   "communitySettings.groups.attached": "サーバーに適用しました。",
+  "communitySettings.groups.serverNameLoadError":
+    "（サーバー名を読み込めませんでした）",
   "communitySettings.groups.unknownServer": "（不明なサーバー）",
 
   "admin.denied.title": "プラットフォーム管理者専用",

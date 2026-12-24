@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client.ts";
@@ -814,6 +820,54 @@ describe("CommunityGroupsTab", () => {
       expect(
         screen.queryByText(t("communitySettings.groups.attachEmpty")),
       ).not.toBeInTheDocument();
+    },
+  );
+
+  // A member without group:manage has no picker to explain a missing name.
+  it.each([
+    {
+      state: "loading",
+      servers: () => new Promise<never>(() => {}),
+      message: "communitySettings.groups.serversLoading",
+    },
+    {
+      state: "failed",
+      servers: () => Promise.reject(new ApiError(500, {})),
+      message: "communitySettings.groups.serverNameLoadError",
+    },
+    {
+      state: "loaded without it",
+      servers: () => Promise.resolve([]),
+      message: "communitySettings.groups.unknownServer",
+    },
+  ] as const)(
+    "labels an attached server when the server list is $state (#5447)",
+    async ({ servers, message }) => {
+      mockCan = (code: string) =>
+        code === "group:read" || code === "server:read";
+      routeGet({ groups: [group()], groupServers: ["s1"], servers });
+      const { queryClient } = renderPage();
+      await openGroupsTab();
+
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: t("communitySettings.groups.expand"),
+        }),
+      );
+      // The card shows the loading text until the attached list's answer has
+      // rendered, which a timer after the answer waits out.
+      await waitFor(() =>
+        expect(
+          queryClient.getQueryData(attachmentsKeys.forGroup(CID, "g1")),
+        ).toEqual(["s1"]),
+      );
+      await act(() => new Promise((resolve) => setTimeout(resolve)));
+      expect(await screen.findByText(t(message))).toBeInTheDocument();
+      if (message !== "communitySettings.groups.unknownServer") {
+        expect(
+          screen.queryByText(t("communitySettings.groups.unknownServer")),
+        ).not.toBeInTheDocument();
+      }
     },
   );
 

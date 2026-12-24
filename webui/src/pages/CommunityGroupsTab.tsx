@@ -372,6 +372,9 @@ function GroupDetail({
   const serverById = new Map(servers.map((s) => [s.id, s]));
   const attachedServersState = classifyQueryResult(attachedServers);
   const attachedIds = attachedServers.data ?? [];
+  // Without `server:read` the list is not requested, so it stays pending.
+  const namesPending =
+    canReadServers && serversState.kind === "pending" && attachedIds.length > 0;
   const attachedSet = new Set(attachedIds);
   const candidates = servers.filter((s) => !attachedSet.has(s.id));
   const serverBusy = attach.isPending || detach.isPending;
@@ -411,7 +414,7 @@ function GroupDetail({
 
       <div className="card">
         <h3>{t("communitySettings.groups.serversHeading")}</h3>
-        {attachedServersState.kind === "pending" ? (
+        {attachedServersState.kind === "pending" || namesPending ? (
           <p className="sub">{t("communitySettings.groups.serversLoading")}</p>
         ) : /* Error only when there is nothing to show: a failed background
              refetch keeps `data`, so the cached list keeps rendering. */
@@ -427,7 +430,11 @@ function GroupDetail({
               <li className="server-row" key={serverId}>
                 <span className="server-name">
                   {serverById.get(serverId)?.name ??
-                    t("communitySettings.groups.unknownServer")}
+                    t(
+                      serversState.kind === "error"
+                        ? "communitySettings.groups.serverNameLoadError"
+                        : "communitySettings.groups.unknownServer",
+                    )}
                 </span>
                 {canManage && (
                   <button
