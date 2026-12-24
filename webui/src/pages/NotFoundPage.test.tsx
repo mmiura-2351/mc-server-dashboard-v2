@@ -5,10 +5,10 @@ import { t } from "../i18n/index.ts";
 import { LANDING_PATH } from "../routes.ts";
 import { renderApp } from "../test/render.tsx";
 
-// Not-found (404) route (#639). Driven through the real router via renderApp so
-// the catch-all `*` route resolves; a 401 bootstrap keeps the session signed
-// out, which is the worst case (no shell chrome) and is exactly when a "back
-// home" link must still rescue the user.
+// Not-found (404) route. Driven through the real router via renderApp so the
+// catch-all `*` route resolves; a 401 bootstrap keeps the session signed out,
+// which is the worst case (no shell chrome) and is exactly when a "back home"
+// link must still rescue the user.
 
 const fetchMock = vi.fn();
 
@@ -35,8 +35,7 @@ describe("not-found route", () => {
     expect(screen.queryByText(t("page.placeholder"))).not.toBeInTheDocument();
   });
 
-  // A path that decodes to a line terminator (#4912): `*` alone does not
-  // match it.
+  // A path that decodes to a line terminator: `*` alone does not match it.
   it.each(["/%0A/x", "/%E2%80%A8/x"])(
     "shows not-found copy at %s",
     async (path) => {
