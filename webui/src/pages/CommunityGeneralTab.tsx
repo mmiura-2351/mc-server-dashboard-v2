@@ -86,7 +86,9 @@ export function CommunityGeneralTab({
         list?.filter((c) => c.id !== community.id),
       );
       queryClient.invalidateQueries({ queryKey: ["communities"] });
-      navigate(LANDING_PATH);
+      // Leave at once: a Back before the landing rendered would keep this page,
+      // with the deleted community on it.
+      navigate(LANDING_PATH, { flushSync: true });
     },
     onError: (error) => {
       setConfirmOpen(false);

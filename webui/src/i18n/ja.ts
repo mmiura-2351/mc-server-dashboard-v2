@@ -1077,6 +1077,9 @@ export const ja: Record<TranslationKey, string> = {
   "files.unsaved.title": "未保存の変更",
   "files.unsaved.body": "未保存の変更があります。破棄しますか？",
   "files.unsaved.discard": "破棄",
+  "files.changed.title": "ファイルが変更されました",
+  "files.changed.body":
+    "未保存の変更がある間に、サーバー上のファイルが変更されました。未保存の変更を破棄して、新しい内容を表示しますか？キャンセルした場合、保存すると新しい内容を上書きします。",
 
   "files.overwrite.title": "ファイルが既に存在します",
   "files.overwrite.body":
@@ -2138,12 +2141,16 @@ export const ja: Record<TranslationKey, string> = {
     "クライアント専用でインストール済み",
   "plugins.resolve.needsServerSideItem":
     "{plugin} — 一覧の動作環境を「サーバー」か「両方」にしてください。",
+  "plugins.resolve.needsOtherVersionHeading":
+    "インストール済みのバージョンが範囲外",
+  "plugins.resolve.needsOtherVersionItem":
+    "{plugin} — {dependency} は {range} が必要です。一覧で更新するか、入れ替えてください。",
   "plugins.resolve.conflictsHeading": "競合によりブロック",
   "plugins.resolve.conflictItem":
     "{dependency} はインストールできません（他の{noun}と競合します）。",
   "plugins.resolve.unresolvableHeading": "解決できません",
   "plugins.resolve.unresolvableItem":
-    "{dependency} — 互換性のある Modrinth バージョンが見つかりません。",
+    "{dependency} — これを満たすためにインストールできる Modrinth バージョンがありません。",
   "plugins.resolve.catalogDependency": "{dependency}（Modrinth の依存関係）",
   "plugins.resolve.manifestDependency": "{dependency}（JAR の依存関係）",
   "plugins.resolve.apply": "依存関係をインストール",

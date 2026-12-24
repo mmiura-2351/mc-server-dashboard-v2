@@ -11,6 +11,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import type { ReactNode } from "react";
+import type { InitialEntry } from "react-router";
 import { App } from "../App.tsx";
 import { SessionProvider } from "../auth/SessionProvider.tsx";
 import { ActiveCommunityProvider } from "../permissions/ActiveCommunityProvider.tsx";
@@ -28,6 +29,12 @@ function testQueryClient(): QueryClient {
 interface RenderAppOptions {
   /** Initial router entry; the memory router's `initialEntries[0]`. */
   path?: string;
+  /** The history to start from, in place of `path`. */
+  history?: InitialEntry[];
+  /** Whether the page starts on an entry opened since the tab's last logout. */
+  newEntry?: boolean;
+  /** The entry of `history` to start at; the last by default. */
+  index?: number;
   /**
    * Extra nodes rendered as siblings of `<App/>` inside the provider stack,
    * e.g. a probe that reads router/session context for assertions.
@@ -36,12 +43,18 @@ interface RenderAppOptions {
 }
 
 /** Render `<App/>` under the same provider stack as `main.tsx`. */
-export function renderApp({ path = "/", extras }: RenderAppOptions = {}) {
+export function renderApp({
+  path = "/",
+  history = [path],
+  index,
+  newEntry,
+  extras,
+}: RenderAppOptions = {}) {
   const queryClient = testQueryClient();
   const result = render(
     <QueryClientProvider client={queryClient}>
-      <MemoryDataRouter initialEntries={[path]}>
-        <SessionProvider>
+      <MemoryDataRouter initialEntries={history} initialIndex={index}>
+        <SessionProvider newEntry={newEntry}>
           <ActiveCommunityProvider>
             {extras}
             <App />
