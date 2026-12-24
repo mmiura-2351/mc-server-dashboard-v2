@@ -1003,6 +1003,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - Quick actions on card: start / stop / restart (permission-scoped). Several
   rows can fail at once, so each action's toast names its server (7.4).
 - Empty state → CTA to the create wizard.
+- A member without `server:read`, whom the API refuses the list (403), sees
+  "You do not have permission to view this community's servers." in its place
+  (#5469).
 
 ### 6.3 Server create wizard
 1. **Type & version** — type cards from `GET /versions`; version dropdown

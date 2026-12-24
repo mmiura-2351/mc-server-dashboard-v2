@@ -234,6 +234,8 @@ export const en = {
   "dashboard.subtitle": "Servers in this community.",
   "dashboard.loading": "Loading servers…",
   "dashboard.loadError": "Could not load servers. Try refreshing.",
+  "dashboard.noRead":
+    "You do not have permission to view this community's servers.",
   "dashboard.empty": "No servers yet.",
   "dashboard.emptyHint": "Create your first server to get started.",
   "dashboard.createServer": "Create server",

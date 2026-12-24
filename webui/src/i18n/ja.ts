@@ -210,6 +210,7 @@ export const ja: Record<TranslationKey, string> = {
   "dashboard.loading": "サーバーを読み込んでいます…",
   "dashboard.loadError":
     "サーバーを読み込めませんでした。更新してみてください。",
+  "dashboard.noRead": "このコミュニティのサーバーを表示する権限がありません。",
   "dashboard.empty": "まだサーバーがありません。",
   "dashboard.emptyHint": "最初のサーバーを作成して始めましょう。",
   "dashboard.createServer": "サーバーを作成",
