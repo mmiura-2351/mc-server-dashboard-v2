@@ -11,6 +11,7 @@
  * sends it to these endpoints, and only when `credentials` are included.
  */
 
+import { endSession } from "./sessionEnd.ts";
 import {
   advanceAuthEpoch,
   clearAccessToken,
@@ -286,11 +287,13 @@ export async function logout(): Promise<void> {
  * `reason` is forwarded to the React handler so an involuntary expiry can be
  * told apart from a deliberate logout; an absent reason is a deliberate logout.
  * Ends the authentication epoch, so nothing still in flight can revive the
- * session.
+ * session, and the session's toasts, upload and requests with it
+ * (`sessionEnd.ts`).
  */
 export function hardLogout(reason?: LogoutReason): void {
   beginEpoch();
   clearAccessToken();
+  endSession();
   onHardLogout?.(reason);
 }
 
