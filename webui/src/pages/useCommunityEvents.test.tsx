@@ -46,8 +46,7 @@ function snapshotFrame(servers: [string, string][]) {
   });
 }
 
-// A schedule notice says what ran and how it ended, which the toast words
-// (#3909).
+// A schedule notice says what ran and how it ended, which the toast words.
 const STOP_FAILED = {
   kind: "schedule_failed",
   action: "stop",
@@ -176,7 +175,7 @@ describe("useCommunityEvents", () => {
       MockWebSocket.last().open();
       MockWebSocket.last().message(intentFrame("s1", "running"));
     });
-    // An intent is a newer write than any crash, so it clears the flag (#3281).
+    // An intent is a newer write than any crash, so it clears the flag.
     expect(queryClient.getQueryData(serversKey(CID))).toEqual([
       { ...serverRow("s1", "stopped", "running"), crash_not_restarted: false },
     ]);
@@ -300,7 +299,7 @@ describe("useCommunityEvents", () => {
     ]);
   });
 
-  // The dashboard's held Start tooltip follows the refusal live (#4057).
+  // The dashboard's held Start tooltip follows the refusal live.
   it("patches the cached server's final_snapshot_refusal from a refusal frame and the release (#4057)", () => {
     const held = {
       ...serverRow("s1", "stopped", "stopped"),
@@ -489,9 +488,9 @@ describe("useCommunityEvents", () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: serversKey(CID) });
   });
 
-  // The snapshot replaces the live states (#1795): a state a frame set for a
-  // server the snapshot does not list goes with it, so that server no longer
-  // counts as one the list lacks.
+  // The snapshot replaces the live states: a state a frame set for a server the
+  // snapshot does not list goes with it, so that server no longer counts as one
+  // the list lacks.
   it.each([
     ["assigned_worker_id", { assigned_worker_id: null }],
     ["final_snapshot_refusal", { final_snapshot_refusal: "busy" }],
@@ -626,9 +625,9 @@ describe("useCommunityEvents", () => {
     expect(invalidateSpy).toHaveBeenCalledTimes(1);
   });
 
-  // The toast words the notice from the frame's fields in the viewer's
-  // language and names its server; the API's detail, its own English text,
-  // is the line under it (#3909).
+  // The toast words the notice from the frame's fields in the viewer's language
+  // and names its server; the API's detail, its own English text, is the line
+  // under it.
   it.each(["en", "ja"] as const)(
     "words a schedule notice in the viewer's language (%s)",
     (language) => {
@@ -652,7 +651,7 @@ describe("useCommunityEvents", () => {
             detail: "",
           }),
         );
-        // A backup skipped because the store is low (#4151).
+        // A backup skipped because the store is low.
         MockWebSocket.last().message(
           notificationFrame("s1", {
             kind: "schedule_skipped",
@@ -695,10 +694,10 @@ describe("useCommunityEvents", () => {
     },
   );
 
-  // A notice of a failure is an error toast, which stays until it is
-  // dismissed; the one that ends them is a success, which closes on its own
-  // (#4267). A backup skipped for a low store is notified once, so it stays
-  // too (#4151). The same for a server the list does not hold yet.
+  // A notice of a failure is an error toast, which stays until it is dismissed;
+  // the one that ends them is a success, which closes on its own. A backup
+  // skipped for a low store is notified once, so it stays too. The same for a
+  // server the list does not hold yet.
   it.each([
     ["schedule_failed", "failure", "alert"],
     ["schedule_failed", "unknown", "alert"],
@@ -735,7 +734,7 @@ describe("useCommunityEvents", () => {
   );
 
   // A notice about a server names it, and the same notice about two servers
-  // stays two toasts, as a lifecycle toast does (#3862).
+  // stays two toasts, as a lifecycle toast does.
   it("names the server of a notification, one toast per server", () => {
     setup([
       { ...serverRow("s1", "running"), name: "alpha" },
@@ -806,10 +805,10 @@ describe("useCommunityEvents", () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: serversKey(CID) });
   });
 
-  // Removed from the community, the community deleted, or `server:read`
-  // revoked mid-stream (#3313): the socket stops and the page reloads its list
-  // (reset, so the cached rows do not stay on screen) and the communities
-  // list, which drops a community the user left.
+  // Removed from the community, the community deleted, or `server:read` revoked
+  // mid-stream: the socket stops and the page reloads its list (reset, so the
+  // cached rows do not stay on screen) and the communities list, which drops a
+  // community the user left.
   it.each([4403, 4404])(
     "resets the list, refetches the communities and stops on a mid-stream %i",
     (code) => {
@@ -875,7 +874,7 @@ function LiveProbe({ queryFn }: { queryFn: QueryFunction<Row[]> }) {
 
 /**
  * A servers-list query whose REST responses the test resolves by hand, so a
- * response can land after a WS frame that is newer than its read (#3213).
+ * response can land after a WS frame that is newer than its read.
  */
 function setupDeferred({ retry = false }: { retry?: number | false } = {}) {
   const pending: {
@@ -982,8 +981,8 @@ describe("useCommunityEvents with REST reads in flight (#3213)", () => {
   });
 
   it("lets a REST read started after the frame supersede it", async () => {
-    // A worker disconnect commits `unknown` without a frame; a read that
-    // started after the last frame is the newer truth.
+    // A read that started after the last frame is the newer truth: the frame of
+    // a write since, here an `unknown`, may not have arrived.
     const { queryClient, respond, cached } = setupDeferred();
     act(() => {
       MockWebSocket.last().open();
@@ -999,10 +998,9 @@ describe("useCommunityEvents with REST reads in flight (#3213)", () => {
     expect(cached()).toEqual([{ id: "s1", observed_state: "unknown" }]);
   });
 
-  // The same supersede for the intent (#3428), the assignment (#3818) and the
-  // final-snapshot refusal (#4057): a read that started after the frame
-  // repairs a frame that went missing since, so a lost release cannot hold
-  // Start for good.
+  // The same supersede for the intent, the assignment and the final-snapshot
+  // refusal: a read that started after the frame repairs a frame that went
+  // missing since, so a lost release cannot hold Start for good.
   it.each([
     [
       "desired_state",
@@ -1243,8 +1241,8 @@ describe("useCommunityEvents with REST retries (#3213)", () => {
       MockWebSocket.last().message(snapshotFrame([["s1", "running"]]));
     });
     await fail();
-    // The retry's request starts after the snapshot (and after a silent
-    // worker-disconnect write): its response is the newer truth.
+    // The retry's request starts after the snapshot, so its response is the
+    // newer truth.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
