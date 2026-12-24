@@ -892,7 +892,7 @@ The UI derives capabilities from `GET /users/me` (admin flag) +
 `GET /communities/{cid}/me/permissions` (the caller's effective set),
 **and still treats any 403/404 as the authority** (FR-AUTHZ-6: server-side
 enforcement is the truth; client scoping is convenience). The effective set is
-fetched on community switch and cached for the session (see 7.3).
+fetched on community switch, and again as 7.3 says.
 
 ## 4. UI feature list
 
@@ -2201,8 +2201,10 @@ backend support; the tab body also self-guards with an "unsupported" notice).
 
 ### 7.3 Permission-driven rendering
 - Capabilities come from `GET /communities/{cid}/me/permissions`:
-  fetched on community switch, cached for the session, re-fetched on a 403
-  (the set may have changed since cache). Controls render from
+  fetched on community switch, and fetched again when a component that reads
+  them mounts, when the browser tab becomes visible again or the network
+  returns, and on a 403 (the set may have changed since the last fetch).
+  Controls render from
   `permissions ∪ (matching resource grant)`. That set never holds a
   platform-axis code: roles cannot carry one, and an admin's set is computed
   as any member's. So a control that needs `worker:manage`, the Settings
@@ -2508,9 +2510,11 @@ backend support; the tab body also self-guards with an "unsupported" notice).
 - **A Worker the API names `not_connected`** (the `worker_state` member of a
   lifecycle 503, [`AUTH_API.md`](../app/AUTH_API.md) Section 2) gets its own
   stop and restart messages. The unconfirmed ones fit a Worker that is
-  connected and may still finish the command. A Worker that is not connected
-  gets no automatic recovery: the reconciler skips its servers until it
-  returns, and nothing moves them on its own
+  connected and may still finish the command. A server that should be running
+  gets no automatic recovery while its Worker is not connected: the reconciler
+  skips it until the Worker returns, and nothing moves it on its own. A server
+  under a stop intent is released from that Worker, without a final snapshot,
+  once `reconciler.grace_seconds` lapses
   ([CONFIGURATION.md](../app/CONFIGURATION.md#56-divergence-reconciler)
   Section 5.6, "A Worker that never reconnects"). The stop message says the
   host is not reachable and the stop still stands: the system resumes the
