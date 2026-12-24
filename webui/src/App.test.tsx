@@ -641,6 +641,52 @@ describe("App route guards", () => {
       expect(shown).not.toContain(t("community.notFound.title"));
     });
 
+    it("shows a deleted community as gone on a Back as soon as the delete lands (#5547)", async () => {
+      const release = ownerDeleting(
+        [
+          { id: "alpha", name: "Alpha" },
+          { id: "beta", name: "Beta" },
+        ],
+        [{ id: "alpha", name: "Alpha" }],
+      );
+      renderApp({
+        path: "/communities/beta/settings#general",
+        extras: (
+          <>
+            <LocationProbe />
+            <BackButton />
+          </>
+        ),
+      });
+      // Back in the first task after the message shows, as a popstate is one.
+      const wentBack = new Promise<void>((resolve) => {
+        const observer = new MutationObserver(() => {
+          if (screen.queryByText(t("communitySettings.general.deleted"))) {
+            observer.disconnect();
+            setTimeout(() => {
+              fireEvent.click(
+                screen.getByRole("button", { name: "test back" }),
+              );
+              resolve();
+            });
+          }
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+      });
+      await deleteCommunity("Beta");
+      await act(() => wentBack);
+      release();
+
+      expect(
+        await screen.findByText(t("community.notFound.title")),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", {
+          name: t("communitySettings.general.deleteButton"),
+        }),
+      ).toBeNull();
+    });
+
     it("shows a deleted community's settings as gone on Back (#5514)", async () => {
       const alpha = { id: "alpha", name: "Alpha" };
       const release = ownerDeleting(
