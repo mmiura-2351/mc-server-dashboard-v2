@@ -1725,53 +1725,20 @@ class TestResolveCatalogDeps:
         ]
 
     @pytest.mark.parametrize(
-        ("libs", "offered", "entries"),
+        ("libs", "offered"),
         [
-            pytest.param(
-                [("bundle", "3.0.0", "client")],
-                ["1.0.0"],
-                [
-                    ("needs_import", "<2.0.0", ()),
-                    ("needs_server_side", ">=3.0.0", ("bundle 3.0.0",)),
-                ],
-                id="beside-an-import",
-            ),
-            pytest.param(
-                [("bundle", "3.0.0", "client")],
-                ["1.0.0", "3.0.0"],
-                [
-                    ("needs_import", "<2.0.0", ()),
-                    ("needs_server_side", ">=3.0.0", ("bundle 3.0.0",)),
-                ],
-                id="in-a-range-modrinth-has-too",
-            ),
+            pytest.param([("bundle", "3.0.0", "client")], ["1.0.0"], id="an-import"),
             pytest.param(
                 [("lib", "1.0.0", "client"), ("lib", "3.0.0", "client")],
                 [],
-                [
-                    ("needs_server_side", "<2.0.0", ("lib 1.0.0",)),
-                    ("needs_server_side", ">=3.0.0", ("lib 3.0.0",)),
-                ],
-                id="one-move-for-each-range",
+                id="another-move",
             ),
-            pytest.param(
-                [("lib", "2.0.0", "both"), ("lib", "3.0.0", "client")],
-                ["1.0.0"],
-                [
-                    ("needs_other_version", "<2.0.0", ("lib 2.0.0",)),
-                    ("needs_server_side", ">=3.0.0", ("lib 3.0.0",)),
-                ],
-                id="beside-another-version",
-            ),
+            pytest.param([], ["1.0.0", "3.0.0"], id="two-imports"),
         ],
     )
-    async def test_a_range_only_a_client_plugin_is_in_names_its_move(
-        self,
-        libs: list[tuple[str, str, PluginSide]],
-        offered: list[str],
-        entries: list[tuple[str, str, tuple[str, ...]]],
+    async def test_ranges_that_no_one_copy_is_in_get_no_fix_that_needs_two(
+        self, libs: list[tuple[str, str, PluginSide]], offered: list[str]
     ) -> None:
-        # No one plugin or version is in both ranges.
         server = _server()
         plugins = [
             _plugin(
@@ -1788,7 +1755,6 @@ class TestResolveCatalogDeps:
                     mod_identifier=mod_id,
                     version=version,
                     provides=[] if mod_id == "lib" else ["lib"],
-                    display_name=f"{mod_id} {version}",
                 ),
                 side=side,
             )
@@ -1812,9 +1778,8 @@ class TestResolveCatalogDeps:
         )
 
         assert [
-            (e.status, e.required_range, e.client_providers + e.out_of_range_providers)
-            for e in plan.entries
-        ] == entries
+            (e.status, e.required_range, e.exclusive_ranges) for e in plan.entries
+        ] == [("unresolvable", "<2.0.0 & >=3.0.0", True)]
 
     async def test_a_copy_that_does_not_provide_the_dependency_does_not_hide_a_move(
         self,

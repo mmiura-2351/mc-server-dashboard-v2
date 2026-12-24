@@ -1197,7 +1197,9 @@ function PluginResolveModal({
                     {t(
                       e.required_range === ""
                         ? "plugins.resolve.unresolvableItem"
-                        : "plugins.resolve.unresolvableRangeItem",
+                        : e.exclusive_ranges
+                          ? "plugins.resolve.exclusiveRangesItem"
+                          : "plugins.resolve.unresolvableRangeItem",
                     )
                       .replace("{dependency}", () =>
                         dependencyLabel(sharedIds, e, e.dep_identifier),

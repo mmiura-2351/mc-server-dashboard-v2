@@ -36,10 +36,10 @@ Classification of each required dependency:
   version, and the required range (``will_import``), which apply installs.
 * ``unresolvable`` -- the id is missing and Modrinth has nothing compatible, or the
   project it has is installed and its jar does not provide the id, or each range has
-  a version but no version is in all of them. When only some of the ranges cannot be
-  met, they are an entry of their own, beside the one for the rest if the rest needs
-  a fix. A range that only a ``client`` plugin is in is never one of them: it is
-  ``needs_server_side`` with that plugin, also when the move does not meet the rest.
+  a version, or a ``client`` plugin in it, but no one copy is in all of them
+  (``exclusive_ranges``): a loader loads one copy of a mod. When nothing at all is in
+  some of the ranges, they are an entry of their own, beside the one for the rest if
+  the rest needs a fix.
 * ``depth_exceeded`` -- the dep sits at :data:`MAX_RESOLUTION_DEPTH` in the
   transitive walk and nothing installed satisfies it. It is reported rather than walked.
 
@@ -184,9 +184,9 @@ class ResolutionEntry:
     kind: DependencyKind
     """Whether ``dep_identifier`` is a manifest mod id or a catalog project id.
 
-    A manifest and a catalog dependency with one id are two entries. A range that
-    no version meets, and one that only a ``client`` plugin is in, can be entries of
-    their own too, beside what the other requirers get."""
+    A manifest and a catalog dependency with one id are two entries. So is one with
+    a requirer's range that no version meets, reported ``unresolvable``, beside what
+    the other requirers get."""
     will_import: WillImport | None = None
     """The Modrinth project@version a ``needs_import`` dep resolves to.
 
@@ -220,6 +220,9 @@ class ResolutionEntry:
     out_of_range_providers: tuple[str, ...] = ()
     """For a ``needs_other_version`` dep, the display names of the installed copies
     whose version is not in ``required_range``."""
+    exclusive_ranges: bool = False
+    """Whether an ``unresolvable`` dep is one because no one copy, installed or on
+    Modrinth, is in every range the requirers need."""
 
 
 @dataclass(frozen=True)
@@ -851,9 +854,6 @@ def _copies_of_project(
     ]
 
 
-_Moves = dict[tuple[str, ...], list[str]]
-
-
 @dataclass(frozen=True)
 class _Missing:
     """A dep that the installed plugins do not meet, before its version is picked."""
@@ -870,9 +870,6 @@ class _Missing:
     left_out: list[str]
     """The ranges that cannot be met, which ``needs`` lacks. One of them does not
     hold back what the other requirers need."""
-    moves: _Moves
-    """The ranges, not in ``needs`` either, that only ``client`` plugins are in, by
-    the names of the ones to move for them."""
 
 
 def _to_move(
@@ -901,43 +898,6 @@ def _to_move(
         )
 
     return [plugin for plugin in candidates if meets_all(plugin)]
-
-
-def _with_the_others(
-    dep: _FrontierDep,
-    entry: ResolutionEntry | None,
-    ranges: list[str],
-    moves: _Moves,
-    left_out: list[str],
-) -> list[ResolutionEntry]:
-    """``entry``, for ``ranges`` of ``dep``, and the entries for the ranges in
-    ``moves`` and ``left_out``. Ranges with the same answer share one entry."""
-
-    def spelled(entry: ResolutionEntry, ranges: Iterable[str]) -> ResolutionEntry:
-        return replace(entry, required_range=_joined(sorted(set(ranges))))
-
-    entries = []
-    if entry is not None:
-        if entry.status == "needs_server_side":
-            same = moves.get(entry.client_providers, [])
-            moves = {names: r for names, r in moves.items() if r is not same}
-            entry = spelled(entry, [*ranges, *same])
-        elif entry.status == "unresolvable":
-            entry, left_out = spelled(entry, [*ranges, *left_out]), []
-        elif entry.status == "needs_other_version":
-            # Not a copy that is to be moved, where there is another to replace.
-            moved = {name for names in moves for name in names}
-            kept = tuple(n for n in entry.out_of_range_providers if n not in moved)
-            if kept:
-                entry = replace(entry, out_of_range_providers=kept)
-        entries.append(entry)
-    entries += [
-        spelled(dep.entry("needs_server_side", client_providers=names), texts)
-        for names, texts in moves.items()
-    ]
-    if left_out:
-        entries.append(spelled(dep.entry("unresolvable"), left_out))
-    return entries
 
 
 def _missing_entry(
@@ -1078,9 +1038,6 @@ async def resolve_closure(
     # and those are all at depth 0, so a later level adds none.
     project_ranges: dict[str, set[str]] = {}
 
-    def offers(found: _Found | None, ranges: list[str]) -> bool:
-        return found is not None and found.pick(ranges, range_loader) is not None
-
     frontier: list[_FrontierDep] = []
     for plugin in plugins:
         frontier.extend(_frontier_from_plugin(plugin, depth=0, required_by=None))
@@ -1129,49 +1086,45 @@ async def resolve_closure(
                 copies = _copies_of_project(plugins, dep, found.project)
             # A range that nothing can meet does not hold back what the rest needs.
             left_out: list[str] = []
-            moves: _Moves = {}
             to_move: list[ServerPlugin] = []
-            while (texts := _ranges(unmet)) and not offers(found, texts):
-                not_offered = [text for text in texts if not offers(found, [text])]
-                # A ``client`` plugin is in each of these.
-                held = [
+            while not_offered := [
+                text
+                for text in _ranges(unmet)
+                if found is None or found.pick([text], range_loader) is None
+            ]:
+                impossible = [
                     text
-                    for text in texts
-                    if installed.everywhere.satisfies(
+                    for text in not_offered
+                    if not installed.everywhere.satisfies(
                         dep.identifier, text, range_loader
                     )
                 ]
-                dropped = [text for text in not_offered if text not in held]
-                left_out += dropped
-                if not dropped:
-                    rest = _Missing(dep, dep_needs, unmet, found, copies, [], [], {})
+                if not impossible:
+                    # A ``client`` plugin is in each: does moving one meet the rest?
+                    rest = _Missing(dep, dep_needs, unmet, found, copies, [], [])
                     to_move = _to_move(rest, plugins, plugins, range_loader)
-                    dropped = not_offered or held
-                    if to_move or not dropped:
-                        break
-                    # No one move meets every need, so each range has its own.
-                    for text in dropped:
-                        only = [need for need in unmet if need.version_range == text]
-                        alone = replace(rest, needs=only)
-                        names = _names(_to_move(alone, plugins, plugins, range_loader))
-                        moves.setdefault(names, []).append(text)
+                    break
+                left_out = sorted({*left_out, *impossible})
                 dep_needs = [
                     need
                     for need in dep_needs
-                    if need not in unmet or need.version_range not in dropped
+                    if need not in unmet or need.version_range not in impossible
                 ]
                 unmet = _unmet_needs(dep, dep_needs, installed, range_loader)
             if to_move or not unmet:
-                entry: ResolutionEntry | None
                 if to_move:
-                    entry = dep.entry(
-                        "needs_server_side", client_providers=_names(to_move)
+                    moved = replace(dep, version_range=_joined(_ranges(unmet)))
+                    names = _names(to_move)
+                    level.append(
+                        moved.entry("needs_server_side", client_providers=names)
                     )
                 else:
                     entry = _installed_entry(dep, dep_needs, installed)
-                    if entry.status != "needs_enable":
-                        entry = None
-                level += _with_the_others(dep, entry, _ranges(unmet), moves, left_out)
+                    if entry.status == "needs_enable":
+                        level.append(entry)
+                if left_out:
+                    dep = replace(dep, version_range=_joined(left_out))
+                    level.append(dep.entry("unresolvable"))
                 continue
             others = [plugin for plugin in plugins if plugin not in copies]
             ranges = _ranges(
@@ -1185,7 +1138,7 @@ async def resolve_closure(
                 )
             dep = replace(dep, version_range=_joined(ranges))
             level.append(
-                _Missing(dep, dep_needs, unmet, found, copies, ranges, left_out, moves)
+                _Missing(dep, dep_needs, unmet, found, copies, ranges, left_out)
             )
 
         for item in level:
@@ -1199,9 +1152,20 @@ async def resolve_closure(
                 else None
             )
             entry = _missing_entry(item, will_import, plugins, range_loader)
-            entries += _with_the_others(
-                item.dep, entry, item.ranges, item.moves, item.left_out
-            )
+            if entry.status == "unresolvable" and len(item.ranges) > 1:
+                entry = replace(
+                    entry,
+                    exclusive_ranges=found is None
+                    or found.pick(item.ranges, range_loader) is None,
+                )
+            if item.left_out and entry.status == "unresolvable":
+                text = _joined(sorted({*item.ranges, *item.left_out}))
+                entries.append(replace(entry, required_range=text))
+            else:
+                entries.append(entry)
+                if item.left_out:
+                    dep = replace(item.dep, version_range=_joined(item.left_out))
+                    entries.append(dep.entry("unresolvable"))
             if entry.will_import is not None:
                 child_frontier, child_incompatible = await _frontier_from_will_import(
                     entry.will_import,
@@ -1558,6 +1522,7 @@ def _replace_entry_blocked(
         disabled_providers=entry.disabled_providers,
         client_providers=entry.client_providers,
         out_of_range_providers=entry.out_of_range_providers,
+        exclusive_ranges=entry.exclusive_ranges,
     )
 
 
