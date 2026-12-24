@@ -3110,7 +3110,7 @@ def get_catalog_provider() -> CatalogProvider:
 
     A router over Modrinth (the default catalog) and GeyserMC's download API,
     which serves the Floodgate-Spigot build Modrinth lacks. Every
-    project except ``floodgate`` resolves from Modrinth. Stateless
+    project except ``geysermc-floodgate`` resolves from Modrinth. Stateless
     adapters; each request creates a fresh httpx2 client per call.
     """
 
