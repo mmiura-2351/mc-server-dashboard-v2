@@ -2065,6 +2065,66 @@ class TestApplyPluginResolution:
         assert by_id["fabric-api"].status == "already_satisfied"
 
     @pytest.mark.parametrize(
+        ("also_needs", "installs"),
+        [
+            (None, []),
+            ("DEEP", ["deep", "deeper"]),
+            ("OTHER", ["other", "deep", "deeper"]),
+        ],
+    )
+    async def test_a_refused_import_brings_no_dependency_of_its_own(
+        self, also_needs: str | None, installs: list[str]
+    ) -> None:
+        # somelib is on the server as a jar uploaded by hand, which the plan knows
+        # only by its slug, so apply refuses it. It needs deep, and deep needs deeper.
+        # other, which app may need, needs deep too.
+        server = _server()
+        somelib = _plugin(server_id=server.id, mod_identifier="some_lib")
+        app = _plugin(
+            server_id=server.id,
+            mod_identifier="app",
+            source=PluginSource.MODRINTH,
+            source_project_id="APP",
+            catalog_dependencies=[
+                _catalog_dep(dep) for dep in ("SOMELIB", also_needs) if dep
+            ],
+        )
+        uow = FakeUnitOfWork()
+        _seed(uow, server, somelib, app)
+        catalog = FakeCatalogProvider()
+        for slug, mod_id, deps in (
+            ("somelib", "some_lib", ["DEEP"]),
+            ("other", "other", ["DEEP"]),
+            ("deep", "deep", ["DEEPER"]),
+            ("deeper", "deeper", []),
+        ):
+            jar = _fabric_jar(mod_id=mod_id)
+            version = _version(
+                version_id=slug,
+                filename=f"{slug}.jar",
+                file_content=jar,
+                dependencies=[
+                    CatalogDependency(
+                        version_id=None, project_id=dep, dependency_type="required"
+                    )
+                    for dep in deps
+                ],
+            )
+            catalog.seed_project(
+                _project(project_id=slug.upper(), slug=slug), versions=[version]
+            )
+            _seed_downloadable(catalog, version, jar)
+
+        _, installed, failed = await ApplyPluginResolution(
+            uow,
+            catalog,
+            _install_uc(uow, catalog, FakeFileStore(), FakePluginCacheStore()),
+        )(community_id=_COMMUNITY, server_id=server.id, applied_by=uuid.uuid4())
+
+        assert failed == ["SOMELIB"]
+        assert [p.mod_identifier for p in installed] == installs
+
+    @pytest.mark.parametrize(
         ("break_range", "installs"), [("<2.0.0", []), (">=2.0.0", ["1.5.0"])]
     )
     async def test_a_project_two_deps_need_is_planned_at_one_version(

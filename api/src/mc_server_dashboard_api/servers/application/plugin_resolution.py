@@ -191,6 +191,9 @@ class ResolutionEntry:
     :data:`MAX_RESOLUTION_DEPTH`."""
     required_by: str | None = None
     """The id whose resolution surfaced this dep, or ``None`` for a depth-0 dep."""
+    requirers: frozenset[str | None] = frozenset({None})
+    """The slugs of the planned imports that require this dep, with ``None`` when an
+    installed plugin does. Apply installs it only once one of them is there."""
     blocked: bool = False
     """Whether apply skips this entry: it is ``conflicting``, or it is in the
     plan only because blocked imports require it. The user must resolve the
@@ -1163,6 +1166,13 @@ async def resolve_closure(
         requirers=requirers,
         import_incompatible_edges=import_incompatible_edges,
     )
+    entries = [
+        replace(
+            entry,
+            requirers=frozenset(requirers[(entry.kind, entry.dep_identifier)]),
+        )
+        for entry in entries
+    ]
     validation = validate_plugin_set(
         server_type=server_type, mc_version=mc_version, plugins=plugins
     )
@@ -1516,7 +1526,8 @@ class ApplyPluginResolution:
     A per-dep Modrinth lookup/install failure is isolated: that dep's id is added
     to the returned ``failed`` list and the remaining deps still apply. The
     lifecycle/at-rest gate is not swallowed: a server that is not at rest aborts
-    the whole apply. A ``blocked`` entry is reported but never installed.
+    the whole apply. A ``blocked`` entry is reported but never installed. Nor is a
+    dep that only a failed import requires, and it is not listed in ``failed``.
     """
 
     uow: UnitOfWork
@@ -1543,11 +1554,12 @@ class ApplyPluginResolution:
         installed: list[ServerPlugin] = []
         failed: list[str] = []
         seen_versions: set[str] = set()
-        for entry in plan.entries:
+        present: set[str | None] = {None}
+        waiting = [e for e in plan.entries if e.will_import and not e.blocked]
+        while entry := next((e for e in waiting if e.requirers & present), None):
+            waiting.remove(entry)
             wi = entry.will_import
-            if wi is None or entry.blocked:
-                continue
-            if wi.version_id in seen_versions:
+            if wi is None or wi.version_id in seen_versions:
                 continue
             seen_versions.add(wi.version_id)
             # Per-dep isolation covers install failures (catalog unreachable,
@@ -1589,6 +1601,7 @@ class ApplyPluginResolution:
                 )
                 continue
             installed.append(plugin)
+            present.add(wi.slug)
 
         new_plan = await ResolvePluginDependencies(self.uow, self.catalog)(
             community_id=community_id, server_id=server_id
