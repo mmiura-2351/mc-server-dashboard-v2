@@ -602,9 +602,9 @@ export function useServerEvents(
       },
       onAccessLost: () => {
         // The user lost read access to this server, or it is gone, and the
-        // socket stopped for good. Reset the detail query so the page shows its
-        // own load-error state: a failed refetch alone would keep the cached
-        // server on screen.
+        // socket stopped for good. Reset the detail query, so the page shows
+        // what the next read answers: a refusal other than a 404 would leave
+        // the cached server on screen.
         queryClient.resetQueries({ queryKey: key });
       },
     });

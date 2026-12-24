@@ -1,18 +1,16 @@
 """core: mint the database's installation id
 
-Issue #3870: the JAR, plugin-cache and resource-pack GCs delete any stored object
-no row of this database names. Pointed at a bucket that belongs to another
-database, they deleted that database's objects. The API now records which
-database owns its store in an owner marker, and the marker needs an id that names
-this database.
+The GCs of the object store delete what no row of this database names, so they must
+never run on another database's store. The store's owner marker names the database it
+belongs to by the id minted here (STORAGE.md Section 4.3).
 
-``installation`` holds exactly one row: ``singleton`` is the primary key and the
-CHECK admits only ``true``. The upgrade mints the id with ``gen_random_uuid()``;
-nothing changes it afterwards, and a restore of the database carries it along.
+``installation`` holds exactly one row: ``singleton`` is the primary key and the CHECK
+admits only ``true``. Nothing changes the id after the upgrade, and a restore of the
+database carries it along.
 
-A downgrade drops the id. Upgrading again mints a new one, which no longer
-matches an existing marker, so the GCs refuse to run until an operator settles
-which database owns the store (STORAGE.md Section 4.3).
+A downgrade drops the id. Upgrading again mints a new one, which does not match an
+existing marker, so the GCs refuse to run until an operator settles which database
+owns the store.
 
 Revision ID: 0045_installation
 Revises: 0044_schedule_run_unknown

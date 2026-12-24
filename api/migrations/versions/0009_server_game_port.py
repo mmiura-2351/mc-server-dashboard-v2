@@ -1,16 +1,8 @@
 """servers: server.game_port
 
-Adds the tracked Minecraft game port to ``server`` (issue #243). The column is
-**nullable** so the existing rows (and any imported/legacy server) keep a NULL
-port -- the create flow assigns a port to new servers, never to old ones -- and
-carries a deployment-wide ``UNIQUE`` constraint. Under Postgres a UNIQUE
-constraint treats NULLs as distinct, so any number of legacy rows may share the
-NULL port while every assigned port is unique. The constraint is what backs the
-"port already taken" 409 at create.
-
-The column name and the ``uq_server_game_port`` constraint name follow the
-metadata naming convention (issue #60), so the ORM model renders the same names
-and an Alembic autogenerate stays quiet (the name-sync test guards this).
+Adds the tracked Minecraft game port to ``server``. The column is nullable, so
+existing rows keep a NULL port, and unique across the deployment. PostgreSQL
+treats NULLs as distinct, so any number of rows can have no port.
 
 Revision ID: 0009_server_game_port
 Revises: 0008_owner_audit_read_backfill

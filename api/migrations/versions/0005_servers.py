@@ -1,15 +1,9 @@
 """servers: server
 
-Creates the ``server`` table exactly per docs/app/DATABASE.md Section 7: the
-authoritative record of a Minecraft server, community-scoped (FK ``ON DELETE
-CASCADE``), with the desired/observed state split (FR-SRV-4) as CHECK-constrained
-enum columns, the immutable-by-policy ``execution_backend`` (FR-EXE-3) as a CHECK
-enum, the ``config`` JSONB blob, and a nullable ``assigned_worker_id``. The latter
-is a plain UUID with no FK: the ``worker`` table is not yet a persisted relation
-(the fleet registry is in-memory), so DATABASE.md's ``ON DELETE SET NULL`` FK to
-``worker.id`` lands when that table does. ``UNIQUE(community_id, name)`` enforces
-per-community name uniqueness; the ``(assigned_worker_id)`` index backs the "all
-servers on Worker X" lookup (FR-WRK-4).
+Creates the ``server`` table: the authoritative record of a Minecraft server,
+owned by a community (``ON DELETE CASCADE``), with separate desired and observed
+states (FR-SRV-4). ``assigned_worker_id`` has no foreign key, since there is no
+``worker`` table (DATABASE.md Section 7).
 
 Revision ID: 0005_servers
 Revises: 0004_community
@@ -44,7 +38,6 @@ def upgrade() -> None:
         sa.Column("desired_state", sa.String(), nullable=False),
         sa.Column("observed_state", sa.String(), nullable=False),
         sa.Column("observed_at", sa.DateTime(timezone=True), nullable=True),
-        # No FK: the worker table is not yet persisted (DATABASE.md Section 7 note).
         sa.Column("assigned_worker_id", postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
@@ -55,7 +48,6 @@ def upgrade() -> None:
             name="fk_server_community_id_community",
             ondelete="CASCADE",
         ),
-        # A server name is unique within its community (DATABASE.md Section 7).
         sa.UniqueConstraint("community_id", "name", name="uq_server_community_name"),
         sa.CheckConstraint(
             "server_type IN ('vanilla', 'paper', 'forge')",
@@ -75,7 +67,7 @@ def upgrade() -> None:
             name="ck_server_observed_state",
         ),
     )
-    # Index on (assigned_worker_id) for "all servers on Worker X" (FR-WRK-4).
+    # For finding every server on a Worker (FR-WRK-4).
     op.create_index(
         "ix_server_assigned_worker_id",
         "server",

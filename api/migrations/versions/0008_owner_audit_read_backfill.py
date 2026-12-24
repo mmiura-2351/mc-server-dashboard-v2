@@ -1,18 +1,11 @@
 """community: backfill audit:read onto existing preset Owner roles
 
-The ``audit:read`` permission was added to :data:`COMMUNITY_PERMISSIONS` (the seed
-for *new* communities' Owner role) after early communities were provisioned, so
-their preset Owner roles lack it. This data migration backfills the permission
-onto every existing **preset** Owner role (``is_preset = true`` AND
-``name = 'Owner'``) whose permission array does not already contain it (issue
-#131). Non-preset roles and custom roles are never touched: the Owner preset is
-the only role derived from the catalog.
+The Owner role of a new community is seeded with every community permission. The
+preset Owner roles created before ``audit:read`` existed lack it, so the upgrade
+adds it to each. No other role is touched.
 
-Idempotent on both directions: upgrade only appends to rows missing the code, so
-re-running is a no-op; downgrade only removes it from preset Owner rows that have
-it. Downgrade is a best-effort inverse — it cannot tell a backfilled code from
-one an operator added by hand, so it strips it from all preset Owner roles
-(acceptable: the catalog seeds it anyway, so a fresh seed re-adds it).
+Downgrade removes the code from every preset Owner role. It cannot tell a code
+this migration added from one the role was seeded with.
 
 Revision ID: 0008_owner_audit_read_backfill
 Revises: 0007_audit_log
@@ -35,7 +28,6 @@ _OWNER_ROLE_NAME = "Owner"
 
 
 def upgrade() -> None:
-    # array_append only on preset Owner rows that lack the code (idempotent).
     op.execute(
         f"""
         UPDATE role
@@ -48,7 +40,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # array_remove strips every occurrence; only preset Owner rows are touched.
     op.execute(
         f"""
         UPDATE role

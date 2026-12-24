@@ -1,15 +1,9 @@
-"""server plugin side metadata column (issue #1308)
+"""server plugin side metadata column
 
-Adds the ``side`` column to ``server_plugin``: where the content is needed --
-``server``, ``client``, or ``both`` (epic #650 item 5). Auto-detected at ingest
-(Modrinth ``client_side`` / ``server_side``; Fabric ``environment``) and
-manually overridable. ``side`` governs working-set presence: only a jar with
-side in {``server``, ``both``} deploys to the running server; a ``client``-only
-jar is tracked and cached but never placed in the working set.
-
-The column is NOT NULL with a server default of ``'both'`` (the safe default --
-a ``both`` jar is present everywhere), so rows installed before this migration
-backfill to ``'both'``. A CHECK constraint mirrors the domain literal.
+Adds the ``side`` column to ``server_plugin``: where the jar is needed,
+``server``, ``client`` or ``both``. A ``client`` jar is tracked and cached but never
+placed in the server's working set. The server default makes every existing row
+``both``, which keeps its jar in the working set.
 
 Revision ID: 0022_server_plugin_side
 Revises: 0021_server_plugin_manifest

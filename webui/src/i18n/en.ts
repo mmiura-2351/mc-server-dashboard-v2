@@ -473,6 +473,9 @@ export const en = {
   // Server detail page (WEBUI_SPEC.md 6.4 / 6.9).
   "serverDetail.loading": "Loading server…",
   "serverDetail.loadError": "Could not load this server. Try refreshing.",
+  "serverDetail.notFound.title": "Server not found",
+  "serverDetail.notFound.body":
+    "This server does not exist or you are not a member of its community.",
   "serverDetail.breadcrumb": "Servers",
   "serverDetail.crashDetail": "Crash reason:",
   "serverDetail.crashBanner.guidance":
@@ -2615,6 +2618,8 @@ export const en = {
   "plugins.resolve.unresolvableHeading": "Cannot be resolved",
   "plugins.resolve.unresolvableItem":
     "{dependency} — no Modrinth version can be installed to meet it.",
+  "plugins.resolve.unresolvableRangeItem":
+    "{dependency} ({range}) — no Modrinth version can be installed to meet it.",
   // A manifest and a catalog dependency that share an id.
   "plugins.resolve.catalogDependency": "{dependency} (Modrinth dependency)",
   "plugins.resolve.manifestDependency": "{dependency} (JAR dependency)",
