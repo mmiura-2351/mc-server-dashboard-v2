@@ -2045,7 +2045,10 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   version (`POST …/plugins/{id}/update`), remove (`DELETE …/plugins/{id}`, plain
   confirm dialog), and — for Modrinth-sourced rows — a **Dependencies** expander
   (`GET …/plugins/{id}/dependencies`) listing each dependency as
-  required/optional and installed/missing. A dependency is installed when a
+  required/optional and installed/missing. A project that the version marks
+  incompatible is listed as such, and is a problem when it is installed and not
+  when it is absent. An embedded one, which is inside the jar, is listed as
+  included, with no installed/missing state (#5580). A dependency is installed when a
   plugin on the server is that catalog project, or provides a mod id equal to
   the project's id or slug, as a jar uploaded by hand may (#4742, #4915).
   The expander takes the slug from its own catalog lookup of the dependency's
