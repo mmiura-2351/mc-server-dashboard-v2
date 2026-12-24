@@ -1,4 +1,4 @@
-"""An operation whose lock session ends only after its last check finishes (#3927).
+"""An operation whose lock session ends only after its last check finishes.
 
 Every write the operation made ran after a check that passed, so a loss that only
 the release finds is logged, not raised: the operation answers as finished and

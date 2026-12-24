@@ -77,7 +77,7 @@ class AuditRecordResponse(BaseModel):
     """Public view of one audit-log row (DATABASE.md Section 9).
 
     ``actor_username``/``target_name``/``community_name`` are read-time display
-    fields resolved from the live tables (issue #682); they are ``None`` when the
+    fields resolved from the live tables; they are ``None`` when the
     soft-referenced subject was deleted or has no name source, in which case the
     client falls back to the raw id.
     """

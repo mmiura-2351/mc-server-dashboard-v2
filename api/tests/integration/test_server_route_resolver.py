@@ -1,4 +1,4 @@
-"""The servers-backed ``ServerRouteResolver`` against PostgreSQL (issue #1655)."""
+"""The servers-backed ``ServerRouteResolver`` against PostgreSQL."""
 
 from __future__ import annotations
 

@@ -1,5 +1,4 @@
-// The Minecraft Server Dashboard v2 Worker<->relay Bedrock tunnel handshake
-// (epic #1540, issue #1545).
+// The Minecraft Server Dashboard v2 Worker<->relay Bedrock tunnel handshake.
 //
 // Unlike mcsd.controlplane.v1 (Worker<->API) and mcsd.relay.v1 (relay<->API),
 // this package is NOT served over gRPC. It is exchanged directly on a QUIC
@@ -8,7 +7,7 @@
 // Worker opens the first bidirectional stream and writes a TunnelHello; the
 // relay answers on the same stream with a TunnelHelloAck, then closes the
 // stream. Bulk RakNet traffic afterward rides QUIC DATAGRAM frames (RFC
-// 9221), not streams — see the framing note on TunnelHello below.
+// 9221), not streams — see the datagram wire format below.
 //
 // Stream wire format: each message (in either direction) is a 4-byte
 // big-endian length prefix followed by that many bytes of protobuf-marshaled
@@ -44,8 +43,9 @@ package mcsd.bedrocktunnel.v1;
 // The Worker MAY redial and resend TunnelHello with the same token after a
 // transient QUIC disconnect -- unlike the per-player Java tunnel token
 // (single-use, mcsd.relay.v1), this token is valid for the whole tunnel
-// lifetime (open -> a matching CloseBedrockTunnel), so validation must accept
-// a repeated presentation of the same (server_id, bedrock_port, token).
+// lifetime (open -> a matching CloseBedrockTunnel, or the exit of the API
+// process that minted it), so validation must accept a repeated presentation of
+// the same (server_id, bedrock_port, token).
 message TunnelHello {
   // server_id identifies the local server whose Bedrock (Geyser/RakNet) port
   // the Worker forwards over this tunnel. Matches
@@ -63,15 +63,17 @@ message TunnelHello {
 
 // TunnelHelloAck is the relay's reply on the same stream.
 message TunnelHelloAck {
-  // accepted is true when the relay has bound (or already holds) the public
-  // UDP port for the declared bedrock_port and datagram forwarding is live.
-  // The Worker may then exchange RakNet datagrams (see TunnelHello's framing
-  // note) until the QUIC connection closes.
+  // accepted is true when the relay has bound the public UDP port for the
+  // declared bedrock_port and datagram forwarding is live. A tunnel already
+  // bound to that port is displaced. The Worker may then exchange RakNet
+  // datagrams (see the datagram wire format at the top of this file) until the
+  // QUIC connection closes.
   bool accepted = 1;
 
-  // reject_reason explains a refusal (invalid credential, port already bound
-  // by a different connection, etc.); empty when accepted is true. The relay
-  // closes the QUIC connection immediately after sending a rejecting ack (or
-  // without sending one at all, for a malformed/oversized hello).
+  // reject_reason explains a refusal (invalid credential, a failed bind, etc.);
+  // empty when accepted is true. After a rejecting ack the relay waits a
+  // bounded time for the Worker to close its side of the stream, so that the
+  // ack arrives, and then closes the QUIC connection. A malformed or oversized
+  // hello gets no ack: the relay closes the connection at once.
   string reject_reason = 2;
 }

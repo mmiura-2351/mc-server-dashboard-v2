@@ -5,7 +5,7 @@ skipped otherwise (TESTING.md Section 5). The schema is created/torn down per
 test via the real migrations. Exercises the ``ServersSessionSink`` ingestion
 (idempotent start/end, end-before-start, orphan healing) and the
 ``GameSessionRepository`` read/prune (newest-first pagination, retention window),
-plus the server-delete cascade (issue #957, RELAY.md Sections 6, 8, 14).
+plus the server-delete cascade (RELAY.md Sections 6, 8, 14).
 """
 
 from __future__ import annotations
@@ -145,9 +145,8 @@ async def test_record_start_is_idempotent(engine: AsyncEngine) -> None:
 
 
 async def test_record_start_persists_source(engine: AsyncEngine) -> None:
-    # A Bedrock-sourced start persists "bedrock" and reads back as BEDROCK; a
-    # start with no source stores NULL and reads back as UNSPECIFIED — the
-    # legacy value for rows recorded before the discriminator (issue #1912).
+    # A start with no source stores NULL and reads back as UNSPECIFIED, the value of a
+    # row recorded before the source column.
     server_id = await _seed_server(engine)
     sink = ServersSessionSink(create_session_factory(engine))
     bedrock = str(uuid.uuid4())
@@ -322,9 +321,8 @@ async def test_prune_deletes_only_rows_older_than_cutoff(engine: AsyncEngine) ->
 async def test_start_for_deleted_server_is_dropped_mid_batch(
     engine: AsyncEngine,
 ) -> None:
-    # A start referencing a server that no longer exists violates the FK; it must
-    # be dropped (the docstring promise) without wedging the batch, so a following
-    # good start still ingests (poison-event isolation, issue #957).
+    # A start referencing a server that no longer exists violates the FK; it must be
+    # dropped without wedging the batch, so a following good start still ingests.
     server_id = await _seed_server(engine)
     sink = ServersSessionSink(create_session_factory(engine))
     missing_server = uuid.uuid4()
@@ -332,7 +330,6 @@ async def test_start_for_deleted_server_is_dropped_mid_batch(
     good = str(uuid.uuid4())
     await sink.record_start(_start(missing_server, session_id=poison, started_at=_NOW))
     await sink.record_start(_start(server_id, session_id=good, started_at=_NOW))
-    # The poison row was dropped; the good row after it still ingested.
     assert await _count_rows(engine) == 1
     factory = create_session_factory(engine)
     async with ServersUnitOfWork(factory) as uow:
@@ -401,7 +398,7 @@ async def test_record_start_truncates_oversized_username_and_hostname(
 
 async def test_prune_deletes_stale_end_only_placeholder(engine: AsyncEngine) -> None:
     # An end-only placeholder (started_at IS NULL) whose start never arrived must
-    # be pruned by its ended_at so it does not live forever (issue #957).
+    # be pruned by its ended_at, or it would live forever.
     sink = ServersSessionSink(create_session_factory(engine))
     stale = str(uuid.uuid4())
     fresh = str(uuid.uuid4())

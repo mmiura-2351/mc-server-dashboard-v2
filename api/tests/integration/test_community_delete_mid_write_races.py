@@ -1,4 +1,4 @@
-"""A community deletion and a write of that community never deadlock (#4021).
+"""A community deletion and a write of that community never deadlock.
 
 The route's gate admitted the caller as a member a moment earlier, and the
 community's deletion then races the write. A deletion locks the community row
@@ -7,37 +7,34 @@ row of that cascade and can then wait for another holds the community row first
 (``FOR KEY SHARE``; the lock order in ``permission_ceiling.py``). Whichever
 locks the row first, the other waits for it:
 
-- **The deletion first.** The write waits for the community row and, once the
-  deletion has committed, raises :class:`CommunityNotFoundError`, which the
-  routes answer with the gate's own non-member 404 (#2967). A member add locks
-  nothing of this context before its INSERT, which meets the deletion at its
-  foreign key onto ``community`` instead, with the same answer. Each race pauses
-  the deletion after its DELETE, lets the write run on another connection until
-  it blocks on a lock, then resumes the deletion.
-- **The write first.** The deletion waits for the write to commit, then cascades
-  its row away -- or, when the community holds a server, as it does for any
-  grant, is refused (#3218). Each race pauses the write while it holds its
-  locks, lets the deletion run until it blocks, then resumes the write. Where
-  the two deadlocked before #4021, the race runs a second time with the write
-  resumed only after the deletion has waited past ``deadlock_timeout``: the
-  deletion's deadlock check has then run and found nothing, and the write, not
-  the deletion, was the victim.
+- **The deletion first.** The write waits for the community row and, once the deletion
+  has committed, raises :class:`CommunityNotFoundError`, which the routes answer with
+  the gate's own non-member 404. A member add locks nothing of this context before its
+  INSERT, which meets the deletion at its foreign key onto ``community`` instead, with
+  the same answer. Each race pauses the deletion after its DELETE, lets the write run on
+  another connection until it blocks on a lock, then resumes the deletion.
+- **The write first.** The deletion waits for the write to commit, then cascades its row
+  away -- or, when the community holds a server, as it does for any grant, is refused.
+  Each race pauses the write while it holds its locks, lets the deletion run until it
+  blocks, then resumes the write. Where the two would deadlock without that lock order,
+  the race runs a second time with the write resumed only after the deletion has waited
+  past ``deadlock_timeout``: the deletion's deadlock check has then run and found
+  nothing, so the write, not the deletion, would be the victim.
 
 Two races take a third write: a rename onto the name of a role the deletion has
 deleted, while a role deletion holds the deletion back; and a role deletion,
 which takes no hold, stalled mid-cascade with the deletion waiting for it.
 
-Deletions of other contexts race it too (#4033): a server deletion, which
-locks its server and then cascades to the server's grants, and an account
-deletion, which cascades to the account's membership and grants. A community
-that holds a server -- as any community with a grant does -- is refused before
-its DELETE cascades, so it takes none of those rows. A role deletion whose role
-a concurrent deletion removed, and a grant revocation whose grant a concurrent
-member removal removed, answer their own not-found.
+Deletions of other contexts race it too: a server deletion, which locks its server and
+then cascades to the server's grants, and an account deletion, which cascades to the
+account's membership and grants. A community that holds a server -- as any community
+with a grant does -- is refused before its DELETE cascades, so it takes none of those
+rows. A role deletion whose role a concurrent deletion removed, and a grant revocation
+whose grant a concurrent member removal removed, answer their own not-found.
 
-One race takes no deletion: two permission edits, each of the other
-community's Owner role. Each edit's role locks match its own community, so the
-two hold nothing the other waits for (issue #4027).
+One race takes no deletion: two permission edits, each of the other community's Owner
+role. Each edit's role locks match its own community, so the two hold nothing the other
+waits for.
 
 Some of those deadlocks need the deletion to cascade to roles before
 memberships. A deletion runs a row's cascades in the order of their trigger
@@ -322,8 +319,7 @@ async def _add_outsider(world: _World, uow: SqlAlchemyUnitOfWork) -> object:
 
 
 async def _create_empty_role(world: _World, uow: SqlAlchemyUnitOfWork) -> object:
-    # Confers nothing, so the ceiling is not consulted: the community is the
-    # only row it locks before the INSERT.
+    # Confers nothing: the ceiling's locks are still taken, to check the gate.
     return await CreateRole(uow=uow, clock=SystemClock())(
         community_id=world.community_id,
         actor_id=world.owner,
@@ -353,8 +349,8 @@ async def _assign_owner_role(world: _World, uow: SqlAlchemyUnitOfWork) -> object
 
 
 async def _create_grant(world: _World, uow: SqlAlchemyUnitOfWork) -> object:
-    # On the community's server, which a deletion that is to succeed leaves
-    # absent: a community holding one cannot be deleted (#3218).
+    # On the community's server, which a deletion that is to succeed leaves absent: a
+    # community holding one cannot be deleted.
     return await CreateGrant(uow=uow, clock=SystemClock())(
         community_id=world.community_id,
         actor_id=world.owner,
@@ -630,8 +626,8 @@ async def test_deletion_waiting_for_a_grant_is_refused(
     cascade_last: tuple[str, ...],
     stalled: bool,
 ) -> None:
-    # A grant names a server of the community, and a community holding a server
-    # is not deleted (#3218): the deletion waits for the grant, then is refused.
+    # A grant names a server of the community, and a community holding a server is not
+    # deleted: the deletion waits for the grant, then is refused.
     world = await _world(engine)
     await _add_server(world)
 
@@ -699,12 +695,12 @@ async def _run_until_blocked(
 async def test_rename_onto_a_name_the_deletion_freed_waits_for_it(
     engine: AsyncEngine, stalled: bool
 ) -> None:
-    # A rename locks its role row, then waits at the unique name of a role the
-    # deletion deleted but has not committed. A deletion held back by a role
-    # deletion, which takes no hold, then reached the renamed role and waited
-    # for the rename: a deadlock, its victim the rename, or, stalled past
-    # deadlock_timeout, the deletion. Hhh and Zzz come after Builders by name and
-    # by creation alike, so the deletion takes Builders, waits at Hhh, and
+    # A rename locks its role row, then waits at the unique name of a role the deletion
+    # deleted but has not committed. Without the rename's hold on the community row, a
+    # deletion held back by a role deletion, which takes no hold, would then reach the
+    # renamed role and wait for the rename: a deadlock, its victim the rename, or,
+    # stalled past deadlock_timeout, the deletion. Hhh and Zzz come after Builders by
+    # name and by creation alike, so the deletion takes Builders, waits at Hhh, and
     # reaches Zzz only after it.
     world = await _world(engine)
     hhh = await _create_role(world, "Hhh")
@@ -876,8 +872,8 @@ async def test_crossed_edits_of_another_communitys_role_do_not_deadlock(
 async def test_conferral_by_a_removed_member_of_a_live_community_stays_forbidden(
     engine: AsyncEngine,
 ) -> None:
-    # The actor's membership is gone, but the community is not: the actor holds
-    # nothing here, not even the gate, which is what the 403 says (#3245).
+    # The actor's membership is gone, but the community is not: the actor holds nothing
+    # here, not even the gate, which is what the 403 says.
     world = await _world(engine)
     await RemoveMember(uow=SqlAlchemyUnitOfWork(world.factory))(
         community_id=world.community_id, user_id=world.member
@@ -1003,11 +999,13 @@ async def _delete_the_community(world: _World, pid: asyncio.Future[int]) -> None
 
 
 class _ServersUnitOfWork(ServersUnitOfWork):
-    """Reports the backend pid of the transaction that deletes the server.
+    """Reports the backend pid ``DeleteServer`` deletes the server on.
 
-    :class:`DeleteServer` enters its unit of work three times (a community check
-    before its lifecycle lock (issue #4220), an at-rest check, then the deleting
-    transaction); the third entry is the one a lock would block.
+    :class:`DeleteServer` enters its unit of work four times (a community check before
+    its lifecycle lock, an at-rest check, the deletion mark, then the deleting
+    transaction). The pid is read at the third entry; the fourth, the one a lock would
+    block, gets the same pooled connection unless ``await_settled`` polls before it
+    starts.
     """
 
     def __init__(
@@ -1047,15 +1045,14 @@ async def _delete_the_server(world: _World, pid: asyncio.Future[int]) -> None:
 async def test_deletion_racing_a_server_deletion_mid_cascade_is_refused(
     engine: AsyncEngine, granted: bool, stalled: bool
 ) -> None:
-    # A server deletion locks the server, then, in the same statement, its
-    # cascades: its game sessions before its grants. A deletion that cascaded
-    # before it checked for servers took the server's grant and then waited for
-    # the server, which deadlocked once the server deletion reached the grant.
-    # Staged with the server deletion stalled on a game session a third
-    # transaction holds, and released at once or once the deletion has waited
-    # past deadlock_timeout. Without a grant there was no deadlock: the deletion
-    # waited for the server deletion, then succeeded. The deletion still sees
-    # the server either way, so it is refused before its DELETE and waits for
+    # A server deletion locks the server, then, in the same statement, its cascades: its
+    # game sessions before its grants. A deletion that cascaded before it checked for
+    # servers would take the server's grant and then wait for the server, a deadlock
+    # once the server deletion reached the grant. Staged with the server deletion
+    # stalled on a game session a third transaction holds, and released at once or after
+    # a pause longer than deadlock_timeout. Without a grant nothing would deadlock: such
+    # a deletion would wait for the server deletion, then succeed. The deletion still
+    # sees the server either way, so it is refused before its DELETE and waits for
     # nothing.
     world = await _world(engine)
     await _add_server(world)
@@ -1210,13 +1207,12 @@ async def test_account_deletion_waiting_for_a_deletion_succeeds(
 async def test_deletion_crossing_an_account_deletion_that_takes_grants_first_is_refused(
     engine: AsyncEngine, stalled: bool
 ) -> None:
-    # With the account's grants cascading before its memberships, the account
-    # deletion took the member's grant and then waited for the membership the
-    # deletion held. The deletion, held back by a role a third transaction
-    # holds, then reached the grant: a deadlock. Released at once or once the
-    # account deletion has waited past deadlock_timeout. A grant names a server
-    # of its community, so the deletion is refused before it cascades and
-    # meets the account deletion nowhere.
+    # With the account's grants cascading before its memberships, the account deletion
+    # takes the member's grant and then the membership. A deletion that cascaded would
+    # hold that membership, held back by a role a third transaction holds, and then
+    # reach the grant: a deadlock. That role is released at once or after a pause longer
+    # than deadlock_timeout. A grant names a server of its community, so the deletion is
+    # refused before it cascades and meets the account deletion nowhere.
     world = await _world(engine)
     await _add_server(world)
     await _create_grant(world, SqlAlchemyUnitOfWork(world.factory))

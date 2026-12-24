@@ -1,4 +1,4 @@
-"""Post-restore plugin reconcile against a real session (issues #2612, #3269).
+"""Post-restore plugin reconcile against a real session.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5). ``tests/servers/test_backup_plugin_
@@ -6,11 +6,11 @@ reconcile.py`` covers the reconcile's rules against fakes; what needs a real
 session is the *failure* rule: the ghost loop's ``except Exception: continue``
 is only a per-jar skip if the session survives the jar it skipped.
 
-A staged INSERT that violates a constraint deactivates the SQLAlchemy
-transaction, so every later statement raises ``PendingRollbackError`` -- the
-restore then dies on an error naming neither the bad jar nor the constraint,
-several statements away from the cause. A fake carries no constraints and no
-transaction, so it cannot show this at all (issues #2557, #2549).
+A staged INSERT that violates a constraint deactivates the SQLAlchemy transaction, so
+without a savepoint every later statement raises ``PendingRollbackError`` -- the restore
+then dies on an error naming neither the bad jar nor the constraint, several statements
+away from the cause. A fake carries no constraints and no transaction, so it cannot show
+this, nor that a jar whose read fails discards the rows already staged.
 """
 
 from __future__ import annotations
@@ -190,12 +190,12 @@ class _RacingUnitOfWork(ServersUnitOfWork):
 async def test_a_ghost_that_violates_a_constraint_does_not_poison_the_reconcile(
     engine: AsyncEngine,
 ) -> None:
-    # The first ghost's INSERT is refused by uq_server_plugin_server_rel. Only
-    # that jar may be skipped: the second ghost must still be ingested and the
-    # reconcile must still commit. Unwrapped, the refusal surfaced at a later
-    # jar's autoflush, was swallowed by the loop's ``except Exception``, and left
-    # the session in pending-rollback, so the reconcile died on a
-    # PendingRollbackError that named neither jar.
+    # The first ghost's INSERT is refused by uq_server_plugin_server_rel. Only that jar
+    # may be skipped: the second ghost must still be ingested and the reconcile must
+    # still commit. Without the savepoint, the refusal would surface at a later jar's
+    # autoflush, be swallowed by the loop's ``except Exception``, and leave the session
+    # in pending-rollback, so the reconcile would die on a PendingRollbackError that
+    # names neither jar.
     server = await _seed_server(engine)
     file_store = FakeFileStore()
     file_store.files["plugins/one.jar"] = _jar(b"one")
@@ -255,10 +255,10 @@ async def _rows(engine: AsyncEngine, server_id: ServerId) -> dict[str, ServerPlu
 async def test_a_partial_reconcile_rolls_back_and_a_retry_completes_it(
     engine: AsyncEngine,
 ) -> None:
-    # A jar read fails after the reconcile already deleted an orphan and inserted
-    # a ghost under its savepoint (issue #3269). The whole transaction must be
-    # discarded -- not just the savepoint -- so a retry starts from the rows as
-    # they were, completes the reconcile, and a further retry changes nothing.
+    # A jar read fails after the reconcile already deleted an orphan and inserted a
+    # ghost under its savepoint. The whole transaction must be discarded -- not just the
+    # savepoint -- so a retry starts from the rows as they were, completes the
+    # reconcile, and a further retry changes nothing.
     server = await _seed_server(engine)
     orphan = _plugin(server.id, "plugins/gone.jar", "gone.jar")
     tracked = _plugin(server.id, "plugins/kept.jar", "kept.jar")
