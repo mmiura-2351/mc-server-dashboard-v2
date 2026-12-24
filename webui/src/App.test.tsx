@@ -1,8 +1,9 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { useRef } from "react";
 import { useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearAccessToken } from "./auth/tokenStore.ts";
+import { refreshForRetry } from "./auth/session.ts";
+import { clearAccessToken, getAuthEpoch } from "./auth/tokenStore.ts";
 import { t } from "./i18n/index.ts";
 import { useActiveCommunity } from "./permissions/ActiveCommunityProvider.tsx";
 import { renderApp } from "./test/render.tsx";
@@ -65,8 +66,8 @@ function signedInWith(communities: Array<{ id: string; name: string }>) {
 // Surfaces the live URL so the deep-link redirect can be asserted without
 // depending on a guarded page's content.
 function LocationProbe() {
-  const { pathname, search } = useLocation();
-  return <span data-testid="url">{`${pathname}${search}`}</span>;
+  const { pathname, search, hash } = useLocation();
+  return <span data-testid="url">{`${pathname}${search}${hash}`}</span>;
 }
 
 // A probe that records every (communityId, communities) pair it observes
@@ -272,6 +273,30 @@ describe("App route guards", () => {
       expect(screen.getByTestId("url").textContent).toBe(
         "/communities/demo/servers/s1?tab=logs",
       ),
+    );
+  });
+
+  it("says the session expired and returns to the full URL after login (#5495)", async () => {
+    signedInWith([{ id: "alpha", name: "Alpha" }]);
+    renderAt("/communities/alpha?q=1#part");
+    await screen.findByRole("heading", { name: t("page.dashboard") });
+
+    fetchMock.mockResolvedValueOnce(new Response("", { status: 401 }));
+    await act(() => refreshForRetry(getAuthEpoch()));
+
+    expect(await screen.findByText(t("login.sessionExpired"))).toBeVisible();
+
+    fireEvent.change(screen.getByLabelText(t("auth.fieldUsername")), {
+      target: { value: "alice" },
+    });
+    fireEvent.change(screen.getByLabelText(t("auth.fieldPassword")), {
+      target: { value: "secret" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: t("login.submit") }));
+
+    await screen.findByRole("heading", { name: t("page.dashboard") });
+    expect(screen.getByTestId("url").textContent).toBe(
+      "/communities/alpha?q=1#part",
     );
   });
 

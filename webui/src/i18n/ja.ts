@@ -210,6 +210,7 @@ export const ja: Record<TranslationKey, string> = {
   "dashboard.loading": "サーバーを読み込んでいます…",
   "dashboard.loadError":
     "サーバーを読み込めませんでした。更新してみてください。",
+  "dashboard.noRead": "このコミュニティのサーバーを表示する権限がありません。",
   "dashboard.empty": "まだサーバーがありません。",
   "dashboard.emptyHint": "最初のサーバーを作成して始めましょう。",
   "dashboard.createServer": "サーバーを作成",
@@ -866,6 +867,7 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーの稼働中は、ファイルの編集が即座に反映されます。アップロード、ダウンロード、フォルダの作成、名前の変更、移動、削除、展開、貼り付け、ロールバックにはサーバーの停止が必要です。",
   "files.root": "/",
   "files.loading": "読み込み中…",
+  "files.heldRead": "サーバーが切り離されると読み込めるようになります。",
   "files.listError":
     "このディレクトリを一覧表示できませんでした。更新してみてください。",
   "files.openError": "このファイルを開けませんでした。",

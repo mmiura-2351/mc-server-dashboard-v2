@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { Suspense, useEffect } from "react";
-import { Link, NavLink, Outlet, useNavigate, useParams } from "react-router";
+import { Suspense } from "react";
+import { Link, NavLink, Outlet, useNavigate } from "react-router";
 import { api } from "../api/client.ts";
 import type { components } from "../api/schema";
 import { useCurrentUser } from "../auth/useCurrentUser.ts";
@@ -114,7 +114,7 @@ function CommunitySwitcher() {
       className="community-switcher"
       aria-label={t("shell.switchCommunity")}
       value={communityId ?? ""}
-      // The URL then selects the community (useUrlCommunitySync), so a
+      // The URL then selects the community (ActiveCommunityProvider), so a
       // navigation the user calls off, to keep a draft, leaves it as it was.
       onChange={(e) => navigate(dashboardPath(e.target.value))}
     >
@@ -125,24 +125,6 @@ function CommunitySwitcher() {
       ))}
     </select>
   );
-}
-
-// Keeps the active community in sync with the URL: deep-linking to a community
-// the caller belongs to selects it (URL wins on load). Switching from the top
-// bar drives the URL the other way (CommunitySwitcher), so this only reacts to
-// cids that actually exist in the caller's list.
-function useUrlCommunitySync() {
-  const { cid } = useParams();
-  const { communityId, setCommunityId, communities } = useActiveCommunity();
-
-  useEffect(() => {
-    if (cid === undefined || cid === communityId || communities === undefined) {
-      return;
-    }
-    if (communities.some((c) => c.id === cid)) {
-      setCommunityId(cid);
-    }
-  }, [cid, communityId, communities, setCommunityId]);
 }
 
 // Top-bar language selector. Switching persists the choice and re-renders the
@@ -206,7 +188,6 @@ export function AppShell() {
   // The admin nav group renders only for platform admins. Same shared
   // current-user query the admin-route guard reads, so there is one fetch.
   const isAdmin = useCurrentUser().data?.is_platform_admin === true;
-  useUrlCommunitySync();
 
   return (
     <div className="shell">
