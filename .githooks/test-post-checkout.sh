@@ -284,6 +284,30 @@ done
 	rm -rf "$repo"
 }
 
+# In-operation guard: a real rebase with the apply backend. git fires the
+# hook itself, before rebase-apply/ exists.
+{
+	repo="$(make_repo)"
+	git -C "$repo" checkout -q -b up
+	touch "$repo/up.txt"
+	git -C "$repo" add up.txt
+	git -C "$repo" commit -q -m "up"
+	git -C "$repo" checkout -q main
+	touch "$repo/local.txt"
+	git -C "$repo" add local.txt
+	git -C "$repo" commit -q -m "local"
+	git -C "$repo" config core.hooksPath "$(dirname "$HOOK")"
+	exit_code=0
+	out="$(git -C "$repo" rebase --apply up 2>&1)" || exit_code=$?
+	history="$(git -C "$repo" log --format=%s main | paste -sd ' ')"
+	if [ "$exit_code" -eq 0 ] && [ "$history" = "local up init" ]; then
+		ok "git rebase --apply on main completes"
+	else
+		fail_test "git rebase --apply: exit=$exit_code main='$history' output: $out"
+	fi
+	rm -rf "$repo"
+}
+
 # In-operation guard: BISECT_LOG present → hook skips.
 {
 	repo="$(make_repo)"

@@ -8,6 +8,8 @@ The effective periodic interval for a running server is its per-server override
 (stored on the ``Server`` config blob, DATABASE.md Section 7) if set, otherwise
 the global default; both are clamped up to ``min_interval_seconds`` so the floor
 is an absolute guarantee against snapshot thrash (CONFIGURATION.md Section 5.4).
+A stored override can be out of range, since the operator may raise the floor
+after it was saved; it is clamped too, and the stored value is left as it is.
 
 Per-server jitter spreads the due instants so a fleet of servers sharing one
 interval does not snapshot in lockstep (the thundering-herd guard). It is derived
@@ -39,15 +41,12 @@ SNAPSHOT_INTERVAL_CONFIG_KEY = "snapshot_interval_seconds"
 MAX_OVERRIDE_SECONDS = 365 * 24 * 60 * 60
 
 
-def override_from_config(config: dict[str, Any], *, floor: int) -> int | None:
-    """Read and validate the per-server interval override from a config blob.
+def stored_override(config: dict[str, Any]) -> int | None:
+    """Read the per-server interval override from a stored config blob.
 
-    Returns the override seconds when present and valid, ``None`` when absent. A
-    present value must be a positive integer (``bool`` rejected) at least
-    ``floor`` and at most :data:`MAX_OVERRIDE_SECONDS`; anything else raises
-    :class:`InvalidSnapshotIntervalError`. The same validation is applied on the
-    write path (the create and update use cases, so a bad override 422s) and the
-    read path (the scheduler, defensively).
+    Returns the override seconds, in range or not, and ``None`` when absent. A
+    value that is not an integer (``bool`` included) raises
+    :class:`InvalidSnapshotIntervalError`.
     """
 
     if SNAPSHOT_INTERVAL_CONFIG_KEY not in config:
@@ -55,6 +54,21 @@ def override_from_config(config: dict[str, Any], *, floor: int) -> int | None:
     value = config[SNAPSHOT_INTERVAL_CONFIG_KEY]
     if isinstance(value, bool) or not isinstance(value, int):
         raise InvalidSnapshotIntervalError(SNAPSHOT_INTERVAL_CONFIG_KEY)
+    return value
+
+
+def override_from_config(config: dict[str, Any], *, floor: int) -> int | None:
+    """Read and validate the per-server interval override a create or update sends.
+
+    Returns the override seconds when present and valid, ``None`` when absent. A
+    present value must be an integer (``bool`` rejected) at least ``floor`` and at
+    most :data:`MAX_OVERRIDE_SECONDS`; anything else raises
+    :class:`InvalidSnapshotIntervalError`, which answers 422.
+    """
+
+    value = stored_override(config)
+    if value is None:
+        return None
     if value < floor or value > MAX_OVERRIDE_SECONDS:
         raise InvalidSnapshotIntervalError(str(value))
     return value
@@ -63,15 +77,16 @@ def override_from_config(config: dict[str, Any], *, floor: int) -> int | None:
 def effective_interval_seconds(
     *, override: int | None, default: int, floor: int
 ) -> int:
-    """Return the periodic interval to apply, clamped to at least ``floor``.
+    """Return the periodic interval to apply, clamped into its range.
 
     ``override`` (the per-server value) replaces ``default`` when set; the result
     is clamped up to ``floor`` so neither a low override nor a misconfigured
-    default can drive snapshots below the thrash floor.
+    default can drive snapshots below the thrash floor, and down to
+    :data:`MAX_OVERRIDE_SECONDS`, which the due-time math can compute.
     """
 
     chosen = default if override is None else override
-    return max(chosen, floor)
+    return min(max(chosen, floor), MAX_OVERRIDE_SECONDS)
 
 
 def jitter_seconds(server_id: ServerId, *, interval_seconds: int) -> float:
