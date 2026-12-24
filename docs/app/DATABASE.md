@@ -512,7 +512,7 @@ config, **desired** state, last-known **observed** state, and assigned Worker.
 | `game_port` | integer nullable | the Minecraft game port, assigned at create from the configured range (CONFIGURATION.md Section 5.8) and **unique deployment-wide**. Nullable at the schema level only: every API path (create, import) assigns a port, so a row without a tracked port can arise only outside the API (direct SQL); such a row is excluded from the taken-port set, and Postgres treats `NULL`s as distinct so they never collide |
 | `bedrock_port` | integer nullable | the server's public Bedrock **UDP** port, allocated from the dedicated UDP window (CONFIGURATION.md Section 5.8) when Geyser is detected among the server's plugins and released (`NULL`) on Geyser uninstall or on a backup restore that leaves no Geyser; a server delete drops the row and with it the port. **Unique deployment-wide.** Non-`NULL` *is* the Bedrock-enabled state — there is no separate boolean |
 | `slug` | text | the relay hostname prefix (RELAY.md Section 3), e.g. `k7m2p9`. Auto-generated at create as a 6-character random lowercase-alphanumeric string (`[a-z0-9]{6}`) unless supplied, and **unique deployment-wide** (the hostname namespace is global). Renameable via the server update PATCH; released slugs are immediately reusable (RELAY.md Section 16). Validated as a lowercase DNS label (`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`) with a reserved-word list (`www`, `api`, `relay`, …). NOT NULL: every row carries one |
-| `backup_retention` | jsonb nullable | the scheduled-backup retention policy: `{"keep_last": N}` (keep the newest N, N ≥ 1) **or** `{"daily": D, "weekly": W, "monthly": M}` (keep the newest scheduled backup per UTC calendar day / ISO week / calendar month over those windows; each ≥ 0, at least one > 0). Rows are chosen as keepers in three ranks: first those whose `size_bytes` is recorded and whose `health` is `healthy`, `unknown` or `unreadable`, then a `quarantined` row whose `size_bytes` is recorded, then a row whose `size_bytes` is NULL, whatever its `health`; a row keeps only a slot or bucket no row of a rank above it is left to fill (Section 8). A SQL `NULL` or a JSON `null` means no retention (the API writes the latter: the column binds `None` as JSON `null`) — scheduled backups accumulate unbounded. Applies **only** to `source = scheduled` backup rows (Section 8); manual / uploaded / event rows are never auto-pruned. Validated in the domain (`RetentionPolicy`), not by a CHECK — the free-form `config` posture |
+| `backup_retention` | jsonb nullable | the scheduled-backup retention policy: `{"keep_last": N}` (keep the newest N, N ≥ 1) **or** `{"daily": D, "weekly": W, "monthly": M}` (keep the newest scheduled backup of each of the most recent D UTC calendar days, W ISO weeks and M calendar months that hold one; each ≥ 0, at least one > 0). Rows are chosen as keepers in three ranks: first those whose `size_bytes` is recorded and whose `health` is `healthy`, `unknown` or `unreadable`, then a `quarantined` row whose `size_bytes` is recorded, then a row whose `size_bytes` is NULL, whatever its `health`; a row keeps only a slot or period no row of a rank above it is left to fill (Section 8). A SQL `NULL` or a JSON `null` means no retention (the API writes the latter: the column binds `None` as JSON `null`) — scheduled backups accumulate unbounded. Applies **only** to `source = scheduled` backup rows (Section 8); manual / uploaded / event rows are never auto-pruned. Validated in the domain (`RetentionPolicy`), not by a CHECK — the free-form `config` posture |
 | `desired_state` | text | what the operator wants: `running` / `stopped` (CHECK enum) |
 | `observed_state` | text | the instance state as last reported by the Worker or inferred by the API ("Desired / observed split" below): `starting` / `running` / `stopping` / `stopped` / `restarting` / `crashed` / `unknown` (CHECK enum) |
 | `observed_at` | timestamptz nullable | when `observed_state` was last updated; for a Worker's report, when it reached the API ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 4.2) |
@@ -549,7 +549,7 @@ here when it is added, so the blob does not accumulate undocumented keys.
 | `resolved_jar_sha256` | string (JAR content hash) | **system** — written by the start use case when a JAR is resolved; hidden from the config-overrides editor and never operator-settable |
 | `resolved_jar_source` | string (source fingerprint) | **system** — written by the start use case alongside `resolved_jar_sha256`; records the catalog's published digest or URL so a subsequent start can detect upstream updates without re-downloading. Format: `"{algorithm}:{hash}"` (e.g. `sha1:ab…`, `sha256:cd…`) or `"url:{download_url}"` (Fabric) |
 | `delivered_jar_sha256` | string (JAR content hash) | **system** — written by a start once its hydrate, which carried `resolved_jar_sha256`, has landed on the Worker; the JAR-change warning of a start that skips the hydrate compares against it ([`STORAGE.md`](STORAGE.md) Section 8, "JAR posture") |
-| `snapshot_interval_seconds` | integer seconds | **operator** — per-server snapshot-cadence override (FR-DATA-7), clamped up to the configured floor; at most 31,536,000 (one year), and a larger value is refused (`422`, issue #4940) |
+| `snapshot_interval_seconds` | integer seconds | **operator** — per-server snapshot-cadence override (FR-DATA-7), at least the configured floor and at most 31,536,000 (one year); a value outside that is refused (`422`, issue #4940), and a stored one, such as one saved before the floor was raised, is clamped into it and not rewritten |
 | `memory_limit_mb` | integer mebibytes (MiB) | **operator** — per-server memory limit; absent means the operator's `memory_limit.max_mb` when one is set, read at each start ([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.9, issue #4772), and no limit otherwise (the JVM heap stays at its default); a stored value above a later-lowered `max_mb` runs at `max_mb` and is not rewritten (issue #5042). A running server keeps the limit it started with until it is stopped and started (a Restart does not apply a new ceiling), while after an API restart placement counts it as if it had started under the new ceiling. The worker derives the JVM heap from it; the `container` driver also enforces it as a *hard* ceiling (see [`CONFIGURATION.md`](CONFIGURATION.md) Section 6.3) |
 | `cpu_millis` | integer millicores (1000 = one core) | **operator** — per-server CPU allocation; absent means no allocation (the driver's default share). A **soft, rough relative share** (owner decision), not a hard cap; the `container` driver translates it to a relative weight `CPUShares` that bites only under contention (see [`CONFIGURATION.md`](CONFIGURATION.md) Section 6.3) |
 
@@ -1170,15 +1170,22 @@ and audited as `backup:delete` with outcome `error`, its row stays for the next
 run, and the prune goes on with the next row. A lost lifecycle lock still stops
 the prune (issue #3927). A prune failure never fails the backup run or the
 policy write that fired it.
+The tiered form keeps the newest scheduled row of each of the most recent
+`daily` UTC days, `weekly` ISO weeks and `monthly` calendar months that hold a
+scheduled row (issue #5453). A period that holds none does not count, so after
+a pause in backups, as while a server is stopped, the rows from before it still
+fill the counts. A row any tier keeps survives, so at most `daily + weekly +
+monthly` rows are kept.
 Rows are chosen as keepers in three ranks (issues #1864, #4105): first those
 whose `size_bytes` is recorded and whose `health` is `healthy`, `unknown` or
 `unreadable`, then a `quarantined` row whose `size_bytes` is recorded, then a
 row whose `size_bytes` is NULL, whatever its `health`. A row keeps a keep-N
 slot only when too few rows of the ranks above it are left to fill the N, and a
-tier bucket only when the bucket holds no row of a rank above it. Within a
-rank, the newest claims first; every other scheduled row is pruned. Keep-N
-therefore keeps as many rows as it would ignoring health, every bucket stays
-filled, and a set whose rows all share one rank keeps the health-blind
+tier's period only when the period holds no row of a rank above it. The ranks do
+not choose the periods: one that holds only rows of the lower ranks counts too.
+Within a rank, the newest claims first; every other scheduled row is pruned.
+Keep-N therefore keeps as many rows as it would ignoring health, every period
+stays filled, and a set whose rows all share one rank keeps the health-blind
 selection.
 `unknown` ranks with `healthy` because no check has read the row yet, and
 `unreadable` because the verdict has documented false positives: a half-up
