@@ -6717,6 +6717,39 @@ describe("ServerFilesTab overwrite confirmation", () => {
     },
   );
 
+  it("asks about the draft as its file is pasted, after the next overwrite prompt (#5527)", async () => {
+    const { editor } = await openReadme();
+    const store = mockPostFormWithProgress.getMockImplementation();
+    mockPostFormWithProgress
+      .mockImplementationOnce(async () => store?.())
+      .mockImplementationOnce(() => new Promise(() => {}));
+    fireEvent.change(editor, { target: { value: "DRAFT" } });
+    for (const name of ["readme.txt", "a.zip"]) {
+      fireEvent.click(screen.getByRole("checkbox", { name }));
+    }
+    fireEvent.keyDown(document, { key: "c", ctrlKey: true });
+    await screen.findByText(t("files.copied"));
+    fireEvent.keyDown(document, { key: "v", ctrlKey: true });
+    await overwrite();
+    await waitFor(() =>
+      expect(mockPostFormWithProgress).toHaveBeenCalledTimes(1),
+    );
+
+    // The paste's next prompt is not covered by the question.
+    await screen.findByText(t("files.overwrite.title"));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+    expect(screen.queryByText(t("files.changed.title"))).toBeNull();
+    expect(
+      screen.getByRole("button", { name: t("files.save"), hidden: true }),
+    ).toBeDisabled();
+    await overwrite();
+
+    // The second file is still uploading.
+    expect(
+      await screen.findByText(t("files.changed.title")),
+    ).toBeInTheDocument();
+  });
+
   it("does not ask about a draft written on the dropped content (#5485)", async () => {
     const { queryClient } = await openReadme();
     const finish = await dropTwo();
