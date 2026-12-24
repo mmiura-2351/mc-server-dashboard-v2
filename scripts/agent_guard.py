@@ -221,7 +221,7 @@ BODY_QUOTE = "\0"
 # A backtick substitution in double quotes. It ends at the next backtick that no
 # backslash escapes, whatever quotes or comments stand between the two, and its
 # commands are read after one level of these escapes is removed from them.
-BACKTICKS =re.compile(r"`([^`\\]*(?:\\.[^`\\]*)*)`", re.DOTALL)
+BACKTICKS = re.compile(r"`([^`\\]*(?:\\.[^`\\]*)*)`", re.DOTALL)
 BACKTICKS_ESCAPE = re.compile(r'\\([\\`$"])')
 
 # The backslash-newlines at one place, which bash removes before it reads on.
@@ -252,6 +252,12 @@ CSV_FIELD = re.compile(r'"((?:[^"]|"")*)"(?=[,\n]|\Z)|([^,"\n]*)(?=[,\n]|\Z)')
 # What bash removes from a word when it reads it: a backslash-newline, a backslash,
 # and quotes, with the ``$`` before them in ``$'...'`` and ``$"..."``.
 QUOTING = re.compile(r"""\\\n|\\|\$?['"]""")
+
+# In text without QUOTING: a ``$(...)`` that holds no other one.
+INNERMOST = re.compile(r"\$\((?:[^()$]|\$(?!\()|\([^()]*\))*\)")
+# The same for a backtick substitution between any two letters of a word. Which
+# backtick opens one is a guess, so this looks from every place.
+UNREAD_WORDS = [re.compile(r"(?:`[^`]*`)*".join(word)) for word in ("gh", APPROVED)]
 
 
 def plain_text(command: str) -> str | None:
@@ -898,6 +904,20 @@ def graphql_refusal(
     return None
 
 
+def holds_unread_label(command: str) -> bool:
+    """Whether ``command`` holds both ``gh`` and ``approved`` anywhere, whatever
+    their quoting, with each substitution's output read as unknown or as empty.
+    """
+    text = QUOTING.sub("", command).lower()
+    while not all(word.search(text) for word in UNREAD_WORDS):
+        # A call may stand in a substitution, so take out one level at a time.
+        shorter = INNERMOST.sub("", text)
+        if shorter == text:
+            return False
+        text = shorter
+    return True
+
+
 def decide(
     command: str, is_subagent: bool, named: frozenset[str] = frozenset()
 ) -> str | None:
@@ -906,8 +926,8 @@ def decide(
     ``named`` holds the numbers the owner typed in this session.
 
     A command that cannot be tokenised is refused when it holds both ``gh`` and
-    ``approved`` anywhere, whatever their quoting: where a word starts or a comment
-    ends in it is a guess. No number unlocks it.
+    ``approved`` (``holds_unread_label``): where a word starts or a comment ends in
+    it is a guess. No number unlocks it.
 
     A backtick substitution in double quotes is read as commands and as text,
     and what either reading refuses is refused: its text may be its output
@@ -925,8 +945,7 @@ def decide(
         try:
             calls += gh_invocations(text, backticks=False)
         except ValueError:
-            unquoted = QUOTING.sub("", command).lower()
-            if "gh" in unquoted and APPROVED in unquoted:
+            if holds_unread_label(command):
                 return LABEL_UNREAD_REASON
         try:
             calls += gh_invocations(text, backticks=True)
@@ -1029,6 +1048,13 @@ CASES = [
     ("gh issue edit 3 --add-label appro$'ved'\necho 'x", False, True),
     ("g\\h \"issue\" e\\dit 3 \"--add-label\" approved\necho 'x", False, True),
     ("gh issue edit 3 --title \"a; b\nc\" --add-label approved\necho 'x", False, True),
+    # And whatever empty substitution stands in it.
+    ("gh issue edit 3 --add-label appro$()ved\necho 'x", False, True),
+    ("gh issue edit 3 --add-label \"appro$(true)ved\"\necho 'x", False, True),
+    ("gh issue edit 3 --add-label \"appro`true`ved\"\necho 'x", False, True),
+    ("g$()h issue edit 3 --add-label approved\necho 'x", False, True),
+    ("x=$(g$(: $( (true) ))h issue edit 3 -l approved)\necho 'x", False, True),
+    ("echo '`'; gh pr edit 3 --add-label \"a`true`pproved\"\necho 'x", False, True),
     # Without either word it runs.
     ("gh issue edit 3 --add-label bug\necho 'x", False, False),
     ("echo approved\necho 'x", False, False),
