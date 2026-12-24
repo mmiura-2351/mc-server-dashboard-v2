@@ -6772,6 +6772,105 @@ describe("ServerFilesTab overwrite confirmation", () => {
       expect(mockPostFormWithProgress).not.toHaveBeenCalled();
     });
 
+    // A drop of the folder `name`, which holds one file, and of `files`.
+    function folderDrop(name: string, files: File[] = []) {
+      const dt = new MockDataTransfer();
+      let read = false;
+      dt.addFile(new File([], ""), {
+        isFile: false,
+        isDirectory: true,
+        name,
+        createReader: () => ({
+          readEntries: (cb: (entries: unknown[]) => void) => {
+            const entries = read
+              ? []
+              : [
+                  {
+                    isFile: true,
+                    isDirectory: false,
+                    name: "inner.txt",
+                    file: (resolve: (f: File) => void) =>
+                      resolve(new File(["x"], "inner.txt")),
+                  },
+                ];
+            read = true;
+            cb(entries);
+          },
+        }),
+      });
+      for (const file of files) {
+        dt.addFile(file, { isFile: true, isDirectory: false, name: file.name });
+      }
+      return dt;
+    }
+    const dropOnTree = (dataTransfer: MockDataTransfer) =>
+      fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+        dataTransfer,
+      });
+
+    it.each<[string, () => MockDataTransfer, keyof typeof en]>([
+      [
+        "Cancel at an existing folder",
+        () => folderDrop("plugins"),
+        "common.cancel",
+      ],
+      [
+        "Skip at an existing folder",
+        () => folderDrop("plugins"),
+        "files.overwrite.skip",
+      ],
+      [
+        "Cancel at an existing file beside a new folder",
+        () => folderDrop("fresh", [new File(["x"], "readme.txt")]),
+        "common.cancel",
+      ],
+    ])("creates no folder on %s (#5464)", async (_name, drop, answer) => {
+      routeGet({
+        detail: server(),
+        list: listing([
+          { name: "plugins", kind: "directory" },
+          { name: "readme.txt", kind: "file" },
+        ]),
+      });
+      mockApi.post.mockResolvedValue(undefined);
+      renderPage();
+      await openFiles();
+      await screen.findByText(/readme\.txt/);
+
+      dropOnTree(drop());
+      await screen.findByText(t("files.overwrite.title"));
+      fireEvent.click(screen.getByRole("button", { name: t(answer) }));
+
+      await waitFor(() =>
+        expect(screen.queryByText(t("files.overwrite.title"))).toBeNull(),
+      );
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(mockApi.post).not.toHaveBeenCalled();
+      expect(mockPostFormWithProgress).not.toHaveBeenCalled();
+    });
+
+    it("lists a folder the drop created though its first upload is refused (#5464)", async () => {
+      let created = false;
+      mockApi.get.mockImplementation((path: string) =>
+        Promise.resolve(
+          path.includes("list=")
+            ? listing(created ? [{ name: "fresh", kind: "directory" }] : [])
+            : server(),
+        ),
+      );
+      mockApi.post.mockImplementation(async () => {
+        created = true;
+      });
+      mockPostFormWithProgress.mockRejectedValue(new ApiError(500, {}));
+      renderPage();
+      await openFiles();
+      await screen.findByText(t("files.empty"));
+
+      dropOnTree(folderDrop("fresh"));
+
+      expect(await screen.findByText(/fresh/)).toBeInTheDocument();
+    });
+
     it("skips folder files when user clicks skip on folder overwrite", async () => {
       routeGet({
         detail: server(),
@@ -7486,6 +7585,183 @@ describe("ServerFilesTab directory downloads (minted grant, #2354)", () => {
       ),
     ).toBeInTheDocument();
     expect(clicks).toHaveLength(0);
+  });
+});
+
+describe("ServerFilesTab when the server's state changes (#5461)", () => {
+  // The API serves the stored copy at rest and the Worker's live one while the
+  // server runs, and the stop's final snapshot replaces the stored copy before
+  // the release.
+  it.each([
+    {
+      change: "a start",
+      from: {},
+      frames: [
+        { desired_state: "running", assigned_worker_id: "worker-a" },
+        { state: "starting" },
+        { state: "running" },
+      ],
+    },
+    {
+      change: "a stop",
+      from: {
+        desired_state: "running",
+        observed_state: "running",
+        assigned_worker_id: "worker-a",
+      },
+      frames: [
+        { desired_state: "stopped" },
+        { state: "stopping" },
+        { state: "stopped", assigned_worker_id: null },
+      ],
+    },
+    {
+      change: "a crashed server's intent turns to stopped",
+      from: { desired_state: "running", observed_state: "crashed" },
+      frames: [{ desired_state: "stopped" }],
+    },
+    {
+      change: "the release after a stop",
+      from: { assigned_worker_id: "worker-a" },
+      frames: [{ assigned_worker_id: null }],
+    },
+  ])(
+    "reads the listing and the open file again after $change",
+    async ({ from, frames }) => {
+      let after = false;
+      mockApi.get.mockImplementation((path: string) => {
+        if (!path.includes("/files?path="))
+          return Promise.resolve(server(from));
+        if (path.includes("list=")) {
+          return Promise.resolve(
+            listing([
+              { name: "a.txt", kind: "file" },
+              ...(after ? [{ name: "world", kind: "directory" as const }] : []),
+            ]),
+          );
+        }
+        return Promise.resolve({
+          path: "a.txt",
+          content_base64: encodeUtf8Base64(after ? "new" : "old"),
+        });
+      });
+      renderPage();
+      await openFiles();
+      fireEvent.click(await screen.findByText(/a\.txt/));
+      const editor = await screen.findByLabelText(t("files.editorLabel"));
+      expect(editor).toHaveValue("old");
+
+      after = true;
+      act(() => MockWebSocket.last().open());
+      for (const payload of frames) {
+        act(() =>
+          MockWebSocket.last().message(
+            JSON.stringify({ stream: "status", ts: "t", payload }),
+          ),
+        );
+      }
+
+      await waitFor(() => expect(editor).toHaveValue("new"));
+      expect(await screen.findByText(/world/)).toBeInTheDocument();
+    },
+  );
+
+  // Open a.txt on a running server. The API answers a read as `ReadFile` does,
+  // and counts the reads it refuses.
+  async function openOnRunningServer() {
+    const api = {
+      state: "running",
+      desired_state: "running",
+      assigned_worker_id: "worker-a" as string | null,
+      stored: "before the run",
+      live: "live",
+      reads: 0,
+      refused: 0,
+    };
+    mockApi.get.mockImplementation((path: string) => {
+      if (!path.includes("/files?path=")) {
+        return Promise.resolve(
+          server({
+            desired_state: "running",
+            observed_state: "running",
+            assigned_worker_id: "worker-a",
+          }),
+        );
+      }
+      const running =
+        api.desired_state === "running" &&
+        api.state === "running" &&
+        api.assigned_worker_id !== null;
+      const atRest =
+        api.desired_state === "stopped" &&
+        ["stopped", "unknown", "crashed"].includes(api.state);
+      api.reads++;
+      if (!running && !atRest) {
+        api.refused++;
+        return Promise.reject(
+          new ApiError(409, { reason: "server_unsettled" }),
+        );
+      }
+      return Promise.resolve(
+        path.includes("list=")
+          ? listing([{ name: "a.txt", kind: "file" }])
+          : {
+              path: "a.txt",
+              content_base64: encodeUtf8Base64(running ? api.live : api.stored),
+            },
+      );
+    });
+    renderPage();
+    await openFiles();
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    expect(editor).toHaveValue("live");
+    act(() => MockWebSocket.last().open());
+    api.reads = 0;
+    // One frame, and the render and the reads it starts.
+    const send = (payload: Partial<typeof api>) =>
+      act(async () => {
+        Object.assign(api, payload);
+        MockWebSocket.last().message(
+          JSON.stringify({ stream: "status", ts: "t", payload }),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      });
+    return { api, editor, send };
+  }
+
+  it("keeps the live text while a stop holds the server, and reads at the release", async () => {
+    const { api, editor, send } = await openOnRunningServer();
+
+    await send({ desired_state: "stopped" });
+    await send({ state: "stopping" });
+    await send({ state: "stopped" });
+    expect(api.reads).toBe(0);
+    expect(editor).toHaveValue("live");
+
+    api.stored = "after the run";
+    await send({ assigned_worker_id: null });
+    await waitFor(() => expect(editor).toHaveValue("after the run"));
+  });
+
+  it("sends no read that the API would refuse, and reads once it runs again", async () => {
+    const { api, editor, send } = await openOnRunningServer();
+
+    for (const state of [
+      "crashed",
+      "unknown",
+      "stopped",
+      "starting",
+      "restarting",
+    ]) {
+      await send({ state });
+    }
+    expect(api.refused).toBe(0);
+
+    api.live = "live again";
+    await send({ state: "running" });
+    await waitFor(() => expect(editor).toHaveValue("live again"));
+    expect(api.refused).toBe(0);
   });
 });
 

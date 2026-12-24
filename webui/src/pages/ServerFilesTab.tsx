@@ -626,6 +626,32 @@ export function ServerFilesTab({
   const refetchList = () =>
     queryClient.invalidateQueries({ queryKey: listKey });
 
+  // The copy the API serves the reads from: the stored one at rest, the Worker's
+  // live one while the server runs, and otherwise neither (409
+  // server_unsettled), as `ReadFile` in servers/application/files.py decides.
+  // The listing and the open file are read again when the copy changes, and
+  // when one is served again.
+  //
+  // A stop holds its Worker until the final snapshot replaces the stored copy,
+  // which until then is the one from before the run. So a held server counts as
+  // serving neither, and the read waits for the release.
+  const running =
+    server.desired_state === "running" &&
+    server.observed_state === "running" &&
+    server.assigned_worker_id !== null;
+  const copy = running ? "live" : writeRefusal === null ? "stored" : null;
+  const copyRef = useRef(copy);
+  useEffect(() => {
+    if (copyRef.current === copy) return;
+    copyRef.current = copy;
+    if (copy === null) return;
+    for (const read of ["list", "content"]) {
+      queryClient.invalidateQueries({
+        queryKey: ["files", read, communityId, server.id],
+      });
+    }
+  }, [copy, queryClient, communityId, server.id]);
+
   // A delete, rename or rollback the store stopped answering during may have
   // landed in part or in full: say so, fetch the listing again, and run
   // `refresh`, which updates the rest of the tab as the change's success would,
@@ -890,7 +916,6 @@ export function ServerFilesTab({
       await new Promise((resolve) => setTimeout(resolve, 0));
 
       let filesToUpload: Array<{ file: File; targetDir: string }> = [];
-      const hasDirectories = droppedDirs.length > 0;
 
       try {
         for (const file of droppedFiles) {
@@ -909,26 +934,6 @@ export function ServerFilesTab({
         if (filesToUpload.length === 0) {
           setUploadPreparing(false);
           return;
-        }
-
-        if (hasDirectories) {
-          const uniqueDirs = [
-            ...new Set(filesToUpload.map((f) => f.targetDir)),
-          ];
-          uniqueDirs.sort((a, b) => a.split("/").length - b.split("/").length);
-          for (const dirPath of uniqueDirs) {
-            try {
-              await api.post(
-                `${apiPath(
-                  "/api/communities/{community_id}/servers/{server_id}/files/directories",
-                  { community_id: communityId, server_id: serverId },
-                )}?path=${encodeURIComponent(dirPath)}` as never,
-              );
-            } catch {
-              // An existing folder is no error here. A failure that matters
-              // fails the uploads into the folder too, and they report it.
-            }
-          }
         }
       } catch (error) {
         setUploadPreparing(false);
@@ -1047,6 +1052,28 @@ export function ServerFilesTab({
         return;
       }
 
+      // The folders are created only now, so an answer that sends nothing leaves
+      // the server as it was.
+      const hasDirectories = droppedDirs.length > 0;
+      if (hasDirectories) {
+        setUploadPreparing(true);
+        const uniqueDirs = [...new Set(approvedFiles.map((f) => f.targetDir))];
+        uniqueDirs.sort((a, b) => a.split("/").length - b.split("/").length);
+        for (const dirPath of uniqueDirs) {
+          try {
+            await api.post(
+              `${apiPath(
+                "/api/communities/{community_id}/servers/{server_id}/files/directories",
+                { community_id: communityId, server_id: serverId },
+              )}?path=${encodeURIComponent(dirPath)}` as never,
+            );
+          } catch {
+            // An existing folder is no error here. A failure that matters
+            // fails the uploads into the folder too, and they report it.
+          }
+        }
+      }
+
       // The bar offers Cancel until loaded reaches total, and Cancel here also
       // stops the files not yet sent, so the batch must reach its total only
       // once the last request's body is sent. A sent request counts its own
@@ -1066,7 +1093,7 @@ export function ServerFilesTab({
       // stops the request still sending its body and the files not yet sent,
       // but the API carries out a request whose body is sent, so the drop waits
       // for its answer. However the drop ends, the list is fetched if any file
-      // was stored.
+      // was stored or a folder may have been created.
       let uploaded = 0;
       const total = approvedFiles.length;
       let cumulativeLoaded = 0;
@@ -1122,8 +1149,8 @@ export function ServerFilesTab({
           "success",
         );
       }
+      if (uploaded > 0 || hasDirectories) refetchListRef.current();
       if (uploaded > 0) {
-        refetchListRef.current();
         const stored = new Set(
           approvedFiles
             .slice(0, uploaded)

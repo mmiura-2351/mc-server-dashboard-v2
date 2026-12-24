@@ -403,7 +403,8 @@ permission error or a full disk, is a 500, since a retry would not clear it.
 The API's own temporary directory is not the store: an upload whose file part
 fills it while it is spooled answers 507 `insufficient_storage`, on any
 multipart upload route, and so does a server import that fills it while it
-decompresses the archive's members, before the server is created (#5056).
+decompresses the archive's members, before the server is created (#5056), and a
+creation from a modpack that fills it with the pack or its files (#5459).
 
 **A lost lifecycle lock.** A route that runs under the server's lifecycle lock
 (DATABASE.md Section 7) answers **503 `lifecycle_lock_lost`** when the lock's
@@ -1502,6 +1503,12 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   Files operation the API refuses with `409 server_unsettled` toasts the same
   words, a Save in a transitional state included; opening a file shows its
   own message in the viewer instead (#4183).
+- The API reads the stored copy of a server at rest and the Worker's live copy
+  of a running one, and refuses a read in any other state (`409
+  server_unsettled`). The tab reads the listing and the open file again when
+  the server starts to run, and when it is at rest with no Worker assigned.
+  Until a stop's release the stored copy is the one from before the run, so
+  this read waits for the release. An unsaved draft stays in the editor (#5461).
 - While a server at rest still has a Worker assigned (6.4), the tab shows the
   release reason in place of that notice, and every write is held: the
   editor's Save and the rollback confirm show disabled with the reason, the
