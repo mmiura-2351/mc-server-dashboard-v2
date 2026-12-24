@@ -98,7 +98,7 @@ describe("backoffDelayMs", () => {
     expect(backoffDelayMs(1, r)).toBe(999); // step 1000
     expect(backoffDelayMs(2, r)).toBe(1999); // step 2000
     expect(backoffDelayMs(3, r)).toBe(3999); // step 4000
-    expect(backoffDelayMs(6, r)).toBe(31999 - 2000); // step capped: 30000-ish
+    expect(backoffDelayMs(6, r)).toBe(31999 - 2000); // step capped at 30000
     expect(backoffDelayMs(10, r)).toBeLessThanOrEqual(30000);
     expect(backoffDelayMs(10, r)).toBeGreaterThanOrEqual(29999);
   });
@@ -221,8 +221,8 @@ describe("parseCommunityFrame", () => {
     });
   });
 
-  // A refusal of the stop's final snapshot is published on its own (#4054),
-  // so a frame carrying only it is not malformed (#4057).
+  // A refusal of the stop's final snapshot is published on its own, so a frame
+  // carrying only it is not malformed.
   it("parses a status frame that carries only the final-snapshot refusal (#4057)", () => {
     const refusalFrame = (payload: Record<string, unknown>) =>
       JSON.stringify({ stream: "status", ts: "t", payload, server_id: "s1" });
@@ -408,7 +408,7 @@ describe("parseCommunityFrame", () => {
         JSON.stringify({ stream: "status", server_id: "s1" }),
       ),
     ).toBeNull();
-    // A status frame setting neither state is malformed.
+    // A status frame that sets no server state field is malformed.
     expect(
       parseCommunityFrame(
         JSON.stringify({
@@ -651,8 +651,8 @@ describe("CommunityEventsClient", () => {
   });
 
   // The API closes the socket with 4419 when the token it was opened with
-  // expires (#1862): reconnecting with that token would only fail the
-  // handshake, so the session is refreshed first.
+  // expires: reconnecting with that token would only fail the handshake, so the
+  // session is refreshed first.
   it("refreshes the session on a 4419 close and reconnects with the fresh token", async () => {
     const refresher = vi.fn(async () => {
       setAccessToken("tok-2");
@@ -673,8 +673,8 @@ describe("CommunityEventsClient", () => {
     client.close();
   });
 
-  // A mid-stream 4401 means the token is no longer accepted (its account was
-  // deactivated or deleted, #3227): the refresh is what ends the session,
+  // A mid-stream 4401 means the token is no longer accepted (for example, its
+  // account was deactivated or deleted): the refresh is what ends the session,
   // where a plain reconnect would fail its handshake forever.
   it("refreshes the session on a 4401 close instead of reconnecting with the rejected token", async () => {
     const refresher = vi.fn(async () => false); // the session is over
@@ -715,9 +715,9 @@ describe("CommunityEventsClient", () => {
     client.close();
   });
 
-  // The socket refreshes through the same session core as the REST client, so
-  // a refresh it began before the session changed must not hand it the old
-  // user's token to reconnect with (#3224).
+  // The socket refreshes through the same session core as the REST client, so a
+  // refresh it began before the session changed must not hand it the old user's
+  // token to reconnect with.
   it("never reconnects as the previous user when its refresh lands after a new sign-in", async () => {
     const pendingFetches: ((response: Response) => void)[] = [];
     vi.stubGlobal(
@@ -788,10 +788,10 @@ describe("CommunityEventsClient", () => {
     client.close();
   });
 
-  // A handshake refused for a rejected token is a bare 1006 to the browser
-  // (#3313): after three in a row the client reads its community permissions
-  // through the API client, whose 401 runs the shared refresh — a rotated token
-  // then reconnects the socket, as for any refresh.
+  // A handshake refused for a rejected token is a bare 1006 to the browser:
+  // after three in a row the client reads its community permissions through the
+  // API client, whose 401 runs the shared refresh — a rotated token then
+  // reconnects the socket, as for any refresh.
   it("probes the community permissions after three failed handshakes; their 401 refreshes the session", async () => {
     const fetchMock = vi.fn(async (_path: string, init: RequestInit) => {
       const auth = (init.headers as Record<string, string>).authorization;
@@ -823,7 +823,7 @@ describe("CommunityEventsClient", () => {
   });
 
   // The permissions read is membership-gated, so a member who lost
-  // `server:read` still gets a 200 (#3426). The socket's gate is community-level
+  // `server:read` still gets a 200. The socket's gate is community-level
   // `server:read`: the member's role codes, never a per-server grant.
   it.each([
     ["holds community-level server:read", ["server:read"], [], "keeps it"],

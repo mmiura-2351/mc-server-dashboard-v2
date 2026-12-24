@@ -1,11 +1,10 @@
 /**
  * Shared audit pieces used by both the community-scoped Audit tab
  * (CommunityAuditTab, WEBUI_SPEC.md 6.10) and the platform-admin global Audit
- * page (AdminAuditPage, WEBUI_SPEC.md 6.12). Both render the same filter inputs,
- * map them to the same query params (operation/actor/since/until + limit/offset),
- * and render the same row shape; the global view adds a `community` filter and a
- * Community column on top. Factored here so the two stay in lockstep without
- * copy-paste (issue #479).
+ * page (AdminAuditPage, WEBUI_SPEC.md 6.12). Both render the same filter
+ * inputs, map them to the same query params (operation/actor/since/until), and
+ * render the same row shape; the global view adds a `community` filter and a
+ * Community column on top.
  */
 
 import type { components } from "../api/schema";
@@ -14,12 +13,10 @@ import { type TranslationKey, t } from "../i18n/index.ts";
 
 type AuditRecordResponse = components["schemas"]["AuditRecordResponse"];
 
-// The audit `operation` codes the backend emits (the `<resource>:<action>`
-// constants in api audit/domain/operations.py), mapped to their label keys.
-// Kept as an explicit map (the codebase's reason→key convention, e.g.
-// AdminUsersPage) so an unmapped/unknown code is a plain `undefined` lookup that
-// {@link operationLabel} falls back from — the table never breaks if the backend
-// adds a code ahead of this dictionary (#643).
+// The audit `operation` codes the backend records (the `<resource>:<action>`
+// constants in api audit/domain/operations.py), mapped to their label keys. An
+// explicit map, so a code the backend adds ahead of this dictionary is a plain
+// `undefined` lookup that {@link operationLabel} falls back from.
 const OPERATION_LABEL_KEY: Record<string, TranslationKey> = {
   "auth:login": "communitySettings.audit.op.auth:login",
   "auth:logout": "communitySettings.audit.op.auth:logout",
@@ -133,16 +130,15 @@ const TARGET_TYPE_LABEL_KEY: Record<string, TranslationKey> = {
   plugin: "communitySettings.audit.targetType.plugin",
 };
 
-// Human-readable label for an audit `operation` code; an unmapped/unknown code
-// falls back to its raw value (#643). Display-only — filtering still uses the
-// raw code.
+// Human-readable label for an audit `operation` code; an unknown code falls
+// back to its raw value. Display-only — filtering uses the raw code.
 export function operationLabel(operation: string): string {
   const key = OPERATION_LABEL_KEY[operation];
   return key === undefined ? operation : t(key);
 }
 
 // Human-readable label for a `target_type` prefix (file/user/server/…); an
-// unmapped value falls back to the raw type, mirroring operationLabel (#643).
+// unmapped value falls back to the raw type, like operationLabel.
 export function targetTypeLabel(targetType: string): string {
   const key = TARGET_TYPE_LABEL_KEY[targetType];
   return key === undefined ? targetType : t(key);
@@ -169,7 +165,7 @@ export const EMPTY_FILTERS: AuditFilters = {
   until: "",
 };
 
-// A v1-v5 UUID, the shape the backend's `actor` query param parses.
+// The hyphenated UUID form, which the backend's `actor` query param parses.
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -309,14 +305,13 @@ function AuditRow({
   entry: AuditRecordResponse;
   showCommunity: boolean;
 }) {
-  // Raw "type:id" target (type/id alone shown bare), kept verbatim for the hover
-  // title; the displayed type prefix is humanized and the id is shown as a
-  // resolved name when the backend supplies one (#682), falling back to the raw
-  // UUID otherwise.
+  // Raw "type:id" target (type/id alone shown bare), kept verbatim for the
+  // hover title; the displayed type prefix is humanized and the id is shown as
+  // a resolved name when the backend supplies one, falling back to the raw id
+  // otherwise.
   const rawTarget = [entry.target_type, entry.target_id]
     .filter((part) => part !== null)
     .join(":");
-  // Prefer the resolved name over the raw id for the target's id part (#682).
   const targetIdPart = entry.target_name ?? entry.target_id;
   const displayTarget =
     entry.target_type !== null
@@ -325,21 +320,19 @@ function AuditRow({
           .join(": ")
       : (targetIdPart ?? rawTarget);
   // The actor's resolved username if available, else the raw id, else the
-  // system-actor label (#682).
+  // system-actor label.
   const actor =
     entry.actor_username ??
     entry.actor_id ??
     t("communitySettings.audit.systemActor");
   // The actor's raw id stays discoverable on hover; the system actor has none.
   const actorTitle = entry.actor_id ?? actor;
-  // The community's resolved name if available, else the raw id (#682).
+  // The community's resolved name if available, else the raw id.
   const community = entry.community_name ?? entry.community_id;
   const targetText = rawTarget === "" ? "—" : displayTarget;
-  // `title` reveals the full value on hover for the long, often-ellipsizable
-  // id/operation/target columns (#519). Hover-only (no keyboard affordance);
-  // see #496's a11y posture. The operation/target/actor/community titles carry
-  // the raw code/id so the underlying value stays discoverable after the
-  // humanization and id→name resolution (#643, #682).
+  // `title` reveals the raw code/id on hover, so the underlying value stays
+  // discoverable after the humanization and id→name resolution. Hover-only (no
+  // keyboard affordance).
   return (
     <tr>
       <td>{new Date(entry.created_at).toLocaleString()}</td>
