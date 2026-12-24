@@ -1575,15 +1575,21 @@ class TestResolveCatalogDeps:
 
     @pytest.mark.parametrize("order", [1, -1], ids=["old-first", "new-first"])
     @pytest.mark.parametrize(
-        ("offered", "status"),
-        [("3.0.0", "needs_other_version"), ("2.0.0", "unresolvable")],
-        ids=["a-version-meets-both", "none-does"],
+        ("offered", "entries"),
+        [
+            ("3.0.0", [("needs_other_version", ">=2.0.0 & >=3.0.0")]),
+            (
+                "2.0.0",
+                [("needs_server_side", ">=2.0.0"), ("unresolvable", ">=3.0.0")],
+            ),
+        ],
+        ids=["a-version-meets-both", "none-meets-one"],
     )
     async def test_a_dependency_is_judged_by_the_ranges_of_all_its_requirers(
-        self, order: int, offered: str, status: str
+        self, order: int, offered: str, entries: list[tuple[str, str]]
     ) -> None:
-        # The copy on the client meets the first requirer alone, so moving it to the
-        # server is no fix, whichever is listed first.
+        # The copy on the client meets the first requirer alone. Moving it to the
+        # server is no fix where one version meets both, whichever is listed first.
         server = _server()
         requirers = [
             _plugin(
@@ -1611,9 +1617,61 @@ class TestResolveCatalogDeps:
             catalog=catalog,
         )
 
-        assert [(e.status, e.required_range) for e in plan.entries] == [
-            (status, ">=2.0.0 & >=3.0.0")
+        assert [(e.status, e.required_range) for e in plan.entries] == entries
+
+    @pytest.mark.parametrize("order", [1, -1], ids=["broken-first", "broken-last"])
+    async def test_a_range_no_version_meets_does_not_hold_back_the_other_requirers(
+        self, order: int
+    ) -> None:
+        # No version of Fabric API is below 0.1.0. Another mod needs it in a range the
+        # catalog has, and a third by its project.
+        server = _server()
+        broken = _plugin(
+            server_id=server.id,
+            mod_identifier="broken",
+            dependencies=[_dep("fabric-api", version_range="<0.1.0")],
+        )
+        mod_a = _plugin(
+            server_id=server.id,
+            mod_identifier="mod-a",
+            dependencies=[_dep("fabric-api", version_range=">=0.90.0")],
+        )
+        chunky = _plugin(
+            server_id=server.id,
+            mod_identifier="chunky",
+            source=PluginSource.MODRINTH,
+            source_project_id="CHUNKY",
+            catalog_dependencies=[_catalog_dep("P7dR8mSH")],
+        )
+        uow = FakeUnitOfWork()
+        plugins = [broken, mod_a, chunky][::order]
+        _seed(uow, server, *plugins)
+        catalog = FakeCatalogProvider()
+        jar = _fabric_jar(mod_id="fabric-api")
+        version = _version(file_content=jar)
+        catalog.seed_project(_project(project_id="P7dR8mSH"), versions=[version])
+        _seed_downloadable(catalog, version, jar)
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=plugins,
+            catalog=catalog,
+        )
+        _, installed, failed = await ApplyPluginResolution(
+            uow,
+            catalog,
+            _install_uc(uow, catalog, FakeFileStore(), FakePluginCacheStore()),
+        )(community_id=_COMMUNITY, server_id=server.id, applied_by=uuid.uuid4())
+
+        assert [
+            (e.dep_identifier, e.status, e.required_range) for e in plan.entries
+        ] == [
+            ("fabric-api", "needs_import", ">=0.90.0"),
+            ("fabric-api", "unresolvable", "<0.1.0"),
+            ("P7dR8mSH", "needs_import", ""),
         ]
+        assert ([p.mod_identifier for p in installed], failed) == (["fabric-api"], [])
 
     async def test_a_dependency_that_names_its_project_is_judged_by_version_too(
         self,

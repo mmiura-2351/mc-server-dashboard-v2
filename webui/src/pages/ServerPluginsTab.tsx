@@ -1194,10 +1194,15 @@ function PluginResolveModal({
                     key={`unresolvable-${e.kind}-${e.dep_identifier}`}
                     className="field-hint warn"
                   >
-                    {t("plugins.resolve.unresolvableItem").replace(
-                      "{dependency}",
-                      () => dependencyLabel(sharedIds, e, e.dep_identifier),
-                    )}
+                    {t(
+                      e.required_range === ""
+                        ? "plugins.resolve.unresolvableItem"
+                        : "plugins.resolve.unresolvableRangeItem",
+                    )
+                      .replace("{dependency}", () =>
+                        dependencyLabel(sharedIds, e, e.dep_identifier),
+                      )
+                      .replace("{range}", () => e.required_range)}
                   </li>
                 ))}
               </ul>

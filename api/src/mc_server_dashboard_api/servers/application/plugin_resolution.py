@@ -172,7 +172,9 @@ class ResolutionEntry:
     kind: DependencyKind
     """Whether ``dep_identifier`` is a manifest mod id or a catalog project id.
 
-    A manifest and a catalog dependency with one id are two entries."""
+    A manifest and a catalog dependency with one id are two entries. So is one with
+    a requirer's range that no version meets, reported ``unresolvable``, beside what
+    the other requirers get."""
     will_import: WillImport | None = None
     """The Modrinth project@version a ``needs_import`` dep resolves to.
 
@@ -829,6 +831,9 @@ class _Missing:
     ranges: list[str]
     """What a version must be in to stand in for ``copies``: the ranges that no
     other installed plugin meets."""
+    left_out: list[str]
+    """The ranges no version of the project is in, which ``needs`` lacks. One of
+    them does not hold back what the other requirers need."""
 
 
 def _to_move(
@@ -960,8 +965,10 @@ async def resolve_closure(
     unvisited required dep is classified, and a missing one is enriched with a
     Modrinth ``will_import``, whose own required deps are queued at the next depth.
     A project is imported at one version, in the ranges of all its requirers that the
-    installed plugins do not meet. A dep is classified at most once, and the walk
-    stops expanding at :data:`MAX_RESOLUTION_DEPTH`. After the walk,
+    installed plugins do not meet. A range that no version is in is left out of that,
+    and gets an ``unresolvable`` entry beside the dep's other one. A dep is classified
+    at most once, and the walk stops expanding at :data:`MAX_RESOLUTION_DEPTH`. After
+    the walk,
     :func:`_block_and_prune` runs conflict detection over the closure.
     """
 
@@ -1037,6 +1044,38 @@ async def resolve_closure(
                     )
                     continue
                 copies = _copies_of_project(plugins, dep, found.project)
+            left_out: list[str] = []
+            if found is not None:
+                left_out = [
+                    text
+                    for text in _ranges(unmet)
+                    if found.pick([text], range_loader) is None
+                ]
+            if left_out:
+                every = _Missing(dep, dep_needs, unmet, found, copies, [], [])
+                if to_move := _to_move(every, plugins, plugins, range_loader):
+                    dep = replace(dep, version_range=_joined(_ranges(unmet)))
+                    level.append(
+                        dep.entry("needs_server_side", client_providers=_names(to_move))
+                    )
+                    continue
+                rest = [
+                    need
+                    for need in dep_needs
+                    if need not in unmet or need.version_range not in left_out
+                ]
+                # A disabled requirer decides only where no enabled one does.
+                if any(need.enabled for need in unmet):
+                    rest = [need for need in rest if need.enabled]
+                unmet = _unmet_needs(dep, rest, installed, range_loader)
+                if not unmet:
+                    entry = _installed_entry(dep, rest, installed)
+                    if entry.status == "needs_enable":
+                        level.append(entry)
+                    dep = replace(dep, version_range=_joined(left_out))
+                    level.append(dep.entry("unresolvable"))
+                    continue
+                dep_needs = rest
             others = [plugin for plugin in plugins if plugin not in copies]
             ranges = _ranges(
                 _unmet_needs(dep, dep_needs, _Installed.of(others), range_loader)
@@ -1048,7 +1087,9 @@ async def resolve_closure(
                     ranges
                 )
             dep = replace(dep, version_range=_joined(ranges))
-            level.append(_Missing(dep, dep_needs, unmet, found, copies, ranges))
+            level.append(
+                _Missing(dep, dep_needs, unmet, found, copies, ranges, left_out)
+            )
 
         for item in level:
             if isinstance(item, ResolutionEntry):
@@ -1061,7 +1102,14 @@ async def resolve_closure(
                 else None
             )
             entry = _missing_entry(item, will_import, plugins, range_loader)
-            entries.append(entry)
+            if item.left_out and entry.status == "unresolvable":
+                text = _joined(sorted({*item.ranges, *item.left_out}))
+                entries.append(replace(entry, required_range=text))
+            else:
+                entries.append(entry)
+                if item.left_out:
+                    dep = replace(item.dep, version_range=_joined(item.left_out))
+                    entries.append(dep.entry("unresolvable"))
             if entry.will_import is not None:
                 child_frontier, child_incompatible = await _frontier_from_will_import(
                     entry.will_import,
