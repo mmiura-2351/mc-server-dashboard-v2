@@ -1271,6 +1271,8 @@ export const en = {
     "This directory is managed by the {noun} tab. Use the {noun} tab to add or remove content.",
   "files.error.goToContentTab": "Go to {noun} tab",
   "files.error.tooLarge": "That file exceeds the 512 MiB upload limit.",
+  "files.error.folderNotListed":
+    "Nothing was uploaded: this folder's contents have not loaded, so files in it could be replaced. Try again once they show.",
   "files.error.notFound": "File or directory not found.",
   "files.error.fileTooLarge":
     "The file exceeds the maximum allowed size (512 MiB for uploads, 4 MiB for edits). Whether edited, uploaded, renamed or rolled back, server.properties must also stay within 4 MiB once the server's next start writes its port and RCON settings to it.",
