@@ -6722,6 +6722,41 @@ describe("ServerFilesTab overwrite confirmation", () => {
     },
   );
 
+  it("reads the listing and the open file again after an extract that failed part way (#5573)", async () => {
+    const { editor } = await openReadme();
+    const stored = mockApi.get.getMockImplementation();
+    fireEvent.change(editor, { target: { value: "DRAFT" } });
+    mockPostFormWithProgress.mockImplementation(async () => {
+      mockApi.get.mockImplementation((path: string) => {
+        if (path.includes("list=")) {
+          return Promise.resolve(
+            listing([
+              { name: "readme.txt", kind: "file" },
+              { name: "new.txt", kind: "file" },
+            ]),
+          );
+        }
+        return path.includes("/files?path=")
+          ? Promise.resolve({
+              path: "readme.txt",
+              content_base64: encodeUtf8Base64("EXTRACTED"),
+            })
+          : stored?.(path);
+      });
+      throw new ApiError(503, { reason: "storage_unavailable" });
+    });
+    menuItem("a.zip", "files.contextMenu.extractHere");
+
+    await screen.findByText(t("files.changed.title"));
+    expect(screen.getByText(/new\.txt/)).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.unsaved.discard") }),
+    );
+    expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue(
+      "EXTRACTED",
+    );
+  });
+
   it("asks before it drops the draft of an open file an upload replaced (#5460)", async () => {
     const { editor } = await openReadme();
     fireEvent.change(editor, { target: { value: "DRAFT" } });

@@ -2082,6 +2082,54 @@ def _seed_update(
     return uow, fs, catalog, server, plugin
 
 
+@pytest.mark.parametrize(
+    ("change", "files"),
+    [
+        pytest.param({}, set(), id="removed"),
+        pytest.param({"enabled": False}, {"mods/new.jar.disabled"}, id="disabled"),
+        pytest.param({"side": "client"}, set(), id="client"),
+    ],
+)
+async def test_update_plugin_keeps_a_change_made_during_the_download(
+    change: dict[str, Any], files: set[str]
+) -> None:
+    uow, fs, catalog, server, plugin = _seed_update("new.jar")
+    old_path = plugin.rel_path
+    download = catalog.download_file
+
+    async def download_and_change(url: str) -> bytes:
+        # What a second request does meanwhile, under the lock that is free here.
+        old = fs.files.pop(old_path)
+        if not change:
+            await uow.plugins.delete(plugin.id)
+        elif "enabled" in change:
+            path = f"{old_path}.disabled"
+            fs.files[path] = old
+            await uow.plugins.update(replace(plugin, rel_path=path, **change))
+        else:
+            await uow.plugins.update(replace(plugin, **change))
+        return await download(url)
+
+    catalog.download_file = download_and_change  # type: ignore[method-assign]
+    update = _update_to(catalog, fs, uow)(
+        community_id=_COMMUNITY,
+        server_id=server.id,
+        plugin_id=plugin.id,
+        version_id="ver-2",
+    )
+    if change:
+        updated = await update
+        assert (updated.enabled, updated.side) == (
+            change.get("enabled", True),
+            change.get("side", "both"),
+        )
+    else:
+        with pytest.raises(PluginNotFoundError):
+            await update
+
+    assert set(fs.files) == files
+
+
 @pytest.mark.parametrize("filename", _UNSAFE_CATALOG_FILENAMES)
 async def test_update_plugin_replaces_a_refused_character(filename: str) -> None:
     uow, fs, catalog, server, plugin = _seed_update(filename)
