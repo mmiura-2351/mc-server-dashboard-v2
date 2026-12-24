@@ -122,9 +122,9 @@ function activeTab(): string | null {
   );
 }
 
-// Pick the Paper type and wait for the latest-version preselect effect to
-// commit the version into state — until then Next stays disabled and a click on
-// it is a no-op, which races the rest of the walk under full-suite timing.
+// Pick the Paper type and wait for its versions to load — until then Next stays
+// disabled and a click on it is a no-op, which races the rest of the walk under
+// full-suite timing.
 async function pickTypeAndVersion() {
   fireEvent.click(await screen.findByText(t("serverCreate.type.paper")));
   await waitFor(() =>
@@ -182,12 +182,65 @@ describe("Step 1 — type & version", () => {
     await screen.findByText(t("serverCreate.type.paper"));
     expect(screen.getByText(t("serverCreate.next"))).toBeDisabled();
     fireEvent.click(screen.getByText(t("serverCreate.type.paper")));
-    // Next flips to enabled only once the preselect effect commits the version
-    // into state — anchor on that, not on the select's displayed option (which
-    // shows the first option before the effect runs and races the assertion).
+    // Next flips to enabled once the versions load.
     await waitFor(() =>
       expect(screen.getByText(t("serverCreate.next"))).toBeEnabled(),
     );
+  });
+
+  it("changes nothing when the selected type is clicked again", async () => {
+    renderPage();
+    await pickTypeAndVersion();
+    const select = screen.getByLabelText(t("serverCreate.versionLabel"));
+    fireEvent.change(select, { target: { value: "1.21.5" } });
+
+    fireEvent.click(screen.getByText(t("serverCreate.type.paper")));
+
+    expect(select).toHaveValue("1.21.5");
+    expect(screen.getByText(t("serverCreate.next"))).toBeEnabled();
+  });
+
+  it("creates with the version the select shows, however often the type is clicked", async () => {
+    let answerVersions = (_: { versions: string[] }) => {};
+    mockApi.get.mockImplementation((path: string) =>
+      path.startsWith("/api/versions/")
+        ? new Promise((resolve) => {
+            answerVersions = resolve;
+          })
+        : defaultGet(path),
+    );
+    mockApi.post.mockResolvedValue({ id: "s1" });
+    renderPage();
+
+    // A double-click before the versions load.
+    const paper = await screen.findByText(t("serverCreate.type.paper"));
+    fireEvent.click(paper);
+    fireEvent.click(paper);
+    await screen.findByText(t("serverCreate.versionLoading"));
+    answerVersions({ versions: ["1.21.6", "1.21.5"] });
+    await waitFor(() =>
+      expect(screen.getByText(t("serverCreate.next"))).toBeEnabled(),
+    );
+
+    // Another click once they are loaded, back from step 2.
+    fireEvent.click(screen.getByText(t("serverCreate.next")));
+    fireEvent.click(await screen.findByText(t("serverCreate.back")));
+    fireEvent.click(screen.getByText(t("serverCreate.type.paper")));
+    expect(screen.getByLabelText(t("serverCreate.versionLabel"))).toHaveValue(
+      "1.21.6",
+    );
+    fireEvent.click(screen.getByText(t("serverCreate.next")));
+
+    fireEvent.change(
+      await screen.findByLabelText(t("serverCreate.nameLabel")),
+      { target: { value: "survival" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverCreate.create") }),
+    );
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalled());
+    const body = JSON.parse(mockApi.post.mock.calls[0][1].body);
+    expect(body.mc_version).toBe("1.21.6");
   });
 
   it("shows a NeoForge card when the catalog lists neoforge (#4986)", async () => {
