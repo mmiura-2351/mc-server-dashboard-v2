@@ -1716,6 +1716,133 @@ class TestResolveCatalogDeps:
             ("unresolvable", "<2.0.0", ()),
         ]
 
+    @pytest.mark.parametrize(
+        ("libs", "offered", "entries"),
+        [
+            pytest.param(
+                [("bundle", "3.0.0", "client")],
+                ["1.0.0"],
+                [
+                    ("needs_import", "<2.0.0", ()),
+                    ("needs_server_side", ">=3.0.0", ("bundle 3.0.0",)),
+                ],
+                id="beside-an-import",
+            ),
+            pytest.param(
+                [("bundle", "3.0.0", "client")],
+                ["1.0.0", "3.0.0"],
+                [
+                    ("needs_import", "<2.0.0", ()),
+                    ("needs_server_side", ">=3.0.0", ("bundle 3.0.0",)),
+                ],
+                id="in-a-range-modrinth-has-too",
+            ),
+            pytest.param(
+                [("lib", "1.0.0", "client"), ("lib", "3.0.0", "client")],
+                [],
+                [
+                    ("needs_server_side", "<2.0.0", ("lib 1.0.0",)),
+                    ("needs_server_side", ">=3.0.0", ("lib 3.0.0",)),
+                ],
+                id="one-move-for-each-range",
+            ),
+            pytest.param(
+                [("lib", "2.0.0", "both"), ("lib", "3.0.0", "client")],
+                ["1.0.0"],
+                [
+                    ("needs_other_version", "<2.0.0", ("lib 2.0.0",)),
+                    ("needs_server_side", ">=3.0.0", ("lib 3.0.0",)),
+                ],
+                id="beside-another-version",
+            ),
+        ],
+    )
+    async def test_a_range_only_a_client_plugin_is_in_names_its_move(
+        self,
+        libs: list[tuple[str, str, PluginSide]],
+        offered: list[str],
+        entries: list[tuple[str, str, tuple[str, ...]]],
+    ) -> None:
+        # No one plugin or version is in both ranges.
+        server = _server()
+        plugins = [
+            _plugin(
+                server_id=server.id,
+                mod_identifier=mod_id,
+                dependencies=[_dep("lib", version_range=version_range)],
+            )
+            for mod_id, version_range in (("old", "<2.0.0"), ("new", ">=3.0.0"))
+        ]
+        plugins += [
+            replace(
+                _plugin(
+                    server_id=server.id,
+                    mod_identifier=mod_id,
+                    version=version,
+                    provides=[] if mod_id == "lib" else ["lib"],
+                    display_name=f"{mod_id} {version}",
+                ),
+                side=side,
+            )
+            for mod_id, version, side in libs
+        ]
+        catalog = FakeCatalogProvider()
+        if offered:
+            catalog.seed_project(
+                _project(project_id="LIB", slug="lib"),
+                versions=[
+                    _version(version_id=number, version_number=number)
+                    for number in offered
+                ],
+            )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=plugins,
+            catalog=catalog,
+        )
+
+        assert [
+            (e.status, e.required_range, e.client_providers + e.out_of_range_providers)
+            for e in plan.entries
+        ] == entries
+
+    async def test_a_copy_that_does_not_provide_the_dependency_does_not_hide_a_move(
+        self,
+    ) -> None:
+        # The copy of Modrinth's lib is in the way of an import, and its jar does not
+        # provide lib. A client plugin does.
+        server = _server()
+        app = _plugin(
+            server_id=server.id, mod_identifier="app", dependencies=[_dep("lib")]
+        )
+        copy = _plugin(
+            server_id=server.id,
+            mod_identifier="lib_core",
+            source=PluginSource.MODRINTH,
+            source_project_id="LIB",
+        )
+        bundle = replace(
+            _plugin(server_id=server.id, mod_identifier="bundle", provides=["lib"]),
+            side="client",
+        )
+        catalog = FakeCatalogProvider()
+        catalog.seed_project(
+            _project(project_id="LIB", slug="lib"), versions=[_version()]
+        )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[app, copy, bundle],
+            catalog=catalog,
+        )
+
+        assert [(e.status, e.client_providers) for e in plan.entries] == [
+            ("needs_server_side", ("bundle",))
+        ]
+
     async def test_a_disabled_provider_does_not_hide_the_range_a_copy_is_outside(
         self,
     ) -> None:
