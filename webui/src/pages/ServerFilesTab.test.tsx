@@ -165,9 +165,14 @@ function renderPage(
 }
 
 // Render the page under the window's own history, as main.tsx does, so a test
-// can press the browser's Back and Forward (window.history).
-function renderPageInBrowser() {
-  window.history.replaceState(null, "", `/communities/${CID}/servers/${SID}`);
+// can press the browser's Back and Forward (window.history). `searches` are the
+// query and hash of its history entries, the page shown last.
+function renderPageInBrowser(...searches: string[]) {
+  const url = `/communities/${CID}/servers/${SID}`;
+  window.history.replaceState(null, "", url + (searches[0] ?? ""));
+  for (const search of searches.slice(1)) {
+    window.history.pushState(null, "", url + search);
+  }
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -1128,18 +1133,53 @@ describe("ServerFilesTab operations", () => {
     expect(mockApi.post).toHaveBeenCalledWith(`${FILES_BASE}/rename`, {
       body: JSON.stringify({ from: "plugins/a.yml", to }),
     });
-  it.each<[string, () => unknown, () => void, () => void]>([
-    [
-      "the row menu",
-      openRowMenu,
-      () => {},
-      () => expect(screen.queryByRole("menu")).toBeNull(),
-    ],
+  // The name of a dialog, what opens it, what confirms it, and what it sends.
+  type DialogCase = [string, () => unknown, () => void, () => void];
+  const menuDialogs: DialogCase[] = [
     [
       "the row delete",
       () => rowMenu("files.contextMenu.delete"),
       () => click("files.delete.confirm"),
       deletesA,
+    ],
+    [
+      "the rename",
+      () => {
+        rowMenu("files.contextMenu.rename");
+        type("files.newName", "b.yml");
+      },
+      () => click("files.rename"),
+      renames("plugins/b.yml"),
+    ],
+    [
+      "Move to…",
+      () => rowMenu("files.contextMenu.moveTo"),
+      () => {
+        type("files.bulk.move.destLabel", "archive");
+        click("files.bulk.move.confirm");
+      },
+      renames("archive/a.yml"),
+    ],
+    [
+      "New folder",
+      () => {
+        rowMenu("files.contextMenu.newFolder");
+        type("files.folderName", "datapacks");
+      },
+      () => click("files.create"),
+      () =>
+        expect(mockApi.post).toHaveBeenCalledWith(
+          `${FILES_BASE}/directories?path=plugins%2Fdatapacks`,
+        ),
+    ],
+  ];
+  it.each<DialogCase>([
+    ...menuDialogs,
+    [
+      "the row menu",
+      openRowMenu,
+      () => {},
+      () => expect(screen.queryByRole("menu")).toBeNull(),
     ],
     [
       "the Delete key",
@@ -1160,15 +1200,6 @@ describe("ServerFilesTab operations", () => {
       deletesA,
     ],
     [
-      "the rename",
-      () => {
-        rowMenu("files.contextMenu.rename");
-        type("files.newName", "b.yml");
-      },
-      () => click("files.rename"),
-      renames("plugins/b.yml"),
-    ],
-    [
       "F2",
       () => {
         selectA();
@@ -1177,15 +1208,6 @@ describe("ServerFilesTab operations", () => {
       },
       () => click("files.rename"),
       renames("plugins/b.yml"),
-    ],
-    [
-      "Move to…",
-      () => rowMenu("files.contextMenu.moveTo"),
-      () => {
-        type("files.bulk.move.destLabel", "archive");
-        click("files.bulk.move.confirm");
-      },
-      renames("archive/a.yml"),
     ],
     [
       "the bulk move",
@@ -1198,18 +1220,6 @@ describe("ServerFilesTab operations", () => {
         click("files.bulk.move.confirm");
       },
       renames("archive/a.yml"),
-    ],
-    [
-      "New folder",
-      () => {
-        rowMenu("files.contextMenu.newFolder");
-        type("files.folderName", "datapacks");
-      },
-      () => click("files.create"),
-      () =>
-        expect(mockApi.post).toHaveBeenCalledWith(
-          `${FILES_BASE}/directories?path=plugins%2Fdatapacks`,
-        ),
     ],
     [
       "the upload over a.yml",
@@ -1257,6 +1267,31 @@ describe("ServerFilesTab operations", () => {
 
       await browserGo(-1);
       await screen.findByRole("checkbox", { name: "plugins" });
+      confirm();
+
+      await waitFor(sent);
+    },
+  );
+
+  // A folder with no cached listing unmounts the rows while it loads.
+  it.each(menuDialogs)(
+    "keeps the dialog of %s open over a Back to a folder that is still loading",
+    async (_name, open, confirm, sent) => {
+      mockApi.get.mockImplementation((url: string) => {
+        if (!url.includes("/files?path=")) return Promise.resolve(server());
+        const path = new URL(url, "http://x").searchParams.get("path");
+        return path === "plugins"
+          ? Promise.resolve(listing([{ name: "a.yml", kind: "file" }]))
+          : new Promise(() => {});
+      });
+      mockApi.delete.mockResolvedValue(undefined);
+      mockApi.post.mockResolvedValue(undefined);
+      renderPageInBrowser("#files", "?dir=plugins#files");
+      await screen.findByRole("checkbox", { name: "a.yml" });
+      await open();
+
+      await browserGo(-1);
+      expect(screen.getByText(t("files.loading"))).toBeInTheDocument();
       confirm();
 
       await waitFor(sent);
