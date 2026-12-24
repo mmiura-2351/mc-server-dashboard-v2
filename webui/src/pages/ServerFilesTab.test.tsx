@@ -6402,6 +6402,156 @@ describe("ServerFilesTab overwrite confirmation", () => {
     await waitFor(() => expect(mockPostFormWithProgress).toHaveBeenCalled());
   });
 
+  // Open readme.txt beside a.zip. The API stores "new" in it on an upload.
+  async function openReadme(stored = "new") {
+    let text = "old";
+    mockApi.get.mockImplementation((path: string) => {
+      if (!path.includes("/files?path=")) return Promise.resolve(server());
+      return Promise.resolve(
+        path.includes("list=")
+          ? listing([
+              { name: "readme.txt", kind: "file" },
+              { name: "a.zip", kind: "file" },
+            ])
+          : { path: "readme.txt", content_base64: encodeUtf8Base64(text) },
+      );
+    });
+    mockPostFormWithProgress.mockImplementation(async () => {
+      text = stored;
+    });
+    mockDownload.fetchFileBlob.mockResolvedValue(new Blob(["new"]));
+    const { queryClient } = renderPage();
+    await openFiles();
+    fireEvent.click(await screen.findByText(/readme\.txt/));
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    expect(editor).toHaveValue("old");
+    return { editor, queryClient };
+  }
+  const overwrite = async () => {
+    await screen.findByText(t("files.overwrite.title"));
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.overwrite.overwrite") }),
+    );
+  };
+  const menuItem = (row: string, item: keyof typeof en) => {
+    fireEvent.contextMenu(
+      screen.getByRole("checkbox", { name: row }).closest("li") as HTMLElement,
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: t(item) }));
+  };
+  const pickReadme = () => {
+    menuItem("readme.txt", "files.contextMenu.upload");
+    fireEvent.change(screen.getByLabelText(t("files.contextMenu.upload")), {
+      target: { files: [new File(["new"], "readme.txt")] },
+    });
+    return overwrite();
+  };
+
+  it.each<[string, () => unknown]>([
+    [
+      "a drop",
+      () => {
+        fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+          dataTransfer: {
+            files: [new File(["new"], "readme.txt")],
+            types: ["Files"],
+          },
+        });
+        return overwrite();
+      },
+    ],
+    ["the Upload picker", pickReadme],
+    [
+      "a paste",
+      () => {
+        menuItem("readme.txt", "files.contextMenu.copy");
+        menuItem("readme.txt", "files.contextMenu.paste");
+        return overwrite();
+      },
+    ],
+    ["Extract here", () => menuItem("a.zip", "files.contextMenu.extractHere")],
+  ])(
+    "reads the open file again after %s replaces it (#5460)",
+    async (_name, replace) => {
+      await openReadme();
+      await replace();
+
+      await waitFor(() =>
+        expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue(
+          "new",
+        ),
+      );
+    },
+  );
+
+  it("asks before it drops the draft of an open file an upload replaced (#5460)", async () => {
+    const { editor } = await openReadme();
+    fireEvent.change(editor, { target: { value: "DRAFT" } });
+    await pickReadme();
+
+    await screen.findByText(t("files.unsaved.title"));
+    expect(editor).toHaveValue("DRAFT");
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.unsaved.discard") }),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue("new"),
+    );
+  });
+
+  it("asks about the draft though the file was read again before the drop ended (#5460)", async () => {
+    const { editor, queryClient } = await openReadme();
+    fireEvent.change(editor, { target: { value: "DRAFT" } });
+    const upload = mockPostFormWithProgress.getMockImplementation();
+    let finish = () => {};
+    mockPostFormWithProgress
+      .mockImplementationOnce(async () => upload?.())
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      );
+    fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+      dataTransfer: {
+        files: [new File(["new"], "readme.txt"), new File(["b"], "b.txt")],
+        types: ["Files"],
+      },
+    });
+    await overwrite();
+    await waitFor(() =>
+      expect(mockPostFormWithProgress).toHaveBeenCalledTimes(2),
+    );
+    // As the page does when it becomes visible again.
+    await act(() => queryClient.invalidateQueries({ queryKey: ["files"] }));
+    expect(screen.queryByText(t("files.unsaved.title"))).toBeNull();
+    await act(async () => finish());
+
+    expect(
+      await screen.findByText(t("files.unsaved.title")),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the draft in the editor on Cancel when the new content is not text (#5460)", async () => {
+    const { editor } = await openReadme("\0binary");
+    fireEvent.change(editor, { target: { value: "DRAFT" } });
+    await pickReadme();
+    await screen.findByText(t("files.unsaved.title"));
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+
+    expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue("DRAFT");
+    mockApi.put.mockResolvedValue(undefined);
+    fireEvent.click(screen.getByRole("button", { name: t("files.save") }));
+    await waitFor(() =>
+      expect(mockApi.put).toHaveBeenCalledWith(
+        `${FILES_BASE}?path=readme.txt`,
+        {
+          body: JSON.stringify({ content_base64: encodeUtf8Base64("DRAFT") }),
+        },
+      ),
+    );
+  });
+
   describe("drag-and-drop overwrite", () => {
     function dataTransfer(files: File[]): DataTransfer {
       return {
