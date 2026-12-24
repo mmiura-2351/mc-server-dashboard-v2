@@ -994,6 +994,72 @@ class TestMissingCatalogDeps:
         assert result.missing_catalog_deps == []
 
 
+class TestClientProviders:
+    # A client-side plugin's jar is cached and listed, but not on the server.
+    # mod-a requires somelib by mod id and chunky by catalog project; hud, a
+    # client-side mod itself, requires it by mod id too.
+    _MOD_A = _plugin(
+        mod_identifier="mod-a", dependencies=[_dep("somelib", required=True)]
+    )
+    _CHUNKY = _plugin(
+        mod_identifier="chunky",
+        source=PluginSource.MODRINTH,
+        source_project_id="CHUNKY",
+        catalog_dependencies=[_catalog_dep("SOMELIB", slug="somelib")],
+    )
+    _HUD = replace(
+        _plugin(mod_identifier="hud", dependencies=[_dep("somelib", required=True)]),
+        side="client",
+    )
+    _SOMELIB = replace(
+        _plugin(
+            mod_identifier="somelib",
+            source=PluginSource.MODRINTH,
+            source_project_id="SOMELIB",
+        ),
+        side="client",
+    )
+
+    def test_the_checklist_lists_what_only_a_client_plugin_provides(self) -> None:
+        result = validate_plugin_set(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=[self._MOD_A, self._CHUNKY, self._HUD, self._SOMELIB],
+        )
+
+        # hud reads no finding: both jars are on the client.
+        assert result.missing_deps == [
+            MissingDependency(mod_id="mod-a", depends_on="somelib", version_range="")
+        ]
+        assert result.missing_catalog_deps == [
+            MissingCatalogDependency(
+                mod_id="chunky", project_id="SOMELIB", slug="somelib", title=None
+            )
+        ]
+
+    @pytest.mark.parametrize(
+        ("requirers", "satisfied"),
+        [
+            ([_HUD, _MOD_A, _CHUNKY], {"somelib": False, "SOMELIB": False}),
+            ([_HUD], {"somelib": True}),
+        ],
+        ids=["on-the-server", "client-only"],
+    )
+    async def test_resolve_satisfies_only_a_client_plugin_with_a_client_plugin(
+        self, requirers: list[ServerPlugin], satisfied: dict[str, bool]
+    ) -> None:
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=[*requirers, self._SOMELIB],
+            catalog=FakeCatalogProvider(),
+        )
+
+        assert {
+            e.dep_identifier: e.status == "already_satisfied" for e in plan.entries
+        } == satisfied
+
+
 class TestDisabledProviders:
     def test_an_enabled_plugins_dependency_only_a_disabled_plugin_provides(
         self,

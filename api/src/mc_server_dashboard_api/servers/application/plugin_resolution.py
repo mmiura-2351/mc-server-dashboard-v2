@@ -22,6 +22,8 @@ Classification of each required dependency:
   (``disabled_providers``); the user enables one, and apply never imports the dep.
   A disabled plugin's own requirements are judged against every plugin, enabled or
   not, as the validator judges them.
+  A plugin with side ``client`` meets only another ``client`` plugin's dep, as in
+  the validator: its jar is not on the server.
 * ``needs_import`` -- the id is missing from (or unsatisfiable by) the installed
   set, and Modrinth has a version compatible with the server's loader, MC
   version, and the required range (``will_import``), which apply installs.
@@ -59,6 +61,7 @@ from mc_server_dashboard_api.servers.application.catalog_deps import (
     provided_set,
     provides_dependency,
     required_catalog_deps,
+    server_side,
 )
 from mc_server_dashboard_api.servers.application.plugin_validation import (
     PluginValidation,
@@ -509,6 +512,7 @@ def _frontier_from_plugin(
 def _catalog_frontier(
     plugins: list[ServerPlugin],
     provided: ProvidedSet,
+    on_server: ProvidedSet,
     manifest_frontier: list[_FrontierDep],
 ) -> list[_FrontierDep]:
     """Depth-0 frontier entries for installed Modrinth plugins' catalog deps.
@@ -524,6 +528,8 @@ def _catalog_frontier(
     manifest dep and a catalog dep is planned once. For an enabled plugin's dep,
     only an enabled plugin counts as installed: one only disabled plugins have is
     queued, and the walk classifies it ``needs_enable`` by the slugs it carries. A
+    ``client`` plugin's dep is looked up in ``provided``, any other's in
+    ``on_server``. A
     project is matched by every slug any plugin stored for it, so which plugin
     comes first changes nothing.
     """
@@ -537,7 +543,10 @@ def _catalog_frontier(
             project_slugs = slugs.get(dep.project_id, ())
             if (
                 has_catalog_project(
-                    provided, dep.project_id, project_slugs, enabled=plugin.enabled
+                    provided if plugin.side == "client" else on_server,
+                    dep.project_id,
+                    project_slugs,
+                    enabled=plugin.enabled,
                 )
                 or dep.project_id in manifest_project_ids
                 or dep.project_id in seen
@@ -557,10 +566,10 @@ def _catalog_frontier(
     return frontier
 
 
-def _enabled_requirements(
+def _requirements(
     plugins: list[ServerPlugin],
 ) -> set[tuple[DependencyKind, str]]:
-    """The deps an enabled plugin requires, in both namespaces.
+    """The deps ``plugins`` require, in both namespaces.
 
     Manifest deps by mod id, catalog deps by project id, each with its kind:
     the keys the walk classifies them by.
@@ -568,8 +577,6 @@ def _enabled_requirements(
 
     keys: set[tuple[DependencyKind, str]] = set()
     for plugin in plugins:
-        if not plugin.enabled:
-            continue
         keys.update(
             dep.key for dep in _frontier_from_plugin(plugin, depth=0, required_by=None)
         )
@@ -655,8 +662,8 @@ async def resolve_closure(
 
     entries: list[ResolutionEntry] = []
     # A dep is keyed by its kind and id, so a manifest dep and a catalog dep with
-    # one id are classified apart. ``provided`` (the installed set's ids and
-    # project ids) is the only already-satisfied source: an import resolved this
+    # one id are classified apart. The installed set (its ids and project ids)
+    # is the only already-satisfied source: an import resolved this
     # run is not re-required by a deeper dep without going through ``visited``.
     visited: set[tuple[DependencyKind, str]] = set()
     # Every requirer (by added-id, or ``None`` for an installed root) that pulled
@@ -668,16 +675,19 @@ async def resolve_closure(
     # A catalog dep is already satisfied when an installed ``source_project_id``
     # matches, or when the project's slug, known once the lookup below has fetched
     # the project, is a manifest id the set provides.
-    provided = provided_set(plugins)
+    installed = provided_set(plugins)
+    on_server = provided_set(server_side(plugins))
     # A dep an enabled plugin requires, or an import (enabled once installed),
-    # is not met by disabled plugins alone. Decided per dep before the walk, since
-    # the walk classifies a dep once, whichever requirer it meets first.
-    enabled_required = _enabled_requirements(plugins)
+    # is not met by disabled plugins alone, and one a plugin on the server or an
+    # import requires is not met by a ``client`` plugin. Decided per dep before the
+    # walk, since the walk classifies a dep once, whichever requirer it meets first.
+    enabled_required = _requirements([p for p in plugins if p.enabled])
+    server_required = _requirements(server_side(plugins))
 
     frontier: list[_FrontierDep] = []
     for plugin in plugins:
         frontier.extend(_frontier_from_plugin(plugin, depth=0, required_by=None))
-    frontier.extend(_catalog_frontier(plugins, provided, frontier))
+    frontier.extend(_catalog_frontier(plugins, installed, on_server, frontier))
 
     while frontier:
         next_frontier: list[_FrontierDep] = []
@@ -688,6 +698,9 @@ async def resolve_closure(
             visited.add(dep.key)
 
             loaded = dep.depth > 0 or dep.key in enabled_required
+            provided = (
+                on_server if dep.depth > 0 or dep.key in server_required else installed
+            )
             if loaded and _only_disabled_provide(provided, dep):
                 entries.append(
                     ResolutionEntry(
@@ -796,7 +809,7 @@ async def resolve_closure(
     entries = _block_and_prune(
         entries,
         plugins=plugins,
-        provided=provided,
+        provided=installed,
         requirers=requirers,
         import_incompatible_edges=import_incompatible_edges,
     )
