@@ -321,8 +321,9 @@ type LeftoverGuard interface {
 // unless a Stop is in flight). The channel closes when the instance reaches a
 // terminal state and no further events will arrive.
 type Instance interface {
-	// Stop ends the instance. A graceful stop tries the in-band shutdown (RCON
-	// "stop") and falls back to signals; a non-graceful stop forces termination.
+	// Stop ends the instance. A graceful stop first runs preFallback, and kills the
+	// process at once if that succeeds. Otherwise it tries the in-band shutdown
+	// (RCON "stop") and falls back to signals; a non-graceful stop skips both.
 	// It returns once the process has exited or the stop deadline elapsed. A
 	// graceful stop waits on each step while InstanceSpec.WorldProgress shows the
 	// world still being written.

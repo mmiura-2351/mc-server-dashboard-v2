@@ -128,16 +128,16 @@ after an API restart the full grace applies again.
 A ``redispatch_start`` at a row observed ``stopping`` waits at least
 ``restart_timeout_seconds``, the budget a restart dispatch runs under, whichever
 grace it would otherwise take. ``RestartServer`` commits no desired-state change, so
-while its stop leg runs, the pre-stop flush and then the driver's stop escalation,
-the row reads ``desired=running`` / ``observed=stopping``. A start sent then cannot
-succeed: on the session the restart arrived on it queues behind the restart in the
-server's lane and times out, and on a new session it is refused ``BUSY``. Besides a
-restart in flight, a restart whose stop could not confirm termination leaves such a
-row: the Worker's converger keeps retrying that stop, each retry re-emits
-``stopping``, and the start is refused ``BUSY`` until the orphan settles into another
-state. The lapse is permission to retry, not proof that the Worker finished: its
-stop runs on its own deadlines, and what keeps the retry safe is the Worker's lane
-and its reservation and orphan guards.
+while its stop leg runs, the pre-stop flush and, if that fails, the driver's stop
+escalation, the row reads ``desired=running`` / ``observed=stopping``. A start sent
+then cannot succeed: on the session the restart arrived on it queues behind the
+restart in the server's lane and times out, and on a new session it is refused
+``BUSY``. Besides a restart in flight, a restart whose stop could not confirm
+termination leaves such a row: the Worker's converger keeps retrying that stop, each
+retry re-emits ``stopping``, and the start is refused ``BUSY`` until the orphan
+settles into another state. The lapse is permission to retry, not proof that the
+Worker finished: its stop runs on its own deadlines, and what keeps the retry safe
+is the Worker's lane and its reservation and orphan guards.
 
 Per-server exponential backoff: a failed action is not retried until a growing
 window (``backoff_base_seconds`` doubled per consecutive failure, capped at

@@ -23,6 +23,7 @@ import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { decodeBase64Text } from "./fileText.ts";
+import type { AtRestWriteRefusal } from "./serverState.ts";
 
 type FileContent = components["schemas"]["FileContentResponse"];
 
@@ -66,13 +67,14 @@ export function ForgeInstallLog({
   communityId,
   serverId,
   loader,
-  held,
+  refusal,
 }: {
   communityId: string;
   serverId: string;
-  /** At rest, but the stop's Worker still holds the server: the stored copy,
-   * which the API reads, is the one from before the run until the release. */
-  held: boolean;
+  /** Why the server is not at rest and released, if it is not. While a stop's
+   * Worker still holds it, the stored copy, which the API reads, is the one from
+   * before the run. */
+  refusal: AtRestWriteRefusal | null;
   /** The loader the log's label names, "Forge" or "NeoForge". */
   loader: string;
 }) {
@@ -92,10 +94,12 @@ export function ForgeInstallLog({
         )}
       </button>
       {open &&
-        (held ? (
+        (refusal === "server_assigned" ? (
           <div>{t("files.heldRead")}</div>
         ) : (
           <InstallLogPanel
+            // Read again at the release, also when the page saw no hold.
+            key={refusal}
             communityId={communityId}
             serverId={serverId}
             loader={loader}

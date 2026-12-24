@@ -8086,6 +8086,24 @@ describe("ServerFilesTab reads while a stop holds the server (#5482)", () => {
     expect(save).toBeEnabled();
   });
 
+  it("reads an open install log at the release when the page saw no hold (#5525)", async () => {
+    const CRASHED = {
+      observed_state: "crashed",
+      crash_reason: "forge_install_failed",
+    };
+    const { api, enter } = renderIn({ ...RUNNING, ...CRASHED });
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("serverDetail.installLog.view"),
+      }),
+    );
+    await screen.findByText("before");
+
+    api.content = "after";
+    await enter(CRASHED);
+    expect(await screen.findByText("after")).toBeInTheDocument();
+  });
+
   it("asks at the release before a draft of older text can be saved", async () => {
     const { api, enter } = renderIn({});
     await openFiles();
