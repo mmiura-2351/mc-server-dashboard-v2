@@ -473,6 +473,9 @@ export const en = {
   // Server detail page (WEBUI_SPEC.md 6.4 / 6.9).
   "serverDetail.loading": "Loading server…",
   "serverDetail.loadError": "Could not load this server. Try refreshing.",
+  "serverDetail.notFound.title": "Server not found",
+  "serverDetail.notFound.body":
+    "This server does not exist or you are not a member of its community.",
   "serverDetail.breadcrumb": "Servers",
   "serverDetail.crashDetail": "Crash reason:",
   "serverDetail.crashBanner.guidance":
@@ -1403,6 +1406,9 @@ export const en = {
   "files.changed.title": "The file changed",
   "files.changed.body":
     "This file changed on the server while you had unsaved changes. Do you want to discard them and show the new content? If you cancel, a save overwrites the new content.",
+  "files.unreadUnderDraft.title": "Could not read the file again",
+  "files.unreadUnderDraft.body":
+    "This file could not be read again, so it is not known whether it changed on the server. Do you want to discard your unsaved changes? If you cancel, a save overwrites the file on the server.",
 
   "files.overwrite.title": "File already exists",
   "files.overwrite.body":
@@ -2612,6 +2618,8 @@ export const en = {
   "plugins.resolve.unresolvableHeading": "Cannot be resolved",
   "plugins.resolve.unresolvableItem":
     "{dependency} — no Modrinth version can be installed to meet it.",
+  "plugins.resolve.unresolvableRangeItem":
+    "{dependency} ({range}) — no Modrinth version can be installed to meet it.",
   // A manifest and a catalog dependency that share an id.
   "plugins.resolve.catalogDependency": "{dependency} (Modrinth dependency)",
   "plugins.resolve.manifestDependency": "{dependency} (JAR dependency)",

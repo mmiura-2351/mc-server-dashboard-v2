@@ -1150,6 +1150,55 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("shows the range of a requirer no version meets beside the import", async () => {
+    mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+    const entry = {
+      dep_identifier: "fabric-api",
+      kind: "manifest",
+      depth: 0,
+      required_by: null,
+      blocked: false,
+      conflicting: false,
+      disabled_providers: [],
+      client_providers: [],
+      out_of_range_providers: [],
+    };
+    mockApi.post.mockResolvedValue({
+      entries: [
+        {
+          ...entry,
+          required_range: ">=0.90.0",
+          status: "needs_import",
+          will_import: {
+            project_id: "P7dR8mSH",
+            version_id: "v1",
+            slug: "fabric-api",
+            version_number: "0.92.0",
+          },
+        },
+        {
+          ...entry,
+          required_range: "<0.1.0",
+          status: "unresolvable",
+          will_import: null,
+        },
+      ],
+      validation: EMPTY_VALIDATION,
+    });
+    renderTab();
+
+    fireEvent.click(await screen.findByText("Resolve dependencies"));
+
+    expect(
+      await screen.findByText(
+        "fabric-api (<0.1.0) — no Modrinth version can be installed to meet it.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("fabric-api → fabric-api 0.92.0"),
+    ).toBeInTheDocument();
+  });
+
   it("names an installed copy at a version outside the range", async () => {
     mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
     mockApi.post.mockResolvedValue({

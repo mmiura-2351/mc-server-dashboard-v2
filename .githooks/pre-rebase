@@ -1,19 +1,70 @@
 #!/usr/bin/env bash
 #
-# pre-rebase: tell post-checkout which process is a rebase of the PRIMARY checkout.
+# pre-rebase: keep a rebase from leaving the PRIMARY checkout off `main`, and tell
+# post-checkout which process is a rebase of it.
 #
-# A rebase runs post-checkout for its own first checkout, and nothing git passes
-# there tells that checkout from a plain one. git runs this hook before that
-# checkout and from the same process, so this records the process id, and
-# post-checkout compares it with its own parent's.
+# `git rebase <upstream> <branch>` checks <branch> out and ends on it, and git runs
+# no hook that could restore `main` after every such end (none on `--abort`). So
+# this refuses one that names a branch other than `main`, before anything is
+# checked out. MCSD_ALLOW_PRIMARY_BRANCH=1 allows it, as it does a checkout.
+#
+# A rebase of `main` itself goes ahead. A rebase runs post-checkout for its own
+# first checkout, and nothing git passes there tells that checkout from a plain
+# one. git runs this hook before that checkout and from the same process, so this
+# records the process id, and post-checkout compares it with its own parent's.
 #
 # `git rebase --no-verify` skips this hook.
 #
-# Never refuses the rebase: git aborts it when this exits non-zero.
+# Args (git pre-rebase): $1 upstream, $2 the branch named, unset for the current
+# one. git aborts the rebase when this exits non-zero.
 
 gitdir="$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" || exit 0
 commondir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || exit 0
 # post-checkout does nothing in a linked worktree.
 [ "$gitdir" = "$commondir" ] || exit 0
+
+# Only the short name keeps HEAD on the branch: refs/heads/main detaches it.
+branch="${2:-main}"
+if [ "$branch" != "main" ]; then
+	# Colour helpers (only when stderr is a terminal).
+	if [ -t 2 ]; then
+		red=$'\033[1;31m'
+		yellow=$'\033[1;33m'
+		reset=$'\033[0m'
+	else
+		red=""
+		yellow=""
+		reset=""
+	fi
+
+	# When this refuses, git leaves an autostash it has made in the rebase's
+	# directory, where `git rebase --abort` does not put it back. So that rebase
+	# goes ahead.
+	if [ "${MCSD_ALLOW_PRIMARY_BRANCH:-0}" != "1" ] \
+	   && [ ! -e "$gitdir/rebase-merge/autostash" ] && [ ! -e "$gitdir/rebase-apply/autostash" ]; then
+		{
+			echo
+			echo "${red}################################################################${reset}"
+			echo "${red}#  REFUSED: this rebase would leave the PRIMARY checkout on${reset}"
+			echo "${red}#    -> ${branch}${reset}"
+			echo "${red}#  The primary checkout is the live-deploy build source.${reset}"
+			echo "${red}#  Rebase the branch in its own worktree instead.${reset}"
+			echo "${red}#  To allow it here, set MCSD_ALLOW_PRIMARY_BRANCH=1${reset}"
+			echo "${red}################################################################${reset}"
+			echo
+		} >&2
+		exit 1
+	fi
+
+	{
+		echo
+		echo "${yellow}################################################################${reset}"
+		echo "${yellow}#  NOTICE: this rebase leaves the PRIMARY checkout on '${branch}'.${reset}"
+		echo "${yellow}#  The primary checkout is the live-deploy build source.${reset}"
+		echo "${yellow}#  Restore it once the rebase ends: git checkout main${reset}"
+		echo "${yellow}################################################################${reset}"
+		echo
+	} >&2
+fi
 
 echo "$PPID" > "$gitdir/mcsd-rebase-pid" || true

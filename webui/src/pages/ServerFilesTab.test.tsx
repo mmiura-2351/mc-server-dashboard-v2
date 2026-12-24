@@ -6805,6 +6805,31 @@ describe("ServerFilesTab overwrite confirmation", () => {
     expect(screen.getByRole("button", { name: t("files.save") })).toBeEnabled();
   });
 
+  it.each([500, 413, 404])(
+    "asks without claiming a change when the file's re-read answers %i (#5556)",
+    async (status) => {
+      const { editor } = await openReadme();
+      fireEvent.change(editor, { target: { value: "DRAFT" } });
+      const get = mockApi.get.getMockImplementation();
+      mockApi.get.mockImplementation((path: string) =>
+        path.includes("/files?path=") && !path.includes("list=")
+          ? Promise.reject(new ApiError(status, {}))
+          : get?.(path),
+      );
+      await pickReadme();
+
+      await screen.findByText(t("files.unreadUnderDraft.title"));
+      expect(
+        screen.getByText(t("files.unreadUnderDraft.body")),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(t("files.changed.title"))).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+      expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue(
+        "DRAFT",
+      );
+    },
+  );
+
   it("does not ask about a draft written on the dropped content (#5485)", async () => {
     const { queryClient } = await openReadme();
     const finish = await dropTwo();

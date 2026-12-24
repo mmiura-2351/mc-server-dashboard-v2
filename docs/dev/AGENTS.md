@@ -36,6 +36,15 @@ rebuild ships.
     from the `pre-rebase` hook, which `--no-verify` skips: a
     `git rebase --apply --no-verify` in the root then has `main` restored under
     it. `--no-verify` is forbidden on this host anyway.
+- The `pre-rebase` hook refuses a rebase in the root that names a branch other
+  than `main` (`git rebase <upstream> <branch>`), because it would end on that
+  branch. `MCSD_ALLOW_PRIMARY_BRANCH=1` allows it. When git has already
+  autostashed uncommitted changes, a refusal would leave them where
+  `git rebase --abort` does not put them back, so the rebase goes ahead. Both
+  cases print a notice: run `git checkout main` once the rebase ends. For a
+  branch that is already up to date git runs no `pre-rebase`: `post-checkout`
+  restores `main` instead, as for a plain checkout.
+  `--no-verify` skips this hook.
 - A deploy of a release (`make update REF=vX.Y.Z`) moves the root's local
   `main` to the release's commit with `git checkout -B main <commit>`, so it
   can sit behind origin/main, and so does a branch started from it. The root

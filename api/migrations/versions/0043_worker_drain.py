@@ -1,17 +1,12 @@
 """fleet: persist the Workers an operator has drained
 
-Issue #3535: drain intent lived only in the in-memory registry. It survived a
-Worker reconnect but not an API restart, after which a decommissioning Worker
-came back online and placeable.
+``worker_drain`` holds one row per Worker an operator has drained, so that the drain
+survives an API restart. The API loads the rows at startup, and a Worker that
+registers again comes back draining. ``worker_id`` has no foreign key, since there is
+no ``worker`` table.
 
-``worker_drain`` holds one row per drained Worker id. ``PUT
-/workers/{wid}/drain`` inserts it and ``DELETE`` removes it; the API loads the
-set at startup so a Worker re-registering after a restart comes back draining.
-There is no ``worker`` table (the registry stays in memory), so ``worker_id``
-carries no foreign key.
-
-No backfill: drains made before this migration were held only in the process
-that is being replaced, so there is nothing to carry over.
+No backfill: earlier drains are only in the memory of the process that this upgrade
+replaces.
 
 Revision ID: 0043_worker_drain
 Revises: 0042_server_community_restrict

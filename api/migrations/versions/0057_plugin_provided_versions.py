@@ -1,22 +1,12 @@
 """server plugin: the version a jar declares, by each id it provides
 
-Issue #4743: a dependency's version range refers to the version the depended-on
-jar declares (Fabric ``version``, Forge ``mods.toml`` ``version``). The
-validator and the resolver compared it with ``version_number`` instead: the
-catalog's label for the version, which can differ from the jar's own, and NULL
-for a jar uploaded by hand. So a dependency present in range read as out of
-range.
+A dependency's version range refers to the version the jar declares, which can differ
+from ``version_number``, the catalog's label for it. ``provided_versions`` holds the
+declared version for the jar's ``mod_identifier`` and for each id in ``provides``, read
+from the jar at ingest. The version of an id it does not name is unknown.
 
-``provided_versions`` holds ``{id: version}`` for the jar's own
-``mod_identifier`` and each id in ``provides``, parsed from the jar at ingest.
-An id it does not name has an unknown version, which is never a finding.
-
-Nullable, as ``0021`` and ``0023`` added the other manifest columns: a row
-written before this migration keeps NULL, every version unknown, until its jar
-is ingested again (an update, a re-install, or a restore that finds it changed).
-No backfill: the jars live in the plugin cache, which a migration does not read.
-
-Downgrade drops the column.
+Existing rows keep NULL, every version unknown, until their jar is ingested again. No
+backfill: the jars are in the plugin cache, which a migration does not read.
 
 Revision ID: 0057_plugin_provided_versions
 Revises: 0056_server_working_set_torn
