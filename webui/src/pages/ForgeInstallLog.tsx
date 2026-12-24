@@ -4,9 +4,10 @@
  * When a Forge or NeoForge server crashed in its supervised install phase, the
  * installer's output is in `logs/forge-install.log` in the working set. This
  * reads it through the ordinary files API — no dedicated endpoint, no streaming
- * — only once the operator opens it, and shows the tail: the log holds every
- * attempt of one start's install, up to 3 MiB of download and patch lines, and
- * the failure is at the end.
+ * — only once the operator opens it, and shows the tail: the log holds one
+ * start's install, every attempt of it, and the failure is at the end. Past
+ * 3 MiB the Worker keeps its start and its latest output, with one line for what
+ * it dropped between them.
  *
  * The files API serves a file only for a server at rest or running
  * (REQUIREMENTS.md Section 6.9). A server that crashed under a running intent
