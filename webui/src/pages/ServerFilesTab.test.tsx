@@ -541,6 +541,35 @@ describe("ServerFilesTab viewer / editor", () => {
     expect(body.content_base64).toBe(btoa("motd=Caf\xe9\nmax-players=30\n"));
   });
 
+  it("keeps a leading UTF-8 byte order mark through an unrelated edit", async () => {
+    routeGet({
+      detail: server(),
+      list: listing([{ name: "config.yml", kind: "file" }]),
+      content: {
+        path: "config.yml",
+        content_base64: btoa("\xef\xbb\xbfmotd: Caf\xc3\xa9\n"),
+      },
+    });
+    mockApi.put.mockResolvedValue(undefined);
+    renderPage();
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/config\.yml/));
+    const editor = (await screen.findByLabelText(
+      t("files.editorLabel"),
+    )) as HTMLTextAreaElement;
+    expect(editor.value).toBe("motd: Café\n");
+
+    fireEvent.change(editor, { target: { value: "motd: Cafés\n" } });
+    fireEvent.click(screen.getByRole("button", { name: t("files.save") }));
+
+    await waitFor(() => expect(mockApi.put).toHaveBeenCalled());
+    const body = JSON.parse(
+      (mockApi.put.mock.calls[0][1] as { body: string }).body,
+    );
+    expect(body.content_base64).toBe(btoa("\xef\xbb\xbfmotd: Caf\xc3\xa9s\n"));
+  });
+
   it("refuses to save a character a latin-1 file cannot hold (#2851)", async () => {
     routeGet({
       detail: server(),
@@ -3444,7 +3473,7 @@ describe("ServerFilesTab history diff view (#4989)", () => {
   });
 
   it("says only the bytes differ when a change drops a byte order mark", async () => {
-    // The charset rule drops the BOM, so the two texts are equal.
+    // The charset rule leaves the BOM out of the text, so the two are equal.
     mockHistory([version(VID1)], { [VID1]: "﻿key: 1\n" }, "key: 1\n");
     const dialog = await showChanges(0);
 

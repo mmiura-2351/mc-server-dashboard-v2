@@ -1478,10 +1478,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   with three lines of context under `@@` hunk headers, each line prefixed `+`,
   `-` or a space so colour is not the only signal, at most 1,000 lines with a
   count of the rest. Two sides whose text is the same but whose bytes are not,
-  which the charset rule makes of a byte order mark it drops or of a change
-  between UTF-8 and latin-1, show "The text is the same, but the bytes differ:
-  only the byte order mark or the character encoding changed." with both
-  sizes. Identical sides show "No differences". A rollback
+  which the charset rule makes of a byte order mark, which it leaves out of the
+  text and a save writes back, or of a change between UTF-8 and latin-1, show
+  "The text is the same, but the bytes differ: only the byte order mark or the
+  character encoding changed." with both sizes. Identical sides show "No differences". A rollback
   republishes the at-rest copy, so while the server is not at rest (running,
   transitional or under a running intent) the confirm shows disabled with
   "Stop the server before rolling back a file." A `409 server_not_stopped`

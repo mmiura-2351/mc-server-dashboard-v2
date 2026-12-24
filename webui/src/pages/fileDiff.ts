@@ -30,7 +30,7 @@ export type FileDiff =
   | { kind: "tooDifferent" }
   /**
    * The same text from different bytes: a byte order mark, which the charset
-   * rule drops, or a change between UTF-8 and latin-1.
+   * rule leaves out of the text, or a change between UTF-8 and latin-1.
    */
   | { kind: "bytesOnly" }
   /** Changed lines with three lines of context; none when both are the same. */
