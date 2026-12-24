@@ -151,9 +151,9 @@ async def test_add_list_newest_first_and_delete(engine: AsyncEngine) -> None:
 async def test_list_breaks_created_at_ties_by_id_descending(
     engine: AsyncEngine,
 ) -> None:
-    # Deterministic ordering (#777 review): two backups with the SAME created_at
-    # must list in a stable order so the retained "newest" head is deterministic.
-    # The secondary id-desc tie-break pins it.
+    # Deterministic ordering: two backups with the SAME created_at must list in a stable
+    # order so the retained "newest" head is deterministic. The secondary id-desc
+    # tie-break pins it.
     from mc_server_dashboard_api.servers.domain.value_objects import ServerId
 
     server_id = await _seed_server(engine)
@@ -178,7 +178,7 @@ async def test_list_breaks_created_at_ties_by_id_descending(
 
 
 async def test_health_round_trips(engine: AsyncEngine) -> None:
-    """The ``health`` field persists and reads back unchanged (issue #742)."""
+    """The ``health`` field persists and reads back unchanged."""
 
     from mc_server_dashboard_api.servers.domain.value_objects import ServerId
 
@@ -209,7 +209,7 @@ async def test_health_round_trips(engine: AsyncEngine) -> None:
 
 
 async def test_update_health_sets_quarantined(engine: AsyncEngine) -> None:
-    """``update_health`` rewrites just the health column (the restore gate, #743)."""
+    """``update_health`` rewrites just the health column."""
 
     server_id = await _seed_server(engine)
     factory = create_session_factory(engine)
@@ -232,7 +232,7 @@ async def test_update_health_sets_quarantined(engine: AsyncEngine) -> None:
 
 
 async def test_update_size_backfills_null_row(engine: AsyncEngine) -> None:
-    """``update_size`` rewrites just the size column on a legacy NULL row (#661)."""
+    """``update_size`` rewrites just the size column on a legacy NULL row."""
 
     server_id = await _seed_server(engine)
     factory = create_session_factory(engine)

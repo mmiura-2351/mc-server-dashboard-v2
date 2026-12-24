@@ -1,21 +1,21 @@
 """A start racing a server's creation never hydrates a half-written working set.
 
 ``CreateServer`` commits the new row and then seeds the server's working set, and
-``ImportServer`` then publishes the archive into it. Each write publishes on its
-own, so a start admitted in between hydrated the tree as far as it had got, and
-the rest of the writes landed under a running server (issue #4045). The creation
-now holds the server's lifecycle lock from before its row is visible until its
-last write, so a start racing it either waits for the whole tree or, once its
-acquire budget runs out, is refused ``server_busy``.
+``ImportServer`` then publishes the archive into it. Each write publishes on its own, so
+a start admitted in between would hydrate the tree as far as it had got, and the rest of
+the writes would land under a running server. The creation holds the server's lifecycle
+lock from before its row is visible until its last write, so a start racing it either
+waits for the whole tree or, once its acquire budget runs out, is refused
+``server_busy``.
 
 These run the real use cases over a real PostgreSQL advisory lock and the fs
 storage adapter. The creator's file store parks before one write, and the
 control plane records what the store serves when the start hydrates: what a
 Worker would unpack.
 
-A creation that fails after its row commits leaves the row and what was
-written. The row says its creation did not finish until the creation ends it,
-so a start after the failure is refused and hydrates nothing (issue #4065).
+A creation that fails after its row commits leaves the row and what was written. The row
+says its creation did not finish until the creation ends it, so a start after the
+failure is refused and hydrates nothing.
 
 DB-gated (TESTING.md Section 5): runs only when ``MCD_TEST_DATABASE_URL`` is set.
 """
@@ -114,7 +114,7 @@ pytestmark = [
     pytest.mark.skipif(
         _DB_URL is None, reason="MCD_TEST_DATABASE_URL not set (no real database)"
     ),
-    # Every publish and edit on the fs backend fsyncs (issue #3651).
+    # Every publish and edit on the fs backend fsyncs.
     pytest.mark.timeout(300),
 ]
 
@@ -198,10 +198,9 @@ class _FailingFileStore(StorageFileStoreAdapter):
 
 
 class _EndCommitFails(ServersUnitOfWork):
-    """Fails ``times`` of the creation's commits from its second, the ones that
-    end it, with ``error``, an outage unless given (issue #4088). With
-    ``landed``, each of them commits first, so only its answer is lost (issue
-    #4114).
+    """Fails ``times`` of the creation's commits from its second, the ones that end it,
+    with ``error``, an outage unless given. With ``landed``, each of them commits first,
+    so only its answer is lost.
 
     The creations below sleep on a fake that returns for one wait more than the
     retry makes, so an extra attempt fails a test instead of parking it.
@@ -417,9 +416,8 @@ async def test_a_start_racing_a_creation_hydrates_the_whole_tree(
     monkeypatch: pytest.MonkeyPatch,
     race: str,
 ) -> None:
-    # No acquire ceiling: this pins that the start waits for the creation, and
-    # the suite-wide timeout is the hang guard (as in
-    # test_lifecycle_lock_concurrency.py).
+    # No acquire ceiling: this pins that the start waits for the creation, and this
+    # module's timeout is the hang guard.
     monkeypatch.setattr(lifecycle_lock_mod, "_ACQUIRE_BUDGET_SECONDS", 600.0)
     storage = FsStorage(tmp_path)
     lock = _SignallingLock(engine)
@@ -503,9 +501,9 @@ async def test_a_start_racing_a_creation_past_its_budget_is_refused(
 async def test_a_start_after_a_failed_creation_is_refused(
     engine: AsyncEngine, tmp_path: Path, failure: str
 ) -> None:
-    # Issue #4065: the creation answers seed_failed and leaves the row, with
-    # the working set as far as it got. The start that follows, accepting the
-    # EULA as the Web UI's retry does, is refused and hydrates nothing.
+    # The creation answers seed_failed and leaves the row, with the working set as far
+    # as it got. The start that follows, accepting the EULA as the Web UI's retry does,
+    # is refused and hydrates nothing.
     storage = FsStorage(tmp_path)
     lock = PgLifecycleLock(engine)
     community_id = await _seed_community(engine)
@@ -572,10 +570,9 @@ async def test_a_start_after_a_failed_creation_is_refused(
 async def test_a_creation_whose_end_met_an_outage_once_can_start(
     engine: AsyncEngine, tmp_path: Path, landed: bool
 ) -> None:
-    # Issue #4088: the commit that ends the creation is retried in a new unit
-    # of work after an outage, so the whole working set is startable. A commit
-    # that landed with its answer lost leaves the retry nothing to update, and
-    # it still ends the creation (issue #4114).
+    # The commit that ends the creation is retried in a new unit of work after an
+    # outage, so the whole working set is startable. A commit that landed with its
+    # answer lost leaves the retry nothing to update, and it still ends the creation.
     storage = FsStorage(tmp_path)
     lock = PgLifecycleLock(engine)
     community_id = await _seed_community(engine)
@@ -610,9 +607,9 @@ async def test_a_creation_whose_end_met_an_outage_once_can_start(
 async def test_a_creation_whose_end_failed_otherwise_is_attempted_once(
     engine: AsyncEngine, tmp_path: Path
 ) -> None:
-    # The unit of work's own classification (issue #4114): a failure that is
-    # not an outage, here a column the server does not know, is no better on a
-    # retry, so the creation answers it after one attempt.
+    # The unit of work's own classification: a failure that is not an outage, here a
+    # column the server does not know, is no better on a retry, so the creation answers
+    # it after one attempt.
     error = server_error(
         asyncpg.UndefinedColumnError('column "creation_incomplete" does not exist')
     )

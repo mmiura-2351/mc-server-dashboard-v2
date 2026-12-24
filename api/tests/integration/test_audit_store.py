@@ -1,12 +1,12 @@
 """Integration tests for the audit writer + query adapters on PostgreSQL.
 
-Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
-skipped otherwise (TESTING.md Section 5). The 0007 migration creates/teardowns
-the ``audit_log`` table, so the adapters run against the documented shape
-(DATABASE.md Section 9). Verifies fire-after-commit independence (FR-AUD-2): the
-writer commits in its own transaction, unaffected by an outer rolled-back
-session, and -- the converse ordering invariant -- a never-recorded event leaves
-no row.
+Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service); skipped
+otherwise (TESTING.md Section 5). The real migrations create and drop the ``audit_log``
+table, so the adapters run against the documented shape (DATABASE.md Section 9).
+Verifies fire-after-commit independence (FR-AUD-2): the writer commits in its own
+transaction, unaffected by an outer rolled-back session, and -- the converse ordering
+invariant -- a never-recorded event leaves no row. Also covers the query's filters,
+order and pagination.
 """
 
 from __future__ import annotations

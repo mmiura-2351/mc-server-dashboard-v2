@@ -1,4 +1,4 @@
-"""One API process per database, on a real PostgreSQL (issue #3903).
+"""One API process per database, on a real PostgreSQL.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set; skipped otherwise (TESTING.md
 Section 5). The suite stands in for the lock (``tests/conftest.py``); these tests
