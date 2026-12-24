@@ -12,12 +12,12 @@
  * non-UTF-8 bytes are ordinary. It also keeps the round trip free of
  * replacement characters: latin-1 maps each byte to one character and back,
  * where a UTF-8-only decode turns each invalid byte into U+FFFD for good. The
- * UTF-8 decode drops a leading byte order mark, so an edit does not write one
- * back. The one exception to the rule mirrors the older reader: a pre-1.20
- * server reads its root `server.properties` with
- * `Properties.load(InputStream)`, latin-1 only, so that file on that server is
- * read and written as latin-1 whatever its bytes are — written as UTF-8, a
- * non-ASCII character reaches the server mangled.
+ * UTF-8 decode leaves a leading byte order mark out of the text, and the charset
+ * records it (`utf-8-bom`), so an edit writes it back. The one exception to the
+ * rule mirrors the older reader: a pre-1.20 server reads its root
+ * `server.properties` with `Properties.load(InputStream)`, latin-1 only, so that
+ * file on that server is read and written as latin-1 whatever its bytes are —
+ * written as UTF-8, a non-ASCII character reaches the server mangled.
  *
  * Text-vs-binary rule: sniff the decoded byte prefix for a NUL (0x00). UTF-8
  * and latin-1 text files (server.properties, JSON, YAML, logs) hold no NUL
@@ -54,7 +54,10 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 /** The charset a file's bytes were read in, and are written back in. */
-export type TextCharset = "utf-8" | "latin-1";
+export type TextCharset = "utf-8" | "utf-8-bom" | "latin-1";
+
+/** U+FEFF at the start of a UTF-8 file: the byte order mark, EF BB BF. */
+const BOM = "\uFEFF";
 
 /** A file's content as text, with the charset it was read in. */
 export interface DecodedText {
@@ -88,10 +91,13 @@ export function decodeBase64Text(
     !readsServerPropertiesAsUtf8(file.mcVersion);
   if (!latin1Only) {
     try {
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(
-        base64ToBytes(base64),
-      );
-      return { text, charset: "utf-8" };
+      const text = new TextDecoder("utf-8", {
+        fatal: true,
+        ignoreBOM: true, // keep it in the output, to record it
+      }).decode(base64ToBytes(base64));
+      return text.startsWith(BOM)
+        ? { text: text.slice(BOM.length), charset: "utf-8-bom" }
+        : { text, charset: "utf-8" };
     } catch {
       // Not UTF-8: read it as latin-1 below.
     }
@@ -123,8 +129,10 @@ export function encodeUtf8Base64(text: string): string {
  *   which the API would refuse with a 413.
  */
 export function encodeTextBase64(text: string, charset: TextCharset): string {
-  if (charset === "utf-8") {
-    const bytes = new TextEncoder().encode(text);
+  if (charset !== "latin-1") {
+    const bytes = new TextEncoder().encode(
+      charset === "utf-8-bom" ? BOM + text : text,
+    );
     if (bytes.length > MAX_EDIT_BYTES) {
       throw new FileTooLargeToEditError();
     }

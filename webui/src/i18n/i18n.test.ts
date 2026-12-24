@@ -35,6 +35,13 @@ describe("dictionaries", () => {
       expect(dictionary[key]).toContain(dictionary["backups.unknownSize"]);
     }
   });
+
+  // A forced stop asks the server to shut down and kills it only after the
+  // Worker's idle window (containerdriver.go `defaultStopTimeout`).
+  it("the force-stop dialog names the 30 seconds before the kill", () => {
+    expect(en["serverDetail.forceStop.dialogBody"]).toContain("30 seconds");
+    expect(ja["serverDetail.forceStop.dialogBody"]).toContain("30秒");
+  });
 });
 
 describe("t() interpolation", () => {
