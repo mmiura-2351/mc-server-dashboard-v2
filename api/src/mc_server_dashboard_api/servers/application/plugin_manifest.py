@@ -1122,12 +1122,17 @@ def _quilt_provides(provides: object) -> list[str]:
 
 
 def _forge_required(entry: dict[str, object]) -> bool:
-    """Whether a Forge/NeoForge dependency is required.
+    """Whether a Forge/NeoForge dependency is required on the server.
+
+    One whose ``side`` is ``CLIENT`` is not: ``side`` is where the dependency must be
+    present, ``BOTH`` when it is not given.
 
     Forge uses ``mandatory = true``; NeoForge replaced it with
     ``type = "required"``. A dependency with neither is treated as required
     (the conservative default -- flag a possibly-missing dep rather than hide it).
     """
+    if _str_or_empty(entry.get("side")).upper() == "CLIENT":
+        return False
     if "mandatory" in entry:
         return bool(entry.get("mandatory"))
     if "type" in entry:
