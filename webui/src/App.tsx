@@ -19,7 +19,12 @@ import { NoCommunityPage } from "./pages/NoCommunityPage.tsx";
 import { NotFoundPage } from "./pages/NotFoundPage.tsx";
 import { RegisterPage } from "./pages/RegisterPage.tsx";
 import { useActiveCommunity } from "./permissions/ActiveCommunityProvider.tsx";
-import { dashboardPath, postLoginPath, safeNextPath } from "./routes.ts";
+import {
+  dashboardPath,
+  expiredLoginPath,
+  postLoginPath,
+  safeNextPath,
+} from "./routes.ts";
 import { AppShell } from "./shell/AppShell.tsx";
 
 // Route-level code splitting: the heavier authenticated pages load on demand,
@@ -102,10 +107,15 @@ function SessionLoading() {
 // Shell routes require a session: while bootstrapping show the loading state,
 // signed-out users go to /login (WEBUI_SPEC.md 7.1).
 function RequireAuth({ children }: { children: ReactNode }) {
-  const { status } = useSession();
+  const { status, expired } = useSession();
   const location = useLocation();
   if (status === "bootstrapping") {
     return <SessionLoading />;
+  }
+  if (status === "signed-out" && expired) {
+    // This renders before SessionProvider's own navigation lands and replaces
+    // it, so it goes to the same place.
+    return <Navigate to={expiredLoginPath(location)} replace />;
   }
   if (status === "signed-out") {
     // Carry the attempted location so login can return the user there.
