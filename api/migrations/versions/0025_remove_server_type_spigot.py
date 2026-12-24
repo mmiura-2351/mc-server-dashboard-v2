@@ -1,9 +1,7 @@
 """servers: narrow ``ck_server_type`` to drop spigot
 
-The 0010 migration widened the CHECK to five values including ``spigot``. Since
-spigot was never actually supported (create always rejected it), no rows carry
-the value. This migration narrows the CHECK back to the four supported types
-(vanilla, paper, fabric, forge) and asserts no spigot rows exist.
+Drops ``spigot`` from the ``server_type`` CHECK. Creating such a server was always
+refused, so the upgrade asserts that no row has the type.
 
 Revision ID: 0025_remove_server_type_spigot
 Revises: 0024_paper_plugin_side_server

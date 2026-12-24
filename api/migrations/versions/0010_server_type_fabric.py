@@ -1,21 +1,9 @@
 """servers: widen ``ck_server_type`` to fabric and spigot
 
-The 0005 migration pinned the ``server_type`` CHECK to
-``('vanilla', 'paper', 'forge')``. Issue #264 widened the ORM model's
-``_SERVER_TYPES`` (and the ``ServerType`` enum) to also accept ``fabric`` and
-``spigot``, but the live CHECK was never altered -- so a ``fabric`` (or
-``spigot``) INSERT on a migrated database violated ``ck_server_type``. This
-migration recreates the CHECK with the five values the model now renders.
+Recreates the ``server_type`` CHECK of 0005 with ``fabric`` and ``spigot`` added.
 
-The constraint keeps the SAME explicit ``ck_server_type`` name (pinned on the
-model since the #165 ck-prefix incident, so the name-sync test stays quiet and
-an Alembic autogenerate sees no rename). Recreating a CHECK is a drop + add: the
-new clause must match the model's rendering exactly (``IN`` list in model order,
-single-quoted values).
-
-Downgrade restores the 0005 three-value CHECK. Any ``fabric``/``spigot`` rows
-present at downgrade would violate it; there are none in the documented flow
-(spigot is rejected at create-time, fabric is new in this change).
+Downgrade restores the three-value CHECK, and fails while a ``fabric`` or
+``spigot`` row exists.
 
 Revision ID: 0010_server_type_fabric
 Revises: 0009_server_game_port

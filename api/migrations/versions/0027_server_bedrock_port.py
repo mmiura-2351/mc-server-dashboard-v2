@@ -1,18 +1,9 @@
 """servers: server.bedrock_port
 
-Adds the tracked public Bedrock UDP port to ``server`` (issue #1541). The column
-is **nullable**: ``NULL`` means the server is not Bedrock-enabled (no Geyser
-plugin detected) -- non-NULL *is* the Bedrock-enabled state, there is no separate
-boolean. The port is allocated from the dedicated UDP window when Geyser arrives
-through the normal plugin paths and released (set back to NULL) on Geyser
-uninstall; a server delete drops the row and with it the port. The
-deployment-wide ``UNIQUE`` constraint mirrors ``uq_server_game_port`` (migration
-0009): Postgres treats NULLs as distinct, so any number of non-Bedrock rows
-coexist while every allocated port is unique.
-
-The column name and the ``uq_server_bedrock_port`` constraint name follow the
-metadata naming convention (issue #60), so the ORM model renders the same names
-and an Alembic autogenerate stays quiet (the name-sync test guards this).
+Adds the public Bedrock UDP port to ``server``. NULL means the server is not
+Bedrock-enabled; there is no separate flag. The column is unique across the
+deployment, and PostgreSQL treats NULLs as distinct, so any number of servers can
+have no port.
 
 Revision ID: 0027_server_bedrock_port
 Revises: 0026_drop_execution_backend
