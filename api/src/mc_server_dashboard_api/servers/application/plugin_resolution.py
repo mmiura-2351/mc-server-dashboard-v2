@@ -45,6 +45,7 @@ Transitive closure (:func:`resolve_closure`):
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from dataclasses import dataclass, field, replace
 from functools import cmp_to_key
@@ -52,6 +53,7 @@ from typing import Literal
 
 from mc_server_dashboard_api.servers.application.catalog import InstallFromCatalog
 from mc_server_dashboard_api.servers.application.catalog_deps import (
+    MAX_VERSION_CHARS,
     ProvidedSet,
     add_copy,
     catalog_dep_slugs,
@@ -801,6 +803,7 @@ async def resolve_closure(
         plugins=plugins,
         provided=provided,
         range_loader=range_loader,
+        mc_version=mc_version,
         requirers=requirers,
         import_incompatible_edges=import_incompatible_edges,
     )
@@ -861,6 +864,7 @@ def _block_and_prune(
     plugins: list[ServerPlugin],
     provided: ProvidedSet,
     range_loader: str,
+    mc_version: str,
     requirers: dict[tuple[DependencyKind, str], set[str | None]],
     import_incompatible_edges: list[tuple[str, str]],
 ) -> list[ResolutionEntry]:
@@ -871,7 +875,9 @@ def _block_and_prune(
     * **Conflict** -- the mod it would add either declares a manifest ``conflict``
       edge against an id present/added, or is itself the target of such an edge
       from another present/added plugin, judged by the edge's version range as the
-      validator judges it (:meth:`ProvidedSet.breaks`); or it sits on a Modrinth catalog
+      validator judges it (:meth:`ProvidedSet.breaks`), or whatever the range when
+      an import's version cannot be read from its catalog label
+      (:func:`_label_version`); or it sits on a Modrinth catalog
       ``incompatible`` edge (keyed by ``project_id``) whose other endpoint is
       present/being-imported.
     * **Orphan-of-blocked** -- it exists in the closure *only* because a blocked
@@ -895,11 +901,11 @@ def _block_and_prune(
     blocked: set[int] = set()
     conflicting: set[int] = set()
     while True:
-        present = _present_set(entries, provided, blocked)
+        present, unread_ids = _present_set(entries, provided, blocked, mc_version)
         conflict_ids = {
             mod_id
             for decl, target, break_range in installed_conflict_edges
-            if present.breaks(target, break_range, range_loader)
+            if target in unread_ids or present.breaks(target, break_range, range_loader)
             for mod_id in (decl, target)
         }
 
@@ -988,32 +994,68 @@ def _incompatible_project_ids(
     return conflicting
 
 
+#: A catalog label that is a version: a dotted number, with or without ``+build``.
+_VERSION_LABEL = re.compile(r"([0-9]+(?:\.[0-9]+)+)(?:\+.*)?")
+
+
+def _label_version(label: str, mc_version: str) -> str | None:
+    """The version a catalog ``version_number`` states, or ``None`` if unsure.
+
+    The jar's own version is not known before apply downloads it. A label may put a
+    Minecraft version or a loader name around it (``1.20.4-0.5.0``,
+    ``3.0.0-fabric``), and a pre-release is written as such a suffix is, so only a
+    plain number is read, and not one of the server's own Minecraft minor.
+    """
+
+    match = _VERSION_LABEL.fullmatch(label)
+    if match is None or len(label) > MAX_VERSION_CHARS:
+        return None
+    version = match[1]
+    if version.split(".")[:2] == mc_version.split(".")[:2]:
+        return None
+    return version
+
+
 def _present_set(
-    entries: list[ResolutionEntry], provided: ProvidedSet, blocked: set[int]
-) -> ProvidedSet:
+    entries: list[ResolutionEntry],
+    provided: ProvidedSet,
+    blocked: set[int],
+    mc_version: str,
+) -> tuple[ProvidedSet, set[str]]:
     """``provided`` with a copy of each import that is not blocked.
 
-    A copy is at the catalog's ``version_number``, which the import was selected by
-    (:func:`_select_import_version`): its jar is not downloaded yet.
+    Apply installs one version of a project, the first it meets, and refuses any
+    other, so each entry for a project counts at that version. Also returns the ids
+    of the imports whose version is not known (:func:`_label_version`).
     """
 
     versions = {
         mod_id: None if known is None else dict.fromkeys(known)
         for mod_id, known in provided.versions.items()
     }
+    unread_ids: set[str] = set()
+    installs: dict[str, WillImport] = {}
     for idx, entry in enumerate(entries):
         if idx in blocked:
             continue
         if entry.status == "needs_import" and entry.will_import is not None:
-            for mod_id in {entry.will_import.slug, entry.dep_identifier}:
-                add_copy(versions, mod_id, [entry.will_import.version_number])
-    return replace(
+            install = installs.setdefault(
+                entry.will_import.project_id, entry.will_import
+            )
+            version = _label_version(install.version_number, mc_version)
+            for mod_id in {install.slug, entry.dep_identifier}:
+                if version is None:
+                    unread_ids.add(mod_id)
+                else:
+                    add_copy(versions, mod_id, [version])
+    present = replace(
         provided,
         versions={
             mod_id: None if known is None else tuple(known)
             for mod_id, known in versions.items()
         },
     )
+    return present, unread_ids
 
 
 def _entry_added_id(entry: ResolutionEntry) -> str | None:

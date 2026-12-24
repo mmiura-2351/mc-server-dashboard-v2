@@ -692,6 +692,45 @@ class TestResolvePluginDependencies:
         assert (entry.blocked, entry.conflicting) == (conflicts, conflicts)
         assert bool(checklist.conflicts) is conflicts
 
+    @pytest.mark.parametrize(
+        "label",
+        [
+            "1.20.4-0.5.0",
+            "1.20.4+0.5.0",
+            "mc1.20.4-0.5.0",
+            "v0.5.0",
+            "0.5.0-fabric",
+            "0.5.0+" + "x" * 128,
+        ],
+    )
+    async def test_a_label_that_may_not_be_the_version_keeps_the_import_blocked(
+        self, label: str
+    ) -> None:
+        # The jar's version may be in the range, 0.5.0 here, and only apply reads it.
+        server = _server()
+        mod_a = _plugin(
+            server_id=server.id,
+            dependencies=[
+                _dep("libx"),
+                _dep("libx", required=False, conflict=True, version_range="0.5.0"),
+                _dep("libx", required=False, conflict=True, version_range=">=9.0.0"),
+            ],
+        )
+        uow = FakeUnitOfWork()
+        _seed(uow, server, mod_a)
+        catalog = FakeCatalogProvider()
+        catalog.seed_project(
+            _project(project_id="LIBX", slug="libx", title="LibX"),
+            versions=[_version(version_number=label)],
+        )
+
+        plan = await ResolvePluginDependencies(uow, catalog)(
+            community_id=_COMMUNITY, server_id=server.id
+        )
+
+        [entry] = plan.entries
+        assert (entry.blocked, entry.conflicting) == (True, True)
+
     async def test_transitive_conflict_blocks_the_import(self) -> None:
         # mod-a -> fabric-api (Modrinth); installed "rival" declares a conflict
         # with fabric-api, so importing fabric-api would conflict: blocked.
@@ -1497,6 +1536,62 @@ class TestApplyPluginResolution:
         # Re-plan: fabric-api is now installed, so it is already satisfied.
         by_id = {e.dep_identifier: e for e in new_plan.entries}
         assert by_id["fabric-api"].status == "already_satisfied"
+
+    @pytest.mark.parametrize(
+        ("break_range", "installs"), [("<2.0.0", []), (">=2.0.0", ["1.5.0"])]
+    )
+    async def test_a_project_planned_at_two_versions_is_judged_at_the_one_installed(
+        self, break_range: str, installs: list[str]
+    ) -> None:
+        # mod-a needs libx below 2.0.0 and mod-b its project, at any version: the
+        # plan holds 1.5.0 and 3.0.0. Apply installs the first and refuses the other.
+        server = _server()
+        mod_a = _plugin(
+            server_id=server.id,
+            mod_identifier="mod-a",
+            dependencies=[_dep("libx", version_range="<2.0.0")],
+        )
+        mod_b = _plugin(
+            server_id=server.id,
+            mod_identifier="mod-b",
+            source=PluginSource.MODRINTH,
+            source_project_id="MODB",
+            catalog_dependencies=[_catalog_dep("LIBX")],
+        )
+        mod_c = _plugin(
+            server_id=server.id,
+            mod_identifier="mod-c",
+            dependencies=[
+                _dep("libx", required=False, conflict=True, version_range=break_range)
+            ],
+        )
+        uow = FakeUnitOfWork()
+        _seed(uow, server, mod_a, mod_b, mod_c)
+        catalog = FakeCatalogProvider()
+        jars = {v: _fabric_jar(mod_id="libx", version=v) for v in ("1.5.0", "3.0.0")}
+        versions = [
+            _version(
+                version_id=v,
+                version_number=v,
+                filename=f"libx-{v}.jar",
+                file_content=jar,
+            )
+            for v, jar in jars.items()
+        ]
+        catalog.seed_project(
+            _project(project_id="LIBX", slug="libx", title="LibX"), versions=versions
+        )
+        for version in versions:
+            _seed_downloadable(catalog, version, jars[version.version_number])
+
+        plan, installed, _failed = await ApplyPluginResolution(
+            uow,
+            catalog,
+            _install_uc(uow, catalog, FakeFileStore(), FakePluginCacheStore()),
+        )(community_id=_COMMUNITY, server_id=server.id, applied_by=uuid.uuid4())
+
+        assert [p.version_number for p in installed] == installs
+        assert plan.validation.conflicts == []
 
     async def test_apply_is_idempotent_when_already_satisfied(self) -> None:
         server = _server()
