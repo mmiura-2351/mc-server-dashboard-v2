@@ -47,7 +47,7 @@ function renderLog() {
         communityId="c1"
         serverId="s1"
         loader="Forge"
-        held={false}
+        refusal={null}
       />
     </QueryClientProvider>,
   );
