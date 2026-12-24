@@ -353,7 +353,6 @@ async def test_prune_and_restore_take_the_same_keyed_lock() -> None:
         uow=FakeUnitOfWork(servers=repo, backups=backups),
         backup_store=archive,
         audit=RecordingAuditRecorder(),
-        clock=FakeClock(_NOW),
         lifecycle_lock=lock,
     )(community_id=_COMMUNITY, server_id=server.id)
 

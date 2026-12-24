@@ -2908,7 +2908,6 @@ def _prune_scheduled_backups(
         uow=ServersUnitOfWork(session_factory),
         backup_store=backup_store,
         audit=get_audit_recorder(request),
-        clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
     )
 
