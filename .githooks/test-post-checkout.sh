@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # test-post-checkout.sh: self-contained unit tests for .githooks/post-checkout,
-# and for .githooks/pre-rebase, which it relies on.
+# and for .githooks/pre-rebase, which it relies on and which refuses a rebase
+# that names another branch.
 #
 # Creates an isolated temporary git repo to simulate the primary checkout and
 # exercises the linked-worktree exemption, clean-tree auto-restore, dirty-tree
@@ -398,6 +399,61 @@ for path in .claude/worktrees/agent-xyz elsewhere/wt; do
 	fi
 	rm -rf "$repo"
 done
+
+# A rebase that names another branch would leave the primary checkout on it, so
+# pre-rebase refuses it, unless the override is set or git holds an autostash.
+for backend in --merge --apply; do
+	for how in refused override autostash; do
+		repo="$(make_rebase_repo)"
+		git -C "$repo" branch topic main
+		before="$(git -C "$repo" rev-parse topic)"
+		allow=0
+		opts=()
+		dirty=""
+		case "$how" in
+			override) allow=1 ;;
+			autostash)
+				opts=(--autostash)
+				echo "uncommitted" >> "$repo/file.txt"
+				dirty=" M file.txt"
+				;;
+		esac
+		exit_code=0
+		out="$(MCSD_ALLOW_PRIMARY_BRANCH=$allow git -C "$repo" rebase "$backend" "${opts[@]}" up topic 2>&1)" || exit_code=$?
+		after="$(git -C "$repo" rev-parse topic)"
+		state="$(head_of "$repo"):$(git -C "$repo" status --porcelain)"
+		if [ "$how" = "refused" ]; then
+			if [ "$exit_code" -ne 0 ] && [ "$after" = "$before" ] && [ "$state" = "main:" ] \
+			   && [ -z "$(find "$repo/.git" -maxdepth 1 -name 'rebase-*')" ] \
+			   && grep -q "REFUSED" <<< "$out"; then
+				ok "git rebase $backend up topic: refused, still on main"
+			else
+				fail_test "git rebase $backend up topic: exit=$exit_code state='$state' output: $out"
+			fi
+		elif [ "$exit_code" -eq 0 ] && [ "$after" != "$before" ] && [ "$state" = "topic:$dirty" ] \
+		     && grep -q "NOTICE.*'topic'" <<< "$out" && grep -q "git checkout main" <<< "$out"; then
+			ok "git rebase $backend up topic ($how): notice, and the rebase runs"
+		else
+			fail_test "git rebase $backend up topic ($how): exit=$exit_code state='$state' output: $out"
+		fi
+		rm -rf "$repo"
+	done
+done
+
+# The refusal is for the primary checkout only.
+{
+	repo="$(make_rebase_repo)"
+	git -C "$repo" branch topic main
+	git -C "$repo" worktree add -q -b other "$repo/elsewhere/wt" main 2>/dev/null
+	exit_code=0
+	out="$(git -C "$repo/elsewhere/wt" rebase up topic 2>&1)" || exit_code=$?
+	if [ "$exit_code" -eq 0 ] && [ "$(head_of "$repo/elsewhere/wt")" = "topic" ]; then
+		ok "git rebase up topic in a linked worktree completes"
+	else
+		fail_test "git rebase up topic in a linked worktree: exit=$exit_code output: $out"
+	fi
+	rm -rf "$repo"
+}
 
 # In-operation guard: BISECT_LOG present → hook skips.
 {
