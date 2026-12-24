@@ -769,7 +769,7 @@ export function ServerFilesTab({
 
   const serverId = server.id;
 
-  // Called after an upload, a drop's file, a paste or an extract. `written`
+  // Called after an upload, a drop's or a paste's file, or an extract. `written`
   // holds for the files it wrote. Their cached text is from before it, so it
   // goes: the viewer of one reads it again, and no old text is offered to a
   // Save.
@@ -1317,7 +1317,7 @@ export function ServerFilesTab({
         .map((e) => e.name),
     );
     const total = clipboard.length;
-    const pasted: string[] = [];
+    let pasted = 0;
     for (const srcPath of clipboard) {
       const name = srcPath.split("/").at(-1) ?? srcPath;
       if (existingNames.has(name)) {
@@ -1353,7 +1353,9 @@ export function ServerFilesTab({
           form,
           () => {},
         );
-        pasted.push(joinPath(dir, name));
+        pasted++;
+        const path = joinPath(dir, name);
+        onWritten((written) => written === path);
       } catch (error) {
         if (error instanceof DownloadTooLargeError) {
           showToast(
@@ -1367,15 +1369,14 @@ export function ServerFilesTab({
         }
       }
     }
-    if (pasted.length > 0) {
+    if (pasted > 0) {
       showToast(
         total === 1
           ? t("files.pasted")
-          : t("files.bulk.upload.done", { done: pasted.length }),
+          : t("files.bulk.upload.done", { done: pasted }),
         "success",
       );
       refetchList();
-      onWritten((path) => pasted.includes(path));
     }
   };
 
