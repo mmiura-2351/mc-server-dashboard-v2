@@ -35,8 +35,8 @@ export type SessionStatus = "bootstrapping" | "signed-in" | "signed-out";
 
 interface SessionContextValue {
   status: SessionStatus;
-  /** Signed out because the session expired, not by a logout. */
-  expired: boolean;
+  /** How the last session in this page ended; `null` before one has. */
+  endedBy: "expired" | "logout" | null;
   /** Adopt the access token from a fresh /api/auth/login and mark signed-in. */
   signIn: (accessToken: string) => void;
   logout: () => Promise<void>;
@@ -46,7 +46,7 @@ const SessionContext = createContext<SessionContextValue | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<SessionStatus>("bootstrapping");
-  const [expired, setExpired] = useState(false);
+  const [endedBy, setEndedBy] = useState<SessionContextValue["endedBy"]>(null);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -72,7 +72,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     (reason?: LogoutReason) => {
       queryClient.clear();
       setStatus("signed-out");
-      setExpired(reason === "expired");
+      setEndedBy(reason ?? "logout");
       navigate(
         reason === "expired" ? expiredLoginPath(locationRef.current) : "/login",
       );
@@ -120,7 +120,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const signIn = useCallback((accessToken: string) => {
     signInSession(accessToken);
     setStatus("signed-in");
-    setExpired(false);
+    setEndedBy(null);
   }, []);
 
   const logout = useCallback(async () => {
@@ -128,8 +128,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<SessionContextValue>(
-    () => ({ status, expired, signIn, logout }),
-    [status, expired, signIn, logout],
+    () => ({ status, endedBy, signIn, logout }),
+    [status, endedBy, signIn, logout],
   );
 
   return (
