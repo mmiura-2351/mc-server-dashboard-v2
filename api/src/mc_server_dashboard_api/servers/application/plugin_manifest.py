@@ -1126,6 +1126,11 @@ def _forge_client_only(entry: dict[str, object]) -> bool:
     return _str_or_empty(entry.get("side")).upper() == "CLIENT"
 
 
+def _forge_type(entry: dict[str, object]) -> str:
+    """A NeoForge dependency's ``type`` in lower case: the loader ignores its case."""
+    return _str_or_empty(entry.get("type")).lower()
+
+
 def _forge_required(entry: dict[str, object]) -> bool:
     """Whether a Forge/NeoForge dependency is required on the server.
 
@@ -1141,7 +1146,7 @@ def _forge_required(entry: dict[str, object]) -> bool:
     if "mandatory" in entry:
         return bool(entry.get("mandatory"))
     if "type" in entry:
-        return entry.get("type") != "optional"
+        return _forge_type(entry) != "optional"
     return True
 
 
@@ -1150,7 +1155,7 @@ def _forge_conflict(entry: dict[str, object]) -> bool:
 
     One whose ``side`` is ``CLIENT`` is not: the loader checks it on a client only.
     """
-    return not _forge_client_only(entry) and entry.get("type") in _FORGE_CONFLICT_TYPES
+    return not _forge_client_only(entry) and _forge_type(entry) in _FORGE_CONFLICT_TYPES
 
 
 def _str_list(value: object) -> list[str]:
