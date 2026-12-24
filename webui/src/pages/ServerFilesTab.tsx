@@ -414,12 +414,14 @@ export function ServerFilesTab({
     | { type: "forward" }
     | null;
   const pendingActionRef = useRef<PendingAction>(null);
-  // The open file, once its content changed under its draft, until the user
-  // says whether to discard the draft. It is asked while no other dialog of the
-  // tab is open, and Save waits for the answer.
-  const [changedUnderDraft, setChangedUnderDraft] = useState<string | null>(
-    null,
-  );
+  // The open file, once its content changed under its draft or could not be
+  // read again to tell (`unread`), until the user says whether to discard the
+  // draft. It is asked while no other dialog of the tab is open, and Save waits
+  // for the answer.
+  const [changedUnderDraft, setChangedUnderDraft] = useState<{
+    path: string;
+    unread: boolean;
+  } | null>(null);
   const hasDraftRef = useRef(false);
   hasDraftRef.current = hasDraft;
   // The content (base64) the open file's draft was written on, or that the user
@@ -702,14 +704,14 @@ export function ServerFilesTab({
       const after = queryClient.getQueryState<FileContent>(
         fileContentKey(communityId, server.id, path),
       );
+      const unread = after?.status !== "success";
       const unchanged =
-        after?.status === "success" &&
-        after.data?.content_base64 === draftBaseRef.current;
+        !unread && after.data?.content_base64 === draftBaseRef.current;
       // The user may have saved or left the file meanwhile.
       const stillDrafted =
         hasDraftRef.current && navRef.current.openFile === path;
       if (unchanged || !stillDrafted) return;
-      setChangedUnderDraft(path);
+      setChangedUnderDraft({ path, unread });
     },
     [queryClient, communityId, server.id],
   );
@@ -1870,11 +1872,19 @@ export function ServerFilesTab({
         !historyShown && (
           <SimpleConfirmDialog
             open
-            title={t("files.changed.title")}
-            body={t("files.changed.body")}
+            title={t(
+              changedUnderDraft.unread
+                ? "files.unreadUnderDraft.title"
+                : "files.changed.title",
+            )}
+            body={t(
+              changedUnderDraft.unread
+                ? "files.unreadUnderDraft.body"
+                : "files.changed.body",
+            )}
             confirmLabel={t("files.unsaved.discard")}
-            onConfirm={() => discardOverChange(changedUnderDraft)}
-            onClose={() => keepOverChange(changedUnderDraft)}
+            onConfirm={() => discardOverChange(changedUnderDraft.path)}
+            onClose={() => keepOverChange(changedUnderDraft.path)}
           />
         )}
       {overwritePrompt !== null && (
