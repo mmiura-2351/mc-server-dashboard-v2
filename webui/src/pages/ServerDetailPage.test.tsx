@@ -5844,6 +5844,7 @@ describe("ServerDetailPage a direct jump to another server (#4302)", () => {
   const s2File = { path: "a.txt", content_base64: btoa("S2-text") };
 
   let restoreWs: () => void;
+  let answerS2: () => void;
   beforeEach(() => {
     restoreWs = installMockWebSocket();
     mockApi.get.mockImplementation((path: string) => {
@@ -5862,7 +5863,9 @@ describe("ServerDetailPage a direct jump to another server (#4302)", () => {
       }
       // s2's file is read again on the jump: held, so only its cache shows.
       if (path.includes(`/servers/${S2}/files?`)) {
-        return new Promise(() => {});
+        return new Promise((resolve) => {
+          answerS2 = () => resolve(s2File);
+        });
       }
       return Promise.resolve(
         path.endsWith(`/servers/${S2}`)
@@ -5934,6 +5937,9 @@ describe("ServerDetailPage a direct jump to another server (#4302)", () => {
 
     expect(editor().value).toBe("S2-text");
     fireEvent.change(editor(), { target: { value: "S2-edit" } });
+    // Save waits for the read of the file.
+    act(() => answerS2());
+    await waitFor(() => expect(saveButton()).toBeEnabled());
     fireEvent.click(saveButton());
     await waitFor(() => expect(mockApi.put).toHaveBeenCalledTimes(1));
     const [path, init] = mockApi.put.mock.calls[0] as [

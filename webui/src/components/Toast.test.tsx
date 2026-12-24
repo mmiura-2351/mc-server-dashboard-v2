@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { type ReactNode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { hardLogout } from "../auth/session.ts";
 import { t } from "../i18n/index.ts";
 import * as focusVisible from "./focusVisible.ts";
 import { Modal } from "./Modal.tsx";
@@ -1031,5 +1032,18 @@ describe("Toasts over an open modal", () => {
     fireEvent.click(dismissButton("Failed"));
 
     expect(document.activeElement).toBe(screen.getByRole("dialog"));
+  });
+});
+
+describe("Toasts at the end of a session (#5586)", () => {
+  it("removes them, and shows the next ones", () => {
+    renderToasts();
+    show("Alice's server failed", "error");
+
+    act(() => hardLogout());
+
+    expect(screen.queryByText("Alice's server failed")).toBeNull();
+    show("Bob's server failed", "error");
+    expect(screen.getByText("Bob's server failed")).toBeInTheDocument();
   });
 });
