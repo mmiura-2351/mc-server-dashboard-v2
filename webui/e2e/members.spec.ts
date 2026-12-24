@@ -31,16 +31,13 @@ test("owner adds a member and assigns a role", async ({ page, request }) => {
   await signIn(page, owner.username, owner.password);
   await page.goto(`/communities/${communityId}/settings`);
 
-  // Add the member by exact username.
   await page.getByRole("button", { name: "Add member…" }).click();
   await page.getByLabel("Username").fill(member.username);
   await page.getByRole("button", { name: "Add member", exact: true }).click();
 
-  // The member appears in the table.
   const row = page.getByRole("row", { name: new RegExp(member.username) });
   await expect(row).toBeVisible();
 
-  // Assign the seeded role via the "+" picker on the member's row.
   await row.getByRole("button", { name: "Assign role" }).click();
   await page.getByRole("menuitemcheckbox", { name: roleName }).click();
   await page.getByRole("menuitem", { name: "Apply" }).click();

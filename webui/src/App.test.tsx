@@ -8,11 +8,11 @@ import { useActiveCommunity } from "./permissions/ActiveCommunityProvider.tsx";
 import { renderApp } from "./test/render.tsx";
 
 // Suspend the account route indefinitely so the lazy-chunk loading frame is
-// observable: the component throws a never-resolving promise on render, exactly
-// as React.lazy does while its chunk is in flight. Lets the test assert which
+// observable: the component throws a never-resolving promise on render, as
+// React.lazy does while its chunk is in flight. Lets the test assert which
 // boundary catches the suspension — the shell's inner one, not an outer one.
-// (Account is a shell route no other case in this file visits, so the broad
-// module mock does not disturb the dashboard-rendering tests.)
+// (Only that test visits the account route, so the module mock does not disturb
+// the others.)
 vi.mock("./pages/AccountPage.tsx", () => {
   const pending = new Promise<void>(() => {});
   return {
@@ -22,8 +22,9 @@ vi.mock("./pages/AccountPage.tsx", () => {
   };
 });
 
-// The bootstrap refresh decides signed-in vs signed-out. A 200 token response
-// signs in; a 401 signs out; a pending promise keeps it "bootstrapping".
+// The bootstrap session probe decides signed-in vs signed-out. A 200 token
+// response signs in; a 401 signs out; a pending promise keeps it
+// "bootstrapping".
 function tokenResponse(): Response {
   return new Response(
     JSON.stringify({
@@ -41,9 +42,10 @@ function jsonResponse(body: unknown): Response {
   });
 }
 
-// Route the bootstrap refresh and the community list (and its per-community
-// permission fetch) so the shell can resolve an active community. The shell's
-// switcher reads `GET /communities` via the shared ActiveCommunityProvider.
+// Route the bootstrap session probe and the community list (and its
+// per-community permission fetch) so the shell can resolve an active community.
+// The shell's switcher reads `GET /api/communities` via the shared
+// ActiveCommunityProvider.
 function signedInWith(communities: Array<{ id: string; name: string }>) {
   fetchMock.mockImplementation((input: RequestInfo | URL) => {
     const url = typeof input === "string" ? input : input.toString();
@@ -61,15 +63,15 @@ function signedInWith(communities: Array<{ id: string; name: string }>) {
 }
 
 // Surfaces the live URL so the deep-link redirect can be asserted without
-// depending on a guarded page's content (DashboardPage is owned elsewhere).
+// depending on a guarded page's content.
 function LocationProbe() {
   const { pathname, search } = useLocation();
   return <span data-testid="url">{`${pathname}${search}`}</span>;
 }
 
 // A probe that records every (communityId, communities) pair it observes
-// across renders. If the provider exposes a frame where communities are
-// loaded but communityId is still null, this probe captures it (issue #2014).
+// across renders. If the provider exposes a frame where communities are loaded
+// but communityId is still null, this probe captures it.
 function CommunityProbe() {
   const { communityId, communities } = useActiveCommunity();
   const log = useRef<Array<{ id: string | null; len: number | undefined }>>([]);
@@ -110,16 +112,14 @@ describe("Landing communities error state", () => {
 
     renderAt("/");
 
-    // The error message appears in the Landing content area (the CommunitySwitcher
-    // also shows the error, so multiple elements match — use findAllByText).
+    // Both the Landing content area and the CommunitySwitcher show the error,
+    // so multiple elements match.
     const errors = await screen.findAllByText(t("shell.communitiesError"));
     expect(errors.length).toBeGreaterThanOrEqual(1);
-    // At least one retry button is present.
     const retries = screen.getAllByRole("button", {
       name: t("shell.communitiesRetry"),
     });
     expect(retries.length).toBeGreaterThanOrEqual(1);
-    // The loading indicator must not be showing.
     expect(screen.queryByText(t("auth.loading"))).not.toBeInTheDocument();
   });
 
@@ -145,12 +145,12 @@ describe("Landing communities error state", () => {
 
     renderApp({ path: "/", extras: <LocationProbe /> });
 
-    // Wait for the error state (multiple retry buttons: switcher + landing).
+    // Both the switcher and the Landing content area have a retry button.
     const retryButtons = await screen.findAllByRole("button", {
       name: t("shell.communitiesRetry"),
     });
 
-    // Click the first retry — the second attempt succeeds and redirects to the dashboard.
+    // The second attempt succeeds and redirects to the dashboard.
     fireEvent.click(retryButtons[0]);
 
     await waitFor(() =>
@@ -161,9 +161,8 @@ describe("Landing communities error state", () => {
 
 describe("App route guards", () => {
   it("shows a neutral loading state while the session bootstraps", async () => {
-    // Hold the bootstrap refresh in flight, then release it so the shared
-    // single-flight promise in the session module resolves and does not leak
-    // a pending state into the next test.
+    // Hold the bootstrap probe in flight; it is released below so that no
+    // pending request outlives the test.
     let release: (r: Response) => void = () => {};
     fetchMock.mockImplementation(
       () =>
@@ -198,7 +197,6 @@ describe("App route guards", () => {
         screen.getByRole("button", { name: t("login.submit") }),
       ).toBeInTheDocument(),
     );
-    // The guarded dashboard never renders.
     expect(
       screen.queryByRole("heading", { name: t("page.dashboard") }),
     ).not.toBeInTheDocument();
@@ -238,8 +236,8 @@ describe("App route guards", () => {
   });
 
   it("returns to the requested deep link (path + query) after login", async () => {
-    // Bootstrap signed-out, but let /auth/login succeed and the community list
-    // resolve so the shell can render the originally requested route.
+    // Bootstrap signed-out, but let /api/auth/login succeed and the community
+    // list resolve so the shell can render the originally requested route.
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url === "/api/auth/session") {
@@ -311,8 +309,8 @@ describe("App route guards", () => {
       expect(screen.getByTestId("url").textContent).toBe("/communities/alpha"),
     );
 
-    // Parse the render log and verify no frame had communities loaded (len > 0)
-    // while communityId was null — that would be the NoCommunityPage flash.
+    // Verify no frame had communities loaded (len > 0) while communityId was
+    // null — that would be the NoCommunityPage flash.
     const log = JSON.parse(
       screen.getByTestId("community-log").textContent ?? "[]",
     );
@@ -324,7 +322,7 @@ describe("App route guards", () => {
   });
 
   describe("after a community delete from the General tab (#4640)", () => {
-    // An owner who may delete. GET /communities answers `before` until the
+    // An owner who may delete. GET /api/communities answers `before` until the
     // DELETE; the refetch after it is held until the returned `release` is
     // called, a slow list GET.
     function ownerDeleting(
