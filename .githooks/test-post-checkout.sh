@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# test-post-checkout.sh: self-contained unit tests for .githooks/post-checkout.
+# test-post-checkout.sh: self-contained unit tests for .githooks/post-checkout,
+# and for .githooks/pre-rebase, which it relies on.
 #
 # Creates an isolated temporary git repo to simulate the primary checkout and
 # exercises the linked-worktree exemption, clean-tree auto-restore, dirty-tree
@@ -284,58 +285,116 @@ done
 	rm -rf "$repo"
 }
 
-# In-operation guard: a real rebase with the apply backend. git fires the
-# hook itself, before rebase-apply/ exists.
-{
-	repo="$(make_repo)"
-	git -C "$repo" checkout -q -b up
-	touch "$repo/up.txt"
-	git -C "$repo" add up.txt
-	git -C "$repo" commit -q -m "up"
-	git -C "$repo" checkout -q main
-	touch "$repo/local.txt"
-	git -C "$repo" add local.txt
-	git -C "$repo" commit -q -m "local"
-	git -C "$repo" config core.hooksPath "$(dirname "$HOOK")"
+# Helper: a repo with one commit on `up` and another on `main`, both on top of
+# `init`, where git fires the checked-in hooks itself. Prints the repo path.
+make_rebase_repo() {
+	local dir
+	dir="$(make_repo)"
+	git -C "$dir" checkout -q -b up
+	touch "$dir/up.txt"
+	git -C "$dir" add up.txt
+	git -C "$dir" commit -q -m "up"
+	git -C "$dir" checkout -q main
+	touch "$dir/local.txt"
+	git -C "$dir" add local.txt
+	git -C "$dir" commit -q -m "local"
+	git -C "$dir" config core.hooksPath "$(dirname "$HOOK")"
+	echo "$dir"
+}
+
+head_of() { git -C "$1" symbolic-ref --short HEAD 2>/dev/null || echo detached; }
+
+# In-operation guard: real rebases with the apply backend, whose first checkout
+# comes before rebase-apply/ exists.
+for how in "--apply" "pull --rebase" "--autostash" "--onto, HEAD stays" "-f" "empty reflog"; do
+	repo="$(make_rebase_repo)"
+	want="local up init"
+	cmd=(rebase --apply up)
+	case "$how" in
+		"pull --rebase") cmd=(-c rebase.backend=apply pull -q --rebase . up) ;;
+		"--autostash")
+			echo dirty >> "$repo/file.txt"
+			cmd=(rebase --apply --autostash up)
+			;;
+		"--onto, HEAD stays")
+			MCSD_ALLOW_PRIMARY_BRANCH=1 git -C "$repo" checkout -q --detach up 2>/dev/null
+			cmd=(rebase --apply --onto up main~1 main)
+			;;
+		"-f")
+			want="local init"
+			cmd=(rebase --apply -f main~1)
+			;;
+		"empty reflog") git -C "$repo" reflog expire --expire=now --all ;;
+	esac
 	exit_code=0
-	out="$(git -C "$repo" rebase --apply up 2>&1)" || exit_code=$?
+	out="$(git -C "$repo" "${cmd[@]}" 2>&1)" || exit_code=$?
 	history="$(git -C "$repo" log --format=%s main | paste -sd ' ')"
-	if [ "$exit_code" -eq 0 ] && [ "$history" = "local up init" ]; then
-		ok "git rebase --apply on main completes"
+	if [ "$exit_code" -eq 0 ] && [ "$history" = "$want" ] && [ "$(head_of "$repo")" = "main" ] \
+	   && ! grep -q "AUTO-RESTORE" <<< "$out" && [ ! -e "$repo/.git/mcsd-rebase-pid" ]; then
+		ok "git rebase ($how) on main completes"
 	else
-		fail_test "git rebase --apply: exit=$exit_code main='$history' output: $out"
+		fail_test "git rebase ($how): exit=$exit_code main='$history' output: $out"
+	fi
+	rm -rf "$repo"
+done
+
+# A checkout after a rebase that left HEAD detached is not the rebase's own, also
+# when it stays at HEAD and writes no reflog entry.
+for how in "rebase -i, quit" "rebase -i onto the same commit, quit" "rebase --merge, fast-forward"; do
+	repo="$(make_rebase_repo)"
+	case "$how" in
+		"rebase --merge, fast-forward")
+			MCSD_ALLOW_PRIMARY_BRANCH=1 git -C "$repo" checkout -q --detach main~1 2>/dev/null
+			git -C "$repo" rebase -q --merge up >/dev/null 2>&1
+			;;
+		*)
+			if [ "$how" != "rebase -i, quit" ]; then
+				git -C "$repo" branch -q -f up main
+			fi
+			GIT_SEQUENCE_EDITOR="sed -i -e 1ibreak" git -C "$repo" rebase -q -i up >/dev/null 2>&1
+			git -C "$repo" rebase --quit
+			;;
+	esac
+	before="$(head_of "$repo")"
+	git -C "$repo" checkout -q >/dev/null 2>&1 || true
+	if [ "$before" = "detached" ] && [ "$(head_of "$repo")" = "main" ]; then
+		ok "$how, then a checkout that stays at HEAD: auto-restores main"
+	else
+		fail_test "$how, then a checkout that stays at HEAD: $before, then $(head_of "$repo")"
+	fi
+	rm -rf "$repo"
+done
+
+# A rebase that fails before its checkout leaves its record. It does not silence a
+# later checkout, which removes it.
+{
+	repo="$(make_rebase_repo)"
+	touch "$repo/up.txt"
+	git -C "$repo" rebase --apply up >/dev/null 2>&1 || true
+	left="$([ -e "$repo/.git/mcsd-rebase-pid" ] && echo yes || echo no)"
+	git -C "$repo" checkout -q --detach >/dev/null 2>&1 || true
+	if [ "$left" = "yes" ] && [ "$(head_of "$repo")" = "main" ] \
+	   && [ ! -e "$repo/.git/mcsd-rebase-pid" ]; then
+		ok "a record left by a failed rebase: a later checkout auto-restores main"
+	else
+		fail_test "a record left by a failed rebase: left=$left, then $(head_of "$repo")"
 	fi
 	rm -rf "$repo"
 }
 
-# In-operation guard: HEAD's newest reflog entry is a rebase's checkout, but an
-# earlier one's, as a checkout that does not move HEAD writes none. git fires the
-# hook itself.
-for how in "rebase -i, quit" "rebase --merge, fast-forward"; do
-	repo="$(make_repo)"
-	git -C "$repo" checkout -q -b up
-	touch "$repo/up.txt"
-	git -C "$repo" add up.txt
-	git -C "$repo" commit -q -m "up"
-	git -C "$repo" checkout -q main
-	git -C "$repo" config core.hooksPath "$(dirname "$HOOK")"
-	if [ "$how" = "rebase -i, quit" ]; then
-		touch "$repo/local.txt"
-		git -C "$repo" add local.txt
-		git -C "$repo" commit -q -m "local"
-		GIT_SEQUENCE_EDITOR="sed -i -e 1ibreak" git -C "$repo" rebase -q -i up >/dev/null 2>&1
-		git -C "$repo" rebase --quit
+# A rebase in a linked worktree, at any path, completes and records nothing.
+for path in .claude/worktrees/agent-xyz elsewhere/wt; do
+	repo="$(make_rebase_repo)"
+	git -C "$repo" worktree add -q -b topic "$repo/$path" main 2>/dev/null
+	exit_code=0
+	out="$(git -C "$repo/$path" rebase --apply up 2>&1)" || exit_code=$?
+	history="$(git -C "$repo" log --format=%s topic | paste -sd ' ')"
+	if [ "$exit_code" -eq 0 ] && [ "$history" = "local up init" ] \
+	   && [ "$(head_of "$repo/$path")" = "topic" ] && [ "$(head_of "$repo")" = "main" ] \
+	   && [ -z "$(find "$repo/.git" -name mcsd-rebase-pid)" ]; then
+		ok "git rebase --apply in a linked worktree at $path completes"
 	else
-		MCSD_ALLOW_PRIMARY_BRANCH=1 git -C "$repo" checkout -q --detach main 2>/dev/null
-		git -C "$repo" rebase -q --merge up >/dev/null 2>&1
-	fi
-	before="$(git -C "$repo" symbolic-ref --short HEAD 2>/dev/null || git -C "$repo" log -1 --format=%gs -g HEAD)"
-	git -C "$repo" checkout -q >/dev/null 2>&1 || true
-	current="$(git -C "$repo" symbolic-ref --short HEAD 2>/dev/null || echo detached)"
-	if [[ "$before" == *" (start): checkout "* ]] && [ "$current" = "main" ]; then
-		ok "$how, then a checkout that stays at HEAD: auto-restores main"
-	else
-		fail_test "$how, then a checkout that stays at HEAD: before='$before' now on $current"
+		fail_test "git rebase --apply at $path: exit=$exit_code topic='$history' output: $out"
 	fi
 	rm -rf "$repo"
 done
