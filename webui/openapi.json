@@ -3191,6 +3191,13 @@
             "title": "Blocked",
             "type": "boolean"
           },
+          "client_providers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Client Providers",
+            "type": "array"
+          },
           "conflicting": {
             "title": "Conflicting",
             "type": "boolean"
@@ -3254,7 +3261,8 @@
           "required_by",
           "blocked",
           "conflicting",
-          "disabled_providers"
+          "disabled_providers",
+          "client_providers"
         ],
         "title": "ResolutionEntryResponse",
         "type": "object"
@@ -12509,7 +12517,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/plugins/resolve": {
       "post": {
-        "description": "Plan dependency auto-resolution (plugin:read).\n\nComputes the transitive closure of the server's required deps. Each entry's\n``status`` is one of:\n\n* ``already_satisfied`` -- present in range.\n* ``needs_enable`` -- only disabled plugins provide it, and an enabled plugin\n  or an import requires it; ``disabled_providers`` names them.\n* ``needs_import`` -- a Modrinth project@version to install\n  (``will_import``).\n* ``unresolvable`` -- no Modrinth match.\n* ``depth_exceeded`` -- missing at ``depth`` 10 or deeper, so it is\n  reported rather than looked up.\n\nA dep is blocked when it is conflicting (it conflicts with another plugin)\nor only blocked imports require it. Read-only: nothing is downloaded or\ninstalled.",
+        "description": "Plan dependency auto-resolution (plugin:read).\n\nComputes the transitive closure of the server's required deps. Each entry's\n``status`` is one of:\n\n* ``already_satisfied`` -- present in range.\n* ``needs_enable`` -- only disabled plugins provide it, and an enabled plugin\n  or an import requires it; ``disabled_providers`` names them.\n* ``needs_server_side`` -- a plugin on the server or an import requires it, and\n  the copy to use is a ``client`` plugin, which is not on the server;\n  ``client_providers`` names each. Nothing is imported beside it.\n* ``needs_import`` -- a Modrinth project@version to install\n  (``will_import``).\n* ``unresolvable`` -- no Modrinth match.\n* ``depth_exceeded`` -- missing at ``depth`` 10 or deeper, so it is\n  reported rather than looked up.\n\nA dep is blocked when it is conflicting (it conflicts with another plugin)\nor only blocked imports require it. Read-only: nothing is downloaded or\ninstalled.",
         "operationId": "resolve_plugin_dependencies_api_communities__community_id__servers__server_id__plugins_resolve_post",
         "parameters": [
           {

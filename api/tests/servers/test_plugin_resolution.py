@@ -15,6 +15,7 @@ import io
 import json
 import uuid
 import zipfile
+from dataclasses import replace
 
 import pytest
 
@@ -22,6 +23,7 @@ from mc_server_dashboard_api.servers.application.catalog import InstallFromCatal
 from mc_server_dashboard_api.servers.application.plugin_resolution import (
     ApplyPluginResolution,
     ResolvePluginDependencies,
+    resolve_closure,
     resolve_dependencies,
     resolve_imports_from_catalog,
 )
@@ -1322,6 +1324,159 @@ class TestResolveCatalogDeps:
         assert {
             (e.dep_identifier, e.status, e.disabled_providers) for e in new_plan.entries
         } == expected
+
+    @pytest.mark.parametrize("project_id", ["P7dR8mSH", None], ids=["catalog", "local"])
+    @pytest.mark.parametrize("version", ["0.92.0", "0.10.0"], ids=["in", "out"])
+    async def test_a_dependency_only_a_client_plugin_provides_needs_server_side(
+        self, project_id: str | None, version: str
+    ) -> None:
+        # The only Fabric API copy is a client-side one, in the range mod-a requires or
+        # below it. Apply would refuse a second copy beside it, so the plan imports
+        # none and names the one to put on the server, each time.
+        server = _server()
+        mod_a = _plugin(
+            server_id=server.id,
+            mod_identifier="mod-a",
+            dependencies=[_dep("fabric-api", version_range=">=0.90.0")],
+        )
+        chunky = _plugin(
+            server_id=server.id,
+            mod_identifier="chunky",
+            source=PluginSource.MODRINTH,
+            source_project_id="CHUNKY",
+            catalog_dependencies=[_catalog_dep("P7dR8mSH")],
+        )
+        client = replace(
+            _plugin(
+                server_id=server.id,
+                mod_identifier="fabric-api",
+                version=version,
+                display_name="Fabric API",
+                source=PluginSource.MODRINTH if project_id else PluginSource.LOCAL,
+                source_project_id=project_id,
+            ),
+            side="client",
+        )
+        uow = FakeUnitOfWork()
+        _seed(uow, server, mod_a, chunky, client)
+        catalog = FakeCatalogProvider()
+        jar = _fabric_jar(mod_id="fabric-api")
+        catalog_version = _version(file_content=jar)
+        catalog.seed_project(
+            _project(project_id="P7dR8mSH"), versions=[catalog_version]
+        )
+        _seed_downloadable(catalog, catalog_version, jar)
+        apply = ApplyPluginResolution(
+            uow,
+            catalog,
+            _install_uc(uow, catalog, FakeFileStore(), FakePluginCacheStore()),
+        )
+
+        for _ in range(2):
+            plan, installed, failed = await apply(
+                community_id=_COMMUNITY, server_id=server.id, applied_by=uuid.uuid4()
+            )
+
+            assert (installed, failed) == ([], [])
+            assert {
+                (e.dep_identifier, e.status, e.client_providers) for e in plan.entries
+            } == {
+                (dep, "needs_server_side", ("Fabric API",))
+                for dep in ("fabric-api", "P7dR8mSH")
+            }
+
+    @pytest.mark.parametrize("order", [1, -1], ids=["old-first", "app-first"])
+    async def test_a_disabled_requirers_range_does_not_replace_a_copy_to_enable(
+        self, order: int
+    ) -> None:
+        # app needs the disabled lib 2.0.0 enabled. old, disabled, needs an older one,
+        # which the catalog has and apply would refuse beside it.
+        server = _server()
+        old = _plugin(
+            server_id=server.id,
+            mod_identifier="old",
+            dependencies=[_dep("lib", version_range="<2.0.0")],
+            enabled=False,
+        )
+        app = _plugin(
+            server_id=server.id, mod_identifier="app", dependencies=[_dep("lib")]
+        )
+        lib = _plugin(
+            server_id=server.id, mod_identifier="lib", version="2.0.0", enabled=False
+        )
+        catalog = FakeCatalogProvider()
+        catalog.seed_project(
+            _project(project_id="LIB", slug="lib"),
+            versions=[_version(version_number="1.0.0")],
+        )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[*[old, app][::order], lib],
+            catalog=catalog,
+        )
+
+        assert [
+            (e.dep_identifier, e.status, e.disabled_providers) for e in plan.entries
+        ] == [("lib", "needs_enable", ("lib",))]
+
+    @pytest.mark.parametrize("order", [1, -1], ids=["hud-first", "srv-first"])
+    async def test_each_enabled_requirer_is_judged_by_its_own_range(
+        self, order: int
+    ) -> None:
+        # hud, on the client, has the older y it needs, and srv the newer one it does.
+        server = _server()
+        hud = replace(
+            _plugin(
+                server_id=server.id,
+                mod_identifier="hud",
+                provides=["y"],
+                dependencies=[_dep("y", version_range="<2.0.0")],
+            ),
+            side="client",
+        )
+        srv = _plugin(
+            server_id=server.id,
+            mod_identifier="srv",
+            version="2.0.0",
+            provides=["y"],
+            dependencies=[_dep("y", version_range=">=2.0.0")],
+        )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[hud, srv][::order],
+            catalog=FakeCatalogProvider(),
+        )
+
+        assert [(e.dep_identifier, e.status) for e in plan.entries] == [
+            ("y", "already_satisfied")
+        ]
+
+    async def test_a_client_plugin_that_nests_a_dependency_does_not_stop_its_import(
+        self,
+    ) -> None:
+        server = _server()
+        mod_a = _plugin(server_id=server.id, dependencies=[_dep("fabric-api")])
+        hud = replace(
+            _plugin(server_id=server.id, mod_identifier="hud", provides=["fabric-api"]),
+            side="client",
+        )
+        catalog = FakeCatalogProvider()
+        catalog.seed_project(_project(), versions=[_version()])
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[mod_a, hud],
+            catalog=catalog,
+        )
+
+        assert [(e.dep_identifier, e.status) for e in plan.entries] == [
+            ("fabric-api", "needs_import")
+        ]
 
 
 class TestResolveIncompatibleCatalogEdges:

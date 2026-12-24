@@ -7980,27 +7980,35 @@ describe("ServerFilesTab reads while a stop holds the server (#5482)", () => {
     expect(screen.queryByLabelText(t("files.editorLabel"))).toBeNull();
   });
 
-  it("leaves the install log of a crashed server in place", async () => {
-    const { enter } = renderIn({
-      ...HELD,
+  it("reads the install log at the release, and none during the hold (#5507)", async () => {
+    const CRASHED = {
       observed_state: "crashed",
       crash_reason: "forge_install_failed",
-    });
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: t("serverDetail.installLog.view"),
-      }),
-    );
+    };
+    const { api, enter } = renderIn(CRASHED);
+    const toggle = async (key: "view" | "hide") =>
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: t(`serverDetail.installLog.${key}`),
+        }),
+      );
+    // An earlier run's log, then a new run that crashes and is stopped.
+    await toggle("view");
     await screen.findByText("before");
-
+    await toggle("hide");
+    await enter({ ...CRASHED, ...RUNNING, observed_state: "crashed" });
     await openFiles();
-    await screen.findByText(t("files.heldRead"));
-    await enter({
-      ...HELD,
-      observed_state: "crashed",
-      crash_reason: "forge_install_failed",
-    });
-    expect(screen.getByText("before")).toBeInTheDocument();
+    await enter({ ...CRASHED, ...HELD });
+    api.reads = 0;
+
+    await toggle("view");
+    expect(screen.queryByText("before")).toBeNull();
+    expect(screen.getAllByText(t("files.heldRead"))).not.toHaveLength(0);
+    expect(api.reads).toBe(0);
+
+    api.content = "after";
+    await enter(CRASHED);
+    expect(await screen.findByText("after")).toBeInTheDocument();
   });
 
   it("holds Save at the release until the file is read again (#5485)", async () => {

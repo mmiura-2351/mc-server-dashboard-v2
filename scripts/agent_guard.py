@@ -242,16 +242,33 @@ FALLBACK_LABEL = re.compile(
     re.IGNORECASE,
 )
 
-# A backslash and the character after it. FALLBACK_LABEL also searches a command
-# with each backslash-newline removed, which joins two lines into one command as
-# bash does outside comments and single quotes; a backslash before another
-# character escapes it, so ``\\`` before a line break joins nothing. The second
-# pattern takes a comment whole, so its last backslash joins nothing either. It
-# knows no quotes, so it may take a ``#`` in a string for a comment: both serve.
-ESCAPES = [
-    re.compile(r"\\(?:(\n)|.)"),
-    re.compile(r"(?<![^\s;&|()])#[^\n]*|\\(?:(\n)|.)"),
-]
+# A backslash and the character after it, and what ``joined_lines`` keeps as it is
+# beside them: a comment, and a string too. No quote is read inside a comment.
+ESCAPE = re.compile(r"\\(?:(\n)|.)")
+COMMENTS = re.compile(r"(?<![^\s;&|()])#[^\n]*|\\.", re.DOTALL)
+STRINGS = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|""" + COMMENTS.pattern, re.DOTALL)
+
+
+def joined_lines(text: str) -> list[str]:
+    """``text`` with each backslash-newline removed, for FALLBACK_LABEL.
+
+    That joins two lines into one command as bash does outside comments and single
+    quotes; a backslash before another character escapes it, so ``\\\\`` before a line
+    break joins nothing. A quote is left open somewhere, so there are three
+    readings: one that knows no comments, one that leaves each comment as it is
+    but takes a ``#`` in a string for one, and one that reads the strings first and
+    may take the text between two strings for one.
+    """
+
+    def join(part: str) -> str:
+        return ESCAPE.sub(lambda match: "" if match[1] else match[0], part)
+
+    return [join(text)] + [
+        pattern.sub(
+            lambda match: match[0] if match[0][0] in "'#" else join(match[0]), text
+        )
+        for pattern in (COMMENTS, STRINGS)
+    ]
 
 
 def plain_text(command: str) -> str | None:
@@ -870,11 +887,8 @@ def decide(
         except ValueError:
             # The text as written too: a join may glue a word that ends in a
             # backslash to the call on the next line.
-            joined = [
-                escape.sub(lambda match: "" if match[1] else match[0], text)
-                for escape in ESCAPES
-            ]
-            if any(FALLBACK_LABEL.search(option) for option in (text, *joined)):
+            texts = [text, *joined_lines(text)]
+            if any(FALLBACK_LABEL.search(option) for option in texts):
                 return LABEL_FORM_REASON
         try:
             calls += gh_invocations(text, backticks=True)
@@ -951,6 +965,27 @@ CASES = [
     # But not a comment and the line after it.
     ("# note\\\ngh issue edit 3 --add-label approved\necho 'x", False, True),
     ("# n\\\ngh issue edit 3 \\\n  --add-label approved\necho 'x", False, True),
+    # Nor is a ``#`` in a string a comment: the line after it still joins.
+    (
+        "# n\\\ngh issue edit 3 --title \"fix #3\" \\\n --add-label approved\necho 'x",
+        False,
+        True,
+    ),
+    (
+        "# n\\\ngh issue edit 3 --title 'fix #3' \\\n --add-label approved\necho 'x",
+        False,
+        True,
+    ),
+    (
+        "# n\\\ngh issue edit 3 --title \"a #b \\\nc\" --add-label approved\necho 'x",
+        False,
+        True,
+    ),
+    (
+        "# n\\\ngh issue create --title t --body \"See #5\" \\\n -l approved\necho 'x",
+        False,
+        True,
+    ),
     ("gh issue create --title t --label bug,low-priority", True, True),
     ("gh api repos/o/r/issues -f title=t -f body=b", True, True),
     # gh sends the endpoint without its ``#`` fragment.
