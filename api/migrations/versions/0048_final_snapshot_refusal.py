@@ -1,22 +1,11 @@
 """server: record that the assigned Worker refused a stop's final snapshot
 
-Issue #4054 (part of #3697, owner decision on #3701): a stop whose final
-snapshot the Worker refuses ``BUSY`` or ``UNAVAILABLE`` is to keep its Worker
-until the snapshot succeeds or an operator releases it. Nothing on the row
-told such a hold from a final snapshot still in flight, so neither a client nor
-the release could know why the server is held.
+``final_snapshot_refusal`` is why the assigned Worker refused a stop's final snapshot,
+``busy`` or ``unavailable``. The server keeps its Worker until the snapshot succeeds or
+an operator releases it, and this column is what tells such a hold from a snapshot
+still in progress.
 
-``final_snapshot_refusal`` is the refusal: ``busy`` or ``unavailable``. It is
-written only while the row is ``desired_state=stopped`` and still assigned to
-the Worker that answered, set to NULL again by a later answer that is not a
-refusal, and set to NULL with the assignment by every release. Its CHECK
-(``ck_server_final_snapshot_refusal``, pinned on the model) admits the two
-refusals.
-
-No backfill: no stop was held by a refusal before the column, so every row
-reads NULL.
-
-Downgrade drops the column, its CHECK with it.
+Existing rows read NULL: no stop was held by a refusal before this column.
 
 Revision ID: 0048_final_snapshot_refusal
 Revises: 0047_server_awaiting_hydrate

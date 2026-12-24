@@ -1,15 +1,9 @@
 """resource packs: resource_packs + server_resource_pack_assignments tables
 
-Adds two tables for global resource pack management (issue #1175):
-
-``resource_packs``: global resource pack metadata (one row per uploaded pack).
-``uploaded_by`` is a plain UUID (no FK) so the row survives the actor's
-deletion.
-
-``server_resource_pack_assignments``: per-server assignment linking a server
-to a resource pack (at most one assignment per server, ``server_id`` is PK).
-``server_id`` FKs ``server`` (``ON DELETE CASCADE``); ``resource_pack_id``
-FKs ``resource_packs``. ``assigned_by`` is a plain UUID (no FK).
+Adds ``resource_packs``, the metadata of each uploaded pack, and
+``server_resource_pack_assignments``, which gives a server at most one pack
+(``server_id`` is the primary key) and goes with the server. ``uploaded_by`` and
+``assigned_by`` have no foreign key, so a row survives the user's deletion.
 
 Revision ID: 0018_resource_packs
 Revises: 0017_game_session
