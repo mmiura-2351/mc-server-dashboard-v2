@@ -35,7 +35,10 @@ Classification of each required dependency:
   set, and Modrinth has a version compatible with the server's loader, MC
   version, and the required range (``will_import``), which apply installs.
 * ``unresolvable`` -- the id is missing and Modrinth has nothing compatible, or the
-  project it has is installed and its jar does not provide the id.
+  project it has is installed and its jar does not provide the id, or each range has
+  a version but no version is in all of them. When only some of the ranges cannot be
+  met, they are an entry of their own, beside the one for the rest if the rest needs
+  a fix.
 * ``depth_exceeded`` -- the dep sits at :data:`MAX_RESOLUTION_DEPTH` in the
   transitive walk and nothing installed satisfies it. It is reported rather than walked.
 
@@ -719,30 +722,47 @@ def _unmet_needs(
     range_loader: str,
     project: CatalogProject | None = None,
 ) -> list[_Need]:
-    """The ``needs`` that no installed plugin meets, not even once it is enabled.
+    """The ``needs`` to act on: those :func:`_not_provided`.
 
-    A need no copy is there for is unmet. When there is a copy for each, a range is
-    read only where the copies are enabled for every enabled requirer, and only the
-    range of an enabled requirer, if there is one: a plugin that is not loaded does
-    not decide the version of one that is.
+    None when there is a copy for each and an enabled requirer has only disabled
+    ones: one of those is enabled first.
     """
 
     def has(need: _Need, *, enabled: bool) -> bool:
         return _has_dep(installed.to(need), dep, project, enabled=enabled)
 
-    absent = [need for need in needs if not has(need, enabled=False)]
-    if absent or dep.is_catalog_edge:
-        return absent
-    deciding = [need for need in needs if need.enabled]
-    if not all(has(need, enabled=True) for need in deciding):
+    if all(has(need, enabled=False) for need in needs) and not all(
+        has(need, enabled=True) for need in needs if need.enabled
+    ):
         return []
-    return [
-        need
-        for need in deciding or needs
-        if not installed.to(need).satisfies(
-            dep.identifier, need.version_range, range_loader
-        )
-    ]
+    return _not_provided(dep, needs, installed, range_loader, project)
+
+
+def _not_provided(
+    dep: _FrontierDep,
+    needs: list[_Need],
+    installed: _Installed,
+    range_loader: str,
+    project: CatalogProject | None = None,
+) -> list[_Need]:
+    """The ``needs`` that no installed plugin meets, not even once it is enabled.
+
+    A need no copy is there for is one. Where there is a copy, only the range of an
+    enabled requirer is read, if there is one: a plugin that is not loaded does not
+    decide the version of one that is.
+    """
+
+    any_enabled = any(need.enabled for need in needs)
+
+    def is_met(need: _Need) -> bool:
+        provided = installed.to(need)
+        if not _has_dep(provided, dep, project, enabled=False):
+            return False
+        if dep.is_catalog_edge or (any_enabled and not need.enabled):
+            return True
+        return provided.satisfies(dep.identifier, need.version_range, range_loader)
+
+    return [need for need in needs if not is_met(need)]
 
 
 def _ranges(needs: list[_Need]) -> list[str]:
@@ -832,8 +852,8 @@ class _Missing:
     """What a version must be in to stand in for ``copies``: the ranges that no
     other installed plugin meets."""
     left_out: list[str]
-    """The ranges no version of the project is in, which ``needs`` lacks. One of
-    them does not hold back what the other requirers need."""
+    """The ranges that cannot be met, which ``needs`` lacks. One of them does not
+    hold back what the other requirers need."""
 
 
 def _to_move(
@@ -1044,41 +1064,53 @@ async def resolve_closure(
                     )
                     continue
                 copies = _copies_of_project(plugins, dep, found.project)
+            # A range that nothing can meet does not hold back what the rest needs.
             left_out: list[str] = []
-            if found is not None:
-                left_out = [
+            to_move: list[ServerPlugin] = []
+            while not_offered := [
+                text
+                for text in _ranges(unmet)
+                if found is None or found.pick([text], range_loader) is None
+            ]:
+                impossible = [
                     text
-                    for text in _ranges(unmet)
-                    if found.pick([text], range_loader) is None
-                ]
-            if left_out:
-                every = _Missing(dep, dep_needs, unmet, found, copies, [], [])
-                if to_move := _to_move(every, plugins, plugins, range_loader):
-                    dep = replace(dep, version_range=_joined(_ranges(unmet)))
-                    level.append(
-                        dep.entry("needs_server_side", client_providers=_names(to_move))
+                    for text in not_offered
+                    if not installed.everywhere.satisfies(
+                        dep.identifier, text, range_loader
                     )
-                    continue
-                rest = [
+                ]
+                if not impossible:
+                    # A ``client`` plugin is in each: does moving one meet the rest?
+                    rest = _Missing(dep, dep_needs, unmet, found, copies, [], [])
+                    to_move = _to_move(rest, plugins, plugins, range_loader)
+                    if to_move:
+                        break
+                dropped = impossible or not_offered
+                left_out = sorted({*left_out, *dropped})
+                dep_needs = [
                     need
                     for need in dep_needs
-                    if need not in unmet or need.version_range not in left_out
+                    if need not in unmet or need.version_range not in dropped
                 ]
-                # A disabled requirer decides only where no enabled one does.
-                if any(need.enabled for need in unmet):
-                    rest = [need for need in rest if need.enabled]
-                unmet = _unmet_needs(dep, rest, installed, range_loader)
-                if not unmet:
-                    entry = _installed_entry(dep, rest, installed)
+                unmet = _unmet_needs(dep, dep_needs, installed, range_loader)
+            if to_move or not unmet:
+                if to_move:
+                    moved = replace(dep, version_range=_joined(_ranges(unmet)))
+                    names = _names(to_move)
+                    level.append(
+                        moved.entry("needs_server_side", client_providers=names)
+                    )
+                else:
+                    entry = _installed_entry(dep, dep_needs, installed)
                     if entry.status == "needs_enable":
                         level.append(entry)
+                if left_out:
                     dep = replace(dep, version_range=_joined(left_out))
                     level.append(dep.entry("unresolvable"))
-                    continue
-                dep_needs = rest
+                continue
             others = [plugin for plugin in plugins if plugin not in copies]
             ranges = _ranges(
-                _unmet_needs(dep, dep_needs, _Installed.of(others), range_loader)
+                _not_provided(dep, dep_needs, _Installed.of(others), range_loader)
                 if copies
                 else unmet
             )

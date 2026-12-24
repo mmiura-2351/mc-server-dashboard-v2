@@ -1673,6 +1673,128 @@ class TestResolveCatalogDeps:
         ]
         assert ([p.mod_identifier for p in installed], failed) == (["fabric-api"], [])
 
+    @pytest.mark.parametrize("on_modrinth", [True, False])
+    async def test_a_range_nothing_meets_does_not_hold_back_a_move(
+        self, on_modrinth: bool
+    ) -> None:
+        server = _server()
+        srv = _plugin(
+            server_id=server.id,
+            mod_identifier="srv",
+            dependencies=[_dep("lib", version_range=">=3.0.0")],
+        )
+        cli = replace(
+            _plugin(
+                server_id=server.id,
+                mod_identifier="cli",
+                dependencies=[_dep("lib", version_range="<2.0.0")],
+            ),
+            side="client",
+        )
+        lib = replace(
+            _plugin(server_id=server.id, mod_identifier="lib", version="3.0.0"),
+            side="client",
+        )
+        catalog = FakeCatalogProvider()
+        if on_modrinth:
+            catalog.seed_project(
+                _project(project_id="LIB", slug="lib"),
+                versions=[_version(version_number="3.0.0")],
+            )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[srv, cli, lib],
+            catalog=catalog,
+        )
+
+        assert [
+            (e.status, e.required_range, e.client_providers) for e in plan.entries
+        ] == [
+            ("needs_server_side", ">=3.0.0", ("lib",)),
+            ("unresolvable", "<2.0.0", ()),
+        ]
+
+    async def test_a_disabled_provider_does_not_hide_the_range_a_copy_is_outside(
+        self,
+    ) -> None:
+        server = _server()
+        app = _plugin(
+            server_id=server.id,
+            mod_identifier="app",
+            dependencies=[_dep("lib", version_range="<3.0.0")],
+        )
+        lib = _plugin(server_id=server.id, mod_identifier="lib", version="3.0.0")
+        bundle = _plugin(
+            server_id=server.id,
+            mod_identifier="bundle",
+            version="3.5.0",
+            provides=["lib"],
+            enabled=False,
+        )
+        catalog = FakeCatalogProvider()
+        catalog.seed_project(
+            _project(project_id="LIB", slug="lib"),
+            versions=[_version(version_number="2.0.0")],
+        )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[app, lib, bundle],
+            catalog=catalog,
+        )
+
+        assert [
+            (e.status, e.required_range, e.out_of_range_providers) for e in plan.entries
+        ] == [("needs_other_version", "<3.0.0", ("lib",))]
+
+    async def test_an_import_meets_a_requirer_that_has_only_an_out_of_range_provider(
+        self,
+    ) -> None:
+        # Only a client plugin provides lib: out of range for cli, absent for srv.
+        server = _server()
+        bundle = replace(
+            _plugin(
+                server_id=server.id,
+                mod_identifier="bundle",
+                version="2.5.0",
+                provides=["lib"],
+            ),
+            side="client",
+        )
+        cli = replace(
+            _plugin(
+                server_id=server.id,
+                mod_identifier="cli",
+                dependencies=[_dep("lib", version_range="<2.0.0")],
+            ),
+            side="client",
+        )
+        srv = _plugin(
+            server_id=server.id, mod_identifier="srv", dependencies=[_dep("lib")]
+        )
+        catalog = FakeCatalogProvider()
+        catalog.seed_project(
+            _project(project_id="LIB", slug="lib"),
+            versions=[
+                _version(version_id=f"LIB-{number}", version_number=number)
+                for number in ("1.0.0", "3.0.0")
+            ],
+        )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[bundle, cli, srv],
+            catalog=catalog,
+        )
+
+        [entry] = plan.entries
+        assert entry.will_import is not None
+        assert entry.will_import.version_number == "1.0.0"
+
     async def test_a_dependency_that_names_its_project_is_judged_by_version_too(
         self,
     ) -> None:
