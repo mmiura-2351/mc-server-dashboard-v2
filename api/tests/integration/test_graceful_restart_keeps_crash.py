@@ -232,9 +232,10 @@ async def _observed(
 def test_graceful_api_restart_keeps_a_crashed_server_crashed(
     grpc_ports: list[int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A teardown cut short by the shutdown's budget moves no stamp. The release then
-    # still waits a full grace, from the start of the next process's listener. Here
-    # the teardown's own write is checked, so a slow one is waited for.
+    # A teardown cut short by the shutdown's budget moves no stamp. While the Worker
+    # is away, the release then still waits a full grace, from the start of the next
+    # process's listener. Here the teardown's own write is checked, so a slow one is
+    # waited for.
     monkeypatch.setattr(grpc_server, "_TEARDOWN_DRAIN_SECONDS", 30.0)
     worker = uuid.uuid4()
     held, stopping, control = asyncio.run(_seed(worker))
