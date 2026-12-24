@@ -2168,7 +2168,11 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   under is still current, and the single-flight mutex is scoped to one epoch.
   This is what the webui's JS guarantees: a stale response's access token is
   never adopted, a stale rejection never logs the newer session out, and a
-  stale 401 is never retried as the newer user. The httpOnly refresh cookie a
+  stale 401 is never retried as the newer user. The refresh cookie is shared by
+  every tab, so a refresh may answer for another user, who has signed in in
+  another tab since. The token's `sub` claim says so: the tab does not adopt
+  the token or send the request again, and ends its own session as a logout
+  does, without ending the other user's (#5588). The httpOnly refresh cookie a
   late response sets is applied by the browser and is outside the webui's
   control; the API makes it harmless instead: logout revokes the session's whole
   rotation chain, so a successor delivered after logout is already dead and the
