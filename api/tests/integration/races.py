@@ -23,8 +23,18 @@ from typing import Any
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
+from mc_server_dashboard_api.fleet.adapters.real_time_events import (
+    InProcessRealTimeEvents,
+)
+from mc_server_dashboard_api.servers.adapters.unit_of_work import SqlAlchemyUnitOfWork
+from mc_server_dashboard_api.servers.domain.value_objects import ServerId
 from tests.integration.migrate import downgrade_base, upgrade_head
 
 # Upper bound on how long a transaction may take to reach its pause point, or a
@@ -94,3 +104,34 @@ async def await_settled(
         if asyncio.get_running_loop().time() > deadline:
             pytest.fail("competitor neither committed nor blocked on a lock")
         await asyncio.sleep(0.02)
+
+
+class ServerDeletePidUnitOfWork(SqlAlchemyUnitOfWork):
+    """Servers unit of work reporting the backend pid ``DeleteServer`` deletes on.
+
+    ``DeleteServer`` enters its unit of work several times, and each entry may get
+    another pooled connection. So the pid is read right before the server's DELETE,
+    on the session that runs it.
+    """
+
+    def __init__(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        pid: asyncio.Future[int],
+    ) -> None:
+        super().__init__(session_factory, InProcessRealTimeEvents())
+        self._pid = pid
+
+    async def __aenter__(self) -> ServerDeletePidUnitOfWork:
+        await super().__aenter__()
+        session = self._session
+        assert session is not None
+        delete = self.servers.delete
+
+        async def reporting(server_id: ServerId) -> None:
+            result = await session.execute(text("SELECT pg_backend_pid()"))
+            self._pid.set_result(result.scalar_one())
+            await delete(server_id)
+
+        setattr(self.servers, "delete", reporting)
+        return self
