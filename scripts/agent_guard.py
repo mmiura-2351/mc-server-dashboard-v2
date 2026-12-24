@@ -245,8 +245,13 @@ FALLBACK_LABEL = re.compile(
 # A backslash and the character after it. FALLBACK_LABEL also searches a command
 # with each backslash-newline removed, which joins two lines into one command as
 # bash does outside comments and single quotes; a backslash before another
-# character escapes it, so ``\\`` before a line break joins nothing.
-ESCAPE = re.compile(r"\\(?:(\n)|.)")
+# character escapes it, so ``\\`` before a line break joins nothing. The second
+# pattern takes a comment whole, so its last backslash joins nothing either. It
+# knows no quotes, so it may take a ``#`` in a string for a comment: both serve.
+ESCAPES = [
+    re.compile(r"\\(?:(\n)|.)"),
+    re.compile(r"(?<![^\s;&|()])#[^\n]*|\\(?:(\n)|.)"),
+]
 
 
 def plain_text(command: str) -> str | None:
@@ -863,10 +868,13 @@ def decide(
         try:
             calls += gh_invocations(text, backticks=False)
         except ValueError:
-            joined = ESCAPE.sub(lambda escape: "" if escape[1] else escape[0], text)
-            # Both texts: bash does not continue a comment, and the join glues
-            # one that ends in a backslash to the call on the next line.
-            if FALLBACK_LABEL.search(text) or FALLBACK_LABEL.search(joined):
+            # The text as written too: a join may glue a word that ends in a
+            # backslash to the call on the next line.
+            joined = [
+                escape.sub(lambda match: "" if match[1] else match[0], text)
+                for escape in ESCAPES
+            ]
+            if any(FALLBACK_LABEL.search(option) for option in (text, *joined)):
                 return LABEL_FORM_REASON
         try:
             calls += gh_invocations(text, backticks=True)
@@ -946,6 +954,7 @@ CASES = [
     ("gh \\\n  issue create -t \\\n  x -b \\\n  y -l\\\napproved\necho 'x", False, True),
     # But not a comment and the line after it.
     ("# note\\\ngh issue edit 3 --add-label approved\necho 'x", False, True),
+    ("# n\\\ngh issue edit 3 \\\n  --add-label approved\necho 'x", False, True),
     ("gh issue create --title t --label bug,low-priority", True, True),
     ("gh api repos/o/r/issues -f title=t -f body=b", True, True),
     # gh sends the endpoint without its ``#`` fragment.
