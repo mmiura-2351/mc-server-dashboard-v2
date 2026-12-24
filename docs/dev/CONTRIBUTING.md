@@ -101,6 +101,8 @@ This points `core.hooksPath` at the checked-in `.githooks/`:
 - **post-checkout** keeps the root checkout on `main` (the worktree model,
   Section 3). It stays silent in worktrees; overrides and edge cases are in
   [`AGENTS.md`](AGENTS.md).
+- **pre-rebase** tells post-checkout that a rebase of the root checkout is
+  starting, so that it leaves the rebase alone. It never refuses a rebase.
 
 A fresh worktree also needs its dependencies installed once — each worktree
 keeps its own `webui/node_modules` and `api/.venv`, so a newly created one

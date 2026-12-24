@@ -32,7 +32,10 @@ rebuild ships.
     done, or subsequent checkouts in the same shell are also permitted.
   - **In-progress `git rebase` / `bisect` / `cherry-pick` / `merge`** — the
     hook exits silently (these invoke `post-checkout` internally; restoring
-    mid-operation would corrupt them).
+    mid-operation would corrupt them). It knows a rebase's own first checkout
+    from the `pre-rebase` hook, which `--no-verify` skips: a
+    `git rebase --apply --no-verify` in the root then has `main` restored under
+    it. `--no-verify` is forbidden on this host anyway.
 - A deploy of a release (`make update REF=vX.Y.Z`) moves the root's local
   `main` to the release's commit with `git checkout -B main <commit>`, so it
   can sit behind origin/main, and so does a branch started from it. The root

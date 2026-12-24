@@ -1,8 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
+import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
 import { type Can, useCan } from "../permissions/useCan.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { dashboardPath } from "../routes.ts";
@@ -36,13 +38,37 @@ const TAB_LABEL: Record<Tab, TranslationKey> = {
 
 export function CommunitySettingsPage() {
   const { cid } = useParams();
+  const { communities } = useActiveCommunity();
+  // The community this page just deleted. The delete takes it out of the list a
+  // moment before its navigation renders, and the page stays as it is until then.
+  const [deletedId, setDeletedId] = useState<string | null>(null);
   if (cid === undefined) {
     return null;
   }
-  return <Loaded communityId={cid} />;
+  // As on the dashboard, a community not in the caller's list is not found. A
+  // deleted one may still be cached, so its own query does not say.
+  if (
+    communities !== undefined &&
+    !communities.some((c) => c.id === cid) &&
+    cid !== deletedId
+  ) {
+    return (
+      <div className="empty">
+        <div className="big">{t("community.notFound.title")}</div>
+        <p className="sub">{t("community.notFound.body")}</p>
+      </div>
+    );
+  }
+  return <Loaded communityId={cid} onDeleted={() => setDeletedId(cid)} />;
 }
 
-function Loaded({ communityId }: { communityId: string }) {
+function Loaded({
+  communityId,
+  onDeleted,
+}: {
+  communityId: string;
+  onDeleted: () => void;
+}) {
   const can = useCan();
   // Active tab lives in the URL hash so Back walks the tab history; #members is
   // the default and keeps a clean URL.
@@ -113,6 +139,7 @@ function Loaded({ communityId }: { communityId: string }) {
           communityId={communityId}
           community={community}
           can={can}
+          onDeleted={onDeleted}
         />
       </div>
     </>
@@ -124,11 +151,13 @@ function TabContent({
   communityId,
   community,
   can,
+  onDeleted,
 }: {
   tab: Tab;
   communityId: string;
   community: { id: string; name: string };
   can: Can;
+  onDeleted: () => void;
 }) {
   switch (tab) {
     case "members":
@@ -158,6 +187,12 @@ function TabContent({
     case "audit":
       return <CommunityAuditTab communityId={communityId} can={can} />;
     case "general":
-      return <CommunityGeneralTab community={community} can={can} />;
+      return (
+        <CommunityGeneralTab
+          community={community}
+          can={can}
+          onDeleted={onDeleted}
+        />
+      );
   }
 }

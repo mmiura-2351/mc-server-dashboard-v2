@@ -1150,6 +1150,41 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("names an installed copy at a version outside the range", async () => {
+    mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+    mockApi.post.mockResolvedValue({
+      entries: [
+        {
+          dep_identifier: "fabric-api",
+          kind: "manifest",
+          required_range: ">=0.90.0",
+          status: "needs_other_version",
+          will_import: null,
+          depth: 0,
+          required_by: null,
+          blocked: false,
+          conflicting: false,
+          disabled_providers: [],
+          client_providers: [],
+          out_of_range_providers: ["Fabric API"],
+        },
+      ],
+      validation: EMPTY_VALIDATION,
+    });
+    renderTab();
+
+    fireEvent.click(await screen.findByText("Resolve dependencies"));
+
+    expect(
+      await screen.findByText(
+        "Fabric API — fabric-api must be >=0.90.0. Update or replace it in the list.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(t("plugins.resolve.nothing")),
+    ).not.toBeInTheDocument();
+  });
+
   it("labels each row of an id the plan holds in both kinds (#5019)", async () => {
     // A jar declares project P7dR8mSH's id as a manifest dependency, which
     // no Modrinth version meets, and another plugin's catalog dependency on
@@ -1201,7 +1236,7 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "P7dR8mSH (JAR dependency) — no compatible Modrinth version found.",
+        "P7dR8mSH (JAR dependency) — no Modrinth version can be installed to meet it.",
       ),
     ).toBeInTheDocument();
   });
