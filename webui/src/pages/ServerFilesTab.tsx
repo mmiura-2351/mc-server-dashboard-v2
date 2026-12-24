@@ -12,6 +12,7 @@
  */
 
 import {
+  type QueryClient,
   useIsMutating,
   useMutation,
   useQuery,
@@ -596,7 +597,7 @@ export function ServerFilesTab({
   const listKey = ["files", "list", communityId, server.id, dir];
   const listing = useQuery({
     queryKey: listKey,
-    enabled: canRead,
+    enabled: canRead && !held,
     queryFn: ({ signal }) =>
       api.get(
         `${filesBase(communityId, server.id)}?path=${encodeURIComponent(dir)}&list=true` as never,
@@ -634,23 +635,77 @@ export function ServerFilesTab({
   //
   // A stop holds its Worker until the final snapshot replaces the stored copy,
   // which until then is the one from before the run. So a held server counts as
-  // serving neither, and the read waits for the release.
+  // serving neither, no file or folder is read, and the read waits for the
+  // release.
   const running =
     server.desired_state === "running" &&
     server.observed_state === "running" &&
     server.assigned_worker_id !== null;
   const copy = running ? "live" : writeRefusal === null ? "stored" : null;
+  // When the current or last run began, as far as this tab saw it.
+  const liveSinceRef = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (copy === "live") liveSinceRef.current = Date.now();
+    if (copy === "stored") liveSinceRef.current = null;
+  }, [copy]);
+
+  // During a hold the tab shows only what it read during the run. The rest goes,
+  // and so does a read in flight, which may answer with the stored copy. The
+  // contents from before that are kept for a draft of one, until the release.
+  const heldContentsRef = useRef<Map<string, string | undefined> | null>(null);
+  useLayoutEffect(() => {
+    if (!held) return;
+    heldContentsRef.current ??= cachedContents(
+      queryClient,
+      communityId,
+      server.id,
+    );
+    const since = liveSinceRef.current ?? Number.POSITIVE_INFINITY;
+    for (const read of ["list", "content"]) {
+      const queryKey = ["files", read, communityId, server.id];
+      for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
+        if (query.state.dataUpdatedAt < since) query.reset();
+      }
+      queryClient.cancelQueries({ queryKey });
+    }
+  }, [held, queryClient, communityId, server.id]);
+
+  // Asks whether to discard the draft of `path`, once the file is read again,
+  // if its content is not the one in `before`.
+  const askIfChanged = useCallback(
+    (path: string, before: Map<string, string | undefined>) => {
+      const after = queryClient.getQueryState<FileContent>(
+        fileContentKey(communityId, server.id, path),
+      );
+      const unchanged =
+        after?.status === "success" &&
+        after.data?.content_base64 === before.get(path);
+      // The user may have saved or left the file meanwhile.
+      const stillDrafted =
+        hasDraftRef.current && navRef.current.openFile === path;
+      if (unchanged || !stillDrafted) return;
+      pendingActionRef.current = { type: "reread", path };
+      setDiscardConfirmOpen(true);
+    },
+    [queryClient, communityId, server.id],
+  );
+
   const copyRef = useRef(copy);
   useEffect(() => {
     if (copyRef.current === copy) return;
     copyRef.current = copy;
     if (copy === null) return;
-    for (const read of ["list", "content"]) {
+    const reads = ["list", "content"].map((read) =>
       queryClient.invalidateQueries({
         queryKey: ["files", read, communityId, server.id],
-      });
-    }
-  }, [copy, queryClient, communityId, server.id]);
+      }),
+    );
+    const before = heldContentsRef.current;
+    heldContentsRef.current = null;
+    const { openFile } = navRef.current;
+    if (before === null || openFile === null || !hasDraftRef.current) return;
+    Promise.all(reads).then(() => askIfChanged(openFile, before));
+  }, [copy, queryClient, communityId, server.id, askIfChanged]);
 
   // A delete, rename or rollback the store stopped answering during may have
   // landed in part or in full: say so, fetch the listing again, and run
@@ -703,13 +758,7 @@ export function ServerFilesTab({
   // meanwhile, the tab then asks whether to discard the draft, as it does after
   // a delete that took the file.
   const startWrite = useCallback(() => {
-    const before = new Map(
-      queryClient
-        .getQueriesData<FileContent>({
-          queryKey: ["files", "content", communityId, serverId],
-        })
-        .map(([key, content]) => [String(key[4]), content?.content_base64]),
-    );
+    const before = cachedContents(queryClient, communityId, serverId);
     return async (written: (path: string) => boolean) => {
       const { openFile } = navRef.current;
       const drafted =
@@ -726,18 +775,9 @@ export function ServerFilesTab({
       if (drafted === null) return;
       const queryKey = fileContentKey(communityId, serverId, drafted);
       await queryClient.invalidateQueries({ queryKey });
-      const after = queryClient.getQueryState<FileContent>(queryKey);
-      const unchanged =
-        after?.status === "success" &&
-        after.data?.content_base64 === before.get(drafted);
-      // The user may have saved or left the file meanwhile.
-      const stillDrafted =
-        hasDraftRef.current && navRef.current.openFile === drafted;
-      if (unchanged || !stillDrafted) return;
-      pendingActionRef.current = { type: "reread", path: drafted };
-      setDiscardConfirmOpen(true);
+      askIfChanged(drafted, before);
     };
-  }, [queryClient, communityId, serverId]);
+  }, [queryClient, communityId, serverId, askIfChanged]);
 
   const progress = useUploadProgress();
   const [uploadPreparing, setUploadPreparing] = useState(false);
@@ -1589,7 +1629,9 @@ export function ServerFilesTab({
             </div>
           )}
           {listingState.kind === "pending" ? (
-            <p className="sub">{t("files.loading")}</p>
+            <p className="sub">
+              {t(held ? "files.heldRead" : "files.loading")}
+            </p>
           ) : /* Error only when there is nothing to show: a failed background
                refetch keeps `data`, so the cached listing keeps rendering. */
           listingState.kind === "error" ? (
@@ -2673,6 +2715,7 @@ function Viewer({
   const contentKey = fileContentKey(communityId, serverId, path);
   const content = useQuery({
     queryKey: contentKey,
+    enabled: !held,
     queryFn: ({ signal }) =>
       api.get(
         `${filesBase(communityId, serverId)}?path=${encodeURIComponent(path)}` as never,
@@ -2762,9 +2805,11 @@ function Viewer({
 
   // Whether a read has put the file's content in view. A rollback drops the
   // cached content, so the read after it is pending again: the head, and an
-  // open History drawer, stay through it.
+  // open History drawer, stay through it. While the server is held no read
+  // comes, so the head shows without one, and stays through the read at the
+  // release.
   const [shown, setShown] = useState(false);
-  if (contentState.kind === "data" && !shown) {
+  if ((contentState.kind === "data" || held) && !shown) {
     setShown(true);
   }
 
@@ -2953,7 +2998,7 @@ function Viewer({
             {t(fileTooLargePresentation(running).key)}
           </p>
         ) : (
-          <p className="sub">{t("files.loading")}</p>
+          <p className="sub">{t(held ? "files.heldRead" : "files.loading")}</p>
         )
       ) : isText ? (
         <>
@@ -2992,6 +3037,21 @@ function Viewer({
         </>
       )}
     </>
+  );
+}
+
+/** The cached contents (base64) of a server's files, by path. */
+function cachedContents(
+  queryClient: QueryClient,
+  communityId: string,
+  serverId: string,
+) {
+  return new Map(
+    queryClient
+      .getQueriesData<FileContent>({
+        queryKey: ["files", "content", communityId, serverId],
+      })
+      .map(([key, content]) => [String(key[4]), content?.content_base64]),
   );
 }
 
