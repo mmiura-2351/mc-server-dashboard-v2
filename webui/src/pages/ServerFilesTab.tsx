@@ -979,7 +979,11 @@ export function ServerFilesTab({
       // The listing's entries as the drop saw them. The ref follows every
       // render, so a background refetch during an await below could change them
       // before the overwrite check runs.
-      const listingEntries = listingDataRef.current?.entries ?? [];
+      const listingEntries = listingDataRef.current?.entries;
+      if (listingEntries === undefined) {
+        showToast(t("files.error.folderNotListed"), "error");
+        return;
+      }
 
       // Show the preparing line before the potentially slow reading of folders.
       setUploadPreparing(true);
@@ -1322,8 +1326,13 @@ export function ServerFilesTab({
   const pasteFilesRef = useRef(async () => {});
   pasteFilesRef.current = async () => {
     if (clipboard.length === 0) return;
+    // What a paste would replace is not known before the folder is listed.
+    if (listing.data === undefined) {
+      showToast(t("files.error.folderNotListed"), "error");
+      return;
+    }
     const existingNames = new Set(
-      (listing.data?.entries ?? [])
+      listing.data.entries
         .filter((e) => e.kind !== "directory")
         .map((e) => e.name),
     );

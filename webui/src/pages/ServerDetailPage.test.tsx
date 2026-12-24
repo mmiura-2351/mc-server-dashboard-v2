@@ -170,10 +170,12 @@ function LanguageKeyed({ children }: { children: ReactNode }) {
   return <Fragment key={language}>{children}</Fragment>;
 }
 
-function renderPage(path = `/communities/${CID}/servers/${SID}`) {
-  const queryClient = new QueryClient({
+function renderPage(
+  path = `/communities/${CID}/servers/${SID}`,
+  queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  }),
+) {
   const result = render(
     <MemoryDataRouter initialEntries={[path]}>
       <QueryClientProvider client={queryClient}>
@@ -4534,6 +4536,33 @@ describe("ServerDetailPage delete (typed confirm)", () => {
     await act(() => queryClient.cancelQueries({ queryKey: key }));
     await read(queryClient);
     expect(await screen.findByText("survival")).toBeInTheDocument();
+  });
+
+  it("does not show a gone server's cached copy on a later visit (#5567)", async () => {
+    const restoreWs = installMockWebSocket();
+    routeGet({});
+    const { queryClient, unmount } = renderPage();
+    await screen.findByText("survival");
+    act(() => MockWebSocket.last().open());
+
+    mockApi.get.mockRejectedValue(new ApiError(404, {}));
+    await read(queryClient);
+    // The API has not closed the socket yet.
+    act(() =>
+      MockWebSocket.last().message(
+        serverFrame("status", { state: "stopping" }),
+      ),
+    );
+    unmount();
+
+    mockApi.get.mockRejectedValue(new ApiError(500, {}));
+    renderPage(undefined, queryClient);
+    await read(queryClient);
+    expect(
+      screen.getByText(t("serverDetail.notFound.title")),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("survival")).toBeNull();
+    restoreWs();
   });
 
   it("hides the delete control without server:delete", async () => {
