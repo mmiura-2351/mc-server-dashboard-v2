@@ -13,7 +13,7 @@ import {
 } from "@testing-library/react";
 import { unzipSync } from "fflate";
 import type { ComponentProps } from "react";
-import { BrowserRouter, MemoryRouter, Route, Routes } from "react-router";
+import { Route, Routes } from "react-router";
 import {
   afterEach,
   beforeEach,
@@ -37,6 +37,7 @@ import { ja } from "../i18n/ja.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { createQueryClient } from "../queryClient.ts";
 import { installMockWebSocket, MockWebSocket } from "../test/mockWebSocket.ts";
+import { BrowserDataRouter, MemoryDataRouter } from "../test/routers.tsx";
 import { MAX_DIFF_EDIT_LENGTH } from "./fileDiff.ts";
 import { encodeUtf8Base64 } from "./fileText.ts";
 import { ServerDetailPage } from "./ServerDetailPage.tsx";
@@ -148,7 +149,7 @@ function renderPage(
   }),
 ) {
   const result = render(
-    <MemoryRouter initialEntries={[entry]}>
+    <MemoryDataRouter initialEntries={[entry]}>
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
           <Routes>
@@ -159,7 +160,7 @@ function renderPage(
           </Routes>
         </ToastProvider>
       </QueryClientProvider>
-    </MemoryRouter>,
+    </MemoryDataRouter>,
   );
   return { ...result, queryClient };
 }
@@ -177,7 +178,7 @@ function renderPageInBrowser(...searches: string[]) {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   render(
-    <BrowserRouter>
+    <BrowserDataRouter>
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
           <Routes>
@@ -188,7 +189,7 @@ function renderPageInBrowser(...searches: string[]) {
           </Routes>
         </ToastProvider>
       </QueryClientProvider>
-    </BrowserRouter>,
+    </BrowserDataRouter>,
   );
 }
 
@@ -226,7 +227,7 @@ function renderFilesTab(
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
-    <MemoryRouter initialEntries={[`/communities/${CID}/servers/${SID}`]}>
+    <MemoryDataRouter initialEntries={[`/communities/${CID}/servers/${SID}`]}>
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
           <ServerFilesTab
@@ -241,7 +242,7 @@ function renderFilesTab(
           />
         </ToastProvider>
       </QueryClientProvider>
-    </MemoryRouter>,
+    </MemoryDataRouter>,
   );
 }
 
@@ -4034,7 +4035,7 @@ describe("ServerFilesTab protected content flow", () => {
 
     const notice = await screen.findByRole("alert");
     expect(notice).toHaveTextContent(t("serverDetail.tab.plugins"));
-    const link = notice.querySelector("a[href='#plugins']");
+    const link = notice.querySelector("a[href$='#plugins']");
     expect(link).toBeInTheDocument();
     expect(link).toHaveTextContent(t("serverDetail.tab.plugins"));
   });
@@ -6287,6 +6288,47 @@ describe("ServerFilesTab navigation history", () => {
 });
 
 describe("ServerFilesTab unsaved changes guard", () => {
+  it.each<[string, () => unknown]>([
+    [
+      "a click on another tab",
+      () =>
+        fireEvent.click(
+          screen.getByRole("tab", { name: t("serverDetail.tab.console") }),
+        ),
+    ],
+    // Past the entry the file's opening pushed, to the Overview tab.
+    ["the browser's Back out of the tab", () => browserGo(-2)],
+  ])("asks before %s drops the draft (#5463)", async (_name, leave) => {
+    routeGet({
+      detail: server(),
+      list: listing([{ name: "a.txt", kind: "file" }]),
+      content: { path: "a.txt", content_base64: encodeUtf8Base64("old") },
+    });
+    renderPageInBrowser();
+    await openFiles();
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.change(editor, { target: { value: "DRAFT" } });
+
+    await leave();
+    await screen.findByText(t("files.unsaved.title"));
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    expect(screen.queryByText(t("files.unsaved.title"))).toBeNull();
+    expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue("DRAFT");
+
+    await leave();
+    await screen.findByText(t("files.unsaved.title"));
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.unsaved.discard") }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByLabelText(t("files.editorLabel"))).toBeNull(),
+    );
+    expect(
+      screen.getByRole("tab", { name: t("serverDetail.tab.files") }),
+    ).toHaveAttribute("aria-selected", "false");
+  });
+
   it("navigates on confirm and discards the draft", async () => {
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("path=world") && path.includes("list=")) {
@@ -6400,6 +6442,156 @@ describe("ServerFilesTab overwrite confirmation", () => {
     );
 
     await waitFor(() => expect(mockPostFormWithProgress).toHaveBeenCalled());
+  });
+
+  // Open readme.txt beside a.zip. The API stores "new" in it on an upload.
+  async function openReadme(stored = "new") {
+    let text = "old";
+    mockApi.get.mockImplementation((path: string) => {
+      if (!path.includes("/files?path=")) return Promise.resolve(server());
+      return Promise.resolve(
+        path.includes("list=")
+          ? listing([
+              { name: "readme.txt", kind: "file" },
+              { name: "a.zip", kind: "file" },
+            ])
+          : { path: "readme.txt", content_base64: encodeUtf8Base64(text) },
+      );
+    });
+    mockPostFormWithProgress.mockImplementation(async () => {
+      text = stored;
+    });
+    mockDownload.fetchFileBlob.mockResolvedValue(new Blob(["new"]));
+    const { queryClient } = renderPage();
+    await openFiles();
+    fireEvent.click(await screen.findByText(/readme\.txt/));
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    expect(editor).toHaveValue("old");
+    return { editor, queryClient };
+  }
+  const overwrite = async () => {
+    await screen.findByText(t("files.overwrite.title"));
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.overwrite.overwrite") }),
+    );
+  };
+  const menuItem = (row: string, item: keyof typeof en) => {
+    fireEvent.contextMenu(
+      screen.getByRole("checkbox", { name: row }).closest("li") as HTMLElement,
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: t(item) }));
+  };
+  const pickReadme = () => {
+    menuItem("readme.txt", "files.contextMenu.upload");
+    fireEvent.change(screen.getByLabelText(t("files.contextMenu.upload")), {
+      target: { files: [new File(["new"], "readme.txt")] },
+    });
+    return overwrite();
+  };
+
+  it.each<[string, () => unknown]>([
+    [
+      "a drop",
+      () => {
+        fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+          dataTransfer: {
+            files: [new File(["new"], "readme.txt")],
+            types: ["Files"],
+          },
+        });
+        return overwrite();
+      },
+    ],
+    ["the Upload picker", pickReadme],
+    [
+      "a paste",
+      () => {
+        menuItem("readme.txt", "files.contextMenu.copy");
+        menuItem("readme.txt", "files.contextMenu.paste");
+        return overwrite();
+      },
+    ],
+    ["Extract here", () => menuItem("a.zip", "files.contextMenu.extractHere")],
+  ])(
+    "reads the open file again after %s replaces it (#5460)",
+    async (_name, replace) => {
+      await openReadme();
+      await replace();
+
+      await waitFor(() =>
+        expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue(
+          "new",
+        ),
+      );
+    },
+  );
+
+  it("asks before it drops the draft of an open file an upload replaced (#5460)", async () => {
+    const { editor } = await openReadme();
+    fireEvent.change(editor, { target: { value: "DRAFT" } });
+    await pickReadme();
+
+    await screen.findByText(t("files.unsaved.title"));
+    expect(editor).toHaveValue("DRAFT");
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.unsaved.discard") }),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue("new"),
+    );
+  });
+
+  it("asks about the draft though the file was read again before the drop ended (#5460)", async () => {
+    const { editor, queryClient } = await openReadme();
+    fireEvent.change(editor, { target: { value: "DRAFT" } });
+    const upload = mockPostFormWithProgress.getMockImplementation();
+    let finish = () => {};
+    mockPostFormWithProgress
+      .mockImplementationOnce(async () => upload?.())
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      );
+    fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+      dataTransfer: {
+        files: [new File(["new"], "readme.txt"), new File(["b"], "b.txt")],
+        types: ["Files"],
+      },
+    });
+    await overwrite();
+    await waitFor(() =>
+      expect(mockPostFormWithProgress).toHaveBeenCalledTimes(2),
+    );
+    // As the page does when it becomes visible again.
+    await act(() => queryClient.invalidateQueries({ queryKey: ["files"] }));
+    expect(screen.queryByText(t("files.unsaved.title"))).toBeNull();
+    await act(async () => finish());
+
+    expect(
+      await screen.findByText(t("files.unsaved.title")),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the draft in the editor on Cancel when the new content is not text (#5460)", async () => {
+    const { editor } = await openReadme("\0binary");
+    fireEvent.change(editor, { target: { value: "DRAFT" } });
+    await pickReadme();
+    await screen.findByText(t("files.unsaved.title"));
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+
+    expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue("DRAFT");
+    mockApi.put.mockResolvedValue(undefined);
+    fireEvent.click(screen.getByRole("button", { name: t("files.save") }));
+    await waitFor(() =>
+      expect(mockApi.put).toHaveBeenCalledWith(
+        `${FILES_BASE}?path=readme.txt`,
+        {
+          body: JSON.stringify({ content_base64: encodeUtf8Base64("DRAFT") }),
+        },
+      ),
+    );
   });
 
   describe("drag-and-drop overwrite", () => {
@@ -6578,6 +6770,105 @@ describe("ServerFilesTab overwrite confirmation", () => {
         ).not.toBeInTheDocument(),
       );
       expect(mockPostFormWithProgress).not.toHaveBeenCalled();
+    });
+
+    // A drop of the folder `name`, which holds one file, and of `files`.
+    function folderDrop(name: string, files: File[] = []) {
+      const dt = new MockDataTransfer();
+      let read = false;
+      dt.addFile(new File([], ""), {
+        isFile: false,
+        isDirectory: true,
+        name,
+        createReader: () => ({
+          readEntries: (cb: (entries: unknown[]) => void) => {
+            const entries = read
+              ? []
+              : [
+                  {
+                    isFile: true,
+                    isDirectory: false,
+                    name: "inner.txt",
+                    file: (resolve: (f: File) => void) =>
+                      resolve(new File(["x"], "inner.txt")),
+                  },
+                ];
+            read = true;
+            cb(entries);
+          },
+        }),
+      });
+      for (const file of files) {
+        dt.addFile(file, { isFile: true, isDirectory: false, name: file.name });
+      }
+      return dt;
+    }
+    const dropOnTree = (dataTransfer: MockDataTransfer) =>
+      fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+        dataTransfer,
+      });
+
+    it.each<[string, () => MockDataTransfer, keyof typeof en]>([
+      [
+        "Cancel at an existing folder",
+        () => folderDrop("plugins"),
+        "common.cancel",
+      ],
+      [
+        "Skip at an existing folder",
+        () => folderDrop("plugins"),
+        "files.overwrite.skip",
+      ],
+      [
+        "Cancel at an existing file beside a new folder",
+        () => folderDrop("fresh", [new File(["x"], "readme.txt")]),
+        "common.cancel",
+      ],
+    ])("creates no folder on %s (#5464)", async (_name, drop, answer) => {
+      routeGet({
+        detail: server(),
+        list: listing([
+          { name: "plugins", kind: "directory" },
+          { name: "readme.txt", kind: "file" },
+        ]),
+      });
+      mockApi.post.mockResolvedValue(undefined);
+      renderPage();
+      await openFiles();
+      await screen.findByText(/readme\.txt/);
+
+      dropOnTree(drop());
+      await screen.findByText(t("files.overwrite.title"));
+      fireEvent.click(screen.getByRole("button", { name: t(answer) }));
+
+      await waitFor(() =>
+        expect(screen.queryByText(t("files.overwrite.title"))).toBeNull(),
+      );
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(mockApi.post).not.toHaveBeenCalled();
+      expect(mockPostFormWithProgress).not.toHaveBeenCalled();
+    });
+
+    it("lists a folder the drop created though its first upload is refused (#5464)", async () => {
+      let created = false;
+      mockApi.get.mockImplementation((path: string) =>
+        Promise.resolve(
+          path.includes("list=")
+            ? listing(created ? [{ name: "fresh", kind: "directory" }] : [])
+            : server(),
+        ),
+      );
+      mockApi.post.mockImplementation(async () => {
+        created = true;
+      });
+      mockPostFormWithProgress.mockRejectedValue(new ApiError(500, {}));
+      renderPage();
+      await openFiles();
+      await screen.findByText(t("files.empty"));
+
+      dropOnTree(folderDrop("fresh"));
+
+      expect(await screen.findByText(/fresh/)).toBeInTheDocument();
     });
 
     it("skips folder files when user clicks skip on folder overwrite", async () => {
@@ -6836,6 +7127,55 @@ describe("Copy/paste", () => {
       ),
     );
     expect(mockDownload.fetchFileBlob).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Moving to the server's top-level folder (#5462)", () => {
+  it.each<[string, () => void]>([
+    [
+      "Move to…",
+      () => {
+        fireEvent.contextMenu(
+          screen
+            .getByRole("checkbox", { name: "a.txt" })
+            .closest("li") as HTMLElement,
+        );
+        fireEvent.click(
+          screen.getByRole("menuitem", { name: t("files.contextMenu.moveTo") }),
+        );
+      },
+    ],
+    [
+      "Move selected",
+      () => {
+        fireEvent.click(screen.getByRole("checkbox", { name: "a.txt" }));
+        fireEvent.click(
+          screen.getByRole("button", { name: t("files.bulk.move") }),
+        );
+      },
+    ],
+  ])("takes / as the destination in %s, and says so", async (_name, open) => {
+    routeGet({
+      detail: server(),
+      list: listing([{ name: "a.txt", kind: "file" }]),
+    });
+    mockApi.post.mockResolvedValue(undefined);
+    renderPage(`/communities/${CID}/servers/${SID}?dir=sub#files`);
+    await screen.findByRole("checkbox", { name: "a.txt" });
+    open();
+
+    const input = screen.getByLabelText(t("files.bulk.move.destLabel"));
+    expect(input).toHaveAccessibleDescription(t("files.bulk.move.destHint"));
+    fireEvent.change(input, { target: { value: "/" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.bulk.move.confirm") }),
+    );
+
+    await waitFor(() =>
+      expect(mockApi.post).toHaveBeenCalledWith(`${FILES_BASE}/rename`, {
+        body: JSON.stringify({ from: "sub/a.txt", to: "a.txt" }),
+      }),
+    );
   });
 });
 
@@ -7245,6 +7585,183 @@ describe("ServerFilesTab directory downloads (minted grant, #2354)", () => {
       ),
     ).toBeInTheDocument();
     expect(clicks).toHaveLength(0);
+  });
+});
+
+describe("ServerFilesTab when the server's state changes (#5461)", () => {
+  // The API serves the stored copy at rest and the Worker's live one while the
+  // server runs, and the stop's final snapshot replaces the stored copy before
+  // the release.
+  it.each([
+    {
+      change: "a start",
+      from: {},
+      frames: [
+        { desired_state: "running", assigned_worker_id: "worker-a" },
+        { state: "starting" },
+        { state: "running" },
+      ],
+    },
+    {
+      change: "a stop",
+      from: {
+        desired_state: "running",
+        observed_state: "running",
+        assigned_worker_id: "worker-a",
+      },
+      frames: [
+        { desired_state: "stopped" },
+        { state: "stopping" },
+        { state: "stopped", assigned_worker_id: null },
+      ],
+    },
+    {
+      change: "a crashed server's intent turns to stopped",
+      from: { desired_state: "running", observed_state: "crashed" },
+      frames: [{ desired_state: "stopped" }],
+    },
+    {
+      change: "the release after a stop",
+      from: { assigned_worker_id: "worker-a" },
+      frames: [{ assigned_worker_id: null }],
+    },
+  ])(
+    "reads the listing and the open file again after $change",
+    async ({ from, frames }) => {
+      let after = false;
+      mockApi.get.mockImplementation((path: string) => {
+        if (!path.includes("/files?path="))
+          return Promise.resolve(server(from));
+        if (path.includes("list=")) {
+          return Promise.resolve(
+            listing([
+              { name: "a.txt", kind: "file" },
+              ...(after ? [{ name: "world", kind: "directory" as const }] : []),
+            ]),
+          );
+        }
+        return Promise.resolve({
+          path: "a.txt",
+          content_base64: encodeUtf8Base64(after ? "new" : "old"),
+        });
+      });
+      renderPage();
+      await openFiles();
+      fireEvent.click(await screen.findByText(/a\.txt/));
+      const editor = await screen.findByLabelText(t("files.editorLabel"));
+      expect(editor).toHaveValue("old");
+
+      after = true;
+      act(() => MockWebSocket.last().open());
+      for (const payload of frames) {
+        act(() =>
+          MockWebSocket.last().message(
+            JSON.stringify({ stream: "status", ts: "t", payload }),
+          ),
+        );
+      }
+
+      await waitFor(() => expect(editor).toHaveValue("new"));
+      expect(await screen.findByText(/world/)).toBeInTheDocument();
+    },
+  );
+
+  // Open a.txt on a running server. The API answers a read as `ReadFile` does,
+  // and counts the reads it refuses.
+  async function openOnRunningServer() {
+    const api = {
+      state: "running",
+      desired_state: "running",
+      assigned_worker_id: "worker-a" as string | null,
+      stored: "before the run",
+      live: "live",
+      reads: 0,
+      refused: 0,
+    };
+    mockApi.get.mockImplementation((path: string) => {
+      if (!path.includes("/files?path=")) {
+        return Promise.resolve(
+          server({
+            desired_state: "running",
+            observed_state: "running",
+            assigned_worker_id: "worker-a",
+          }),
+        );
+      }
+      const running =
+        api.desired_state === "running" &&
+        api.state === "running" &&
+        api.assigned_worker_id !== null;
+      const atRest =
+        api.desired_state === "stopped" &&
+        ["stopped", "unknown", "crashed"].includes(api.state);
+      api.reads++;
+      if (!running && !atRest) {
+        api.refused++;
+        return Promise.reject(
+          new ApiError(409, { reason: "server_unsettled" }),
+        );
+      }
+      return Promise.resolve(
+        path.includes("list=")
+          ? listing([{ name: "a.txt", kind: "file" }])
+          : {
+              path: "a.txt",
+              content_base64: encodeUtf8Base64(running ? api.live : api.stored),
+            },
+      );
+    });
+    renderPage();
+    await openFiles();
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    expect(editor).toHaveValue("live");
+    act(() => MockWebSocket.last().open());
+    api.reads = 0;
+    // One frame, and the render and the reads it starts.
+    const send = (payload: Partial<typeof api>) =>
+      act(async () => {
+        Object.assign(api, payload);
+        MockWebSocket.last().message(
+          JSON.stringify({ stream: "status", ts: "t", payload }),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      });
+    return { api, editor, send };
+  }
+
+  it("keeps the live text while a stop holds the server, and reads at the release", async () => {
+    const { api, editor, send } = await openOnRunningServer();
+
+    await send({ desired_state: "stopped" });
+    await send({ state: "stopping" });
+    await send({ state: "stopped" });
+    expect(api.reads).toBe(0);
+    expect(editor).toHaveValue("live");
+
+    api.stored = "after the run";
+    await send({ assigned_worker_id: null });
+    await waitFor(() => expect(editor).toHaveValue("after the run"));
+  });
+
+  it("sends no read that the API would refuse, and reads once it runs again", async () => {
+    const { api, editor, send } = await openOnRunningServer();
+
+    for (const state of [
+      "crashed",
+      "unknown",
+      "stopped",
+      "starting",
+      "restarting",
+    ]) {
+      await send({ state });
+    }
+    expect(api.refused).toBe(0);
+
+    api.live = "live again";
+    await send({ state: "running" });
+    await waitFor(() => expect(editor).toHaveValue("live again"));
+    expect(api.refused).toBe(0);
   });
 });
 

@@ -242,8 +242,9 @@ branches on exactly one contract:
 - A `507` with `reason: "insufficient_storage"` says the API's temporary
   directory filled (`ENOSPC`, or `EDQUOT` for a quota) while an upload's file
   part was spooled there, on any of the six multipart upload routes, or while a
-  server import decompressed its archive's members there, before the server is
-  created (issue #5056). It carries no other member. The API logs one WARNING
+  server import decompressed its archive's members there, or a creation from a
+  modpack its pack and the files it downloads, before the server is created
+  (issues #5056, #5459). It carries no other member. The API logs one WARNING
   line naming the errno and the directory. Freeing space is the remedy; the
   same request then succeeds. A full store is not answered so: it keeps the
   answers its routes give ([`STORAGE.md`](STORAGE.md) Section 3). Any other

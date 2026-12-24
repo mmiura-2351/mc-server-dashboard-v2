@@ -1,12 +1,14 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter } from "react-router";
+import { createBrowserRouter } from "react-router";
+import { RouterProvider } from "react-router/dom";
 import { App } from "./App.tsx";
 import { SessionProvider } from "./auth/SessionProvider.tsx";
 import { getLanguage, initLanguage, subscribeLanguage } from "./i18n/index.ts";
 import { ActiveCommunityProvider } from "./permissions/ActiveCommunityProvider.tsx";
 import { createQueryClient } from "./queryClient.ts";
+import { rootRoutes } from "./rootRoutes.ts";
 import "./styles/global.css";
 import "./styles/shell.css";
 
@@ -31,16 +33,22 @@ function LanguageRoot() {
   return <App key={language} />;
 }
 
+// A data router, for `useBlocker`: the Files tab holds a navigation that would
+// drop an unsaved draft. `App` declares the routes itself.
+const router = createBrowserRouter(
+  rootRoutes(
+    <SessionProvider>
+      <ActiveCommunityProvider>
+        <LanguageRoot />
+      </ActiveCommunityProvider>
+    </SessionProvider>,
+  ),
+);
+
 createRoot(rootElement).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <SessionProvider>
-          <ActiveCommunityProvider>
-            <LanguageRoot />
-          </ActiveCommunityProvider>
-        </SessionProvider>
-      </BrowserRouter>
+      <RouterProvider router={router} />
     </QueryClientProvider>
   </StrictMode>,
 );
