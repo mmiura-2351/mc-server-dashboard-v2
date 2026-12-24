@@ -10,9 +10,8 @@ import {
 } from "./api.ts";
 import { signIn } from "./ui.ts";
 
-// Owner removes a member in community settings (WEBUI_SPEC.md 6.10, issue
-// #1594). The dialog asks for no typed phrase, so Cancel is its guard: it keeps
-// the member.
+// Owner removes a member in community settings (WEBUI_SPEC.md 6.10). The dialog
+// asks for no typed phrase, so Cancel is its guard: it keeps the member.
 test("owner removes a member", async ({ page, request }) => {
   const owner = uniqueUser("rmowner");
   const member = uniqueUser("leaver");
@@ -42,7 +41,6 @@ test("owner removes a member", async ({ page, request }) => {
   await expect(row).toBeVisible();
   expect(await memberIds()).toContain(memberId);
 
-  // Confirming removes them.
   await openDialog.click();
   await dialog.getByRole("button", { name: "Remove member" }).click();
   await expect(row).toBeHidden();

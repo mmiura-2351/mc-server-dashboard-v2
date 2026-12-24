@@ -1,9 +1,8 @@
 /**
- * Benchmark: formatting utilities (issue #1122).
+ * Benchmark: the shared formatting helpers.
  *
- * Measures the shared formatting helpers used across pages. To add a new
- * format benchmark, add a test with an awaited bench().run() inside the
- * describe block.
+ * To add a format benchmark, add a test with an awaited bench().run() inside
+ * the describe block.
  */
 
 import { describe, test } from "vitest";

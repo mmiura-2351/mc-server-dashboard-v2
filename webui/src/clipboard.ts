@@ -1,4 +1,5 @@
-// Copy text to clipboard with an execCommand fallback for insecure contexts.
+// Copy text to the clipboard, with an execCommand fallback for insecure
+// contexts, where the browser has no `navigator.clipboard`.
 export function copyToClipboard(text: string): Promise<void> {
   if (navigator.clipboard?.writeText) {
     return navigator.clipboard.writeText(text);
