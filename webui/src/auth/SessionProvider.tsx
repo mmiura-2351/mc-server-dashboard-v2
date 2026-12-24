@@ -20,11 +20,8 @@ import {
 } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { setRefresher } from "../api/client.ts";
-import {
-  expiredLoginPath,
-  isLoggedOutState,
-  LOGGED_OUT_STATE,
-} from "../routes.ts";
+import { expiredLoginPath } from "../routes.ts";
+import { isTabLoggedOut, setTabLoggedOut } from "./loggedOutTab.ts";
 import {
   type LogoutReason,
   logout as logoutSession,
@@ -49,7 +46,15 @@ interface SessionContextValue {
 
 const SessionContext = createContext<SessionContextValue | null>(null);
 
-export function SessionProvider({ children }: { children: ReactNode }) {
+export function SessionProvider({
+  children,
+  newEntry = false,
+}: {
+  children: ReactNode;
+  /** Whether the page started on a history entry the app has not seen: a link
+   * opened afresh, and not a reload or a Back into the app. */
+  newEntry?: boolean;
+}) {
   const [status, setStatus] = useState<SessionStatus>("bootstrapping");
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -61,8 +66,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const location = useLocation();
   const locationRef = useRef(location);
   locationRef.current = location;
-  const [endedBy, setEndedBy] = useState<SessionContextValue["endedBy"]>(
-    isLoggedOutState(location.state) ? "logout" : null,
+  // A link opened afresh is the visitor's own, so a logout before it does not
+  // count.
+  const [endedBy, setEndedBy] = useState<SessionContextValue["endedBy"]>(() =>
+    !newEntry && isTabLoggedOut() ? "logout" : null,
   );
 
   // Reset to signed-out and send the user to /login. Used both for an explicit
@@ -80,11 +87,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       queryClient.clear();
       setStatus("signed-out");
       setEndedBy(reason ?? "logout");
-      if (reason === "expired") {
-        navigate(expiredLoginPath(locationRef.current));
-      } else {
-        navigate("/login", { state: LOGGED_OUT_STATE });
-      }
+      setTabLoggedOut(reason === undefined);
+      navigate(
+        reason === "expired" ? expiredLoginPath(locationRef.current) : "/login",
+      );
     },
     [navigate, queryClient],
   );
@@ -114,6 +120,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       .then((result) => {
         if (active && result !== "superseded" && epoch === getAuthEpoch()) {
           setStatus(result);
+          if (result === "signed-in") setTabLoggedOut(false);
         }
       });
     return () => {
@@ -130,6 +137,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     signInSession(accessToken);
     setStatus("signed-in");
     setEndedBy(null);
+    setTabLoggedOut(false);
   }, []);
 
   const logout = useCallback(async () => {
