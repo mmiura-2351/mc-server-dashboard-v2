@@ -1564,7 +1564,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   folder's row too (#5593). A paste or a drop asks before it replaces a file of
   that folder.
   While that folder's listing is loading or has failed, what it would replace is
-  not known, so it uploads nothing and says so (#5571).
+  not known, so it uploads nothing and says so (#5571). A paste, a drop and an
+  upload may run at once: each question is asked in turn, and its answer counts
+  only for the one that asked (#5574).
 - "Move to…" and the bulk move take the destination as a path from the
   server's top-level folder, with or without a leading `/`. A `/` alone is that
   folder, and both dialogs say so under the field (#5462). An item already in

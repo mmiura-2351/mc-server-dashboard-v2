@@ -739,16 +739,32 @@ export function ServerFilesTab({
   const progress = useUploadProgress();
   const [uploadPreparing, setUploadPreparing] = useState(false);
 
-  // The open overwrite prompt, with the resolver of the promise its caller
-  // awaits.
-  const [overwritePrompt, setOverwritePrompt] = useState<{
-    fileName: string;
-    showApplyAll: boolean;
-    resolve: (result: {
-      action: "overwrite" | "skip" | "cancel";
-      applyAll: boolean;
-    }) => void;
-  } | null>(null);
+  // The overwrite prompts not answered yet, the first one on screen. A paste, a
+  // drop and an upload can run at once, and each waits for its own answer.
+  const [overwritePrompts, setOverwritePrompts] = useState<OverwritePrompt[]>(
+    [],
+  );
+  const overwritePrompt = overwritePrompts[0] ?? null;
+  const overwritePromptId = useRef(0);
+  const askOverwrite = useCallback(
+    (fileName: string, showApplyAll = false) =>
+      new Promise<OverwriteAnswer>((resolve) => {
+        overwritePromptId.current += 1;
+        const prompt: OverwritePrompt = {
+          id: overwritePromptId.current,
+          fileName,
+          showApplyAll,
+          answer: (result) => {
+            setOverwritePrompts((prompts) =>
+              prompts.filter((p) => p !== prompt),
+            );
+            resolve(result);
+          },
+        };
+        setOverwritePrompts((prompts) => [...prompts, prompt]);
+      }),
+    [],
+  );
 
   // `dir` is the folder the file was chosen in, held through the overwrite
   // prompt, so a Back or Forward while it is open does not move the upload.
@@ -963,17 +979,7 @@ export function ServerFilesTab({
               : t("files.overwrite.multipleFolders", {
                   count: conflictingFolders.length,
                 });
-          const { action } = await new Promise<{
-            action: "overwrite" | "skip" | "cancel";
-            applyAll: boolean;
-          }>((resolve) => {
-            setOverwritePrompt({
-              fileName: folderName,
-              showApplyAll: false,
-              resolve,
-            });
-          });
-          setOverwritePrompt(null);
+          const { action } = await askOverwrite(folderName);
           await new Promise((r) => setTimeout(r, 0));
 
           if (action === "cancel") return;
@@ -1015,17 +1021,10 @@ export function ServerFilesTab({
           }
           if (!overwriteAll) {
             setUploadPreparing(false);
-            const { action, applyAll } = await new Promise<{
-              action: "overwrite" | "skip" | "cancel";
-              applyAll: boolean;
-            }>((resolve) => {
-              setOverwritePrompt({
-                fileName: file.name,
-                showApplyAll: hasMultipleConflicts,
-                resolve,
-              });
-            });
-            setOverwritePrompt(null);
+            const { action, applyAll } = await askOverwrite(
+              file.name,
+              hasMultipleConflicts,
+            );
             // Yield so React commits the dialog's dismissal.
             await new Promise((r) => setTimeout(r, 0));
 
@@ -1154,7 +1153,16 @@ export function ServerFilesTab({
       }
       if (uploaded > 0 || hasDirectories) refetchListRef.current();
     },
-    [dropEnabled, dir, communityId, serverId, showToast, progress, onWritten],
+    [
+      dropEnabled,
+      dir,
+      communityId,
+      serverId,
+      showToast,
+      progress,
+      onWritten,
+      askOverwrite,
+    ],
   );
 
   // A drop anywhere on the document, or a drag that ends, also resets the
@@ -1266,13 +1274,7 @@ export function ServerFilesTab({
     for (const srcPath of clipboard) {
       const name = srcPath.split("/").at(-1) ?? srcPath;
       if (existingNames.has(name)) {
-        const { action } = await new Promise<{
-          action: "overwrite" | "skip" | "cancel";
-          applyAll: boolean;
-        }>((resolve) => {
-          setOverwritePrompt({ fileName: name, showApplyAll: false, resolve });
-        });
-        setOverwritePrompt(null);
+        const { action } = await askOverwrite(name);
         if (action === "cancel") break; // what is pasted already stays
         if (action === "skip") continue;
       }
@@ -1638,17 +1640,7 @@ export function ServerFilesTab({
                   (e) => e.kind !== "directory" && e.name === fileName,
                 );
                 if (!exists) return true;
-                const { action } = await new Promise<{
-                  action: "overwrite" | "skip" | "cancel";
-                  applyAll: boolean;
-                }>((resolve) => {
-                  setOverwritePrompt({
-                    fileName,
-                    showApplyAll: false,
-                    resolve,
-                  });
-                });
-                setOverwritePrompt(null);
+                const { action } = await askOverwrite(fileName);
                 return action === "overwrite";
               }}
               onExtract={(file) => {
@@ -1802,21 +1794,34 @@ export function ServerFilesTab({
       />
       {overwritePrompt !== null && (
         <OverwriteConfirmDialog
+          key={overwritePrompt.id}
           fileName={overwritePrompt.fileName}
           showApplyAll={overwritePrompt.showApplyAll}
           onOverwrite={(applyAll) =>
-            overwritePrompt.resolve({ action: "overwrite", applyAll })
+            overwritePrompt.answer({ action: "overwrite", applyAll })
           }
           onSkip={(applyAll) =>
-            overwritePrompt.resolve({ action: "skip", applyAll })
+            overwritePrompt.answer({ action: "skip", applyAll })
           }
           onCancel={() =>
-            overwritePrompt.resolve({ action: "cancel", applyAll: false })
+            overwritePrompt.answer({ action: "cancel", applyAll: false })
           }
         />
       )}
     </section>
   );
+}
+
+interface OverwriteAnswer {
+  action: "overwrite" | "skip" | "cancel";
+  applyAll: boolean;
+}
+
+interface OverwritePrompt {
+  id: number;
+  fileName: string;
+  showApplyAll: boolean;
+  answer: (result: OverwriteAnswer) => void;
 }
 
 /** The state once `dialog` closes: a dialog opened since stays open. */
