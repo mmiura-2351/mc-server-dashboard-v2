@@ -1003,6 +1003,99 @@ describe("DashboardPage lifecycle toasts", () => {
   });
 });
 
+describe("DashboardPage when access to the servers is lost (#5510)", () => {
+  // The dashboard with its list and socket up. `read` reads the list again, as
+  // a window focus does.
+  async function renderLive() {
+    mockApi.get.mockResolvedValue([server()]);
+    const { queryClient } = renderPage();
+    await screen.findByText("survival");
+    act(() => MockWebSocket.last().open());
+    const read = () =>
+      act(() => queryClient.invalidateQueries({ queryKey: serversKey(CID) }));
+    return { read };
+  }
+  const refuse = (status = 403) =>
+    mockApi.get.mockRejectedValue(new ApiError(status, {}));
+
+  it.each([403, 404])(
+    "does not bring the list back on a failed read after a %i",
+    async (status) => {
+      const { read } = await renderLive();
+      refuse(status);
+      await read();
+      await waitFor(() => expect(screen.queryByText("survival")).toBeNull());
+
+      refuse(500);
+      await read();
+      expect(
+        await screen.findByText(t("dashboard.loadError")),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("survival")).toBeNull();
+    },
+  );
+
+  it("opens the socket again when the list still reads after a 4403 close", async () => {
+    await renderLive();
+    const lost = MockWebSocket.last();
+    act(() => lost.serverClose(4403));
+
+    await waitFor(() => expect(MockWebSocket.last()).not.toBe(lost));
+    expect(await screen.findByText("survival")).toBeInTheDocument();
+  });
+
+  it("does not bring the list back on a status frame after a 403", async () => {
+    const { read } = await renderLive();
+    refuse();
+    await read();
+    await screen.findByText(t("dashboard.noRead"));
+
+    await act(async () => {
+      MockWebSocket.last().message({
+        stream: "status",
+        ts: "t",
+        payload: { state: "stopped", detail: "" },
+        server_id: "s1",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    expect(screen.getByText(t("dashboard.noRead"))).toBeInTheDocument();
+    expect(screen.queryByText("survival")).toBeNull();
+  });
+
+  it.each<[string, () => void]>([
+    ["a 403 on the list", () => {}],
+    ["a 4403 close", () => MockWebSocket.last().serverClose(4403)],
+  ])(
+    "opens the socket again once the list reads after %s",
+    async (_name, lose) => {
+      const { read } = await renderLive();
+      refuse();
+      act(lose);
+      await read();
+      await screen.findByText(t("dashboard.noRead"));
+      const lost = MockWebSocket.last();
+
+      mockApi.get.mockResolvedValue([server()]);
+      await read();
+      await screen.findByText("survival");
+      expect(MockWebSocket.last()).not.toBe(lost);
+      act(() => {
+        MockWebSocket.last().open();
+        MockWebSocket.last().message({
+          stream: "status",
+          ts: "t",
+          payload: { state: "crashed", detail: "" },
+          server_id: "s1",
+        });
+      });
+      expect(
+        await screen.findByText(t("dashboard.state.crashed")),
+      ).toBeInTheDocument();
+    },
+  );
+});
+
 describe("DashboardPage live status", () => {
   it("patches a card's pill from a status event without a refetch", async () => {
     mockApi.get.mockResolvedValue([server({ observed_state: "stopped" })]);

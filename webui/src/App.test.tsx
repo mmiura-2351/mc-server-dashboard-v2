@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { useRef } from "react";
-import { useLocation, useNavigate } from "react-router";
+import { type InitialEntry, useLocation, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { logout, refreshForRetry } from "./auth/session.ts";
 import { clearAccessToken, getAuthEpoch } from "./auth/tokenStore.ts";
@@ -78,6 +78,18 @@ function BackButton() {
       test back
     </button>
   );
+}
+
+// Reports the current history entry and a way back from it.
+function HistoryProbe({
+  onRender,
+}: {
+  onRender: (entry: InitialEntry, goBack: () => void) => void;
+}) {
+  const entry = useLocation();
+  const navigate = useNavigate();
+  onRender(entry, () => navigate(-1));
+  return null;
 }
 
 // A probe that records every (communityId, communities) pair it observes
@@ -327,6 +339,47 @@ describe("App route guards", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: t("login.submit") }));
 
+    await screen.findByRole("heading", { name: t("page.dashboard") });
+    expect(screen.getByTestId("url").textContent).toBe("/communities/alpha");
+  });
+
+  it("lands on the default page after a logout, a reload and Back (#5522)", async () => {
+    signedInWith([
+      { id: "alpha", name: "Alpha" },
+      { id: "beta", name: "Beta" },
+    ]);
+    let login: InitialEntry = "/login";
+    let back = () => {};
+    const extras = (
+      <>
+        <LocationProbe />
+        <HistoryProbe
+          onRender={(entry, goBack) => {
+            login = entry;
+            back = goBack;
+          }}
+        />
+      </>
+    );
+    const { unmount } = renderApp({ path: "/communities/beta", extras });
+    await screen.findByRole("heading", { name: t("page.dashboard") });
+    await act(() => logout());
+    await screen.findByLabelText(t("auth.fieldUsername"));
+
+    // A reload keeps the history and its entries' state, and nothing else.
+    unmount();
+    fetchMock.mockResolvedValueOnce(new Response("", { status: 401 }));
+    renderApp({ history: ["/communities/beta", login], extras });
+    await screen.findByLabelText(t("auth.fieldUsername"));
+    await act(async () => back());
+
+    fireEvent.change(await screen.findByLabelText(t("auth.fieldUsername")), {
+      target: { value: "bob" },
+    });
+    fireEvent.change(screen.getByLabelText(t("auth.fieldPassword")), {
+      target: { value: "secret" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: t("login.submit") }));
     await screen.findByRole("heading", { name: t("page.dashboard") });
     expect(screen.getByTestId("url").textContent).toBe("/communities/alpha");
   });
