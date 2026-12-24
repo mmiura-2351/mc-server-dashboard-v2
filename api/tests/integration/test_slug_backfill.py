@@ -1,10 +1,9 @@
 """Round-trip for the 0016 backfill of ``server.slug``.
 
-Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
-skipped otherwise (TESTING.md Section 5). Seeds server rows at revision 0015
-(no slug column), then upgrades to 0016 and asserts every row received a
-unique, valid ``<word>-<word>-<NN>`` slug; also asserts downgrade drops the
-column (issue #955).
+Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service); skipped
+otherwise (TESTING.md Section 5). Seeds server rows at revision 0015 (no slug column),
+then upgrades to 0016 and asserts every row received a unique, valid
+``<word>-<word>-<NN>`` slug; also asserts downgrade drops the column.
 """
 
 from __future__ import annotations

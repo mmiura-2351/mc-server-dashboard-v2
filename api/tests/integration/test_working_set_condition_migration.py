@@ -1,4 +1,4 @@
-"""Round-trip for the 0054 server working-set-condition migration (issue #900).
+"""Round-trip for the 0054 server working-set-condition migration.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5). Verifies that:

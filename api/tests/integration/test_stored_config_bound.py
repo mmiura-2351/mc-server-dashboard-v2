@@ -1,4 +1,4 @@
-"""A server's config is bounded as the row reads it back (issue #5082).
+"""A server's config is bounded as the row reads it back.
 
 Postgres stores a JSON number as a ``numeric`` and prints it with every digit,
 so ``1e300`` reads back as an integer of 301 digits. A config create accepts
@@ -65,7 +65,7 @@ pytestmark = [
     pytest.mark.skipif(
         _DB_URL is None, reason="MCD_TEST_DATABASE_URL not set (no real database)"
     ),
-    # Every publish on the fs backend fsyncs (issue #3651).
+    # Every publish on the fs backend fsyncs.
     pytest.mark.timeout(300),
 ]
 
