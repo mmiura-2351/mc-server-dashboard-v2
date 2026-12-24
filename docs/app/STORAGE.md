@@ -479,7 +479,8 @@ resource-pack GC (Section 4.3) run a pass the same way:
     orphan above them for up to two passes.
   - A key whose delete keeps failing still fails in each pass that reaches it.
     One that gets no answer ends that pass with an ERROR from the loop (and, for
-    the JAR pool, a 500 from the manual trigger) until it is fixed or removed.
+    the JAR pool, a `503 storage_unavailable` from the manual trigger) until it is
+    fixed or removed.
   - A store that is down ends each pass at its first delete as before, and the
     key moves on to the next orphan each pass.
   - A pass that walks the whole listing without ending early clears the key.
@@ -3645,8 +3646,10 @@ release:
   still proceeds. The deliberate exception is the Worker's
   `working_set_absent` refusal: it holds no working set for the id, so there was
   nothing to capture and the line is INFO, not loss.
-- **The snapshot dispatch timed out, or the HTTP request was cancelled** — the
-  assignment is HELD. The Worker session is healthy and the transfer is still
+- **The snapshot dispatch timed out, or the task waiting on it was cancelled**
+  (the reconciler's at API shutdown, for example; a client that disconnects does
+  not cancel it) — the assignment is HELD. The Worker session is healthy and the
+  transfer is still
   uploading (the control plane has no command-cancel, so abandoning the pending
   result signals nothing to the Worker: it uploads to completion and may publish
   late); releasing would reopen the very race above, whereas an upload that

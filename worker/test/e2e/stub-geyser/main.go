@@ -42,10 +42,8 @@ func main() {
 	defer func() { _ = conn.Close() }()
 	log.Printf("stub-geyser: listening on :%d/udp", geyserPort)
 
-	// PID 1 in a container's PID namespace does not get the default terminate
-	// action for an unhandled SIGTERM (only an explicit handler does), so
-	// without this `docker stop` would wait out the full SIGKILL grace period on
-	// every teardown (mirrors worker/test/e2e/stub/java's explicit trap).
+	// Close the socket and exit with status 0 on `docker stop`'s SIGTERM. Without
+	// this the Go runtime ends the process too, with a non-zero status.
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM)
 	go func() {
