@@ -2267,12 +2267,13 @@ function Listing({
   const handleFolderDragLeave = () => setFolderDropTarget(null);
 
   const handleFolderDrop = (e: React.DragEvent, entry: DirEntry) => {
+    // Files from the computer go on to the drop zone around the rows.
+    if (!e.dataTransfer.types.includes("application/x-file-move")) return;
     e.preventDefault();
     e.stopPropagation();
     setFolderDropTarget(null);
     if (!dropEnabled) return;
     const raw = e.dataTransfer.getData("application/x-file-move");
-    if (!raw) return;
     const paths = JSON.parse(raw) as string[];
     const destDir = joinPath(dir, entry.name);
     void onMoveTo(paths, destDir);
