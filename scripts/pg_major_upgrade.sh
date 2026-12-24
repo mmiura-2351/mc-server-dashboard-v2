@@ -336,14 +336,12 @@ fi
 # commit still on the old major is the answer, and it is read exactly the way
 # HEAD's own major was rather than assumed.
 #
-# The bound keeps this cheap: without it, a repo whose db image was never the old
-# major would run a compose config for every commit that ever touched the file. A
-# revision further back than the newest 25 of those commits is not found.
+# The walk has no bound: it costs one compose config per commit it checks, and it
+# runs once per upgrade. A revision whose compose config does not resolve against
+# this host's .env is passed over.
 find_old_major_revision() {
-	local rev major checked=0
+	local rev major
 	while read -r rev; do
-		checked=$((checked + 1))
-		[ "$checked" -le 25 ] || break
 		major="$(pg_compose_db_facts "$rev" | head -n 1)"
 		if [ "$major" = "$pg_cluster_major" ]; then
 			printf '%s' "$rev"
@@ -361,7 +359,7 @@ else
 	# Said HERE, before anything destructive, because it is the one thing the
 	# operator may want to act on before starting: the run is still safe, but its
 	# recovery block will hand them a search rather than a command.
-	say "  NOT FOUND -- no revision in this checkout's history deploys PostgreSQL ${pg_cluster_major}."
+	say "  NOT FOUND -- the search of this checkout's history found no revision that deploys PostgreSQL ${pg_cluster_major}."
 	say "  The upgrade can still run and every check below still holds. But if it fails after the volume"
 	say "  is released, the recovery block cannot name a checkout to go back to and will tell you what to"
 	say "  look for instead. Find that revision now if you want the way back to be a copy-paste."
