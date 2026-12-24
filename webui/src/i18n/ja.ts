@@ -1313,6 +1313,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.modpack.fileLabel": "モッドパックファイル（.mrpack）",
   "serverCreate.modpack.running":
     "モッドパックからの作成では、パックのファイルをすべてダウンロードするため、大きなパックでは数分かかることがあります。完了するとサーバー一覧に表示されます。",
+  "serverCreate.created": "サーバー「{name}」を作成しました。",
   "serverCreate.modpack.created":
     "サーバーを作成しました。Mod は {mods} 個で、そのうち {clientOnly} 個はクライアント専用のため配置されていません。パックが指定するローダーは {loader} {loaderVersion} ですが、サーバーはこのダッシュボードが決めるビルドを実行します。",
   "serverCreate.modpack.error.noAnswer":

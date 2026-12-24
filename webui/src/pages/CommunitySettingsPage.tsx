@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import type { RefObject } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError, api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
@@ -14,6 +15,7 @@ import { CommunityGroupsTab } from "./CommunityGroupsTab.tsx";
 import { CommunityMembersTab } from "./CommunityMembersTab.tsx";
 import { CommunityRolesTab } from "./CommunityRolesTab.tsx";
 import { handleTabKeyDown, panelId, tabId, useTabHash } from "./urlState.ts";
+import { useMountedRef } from "./useMountedRef.ts";
 
 // Tab order mirrors the mockup (docs/ui/mockup/community-settings.html).
 const TABS = [
@@ -46,7 +48,9 @@ export function CommunitySettingsPage() {
   if (communities !== undefined && !communities.some((c) => c.id === cid)) {
     return <NotFound />;
   }
-  return <Loaded communityId={cid} />;
+  // Keyed by the community, so a tab's state, and a delete still in flight,
+  // belong to one community.
+  return <Loaded key={cid} communityId={cid} />;
 }
 
 function NotFound() {
@@ -63,6 +67,7 @@ function Loaded({ communityId }: { communityId: string }) {
   // Active tab lives in the URL hash so Back walks the tab history; #members is
   // the default and keeps a clean URL.
   const [tab, setTab] = useTabHash(TABS);
+  const pageMounted = useMountedRef();
   const query = useQuery({
     queryKey: ["communities", communityId],
     queryFn: ({ signal }) =>
@@ -133,6 +138,7 @@ function Loaded({ communityId }: { communityId: string }) {
           communityId={communityId}
           community={community}
           can={can}
+          pageMounted={pageMounted}
         />
       </div>
     </>
@@ -144,11 +150,13 @@ function TabContent({
   communityId,
   community,
   can,
+  pageMounted,
 }: {
   tab: Tab;
   communityId: string;
   community: { id: string; name: string };
   can: Can;
+  pageMounted: RefObject<boolean>;
 }) {
   switch (tab) {
     case "members":
@@ -178,6 +186,12 @@ function TabContent({
     case "audit":
       return <CommunityAuditTab communityId={communityId} can={can} />;
     case "general":
-      return <CommunityGeneralTab community={community} can={can} />;
+      return (
+        <CommunityGeneralTab
+          community={community}
+          can={can}
+          pageMounted={pageMounted}
+        />
+      );
   }
 }

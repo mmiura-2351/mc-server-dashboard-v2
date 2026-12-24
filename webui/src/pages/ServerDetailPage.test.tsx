@@ -4447,7 +4447,7 @@ describe("ServerDetailPage delete (typed confirm)", () => {
         answer = resolve;
       }),
     );
-    const { queryClient } = renderPage();
+    const { queryClient, unmount } = renderPage();
     await screen.findByText("survival");
     openSettings();
     fireEvent.click(
@@ -4462,7 +4462,7 @@ describe("ServerDetailPage delete (typed confirm)", () => {
       screen.getByRole("button", { name: t("serverDetail.delete.confirm") }),
     );
     await waitFor(() => expect(mockApi.delete).toHaveBeenCalled());
-    return { queryClient, answer };
+    return { queryClient, unmount, answer };
   }
   const read = (queryClient: QueryClient) =>
     act(async () => {
@@ -4476,6 +4476,32 @@ describe("ServerDetailPage delete (typed confirm)", () => {
 
     await waitFor(() =>
       expect(queryClient.getQueryData(serverKey(CID, SID))).toBeUndefined(),
+    );
+  });
+
+  it("leaves the page for the dashboard at the end of a delete, only while it is open (#5587)", async () => {
+    const toDashboard = [`/communities/${CID}`, { flushSync: true }];
+    const left = await confirmDelete();
+    left.unmount();
+    left.answer();
+    await waitFor(() =>
+      expect(
+        left.queryClient.getQueryData(serverKey(CID, SID)),
+      ).toBeUndefined(),
+    );
+    expect(navigateMock).not.toHaveBeenCalledWith(...toDashboard);
+
+    // Another tab of the page is still the page.
+    const open = await confirmDelete();
+    fireEvent.click(
+      screen.getByRole("tab", {
+        name: t("serverDetail.tab.overview"),
+        hidden: true,
+      }),
+    );
+    open.answer();
+    await waitFor(() =>
+      expect(navigateMock).toHaveBeenCalledWith(...toDashboard),
     );
   });
 

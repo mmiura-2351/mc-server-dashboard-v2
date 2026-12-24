@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useParams } from "react-router";
 import {
   ApiError,
   api,
@@ -19,7 +19,6 @@ import { MOTD_KEY } from "../motd.ts";
 import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
 import { useCanCode } from "../permissions/useCan.ts";
 import { classifyQueryResult } from "../queryState.ts";
-import { dashboardPath } from "../routes.ts";
 import { MemoryLimitField, useMemoryLimit } from "./CreateMemoryLimitField.tsx";
 import { ModpackForm } from "./ServerCreateModpack.tsx";
 import {
@@ -29,6 +28,7 @@ import {
   surfaceFieldValidationError,
 } from "./serverCreateErrorPresentation.ts";
 import { handleTabKeyDown, panelId, tabId, useTabHash } from "./urlState.ts";
+import { useCreateOutcome } from "./useCreateOutcome.ts";
 
 // Server create wizard (WEBUI_SPEC.md 6.3). Two steps for a fresh server (type
 // & version → config & EULA), an "Import ZIP" tab that uploads a prior export,
@@ -379,7 +379,7 @@ interface PropOverride {
 }
 
 function NewServerWizard({ communityId }: { communityId: string }) {
-  const navigate = useNavigate();
+  const { openServer, openCreated, fieldError } = useCreateOutcome(communityId);
   const { showToast } = useToast();
 
   const [step, setStep] = useState(1);
@@ -494,18 +494,18 @@ function NewServerWizard({ communityId }: { communityId: string }) {
           }),
         },
       );
-      navigate(`${dashboardPath(communityId)}/servers/${server.id}`);
+      openCreated(server.id, name);
     } catch (err) {
       handleCreateError(
         err,
         showToast,
-        setNameError,
-        setSlugError,
-        setPortError,
+        fieldError(setNameError),
+        fieldError(setSlugError),
+        fieldError(setPortError),
       );
       const created = incompleteServerId(err);
       if (created !== undefined) {
-        navigate(`${dashboardPath(communityId)}/servers/${created}`);
+        openServer(created);
         return;
       }
       setSubmitting(false);
@@ -864,7 +864,7 @@ function PortFeedback({ state }: { state: PortState }) {
 type ImportSource = "export" | "elsewhere";
 
 function ImportForm({ communityId }: { communityId: string }) {
-  const navigate = useNavigate();
+  const { openServer, openCreated, fieldError } = useCreateOutcome(communityId);
   const { showToast } = useToast();
   const [name, setName] = useState("");
   const [source, setSource] = useState<ImportSource>("export");
@@ -908,17 +908,17 @@ function ImportForm({ communityId }: { communityId: string }) {
         signal,
       );
       progress.reset();
-      navigate(`${dashboardPath(communityId)}/servers/${server.id}`);
+      openCreated(server.id, name);
     } catch (err) {
       progress.reset();
       if (isUploadAbortError(err)) {
         setSubmitting(false);
         return;
       }
-      handleImportError(err, showToast, setNameError);
+      handleImportError(err, showToast, fieldError(setNameError));
       const created = incompleteServerId(err);
       if (created !== undefined) {
-        navigate(`${dashboardPath(communityId)}/servers/${created}`);
+        openServer(created);
         return;
       }
       setSubmitting(false);
