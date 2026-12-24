@@ -29,10 +29,9 @@ function changeErrorMessage(
 }
 
 // Members tab (WEBUI_SPEC.md 6.10): table of username + role chips, add by
-// exact username, inline role changes, remove with a revocation confirm. Role
-// changes are gated by `role:manage` (the API gates them there — a role changes
-// what a member can do), the choices come from `role:read`, and add/remove use
-// `member:add`/`member:remove`.
+// username, inline role changes, remove with a revocation confirm. Role changes
+// are gated by `role:manage` (a role changes what a member can do), the choices
+// come from `role:read`, and add/remove use `member:add`/`member:remove`.
 export function CommunityMembersTab({
   communityId,
   can,
@@ -56,8 +55,8 @@ export function CommunityMembersTab({
       ),
   });
 
-  // Role choices for the role picker; only fetched when the caller can both
-  // read roles and manage them (otherwise the picker is hidden anyway).
+  // Role choices for the role picker, which only a caller who can both read and
+  // manage roles sees.
   const roles = useQuery({
     queryKey: rolesKeys.list(communityId),
     queryFn: ({ signal }) =>
@@ -108,9 +107,8 @@ export function CommunityMembersTab({
   if (membersState.kind === "pending") {
     return <p className="sub">{t("communitySettings.members.loading")}</p>;
   }
-  // Error only when there is nothing to show (the initial load failed). A
-  // failed background refetch retains `data`, so the cached list keeps
-  // rendering through transient API blips (#1797).
+  // Error only when there is nothing to show: a failed background refetch keeps
+  // `data`, so the cached list keeps rendering.
   if (membersState.kind === "error") {
     return (
       <p className="field-error">{t("communitySettings.members.loadError")}</p>
@@ -216,9 +214,9 @@ function MemberRow({
       ),
     );
 
-  // One request per change, with nothing read behind it (#4097): the row shows
-  // the new roles at once, and on success they are the member's roles. The API
-  // refuses the change when the member's roles are no longer `from`.
+  // One request per change, with nothing read behind it: the row shows the new
+  // roles at once, and on success they are the member's roles. The API refuses
+  // the change when the member's roles are no longer `from`.
   const change = useMutation({
     mutationFn: ({ from, to }: { from: MemberRole[]; to: MemberRole[] }) =>
       api.put(
@@ -363,9 +361,9 @@ function MemberRow({
   );
 }
 
-// Map the add-member rejection reason to a specific inline message: a missing
-// user or a non-member username is 422 `user_not_found`; an existing membership
-// is 409 `already_member` (members.py; #355 contract).
+// Map the add-member rejection to its inline message: a username no account has
+// is 422 `user_not_found`; an existing membership is 409 `already_member`
+// (members.py).
 function addErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.reason === "user_not_found") {

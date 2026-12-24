@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // Pinned to jsdom: getByLabelText("Current password") is unambiguous under
-// jsdom but matches both the input and the show/hide toggle under happy-dom
-// (issue #1751).
+// jsdom but matches both the input and the show/hide toggle under happy-dom.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   fireEvent,
@@ -66,7 +65,6 @@ beforeEach(() => {
   mockApi.put.mockReset();
   mockApi.delete.mockReset();
   mockLogout.mockReset();
-  // Default: /users/me then /communities.
   mockApi.get.mockImplementation((path: string) => {
     if (path === "/api/users/me") return Promise.resolve(me);
     if (path === "/api/communities")
@@ -287,11 +285,10 @@ describe("AccountPage password", () => {
     ).toBeInTheDocument();
   });
 
-  // Password managers match a saved credential to a change-password form by
-  // its username field, and save a generated password against it, so the form
-  // carries the signed-in username in a field that is present but out of
-  // sight, out of the tab order and out of the accessibility tree (#4093,
-  // #4094).
+  // Password managers match a saved credential to a change-password form by its
+  // username field, and save a generated password against it, so the form
+  // carries the signed-in username in a field that is present but out of sight,
+  // out of the tab order and out of the accessibility tree.
   it("carries the signed-in username in a hidden read-only field of the password form", async () => {
     renderPage();
     await waitForLoaded();
@@ -310,8 +307,8 @@ describe("AccountPage password", () => {
     expect(username).toHaveClass("visually-hidden");
   });
 
-  // A script's form.submit() fires no submit event, so a GET form would put
-  // the named credentials in the URL (#4180).
+  // A script's form.submit() fires no submit event, so a GET form would put the
+  // named credentials in the URL.
   it("posts the change-password form", async () => {
     renderPage();
     await waitForLoaded();
@@ -375,7 +372,6 @@ describe("AccountPage deletion", () => {
     });
     expect(confirmButton).toBeDisabled();
 
-    // Both gates satisfied enables the destructive button.
     fireEvent.change(screen.getByLabelText(t("account.delete.password")), {
       target: { value: "MyPass123!" },
     });
@@ -392,7 +388,7 @@ describe("AccountPage deletion", () => {
   });
 
   // The delete dialog's password field sits in a form with the signed-in
-  // username, for password managers to offer the saved credential (#4121).
+  // username, for password managers to offer the saved credential.
   it("carries the signed-in username in the delete dialog's password form", async () => {
     renderPage();
     await waitForLoaded();
