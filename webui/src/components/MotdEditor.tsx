@@ -59,11 +59,11 @@ function changeEnd(text: string, next: string): number | null {
 }
 
 /**
- * The MOTD editor (issue #1655): the `motd` override's value as §-coded text,
- * with a two-line preview drawn as the Minecraft server list draws it. The
- * text box shows the text without its codes, and the toolbar styles the
- * selection, or the text typed next when nothing is selected. Raw mode shows
- * the codes, and the toolbar then inserts a code at the cursor.
+ * The MOTD editor: the `motd` override's value as §-coded text, with a two-line
+ * preview drawn as the Minecraft server list draws it. The text box shows the
+ * text without its codes, and the toolbar styles the selection, or the text
+ * typed next when nothing is selected. Raw mode shows the codes, and the
+ * toolbar then inserts a code at the cursor.
  */
 export function MotdEditor({
   value,
@@ -90,10 +90,10 @@ export function MotdEditor({
   // The cursor to put back after a code is inserted in raw mode, or after
   // undo or redo.
   const caret = useRef<number | null>(null);
-  // Undo and redo in the text box (issue #4291). The box holds the text
-  // without its codes, so the browser's own undo would bring text back in the
-  // style of the text around it. The editor keeps the values it wrote over
-  // instead, and puts one back whole.
+  // Undo and redo in the text box. The box holds the text without its codes, so
+  // the browser's own undo would bring text back in the style of the text
+  // around it. The editor keeps the values it wrote over instead, and puts one
+  // back whole.
   const history = useRef<{ undo: string[]; redo: string[] }>({
     undo: [],
     redo: [],
@@ -341,8 +341,8 @@ export function MotdEditor({
           }
           // When the browser has a step of its own, it undoes or redoes, and
           // the input event puts back the editor's value. Its menu Redo then
-          // has the step to redo after a keyboard undo (issue #4386). It has
-          // none after a recolour, so the editor acts here.
+          // has the step to redo after a keyboard undo. It has none after a
+          // recolour, so the editor acts here.
           if (command === null || document.queryCommandEnabled(command)) {
             return;
           }

@@ -285,8 +285,9 @@ type FileAccessReason int32
 const (
 	// Unspecified is the default for a non-file failure, for a genuine path
 	// denial (a traversal-unsafe path: absolute, a ".." component, or a
-	// resolution refusal) and for a read of a FIFO, socket or device. The API
-	// maps it to 422 invalid_path.
+	// resolution refusal), for an edit whose path is too deep or too long to
+	// snapshot, and for a read of a FIFO, socket or device. The API maps it to
+	// 422 invalid_path.
 	FileAccessReason_FILE_ACCESS_REASON_UNSPECIFIED FileAccessReason = 0
 	// The target path resolves to a directory where a file was required (a read or
 	// an edit of a directory). The API maps it to 422 is_a_directory.

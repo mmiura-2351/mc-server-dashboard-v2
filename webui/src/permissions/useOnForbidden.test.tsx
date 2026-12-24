@@ -54,7 +54,7 @@ describe("useOnForbidden", () => {
   });
 
   // A denied lifecycle action names its server, as its other toasts do, and
-  // stays apart from the same denial on another server (#3862).
+  // stays apart from the same denial on another server.
   it("names the server the denied action was about, scoped to its id", () => {
     showToast.mockReset();
     const { result } = renderHook(() => useOnForbidden(), { wrapper });

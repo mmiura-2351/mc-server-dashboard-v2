@@ -41,7 +41,7 @@ function playerErrorMessage(error: unknown): TranslationKey {
       return "players.error.serverMustBeStopped";
     case "server_busy":
       return "players.error.serverBusy";
-    // The API's database is down (issue #4010), not the server's Worker.
+    // The API's database is down, not the server's Worker.
     case "database_unavailable":
       return "common.databaseUnavailable";
   }
@@ -81,7 +81,7 @@ export function ServerPlayersTab({
       ),
   });
 
-  // Source for the attach picker; only needed to manage attachments.
+  // The attach picker's groups, read only when attachments can be managed.
   const community = useQuery({
     queryKey: groupsKeys.list(communityId),
     queryFn: ({ signal }) =>
@@ -95,8 +95,8 @@ export function ServerPlayersTab({
   });
 
   // Attach/detach changes the relation from both ends, so invalidate the whole
-  // attachment prefix: this refreshes this server's group list here and the
-  // group's server list in CommunityGroupsTab wherever it is mounted (#473).
+  // attachment prefix: this server's group list here and the group's server
+  // list in CommunityGroupsTab.
   const invalidate = () =>
     queryClient.invalidateQueries({
       queryKey: attachmentsKeys.all(communityId),
@@ -147,9 +147,8 @@ export function ServerPlayersTab({
   if (attachedState.kind === "pending") {
     return <p className="sub">{t("players.loading")}</p>;
   }
-  // Error only when there is nothing to show (the initial load failed). A
-  // failed background refetch retains `data`, so the cached list keeps
-  // rendering through transient API blips (#1797).
+  // Error only when there is nothing to show: a failed background refetch keeps
+  // `data`, so the cached list keeps rendering.
   if (attachedState.kind === "error") {
     return <p className="field-error">{t("players.loadError")}</p>;
   }
@@ -157,7 +156,6 @@ export function ServerPlayersTab({
   const attachedGroups = attachedState.data;
   const attachedIds = new Set(attachedGroups.map((g) => g.id));
   const communityGroups = community.data ?? [];
-  // Picker = community groups not already attached (WEBUI_SPEC.md 6.8).
   const candidates = communityGroups.filter((g) => !attachedIds.has(g.id));
   const busy = attach.isPending || detach.isPending;
 
@@ -195,9 +193,8 @@ export function ServerPlayersTab({
         <div className="card">
           <h2>{t("players.attachHeading")}</h2>
           {community.isPending ? (
-            // Until the community groups list resolves, the empty-state copy
-            // below would misreport "no groups" (community.data is undefined);
-            // show the loading message instead of flashing it (#665).
+            // Until the community's groups resolve, the empty-state copy below
+            // would misreport "no groups".
             <p className="sub">{t("players.loading")}</p>
           ) : candidates.length === 0 ? (
             <p className="sub">
@@ -262,11 +259,10 @@ function sessionsUrl(
   return `${base}?${params.toString()}` as "/api/communities/{community_id}/servers/{server_id}/sessions";
 }
 
-// Source badge for a session row (issue #1928). `source` is a free-form string
-// on the wire (`java` / `bedrock` / `unspecified`). Java and Bedrock get a
-// labeled badge; Bedrock's tooltip flags it as a flow-session that records only
-// the player's IP — the claimed username/UUID are unavailable (issues #1912,
-// #1904). Legacy `unspecified` rows (and any unexpected value) stay neutral.
+// Source badge for a session row. `source` is a free-form string on the wire
+// (`java` / `bedrock` / `unspecified`). Bedrock's tooltip says that a flow
+// session has no claimed username or UUID. An `unspecified` row has no recorded
+// source, and it and any unexpected value stay neutral.
 function sourceCell(source: string): ReactNode {
   if (source === "java") {
     return (
@@ -311,9 +307,8 @@ function SessionsView({
       <h2>{t("sessions.heading")}</h2>
       {queryState.kind === "pending" ? (
         <p className="sub">{t("sessions.loading")}</p>
-      ) : /* Error only when there is nothing to show (initial load failed).
-           A failed background refetch retains `data`, so the cached list
-           keeps rendering through transient API blips (#1805). */
+      ) : /* Error only when there is nothing to show: a failed background
+           refetch keeps `data`, so the cached list keeps rendering. */
       queryState.kind === "error" ? (
         <p className="field-error">{t("sessions.loadError")}</p>
       ) : sessions.length === 0 ? (

@@ -2,8 +2,8 @@
 #
 # post-checkout: auto-restore the PRIMARY checkout to `main` when it leaves it.
 #
-# The primary checkout (repo root, NOT a worktree under .claude/worktrees/) is
-# the live-deployment build source: `docker compose` builds it from compose.yaml
+# The primary checkout (the repo root, NOT a linked worktree) is the
+# live-deployment build source: `docker compose` builds it from compose.yaml
 # + .env at the repo root, so a stray checkout silently changes what the next
 # rebuild deploys (docs/dev/AGENTS.md Section 1). So the hook restores main
 # instead of just warning.
@@ -30,15 +30,12 @@ set -euo pipefail
 # Only react to branch checkouts; file/path checkouts ($3 == 0) never move HEAD.
 [ "${3:-0}" = "1" ] || exit 0
 
-toplevel="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
-
-# Worktrees live under .claude/worktrees/; their checkouts are expected to leave
-# main and must stay silent. Only the primary checkout is the deploy source.
-# Note: this exemption is path-convention-based, not structural — it matches
-# repos whose toplevel happens to contain /.claude/worktrees/ in their path.
-case "$toplevel" in
-	*/.claude/worktrees/*) exit 0 ;;
-esac
+# Linked worktrees, at any path, are expected to leave main and must stay
+# silent. Only the primary checkout is the deploy source, and only there is the
+# git dir the repository's common one.
+gitdir="$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" || exit 0
+commondir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || exit 0
+[ "$gitdir" = "$commondir" ] || exit 0
 
 branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || echo "")"
 [ "$branch" = "main" ] && exit 0
@@ -46,7 +43,6 @@ branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || echo "")"
 # In-operation guard: skip auto-restore when git is mid-rebase, mid-bisect,
 # mid-cherry-pick, or mid-merge. These operations invoke post-checkout internally;
 # restoring to main would corrupt the in-progress operation.
-gitdir="$(git rev-parse --git-dir 2>/dev/null)" || exit 0
 if [ -d "$gitdir/rebase-merge" ] || [ -d "$gitdir/rebase-apply" ] \
    || [ -f "$gitdir/BISECT_LOG" ] || [ -f "$gitdir/CHERRY_PICK_HEAD" ] \
    || [ -f "$gitdir/MERGE_HEAD" ]; then

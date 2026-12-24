@@ -1,5 +1,5 @@
 /**
- * Graceful degradation for display-only secondary reads (issue #471).
+ * Graceful degradation for display-only secondary reads.
  *
  * A tab gated on one permission (its primary read) often issues secondary reads
  * under *different* gates only to resolve ids into display names — e.g. the
@@ -12,11 +12,11 @@
  * resolves to a supplied empty value instead of rejecting. The row-rendering
  * code then falls back to raw ids. Every other failure — 404, 500, a network
  * error — still rejects so a real outage is never hidden, and the primary read
- * (which is not wrapped) still fails the tab as before.
+ * (which is not wrapped) still fails the tab.
  *
- * The empty value is returned per call, not cached specially: React Query stores
- * it like any success, so once the caller gains the secondary gate a normal
- * staleness-driven refetch replaces it with full labels.
+ * React Query stores the empty value like any success, so once the caller gains
+ * the secondary gate a normal staleness-driven refetch replaces it with full
+ * labels.
  */
 
 import { ApiError } from "./client.ts";
@@ -25,7 +25,7 @@ import { ApiError } from "./client.ts";
  * Wrap a label-resolution `queryFn` to swallow a 403 into `emptyValue`. Use only
  * for display-only secondary reads; never for the tab's primary read. The
  * wrapped fn's arguments (TanStack's query-function context, carrying the abort
- * signal) pass through untouched so requests stay cancellable (issue #1728).
+ * signal) pass through untouched so requests stay cancellable.
  */
 export function labelQueryFn<T, A extends unknown[]>(
   queryFn: (...args: A) => Promise<T>,

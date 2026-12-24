@@ -2,27 +2,27 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { t } from "../i18n/index.ts";
 import { isComposing } from "./isComposing.ts";
 
-// Self-built modal primitive (WEBUI_SPEC.md Section 7.4 / 7.6 — no UI kit).
-// The backdrop is a sibling button behind the dialog so clicking it closes the
+// Self-built modal primitive (WEBUI_SPEC.md Section 7.4 / 7.6 — no UI kit). The
+// backdrop is a sibling button behind the dialog so clicking it closes the
 // modal, while clicks inside the dialog never reach it. Escape is handled via a
-// window-level listener while open, and focus moves into the dialog on mount.
+// window-level listener while open, and focus moves into the dialog when it
+// opens.
 //
-// Accessibility hardening (#408):
 // - Focus restore: the element focused when the dialog opened is refocused on
 //   close, so keyboard users land back on the trigger.
 // - Focus trap: Tab / Shift+Tab cycle within the dialog's focusable elements
 //   rather than escaping to the page behind the backdrop; a scroller the
-//   browser stops Tab on counts as one of them. The toast stack
-//   joins the cycle: it sits outside every dialog, but an error raised over
-//   one must stay reachable (WEBUI_SPEC.md Section 7.4). A Tab that lands
-//   anywhere else is pulled back into the dialog, and a control disabled
-//   while it holds focus hands it to the dialog itself.
+//   browser stops Tab on counts as one of them. The toast stack joins the
+//   cycle: it sits outside every dialog, but an error raised over one must stay
+//   reachable (WEBUI_SPEC.md Section 7.4). A Tab that lands anywhere else is
+//   pulled back into the dialog, and a control disabled while it holds focus
+//   hands it to the dialog itself.
 // - Stacked dialogs: a module-level stack tracks open dialogs so Escape closes
 //   only the topmost one (the Files history drawer + rollback confirm is a live
 //   stacked case).
 // - Layers inside a dialog: the window hears a key after every listener on the
 //   document, so a popover inside the dialog takes Escape first and marks it
-//   handled, and the dialog leaves a handled Escape alone (#3971).
+//   handled, and the dialog leaves a handled Escape alone.
 
 // Module-level registry of open dialogs, ordered by open time. The last entry
 // is the topmost; only it reacts to Escape and traps Tab. Each Modal instance
@@ -31,13 +31,13 @@ import { isComposing } from "./isComposing.ts";
 const dialogStack: HTMLElement[] = [];
 
 // The topmost open dialog, or null when none is open. A document-level key
-// handler of the page behind leaves keys to it while one is open (#3920).
+// handler of the page behind leaves keys to it while one is open.
 export function topmostDialog(): HTMLElement | null {
   return dialogStack.at(-1) ?? null;
 }
 
-// The toast stack, registered by ToastProvider, for the trap to include and
-// for the Files context menu to open clear of (#5027).
+// The toast stack, registered by ToastProvider, for the trap to include and for
+// the Files context menu to open clear of.
 let toastZone: HTMLElement | null = null;
 
 export function setToastZone(zone: HTMLElement | null): void {
@@ -51,10 +51,10 @@ export function getToastZone(): HTMLElement | null {
 // `:disabled`, unlike `[disabled]`, also matches a control inside a disabled
 // fieldset. It applies to the whole list, so a tabindex does not make a
 // disabled control a stop. A control with a negative tabindex, as -1 on a
-// visually hidden field, is out of the Tab order, so it is never a stop
-// (#4180). The test is on the attribute's leading "-", which holds for the
-// value React writes from a number; "-0" and a value with leading spaces would
-// be misread, and no dialog writes either.
+// visually hidden field, is out of the Tab order, so it is never a stop. The
+// test is on the attribute's leading "-", which holds for the value React
+// writes from a number; "-0" and a value with leading spaces would be misread,
+// and no dialog writes either.
 const CONTROLS =
   ':is(a[href], button, input:not([type="hidden"]), select, textarea, [tabindex]):not(:disabled):not([tabindex^="-"])';
 
@@ -181,11 +181,10 @@ export function Modal({ open, title, onClose, children, footer }: ModalProps) {
       subtree: true,
     });
 
-    // The last Tab's direction and the page's scroll before it, and the
-    // stops on from a scroller it goes to next, kept until the browser has
-    // moved focus for it: used up by the first focus that follows, or
-    // cleared at its keyup, or by a timer when that keyup is lost, as when
-    // Tab leaves the page.
+    // The last Tab's direction and the page's scroll before it, and the stops
+    // on from a scroller it goes to next, kept until the browser has moved
+    // focus for it: used up by the first focus that follows, or cleared by a
+    // timer or at its keyup when none does, as when Tab leaves the page.
     let lastTab: {
       shiftKey: boolean;
       x: number;
@@ -197,13 +196,13 @@ export function Modal({ open, title, onClose, children, footer }: ModalProps) {
     // browser's own from the page body or one that leaves the dialog, is
     // pulled back: to the dialog's first control, or its last after
     // Shift+Tab. One that ran past the scroller it went to next goes on from
-    // that scroller instead, the toast stack included (#3971). The control
-    // may scroll into view inside the dialog; the page's scroll the Tab made
-    // is undone. Focus a script or the pointer moves is left alone, even
-    // while the Tab's key is still down: a confirm may close the dialog and
-    // focus behind it in any order, and the keydown branch below takes the
-    // next Tab. Only the topmost dialog pulls: one that opens over it during
-    // the Tab, from a blur handler say, keeps the focus it takes.
+    // that scroller instead, the toast stack included. The control may scroll
+    // into view inside the dialog; the page's scroll the Tab made is undone.
+    // Focus a script or the pointer moves is left alone, even while the Tab's
+    // key is still down: a confirm may close the dialog and focus behind it in
+    // any order, and the keydown branch below takes the next Tab. Only the
+    // topmost dialog pulls: one that opens over it during the Tab, from a blur
+    // handler say, keeps the focus it takes.
     const isOutside = (node: Node | null) =>
       !dialog.contains(node) && !toastZone?.contains(node);
     const onFocusIn = () => {
@@ -226,18 +225,17 @@ export function Modal({ open, title, onClose, children, footer }: ModalProps) {
     document.addEventListener("focusin", onFocusIn);
 
     const onKeyDown = (event: KeyboardEvent) => {
-      // Only the topmost dialog reacts to keys.
       if (dialogStack.at(-1) !== dialog) {
         return;
       }
       if (event.key === "Escape") {
-        // An inner layer, as a popover in the dialog, has taken it (#3971),
-        // or the IME has, to cancel a conversion in a field (#3993).
+        // An inner layer, as a popover in the dialog, has taken it, or the IME
+        // has, to cancel a conversion in a field.
         if (event.defaultPrevented || isComposing(event)) {
           return;
         }
-        // Handled, so a listener that hears the Escape after this one leaves
-        // it alone (#3920).
+        // Handled, so a listener that hears the Escape after this one leaves it
+        // alone.
         event.preventDefault();
         onCloseRef.current();
         return;
@@ -251,9 +249,9 @@ export function Modal({ open, title, onClose, children, footer }: ModalProps) {
         setTimeout(() => {
           lastTab = null;
         });
-        // A Tab the IME is composing with is the IME's (#4012). It is still
-        // recorded above, so one the browser runs out of the dialog all the
-        // same is pulled back.
+        // A Tab the IME is composing with is the IME's. It is still recorded
+        // above, so one the browser runs out of the dialog all the same is
+        // pulled back.
         if (isComposing(event)) {
           return;
         }

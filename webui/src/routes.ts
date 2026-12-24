@@ -1,9 +1,9 @@
 // Route shapes for the authenticated shell (WEBUI_SPEC.md Section 5).
 //
 // The dashboard lives under a community scope (`/communities/:cid`), so the
-// concrete landing depends on which community is active. Login / register / the
-// route guards all bounce to LANDING_PATH, a community-agnostic route that
-// resolves the active community and redirects to its dashboard (AppShell.tsx).
+// concrete landing depends on which community is active. Login, register and
+// the brand link go to LANDING_PATH, a community-agnostic route that resolves
+// the active community and redirects to its dashboard (Landing in App.tsx).
 
 /** Community-agnostic post-sign-in landing; resolves to the active dashboard. */
 export const LANDING_PATH = "/";
@@ -14,17 +14,16 @@ export function dashboardPath(communityId: string): string {
 }
 
 // The location RequireAuth stashes in router state when it bounces a signed-out
-// deep link to /login (#424). Resolve it to a same-app path; ignore anything
-// that isn't the router Location we set, so a stale or externally-crafted state
-// can never redirect off-app — it just falls back to LANDING_PATH.
+// deep link to /login. Resolve it to a same-app path (path + query, no hash);
+// ignore anything without a usable pathname, so a stale or externally-crafted
+// state can never redirect off-app — it just falls back to LANDING_PATH.
 export function postLoginPath(from: unknown): string {
   if (from !== null && typeof from === "object" && "pathname" in from) {
     const { pathname, search } = from as { pathname: unknown; search: unknown };
     // Accept only a single leading "/" followed by a non-"/"/non-"\" char (or
     // the bare root). Rejecting "//" and "/\" closes a protocol-relative
     // open-redirect: a path like "//evil.com" would otherwise resolve
-    // off-origin once navigate() runs (#424). The hash fragment is deliberately
-    // not preserved — issue scope is path + query only.
+    // off-origin once navigate() runs.
     if (typeof pathname === "string" && /^\/(?![/\\])/.test(pathname)) {
       return `${pathname}${typeof search === "string" ? search : ""}`;
     }
@@ -37,7 +36,7 @@ export function postLoginPath(from: unknown): string {
 const AUTH_PATHS = ["/login", "/register"];
 
 /**
- * Validate a `?next=…` return-to target for the session-expiry flow (#565).
+ * Validate a `?next=…` return-to target for the session-expiry flow.
  *
  * The value is the user's location at involuntary hard logout (path + query +
  * hash). It is attacker-influenceable — anyone can craft a /login?next=… link —
@@ -49,9 +48,9 @@ const AUTH_PATHS = ["/login", "/register"];
  * parser would strip characters from before resolving it: a tab, LF or CR
  * anywhere, or a C0 control or space at the end. Otherwise the parser resolves
  * a string other than the one checked here, and "/\t/evil.com" means
- * "//evil.com" (#4774). The auth routes are rejected too so
- * a return target never loops back to /login. Returns the validated path
- * (query + hash preserved) or null when it is unusable.
+ * "//evil.com". The auth routes are rejected too so a return target never loops
+ * back to /login. Returns the validated path (query + hash preserved) or null
+ * when it is unusable.
  */
 export function safeNextPath(raw: unknown): string | null {
   if (
@@ -70,11 +69,12 @@ export function safeNextPath(raw: unknown): string | null {
 }
 
 /**
- * Build the /login URL an involuntary hard logout navigates to (#565). Carries
+ * Build the /login URL an involuntary hard logout navigates to. Carries
  * `reason=expired` so the login page can explain the logout, and a validated
  * `next` (path + query + hash of where the user was) so sign-in returns them
- * there. An unusable location (e.g. an auth route) yields a bare /login?reason
- * so the user still sees the notice but lands on the default after sign-in.
+ * there. An unusable location (e.g. an auth route) yields `next`-less
+ * /login?reason=expired, so the user still sees the notice but lands on the
+ * default after sign-in.
  */
 export function expiredLoginPath(location: {
   pathname: string;

@@ -1,5 +1,5 @@
 // @vitest-environment node
-// DOM-free logic test; runs under Node to skip per-file jsdom setup (issue #1734).
+// No DOM here, so the test skips the per-file DOM setup.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   hardLogout,
@@ -23,7 +23,6 @@ function tokenResponse(accessToken = "fresh"): Response {
   return new Response(
     JSON.stringify({
       access_token: accessToken,
-      refresh_token: "ignored",
       token_type: "bearer",
     }),
     { status: 200, headers: { "content-type": "application/json" } },
@@ -31,8 +30,8 @@ function tokenResponse(accessToken = "fresh"): Response {
 }
 
 /**
- * 200 bodies that parse as JSON but carry no usable access token (#3356): the
- * client must not adopt any of them.
+ * 200 bodies that parse as JSON but carry no usable access token: the client
+ * must not adopt any of them.
  */
 const INVALID_TOKEN_BODIES = [
   ["an empty object", "{}"],
@@ -395,7 +394,7 @@ function holdFetches(): ((response: Response) => void)[] {
 
 // A response begun under one session must never act on a later one: logout and
 // sign-in start a new session, and anything still in flight from before is
-// discarded on arrival (#3224).
+// discarded on arrival.
 describe("late authentication responses", () => {
   it("a refresh that lands after logout does not repopulate the token", async () => {
     const pending = holdFetches();
@@ -548,7 +547,7 @@ async function microtasks(n: number): Promise<void> {
 const SWITCH_POINTS = Array.from({ length: 12 }, (_, i) => i);
 
 // The response arrives first and the session changes only afterwards, at each
-// point while the result is still travelling back to the caller (#3224 review).
+// point while the result is still travelling back to the caller.
 describe("results consumed after the session changed", () => {
   it.each(SWITCH_POINTS)(
     "a refresh rejection never logs out a sign-in made %i microtasks after it arrived",

@@ -1,17 +1,18 @@
 /**
- * Server detail — Schedules tab (WEBUI_SPEC.md 6.13, epic #649 / issue #1842).
+ * Server detail — Schedules tab (WEBUI_SPEC.md 6.13).
  *
- * The Web UI for the general scheduler (#1837): a per-server table of schedules
- * (name / action / cadence / timezone / enabled / last-run / next-run), a
- * create-edit dialog, an enable/disable toggle, delete, and a run-history view.
+ * A per-server table of schedules (name / action / cadence / timezone / enabled
+ * / last-run / next-run), a create-edit dialog, an enable/disable toggle,
+ * delete, and a run-history view.
  *
- * Authorization is two-layer and write-time only: reads need `schedule:read`;
- * writes need `schedule:manage` **and** the action's own permission
- * (`command`→`server:command`, `start/stop/restart`→`server:{start,stop,restart}`,
- * `backup`→`backup:schedule`). The create dialog offers only the actions the
- * caller may run; edit/toggle/delete of an existing row require the same gate on
- * that row's action. The action is immutable — to change it, delete and recreate
- * (so the action select is disabled when editing). Warning steps (stop/restart
+ * Reads need `schedule:read`; writes need `schedule:manage` **and** the
+ * action's own permission (`command`→`server:command`,
+ * `start/stop/restart`→`server:{start,stop,restart}`,
+ * `backup`→`backup:schedule`). The API checks these when a schedule is written,
+ * not when it runs. The create dialog offers only the actions the caller may
+ * run; edit/toggle/delete of an existing row require the same gate on that
+ * row's action. The action is immutable — to change it, delete and recreate (so
+ * the action select is disabled when editing). Warning steps (stop/restart
  * only) broadcast a fixed `say`, so they need no extra permission.
  */
 
@@ -65,7 +66,7 @@ const ACTIONS: readonly ScheduleAction[] = [
   "backup",
 ];
 
-/** The action's own permission, the Layer-2 half of the write gate (#1837). */
+/** The action's own permission, the Layer-2 half of the write gate. */
 const ACTION_PERMISSION: Record<ScheduleAction, PermissionCode> = {
   command: "server:command",
   start: "server:start",
@@ -74,7 +75,7 @@ const ACTION_PERMISSION: Record<ScheduleAction, PermissionCode> = {
   backup: "backup:schedule",
 };
 
-/** Actions whose pre-action player warnings are editable (#1839). */
+/** Actions whose pre-action player warnings are editable. */
 const WARNING_ACTIONS: ReadonlySet<ScheduleAction> = new Set([
   "stop",
   "restart",
@@ -275,8 +276,8 @@ export function ServerSchedulesTab({
   // needs both (WEBUI_SPEC.md 6.7); without them it shows the text alone.
   const canSetRetention =
     canReadBackups && can("backup:schedule", { serverId });
-  // The warning reads the server, not the schedule list (#4167), so a member
-  // who cannot read schedules but can read backups gets it too.
+  // The warning reads the server, not the schedule list, so a member who cannot
+  // read schedules but can read backups gets it too.
   const unboundedWarning = (canRead || canReadBackups) &&
     backupsGrowUnbounded(server) && (
       <UnboundedBackupsWarning>
@@ -303,16 +304,16 @@ export function ServerSchedulesTab({
     queryClient.invalidateQueries({
       queryKey: schedulesKey(communityId, serverId),
     });
-    // The server read says whether a backup schedule is enabled (#4167), so
-    // the keep-all warning follows this tab's own writes without waiting on
-    // their status frame.
+    // The server read says whether a backup schedule is enabled, so the
+    // keep-all warning follows this tab's own writes without waiting on their
+    // status frame.
     queryClient.invalidateQueries({
       queryKey: serverKey(communityId, serverId),
     });
   };
 
-  // Show the schedule a write answered with, and refetch in the background
-  // (#4097). The refetch cancels a read already in flight, which may be older.
+  // Show the schedule a write answered with, and refetch in the background. The
+  // refetch cancels a read already in flight, which may be older.
   const onSaved = (saved: ScheduleResponse) => {
     queryClient.setQueryData<ScheduleResponse[]>(
       schedulesKey(communityId, serverId),
@@ -325,8 +326,8 @@ export function ServerSchedulesTab({
     if (onForbidden(error)) {
       return;
     }
-    // A schedule another member deleted: no retry can change it, so the list
-    // is read again (#4530).
+    // A schedule another member deleted: no retry can change it, so the list is
+    // read again.
     if (error instanceof ApiError && error.reason === "not_found") {
       showToast(t("schedules.error.gone"), "error");
       refresh();
@@ -393,7 +394,7 @@ export function ServerSchedulesTab({
     return <p className="sub">{t("schedules.loading")}</p>;
   }
   // Error only when there is nothing to show (an initial load failed); a failed
-  // background refetch retains `data` so the cached page keeps rendering (#1805).
+  // background refetch retains `data` so the cached page keeps rendering.
   if (listQuery.data === undefined) {
     return <p className="field-error">{t("schedules.loadError")}</p>;
   }
@@ -615,7 +616,7 @@ function ScheduleDialog({
   const [action, setAction] = useState<ScheduleAction>(initialAction);
   const [name, setName] = useState(existing?.name ?? "");
   // An edit sends the name only when it changed, so a schedule stored with a
-  // name longer than the limit (#4521) can still have its other fields edited.
+  // name longer than the limit can still have its other fields edited.
   const sendName = existing === null || name !== existing.name;
   // Detect the initial cadence mode: if the existing cron matches the
   // Daily/Weekly pattern, open in that mode; otherwise raw cron or interval.
@@ -651,7 +652,7 @@ function ScheduleDialog({
   const [timezone, setTimezone] = useState(existing?.timezone ?? "UTC");
   const [enabled, setEnabled] = useState(existing?.enabled ?? true);
   const [command, setCommand] = useState(existing?.command ?? "");
-  // Backup only (issue #2236): a new backup schedule defaults to on.
+  // Backup only: a new backup schedule defaults to on.
   const [onlyWhenRunning, setOnlyWhenRunning] = useState(
     existing?.only_when_running ?? true,
   );
@@ -662,17 +663,16 @@ function ScheduleDialog({
     })),
   );
   // A backup schedule on a server with no retention policy keeps every backup
-  // it takes (#4084). Creating one offers keep-last 7, with keep all as the
-  // opt-out; the policy is set through the retention endpoint once the
-  // schedule exists. Creating a backup schedule needs backup:schedule, the
-  // same permission the retention endpoint does.
+  // it takes. Creating one offers keep-last 7, with keep all as the opt-out;
+  // the policy is set through the retention endpoint once the schedule exists.
+  // Creating a backup schedule needs backup:schedule, the same permission the
+  // retention endpoint does.
   const showRetention = !editing && action === "backup" && retentionUnset;
   const [retentionMode, setRetentionMode] = useState<"keepLast" | "none">(
     "keepLast",
   );
   const [keepLast, setKeepLast] = useState("7");
-  // A whole number from 1 to MAX_RETENTION_COUNT (#4519), or null for any
-  // other input.
+  // A whole number from 1 to MAX_RETENTION_COUNT, or null for any other input.
   const keepLastN =
     keepLast.trim() !== "" &&
     Number.isInteger(Number(keepLast)) &&
@@ -699,10 +699,10 @@ function ScheduleDialog({
         { signal },
       ),
   });
-  // A scheduled backup of unknown size is not counted. The listing has tried
-  // to size it, so the store reports its archive missing: it ranks behind
-  // every sized one and the prune does not delete it (#4162). The backups
-  // beyond N are then the sized ones beyond N.
+  // A scheduled backup of unknown size is not counted. The listing has tried to
+  // size it, so the store reports its archive missing: it ranks behind every
+  // sized one and the prune does not delete it. The backups beyond N are then
+  // the sized ones beyond N.
   const scheduledBackups =
     canReadBackups && backupsQuery.isSuccess && backupsQuery.isFetchedAfterMount
       ? backupsQuery.data.backups.filter(
@@ -744,8 +744,8 @@ function ScheduleDialog({
     cadenceMode === "dailyWeekly" &&
     dwRepeat === "specificDays" &&
     dwDays.size === 0;
-  // On create an unusual existing timezone can never occur; on edit surface the
-  // stored value even if the runtime zone list omits it.
+  // An edited schedule's zone may be missing from TIMEZONES, a curated short
+  // list: offer the stored value too.
   const tzOptions = TIMEZONES.includes(timezone)
     ? TIMEZONES
     : [timezone, ...TIMEZONES];
@@ -800,8 +800,8 @@ function ScheduleDialog({
     }
     switch (error.reason) {
       case "not_found":
-        // The schedule being edited is gone, so no Save can succeed (#4530).
-        // A create's 404 is the server's, which the generic toast covers.
+        // The schedule being edited is gone, so no Save can succeed. A create's
+        // 404 is the server's, which the generic toast covers.
         if (editing) {
           showToast(t("schedules.error.gone"), "error");
           queryClient.invalidateQueries({
@@ -912,10 +912,10 @@ function ScheduleDialog({
       // create: the dialog would stay open and a retry would refuse its own
       // name (409). It is reported on its own and the schedule is kept.
       try {
-        // The policy shown came from the cached server, which the status
-        // frame of one set from another session may not have reached yet
-        // (#4169): the PUT sets the policy only while none is set, and a
-        // policy that now exists is left in place (#4168).
+        // The policy shown came from the cached server, which the status frame
+        // of one set from another session may not have reached yet: the PUT
+        // sets the policy only while none is set, and a policy that now exists
+        // is left in place.
         await api.put(
           apiPath(
             "/api/communities/{community_id}/servers/{server_id}/backups/retention",
@@ -959,8 +959,8 @@ function ScheduleDialog({
         });
         queryClient.invalidateQueries({ queryKey: serversKey(communityId) });
         // The PUT starts a prune of the scheduled backups, which runs on after
-        // it responds (#4168), so the backups table and stats strip refetch
-        // too, as after the Backups tab's editor.
+        // it responds, so the backups table and stats strip refetch too, as
+        // after the Backups tab's editor.
         queryClient.invalidateQueries({
           queryKey: backupsKey(communityId, serverId),
         });
@@ -1030,8 +1030,9 @@ function ScheduleDialog({
       return;
     }
     // The API refuses an empty message, a fractional offset and one past its
-    // int (1e21) with a structural 422 that names no field the dialog shows
-    // (#4781, #4853), so the offset is held to the range the API accepts.
+    // int (1e21) with a structural 422 that names no field the dialog shows, so
+    // the message must not be empty and the offset is held to the range the API
+    // accepts.
     if (
       showWarnings &&
       warnings.some((step) => {
@@ -1275,7 +1276,7 @@ function ScheduleDialog({
           ...buildCadence(),
           timezone,
           // An edit's interval preview is the schedule's own grid, jitter
-          // included (#4796). A create has no id yet; undefined is omitted.
+          // included. A create has no id yet; undefined is omitted.
           schedule_id: existing?.id,
         })}
         timezone={timezone}
@@ -1472,7 +1473,7 @@ function ScheduleDialog({
   );
 }
 
-/** Read-only run-history view: outcome + sanitized detail + timestamps (#1837). */
+/** Read-only run-history view: outcome + sanitized detail + timestamps. */
 function RunHistoryDialog({
   communityId,
   serverId,
@@ -1563,8 +1564,8 @@ function RunHistoryBody({
                 </span>
               </td>
               <td>
-                {/* The host did not confirm the result (issues #3660, #3781):
-                    say what that means rather than echo the bare category. */}
+                {/* The host did not confirm the result: say what that means
+                    rather than echo the bare category. */}
                 {run.outcome === "unknown"
                   ? t("schedules.runs.unknownDetail")
                   : (run.detail ?? t("schedules.none"))}
@@ -1590,14 +1591,6 @@ function intervalToForm(seconds: number): {
   return { value: String(seconds / 60), unit: "minutes" };
 }
 
-/**
- * Debounced preview of the next 5 schedule occurrences (issue #1867).
- *
- * Fetches from the preview API endpoint on cadence/timezone changes with a
- * 500ms debounce. Shows validation errors inline (reuses the cadenceError
- * pattern). The cadenceDeps array is used as the useEffect dependency to
- * trigger re-fetches.
- */
 /** Format an ISO datetime in the given IANA timezone (the schedule's zone). */
 function formatInTimezone(iso: string, tz: string): string {
   try {
@@ -1608,6 +1601,12 @@ function formatInTimezone(iso: string, tz: string): string {
   }
 }
 
+/**
+ * Preview of a cadence's next occurrences (5 of them) from the preview endpoint.
+ *
+ * Fetches at once on mount, then on each cadence/timezone change with a 500ms
+ * debounce. Shows validation errors inline.
+ */
 function NextRunsPreview({
   communityId,
   serverId,

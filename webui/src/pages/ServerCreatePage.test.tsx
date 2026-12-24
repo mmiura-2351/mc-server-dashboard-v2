@@ -73,8 +73,7 @@ function defaultGet(path: string) {
     // Default to direct mode (relay off): the port control stays visible. The
     // memory knobs come back `null` — the page reads them defensively, so
     // omitting them would be indistinguishable from an unconfigured operator
-    // and would leave the memory-limit tests passing for the wrong reason
-    // (issue #2537).
+    // and would leave the memory-limit tests passing for the wrong reason.
     return Promise.resolve(meta());
   }
   return Promise.reject(new Error(`unexpected GET ${path}`));
@@ -89,8 +88,8 @@ function LocationProbe() {
   return null;
 }
 
-// The page creates in the community named by the URL `:cid` (#784), so mount it
-// under a matching route. Default to the member community; pass another cid to
+// The page creates in the community named by the URL `:cid`, so mount it under
+// a matching route. Default to the member community; pass another cid to
 // exercise the not-found state for a community outside the caller's membership.
 function renderPage(path = `/communities/${CID}/servers/new`) {
   const queryClient = new QueryClient({
@@ -620,8 +619,8 @@ describe("Step 2 — resource allocation (#715)", () => {
   });
 
   // A blank field takes the operator default at create when one is set, else
-  // runs under the operator max, else with no limit (#4772). The placeholder
-  // and hint say which.
+  // runs under the operator max, else with no limit. The placeholder and hint
+  // say which.
   it.each([
     {
       setting: "no operator default or max",
@@ -767,8 +766,8 @@ describe("create error surfacing", () => {
     expect(document.querySelector(".toast")).toBeNull();
   });
 
-  // The row committed but its creation did not finish (#4068): the server
-  // exists, so the wizard says so and opens it, where it can be deleted.
+  // The row committed but its creation did not finish: the server exists, so
+  // the wizard says so and opens it, where it can be deleted.
   it("opens a server created incomplete and names the remedy (503 seed_failed)", async () => {
     mockApi.post.mockRejectedValue(
       new ApiError(503, { reason: "seed_failed", server_id: "s-partial" }),
@@ -812,7 +811,7 @@ describe("create error surfacing", () => {
     ).toBeInTheDocument();
   });
 
-  // A port the schema bounds refuse lands on the port field (issue #4544).
+  // A port the schema bounds refuse lands on the port field.
   it("maps a structural validation_error on game_port to the port field", async () => {
     mockApi.post.mockRejectedValue(
       new ApiError(422, {
@@ -861,7 +860,7 @@ describe("Step 2 — server name length (#3915)", () => {
     expect(mockApi.post).not.toHaveBeenCalled();
   });
 
-  // An earlier refusal of the name must not hide why Create is held (#4511).
+  // An earlier refusal of the name must not hide why Create is held.
   it("shows the length message over an earlier server error", async () => {
     mockApi.post.mockRejectedValue(
       new ApiError(422, { reason: "invalid_server_name" }),
@@ -885,7 +884,7 @@ describe("Step 2 — server name length (#3915)", () => {
 });
 
 describe("Step 2 — join address name (slug) field (issue #981, gated on relay #1006)", () => {
-  // The slug field is only shown when relay is enabled (#1006).
+  // The slug field is only shown when relay is enabled.
   function relayGet(path: string) {
     if (path === "/api/meta") {
       return Promise.resolve(meta({ relay_enabled: true }));
@@ -1033,7 +1032,7 @@ describe("import tab", () => {
 
   // An archive from elsewhere is given the type and version picked, and the
   // API detects the ones left to "Detect from the archive"; an export names its
-  // own, and the API refuses the fields beside it (issue #4988).
+  // own, and the API refuses the fields beside it.
   it("sends only the type and version picked for an archive from elsewhere, and neither for an export", async () => {
     // Each import is refused, so the form stays for the next.
     mockPostFormWithProgress.mockRejectedValue(
@@ -1099,7 +1098,7 @@ describe("import tab", () => {
   });
 
   // An export of a server that accepted the EULA holds its eula.txt, and the
-  // import publishes it, so the first start passes the EULA check (#4828).
+  // import publishes it, so the first start passes the EULA check.
   it("says the source server's EULA acceptance carries over (#4828)", async () => {
     renderPage();
     fireEvent.click(await screen.findByText(t("serverCreate.tab.import")));
@@ -1176,8 +1175,6 @@ describe("import tab", () => {
     expect(screen.queryByText(t("common.noFileChosen"))).toBeNull();
   });
 
-  // --- where an import failure lands (issue #3022) ---
-
   async function submitImport() {
     renderPage();
     fireEvent.click(await screen.findByText(t("serverCreate.tab.import")));
@@ -1196,12 +1193,10 @@ describe("import tab", () => {
   }
 
   it("surfaces a 409 slug_taken on import instead of failing silently (#3022)", async () => {
-    // The import route now answers 409 `slug_taken` where it used to 500. The
-    // create path routes that reason to its slug FIELD and reports it handled,
-    // but the import tab has no slug field — so delegating there swallowed the
-    // error and the operator saw NOTHING, which is worse than the generic toast
-    // the 500 used to produce. Import assigns the address itself, so the message
-    // is a plain retry rather than a field complaint.
+    // The create path routes `slug_taken` to its slug FIELD, but the import tab
+    // has no slug field, so the reason must reach a toast there. Import assigns
+    // the address itself, so the message is a plain retry rather than a field
+    // complaint.
     mockPostFormWithProgress.mockRejectedValue(
       new ApiError(409, { reason: "slug_taken" }),
     );
@@ -1223,8 +1218,8 @@ describe("import tab", () => {
     expect(lastPath).toBe(`/communities/${CID}/servers/new`);
   });
 
-  // The row committed but the import did not finish (#4068): the archive's
-  // publish or its plugin rows failed, so the server exists, incomplete.
+  // The row committed but the import did not finish: the archive's publish or
+  // its plugin rows failed, so the server exists, incomplete.
   it("opens a server imported incomplete and names the remedy (503 seed_failed)", async () => {
     mockPostFormWithProgress.mockRejectedValue(
       new ApiError(503, { reason: "seed_failed", server_id: "s-partial" }),
@@ -1240,8 +1235,8 @@ describe("import tab", () => {
     });
   });
 
-  // A delete removed the server before the import finished (#4416): the 503
-  // names no server, so the wizard stays and says to import again.
+  // A delete removed the server before the import finished: the 503 names no
+  // server, so the wizard stays and says to import again.
   it("stays on the form and says to import again when the 503 seed_failed names no server", async () => {
     mockPostFormWithProgress.mockRejectedValue(
       new ApiError(503, { reason: "seed_failed" }),
@@ -1271,7 +1266,7 @@ describe("import tab", () => {
     expect(document.querySelector(".toast")).toBeNull();
   });
 
-  // An earlier refusal of the name must not hide why Import is held (#4511).
+  // An earlier refusal of the name must not hide why Import is held.
   it("shows the length message over an earlier server error", async () => {
     mockPostFormWithProgress.mockRejectedValue(
       new ApiError(422, { reason: "invalid_server_name" }),
@@ -1289,8 +1284,8 @@ describe("import tab", () => {
     );
   });
 
-  // Once the whole body is sent the API runs the import to its end, so an
-  // abort would only hide a server that still appears (#4827).
+  // Once the whole body is sent the API runs the import to its end, so an abort
+  // would only hide a server that still appears.
   it("offers Cancel while the body uploads, not once it is all sent (#4827)", async () => {
     resetUploadProgress();
     let onProgress: (loaded: number, total: number) => void = () => {};
@@ -1316,7 +1311,7 @@ describe("import tab", () => {
       "100",
     );
     expect(cancel()).toBeNull();
-    // The store withholds it too, so no other surface offers it (#4996).
+    // The store withholds it too, so no other surface offers it.
     expect(
       renderHook(() => useUploadProgress()).result.current.cancel,
     ).toBeUndefined();
@@ -1328,8 +1323,7 @@ describe("import tab", () => {
   });
 
   // The bar is one shared store, so another surface's upload shows here too.
-  // The form hides Cancel for any upload whose body is sent, as it did before
-  // the import's own rule moved into the store (#4996).
+  // The form hides Cancel for any upload whose body is sent.
   it("offers no Cancel on another upload's bar once its body is sent (#4996)", async () => {
     resetUploadProgress();
     const { result } = renderHook(() => useUploadProgress());
@@ -1524,8 +1518,8 @@ describe("modpack tab (#4987)", () => {
     );
   }
 
-  // A large pack outlasts the tunnel's 125 seconds (decision D2): the
-  // creation runs on, so the page must not say it failed.
+  // A large pack can outlast the tunnel's 125 seconds: the creation runs on, so
+  // the page must not say it failed.
   it.each([
     ["a lost connection on the search door", "search", new TypeError("x")],
     ["a lost upload", "upload", new ApiError(0, undefined)],

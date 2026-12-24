@@ -66,19 +66,17 @@ if [ -n "${MCSD_DEPLOY_CHECKED_OUT:-}" ]; then
 	fi
 fi
 
-# ── 1. Interactive .env setup ────────────────────────────────────────────────
+# 1. Interactive .env setup.
 if [ -z "$checked_out" ] && [ ! -f .env ]; then
 	echo "deploy: .env not found -- starting interactive setup."
 	echo ""
 
-	# --- Auto-generated secrets ---
 	POSTGRES_PASSWORD="$(openssl rand -base64 32)"
 	MCD_API_AUTH__TOKEN__SIGNING_KEY="$(openssl rand -base64 48)"
 	MCD_API_CONTROL__WORKER_CREDENTIAL="$(openssl rand -base64 48)"
 	MCD_API_STORAGE__OBJECT__ACCESS_KEY="$(openssl rand -hex 16)"
 	MCD_API_STORAGE__OBJECT__SECRET_KEY="$(openssl rand -hex 32)"
 
-	# --- Host-specific values (interactive) ---
 	read -rp "MCSD_SCRATCH_DIR [/opt/mcsd/scratch]: " MCSD_SCRATCH_DIR
 	MCSD_SCRATCH_DIR="${MCSD_SCRATCH_DIR:-/opt/mcsd/scratch}"
 
@@ -109,7 +107,6 @@ if [ -z "$checked_out" ] && [ ! -f .env ]; then
 		COMPOSE_PROFILES="object"
 	fi
 
-	# --- Relay ---
 	MCD_API_RELAY__ENABLED="false"
 	MCD_API_RELAY__CREDENTIAL=""
 	MCD_API_RELAY__BASE_DOMAIN=""
@@ -147,7 +144,6 @@ if [ -z "$checked_out" ] && [ ! -f .env ]; then
 		MCD_RELAY_TLS_DIR="${input_tls_dir:-/etc/mcsd/relay}"
 	fi
 
-	# --- Cloudflare Tunnel ---
 	CLOUDFLARE_TUNNEL_TOKEN=""
 
 	read -rp "Enable Cloudflare Tunnel? (yes/no) [no]: " TUNNEL_ENABLED
@@ -168,8 +164,7 @@ if [ -z "$checked_out" ] && [ ! -f .env ]; then
 		fi
 	fi
 
-	# --- Public base URL ---
-	# Prompt after the tunnel section so we can tailor guidance.
+	# Asked after the tunnel section, so the guidance can depend on it.
 	echo ""
 	echo "MCD_API_SERVER__PUBLIC_BASE_URL is the externally reachable origin"
 	echo "for this deployment. Player-facing links (e.g. resource-pack download"
@@ -194,7 +189,6 @@ if [ -z "$checked_out" ] && [ ! -f .env ]; then
 		MCD_API_SERVER__PUBLIC_BASE_URL="${MCD_API_SERVER__PUBLIC_BASE_URL%/}"
 	fi
 
-	# --- Write .env ---
 	install -m 600 /dev/null .env
 	cat > .env << ENVEOF
 # Environment for the single-host compose deployment.
@@ -249,7 +243,7 @@ elif [ -z "$checked_out" ]; then
 fi
 
 if [ -z "$checked_out" ]; then
-	# ── 2. Resolve the ref, then preflight ───────────────────────────────────
+	# 2. Resolve the ref, then preflight.
 	# The rollback guard and the preflight check the commit the ref resolves
 	# to, and step 2b moves the checkout to that same commit.
 	echo "deploy: fetching and resolving ${ref}..."
@@ -270,7 +264,7 @@ if [ -z "$checked_out" ]; then
 
 	scripts/deploy_preflight.sh "$ref" "$target_sha"
 
-	# ── 2b. Move the checkout to the ref, and hand off ───────────────────────
+	# 2b. Move the checkout to the ref, and hand off.
 	echo "deploy: checking out ${ref} (${target_sha:0:7})..."
 	if ! deploy_ref_checkout "$target_sha"; then
 		echo "deploy: ${deploy_ref_reason}" >&2
@@ -279,7 +273,7 @@ if [ -z "$checked_out" ]; then
 	MCSD_DEPLOY_CHECKED_OUT="${target_sha}:$$" exec "$repo_root/scripts/deploy.sh" "$@"
 fi
 
-# ── 3. Build all components (api -> relay -> worker) ─────────────────────────
+# 3. Build all components (api -> relay -> worker).
 # A release's version is its tag, and main's is never a bare tag; see
 # scripts/update.sh.
 if [ "$ref" = "main" ]; then
@@ -288,7 +282,7 @@ else
 	build_version="$ref"
 fi
 # The tags are the names compose.yaml gives these images, which carry the
-# project name (issue #3297).
+# project name.
 project="$(scripts/compose_project.sh)"
 
 # Built under this run's own tags, and moved to :dev only once all three builds
@@ -320,7 +314,7 @@ for image in "${built[@]}"; do
 	sg docker -c "docker tag ${image} ${image%:*}:dev"
 done
 
-# ── 4. Deploy ─────────────────────────────────────────────────────────────────
+# 4. Deploy.
 echo "deploy: starting services..."
 head_sha="$(git rev-parse HEAD)"
 if ! sg docker -c "docker compose up -d"; then
@@ -333,10 +327,10 @@ if ! sg docker -c "docker compose up -d"; then
 	exit 1
 fi
 
-# ── 5. Stamp the started revision ────────────────────────────────────────────
+# 5. Stamp the started revision.
 # Before the healthcheck: the containers are running $head_sha either way, and
-# that is the fact update.sh's change detection needs (#2311). The version
-# record goes with it, a release's tag or none; see scripts/update.sh.
+# that is the fact update.sh's change detection needs. The version record goes
+# with it, a release's tag or none; see scripts/update.sh.
 echo "$head_sha" > "$STAMP_FILE"
 if [ "$ref" = "main" ]; then
 	rm -f "$VERSION_FILE"
@@ -345,7 +339,7 @@ else
 fi
 rm -f "$HEALTH_FILE"
 
-# ── 6. Healthcheck ────────────────────────────────────────────────────────────
+# 6. Healthcheck.
 # Where Compose publishes the API, asked on every attempt; see scripts/update.sh.
 echo "deploy: waiting for API healthcheck..."
 ok=0

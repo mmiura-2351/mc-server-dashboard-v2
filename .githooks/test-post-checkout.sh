@@ -2,11 +2,10 @@
 #
 # test-post-checkout.sh: self-contained unit tests for .githooks/post-checkout.
 #
-# Creates an isolated temporary git repo to simulate the primary checkout
-# (toplevel path does NOT contain .claude/worktrees/) and exercises the
-# worktree exemption, clean-tree auto-restore, dirty-tree refusal,
-# MCSD_ALLOW_PRIMARY_BRANCH override, in-operation guard (rebase/bisect), and
-# staged-only / dirty-detached-HEAD edge cases.
+# Creates an isolated temporary git repo to simulate the primary checkout and
+# exercises the linked-worktree exemption, clean-tree auto-restore, dirty-tree
+# refusal, MCSD_ALLOW_PRIMARY_BRANCH override, in-operation guard
+# (rebase/bisect), and staged-only / dirty-detached-HEAD edge cases.
 #
 # Exit code: 0 = all pass, non-zero = at least one failure.
 set -euo pipefail
@@ -77,31 +76,30 @@ echo "=== post-checkout tests ==="
 	rm -rf "$repo"
 }
 
-# Worktree path (.claude/worktrees/) is exempt.
-{
-	# Simulate a worktree by placing the repo inside a path containing
-	# .claude/worktrees/ and then having git report that as the toplevel.
-	# Easiest: create the repo at a path that matches the pattern.
+# A linked worktree is exempt at any path, and the primary checkout beside it is
+# not. git fires the hook itself here, through core.hooksPath: `git worktree add`
+# exits with the hook's status.
+for path in .claude/worktrees/agent-xyz elsewhere/wt; do
 	base="$(mktemp -d)"
-	repo="$base/.claude/worktrees/agent-xyz"
-	mkdir -p "$repo"
-	git -C "$repo" init -b main -q
-	git -C "$repo" config user.email "test@example.com"
-	git -C "$repo" config user.name "Test"
-	touch "$repo/f"
-	git -C "$repo" add f
-	git -C "$repo" commit -q -m "init"
-	# Create a branch (so HEAD is not on main).
-	git -C "$repo" checkout -q -b some-branch
-	# Hook should exit silently (worktree exempt).
-	out="$(run_hook_stderr "$repo" "abc" "def" "1")"
-	if [ -z "$out" ]; then
-		ok "worktree path is exempt (silent)"
+	repo="$base/repo"
+	mv "$(make_repo)" "$repo"
+	git -C "$repo" config core.hooksPath "$(dirname "$HOOK")"
+	exit_code=0
+	out="$(git -C "$repo" worktree add -q "$base/$path" -b some-branch 2>&1)" || exit_code=$?
+	if [ "$exit_code" -eq 0 ] && [ -z "$out" ]; then
+		ok "linked worktree at $path is exempt (silent)"
 	else
-		fail_test "worktree path produced output: $out"
+		fail_test "linked worktree at $path: exit=$exit_code output: $out"
+	fi
+	git -C "$repo" checkout -q -b stray 2>/dev/null || true
+	current="$(git -C "$repo" symbolic-ref --short HEAD 2>/dev/null)"
+	if [ "$current" = "main" ]; then
+		ok "primary checkout beside $path: restored to main"
+	else
+		fail_test "primary checkout beside $path: expected main, got $current"
 	fi
 	rm -rf "$base"
-}
+done
 
 # Primary checkout on main -- no action.
 {

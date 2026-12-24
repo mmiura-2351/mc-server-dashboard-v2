@@ -167,8 +167,8 @@ describe("ForgeInstallLog", () => {
   });
 
   // A refetch (window focus, an invalidation) that fails keeps the log the
-  // operator is reading, scrolled where they left it, and says it is the
-  // copy loaded earlier (#3818).
+  // operator is reading, scrolled where they left it, and says it is the copy
+  // loaded earlier.
   it("keeps the last good log in place with an error banner when a refetch fails", async () => {
     mockApi.get.mockResolvedValueOnce(fileBody("Downloading\nboom\n"));
     const client = renderLog();

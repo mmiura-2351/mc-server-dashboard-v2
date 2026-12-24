@@ -21,8 +21,8 @@ describe("dictionaries", () => {
   });
 
   // Retention keeps a scheduled backup marked Damaged only behind the others,
-  // and one of unknown size only behind those (issues #1864, #4105). Each hint
-  // names both, in the words the backups table shows them with (#4142).
+  // and one of unknown size only behind those. Each hint names both, in the
+  // words the backups table shows them with.
   it.each([
     "backups.retention.keepLastHint",
     "backups.retention.tieredHint",
@@ -35,12 +35,19 @@ describe("dictionaries", () => {
       expect(dictionary[key]).toContain(dictionary["backups.unknownSize"]);
     }
   });
+
+  // A forced stop asks the server to shut down and kills it only after the
+  // Worker's idle window (containerdriver.go `defaultStopTimeout`).
+  it("the force-stop dialog names the 30 seconds before the kill", () => {
+    expect(en["serverDetail.forceStop.dialogBody"]).toContain("30 seconds");
+    expect(ja["serverDetail.forceStop.dialogBody"]).toContain("30秒");
+  });
 });
 
 describe("t() interpolation", () => {
   beforeEach(() => {
     localStorage.clear();
-    initLanguage(); // en default in jsdom
+    initLanguage(); // en by default in happy-dom
   });
 
   afterEach(() => {
@@ -81,7 +88,7 @@ describe("t() interpolation", () => {
 describe("language detection and override", () => {
   beforeEach(() => {
     localStorage.clear();
-    initLanguage(); // reset to default (en) — no override, jsdom navigator is en
+    initLanguage(); // reset to en: no override, and happy-dom's navigator is en
   });
 
   afterEach(() => {
@@ -117,7 +124,7 @@ describe("language detection and override", () => {
     setLanguage("ja");
 
     // Applied in place (no reload) and persisted, and subscribers are notified
-    // so the app re-renders against the new dictionary (issues #515, #512).
+    // so the app re-renders against the new dictionary.
     expect(getLanguage()).toBe("ja");
     expect(t("shell.account")).toBe(ja["shell.account"]);
     expect(localStorage.getItem("mcsd.lang")).toBe("ja");

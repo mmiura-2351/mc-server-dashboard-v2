@@ -25,11 +25,11 @@ import {
   surfaceFieldValidationError,
 } from "./serverCreateErrorPresentation.ts";
 
-// The Modpack tab of the server create wizard (WEBUI_SPEC.md 6.3, issue
-// #4987): create a server from a Modrinth modpack, picked from a search of
-// Modrinth (`POST …/servers/modpack/catalog`) or uploaded as a `.mrpack`
-// (`POST …/servers/modpack`, multipart). The server takes the pack's type and
-// version, so the form asks only for a name, a memory limit and the EULA.
+// The Modpack tab of the server create wizard (WEBUI_SPEC.md 6.3): create a
+// server from a Modrinth modpack, picked from a search of Modrinth (`POST
+// …/servers/modpack/catalog`) or uploaded as a `.mrpack` (`POST
+// …/servers/modpack`, multipart). The server takes the pack's type and version,
+// so the form asks only for a name, a memory limit and the EULA.
 //
 // A creation is one request that runs until every file of the pack is
 // downloaded and written, minutes for a large pack, so a proxy can give up on

@@ -1,5 +1,5 @@
 /**
- * Resource pack library management page (issue #1178).
+ * Resource pack library management page.
  *
  * Lists all resource packs, with upload (multipart), download (authenticated
  * blob), and delete (typed-confirm) actions. Available to all authenticated
@@ -35,10 +35,10 @@ const PACKS_KEY = ["resource-packs"] as const;
 
 /**
  * True for the 503 `storage_unavailable` an upload or a download answers while
- * the object store is down (issues #2455, #2458). Neither creates a pack, so
- * the operator's move is to try again — which the generic "could not…" toast
- * does not say. A delete never answers it: the API removes the pack
- * first and treats the stored file's cleanup as best-effort.
+ * the object store is down. Neither creates a pack, so the operator's move is
+ * to try again — which the generic "could not…" toast does not say. A delete
+ * never answers it: the API removes the pack first and treats the stored file's
+ * cleanup as best-effort.
  */
 function isStorageUnavailable(error: unknown): boolean {
   return error instanceof ApiError && error.reason === "storage_unavailable";
@@ -46,9 +46,9 @@ function isStorageUnavailable(error: unknown): boolean {
 
 /**
  * The toast for a failed upload. A 422 `invalid_filename` is the file's name,
- * not its content (issue #3907): the pack cannot be stored under that name, so
- * renaming the file is the remedy, which the generic toast does not say. A 422
- * `invalid_display_name` is the name typed in the dialog (issue #3922).
+ * not its content: the pack cannot be stored under that name, so renaming the
+ * file is the remedy, which the generic toast does not say. A 422
+ * `invalid_display_name` is the name typed in the dialog.
  */
 function uploadErrorKey(error: unknown): TranslationKey {
   if (isStorageUnavailable(error)) {
@@ -162,7 +162,7 @@ export function ResourcePacksPage() {
         </p>
       ) : /* Error only when there is nothing to show (initial load failed).
            A failed background refetch retains `data`, so the cached page
-           keeps rendering through transient API blips (#1805). */
+           keeps rendering through transient API blips. */
       listState.kind === "error" ? (
         <p className="field-error" role="alert">
           {t("resourcePacks.loadError")}

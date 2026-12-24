@@ -1,29 +1,29 @@
 /**
  * Base64 ⇄ text helpers and text-vs-binary detection for the Files tab.
  *
- * The file routes carry content base64-encoded (bytes-faithful, no encoding
- * mangling on the wire — servers/api/files.py). The browser's `btoa`/`atob`
- * operate on Latin-1 "binary strings", so a bare `btoa(unicode)` throws and a
- * bare `atob` mangles multi-byte UTF-8. We bridge through `TextEncoder`/
- * `TextDecoder` so the editor round-trips UTF-8 (e.g. an MOTD with emoji) byte
- * for byte.
+ * The file routes carry content base64-encoded (servers/api/files.py). The
+ * browser's `btoa`/`atob` operate on Latin-1 "binary strings", so a bare
+ * `btoa(unicode)` throws and a bare `atob` mangles multi-byte UTF-8. We bridge
+ * through `TextEncoder`/`TextDecoder` instead.
  *
- * Charset rule (issue #2851): a file is read as UTF-8 when its bytes are valid
- * UTF-8, and as latin-1 (ISO-8859-1) otherwise, and written back in the charset
- * it was read in. That is how Minecraft 1.20+ reads `server.properties` — the
- * file whose non-UTF-8 bytes are ordinary, #2623 — and it keeps the round trip
- * lossless for every file: latin-1 maps each byte to one character and back,
- * where a UTF-8-only decode turned each invalid byte into U+FFFD for good.
- * The one exception mirrors the older reader: a pre-1.20 server reads its root
- * `server.properties` with `Properties.load(InputStream)`, latin-1 only, so
- * that file on that server is read and written as latin-1 whatever its bytes
- * are — written as UTF-8, a non-ASCII character reaches the server mangled.
+ * Charset rule: a file is read as UTF-8 when its bytes are valid UTF-8, and as
+ * latin-1 (ISO-8859-1) otherwise, and written back in the charset it was read
+ * in. That is how Minecraft 1.20+ reads `server.properties`, the file whose
+ * non-UTF-8 bytes are ordinary. It also keeps the round trip free of
+ * replacement characters: latin-1 maps each byte to one character and back,
+ * where a UTF-8-only decode turns each invalid byte into U+FFFD for good. The
+ * UTF-8 decode leaves a leading byte order mark out of the text, and the charset
+ * records it (`utf-8-bom`), so an edit writes it back. The one exception to the
+ * rule mirrors the older reader: a pre-1.20 server reads its root
+ * `server.properties` with `Properties.load(InputStream)`, latin-1 only, so that
+ * file on that server is read and written as latin-1 whatever its bytes are —
+ * written as UTF-8, a non-ASCII character reaches the server mangled.
  *
- * Text-vs-binary rule: sniff the decoded byte prefix for a NUL (0x00). Real
- * text files (server.properties, JSON, YAML, logs) never contain a NUL byte,
- * while compiled/compressed binaries (region files, JARs, images) reliably do
- * near the start. A NUL in the first {@link SNIFF_BYTES} bytes ⇒ binary
- * (no editor); otherwise the file opens in the editor. This is a content
+ * Text-vs-binary rule: sniff the decoded byte prefix for a NUL (0x00). UTF-8
+ * and latin-1 text files (server.properties, JSON, YAML, logs) hold no NUL
+ * byte, while compiled/compressed binaries (region files, JARs, images)
+ * normally do near the start. A NUL in the first {@link SNIFF_BYTES} bytes ⇒
+ * binary (no editor); otherwise the file opens in the editor. This is a content
  * sniff rather than an extension allowlist so an unknown-extension text file
  * still edits and a `.txt`-named blob still does not.
  */
@@ -54,7 +54,10 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 /** The charset a file's bytes were read in, and are written back in. */
-export type TextCharset = "utf-8" | "latin-1";
+export type TextCharset = "utf-8" | "utf-8-bom" | "latin-1";
+
+/** U+FEFF at the start of a UTF-8 file: the byte order mark, EF BB BF. */
+const BOM = "\uFEFF";
 
 /** A file's content as text, with the charset it was read in. */
 export interface DecodedText {
@@ -88,10 +91,13 @@ export function decodeBase64Text(
     !readsServerPropertiesAsUtf8(file.mcVersion);
   if (!latin1Only) {
     try {
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(
-        base64ToBytes(base64),
-      );
-      return { text, charset: "utf-8" };
+      const text = new TextDecoder("utf-8", {
+        fatal: true,
+        ignoreBOM: true, // keep it in the output, to record it
+      }).decode(base64ToBytes(base64));
+      return text.startsWith(BOM)
+        ? { text: text.slice(BOM.length), charset: "utf-8-bom" }
+        : { text, charset: "utf-8" };
     } catch {
       // Not UTF-8: read it as latin-1 below.
     }
@@ -120,11 +126,13 @@ export function encodeUtf8Base64(text: string): string {
  * @throws UnencodableTextError when `charset` is latin-1 and the text holds a
  *   character above U+00FF.
  * @throws FileTooLargeToEditError when the encoded bytes exceed the edit cap,
- *   which the API would refuse with a 413 (issue #3363).
+ *   which the API would refuse with a 413.
  */
 export function encodeTextBase64(text: string, charset: TextCharset): string {
-  if (charset === "utf-8") {
-    const bytes = new TextEncoder().encode(text);
+  if (charset !== "latin-1") {
+    const bytes = new TextEncoder().encode(
+      charset === "utf-8-bom" ? BOM + text : text,
+    );
     if (bytes.length > MAX_EDIT_BYTES) {
       throw new FileTooLargeToEditError();
     }

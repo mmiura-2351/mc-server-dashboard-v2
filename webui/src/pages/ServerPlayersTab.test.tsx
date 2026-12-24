@@ -100,7 +100,6 @@ function routeGet(opts: {
     if (path === `/api/communities/${CID}/servers`) {
       return Promise.resolve([]);
     }
-    // Bare server detail fetch.
     return Promise.resolve(serverResponse());
   });
 }
@@ -138,8 +137,8 @@ async function openPlayers() {
 }
 
 describe("ServerPlayersTab", () => {
-  // Keep the events socket "connected" so it never invalidates the detail
-  // query out from under the path-routed get mock (missing WS mocks flaked CI).
+  // Keep the events socket connected: a socket that closes invalidates the
+  // detail query out from under the path-routed get mock.
   let restoreWs: () => void;
 
   beforeEach(() => {
@@ -170,7 +169,6 @@ describe("ServerPlayersTab", () => {
     expect(await screen.findByText("Admins")).toBeInTheDocument();
     expect(screen.getByText(t("players.kind.op"))).toBeInTheDocument();
     expect(screen.getByText(t("players.kind.whitelist"))).toBeInTheDocument();
-    // Member counts come from the group's player-list length.
     expect(
       screen.getByText(`2 ${t("players.memberCount")}`),
     ).toBeInTheDocument();
@@ -201,9 +199,8 @@ describe("ServerPlayersTab", () => {
   });
 
   it("does not flash the no-groups picker message while the community query is loading", async () => {
-    // attached resolves immediately; community never settles, so community.data
-    // stays undefined. The picker must show the loading message, not the
-    // zero-groups empty state (#665).
+    // The attached groups resolve; the community's never settle. The picker
+    // must show the loading message, not the zero-groups empty state.
     mockApi.get.mockImplementation((path: string) => {
       if (path.endsWith(`/servers/${SID}/groups`)) {
         return Promise.resolve([]);
@@ -256,7 +253,6 @@ describe("ServerPlayersTab", () => {
     await openPlayers();
 
     await screen.findByText("Admins");
-    // Only the not-yet-attached group is offered to attach.
     expect(screen.getByText("Builders")).toBeInTheDocument();
     const attachButtons = screen.getAllByRole("button", {
       name: t("players.attach"),
@@ -315,7 +311,6 @@ describe("ServerPlayersTab", () => {
     expect(
       screen.queryByRole("button", { name: t("players.detach") }),
     ).not.toBeInTheDocument();
-    // The attach picker section is gated on group:manage too.
     expect(
       screen.queryByText(t("players.attachHeading")),
     ).not.toBeInTheDocument();
@@ -426,7 +421,7 @@ describe("ServerPlayersTab Sessions view (issue #961)", () => {
     renderTab();
     await openPlayers();
 
-    // Wait for groups to render so the tab is fully settled.
+    // Wait for the groups to render, so the tab is settled.
     await screen.findByText(t("players.heading"));
     expect(screen.queryByText(t("sessions.heading"))).not.toBeInTheDocument();
   });
@@ -461,8 +456,8 @@ describe("ServerPlayersTab Sessions view (issue #961)", () => {
     renderTab();
     await openPlayers();
 
-    // The unknown placeholder appears at least three times (hostname, IP, username).
-    // Wait for the sessions data to render (not just the loading state).
+    // Wait for the sessions data, whose hostname, IP and username are all
+    // unknown.
     await screen.findByText(t("sessions.col.hostname"));
     const unknowns = screen.getAllByText(t("sessions.valueUnknown"));
     expect(unknowns.length).toBeGreaterThanOrEqual(3);
@@ -485,7 +480,6 @@ describe("ServerPlayersTab Sessions view (issue #961)", () => {
 
     const badge = await screen.findByText(t("sessions.source.bedrock"));
     expect(badge).toBeInTheDocument();
-    // The tooltip conveys the flow-based session has no claimed identity.
     expect(badge).toHaveAttribute("title", t("sessions.source.bedrockHint"));
   });
 

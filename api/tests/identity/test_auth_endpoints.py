@@ -311,12 +311,37 @@ def test_login_answers_503_when_argon2_runs_out_of_memory(
     assert attempts.attempts == []
 
 
+# A cookie client may send no body at all, or an empty JSON object.
+_EMPTY_BODIES = pytest.mark.parametrize(
+    "body", [None, {}], ids=["no-body", "empty-object"]
+)
+
+
 def test_refresh_returns_new_pair() -> None:
     fake = _Fake(result=TokenPair(access_token="acc2", refresh_token="ref2"))
     client = _client(refresh=fake)
     resp = client.post("/api/auth/refresh", json={"refresh_token": "ref1"})
     assert resp.status_code == 200
-    assert resp.json()["access_token"] == "acc2"
+    assert resp.json() == {
+        "access_token": "acc2",
+        "refresh_token": "ref2",
+        "token_type": "bearer",
+    }
+
+
+@_EMPTY_BODIES
+def test_refresh_by_cookie_returns_access_token_only(
+    body: dict[str, str] | None,
+) -> None:
+    # The rotated refresh token rides the httpOnly cookie alone, so a script on the
+    # page cannot read it from the body.
+    fake = _Fake(result=TokenPair(access_token="acc2", refresh_token="ref2"))
+    client = _client(refresh=fake)
+    client.cookies.set("mcd_refresh", "ref1")
+    resp = client.post("/api/auth/refresh", json=body)
+    assert resp.status_code == 200
+    assert resp.json() == {"access_token": "acc2", "token_type": "bearer"}
+    assert "mcd_refresh=ref2" in _set_cookie_header(resp, "mcd_refresh")
 
 
 def test_refresh_declares_no_store() -> None:
@@ -326,12 +351,6 @@ def test_refresh_declares_no_store() -> None:
     resp = client.post("/api/auth/refresh", json={"refresh_token": "ref1"})
     assert resp.status_code == 200
     assert resp.headers["cache-control"] == "no-store"
-
-
-# A cookie client may send no body at all, or an empty JSON object.
-_EMPTY_BODIES = pytest.mark.parametrize(
-    "body", [None, {}], ids=["no-body", "empty-object"]
-)
 
 
 @_EMPTY_BODIES
@@ -408,6 +427,8 @@ def test_refresh_with_cookie_rotates_cookie_even_when_body_token_wins() -> None:
     ]
     cookie = _set_cookie_header(resp, "mcd_refresh")
     assert "mcd_refresh=ref2" in cookie
+    # The client sent a token in the body, so it gets that token's successor there.
+    assert resp.json()["refresh_token"] == "ref2"
 
 
 def test_refresh_without_body_or_cookie_returns_401() -> None:

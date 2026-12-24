@@ -559,9 +559,9 @@ a credential can make it read (issues #3365, #3561):
   (`http_body_limit.py`, `EARLY_ANSWER_DISCARD_BYTES`).
 
 So a request without a valid credential cannot make the API read more than the
-anonymous limit, plus at most one chunk as the server received it, before its
-401. No route keeps a list of public routes, and no route changes how it
-receives its request.
+anonymous limit, plus at most the rest of the one ASGI server message that
+crosses it, which can join several HTTP chunks, before its 401. No route keeps a
+list of public routes, and no route changes how it receives its request.
 
 A refusal on one of the six upload routes, these 413s included, leaves one INFO
 line on `mc_server_dashboard_api.http_body_limit`: the method, the route's path
