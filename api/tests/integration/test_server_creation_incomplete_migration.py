@@ -1,10 +1,10 @@
-"""Round-trip for the 0049 server creation-incomplete migration (issue #4065).
+"""Round-trip for the 0049 server creation-incomplete migration.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5). Verifies that:
 
-- upgrade adds the NOT NULL ``creation_incomplete`` column, an existing row
-  reading ``false``: no row before the column is marked, startable as before;
+- upgrade adds the NOT NULL ``creation_incomplete`` column, an existing row reading
+  ``false``, so it stays startable;
 - a row inserted without the column reads ``false`` too;
 - downgrade drops the column again.
 """
