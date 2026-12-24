@@ -1403,6 +1403,9 @@ export const en = {
   "files.changed.title": "The file changed",
   "files.changed.body":
     "This file changed on the server while you had unsaved changes. Do you want to discard them and show the new content? If you cancel, a save overwrites the new content.",
+  "files.unreadUnderDraft.title": "Could not read the file again",
+  "files.unreadUnderDraft.body":
+    "This file could not be read again, so it is not known whether it changed on the server. Do you want to discard your unsaved changes? If you cancel, a save overwrites the file on the server.",
 
   "files.overwrite.title": "File already exists",
   "files.overwrite.body":
