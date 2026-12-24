@@ -1015,10 +1015,34 @@ describe("DashboardPage when access to the servers is lost (#5510)", () => {
       act(() => queryClient.invalidateQueries({ queryKey: serversKey(CID) }));
     return { read };
   }
-  const refuse = () =>
-    mockApi.get.mockRejectedValue(
-      new ApiError(403, { reason: "permission_denied" }),
-    );
+  const refuse = (status = 403) =>
+    mockApi.get.mockRejectedValue(new ApiError(status, {}));
+
+  it.each([403, 404])(
+    "does not bring the list back on a failed read after a %i",
+    async (status) => {
+      const { read } = await renderLive();
+      refuse(status);
+      await read();
+      await waitFor(() => expect(screen.queryByText("survival")).toBeNull());
+
+      refuse(500);
+      await read();
+      expect(
+        await screen.findByText(t("dashboard.loadError")),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("survival")).toBeNull();
+    },
+  );
+
+  it("opens the socket again when the list still reads after a 4403 close", async () => {
+    await renderLive();
+    const lost = MockWebSocket.last();
+    act(() => lost.serverClose(4403));
+
+    await waitFor(() => expect(MockWebSocket.last()).not.toBe(lost));
+    expect(await screen.findByText("survival")).toBeInTheDocument();
+  });
 
   it("does not bring the list back on a status frame after a 403", async () => {
     const { read } = await renderLive();

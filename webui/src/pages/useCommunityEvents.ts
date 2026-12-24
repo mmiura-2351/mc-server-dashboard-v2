@@ -232,10 +232,18 @@ export function useCommunityEvents(communityId: string): boolean {
       }
     };
 
-    // The user cannot read the community's servers, by the list's 403 or by the
-    // socket's close, and the socket is stopped. The next list read that
-    // succeeds says that they can again.
+    // The user lost access to this community's servers: removed, the community
+    // deleted, or `server:read` revoked. The list's 404 or 403 says so, or the
+    // socket's close by the same two checks. The socket stops until a list read
+    // succeeds, which says that they have access again.
     let accessLost = false;
+    const loseAccess = () => {
+      accessLost = true;
+      client.close();
+      stopPolling();
+      // The communities list drops one the user is no longer in.
+      queryClient.invalidateQueries({ queryKey: ["communities"], exact: true });
+    };
 
     const unobserve = observeRestResponses(
       queryClient,
@@ -459,18 +467,10 @@ export function useCommunityEvents(communityId: string): boolean {
         startPolling();
       },
       onAccessLost: () => {
-        // The user lost access to this community's servers (removed, the
-        // community deleted, or `server:read` revoked) and the socket stopped
-        // for good. Reset the list rather than only refetch it, since a failed
-        // refetch keeps the cached rows on screen, and refetch the communities
-        // list, which drops one the user is no longer in.
-        accessLost = true;
-        stopPolling();
+        loseAccess();
+        // Reset the list rather than only refetch it, since a failed refetch
+        // keeps the cached rows on screen.
         queryClient.resetQueries({ queryKey: key });
-        queryClient.invalidateQueries({
-          queryKey: ["communities"],
-          exact: true,
-        });
       },
     };
     const connect = () => {
@@ -480,20 +480,23 @@ export function useCommunityEvents(communityId: string): boolean {
     };
     let client = connect();
 
-    // A 403 on the list is the same loss, found before the socket's own check.
-    // A frame after it would write into the cached list, and clear the error
-    // that the dashboard words.
+    // The list may be refused before the socket's own check. Its rows go too, or
+    // the next read that fails otherwise would show them again. The read that
+    // the reset sends is refused in turn, and changes nothing more.
     const unwatch = queryClient.getQueryCache().subscribe((event) => {
       if (
         event.type === "updated" &&
         event.query.queryHash === hashKey(key) &&
         event.action.type === "error" &&
         event.action.error instanceof ApiError &&
-        event.action.error.status === 403
+        (event.action.error.status === 403 ||
+          event.action.error.status === 404) &&
+        !accessLost
       ) {
-        accessLost = true;
-        client.close();
-        stopPolling();
+        loseAccess();
+        if (event.query.state.data !== undefined) {
+          queryClient.resetQueries({ queryKey: key });
+        }
       }
     });
 
