@@ -651,15 +651,24 @@ export function ServerFilesTab({
 
   const serverId = server.id;
 
-  // An upload, a drop, a paste or an extract wrote the files `written` holds
-  // for. Their cached text is from before it, so it goes: the viewer of one
-  // reads it again, and no old text is offered to a Save.
+  // Called before an upload, a drop, a paste or an extract. The function it
+  // returns is called after it, and `written` holds for the files it wrote.
+  // Their cached text is from before it, so it goes: the viewer of one reads it
+  // again, and no old text is offered to a Save.
   //
   // A draft of the open file stays while the file is read again. If its content
-  // did change, the tab then asks whether to discard the draft, as it does after
+  // is not the one cached before the write, which another read may have replaced
+  // meanwhile, the tab then asks whether to discard the draft, as it does after
   // a delete that took the file.
-  const onWritten = useCallback(
-    async (written: (path: string) => boolean) => {
+  const startWrite = useCallback(() => {
+    const before = new Map(
+      queryClient
+        .getQueriesData<FileContent>({
+          queryKey: ["files", "content", communityId, serverId],
+        })
+        .map(([key, content]) => [String(key[4]), content?.content_base64]),
+    );
+    return async (written: (path: string) => boolean) => {
       const { openFile } = navRef.current;
       const drafted =
         hasDraftRef.current && openFile !== null && written(openFile)
@@ -674,21 +683,19 @@ export function ServerFilesTab({
       });
       if (drafted === null) return;
       const queryKey = fileContentKey(communityId, serverId, drafted);
-      const before = queryClient.getQueryData<FileContent>(queryKey);
       await queryClient.invalidateQueries({ queryKey });
       const after = queryClient.getQueryState<FileContent>(queryKey);
       const unchanged =
         after?.status === "success" &&
-        after.data?.content_base64 === before?.content_base64;
+        after.data?.content_base64 === before.get(drafted);
       // The user may have saved or left the file meanwhile.
       const stillDrafted =
         hasDraftRef.current && navRef.current.openFile === drafted;
       if (unchanged || !stillDrafted) return;
       pendingActionRef.current = { type: "reread", path: drafted };
       setDiscardConfirmOpen(true);
-    },
-    [queryClient, communityId, serverId],
-  );
+    };
+  }, [queryClient, communityId, serverId]);
 
   const progress = useUploadProgress();
   const [uploadPreparing, setUploadPreparing] = useState(false);
@@ -707,6 +714,7 @@ export function ServerFilesTab({
   // `dir` is the folder the file was chosen in, held through the overwrite
   // prompt, so a Back or Forward while it is open does not move the upload.
   const upload = useMutation({
+    onMutate: startWrite,
     mutationFn: ({ file, dir }: { file: File; dir: string }) => {
       const form = new FormData();
       form.append("file", file);
@@ -721,7 +729,7 @@ export function ServerFilesTab({
         signal,
       );
     },
-    onSuccess: (_data, { file, dir }) => {
+    onSuccess: (_data, { file, dir }, onWritten) => {
       progress.reset();
       showToast(t("files.uploaded"), "success");
       refetchList();
@@ -1037,6 +1045,7 @@ export function ServerFilesTab({
       // Yield so React commits the progress bar before the uploads start.
       await new Promise((resolve) => setTimeout(resolve, 0));
 
+      const onWritten = startWrite();
       // One request at a time. A failed one stops the files after it. Cancel
       // stops the request still sending its body and the files not yet sent,
       // but the API carries out a request whose body is sent, so the drop waits
@@ -1107,7 +1116,7 @@ export function ServerFilesTab({
         onWritten((path) => stored.has(path));
       }
     },
-    [dropEnabled, dir, communityId, serverId, showToast, progress, onWritten],
+    [dropEnabled, dir, communityId, serverId, showToast, progress, startWrite],
   );
 
   // A drop anywhere on the document, or a drag that ends, also resets the
@@ -1208,6 +1217,7 @@ export function ServerFilesTab({
     );
     const total = clipboard.length;
     const pasted: string[] = [];
+    const onWritten = startWrite();
     for (const srcPath of clipboard) {
       const name = srcPath.split("/").at(-1) ?? srcPath;
       if (existingNames.has(name)) {
@@ -1593,6 +1603,7 @@ export function ServerFilesTab({
                 const form = new FormData();
                 form.append("file", file);
                 const signal = progress.start(file.size);
+                const onWritten = startWrite();
                 postFormWithProgress(
                   `${apiPath(
                     "/api/communities/{community_id}/servers/{server_id}/files/upload",
@@ -2595,6 +2606,10 @@ function Viewer({
   // `null` until the user edits, so an untouched view always reflects the
   // server's content even after a save invalidates and refetches it.
   const [draft, setDraft] = useState<string | null>(null);
+  // The content the draft was last typed over. It keeps the draft in the
+  // editor, and tells a Save its charset and line ending, when a refetch answers
+  // with content that is not text.
+  const [draftedOver, setDraftedOver] = useState<DecodedText | null>(null);
   useEffect(() => {
     onDraftChange(draft !== null);
   }, [draft, onDraftChange]);
@@ -2740,9 +2755,13 @@ function Viewer({
       ? contentState.data.content_base64
       : null;
   const decoded =
-    current !== null && isProbablyText(current)
-      ? decodeBase64Text(current, { path, mcVersion })
-      : null;
+    current === null
+      ? null
+      : isProbablyText(current)
+        ? decodeBase64Text(current, { path, mcVersion })
+        : draft !== null
+          ? draftedOver
+          : null;
   const isText = decoded !== null;
   const downloadName = path.split("/").at(-1) ?? path;
 
@@ -2900,7 +2919,14 @@ function Viewer({
             readOnly={!canEdit || rollingBack}
             aria-label={t("files.editorLabel")}
             value={draft ?? decoded.text}
-            onChange={rollingBack ? undefined : (e) => setDraft(e.target.value)}
+            onChange={
+              rollingBack
+                ? undefined
+                : (e) => {
+                    setDraft(e.target.value);
+                    setDraftedOver(decoded);
+                  }
+            }
           />
         </>
       ) : (

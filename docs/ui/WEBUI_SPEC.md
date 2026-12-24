@@ -1521,8 +1521,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   viewer drops the text it held and reads the file again. An extract counts as
   replacing every file in its folder and below it. A draft stays while the
   file is read, and if its content changed the tab asks whether to discard the
-  draft: Discard shows the new text, Cancel keeps the draft, which a Save then
-  writes over the new content (#5460).
+  draft: Discard shows the new content, Cancel keeps the draft in the editor,
+  also when the new content is not text, and a Save then writes it over the new
+  content (#5460).
 - Every dialog acts on what it was opened for. A delete, rename or move holds
   its paths from the click or key that opened it, the selection's included,
   and New folder and an upload's overwrite prompt hold their folder, so a
