@@ -39,7 +39,7 @@ class SnapshotScan(enum.Enum):
     """No snapshot has been published for this server — there is nothing to fsck."""
 
     NOT_EXAMINED = "not_examined"
-    """The backend examines no published snapshot at rest (the #926 limitation).
+    """The backend examines no published snapshot at rest.
 
     The object backend has no local working set to walk, so it looks at nothing. It
     answers this for every server, published or not: it reads nothing that would
