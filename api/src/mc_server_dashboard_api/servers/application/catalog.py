@@ -813,11 +813,6 @@ class UpdatePlugin:
         # working-set path follows the plugin's (enabled, side) state: a disabled
         # server/both jar lives at the .disabled path, a client jar has no file.
         new_clean_path = f"{content_dir}/{safe_filename}"
-        old_clean_path = strip_disabled_suffix(plugin.rel_path)
-        old_path = current_working_set_path(plugin)
-        new_path = working_set_path(
-            clean_path=new_clean_path, enabled=plugin.enabled, side=plugin.side
-        )
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
                 server = await _load(self.uow, community_id, server_id)
@@ -825,6 +820,18 @@ class UpdatePlugin:
                     raise server.not_quiescent_error(ServerFilesUnsettledError)
 
                 self.file_store.validate_rel_path(new_clean_path)
+
+                # Read again: it may have been removed, toggled or moved to another
+                # side during the download.
+                plugin = await self.uow.plugins.get_by_id(server_id, plugin_id)
+                if plugin is None:
+                    raise PluginNotFoundError(str(plugin_id.value))
+                old_row = plugin
+                old_clean_path = strip_disabled_suffix(plugin.rel_path)
+                old_path = current_working_set_path(plugin)
+                new_path = working_set_path(
+                    clean_path=new_clean_path, enabled=plugin.enabled, side=plugin.side
+                )
 
                 if new_path is not None and new_path != old_path:
                     existing = await self.uow.plugins.get_by_rel_path(
@@ -888,7 +895,7 @@ class UpdatePlugin:
                 if new_path is not None:
                     async with undo_on_failure(
                         self.uow,
-                        lambda: self.uow.plugins.update(plugin),
+                        lambda: self.uow.plugins.update(old_row),
                         landed=lambda: holds_jar(
                             self.file_store,
                             community_id=community_id,
@@ -915,7 +922,7 @@ class UpdatePlugin:
                 if old_path is not None and old_path != new_path:
                     async with undo_on_failure(
                         self.uow,
-                        lambda: self.uow.plugins.update(plugin),
+                        lambda: self.uow.plugins.update(old_row),
                         landed=lambda: reconciled(
                             self.file_store,
                             community_id=community_id,
