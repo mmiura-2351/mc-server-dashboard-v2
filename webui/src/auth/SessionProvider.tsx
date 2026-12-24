@@ -51,8 +51,8 @@ export function SessionProvider({
   newEntry = false,
 }: {
   children: ReactNode;
-  /** Whether the page started on a history entry the app has not seen: a link
-   * opened afresh, and not a reload or a Back into the app. */
+  /** Whether the page started on a history entry opened since the tab's last
+   * logout: a link opened afresh, and not a page of the last session. */
   newEntry?: boolean;
 }) {
   const [status, setStatus] = useState<SessionStatus>("bootstrapping");

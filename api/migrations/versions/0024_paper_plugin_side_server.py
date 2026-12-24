@@ -1,8 +1,7 @@
-"""Force side='server' for existing Paper plugins (issue #1342)
+"""Force side='server' for existing Paper plugins
 
-Data-only migration: existing Paper plugins were stored with side='both'
-(the default), but Paper/Bukkit plugins are always server-side only. This
-corrects the stored value to match the new backend enforcement.
+Data only. Paper plugins run on the server only, but an existing one could
+have the ``side`` default, ``both``.
 
 Revision ID: 0024_paper_plugin_side_server
 Revises: 0023_server_plugin_catalog_deps
@@ -32,7 +31,5 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Data-only: no structural rollback. The old default was 'both', but
-    # reverting blindly would be incorrect for plugins that were genuinely
-    # server-side before the migration. Leave the data as-is.
+    # Nothing records which rows the upgrade changed.
     pass

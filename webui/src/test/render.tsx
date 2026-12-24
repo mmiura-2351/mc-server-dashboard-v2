@@ -31,7 +31,7 @@ interface RenderAppOptions {
   path?: string;
   /** The history to start from, in place of `path`. */
   history?: InitialEntry[];
-  /** Whether the page starts on a history entry the app has not seen. */
+  /** Whether the page starts on an entry opened since the tab's last logout. */
   newEntry?: boolean;
   /** The entry of `history` to start at; the last by default. */
   index?: number;

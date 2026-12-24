@@ -1,20 +1,11 @@
 """server: record a stop's final snapshot that failed, and its Worker
 
-Issue #3977 (item 2, owner decision of 2026-11-30): a stop whose final snapshot
-failed was released with only a log line to say so, and the server then read
-like one whose world was stored.
+``final_snapshot_failure`` is why a stop's final snapshot failed, and
+``final_snapshot_failed_worker_id`` is the Worker that still holds that working set
+(DATABASE.md Section 7). The reason has no CHECK: it comes from the control plane's
+statuses, and refusing a new one would fail the write that releases the server.
 
-``final_snapshot_failure`` is the reason: the status the Worker answered, or
-``not_sent`` / ``not_connected`` where no Worker answered.
-``final_snapshot_failed_worker_id`` is the Worker that still holds the working
-set. Both are written together by the release made without the snapshot, and
-set to NULL again by the next published snapshot of the server or by its next
-``running``. The reason carries no CHECK: it is the control plane's status
-vocabulary, and a value refused here would fail the release.
-
-No backfill: the past failures are only in the logs, so every row reads NULL.
-
-Downgrade drops both columns.
+No backfill: past failures are only in the logs.
 
 Revision ID: 0051_final_snapshot_failure
 Revises: 0050_server_crash_reason_launch
