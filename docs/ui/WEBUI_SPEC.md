@@ -1524,6 +1524,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   move, and the bulk delete and move. A change to another file leaves the
   open file and its draft alone (#4490, #4492). What each of them took also
   leaves the selection, so the toolbar stops counting it (#5308).
+- Leaving the Files tab with an unsaved draft asks in the same way, for
+  another tab of the server, any link or the community switcher, and the
+  browser's Back and Forward. Cancel stays on the tab with the draft. A session
+  that ends goes to the login page unasked (#5463).
 - When an upload, a drop, a paste or "Extract here" replaces the open file, the
   viewer drops the text it held and reads the file again. An extract counts as
   replacing every file in its folder and below it. A draft stays while the

@@ -13,7 +13,7 @@ import {
 } from "@testing-library/react";
 import { unzipSync } from "fflate";
 import type { ComponentProps } from "react";
-import { BrowserRouter, MemoryRouter, Route, Routes } from "react-router";
+import { Route, Routes } from "react-router";
 import {
   afterEach,
   beforeEach,
@@ -37,6 +37,7 @@ import { ja } from "../i18n/ja.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { createQueryClient } from "../queryClient.ts";
 import { installMockWebSocket, MockWebSocket } from "../test/mockWebSocket.ts";
+import { BrowserDataRouter, MemoryDataRouter } from "../test/routers.tsx";
 import { MAX_DIFF_EDIT_LENGTH } from "./fileDiff.ts";
 import { encodeUtf8Base64 } from "./fileText.ts";
 import { ServerDetailPage } from "./ServerDetailPage.tsx";
@@ -148,7 +149,7 @@ function renderPage(
   }),
 ) {
   const result = render(
-    <MemoryRouter initialEntries={[entry]}>
+    <MemoryDataRouter initialEntries={[entry]}>
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
           <Routes>
@@ -159,7 +160,7 @@ function renderPage(
           </Routes>
         </ToastProvider>
       </QueryClientProvider>
-    </MemoryRouter>,
+    </MemoryDataRouter>,
   );
   return { ...result, queryClient };
 }
@@ -177,7 +178,7 @@ function renderPageInBrowser(...searches: string[]) {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   render(
-    <BrowserRouter>
+    <BrowserDataRouter>
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
           <Routes>
@@ -188,7 +189,7 @@ function renderPageInBrowser(...searches: string[]) {
           </Routes>
         </ToastProvider>
       </QueryClientProvider>
-    </BrowserRouter>,
+    </BrowserDataRouter>,
   );
 }
 
@@ -226,7 +227,7 @@ function renderFilesTab(
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
-    <MemoryRouter initialEntries={[`/communities/${CID}/servers/${SID}`]}>
+    <MemoryDataRouter initialEntries={[`/communities/${CID}/servers/${SID}`]}>
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
           <ServerFilesTab
@@ -241,7 +242,7 @@ function renderFilesTab(
           />
         </ToastProvider>
       </QueryClientProvider>
-    </MemoryRouter>,
+    </MemoryDataRouter>,
   );
 }
 
@@ -4034,7 +4035,7 @@ describe("ServerFilesTab protected content flow", () => {
 
     const notice = await screen.findByRole("alert");
     expect(notice).toHaveTextContent(t("serverDetail.tab.plugins"));
-    const link = notice.querySelector("a[href='#plugins']");
+    const link = notice.querySelector("a[href$='#plugins']");
     expect(link).toBeInTheDocument();
     expect(link).toHaveTextContent(t("serverDetail.tab.plugins"));
   });
@@ -6287,6 +6288,47 @@ describe("ServerFilesTab navigation history", () => {
 });
 
 describe("ServerFilesTab unsaved changes guard", () => {
+  it.each<[string, () => unknown]>([
+    [
+      "a click on another tab",
+      () =>
+        fireEvent.click(
+          screen.getByRole("tab", { name: t("serverDetail.tab.console") }),
+        ),
+    ],
+    // Past the entry the file's opening pushed, to the Overview tab.
+    ["the browser's Back out of the tab", () => browserGo(-2)],
+  ])("asks before %s drops the draft (#5463)", async (_name, leave) => {
+    routeGet({
+      detail: server(),
+      list: listing([{ name: "a.txt", kind: "file" }]),
+      content: { path: "a.txt", content_base64: encodeUtf8Base64("old") },
+    });
+    renderPageInBrowser();
+    await openFiles();
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.change(editor, { target: { value: "DRAFT" } });
+
+    await leave();
+    await screen.findByText(t("files.unsaved.title"));
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    expect(screen.queryByText(t("files.unsaved.title"))).toBeNull();
+    expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue("DRAFT");
+
+    await leave();
+    await screen.findByText(t("files.unsaved.title"));
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.unsaved.discard") }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByLabelText(t("files.editorLabel"))).toBeNull(),
+    );
+    expect(
+      screen.getByRole("tab", { name: t("serverDetail.tab.files") }),
+    ).toHaveAttribute("aria-selected", "false");
+  });
+
   it("navigates on confirm and discards the draft", async () => {
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("path=world") && path.includes("list=")) {
