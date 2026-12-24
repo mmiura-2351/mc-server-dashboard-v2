@@ -12,7 +12,7 @@ import { useToast } from "../components/Toast.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
-import { classifyQueryResult } from "../queryState.ts";
+import { classifyQueryResult, type QueryResultState } from "../queryState.ts";
 
 type GroupResponse = components["schemas"]["GroupResponse"];
 type PlayerResponse = components["schemas"]["PlayerResponse"];
@@ -72,6 +72,7 @@ export function CommunityGroupsTab({
   can: Can;
 }) {
   const canManage = can("group:manage");
+  const canReadServers = can("server:read");
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
   const queryClient = useQueryClient();
@@ -93,8 +94,8 @@ export function CommunityGroupsTab({
   });
 
   // Feeds the attach picker and the attached servers' names. The API gates it on
-  // `server:read`, so a member with neither code sends no request, and a server
-  // not already cached shows as unknown.
+  // `server:read`, so a member without it sends no request: the picker says so,
+  // and a server not already cached shows as unknown.
   const servers = useQuery({
     queryKey: ["communities", communityId, "servers"],
     queryFn: ({ signal }) =>
@@ -104,7 +105,7 @@ export function CommunityGroupsTab({
         }),
         { signal },
       ),
-    enabled: canManage || can("server:read"),
+    enabled: canReadServers,
   });
 
   const invalidateGroups = () =>
@@ -214,7 +215,8 @@ export function CommunityGroupsTab({
                 <GroupDetail
                   communityId={communityId}
                   group={group}
-                  servers={servers.data ?? []}
+                  serversState={classifyQueryResult(servers)}
+                  canReadServers={canReadServers}
                   canManage={canManage}
                 />
               )}
@@ -258,12 +260,15 @@ export function CommunityGroupsTab({
 function GroupDetail({
   communityId,
   group,
-  servers,
+  serversState,
+  canReadServers,
   canManage,
 }: {
   communityId: string;
   group: GroupResponse;
-  servers: ServerResponse[];
+  /** The community's servers. */
+  serversState: QueryResultState<ServerResponse[]>;
+  canReadServers: boolean;
   canManage: boolean;
 }) {
   const { showToast } = useToast();
@@ -363,6 +368,7 @@ function GroupDetail({
     onError,
   });
 
+  const servers = serversState.kind === "data" ? serversState.data : [];
   const serverById = new Map(servers.map((s) => [s.id, s]));
   const attachedServersState = classifyQueryResult(attachedServers);
   const attachedIds = attachedServers.data ?? [];
@@ -441,7 +447,19 @@ function GroupDetail({
         {canManage && (
           <div className="group-attach">
             <h4>{t("communitySettings.groups.attachHeading")}</h4>
-            {candidates.length === 0 ? (
+            {!canReadServers ? (
+              <p className="sub">
+                {t("communitySettings.groups.attachNoRead")}
+              </p>
+            ) : serversState.kind === "pending" ? (
+              <p className="sub">
+                {t("communitySettings.groups.serversLoading")}
+              </p>
+            ) : serversState.kind === "error" ? (
+              <p className="field-error">
+                {t("communitySettings.groups.serversLoadError")}
+              </p>
+            ) : candidates.length === 0 ? (
               <p className="sub">{t("communitySettings.groups.attachEmpty")}</p>
             ) : (
               <ul className="server-list">
