@@ -178,9 +178,10 @@ class TestMavenIntervals:
     def test_intervals(self, version: str, spec: str, expected: bool) -> None:
         assert version_satisfies(version, spec, "forge") is expected
 
-    def test_bare_version_is_exact(self) -> None:
-        assert version_satisfies("36.2.0", "36.2.0", "forge") is True
-        assert version_satisfies("36.2.1", "36.2.0", "forge") is False
+    def test_a_bare_version_accepts_any_version(self) -> None:
+        # Maven's recommended version, unlike the pin ``[36.2.0]``.
+        assert version_satisfies("36.2.1", "36.2.0", "forge") is True
+        assert version_satisfies("36.2.1", "[36.2.0]", "forge") is False
 
     def test_union_of_intervals(self) -> None:
         # Maven comma-joins intervals as a union (OR).

@@ -1647,6 +1647,12 @@ export function ServerFilesTab({
                 const form = new FormData();
                 form.append("file", file);
                 const signal = progress.start(file.size);
+                // The archive's members are not known here: any file in the
+                // folder or below it may be one.
+                const readAgain = () => {
+                  refetchList();
+                  onWritten((path) => dir === "" || path.startsWith(`${dir}/`));
+                };
                 postFormWithProgress(
                   `${apiPath(
                     "/api/communities/{community_id}/servers/{server_id}/files/upload",
@@ -1659,17 +1665,14 @@ export function ServerFilesTab({
                   () => {
                     progress.reset();
                     showToast(t("files.uploaded"), "success");
-                    refetchList();
-                    // The archive's members are not known here: any file in the
-                    // folder or below it may be one.
-                    onWritten(
-                      (path) => dir === "" || path.startsWith(`${dir}/`),
-                    );
+                    readAgain();
                   },
                   (error) => {
                     progress.reset();
                     if (isUploadAbortError(error)) return;
                     onError(error);
+                    // The members before the failure are written.
+                    readAgain();
                   },
                 );
               }}
