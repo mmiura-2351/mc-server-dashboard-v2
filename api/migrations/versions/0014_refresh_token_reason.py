@@ -1,17 +1,12 @@
 """identity: refresh_token.revoked_reason
 
-Records *why* a refresh token was revoked so the reuse grace window can grace
-only rotation-revoked predecessors (issue #369). Keying the grace solely on
-``revoked_at`` recency also graced tokens revoked by a family revoke (theft
-response), letting an attacker re-presenting a just-revoked successor inside the
-window escape the family revoke. The cause column closes that hole: the grace
-branch requires ``revoked_reason = 'rotated'``; family- and logout-revoked
-tokens stay on the theft path regardless of recency.
+Records why a refresh token was revoked. Only a token revoked by rotation may be
+used again within the reuse grace window. Without the cause, a token revoked as a
+response to theft would be graced as well, and an attacker could present it within
+the window.
 
-The column is nullable -- null whenever ``revoked_at`` is null (the token is not
-revoked). Existing already-revoked rows backfill null, so they are *not*
-graceable, which is the safe default (a re-presented legacy revoked token is
-treated as theft, never re-issued).
+The column is NULL while the token is not revoked. Rows revoked before this
+migration also read NULL, so they are never graced.
 
 Revision ID: 0014_refresh_token_reason
 Revises: 0013_backup_source_uploaded

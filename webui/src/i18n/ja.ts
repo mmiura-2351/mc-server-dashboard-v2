@@ -329,6 +329,9 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.loading": "サーバーを読み込んでいます…",
   "serverDetail.loadError":
     "このサーバーを読み込めませんでした。更新してみてください。",
+  "serverDetail.notFound.title": "サーバーが見つかりません",
+  "serverDetail.notFound.body":
+    "このサーバーは存在しないか、あなたはこのコミュニティのメンバーではありません。",
   "serverDetail.breadcrumb": "サーバー",
   "serverDetail.crashDetail": "クラッシュ理由:",
   "serverDetail.crashBanner.guidance":
@@ -1077,6 +1080,9 @@ export const ja: Record<TranslationKey, string> = {
   "files.unsaved.title": "未保存の変更",
   "files.unsaved.body": "未保存の変更があります。破棄しますか？",
   "files.unsaved.discard": "破棄",
+  "files.changed.title": "ファイルが変更されました",
+  "files.changed.body":
+    "未保存の変更がある間に、サーバー上のファイルが変更されました。未保存の変更を破棄して、新しい内容を表示しますか？キャンセルした場合、保存すると新しい内容を上書きします。",
 
   "files.overwrite.title": "ファイルが既に存在します",
   "files.overwrite.body":

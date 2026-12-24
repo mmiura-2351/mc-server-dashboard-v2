@@ -33,7 +33,8 @@ one thing that fails the other way is the record: when it is missing or cannot
 be read, adding ``approved`` is refused.
 
 This is a guard against mistakes, not a security boundary. It reads, as bash
-does, the shell that agents write: words, ``'...'`` and ``"..."`` quotes,
+does, the shell that agents write: words, ``'...'``, ``"..."``, ``$'...'`` and
+``$"..."`` quotes,
 ``$(...)``, backticks in double quotes, ``#`` comments, line continuations
 that split no word or operator, and here-documents, when each ``<<`` in the
 command opens one. Of a here-document it reads a delimiter of letters, digits
@@ -223,6 +224,23 @@ BODY_QUOTE = "\0"
 BACKTICKS =re.compile(r"`([^`\\]*(?:\\.[^`\\]*)*)`", re.DOTALL)
 BACKTICKS_ESCAPE = re.compile(r'\\([\\`$"])')
 
+# The backslash-newlines at one place, which bash removes before it reads on.
+CONTINUED = re.compile(r"(?:\\\n)*")
+
+# A ``$'...'`` string outside quotes, without its ``$``, and a backslash escape in
+# it, as bash reads one: a character by its number (octal, ``\x``, ``\x{``, ``\u`` or
+# ``\U``), a control character, or any other character.
+ANSI_STRING = re.compile(r"'((?:[^'\\]|\\.)*)'", re.DOTALL)
+ANSI_ESCAPE = re.compile(
+    rb"\\(?:(?P<octal>[0-7]{1,3})|x\{(?P<braced>[0-9a-fA-F]*)\}?"
+    rb"|x(?P<byte>[0-9a-fA-F]{1,2})"
+    rb"|(?:u(?P<short>[0-9a-fA-F]{1,4})|U(?P<long>[0-9a-fA-F]{1,8}))"
+    rb"|c(?P<control>\\\\|.)|(?P<other>.))",
+    re.DOTALL,
+)
+# What bash writes for ``other``. It keeps the backslash before any not listed.
+ESCAPED = dict(zip(b"abeEfnrtv\\'\"?", b"\a\b\x1b\x1b\f\n\r\t\v\\'\"?"))
+
 # An environment assignment before a command: ``GH_CONFIG_DIR=~/.config/gh gh``.
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
@@ -306,6 +324,45 @@ def with_unquoted_bodies(command: str) -> list[str]:
     return [text for text in dict.fromkeys(texts) if BODY_QUOTE in text]
 
 
+def utf8(code: int) -> bytes:
+    """The bytes bash writes for character ``code``: UTF-8, in its first form that
+    goes on to six bytes, and nothing above that."""
+    if code < 0x80:
+        return bytes([code])
+    for size in range(2, 7):
+        if code < 1 << (5 * size + 1):
+            lead = 0xFF00 >> size & 0xFF | code >> 6 * (size - 1)
+            rest = [0x80 | code >> 6 * at & 0x3F for at in reversed(range(size - 1))]
+            return bytes([lead, *rest])
+    return b""
+
+
+def ansi_text(string: str) -> str:
+    """The text of a ``$'...'`` string that holds ``string`` between its quotes.
+
+    Read in bytes, as bash does, in a UTF-8 locale. A byte that is no UTF-8 in the
+    result is a surrogate, as Python reads an argument.
+    """
+
+    def read(match: re.Match[bytes]) -> bytes:
+        digits = match["short"] or match["long"]
+        if digits:
+            return utf8(int(digits, 16))
+        if match["octal"]:
+            return bytes([int(match["octal"], 8) & 0xFF])
+        if match["byte"] or match["braced"] is not None:
+            return bytes([int((match["byte"] or match["braced"])[-2:] or b"0", 16)])
+        if match["control"]:
+            char = match["control"][0]
+            return bytes([0x7F if char == ord("?") else char & 0x1F])
+        char = match["other"][0]
+        return bytes([ESCAPED[char]]) if char in ESCAPED else match[0]
+
+    text = ANSI_ESCAPE.sub(read, string.encode("utf-8", "surrogatepass"))
+    # As in bash, a NUL ends the string.
+    return text.partition(b"\0")[0].decode("utf-8", "surrogateescape")
+
+
 def shell_tokens(
     command: str, backticks: bool, empty: bool = False
 ) -> list[tuple[str, bool]]:
@@ -318,7 +375,8 @@ def shell_tokens(
     the word and any quote around it go on after the ``)``. The word comes before
     the tokens of those commands and holds SUBSTITUTION in their place. Quotes
     and escaping backslashes are removed from words. A ``#`` comment is dropped,
-    and so is a backslash-newline outside single quotes, as in bash. Raises
+    and so is a backslash-newline outside single quotes, as in bash. A
+    ``$'...'`` string is read with its escapes, and ``$"..."`` as ``"..."``. Raises
     ValueError when a quote is left open.
     BODY_QUOTE quotes as a double quote does, and a ``"`` in it is text.
 
@@ -350,6 +408,8 @@ def shell_tokens(
 
     while index < len(command):
         char = command[index]
+        if char == "$" and quote != "'":
+            index = CONTINUED.match(command, index + 1).end() - 1
         following = command[index + 1 : index + 2]
         if char == "$" and following == "(" and quote != "'":
             extend(SUBSTITUTION)
@@ -379,6 +439,17 @@ def shell_tokens(
                 index = substitution.end() - 1
             else:
                 extend(char)
+        elif char == "$" and following == "$":
+            extend("$$")  # the shell's process ID: no ``$`` is left for a quote
+            index += 1
+        elif char == "$" and following == '"':
+            pass
+        elif char == "$" and following == "'":
+            string = ANSI_STRING.match(command, index + 1)
+            if string is None:
+                raise ValueError("unclosed quote")
+            extend(ansi_text(string[1]))
+            index = string.end() - 1
         elif char in ("'", '"', BODY_QUOTE):
             quote = char
             extend("")
@@ -796,8 +867,8 @@ def graphql_refusal(
 
     The guard reads the query only in the words of the call. So it refuses, for
     both roles, a ``query`` field whose value starts with ``@``
-    (``-F query=@file`` reads a file, ``@-`` stdin) or ``$`` (a variable, or
-    ``$'...'``), or holds a substitution or a backtick, which it reads as text
+    (``-F query=@file`` reads a file, ``@-`` stdin) or ``$`` (a variable), or
+    holds a substitution or a backtick, which it reads as text
     outside double quotes, and a body that ``--input`` reads: each may hold any
     mutation. No query starts with ``@`` or ``$``. A variable later in the
     value, as in ``-f query="mutation $rest"``, passes. Then a word of the call
@@ -961,6 +1032,28 @@ CASES = [
     # Without either word it runs.
     ("gh issue edit 3 --add-label bug\necho 'x", False, False),
     ("echo approved\necho 'x", False, False),
+    # ``$'...'`` and ``$"..."`` are quotes, and an escaped ``'`` does not end the first.
+    ("gh issue edit 3 --add-label $'approved'", False, True),
+    ("gh issue edit 3 --add-label appro$'\\x76'ed", False, True),
+    ('gh issue edit 3 --add-label $"approved"', False, True),
+    ("g$''h is$''sue edit 3 --add-label approved", False, True),
+    ("gh issue edit 3 -t $'it\\'s' --add-label approved; echo it\\'s", False, True),
+    ("gh issue edit 3 -t $'it\\'s#3' --add-label approved\necho 'x", False, True),
+    ("git commit -m $'it\\'s gh, approved'", False, False),
+    # Its escapes are read as bash reads them, and a NUL ends it.
+    ("gh issue edit 3 --add-label appro$'\\x{76}'ed", False, True),
+    ("gh issue edit 3 --add-label $'approved\\x{'", False, True),
+    ("gh issue edit 3 --add-label $'approved\\0x'", False, True),
+    ("gh issue edit 3 --add-label $'appro\\UFFFFFFFFved'", False, True),
+    ("gh issue edit 3 --add-label $'approved\\c\u0e01'", False, True),
+    ("gh issue edit 3 --add-label $\\\n'approved'", False, True),
+    (
+        "gh api graphql -f query=$'#\\c\\\\0\nmutation{addLabelsToLabelable}'",
+        False,
+        True,
+    ),
+    # ``$$`` is a number, so the quote after it is a plain one.
+    ("gh issue edit 3 -t $$'\\' --add-label approved; echo $$'\\'", False, True),
     ("gh issue create --title t --label bug,low-priority", True, True),
     ("gh api repos/o/r/issues -f title=t -f body=b", True, True),
     # gh sends the endpoint without its ``#`` fragment.

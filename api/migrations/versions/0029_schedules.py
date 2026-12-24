@@ -1,20 +1,12 @@
 """scheduler: schedule + schedule_run
 
-Creates the general scheduler's persistence (epic #649, issue #1835):
+Creates the general scheduler's tables:
 
-- ``schedule`` — a per-server recurring action (command / start / stop /
-  restart / backup) firing on a cron expression XOR a fixed interval
-  (``ck_schedule_cadence_xor``), in a per-schedule IANA timezone. The
-  ``server_id`` FK is ``ON DELETE CASCADE``; ``UNIQUE(server_id, name)`` also
-  serves as the ``server_id`` index (leading column). The partial index on
-  ``next_run_at WHERE enabled`` backs the runner's due poll (#1838);
-  ``next_run_at`` is NULL exactly while disabled. ``created_by`` is a plain
-  nullable UUID with **no FK** — a soft reference so the row survives the
-  actor's deletion (the ``backup.created_by`` posture, DATABASE.md Section 9).
-- ``schedule_run`` — one recorded execution per fired occurrence, with the
-  ``success`` / ``failure`` / ``skipped`` outcome CHECK. The ``schedule_id`` FK
-  is ``ON DELETE CASCADE``, indexed with ``started_at`` for the newest-first
-  history listing.
+- ``schedule``: a server's recurring action, on a cron expression or a fixed
+  interval (``ck_schedule_cadence_xor``), deleted with the server.
+  ``UNIQUE(server_id, name)`` also serves as the ``server_id`` index.
+  ``next_run_at`` is NULL exactly while the schedule is disabled.
+- ``schedule_run``: one recorded run and its outcome, deleted with its schedule.
 
 Revision ID: 0029_schedules
 Revises: 0028_join_table_indexes
@@ -49,8 +41,7 @@ def upgrade() -> None:
         sa.Column("enabled", sa.Boolean(), nullable=False),
         sa.Column("next_run_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("last_run_at", sa.DateTime(timezone=True), nullable=True),
-        # No FK: a soft reference so the row survives the actor's deletion
-        # (DATABASE.md Section 8/9).
+        # No FK, so the row survives the actor's deletion (DATABASE.md Section 9).
         sa.Column("created_by", postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
@@ -66,13 +57,12 @@ def upgrade() -> None:
             "action IN ('command', 'start', 'stop', 'restart', 'backup')",
             name="ck_schedule_action",
         ),
-        # Exactly one of cron / interval_seconds is set (cron XOR interval).
         sa.CheckConstraint(
             "(cron IS NULL) != (interval_seconds IS NULL)",
             name="ck_schedule_cadence_xor",
         ),
     )
-    # The runner's due poll: only enabled schedules carry a next_run_at.
+    # For the runner's poll of due schedules.
     op.create_index(
         "ix_schedule_next_run_at",
         "schedule",
@@ -99,8 +89,8 @@ def upgrade() -> None:
             name="ck_schedule_run_outcome",
         ),
     )
-    # List a schedule's runs newest-first; the leading column also serves the
-    # FK cascade lookup.
+    # For listing a schedule's runs newest-first; the leading column also serves
+    # the FK's cascade.
     op.create_index(
         "ix_schedule_run_schedule_id_started_at",
         "schedule_run",

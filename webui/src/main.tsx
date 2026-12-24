@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { createBrowserRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { App } from "./App.tsx";
+import { isEntryOpenedSinceLogout } from "./auth/loggedOutTab.ts";
 import { SessionProvider } from "./auth/SessionProvider.tsx";
 import { getLanguage, initLanguage, subscribeLanguage } from "./i18n/index.ts";
 import { ActiveCommunityProvider } from "./permissions/ActiveCommunityProvider.tsx";
@@ -33,11 +34,13 @@ function LanguageRoot() {
   return <App key={language} />;
 }
 
+const newEntry = isEntryOpenedSinceLogout();
+
 // A data router, for `useBlocker`: the Files tab holds a navigation that would
 // drop an unsaved draft. `App` declares the routes itself.
 const router = createBrowserRouter(
   rootRoutes(
-    <SessionProvider>
+    <SessionProvider newEntry={newEntry}>
       <ActiveCommunityProvider>
         <LanguageRoot />
       </ActiveCommunityProvider>

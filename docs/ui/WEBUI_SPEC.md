@@ -1110,6 +1110,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    a create or import.
 
 ### 6.4 Server detail — Overview
+- When the server's read answers 404, the page says "Server not found" in place
+  of any cached copy, until a read succeeds. A delete from the page itself
+  leaves for the dashboard without saying so (#5534).
 - Header: name, state pill (+ `detail` from last status event, e.g. crash
   category), desired-vs-observed mismatch hint ("applying…" while the
   reconciler converges; not shown for a crash it does not restart, see the
@@ -1542,12 +1545,15 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   that ends goes to the login page unasked (#5463).
 - When an upload, a drop, a paste or "Extract here" replaces the open file, the
   viewer drops the text it held and reads the file again. An extract counts as
-  replacing every file in its folder and below it, and a drop reads the file
-  again as soon as that file is stored. A draft stays while the file is read,
-  and Save waits for the read. If the content is not the one the draft was
-  written on, the tab asks whether to discard the draft: Discard shows the new
-  content, Cancel keeps the draft in the editor, also when the new content is
-  not text, and a Save then writes it over the new content (#5460, #5485).
+  replacing every file in its folder and below it, and a drop or a paste reads
+  the file again as soon as that file is stored (#5527). A draft stays while the
+  file is read, and Save waits for the read. If the content is not the one the
+  draft was written on, the tab asks whether to discard the draft: Discard shows
+  the new content, Cancel keeps the draft in the editor, also when the new
+  content is not text, and a Save then writes it over the new content (#5460,
+  #5485). The question says that the file changed on the server, in other words
+  than the one for closing or leaving a file. It waits while another dialog of
+  the tab is open, and Save waits for its answer (#5528).
 - "Move to…" and the bulk move take the destination as a path from the
   server's top-level folder, with or without a leading `/`. A `/` alone is that
   folder, and both dialogs say so under the field (#5462). An item already in
@@ -1776,7 +1782,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 
 ### 6.10 Community settings
 - A community that is not in the caller's list, a deleted one say, shows as not
-  found, as on the dashboard (#5514).
+  found, as on the dashboard (#5514). So does one whose read answers 404
+  (#5547).
 - **Members**: table (username, roles as chips); add-member dialog by exact
   username (`POST …/members {username}` — no-match is a 422
   `user_not_found` rejection, same as an unknown `user_id`, already-member is

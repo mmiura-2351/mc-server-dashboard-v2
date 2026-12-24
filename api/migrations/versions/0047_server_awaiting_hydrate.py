@@ -1,22 +1,11 @@
 """server: mark an assignment whose Worker has not hydrated the server yet
 
-Issue #3890: a start keeps its Worker when that Worker refuses the hydrate with
-an answer that leaves an instance of the server there possible. The row then
-names a Worker whose scratch may be a leftover older than the store, and the
-data plane accepted a stale-base publish from the assigned Worker (issue #1703),
-so a snapshot of that scratch could replace the store's newer working set.
+``awaiting_hydrate`` is set while the assigned Worker is not known to hold the store's
+working set. Its scratch may then be older than the store, and a snapshot of it would
+replace the newer working set, so no snapshot is taken from that Worker and the data
+plane refuses its publishes (DATABASE.md Section 7).
 
-``awaiting_hydrate`` is set by the write that places the server on a Worker for
-a start and cleared once that Worker holds the store's working set: its hydrate
-succeeded, or its held generation is at least the store's. It is cleared too
-when the Worker reports the server ``running``, and by every release, which
-clears it with the assignment. While it is set, no snapshot is taken from that
-Worker and the data plane refuses every publish from it.
-
-No backfill beyond the column default: every existing row reads ``false``,
-which is what the API assumed of an assigned Worker before this column.
-
-Downgrade drops the column.
+Existing rows read ``false``.
 
 Revision ID: 0047_server_awaiting_hydrate
 Revises: 0046_server_last_crash

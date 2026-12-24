@@ -412,9 +412,14 @@ export function ServerFilesTab({
     | { type: "close" }
     | { type: "back" }
     | { type: "forward" }
-    | { type: "reread"; path: string }
     | null;
   const pendingActionRef = useRef<PendingAction>(null);
+  // The open file, once its content changed under its draft, until the user
+  // says whether to discard the draft. It is asked while no other dialog of the
+  // tab is open, and Save waits for the answer.
+  const [changedUnderDraft, setChangedUnderDraft] = useState<string | null>(
+    null,
+  );
   const hasDraftRef = useRef(false);
   hasDraftRef.current = hasDraft;
   // The content (base64) the open file's draft was written on, or that the user
@@ -513,25 +518,36 @@ export function ServerFilesTab({
       case "close":
         navigate({ dir: navRef.current.dir, openFile: null });
         break;
-      case "reread":
-        queryClient.resetQueries({
-          queryKey: fileContentKey(communityId, server.id, pending.path),
-        });
-        setViewerNumber((number) => number + 1);
-        break;
     }
-  }, [navigate, goBack, goForward, queryClient, communityId, server.id]);
+  }, [navigate, goBack, goForward]);
+
+  // A rollback drops the draft, and the question about it.
+  const onDraftChange = useCallback((drafted: boolean) => {
+    setHasDraft(drafted);
+    if (!drafted) setChangedUnderDraft(null);
+  }, []);
 
   const cancelDiscard = useCallback(() => {
     setDiscardConfirmOpen(false);
-    const pending = pendingActionRef.current;
     pendingActionRef.current = null;
-    if (pending?.type === "reread") {
-      draftBaseRef.current = queryClient.getQueryData<FileContent>(
-        fileContentKey(communityId, server.id, pending.path),
-      )?.content_base64;
-    }
-  }, [queryClient, communityId, server.id]);
+  }, []);
+
+  // The answers to the question about a file changed under its draft: Discard
+  // shows the new content, and Cancel keeps the draft over it.
+  const discardOverChange = (path: string) => {
+    setChangedUnderDraft(null);
+    setHasDraft(false);
+    queryClient.resetQueries({
+      queryKey: fileContentKey(communityId, server.id, path),
+    });
+    setViewerNumber((number) => number + 1);
+  };
+  const keepOverChange = (path: string) => {
+    setChangedUnderDraft(null);
+    draftBaseRef.current = queryClient.getQueryData<FileContent>(
+      fileContentKey(communityId, server.id, path),
+    )?.content_base64;
+  };
 
   // A navigation that unmounts the tab, to another tab of the server or another
   // page, asks before it drops a draft. The tab's own changes of the URL keep
@@ -579,6 +595,7 @@ export function ServerFilesTab({
     if (prevOpenFileRef.current !== openFile) {
       prevOpenFileRef.current = openFile;
       setHasDraft(false);
+      setChangedUnderDraft(null);
     }
   }, [openFile]);
 
@@ -692,8 +709,7 @@ export function ServerFilesTab({
       const stillDrafted =
         hasDraftRef.current && navRef.current.openFile === path;
       if (unchanged || !stillDrafted) return;
-      pendingActionRef.current = { type: "reread", path };
-      setDiscardConfirmOpen(true);
+      setChangedUnderDraft(path);
     },
     [queryClient, communityId, server.id],
   );
@@ -759,7 +775,7 @@ export function ServerFilesTab({
 
   const serverId = server.id;
 
-  // Called after an upload, a drop's file, a paste or an extract. `written`
+  // Called after an upload, a drop's or a paste's file, or an extract. `written`
   // holds for the files it wrote. Their cached text is from before it, so it
   // goes: the viewer of one reads it again, and no old text is offered to a
   // Save.
@@ -1242,6 +1258,12 @@ export function ServerFilesTab({
   const [renaming, setRenaming] = useState<{ path: string } | null>(null);
   const [mkdirIn, setMkdirIn] = useState<{ dir: string } | null>(null);
   const [moving, setMoving] = useState<string | null>(null);
+  // The toolbar's bulk delete and move: the selection each acts on.
+  const [bulkDeleting, setBulkDeleting] = useState<string[] | null>(null);
+  const [bulkMoving, setBulkMoving] = useState<string[] | null>(null);
+  // Whether the viewer shows its History drawer, which holds the dialogs it
+  // opens.
+  const [historyShown, setHistoryShown] = useState(false);
 
   // Each path is taken as its delete lands, so one that fails part way takes
   // the paths before it and leaves the rest, the failed one and those never
@@ -1304,7 +1326,7 @@ export function ServerFilesTab({
         .map((e) => e.name),
     );
     const total = clipboard.length;
-    const pasted: string[] = [];
+    let pasted = 0;
     for (const srcPath of clipboard) {
       const name = srcPath.split("/").at(-1) ?? srcPath;
       if (existingNames.has(name)) {
@@ -1340,7 +1362,9 @@ export function ServerFilesTab({
           form,
           () => {},
         );
-        pasted.push(joinPath(dir, name));
+        pasted++;
+        const path = joinPath(dir, name);
+        onWritten((written) => written === path);
       } catch (error) {
         if (error instanceof DownloadTooLargeError) {
           showToast(
@@ -1354,15 +1378,14 @@ export function ServerFilesTab({
         }
       }
     }
-    if (pasted.length > 0) {
+    if (pasted > 0) {
       showToast(
         total === 1
           ? t("files.pasted")
-          : t("files.bulk.upload.done", { done: pasted.length }),
+          : t("files.bulk.upload.done", { done: pasted }),
         "success",
       );
       refetchList();
-      onWritten((path) => pasted.includes(path));
     }
   };
 
@@ -1578,6 +1601,10 @@ export function ServerFilesTab({
         }}
         onDeselectAll={() => setSelected(new Set())}
         onClearSelection={() => setSelected(new Set())}
+        bulkDeleting={bulkDeleting}
+        setBulkDeleting={setBulkDeleting}
+        bulkMoving={bulkMoving}
+        setBulkMoving={setBulkMoving}
       />
       <div className="file-nav">
         <button
@@ -1743,9 +1770,12 @@ export function ServerFilesTab({
               onDelete={() => setDeleting({ path: openFile })}
               onError={onError}
               onChangeError={onChangeError}
-              onDraftChange={setHasDraft}
+              onDraftChange={onDraftChange}
+              onHistoryShown={setHistoryShown}
               draftBaseRef={draftBaseRef}
-              checking={!holdChecked || writeChecks > 0}
+              checking={
+                !holdChecked || writeChecks > 0 || changedUnderDraft !== null
+              }
             />
           </div>
         )}
@@ -1826,6 +1856,27 @@ export function ServerFilesTab({
           cancelDiscard();
         }}
       />
+      {changedUnderDraft !== null &&
+        !discardConfirmOpen &&
+        blocker.state !== "blocked" &&
+        overwritePrompt === null &&
+        deleting === null &&
+        kbDeleting === null &&
+        renaming === null &&
+        mkdirIn === null &&
+        moving === null &&
+        bulkDeleting === null &&
+        bulkMoving === null &&
+        !historyShown && (
+          <SimpleConfirmDialog
+            open
+            title={t("files.changed.title")}
+            body={t("files.changed.body")}
+            confirmLabel={t("files.unsaved.discard")}
+            onConfirm={() => discardOverChange(changedUnderDraft)}
+            onClose={() => keepOverChange(changedUnderDraft)}
+          />
+        )}
       {overwritePrompt !== null && (
         <OverwriteConfirmDialog
           fileName={overwritePrompt.fileName}
@@ -2676,6 +2727,7 @@ function Viewer({
   onError,
   onChangeError,
   onDraftChange,
+  onHistoryShown,
   draftBaseRef,
   checking,
 }: {
@@ -2699,6 +2751,7 @@ function Viewer({
   /** A failed rollback: it may have landed. */
   onChangeError: (error: unknown, refresh?: () => void) => void;
   onDraftChange: (hasDraft: boolean) => void;
+  onHistoryShown: (shown: boolean) => void;
   /** Set to the content (base64) the draft is written on. */
   draftBaseRef: RefObject<string | undefined>;
   /** The file under the draft may have changed and is read again: Save waits. */
@@ -2979,6 +3032,7 @@ function Viewer({
           running={running}
           held={held}
           heldReason={heldReason}
+          onShown={onHistoryShown}
           onClose={() => setHistoryOpen(false)}
           onRolledBack={(versionId) => {
             // A version's text the drawer read, for a preview or a diff, is
@@ -3340,6 +3394,7 @@ function HistoryDrawer({
   running,
   held,
   heldReason,
+  onShown,
   onClose,
   onRolledBack,
   onChangeError,
@@ -3361,10 +3416,17 @@ function HistoryDrawer({
   held: boolean;
   /** Why it is held, shown beside the held confirm. */
   heldReason: TranslationKey;
+  /** Called with `true` as the drawer mounts, and `false` as it goes. */
+  onShown: (shown: boolean) => void;
   onClose: () => void;
   onRolledBack: (versionId: string) => void;
   onChangeError: (error: unknown, refresh?: () => void) => void;
 }) {
+  useLayoutEffect(() => {
+    onShown(true);
+    return () => onShown(false);
+  }, [onShown]);
+
   const { showToast } = useToast();
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -3610,6 +3672,10 @@ function Toolbar({
   onSelectAll,
   onDeselectAll,
   onClearSelection,
+  bulkDeleting,
+  setBulkDeleting,
+  bulkMoving,
+  setBulkMoving,
 }: {
   communityId: string;
   serverId: string;
@@ -3636,14 +3702,18 @@ function Toolbar({
   onSelectAll: () => void;
   onDeselectAll: () => void;
   onClearSelection: () => void;
+  /**
+   * The selection a bulk delete or move acts on, held from the click that
+   * opened its dialog: a Back or Forward while it is open clears the
+   * selection, and does not change what the dialog acts on.
+   */
+  bulkDeleting: string[] | null;
+  setBulkDeleting: (paths: string[] | null) => void;
+  bulkMoving: string[] | null;
+  setBulkMoving: (paths: string[] | null) => void;
 }) {
   const { showToast } = useToast();
   const nextDownloadSignal = useDownloadSignal();
-  // The selection a bulk delete or move acts on, held from the click that
-  // opened its dialog: a Back or Forward while it is open clears the
-  // selection, and does not change what the dialog acts on.
-  const [bulkDeleting, setBulkDeleting] = useState<string[] | null>(null);
-  const [bulkMoving, setBulkMoving] = useState<string[] | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkProgress, setBulkProgress] = useState<string | null>(null);
 

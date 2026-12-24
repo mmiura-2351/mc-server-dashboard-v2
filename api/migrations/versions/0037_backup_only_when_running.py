@@ -1,19 +1,14 @@
 """schedule: backup-only ``only_when_running`` payload flag
 
-Issue #2236 adds a per-schedule option on ``backup`` schedules to back up only
-while the server is running: an occurrence that finds the server at rest records
-a ``skipped`` run instead of archiving it. The flag is per-action payload, so it
-lives in the ``payload`` jsonb beside ``command`` / ``warnings`` as
-``{"only_when_running": <bool>}``, and it is held to backup rows by the new
-``ck_schedule_backup_only_when_running`` CHECK: a backup row must carry a
-boolean, every other row must not carry the key at all.
+Adds a boolean to the payload of every ``backup`` schedule: whether it backs up only
+while the server is running. An occurrence that finds the server stopped then records
+a ``skipped`` run. ``ck_schedule_backup_only_when_running`` requires the key on a
+backup row and refuses it on any other.
 
-Owner decision on #2236: existing backup schedules take the new default (on),
-not the old behavior, so the upgrade merges ``only_when_running: true`` into
-every existing backup row's payload before adding the CHECK.
+Existing backup schedules get the default, ``true``, and so stop backing up a
+stopped server.
 
-Downgrade drops the CHECK and strips the key, restoring the pre-0037 ``{}``
-backup payload (which then backs up whether the server runs or not again).
+Downgrade drops the CHECK and removes the key.
 
 Revision ID: 0037_backup_only_when_running
 Revises: 0036_floodgate_slug_rewrite
