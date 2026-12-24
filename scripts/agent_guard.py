@@ -776,9 +776,11 @@ def creates_issue(args: list[str], command: list[int]) -> bool:
     if words[:1] == ["api"]:
         methods, fields, positionals, _ = api_call(args, command[0])
         methods = [method.upper() for method in methods]
-        # gh sends the last method named, and the fields of a GET as query
-        # parameters, so a call that names only GET creates nothing.
-        if methods and all(method == "GET" for method in methods):
+        # gh sends the last method named, or POST when none is named and the call
+        # has fields, and only a POST creates an issue. So a call that names only
+        # other methods creates nothing, whatever its endpoint reads as. A method
+        # the guard cannot read, such as ``$M`` or a substitution, may be POST.
+        if methods and all(method.isalpha() and method != "POST" for method in methods):
             return False
         endpoint = api_path(positionals)
         return endpoint.endswith("/issues") and (bool(fields) or "POST" in methods)
@@ -1098,6 +1100,9 @@ CASES = [
     ("gh api -X POST repos/o/r/issues -f title=t", False, False),
     ("gh api -X GET repos/o/r/issues", True, False),
     ("gh api -X GET search/issues -f q='repo:o/r is:issue x'", True, False),
+    # Only a POST files an issue, whatever stands in the endpoint.
+    ('gh api -X PATCH "repos/o/r/issues/$(cat n.txt)" -f state=closed', True, False),
+    ('gh api -X POST "repos/o/r/issues/$(cat n.txt)" -f title=t', True, True),
     ("gh api -t --method=POST repos/o/r/issues -ftitle=x", True, True),
     ("gh api repos/o/r/issues -f title=x\r-X\rGET", True, True),
     # gh's flags may stand before and between its command words.
