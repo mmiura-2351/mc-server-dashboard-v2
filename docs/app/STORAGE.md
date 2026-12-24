@@ -479,7 +479,8 @@ resource-pack GC (Section 4.3) run a pass the same way:
     orphan above them for up to two passes.
   - A key whose delete keeps failing still fails in each pass that reaches it.
     One that gets no answer ends that pass with an ERROR from the loop (and, for
-    the JAR pool, a 500 from the manual trigger) until it is fixed or removed.
+    the JAR pool, a `503 storage_unavailable` from the manual trigger) until it is
+    fixed or removed.
   - A store that is down ends each pass at its first delete as before, and the
     key moves on to the next orphan each pass.
   - A pass that walks the whole listing without ending early clears the key.
