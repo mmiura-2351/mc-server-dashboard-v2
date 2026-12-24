@@ -32,12 +32,9 @@ function renameErrorMessage(error: unknown): TranslationKey {
 export function CommunityGeneralTab({
   community,
   can,
-  onDeleted,
 }: {
   community: CommunityResponse;
   can: Can;
-  /** The community was deleted, and the page is about to be left. */
-  onDeleted: () => void;
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
@@ -81,7 +78,6 @@ export function CommunityGeneralTab({
       ),
     onSuccess: () => {
       showToast(t("communitySettings.general.deleted"), "success");
-      onDeleted();
       setCommunityId(null);
       // Drop the deleted community from the cached list before leaving for the
       // landing: until the refetch lands, the landing and the active community
@@ -90,7 +86,9 @@ export function CommunityGeneralTab({
         list?.filter((c) => c.id !== community.id),
       );
       queryClient.invalidateQueries({ queryKey: ["communities"] });
-      navigate(LANDING_PATH);
+      // Leave at once: a Back before the landing rendered would keep this page,
+      // with the deleted community on it.
+      navigate(LANDING_PATH, { flushSync: true });
     },
     onError: (error) => {
       setConfirmOpen(false);

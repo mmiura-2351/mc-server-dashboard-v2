@@ -9,8 +9,8 @@ import {
   createBrowserRouter,
   createMemoryRouter,
   type InitialEntry,
-  RouterProvider,
 } from "react-router";
+import { RouterProvider } from "react-router/dom";
 import { rootRoutes } from "../rootRoutes.ts";
 
 export function MemoryDataRouter({

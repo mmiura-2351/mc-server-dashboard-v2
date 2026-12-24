@@ -1776,7 +1776,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 
 ### 6.10 Community settings
 - A community that is not in the caller's list, a deleted one say, shows as not
-  found, as on the dashboard (#5514).
+  found, as on the dashboard (#5514). So does one whose read answers 404
+  (#5547).
 - **Members**: table (username, roles as chips); add-member dialog by exact
   username (`POST …/members {username}` — no-match is a 422
   `user_not_found` rejection, same as an unknown `user_id`, already-member is
