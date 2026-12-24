@@ -6484,6 +6484,55 @@ describe("ServerFilesTab overwrite confirmation", () => {
     await waitFor(() => expect(mockPostFormWithProgress).toHaveBeenCalled());
   });
 
+  it.each([
+    ["a paste", "is loading"],
+    ["a drop", "is loading"],
+    ["a paste", "failed to load"],
+    ["a drop", "failed to load"],
+  ])("refuses %s into a folder whose listing %s (#5571)", async (how, when) => {
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("path=sub&list=")) {
+        return when === "is loading"
+          ? new Promise(() => {})
+          : Promise.reject(new ApiError(500, {}));
+      }
+      return Promise.resolve(
+        path.includes("list=")
+          ? listing([
+              { name: "readme.txt", kind: "file" },
+              { name: "sub", kind: "directory" },
+            ])
+          : server(),
+      );
+    });
+    mockDownload.fetchFileBlob.mockResolvedValue(new Blob(["new"]));
+    mockPostFormWithProgress.mockResolvedValue(undefined);
+    renderPage();
+    await openFiles();
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: "readme.txt" }),
+    );
+    fireEvent.keyDown(document, { key: "c", ctrlKey: true });
+    fireEvent.click(screen.getByText(/sub/));
+    await screen.findByText(
+      t(when === "is loading" ? "files.loading" : "files.listError"),
+    );
+
+    if (how === "a paste") {
+      fireEvent.keyDown(document, { key: "v", ctrlKey: true });
+    } else {
+      fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+        dataTransfer: {
+          files: [new File(["new"], "readme.txt")],
+          types: ["Files"],
+        },
+      });
+    }
+    await screen.findByText(t("files.error.folderNotListed"));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(mockPostFormWithProgress).not.toHaveBeenCalled();
+  });
+
   // Open readme.txt beside a.zip. The API stores "new" in it on an upload.
   async function openReadme(stored = "new") {
     let text = "old";
