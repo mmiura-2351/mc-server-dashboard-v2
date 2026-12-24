@@ -92,7 +92,8 @@ export function CommunityGroupsTab({
       ),
   });
 
-  // Only the attach picker needs the community's servers.
+  // Feeds the attach picker and the attached servers' names. Read only with
+  // `group:manage`: without it, a server not already cached shows as unknown.
   const servers = useQuery({
     queryKey: ["communities", communityId, "servers"],
     queryFn: ({ signal }) =>
