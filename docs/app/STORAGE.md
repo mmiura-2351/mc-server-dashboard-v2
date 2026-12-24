@@ -3645,8 +3645,10 @@ release:
   still proceeds. The deliberate exception is the Worker's
   `working_set_absent` refusal: it holds no working set for the id, so there was
   nothing to capture and the line is INFO, not loss.
-- **The snapshot dispatch timed out, or the HTTP request was cancelled** — the
-  assignment is HELD. The Worker session is healthy and the transfer is still
+- **The snapshot dispatch timed out, or the task waiting on it was cancelled**
+  (the reconciler's at API shutdown, for example; a client that disconnects does
+  not cancel it) — the assignment is HELD. The Worker session is healthy and the
+  transfer is still
   uploading (the control plane has no command-cancel, so abandoning the pending
   result signals nothing to the Worker: it uploads to completion and may publish
   late); releasing would reopen the very race above, whereas an upload that
