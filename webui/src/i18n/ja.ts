@@ -419,7 +419,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.stopForce": "強制停止",
   "serverDetail.forceStop.dialogTitle": "サーバーを強制停止しますか？",
   "serverDetail.forceStop.dialogBody":
-    "強制停止はサーバープロセスを即座に終了します。グレースフルシャットダウンは行われず、未保存のデータ（チャンク、プレイヤーの進行状況）が失われる可能性があります。",
+    "強制停止は、通常の停止で先に行う保存と停止コマンドを省略します。サーバープロセスに終了を要求し、約30秒以内に終了しなければ強制終了します。未保存のデータ（チャンク、プレイヤーの進行状況）が失われる可能性があります。",
   "serverDetail.forceStop.confirm": "強制停止",
   "serverDetail.held.busy":
     "サーバーホストがこのサーバーの別の処理で使用中のため、最終スナップショットをまだ取れていません。最終スナップショットは自動で再試行されます。成功するまで、このサーバーの起動・編集・バックアップ・削除はできません。",

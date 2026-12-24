@@ -581,7 +581,7 @@ export const en = {
   "serverDetail.stopForce": "Force stop",
   "serverDetail.forceStop.dialogTitle": "Force stop server?",
   "serverDetail.forceStop.dialogBody":
-    "Force stop kills the server process immediately without a graceful shutdown. Unsaved data (chunks, player progress) may be lost.",
+    "Force stop skips the save and the stop command that a normal stop sends first. It tells the server process to shut down, and kills it if it has not exited within about 30 seconds. Unsaved data (chunks, player progress) may be lost.",
   "serverDetail.forceStop.confirm": "Force Stop",
   // A stop's Worker refused the final snapshot BUSY or UNAVAILABLE and holds
   // the server until a retry succeeds: the notice in place of the release wait
