@@ -10,7 +10,12 @@
 const KEY = "mcsd.loggedOut";
 
 export function isTabLoggedOut(): boolean {
-  return sessionStorage.getItem(KEY) !== null;
+  return tabLoggedOutAt() !== null;
+}
+
+/** The logout the tab is after, which a return target stored since carries. */
+export function tabLoggedOutAt(): string | null {
+  return sessionStorage.getItem(KEY);
 }
 
 export function setTabLoggedOut(loggedOut: boolean): void {

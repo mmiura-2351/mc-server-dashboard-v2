@@ -8,6 +8,7 @@ import {
   useRoutes,
   useSearchParams,
 } from "react-router";
+import { tabLoggedOutAt } from "./auth/loggedOutTab.ts";
 import { useSession } from "./auth/SessionProvider.tsx";
 import { useCurrentUser } from "./auth/useCurrentUser.ts";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
@@ -122,8 +123,15 @@ function RequireAuth({ children }: { children: ReactNode }) {
     return <Navigate to="/login" replace />;
   }
   if (status === "signed-out") {
-    // Carry the attempted location so login can return the user there.
-    return <Navigate to="/login" state={{ from: location }} replace />;
+    // Carry the attempted location so login can return the user there, and the
+    // logout it came after, if any, so that a reload keeps it.
+    return (
+      <Navigate
+        to="/login"
+        state={{ from: location, loggedOutAt: tabLoggedOutAt() }}
+        replace
+      />
+    );
   }
   return <>{children}</>;
 }
@@ -135,7 +143,8 @@ function RequireAuth({ children }: { children: ReactNode }) {
 function RequireAnon({ children }: { children: ReactNode }) {
   const { status, endedBy } = useSession();
   const { pathname, state } = useLocation();
-  const from = (state as { from?: unknown } | null)?.from;
+  const { from, loggedOutAt } =
+    (state as { from?: unknown; loggedOutAt?: unknown } | null) ?? {};
   const [searchParams] = useSearchParams();
   if (status === "bootstrapping") {
     return <SessionLoading />;
@@ -150,7 +159,8 @@ function RequireAnon({ children }: { children: ReactNode }) {
   // gives up its return target, and its notice of an earlier expiry.
   if (
     endedBy === "logout" &&
-    (from !== undefined || searchParams.has("next"))
+    (from !== undefined || searchParams.has("next")) &&
+    loggedOutAt !== tabLoggedOutAt()
   ) {
     return <Navigate to={pathname} replace />;
   }

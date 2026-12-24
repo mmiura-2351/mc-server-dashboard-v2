@@ -424,7 +424,7 @@ describe("App route guards", () => {
     // A reload, signed out, in the same tab.
     function reload(options: Parameters<typeof renderApp>[0]) {
       fetchMock.mockResolvedValueOnce(new Response("", { status: 401 }));
-      renderApp({ ...options, extras });
+      return renderApp({ ...options, extras });
     }
 
     it("is the default page after a reload of another page and Back", async () => {
@@ -436,6 +436,19 @@ describe("App route guards", () => {
       await signIn();
 
       expect(screen.getByTestId("url").textContent).toBe("/communities/alpha");
+    });
+
+    it("is the page of that link after the login page is loaded again (#5589)", async () => {
+      const { unmount } = await logOutOnBeta();
+      unmount();
+      const fresh = reload({ path: "/communities/beta", newEntry: true });
+      await screen.findByLabelText(t("auth.fieldUsername"));
+      const login = entry;
+      fresh.unmount();
+      reload({ history: [login] });
+      await signIn();
+
+      expect(screen.getByTestId("url").textContent).toBe("/communities/beta");
     });
 
     // Stored before the logout: by a link that needed a sign-in, or an expiry.
