@@ -1,14 +1,10 @@
-"""The exposition's label values stay bounded and non-identifying (issue #2569).
+"""The exposition's label values stay bounded and non-identifying.
 
-``core/api/metrics.py`` claims the exposition is aggregates only. That claim is
-load-bearing — it is why the endpoint is safe *by content* as well as by
-reachability (issue #2565) — and until this test it was a judgement re-made by
-hand on every metric addition, prompted by nothing. A metric labelled with a
-``server_id``, a community name, or a raw request path would both leak
-identifiers to every operator and every scrape log, and grow the emitted series
-count without bound with tenant count (the classic Prometheus cardinality
-explosion, which degrades a scrape rather than failing loudly). Neither shows up
-in review unless the reviewer happens to know to look.
+``core/api/metrics.py`` claims the exposition is aggregates only. That claim is why the
+endpoint is safe *by content* as well as by reachability. A metric labelled with a
+``server_id``, a community name, or a raw request path would both leak identifiers to
+every operator and every scrape log, and grow the emitted series count without bound
+with tenant count, which degrades a scrape rather than failing loudly.
 
 So the main test below renders the exposition from a fixture with several
 servers, communities and workers present and asserts three things:
@@ -18,18 +14,16 @@ servers, communities and workers present and asserts three things:
 3. no label value carries an identifier shape (UUID or email).
 
 Adding a metric reddens (1) and forces its author to state the label vocabulary
-in :func:`_label_vocabulary`. That friction is the point — this is a
-development-time check, deliberately *not* a runtime filter that would strip or
-reject labels (a code path that only ever runs once something is already wrong).
+in :func:`_label_vocabulary`. That friction is the point: this is a development-time
+check, deliberately *not* a runtime filter that would strip or reject labels.
 
-Mechanics worth stating outright, because each one silently changes what is
-being asserted:
+What is being asserted depends on these mechanics:
 
 **The registry under test is the dedicated** ``metrics.REGISTRY``, not
 ``prometheus_client``'s default one, so the exposition carries no ``python_*`` /
 ``process_*`` platform collectors and every family in it is one this repo
 declares, or one FastAPI's telemetry records into the meter provider that
-``core.adapters.metrics`` owns (issue #3563).
+``core.adapters.metrics`` owns.
 
 **The** ``_created`` **companions are folded onto their parents.**
 ``prometheus_client`` emits a ``<name>_created`` gauge alongside every Counter
@@ -42,10 +36,9 @@ name, so a *real* metric named ``<something>_created`` would be checked against
 **The HTTP series cannot be cleared, so the vocabulary is checked over all of
 them and the driven requests over a delta.** The OpenTelemetry instruments have
 no public reset, and the meter provider is process-wide, so the exposition also
-carries whatever earlier tests in this pytest worker recorded. Every one of
-those series must still be inside the vocabulary — that is a stronger check, not
-a weaker one. The exact ``http_route`` / ``http_request_method`` sets the driven
-requests produce are asserted on the series whose request count moved.
+carries whatever earlier tests in this pytest worker recorded. Those series must be
+inside the vocabulary too. The exact ``http_route`` / ``http_request_method`` sets the
+driven requests produce are asserted on the series whose request count moved.
 
 **An absent label renders as** ``""``. The Prometheus exporter backfills every
 label a family carries anywhere onto every series of it, so ``http_route`` is
@@ -61,18 +54,17 @@ template, ``<prefix>/{path}`` (the docs-assets ``StaticFiles``; the SPA mount at
 The test drives a 404 and a mount path, both carrying a UUID, and pins that
 neither raw path reaches the exposition.
 
-**The** ``http_request_method`` **label is bounded by FastAPI, not by the
-request** (issue #2762). ``uvicorn`` runs on ``h11`` here, whose grammar accepts
-any RFC token as a method, and an invented token on a templated path takes the
-405 partial-match branch, which still selects a route — so an unbounded method
-label would mint a fresh series per token, from an unauthenticated client.
-FastAPI labels any method outside the OpenTelemetry known-method set as
-``_OTHER``. The test drives one such request and pins that it is labelled
-``_OTHER``.
+**The** ``http_request_method`` **label is bounded by FastAPI, not by the request**.
+``uvicorn`` runs on ``h11`` here, whose grammar accepts any RFC token as a method, and
+an invented token on a templated path takes the 405 partial-match branch, which still
+selects a route — so an unbounded method label would mint a fresh series per token, from
+an unauthenticated client. FastAPI labels any method outside the OpenTelemetry
+known-method set as ``_OTHER``. The test drives one such request and pins that it is
+labelled ``_OTHER``.
 
 That set is FastAPI's, not this repo's, and nothing in FastAPI's public API
 exposes it, so :data:`_KNOWN_METHODS` restates it as a literal and two tests
-keep the literal honest from both ends (issues #2872, #2931):
+keep the literal honest from both ends:
 :func:`test_every_known_method_is_labelled_as_itself` drives each method in it
 and pins that FastAPI labels it as itself, not ``_OTHER``; and
 :func:`test_every_route_method_is_a_known_method` walks the app's routes and
@@ -117,8 +109,7 @@ _OTHER_METHOD = "_OTHER"
 
 # Every vocabulary below is written out as a literal rather than imported from
 # the code it describes: a vocabulary derived from the source widens silently
-# with it, and the whole point is that widening one must be a deliberate,
-# reviewable edit here.
+# with it, and widening one must be a deliberate, reviewable edit here.
 
 # The HTTP methods FastAPI's telemetry labels as themselves: the OpenTelemetry
 # semantic conventions' known methods. Anything else is ``_OTHER``. Reconciled
@@ -408,8 +399,7 @@ def test_exposition_label_values_stay_bounded_and_non_identifying(
                     f"value grows the series count without bound"
                 )
 
-    # The driven requests, as the ``http_route`` label saw them: the full
-    # templates (``/api`` prefix included), the mount's template, and ``""``
+    # The full templates (``/api`` prefix included), the mount's template, and ``""``
     # for the 404 that matched nothing.
     assert {labels["http_route"] for labels in recorded} == {
         "/api/healthz",
@@ -424,9 +414,8 @@ def test_exposition_label_values_stay_bounded_and_non_identifying(
         for labels in recorded
         if labels["http_route"] == ""
     } == {"404"}
-    # And as the ``http_request_method`` label saw them. ``BREW`` reached a real
-    # route template (the 405 partial match) and still contributed no series of
-    # its own: FastAPI bounds the label, the request does not.
+    # ``BREW`` reached a real route template (the 405 partial match) and still
+    # contributed no series of its own: FastAPI bounds the label, the request does not.
     assert {labels["http_request_method"] for labels in recorded} == {
         "GET",
         "POST",
@@ -442,7 +431,7 @@ def test_exposition_label_values_stay_bounded_and_non_identifying(
 def test_every_known_method_is_labelled_as_itself(
     api_client: TestClient, exposition_client: TestClient
 ) -> None:
-    """:data:`_KNOWN_METHODS` is what FastAPI labels as itself (#2931, #3563).
+    """:data:`_KNOWN_METHODS` is what FastAPI labels as itself.
 
     The literal restates a set FastAPI owns and does not export, so it is pinned
     by behaviour: each method in it, sent to a real route, must come back as its
@@ -465,23 +454,21 @@ def _declared_methods(routes: Iterable[BaseRoute]) -> frozenset[str]:
     FastAPI 0.137 ``app.routes`` holds the included routers themselves, not
     their routes).
 
-    WebSocket routes (``@router.websocket``) are excluded rather than
-    overlooked: FastAPI's telemetry records no HTTP metrics for a WebSocket
-    connection, so such a route contributes no ``http_request_method`` label at
-    all. The exclusion is by route type, not by "declares no ``methods``", so
-    that a future route class declaring neither methods nor sub-routes is
-    reported by the assertion below instead of silently inheriting the
-    WebSocket exemption.
+    WebSocket routes (``@router.websocket``) are excluded because FastAPI's
+    telemetry records no HTTP metrics for a WebSocket connection, so such a route
+    contributes no ``http_request_method`` label. The exclusion is by route type,
+    not by "declares no ``methods``", so that a future route class declaring neither
+    methods nor sub-routes is reported by the assertion below instead of silently
+    inheriting the WebSocket exemption.
 
     A ``Mount`` is exempted by the type of the app it mounts, not by the shape of
-    its ``routes`` (issue #2931). ``Mount.routes`` is
-    ``getattr(self._base_app, "routes", [])`` — ``[]`` and never ``None`` — so
-    reading it off the ``Mount`` satisfies the assertion below for *any* mounted
-    app, and a bare ASGI one would be skipped in silence rather than reported.
-    The mounts this app declares are ``StaticFiles`` (``docs-assets``, and the
-    SPA when a dist dir is configured), which answers GET and HEAD and 405s every
-    other method — both known, and nothing underneath to walk — so those are
-    skipped by type; every other mount is walked through the mounted app itself,
+    its ``routes``. ``Mount.routes`` is ``getattr(self._base_app, "routes", [])``,
+    ``[]`` and never ``None``, so reading it off the ``Mount`` satisfies the
+    assertion below for *any* mounted app, and a bare ASGI one would be skipped in
+    silence rather than reported. The mounts this app declares are ``StaticFiles``
+    (``docs-assets``, and the SPA when a dist dir is configured), which answers GET
+    and HEAD and 405s every other method, with nothing underneath to walk, so those
+    are skipped by type; every other mount is walked through the mounted app itself,
     and reaches the assertion when that app has no ``routes`` of its own.
     (``Mount.app``, not the private ``_base_app``: a mount wrapped in
     ``middleware=`` exposes the wrapper, which has no ``routes``, so it too
@@ -511,16 +498,12 @@ def _declared_methods(routes: Iterable[BaseRoute]) -> frozenset[str]:
 def test_the_route_walk_exempts_static_file_mounts_and_no_other_mount(
     tmp_path: Path,
 ) -> None:
-    """The ``Mount`` exemption in :func:`_declared_methods` is by type (#2931).
+    """The ``Mount`` exemption in :func:`_declared_methods` is by type.
 
-    Over a synthetic app on purpose: the real app declares exactly one mount, a
+    Over a synthetic app on purpose: the shared app declares one mount, a
     ``StaticFiles``, so the containment test below exercises the exemption alone
-    and would stay green if the walk went back to reading ``Mount.routes`` —
-    which is ``[]`` for every mounted app and so exempts them all.
-
-    One assertion per branch: the exempted type, the mount that is walked
-    through, and the bare ASGI app that is neither and must be reported rather
-    than skipped.
+    and would stay green if the walk read ``Mount.routes``, which is ``[]`` for a
+    mounted app without ``routes`` and so exempts it.
     """
 
     async def bare_asgi(*_: object) -> None:
@@ -545,20 +528,17 @@ def test_the_route_walk_exempts_static_file_mounts_and_no_other_mount(
 
 
 def test_every_route_method_is_a_known_method(shared_app: FastAPI) -> None:
-    """The app serves no method FastAPI would label ``_OTHER`` (#2872).
+    """The app serves no method FastAPI would label ``_OTHER``.
 
     The known-method set is what keeps the method label bounded when an
-    unauthenticated client invents a token on the wire (issue #2762). But a set
-    that no longer covers the app's *own* routes is the silent case — a route
-    serving a method outside it would be served and then labelled ``_OTHER``,
-    which is the metrics equivalent of a real route vanishing from the
-    per-route breakdown. This asserts containment against the literal, which
+    unauthenticated client invents a token on the wire. A route serving a method
+    outside it would be served and then labelled ``_OTHER``, and so vanish from the
+    per-method breakdown. This asserts containment against the literal, which
     :func:`test_every_known_method_is_labelled_as_itself` ties to FastAPI.
     """
 
     declared = _declared_methods(shared_app.routes)
-    # Not vacuous: an empty walk would satisfy the containment below trivially,
-    # so pin two methods this app certainly declares.
+    # Not vacuous: an empty walk would satisfy the containment below trivially.
     assert {"GET", "POST"} <= declared
     assert declared <= _KNOWN_METHODS, (
         f"the app's routes declare {sorted(declared - _KNOWN_METHODS)}, which "

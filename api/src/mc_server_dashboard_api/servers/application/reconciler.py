@@ -60,7 +60,8 @@ Divergence matrix (per candidate, after a grace window has lapsed):
   redispatched stop retries the stop for real, and the disconnected leg also
   converges ``observed`` to ``unknown``, so the released row is at rest. Until then
   file, backup, restore and delete are all refused. ``starting`` under a stop intent
-  is excluded: that launch settles into ``running`` or ``crashed``.
+  is excluded: that launch settles into ``running``, or into ``stopped`` or
+  ``crashed`` when it fails.
 - Disconnected Worker -> skip (``desired=running`` side only):
   ``observed=unknown`` is expected while the Worker is gone, and the reconnect
   assignment rebuild owns that case (FR-WRK-4). For a Worker that never

@@ -919,9 +919,9 @@ function Controls({
 
 // Release a held server without its final snapshot (#4055, #4057). Its own
 // button and dialog, beside the Stop control and never in its menu: Stop's
-// force means "kill now" only (owner decision on #3701), while this gives up
-// the progression since the last snapshot, so its dialog says what it gives up
-// (WEBUI_SPEC.md 2.3) instead of the force-stop warning.
+// force cuts the shutdown short, while this gives up the progression since the
+// last snapshot, so its dialog says what it gives up (WEBUI_SPEC.md 2.3)
+// instead of the force-stop warning.
 function ReleaseControl({
   disabled,
   onRelease,

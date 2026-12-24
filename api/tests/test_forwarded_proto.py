@@ -1,8 +1,8 @@
-"""The request scheme follows a trusted proxy's ``X-Forwarded-Proto`` (#4909).
+"""The request scheme follows a trusted proxy's ``X-Forwarded-Proto``.
 
-uvicorn no longer reads the proxy headers (issue #4767), so ``auth.proxy.*``
-decides alone which peer may name the client, and the scheme is one of the
-things it names (SECURITY.md Section 4).
+``serve.py`` turns off uvicorn's own reading of the proxy headers, so ``auth.proxy.*``
+decides alone which peer may name the client, and the scheme is one of the things it
+names (SECURITY.md Section 4).
 """
 
 from __future__ import annotations

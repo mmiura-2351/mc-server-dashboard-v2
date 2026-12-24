@@ -1,13 +1,12 @@
 """Tests that a request without a valid credential cannot make the API read more
 than the anonymous body limit.
 
-A route's declared body is read -- the JSON buffered, the multipart form spooled
-to disk -- before FastAPI solves the route's dependencies,
-the authentication among them. So the body-limit middleware judges, at a request's
-first body read and from its headers alone, whether the request carries a valid
-credential: one that
-does keeps its route's limit, one that does not is held to
-``ANONYMOUS_MAX_REQUEST_BODY_BYTES``. These tests pin
+A route's declared body is read (the JSON buffered, the multipart form spooled
+to disk) before FastAPI solves the route's dependencies, the authentication among them;
+a route that reads its body itself checks its caller first. So the body-limit
+middleware judges, at a request's first body read and from its headers alone, whether
+the request carries a valid credential: one that does keeps its route's limit, one that
+does not is held to ``ANONYMOUS_MAX_REQUEST_BODY_BYTES``. These tests pin
 
 - the mechanism, on a small app with a stand-in check: the anonymous limit, by
   declared length before a byte is read and by running count; the route's own
@@ -142,8 +141,6 @@ def _json_of(size: int) -> bytes:
 def _declared(size: int, **headers: str) -> dict[str, str]:
     return {"content-type": "application/json", "content-length": str(size), **headers}
 
-
-# --- the mechanism ----------------------------------------------------------
 
 _scheme = HTTPBearer(auto_error=False)
 _VALID = ("member", "outsider")
@@ -311,7 +308,7 @@ async def test_an_anonymous_body_streamed_past_the_limit_is_cut_off_at_it(
 
 
 async def test_a_route_that_checks_its_caller_before_it_reads_answers_first() -> None:
-    # A route that reads its body itself runs its dependencies first, as always.
+    # A route that reads its body itself runs its dependencies first.
     result = await _request(
         _small_app(), "POST", "/streamed", _endless(), headers=_CHUNKED
     )
@@ -401,8 +398,8 @@ async def test_a_credentialled_body_keeps_the_routes_full_limit(
 async def test_a_malformed_request_with_a_credential_is_answered_after_the_read() -> (
     None
 ):
-    # The route's 422 for a path id that does not parse, as before, after the
-    # body -- past the anonymous limit, within the route's -- is read.
+    # The route's 422 for a path id that does not parse, after the body (past the
+    # anonymous limit, within the route's) is read.
     size = 4 * _ANONYMOUS
 
     result = await _request(
@@ -423,7 +420,7 @@ async def test_a_caller_the_route_does_not_allow_is_answered_after_the_read(
     path: str,
 ) -> None:
     # A valid credential the route refuses: its 403 comes once the body, within
-    # the route's limit, has been read (the epic's accepted trade-off, #3560).
+    # the route's limit, has been read.
     size = 4 * _ANONYMOUS
     headers, chunks = _body(path, size)
 
@@ -556,11 +553,8 @@ async def test_a_chunked_anonymous_body_with_a_length_beside_it_closes() -> None
     assert json.loads(body) == _CREDENTIAL_REQUIRED
 
 
-# --- every shape a route's check can take -------------------------------------
-#
-# Whatever the route declares, its check runs where it always has, and the
-# anonymous limit bounds what it reads first. An include-level check under a
-# prefix is the case FastAPI 0.137 changed (issue #3470).
+# The anonymous limit bounds what a route reads before its check, whatever shape the
+# check takes. An include-level check under a prefix is a case FastAPI 0.137 changed.
 
 
 class _Gate:
@@ -574,8 +568,7 @@ async def _paged(user: Annotated[str, Depends(_user)], page: int = 1) -> str:
 
 
 async def _reads_the_body(user: Annotated[str, Depends(_user)], body: _Echo) -> str:
-    # A check that reads the body it stands in front of: the pre-body check of
-    # #3365 could not be made for it; now it simply runs after the read.
+    # A check that reads the body it stands in front of.
     assert body.value
     return user
 
@@ -661,7 +654,7 @@ async def test_the_anonymous_limit_holds_whatever_shape_the_check_takes(
     assert refused.status == 413
     assert refused.consumed <= _ANONYMOUS + _TRICKLE
 
-    # The #3470 probe: a 19-byte anonymous body gets the route's own 401.
+    # A 19-byte anonymous body gets the route's own 401.
     small = b'{"value": "abcdef"}'
     assert len(small) == 19
     answers = []
@@ -691,11 +684,7 @@ async def test_a_check_that_yields_is_resolved_once(token: str | None) -> None:
         app, "POST", "/outer/inner/items", iter([b'{"value": "x"}']), headers=headers
     )
 
-    # Entered and left once, refused or allowed: nothing solves it a second time.
     assert log == ([] if token is None else ["enter", "exit"])
-
-
-# --- the real check -------------------------------------------------------------
 
 
 @pytest.fixture
@@ -958,9 +947,9 @@ async def test_an_unencodable_worker_credential_still_lets_a_user_token_through(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # A configured Worker credential with no UTF-8 encoding (a lone surrogate, as
-    # an undecodable environment byte becomes) is simply not the presented
-    # token: the check goes on to the user token, and logs no failure (#3695).
+    # A configured Worker credential with no UTF-8 encoding (a lone surrogate, as an
+    # undecodable environment byte becomes) is simply not the presented token: the check
+    # goes on to the user token, and logs no failure.
     monkeypatch.setattr(dependencies, "get_worker_credential", lambda _r: "\udcff")
     user = make_user()
     uow = FakeUnitOfWork()
@@ -978,8 +967,6 @@ async def test_an_unencodable_worker_credential_still_lets_a_user_token_through(
     assert refusal == _ROUTE_LIMIT
     assert [r for r in caplog.records if r.name == dependencies.__name__] == []
 
-
-# --- the wiring: every route ----------------------------------------------------
 
 _BODYLESS_METHODS = {"get", "head", "options"}
 
@@ -1160,9 +1147,8 @@ def _upload(size: int) -> tuple[dict[str, str], Iterator[bytes]]:
 async def test_an_upload_without_a_valid_credential_is_refused_unread(
     live_app: FastAPI, path: str, credential: str | None
 ) -> None:
-    # A body within the route's limit, past the anonymous one: this is the request
-    # that used to be spooled to disk in full before its 401. It is now a 413
-    # (the epic's accepted trade-off, #3560), before a byte is read.
+    # A body within the route's limit, past the anonymous one, is a 413 before a byte is
+    # read, not spooled to disk in full before a 401.
     headers, chunks = _upload(MAX_UPLOAD_BYTES // 2)
     if credential is not None:
         headers["authorization"] = credential
@@ -1202,9 +1188,9 @@ async def test_an_upload_the_caller_may_not_make_is_refused_after_the_read(
     member: bool,
     status: int,
 ) -> None:
-    # Authenticated, but not a member of the community (404, no existence signal)
-    # or without the permission on this server (403): the same two-layer answer,
-    # now given once the body, within the route's limit, is read (#3560).
+    # Authenticated, but not a member of the community (404, no existence signal) or
+    # without the permission on this server (403): the two-layer answer comes once the
+    # body, within the route's limit, is read.
     _sign_in(live_app, member=member, allow=False)
     size = 4 * _ANONYMOUS
     headers, chunks = _upload_of(size)
@@ -1238,9 +1224,6 @@ async def test_a_caller_the_route_allows_has_the_body_read(
     # Read whole, and found not to be the JSON it should be.
     assert result.status == 422
     assert result.consumed == size
-
-
-# --- every method, and no route at all -----------------------------------------
 
 
 @pytest.mark.parametrize(
