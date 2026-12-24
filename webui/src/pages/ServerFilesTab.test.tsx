@@ -15,7 +15,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { unzipSync } from "fflate";
+import { type AsyncZippable, unzipSync, zip } from "fflate";
 import type { ComponentProps } from "react";
 import { Route, Routes } from "react-router";
 import {
@@ -31,6 +31,7 @@ import { ApiError } from "../api/client.ts";
 import { DownloadTooLargeError } from "../api/download.ts";
 import { MAX_EDIT_BYTES } from "../api/limits.ts";
 import type { components } from "../api/schema.ts";
+import { hardLogout, signIn } from "../auth/session.ts";
 import { setAccessToken } from "../auth/tokenStore.ts";
 import { ToastProvider } from "../components/Toast.tsx";
 import { _resetForTesting as resetUploadProgress } from "../components/useUploadProgress.ts";
@@ -83,6 +84,12 @@ vi.mock("../api/download.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/download.ts")>()),
   ...mockDownload,
 }));
+
+// The real compression, wrapped so that a test can hold it.
+vi.mock("fflate", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("fflate")>();
+  return { ...actual, zip: vi.fn(actual.zip) };
+});
 
 let mockCan: Can = () => true;
 vi.mock("../permissions/ActiveCommunityProvider.tsx", () => ({
@@ -5043,6 +5050,79 @@ describe("ServerFilesTab bulk operations", () => {
     await waitFor(() => expect(mockApi.delete).toHaveBeenCalledTimes(2));
     expect(mockApi.delete).toHaveBeenCalledWith(`${FILES_BASE}?path=a.txt`);
     expect(mockApi.delete).toHaveBeenCalledWith(`${FILES_BASE}?path=b.txt`);
+  });
+
+  it("saves no bulk download, and says nothing, once the session has ended (#5586)", async () => {
+    routeGet({
+      detail: server(),
+      list: listing([
+        { name: "a.txt", kind: "file" },
+        { name: "b.txt", kind: "file" },
+      ]),
+    });
+    mockDownload.fetchFileBlob.mockResolvedValue(new Blob(["A"]));
+    let finish: () => void = () => {};
+    vi.mocked(zip).mockImplementationOnce(((
+      _files: AsyncZippable,
+      done: (error: null, data: Uint8Array<ArrayBuffer>) => void,
+    ) => {
+      finish = () => done(null, new Uint8Array(1));
+    }) as typeof zip);
+    const createObjectURL = vi.spyOn(URL, "createObjectURL");
+    renderPage();
+    await openFiles();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "a.txt" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "b.txt" }), {
+      ctrlKey: true,
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.bulk.download") }),
+    );
+    await waitFor(() => expect(zip).toHaveBeenCalled());
+
+    act(() => hardLogout());
+    signIn("bob");
+    finish();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+    expect(createObjectURL).not.toHaveBeenCalled();
+    expect(document.querySelector(".toast")).toBeNull();
+  });
+
+  it("uploads no dropped folder still being read when the session ended (#5586)", async () => {
+    routeGet({ detail: server(), list: listing([]) });
+    renderPage();
+    await openFiles();
+    await screen.findByText(t("files.empty"));
+    const reads: Array<(entries: unknown[]) => void> = [];
+    const folder = new MockDataTransfer();
+    folder.addFile(new File([], ""), {
+      isFile: false,
+      isDirectory: true,
+      name: "my-folder",
+      createReader: () => ({ readEntries: (cb) => reads.push(cb) }),
+    });
+    fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+      dataTransfer: folder,
+    });
+    await waitFor(() => expect(reads).toHaveLength(1));
+
+    act(() => hardLogout());
+    signIn("bob");
+    reads[0]([
+      {
+        isFile: true,
+        isDirectory: false,
+        name: "readme.txt",
+        file: (resolve: (f: File) => void) =>
+          resolve(new File(["hello"], "readme.txt")),
+      },
+    ]);
+    reads[1]([]);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+    expect(mockApi.post).not.toHaveBeenCalled();
+    expect(mockPostFormWithProgress).not.toHaveBeenCalled();
   });
 
   it("bulk downloads selected files as a single ZIP", async () => {

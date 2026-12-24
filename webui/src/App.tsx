@@ -8,6 +8,7 @@ import {
   useRoutes,
   useSearchParams,
 } from "react-router";
+import { tabLoggedOutAt } from "./auth/loggedOutTab.ts";
 import { useSession } from "./auth/SessionProvider.tsx";
 import { useCurrentUser } from "./auth/useCurrentUser.ts";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
@@ -122,8 +123,15 @@ function RequireAuth({ children }: { children: ReactNode }) {
     return <Navigate to="/login" replace />;
   }
   if (status === "signed-out") {
-    // Carry the attempted location so login can return the user there.
-    return <Navigate to="/login" state={{ from: location }} replace />;
+    // Carry the attempted location so login can return the user there, and the
+    // logout it came after, if any, so that a reload keeps it.
+    return (
+      <Navigate
+        to="/login"
+        state={{ from: location, loggedOutAt: tabLoggedOutAt() }}
+        replace
+      />
+    );
   }
   return <>{children}</>;
 }
@@ -133,8 +141,10 @@ function RequireAuth({ children }: { children: ReactNode }) {
 // router state, honour it here too so a sign-in completing under this guard
 // lands on the requested route rather than racing LANDING_PATH.
 function RequireAnon({ children }: { children: ReactNode }) {
-  const { status } = useSession();
-  const from = (useLocation().state as { from?: unknown } | null)?.from;
+  const { status, endedBy } = useSession();
+  const { pathname, state } = useLocation();
+  const { from, loggedOutAt } =
+    (state as { from?: unknown; loggedOutAt?: unknown } | null) ?? {};
   const [searchParams] = useSearchParams();
   if (status === "bootstrapping") {
     return <SessionLoading />;
@@ -144,6 +154,15 @@ function RequireAnon({ children }: { children: ReactNode }) {
     // RequireAuth stash; both fall back to the post-login landing.
     const next = safeNextPath(searchParams.get("next"));
     return <Navigate to={next ?? postLoginPath(from)} replace />;
+  }
+  // After a logout the next user may be another one, so an entry from before it
+  // gives up its return target, and its notice of an earlier expiry.
+  if (
+    endedBy === "logout" &&
+    (from !== undefined || searchParams.has("next")) &&
+    loggedOutAt !== tabLoggedOutAt()
+  ) {
+    return <Navigate to={pathname} replace />;
   }
   return <>{children}</>;
 }

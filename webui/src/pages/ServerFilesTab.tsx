@@ -49,6 +49,7 @@ import {
 import { MAX_EDIT_BYTES } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import { whileSessionLasts } from "../auth/sessionEnd.ts";
 import { isComposing } from "../components/isComposing.ts";
 import { getToastZone, Modal, topmostDialog } from "../components/Modal.tsx";
 import { clampPopoverOffset, VIEWPORT_MARGIN } from "../components/Popover.tsx";
@@ -922,7 +923,9 @@ export function ServerFilesTab({
         }
 
         for (const dirEntry of droppedDirs) {
-          const dirFiles = await readAllFiles(dirEntry, dirEntry.name);
+          const dirFiles = await whileSessionLasts(
+            readAllFiles(dirEntry, dirEntry.name),
+          );
           for (const { file, relativeDirPath } of dirFiles) {
             const targetDir =
               dir === "" ? relativeDirPath : `${dir}/${relativeDirPath}`;
@@ -3876,7 +3879,7 @@ function Toolbar({
           signal,
           maxBulkDownloadBytes - fetchedBytes,
         );
-        const buf = new Uint8Array(await blob.arrayBuffer());
+        const buf = new Uint8Array(await whileSessionLasts(blob.arrayBuffer()));
         fetchedBytes += buf.byteLength;
         // The full path as the key, so that no two entries share a basename's.
         files[zipKey(path)] = buf;
@@ -3902,13 +3905,13 @@ function Toolbar({
     }
 
     if (done > 0) {
-      const zipped = await new Promise<Uint8Array<ArrayBuffer>>(
-        (resolve, reject) => {
+      const zipped = await whileSessionLasts(
+        new Promise<Uint8Array<ArrayBuffer>>((resolve, reject) => {
           zip(files, (err, data) => {
             if (err) reject(err);
             else resolve(data);
           });
-        },
+        }),
       );
       const zipBlob = new Blob([zipped], { type: "application/zip" });
       const url = URL.createObjectURL(zipBlob);

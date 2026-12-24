@@ -1,5 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { UploadProgress } from "../api/client.ts";
+import { onSessionEnd } from "../auth/sessionEnd.ts";
 
 /**
  * Tracks bytes-uploaded / total and elapsed time for a single upload, shared by
@@ -106,6 +107,9 @@ function cancelUpload() {
   abortController.abort();
   resetUpload();
 }
+
+// The next user sees no bar of this one's upload.
+onSessionEnd(cancelUpload);
 
 /** Reset module-level state. Exported only for tests. */
 export function _resetForTesting() {

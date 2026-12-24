@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { hardLogout } from "../auth/session.ts";
 import { _resetForTesting, useUploadProgress } from "./useUploadProgress.ts";
 
 describe("useUploadProgress", () => {
@@ -103,6 +104,19 @@ describe("useUploadProgress", () => {
       signal = result.current.start(2000);
     });
     act(() => result.current.cancel?.());
+
+    expect(signal.aborted).toBe(true);
+    expect(result.current.active).toBe(false);
+  });
+
+  it("cancels the upload when the session ends (#5586)", () => {
+    const { result } = renderHook(() => useUploadProgress());
+
+    let signal!: AbortSignal;
+    act(() => {
+      signal = result.current.start(2000);
+    });
+    act(() => hardLogout());
 
     expect(signal.aborted).toBe(true);
     expect(result.current.active).toBe(false);
