@@ -1,14 +1,12 @@
 """Add missing indexes on join tables
 
-Adds single-column indexes for the non-leading FK columns that hot queries
-filter on but the existing composite PK / single-column PK cannot serve:
+Indexes the foreign key columns that queries filter on and that the tables' primary
+keys do not lead with:
 
-- ``server_group.server_id`` — used by ``list_groups_for_server(_kind)``
-- ``server_resource_pack_assignments.resource_pack_id`` — used by
+- ``server_group.server_id``, for ``list_groups_for_server`` and
+  ``list_groups_for_server_kind``
+- ``server_resource_pack_assignments.resource_pack_id``, for
   ``list_assignments_for_pack``
-
-Without these, both queries fall back to a sequential scan as the join tables
-grow (issue #1621).
 
 Revision ID: 0028_join_table_indexes
 Revises: 0027_server_bedrock_port

@@ -1,20 +1,8 @@
 """relay ingress: server.slug
 
-Adds the ``slug`` column to the ``server`` table (RELAY.md Section 3, issue #955).
-The slug is a deployment-wide unique DNS label used as the relay hostname prefix
-(``<slug>.<base_domain>``). It is:
-
-- ``TEXT NOT NULL`` with a deployment-wide ``UNIQUE`` constraint (``uq_server_slug``).
-- **Backfilled** for pre-existing rows during this migration using the same
-  ``<word>-<word>-<NN>`` wordlist as the application's slug generator. The
-  backfill runs inside the migration transaction, so if it fails the migration
-  is rolled back and no rows are left with an empty slug.
-
-The column is added as nullable first, then backfilled, then set NOT NULL and the
-UNIQUE constraint added — the standard Postgres migration pattern for backfilling
-a NOT NULL column on an existing table.
-
-Downgrade drops the constraint and the column.
+Adds the ``slug`` column to ``server``: the relay hostname prefix (RELAY.md
+Section 3), a DNS label unique across the deployment. The column is added nullable,
+filled for the existing rows, and then set NOT NULL.
 
 Revision ID: 0016_relay_ingress
 Revises: 0015_backup_health
@@ -34,7 +22,7 @@ down_revision: str | None = "0015_backup_health"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-# Wordlist mirrors slug.py — kept inline so the migration is self-contained.
+# Written out here, so the migration does not depend on the app's slug generator.
 _WORDS_A = (
     "amber",
     "arctic",
@@ -208,7 +196,7 @@ _WORDS_B = (
 
 
 def _backfill_slugs(conn: sa.engine.Connection) -> None:
-    """Generate and assign a unique slug for every existing server row."""
+    """Give every existing server row a unique ``<word>-<word>-<NN>`` slug."""
 
     rows = conn.execute(sa.text("SELECT id FROM server ORDER BY created_at")).fetchall()
     used: set[str] = set()
@@ -234,17 +222,13 @@ def _backfill_slugs(conn: sa.engine.Connection) -> None:
 
 
 def upgrade() -> None:
-    # 1. Add slug as nullable so existing rows can be backfilled.
     op.add_column(
         "server",
         sa.Column("slug", sa.String(), nullable=True),
     )
-    # 2. Backfill existing rows.
     bind = op.get_bind()
     _backfill_slugs(bind)
-    # 3. Enforce NOT NULL now that every row has a slug.
     op.alter_column("server", "slug", nullable=False)
-    # 4. Add the deployment-wide UNIQUE constraint.
     op.create_unique_constraint("uq_server_slug", "server", ["slug"])
 
 

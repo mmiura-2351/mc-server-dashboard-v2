@@ -1,16 +1,12 @@
 """server_plugin: rewrite ``source_project_id`` for existing Floodgate installs
 
-PR #2113 renamed the GeyserMC catalog's Floodgate project id from ``floodgate``
-to ``geysermc-floodgate`` but shipped no data migration. Every pre-#2113
-Floodgate install stored ``source_project_id='floodgate'`` with
-``source='geyser'``, so update checks now route to Modrinth instead of
-GeyserMC -- silently reporting "up to date" forever (issue #2145).
+Data only. The GeyserMC catalog's project id for Floodgate is
+``geysermc-floodgate``, since ``floodgate`` is a Modrinth project of its own. A row
+from GeyserMC that still has ``floodgate`` would have its updates looked up on
+Modrinth. A ``modrinth`` row with ``floodgate`` is correct and is not touched.
 
-This data-only migration rewrites the stored project id for GeyserMC-sourced
-rows. Modrinth-sourced ``floodgate`` rows (Fabric servers) are intentionally
-untouched: their ``source='modrinth'`` is correct.
-
-Downgrade restores the old slug for rows this migration touched.
+Downgrade sets every GeyserMC row back to ``floodgate``, one installed after the
+upgrade included.
 
 Revision ID: 0036_floodgate_slug_rewrite
 Revises: 0035_plugin_source_unknown

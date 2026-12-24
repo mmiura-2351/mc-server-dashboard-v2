@@ -1,17 +1,8 @@
 """game_session: add nullable ``source`` discriminator
 
-Adds the ``source`` column to ``game_session`` (issue #1912): the relay ingress
-path a session was accepted on (``'java'`` / ``'bedrock'``), so the session
-history can label a Bedrock flow-session honestly rather than as a Java
-login-session whose claimed identity was unparseable.
-
-The column is nullable with no default: existing rows keep NULL, which the read
-surface maps to the legacy/unspecified source. New rows carry the value the
-relay reports through ``SessionStart.source``; an older relay predating that
-field reports unset, which the ingest seam also stores as NULL. Additive
-nullable column, so it is not a breaking change.
-
-Downgrade drops the column.
+Adds the ``source`` column to ``game_session``: the relay ingress path a session was
+accepted on, ``java`` or ``bedrock``. NULL means the relay did not report one, as
+for every existing row.
 
 Revision ID: 0034_game_session_source
 Revises: 0033_server_plugin_source_geyser

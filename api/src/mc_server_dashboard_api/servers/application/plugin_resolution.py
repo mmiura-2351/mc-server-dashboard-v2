@@ -35,7 +35,10 @@ Classification of each required dependency:
   set, and Modrinth has a version compatible with the server's loader, MC
   version, and the required range (``will_import``), which apply installs.
 * ``unresolvable`` -- the id is missing and Modrinth has nothing compatible, or the
-  project it has is installed and its jar does not provide the id.
+  project it has is installed and its jar does not provide the id, or each range has
+  a version but no version is in all of them. When only some of the ranges cannot be
+  met, they are an entry of their own, beside the one for the rest if the rest needs
+  a fix.
 * ``depth_exceeded`` -- the dep sits at :data:`MAX_RESOLUTION_DEPTH` in the
   transitive walk and nothing installed satisfies it. It is reported rather than walked.
 
@@ -57,6 +60,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from functools import cmp_to_key
 from typing import Literal
@@ -162,13 +166,18 @@ class ResolutionEntry:
     dep_identifier: str
     """The required dependency's target ``mod_identifier`` (or Modrinth id)."""
     required_range: str
-    """The required ``version_range`` (empty == any)."""
+    """The required ``version_range`` (empty == any).
+
+    When the installed plugins leave several ranges unmet, all of them, joined with
+    ``&``."""
     status: ResolutionStatus
     """How the dependency classifies against the installed set and Modrinth."""
     kind: DependencyKind
     """Whether ``dep_identifier`` is a manifest mod id or a catalog project id.
 
-    A manifest and a catalog dependency with one id are two entries."""
+    A manifest and a catalog dependency with one id are two entries. So is one with
+    a requirer's range that no version meets, reported ``unresolvable``, beside what
+    the other requirers get."""
     will_import: WillImport | None = None
     """The Modrinth project@version a ``needs_import`` dep resolves to.
 
@@ -301,18 +310,18 @@ def resolve_dependencies(
 def _select_import_version(
     versions: list[CatalogVersion],
     *,
-    version_range: str,
+    ranges: Iterable[str],
     range_loader: str,
 ) -> CatalogVersion | None:
-    """The newest catalog version that satisfies the required range.
+    """The newest catalog version that satisfies every one of ``ranges``.
 
     ``versions`` are already filtered by the server's loader and MC version (the
-    catalog ``list_versions`` facets), so only the required ``version_range`` is
+    catalog ``list_versions`` facets), so only the required ranges are
     re-checked here, in the depending plugin's loader dialect. The newest
     ``version_number`` wins; the ``version_id`` breaks ties for determinism.
     ``None`` when no version qualifies.
 
-    The range is checked against the catalog's ``version_number`` label, not the
+    A range is checked against the catalog's ``version_number`` label, not the
     version the jar declares, which an installed plugin is compared by: a
     candidate's jar is not downloaded until it is installed. A label such as
     ``v5.4.113-fabric`` can therefore miss a range its jar meets.
@@ -322,7 +331,10 @@ def _select_import_version(
         version
         for version in versions
         if version.files
-        and version_satisfies(version.version_number, version_range, range_loader)
+        and all(
+            version_satisfies(version.version_number, version_range, range_loader)
+            for version_range in ranges
+        )
     ]
     if not candidates:
         return None
@@ -362,22 +374,41 @@ async def _locate_project(
     return await catalog.get_project(chosen.project_id)
 
 
-async def _resolve_will_import(
+@dataclass(frozen=True)
+class _Found:
+    """A Modrinth project and its versions for the server's loader and MC version."""
+
+    project: CatalogProject
+    versions: list[CatalogVersion]
+
+    def pick(self, ranges: Iterable[str], range_loader: str) -> WillImport | None:
+        """The newest version that satisfies every one of ``ranges``, if any."""
+
+        version = _select_import_version(
+            self.versions, ranges=ranges, range_loader=range_loader
+        )
+        if version is None:
+            return None
+        return WillImport(
+            project_id=self.project.project_id,
+            version_id=version.version_id,
+            slug=self.project.slug,
+            version_number=version.version_number,
+        )
+
+
+async def _find_project(
     catalog: CatalogProvider,
     *,
     dep_identifier: str,
-    version_range: str,
-    range_loader: str,
     project_id: str | None,
     loader: str,
     mc_version: str,
-) -> WillImport | None:
-    """Resolve one dep to a ``WillImport``, swallowing catalog failures as ``None``.
+) -> _Found | None:
+    """The Modrinth project for a dep, ``None`` when it has no version for the server.
 
-    Locates the Modrinth project (captured id else exact-slug search), lists its
-    versions compatible with the server loader + MC, and selects the newest
-    satisfying the required range. Isolates a per-dep Modrinth failure so it never
-    aborts the whole plan.
+    Located by captured id else by exact slug. Isolates a per-dep Modrinth failure,
+    also ``None``, so it never aborts the whole plan.
     """
 
     try:
@@ -395,17 +426,8 @@ async def _resolve_will_import(
         )
     except _CATALOG_ERRORS:
         return None
-    version = _select_import_version(
-        versions, version_range=version_range, range_loader=range_loader
-    )
-    if version is None:
-        return None
-    return WillImport(
-        project_id=project.project_id,
-        version_id=version.version_id,
-        slug=project.slug,
-        version_number=version.version_number,
-    )
+    versions = [version for version in versions if version.files]
+    return _Found(project, versions) if versions else None
 
 
 async def resolve_imports_from_catalog(
@@ -432,14 +454,15 @@ async def resolve_imports_from_catalog(
         if entry.status not in ("needs_import", "unresolvable"):
             enriched.append(entry)
             continue
-        will_import = await _resolve_will_import(
+        found = await _find_project(
             catalog,
             dep_identifier=entry.dep_identifier,
-            version_range=entry.required_range,
-            range_loader=range_loader,
             project_id=dep_projects.get(entry.dep_identifier),
             loader=loader,
             mc_version=mc_version,
+        )
+        will_import = (
+            found.pick([entry.required_range], range_loader) if found else None
         )
         status: ResolutionStatus = "needs_import" if will_import else "unresolvable"
         enriched.append(
@@ -498,6 +521,30 @@ class _FrontierDep:
         """What the walk classifies the edge by: its kind and its id."""
 
         return (self.kind, self.identifier)
+
+    def entry(
+        self,
+        status: ResolutionStatus,
+        *,
+        will_import: WillImport | None = None,
+        disabled_providers: tuple[str, ...] = (),
+        client_providers: tuple[str, ...] = (),
+        out_of_range_providers: tuple[str, ...] = (),
+    ) -> ResolutionEntry:
+        """The plan entry that classifies the edge as ``status``."""
+
+        return ResolutionEntry(
+            self.identifier,
+            self.version_range,
+            status,
+            kind=self.kind,
+            will_import=will_import,
+            depth=self.depth,
+            required_by=self.required_by,
+            disabled_providers=disabled_providers,
+            client_providers=client_providers,
+            out_of_range_providers=out_of_range_providers,
+        )
 
 
 def _frontier_from_plugin(
@@ -586,6 +633,23 @@ def _catalog_frontier(
 
 
 @dataclass(frozen=True)
+class _Installed:
+    """What a set of plugins provides to its ``client`` plugins, and to the others."""
+
+    everywhere: ProvidedSet
+    on_server: ProvidedSet
+
+    @classmethod
+    def of(cls, plugins: list[ServerPlugin]) -> _Installed:
+        return cls(provided_set(plugins), provided_set(server_side(plugins)))
+
+    def to(self, need: _Need) -> ProvidedSet:
+        """The plugins that can meet ``need``."""
+
+        return self.on_server if need.on_server else self.everywhere
+
+
+@dataclass(frozen=True)
 class _Need:
     """What a requirer accepts as meeting a dep."""
 
@@ -627,14 +691,14 @@ def _needs(
 def _has_dep(
     provided: ProvidedSet,
     dep: _FrontierDep,
-    found: WillImport | None,
+    project: CatalogProject | None,
     *,
     enabled: bool,
 ) -> bool:
     """Whether ``provided`` holds ``dep``, in any version.
 
-    A catalog edge is found as :func:`provides_dependency` finds it, and by the
-    project ``found`` names once the catalog lookup has fetched it. A manifest
+    A catalog edge is found as :func:`provides_dependency` finds it, and by
+    ``project`` once the catalog lookup has fetched it. A manifest
     edge is found among the manifest ids alone, as the checklist finds it: a
     plugin's catalog project id is not a mod id it provides.
     """
@@ -646,54 +710,84 @@ def _has_dep(
     return provides_dependency(
         provided, dep.identifier, dep.slugs, enabled=enabled
     ) or (
-        found is not None
-        and provided.has_project(found.project_id, found.slug, enabled=enabled)
+        project is not None
+        and provided.has_project(project.project_id, project.slug, enabled=enabled)
     )
 
 
 def _unmet_needs(
     dep: _FrontierDep,
     needs: list[_Need],
-    *,
-    installed: ProvidedSet,
-    on_server: ProvidedSet,
+    installed: _Installed,
     range_loader: str,
-    found: WillImport | None = None,
+    project: CatalogProject | None = None,
 ) -> list[_Need]:
-    """The ``needs`` that no installed plugin meets, not even once it is enabled.
+    """The ``needs`` to act on: those :func:`_not_provided`.
 
-    A need no copy is there for is unmet. When there is a copy for each, a range is
-    read only where the copies are enabled for every enabled requirer, and only the
-    range of an enabled requirer, if there is one: a plugin that is not loaded does
-    not decide the version of one that is.
+    None when there is a copy for each and an enabled requirer has only disabled
+    ones: one of those is enabled first.
     """
 
     def has(need: _Need, *, enabled: bool) -> bool:
-        provided = on_server if need.on_server else installed
-        return _has_dep(provided, dep, found, enabled=enabled)
+        return _has_dep(installed.to(need), dep, project, enabled=enabled)
 
-    absent = [need for need in needs if not has(need, enabled=False)]
-    if absent or dep.is_catalog_edge:
-        return absent
-    deciding = [need for need in needs if need.enabled]
-    if not all(has(need, enabled=True) for need in deciding):
+    if all(has(need, enabled=False) for need in needs) and not all(
+        has(need, enabled=True) for need in needs if need.enabled
+    ):
         return []
-    return [
-        need
-        for need in deciding or needs
-        if not (on_server if need.on_server else installed).satisfies(
-            dep.identifier, need.version_range, range_loader
-        )
-    ]
+    return _not_provided(dep, needs, installed, range_loader, project)
+
+
+def _not_provided(
+    dep: _FrontierDep,
+    needs: list[_Need],
+    installed: _Installed,
+    range_loader: str,
+    project: CatalogProject | None = None,
+) -> list[_Need]:
+    """The ``needs`` that no installed plugin meets, not even once it is enabled.
+
+    A need no copy is there for is one. Where there is a copy, only the range of an
+    enabled requirer is read, if there is one: a plugin that is not loaded does not
+    decide the version of one that is.
+    """
+
+    any_enabled = any(need.enabled for need in needs)
+
+    def is_met(need: _Need) -> bool:
+        provided = installed.to(need)
+        if not _has_dep(provided, dep, project, enabled=False):
+            return False
+        if dep.is_catalog_edge or (any_enabled and not need.enabled):
+            return True
+        return provided.satisfies(dep.identifier, need.version_range, range_loader)
+
+    return [need for need in needs if not is_met(need)]
+
+
+def _ranges(needs: list[_Need]) -> list[str]:
+    """The distinct ranges of the enabled ``needs``, or of all when none is enabled."""
+
+    deciding = [need for need in needs if need.enabled] or needs
+    return sorted({need.version_range for need in deciding} - {"", "*"})
+
+
+def _joined(ranges: list[str]) -> str:
+    """``ranges`` as one text: a version must be in each.
+
+    Joined with ``&``, since a comma means "or" between Forge ranges.
+    """
+
+    if len(ranges) == 1:
+        return ranges[0]
+    return " & ".join(f"({text})" if "||" in text else text for text in ranges)
 
 
 def _installed_entry(
     dep: _FrontierDep,
     needs: list[_Need],
-    *,
-    installed: ProvidedSet,
-    on_server: ProvidedSet,
-    found: WillImport | None = None,
+    installed: _Installed,
+    project: CatalogProject | None = None,
 ) -> ResolutionEntry:
     """The entry for a dep with no :func:`_unmet_needs`.
 
@@ -702,11 +796,14 @@ def _installed_entry(
 
     disabled_providers: tuple[str, ...] = ()
     # The plugins on the server first: one of them meets every need.
-    for provided, server in ((on_server, True), (installed, False)):
+    for provided, server in (
+        (installed.on_server, True),
+        (installed.everywhere, False),
+    ):
         if disabled_providers or not any(
             need.enabled
             and need.on_server is server
-            and not _has_dep(provided, dep, found, enabled=True)
+            and not _has_dep(provided, dep, project, enabled=True)
             for need in needs
         ):
             continue
@@ -714,31 +811,26 @@ def _installed_entry(
             disabled_providers = provided.disabled_by_id[dep.identifier]
             continue
         names = provided.disabled_providers(dep.identifier, dep.slugs)
-        if found is not None:
-            names += provided.disabled_providers(found.project_id, (found.slug,))
+        if project is not None:
+            names += provided.disabled_providers(project.project_id, (project.slug,))
         disabled_providers = tuple(dict.fromkeys(names))
-    return ResolutionEntry(
-        dep.identifier,
-        dep.version_range,
+    return dep.entry(
         "needs_enable" if disabled_providers else "already_satisfied",
-        kind=dep.kind,
-        depth=dep.depth,
-        required_by=dep.required_by,
         disabled_providers=disabled_providers,
     )
 
 
-def _copies_of_import(
-    plugins: list[ServerPlugin], dep: _FrontierDep, will_import: WillImport
+def _copies_of_project(
+    plugins: list[ServerPlugin], dep: _FrontierDep, project: CatalogProject
 ) -> list[ServerPlugin]:
-    """The installed copies of the mod to import, which apply would refuse it beside.
+    """The installed copies of ``project``, which apply would refuse an import beside.
 
     One has its project, or a mod id of its own that is the dep's or the project's
     slug. One that only nests the dep is not in the way.
     """
 
-    ids = {dep.identifier, *dep.slugs, will_import.slug}
-    project_ids = {dep.project_id, will_import.project_id} - {None}
+    ids = {dep.identifier, *dep.slugs, project.slug}
+    project_ids = {dep.project_id, project.project_id} - {None}
     return [
         plugin
         for plugin in plugins
@@ -746,16 +838,95 @@ def _copies_of_import(
     ]
 
 
-def _provides_in_range(
-    plugin: ServerPlugin, dep: _FrontierDep, range_loader: str
-) -> bool:
-    """Whether ``plugin`` alone, enabled and on the server, would meet ``dep``."""
+@dataclass(frozen=True)
+class _Missing:
+    """A dep that the installed plugins do not meet, before its version is picked."""
 
-    provided = provided_set([plugin])
-    return dep.project_id in provided.project_ids or any(
-        provided.satisfies(mod_id, dep.version_range, range_loader)
-        for mod_id in (dep.identifier, *dep.slugs)
+    dep: _FrontierDep
+    needs: list[_Need]
+    unmet: list[_Need]
+    found: _Found | None
+    copies: list[ServerPlugin]
+    """The installed copies of the project found."""
+    ranges: list[str]
+    """What a version must be in to stand in for ``copies``: the ranges that no
+    other installed plugin meets."""
+    left_out: list[str]
+    """The ranges that cannot be met, which ``needs`` lacks. One of them does not
+    hold back what the other requirers need."""
+
+
+def _to_move(
+    missing: _Missing,
+    candidates: list[ServerPlugin],
+    plugins: list[ServerPlugin],
+    range_loader: str,
+) -> list[ServerPlugin]:
+    """The ``client`` plugins among ``candidates`` that meet every need of the dep
+    once on the server, each by itself."""
+
+    dep = missing.dep
+    project = missing.found.project if missing.found else None
+
+    def meets_all(plugin: ServerPlugin) -> bool:
+        if plugin.side != "client" or not _has_dep(
+            provided_set([plugin]), dep, project, enabled=False
+        ):
+            return False
+        moved = [
+            replace(plugin, side="both", enabled=True) if other is plugin else other
+            for other in plugins
+        ]
+        return not _unmet_needs(
+            dep, missing.needs, _Installed.of(moved), range_loader, project
+        )
+
+    return [plugin for plugin in candidates if meets_all(plugin)]
+
+
+def _missing_entry(
+    missing: _Missing,
+    will_import: WillImport | None,
+    plugins: list[ServerPlugin],
+    range_loader: str,
+) -> ResolutionEntry:
+    """The entry for a dep the installed plugins do not meet.
+
+    ``will_import`` is the version picked for its project, in the ranges of every
+    dep on that project.
+    """
+
+    dep, copies = missing.dep, missing.copies
+    to_move = _to_move(
+        missing, plugins if will_import is None else copies, plugins, range_loader
     )
+    if (
+        not to_move
+        and will_import is not None
+        and any(need.on_server for need in missing.unmet)
+        and not server_side(copies)
+    ):
+        to_move = copies
+    if to_move:
+        return dep.entry("needs_server_side", client_providers=_names(to_move))
+    if will_import is None:
+        return dep.entry("unresolvable")
+    if not copies:
+        return dep.entry("needs_import", will_import=will_import)
+    # An import cannot stand beside a copy: the user puts it in the copy's place.
+    # That helps only where the copy's jar provides the dep.
+    outside = [
+        plugin
+        for plugin in copies
+        if dep.identifier in (plugin.mod_identifier, *plugin.provides)
+        and not all(
+            provided_set([plugin]).satisfies(dep.identifier, text, range_loader)
+            for text in missing.ranges
+        )
+    ]
+    if not outside:
+        return dep.entry("unresolvable")
+    return dep.entry("needs_other_version", out_of_range_providers=_names(outside))
 
 
 def _names(plugins: list[ServerPlugin]) -> tuple[str, ...]:
@@ -812,9 +983,12 @@ async def resolve_closure(
 
     Walks deps-of-deps breadth-first from the installed set: at each level every
     unvisited required dep is classified, and a missing one is enriched with a
-    Modrinth ``will_import`` (:func:`_resolve_will_import`), whose own required deps
-    are queued at the next depth. A dep is classified at most once, and the walk
-    stops expanding at :data:`MAX_RESOLUTION_DEPTH`. After the walk,
+    Modrinth ``will_import``, whose own required deps are queued at the next depth.
+    A project is imported at one version, in the ranges of all its requirers that the
+    installed plugins do not meet. A range that no version is in is left out of that,
+    and gets an ``unresolvable`` entry beside the dep's other one. A dep is classified
+    at most once, and the walk stops expanding at :data:`MAX_RESOLUTION_DEPTH`. After
+    the walk,
     :func:`_block_and_prune` runs conflict detection over the closure.
     """
 
@@ -836,19 +1010,24 @@ async def resolve_closure(
     # A catalog dep is already satisfied when an installed ``source_project_id``
     # matches, or when the project's slug, known once the lookup below has fetched
     # the project, is a manifest id the set provides.
-    installed = provided_set(plugins)
-    on_server = provided_set(server_side(plugins))
+    installed = _Installed.of(plugins)
     # Collected per dep before the walk, since the walk classifies a dep once,
     # whichever requirer it meets first.
     needs = _needs(plugins)
+    # Per project, the ranges its version must be in. Only manifest deps have one,
+    # and those are all at depth 0, so a later level adds none.
+    project_ranges: dict[str, set[str]] = {}
 
     frontier: list[_FrontierDep] = []
     for plugin in plugins:
         frontier.extend(_frontier_from_plugin(plugin, depth=0, required_by=None))
-    frontier.extend(_catalog_frontier(plugins, installed, on_server, frontier))
+    frontier.extend(
+        _catalog_frontier(plugins, installed.everywhere, installed.on_server, frontier)
+    )
 
     while frontier:
         next_frontier: list[_FrontierDep] = []
+        level: list[ResolutionEntry | _Missing] = []
         for dep in frontier:
             requirers.setdefault(dep.key, set()).add(dep.required_by)
             if dep.key in visited:
@@ -858,131 +1037,118 @@ async def resolve_closure(
             dep_needs = list(needs.get(dep.key, ()))
             if dep.depth > 0:
                 dep_needs.append(_IMPORT_NEED)
-            unmet = _unmet_needs(
-                dep,
-                dep_needs,
-                installed=installed,
-                on_server=on_server,
-                range_loader=range_loader,
-            )
+            unmet = _unmet_needs(dep, dep_needs, installed, range_loader)
             if not unmet:
-                entries.append(
-                    _installed_entry(
-                        dep, dep_needs, installed=installed, on_server=on_server
-                    )
-                )
+                level.append(_installed_entry(dep, dep_needs, installed))
                 continue
-            dep = replace(dep, version_range=unmet[0].version_range)
-
             if dep.depth >= MAX_RESOLUTION_DEPTH:
-                entries.append(
-                    ResolutionEntry(
-                        dep.identifier,
-                        dep.version_range,
-                        "depth_exceeded",
-                        kind=dep.kind,
-                        depth=dep.depth,
-                        required_by=dep.required_by,
-                    )
-                )
+                dep = replace(dep, version_range=_joined(_ranges(unmet)))
+                level.append(dep.entry("depth_exceeded"))
                 continue
 
-            will_import = await _resolve_will_import(
+            found = await _find_project(
                 catalog,
                 dep_identifier=dep.identifier,
-                version_range=dep.version_range,
-                range_loader=range_loader,
                 project_id=dep.project_id,
                 loader=loader,
                 mc_version=mc_version,
             )
-            if will_import is not None and dep.is_catalog_edge:
+            copies: list[ServerPlugin] = []
+            if found is not None:
                 unmet = _unmet_needs(
-                    dep,
-                    dep_needs,
-                    installed=installed,
-                    on_server=on_server,
-                    range_loader=range_loader,
-                    found=will_import,
+                    dep, dep_needs, installed, range_loader, found.project
                 )
                 if not unmet:
-                    entries.append(
-                        _installed_entry(
-                            dep,
-                            dep_needs,
-                            installed=installed,
-                            on_server=on_server,
-                            found=will_import,
-                        )
+                    level.append(
+                        _installed_entry(dep, dep_needs, installed, found.project)
                     )
                     continue
-            to_server = any(need.on_server for need in unmet)
-            copies = _copies_of_import(plugins, dep, will_import) if will_import else []
-            # In range on the client, whatever copy is on the server: moving it is
-            # enough. With nothing to import, any plugin that provides the dep will do.
-            to_move = [
-                plugin
-                for plugin in (copies if will_import else plugins)
-                if to_server
-                and plugin.side == "client"
-                and _provides_in_range(plugin, dep, range_loader)
-            ]
-            if to_server and not to_move and not server_side(copies):
-                to_move = copies
-            if to_move:
-                entries.append(
-                    ResolutionEntry(
-                        dep.identifier,
-                        dep.version_range,
-                        "needs_server_side",
-                        kind=dep.kind,
-                        depth=dep.depth,
-                        required_by=dep.required_by,
-                        client_providers=_names(to_move),
+                copies = _copies_of_project(plugins, dep, found.project)
+            # A range that nothing can meet does not hold back what the rest needs.
+            left_out: list[str] = []
+            to_move: list[ServerPlugin] = []
+            while not_offered := [
+                text
+                for text in _ranges(unmet)
+                if found is None or found.pick([text], range_loader) is None
+            ]:
+                impossible = [
+                    text
+                    for text in not_offered
+                    if not installed.everywhere.satisfies(
+                        dep.identifier, text, range_loader
                     )
-                )
-                continue
-            if copies:
-                holders = [
-                    plugin
-                    for plugin in copies
-                    if dep.identifier in (plugin.mod_identifier, *plugin.provides)
-                    and not _provides_in_range(plugin, dep, range_loader)
                 ]
-                if holders:
-                    entries.append(
-                        ResolutionEntry(
-                            dep.identifier,
-                            dep.version_range,
-                            "needs_other_version",
-                            kind=dep.kind,
-                            depth=dep.depth,
-                            required_by=dep.required_by,
-                            out_of_range_providers=_names(holders),
-                        )
+                if not impossible:
+                    # A ``client`` plugin is in each: does moving one meet the rest?
+                    rest = _Missing(dep, dep_needs, unmet, found, copies, [], [])
+                    to_move = _to_move(rest, plugins, plugins, range_loader)
+                    if to_move:
+                        break
+                dropped = impossible or not_offered
+                left_out = sorted({*left_out, *dropped})
+                dep_needs = [
+                    need
+                    for need in dep_needs
+                    if need not in unmet or need.version_range not in dropped
+                ]
+                unmet = _unmet_needs(dep, dep_needs, installed, range_loader)
+            if to_move or not unmet:
+                if to_move:
+                    moved = replace(dep, version_range=_joined(_ranges(unmet)))
+                    names = _names(to_move)
+                    level.append(
+                        moved.entry("needs_server_side", client_providers=names)
                     )
-                    continue
-                # The project is installed and its jar does not provide the dep.
-                will_import = None
-            status: ResolutionStatus = "needs_import" if will_import else "unresolvable"
-            entries.append(
-                ResolutionEntry(
-                    dep.identifier,
-                    dep.version_range,
-                    status,
-                    kind=dep.kind,
-                    will_import=will_import,
-                    depth=dep.depth,
-                    required_by=dep.required_by,
-                )
+                else:
+                    entry = _installed_entry(dep, dep_needs, installed)
+                    if entry.status == "needs_enable":
+                        level.append(entry)
+                if left_out:
+                    dep = replace(dep, version_range=_joined(left_out))
+                    level.append(dep.entry("unresolvable"))
+                continue
+            others = [plugin for plugin in plugins if plugin not in copies]
+            ranges = _ranges(
+                _not_provided(dep, dep_needs, _Installed.of(others), range_loader)
+                if copies
+                else unmet
             )
-            if will_import is not None:
+            if found is not None:
+                project_ranges.setdefault(found.project.project_id, set()).update(
+                    ranges
+                )
+            dep = replace(dep, version_range=_joined(ranges))
+            level.append(
+                _Missing(dep, dep_needs, unmet, found, copies, ranges, left_out)
+            )
+
+        for item in level:
+            if isinstance(item, ResolutionEntry):
+                entries.append(item)
+                continue
+            found = item.found
+            will_import = (
+                found.pick(project_ranges[found.project.project_id], range_loader)
+                if found
+                else None
+            )
+            entry = _missing_entry(item, will_import, plugins, range_loader)
+            if item.left_out and entry.status == "unresolvable":
+                text = _joined(sorted({*item.ranges, *item.left_out}))
+                entries.append(replace(entry, required_range=text))
+            else:
+                entries.append(entry)
+                if item.left_out:
+                    dep = replace(item.dep, version_range=_joined(item.left_out))
+                    entries.append(dep.entry("unresolvable"))
+            if entry.will_import is not None:
                 child_frontier, child_incompatible = await _frontier_from_will_import(
-                    will_import,
+                    entry.will_import,
                     catalog=catalog,
                     loader=loader,
                     mc_version=mc_version,
-                    depth=dep.depth + 1,
+                    depth=entry.depth + 1,
                 )
                 next_frontier.extend(child_frontier)
                 import_incompatible_edges.extend(child_incompatible)
@@ -991,7 +1157,7 @@ async def resolve_closure(
     entries = _block_and_prune(
         entries,
         plugins=plugins,
-        provided=installed,
+        provided=installed.everywhere,
         range_loader=range_loader,
         mc_version=mc_version,
         requirers=requirers,
@@ -1214,9 +1380,8 @@ def _present_set(
 ) -> tuple[ProvidedSet, set[str]]:
     """``provided`` with a copy of each import that is not blocked.
 
-    Apply installs one version of a project, the first it meets, and refuses any
-    other, so each entry for a project counts at that version. Also returns the ids
-    of the imports whose version is not known (:func:`_label_version`).
+    Also returns the ids of the imports whose version is not known
+    (:func:`_label_version`).
     """
 
     versions = {
@@ -1224,16 +1389,12 @@ def _present_set(
         for mod_id, known in provided.versions.items()
     }
     unread_ids: set[str] = set()
-    installs: dict[str, WillImport] = {}
     for idx, entry in enumerate(entries):
         if idx in blocked:
             continue
         if entry.status == "needs_import" and entry.will_import is not None:
-            install = installs.setdefault(
-                entry.will_import.project_id, entry.will_import
-            )
-            version = _label_version(install.version_number, mc_version)
-            for mod_id in {install.slug, entry.dep_identifier}:
+            version = _label_version(entry.will_import.version_number, mc_version)
+            for mod_id in {entry.will_import.slug, entry.dep_identifier}:
                 if version is None:
                     unread_ids.add(mod_id)
                 else:

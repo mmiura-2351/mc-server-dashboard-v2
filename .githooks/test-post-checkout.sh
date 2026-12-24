@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # test-post-checkout.sh: self-contained unit tests for .githooks/post-checkout,
-# and for .githooks/pre-rebase, which it relies on.
+# and for .githooks/pre-rebase, which it relies on and which refuses a rebase
+# that names another branch.
 #
 # Creates an isolated temporary git repo to simulate the primary checkout and
 # exercises the linked-worktree exemption, clean-tree auto-restore, dirty-tree
@@ -270,6 +271,7 @@ done
 	feature_sha="$(git -C "$repo" rev-parse HEAD)"
 	# Simulate a rebase in progress by creating the rebase-merge marker dir.
 	mkdir -p "$repo/.git/rebase-merge"
+	touch "$repo/.git/rebase-merge/head-name"
 	out="$(run_hook_stderr "$repo" "$main_sha" "$feature_sha" "1")"
 	hook_exit=0
 	(
@@ -398,6 +400,93 @@ for path in .claude/worktrees/agent-xyz elsewhere/wt; do
 	fi
 	rm -rf "$repo"
 done
+
+# A rebase that names another branch would leave the primary checkout on it, so
+# pre-rebase refuses it, unless the override is set or git holds an autostash.
+for backend in --merge --apply; do
+	for how in refused override autostash; do
+		repo="$(make_rebase_repo)"
+		git -C "$repo" branch topic main
+		before="$(git -C "$repo" rev-parse topic)"
+		allow=0
+		opts=()
+		dirty=""
+		case "$how" in
+			override) allow=1 ;;
+			autostash)
+				opts=(--autostash)
+				echo "uncommitted" >> "$repo/file.txt"
+				dirty=" M file.txt"
+				;;
+		esac
+		exit_code=0
+		out="$(MCSD_ALLOW_PRIMARY_BRANCH=$allow git -C "$repo" rebase "$backend" "${opts[@]}" up topic 2>&1)" || exit_code=$?
+		after="$(git -C "$repo" rev-parse topic)"
+		state="$(head_of "$repo"):$(git -C "$repo" status --porcelain)"
+		if [ "$how" = "refused" ]; then
+			if [ "$exit_code" -ne 0 ] && [ "$after" = "$before" ] && [ "$state" = "main:" ] \
+			   && [ -z "$(find "$repo/.git" -maxdepth 1 -name 'rebase-*')" ] \
+			   && grep -q "REFUSED" <<< "$out"; then
+				ok "git rebase $backend up topic: refused, still on main"
+			else
+				fail_test "git rebase $backend up topic: exit=$exit_code state='$state' output: $out"
+			fi
+		elif [ "$exit_code" -eq 0 ] && [ "$after" != "$before" ] && [ "$state" = "topic:$dirty" ] \
+		     && grep -q "NOTICE.*'topic'" <<< "$out" && grep -q "git checkout main" <<< "$out"; then
+			ok "git rebase $backend up topic ($how): notice, and the rebase runs"
+		else
+			fail_test "git rebase $backend up topic ($how): exit=$exit_code state='$state' output: $out"
+		fi
+		rm -rf "$repo"
+	done
+done
+
+# git takes only the short name for the branch: this would detach HEAD.
+{
+	repo="$(make_rebase_repo)"
+	exit_code=0
+	out="$(git -C "$repo" rebase up refs/heads/main 2>&1)" || exit_code=$?
+	if [ "$exit_code" -ne 0 ] && [ "$(head_of "$repo")" = "main" ] && grep -q "REFUSED" <<< "$out"; then
+		ok "git rebase up refs/heads/main: refused, still on main"
+	else
+		fail_test "git rebase up refs/heads/main: exit=$exit_code head=$(head_of "$repo") output: $out"
+	fi
+	rm -rf "$repo"
+}
+
+# A branch that is already up to date: git runs no pre-rebase, and its autostash
+# goes back on main.
+for how in "--merge topic" "--apply topic" "--apply refs/heads/topic"; do
+	read -r backend name <<< "$how"
+	repo="$(make_rebase_repo)"
+	git -C "$repo" branch topic main
+	echo "uncommitted" >> "$repo/file.txt"
+	exit_code=0
+	out="$(git -C "$repo" rebase "$backend" --autostash main~1 "$name" 2>&1)" || exit_code=$?
+	state="$(head_of "$repo"):$(git -C "$repo" status --porcelain)"
+	if [ "$exit_code" -eq 0 ] && [ "$state" = "main: M file.txt" ] \
+	   && [ -z "$(find "$repo/.git" -maxdepth 1 -name 'rebase-*')" ] && grep -q "AUTO-RESTORE" <<< "$out"; then
+		ok "git rebase $backend --autostash of an up-to-date $name: auto-restored to main"
+	else
+		fail_test "git rebase $backend --autostash of an up-to-date $name: exit=$exit_code state='$state' output: $out"
+	fi
+	rm -rf "$repo"
+done
+
+# The refusal is for the primary checkout only.
+{
+	repo="$(make_rebase_repo)"
+	git -C "$repo" branch topic main
+	git -C "$repo" worktree add -q -b other "$repo/elsewhere/wt" main 2>/dev/null
+	exit_code=0
+	out="$(git -C "$repo/elsewhere/wt" rebase up topic 2>&1)" || exit_code=$?
+	if [ "$exit_code" -eq 0 ] && [ "$(head_of "$repo/elsewhere/wt")" = "topic" ]; then
+		ok "git rebase up topic in a linked worktree completes"
+	else
+		fail_test "git rebase up topic in a linked worktree: exit=$exit_code output: $out"
+	fi
+	rm -rf "$repo"
+}
 
 # In-operation guard: BISECT_LOG present → hook skips.
 {
