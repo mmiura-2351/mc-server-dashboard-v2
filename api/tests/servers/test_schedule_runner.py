@@ -268,7 +268,6 @@ def _env(
             uow=uow,
             backup_store=store,
             audit=audit,
-            clock=the_clock,
         ),
     )
     return _Env(uow, runner, notifier, audit, cp, the_clock)
@@ -2068,7 +2067,7 @@ async def test_an_owed_record_whose_commit_applied_is_written_and_audited_once()
 async def test_a_retry_whose_record_fails_runs_once_and_is_recorded_later() -> None:
     store = FakeBackupArchiveStore(missing=True)  # the occurrence fails
     env = _env(backup_store=store)
-    spy = _SpyPrune(uow=env.uow, backup_store=store, audit=env.audit, clock=env.clock)
+    spy = _SpyPrune(uow=env.uow, backup_store=store, audit=env.audit)
     env.runner.prune_backups = spy
     schedule = _backup_schedule(env)
     await _tick_at(env, _NOW)  # arms the retry 30 minutes on
@@ -2128,7 +2127,7 @@ async def test_a_retry_record_whose_commit_applied_is_written_and_audited_once()
 ):
     store = FakeBackupArchiveStore(missing=True)  # the occurrence fails
     env = _env(backup_store=store)
-    spy = _SpyPrune(uow=env.uow, backup_store=store, audit=env.audit, clock=env.clock)
+    spy = _SpyPrune(uow=env.uow, backup_store=store, audit=env.audit)
     env.runner.prune_backups = spy
     schedule = _backup_schedule(env)
     await _tick_at(env, _NOW)  # arms the retry 30 minutes on
@@ -4988,7 +4987,6 @@ async def test_failed_backup_run_does_not_prune() -> None:
         uow=env.uow,
         backup_store=FakeBackupArchiveStore(),
         audit=env.audit,
-        clock=env.clock,
     )
     env.runner.prune_backups = spy
     schedule = _schedule(

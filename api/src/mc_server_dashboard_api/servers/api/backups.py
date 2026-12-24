@@ -559,26 +559,28 @@ async def set_backup_retention(
     """Set the scheduled-backup retention policy (backup:schedule).
 
     The policy is `{keep_last}` XOR `{daily, weekly, monthly}`; it applies only to
-    `source=scheduled` backups — manual/uploaded rows are never auto-deleted. Backups
-    are chosen as keepers in three ranks: first those whose `size_bytes` is recorded and
-    whose `health` is `healthy`, `unknown` or `unreadable`, then a `quarantined` one
-    whose `size_bytes` is recorded, then one whose `size_bytes` is null, whatever its
-    `health`. A backup keeps a keep-N slot only when too few backups of the ranks above
-    it are left to fill the N, and a tier bucket only when the bucket holds none of
-    them. Every scheduled backup no slot or bucket keeps is deleted, except one whose
-    `size_bytes` stays null because the store reports its archive missing: that report
-    can be false, so the prune leaves it. Setting it starts a prune at once
-    (best-effort), and every successful scheduled backup run prunes thereafter. The
-    prune runs in the background: the answer comes once the policy is committed, before
-    the prune ends, so a backup listing read right after it can still hold backups the
-    prune has yet to delete. Each pruned backup is audited as `backup:delete` with no
-    actor. The write itself is audited as `backup:set_retention` with the acting user,
-    so the causal actor behind those actor-less prune rows stays recoverable. The policy
-    is readable as `backup_retention` on the server read. An invalid shape is 422
-    `invalid_retention_policy`. A count above 10,000 is 422 `validation_error`, and
-    nothing is written or pruned. With `only_if_unset` the policy is set only while the
-    server has none: a server that has one by then answers 409 `retention_already_set`,
-    and nothing is written or pruned.
+    `source=scheduled` backups — manual/uploaded rows are never auto-deleted. The tiered
+    form keeps one backup of each of the most recent `daily` UTC days, `weekly` ISO
+    weeks and `monthly` calendar months that hold a scheduled backup; a day, week or
+    month that holds none does not count. Backups are chosen as keepers in three ranks:
+    first those whose `size_bytes` is recorded and whose `health` is `healthy`,
+    `unknown` or `unreadable`, then a `quarantined` one whose `size_bytes` is recorded,
+    then one whose `size_bytes` is null, whatever its `health`. A backup keeps a keep-N
+    slot only when too few backups of the ranks above it are left to fill the N, and a
+    day, week or month only when it holds none of them. Every other scheduled backup is
+    deleted, except one whose `size_bytes` stays null because the store reports its
+    archive missing: that report can be false, so the prune leaves it. Setting it starts
+    a prune at once (best-effort), and every successful scheduled backup run prunes
+    thereafter. The prune runs in the background: the answer comes once the policy is
+    committed, before the prune ends, so a backup listing read right after it can still
+    hold backups the prune has yet to delete. Each pruned backup is audited as
+    `backup:delete` with no actor. The write itself is audited as `backup:set_retention`
+    with the acting user, so the causal actor behind those actor-less prune rows stays
+    recoverable. The policy is readable as `backup_retention` on the server read. An
+    invalid shape is 422 `invalid_retention_policy`. A count above 10,000 is 422
+    `validation_error`, and nothing is written or pruned. With `only_if_unset` the
+    policy is set only while the server has none: a server that has one by then answers
+    409 `retention_already_set`, and nothing is written or pruned.
     """
 
     try:
