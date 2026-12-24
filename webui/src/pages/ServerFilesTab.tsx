@@ -1076,11 +1076,16 @@ export function ServerFilesTab({
   // does not change its target. The state lives here and not in the listing,
   // which unmounts while a folder loads.
   //
+  // The user can close a rename, delete or New folder dialog while its request
+  // runs and open another. Each opening has its own object, even on the same
+  // path, so a request's outcome closes the dialog that sent it and no other
+  // (closed).
+  //
   // The Delete key's paths.
   const [kbDeleting, setKbDeleting] = useState<string[] | null>(null);
   // The menu's rename and F2's.
-  const [renaming, setRenaming] = useState<string | null>(null);
-  const [mkdirIn, setMkdirIn] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<{ path: string } | null>(null);
+  const [mkdirIn, setMkdirIn] = useState<{ dir: string } | null>(null);
   const [moving, setMoving] = useState<string | null>(null);
 
   // Each path is taken as its delete lands, so one that fails part way takes
@@ -1101,14 +1106,14 @@ export function ServerFilesTab({
         onTaken([path]);
       }
     },
-    onSuccess: () => {
+    onSuccess: (_data, paths) => {
       showToast(t("files.deleted"), "success");
-      setKbDeleting(null);
+      setKbDeleting(closed(paths));
       setSelected(new Set());
       refetchList();
     },
-    onError: () => {
-      setKbDeleting(null);
+    onError: (_error, paths) => {
+      setKbDeleting(closed(paths));
       refetchList();
     },
   });
@@ -1116,21 +1121,21 @@ export function ServerFilesTab({
   // The menu's delete, and the viewer's of the open file. A file the listing
   // leaves out, a `.dir` file found by a search say, has no row to delete it
   // from.
-  const [deleting, setDeleting] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<{ path: string } | null>(null);
   const remove = useMutation({
-    mutationFn: (path: string) =>
+    mutationFn: ({ path }: { path: string }) =>
       api.delete(
         `${filesBase(communityId, serverId)}?path=${encodeURIComponent(path)}` as never,
       ),
-    onSuccess: (_data, path) => {
+    onSuccess: (_data, dialog) => {
       showToast(t("files.deleted"), "success");
-      setDeleting(null);
+      setDeleting(closed(dialog));
       refetchList();
-      onTaken([path]);
+      onTaken([dialog.path]);
     },
-    onError: (error, path) => {
-      setDeleting(null);
-      onChangeError(error, () => onTaken([path]));
+    onError: (error, dialog) => {
+      setDeleting(closed(dialog));
+      onChangeError(error, () => onTaken([dialog.path]));
     },
   });
 
@@ -1253,7 +1258,7 @@ export function ServerFilesTab({
           const name = selectedPath.split("/").at(-1) ?? selectedPath;
           const entry = listing.data.entries.find((en) => en.name === name);
           if (entry) {
-            setRenaming(selectedPath);
+            setRenaming({ path: selectedPath });
           }
         }
         return;
@@ -1490,10 +1495,10 @@ export function ServerFilesTab({
               held={held}
               openFile={openFile}
               onEnter={enter}
-              onRename={setRenaming}
-              onDelete={setDeleting}
+              onRename={(path) => setRenaming({ path })}
+              onDelete={(path) => setDeleting({ path })}
               onMove={setMoving}
-              onNewFolder={() => setMkdirIn(dir)}
+              onNewFolder={() => setMkdirIn({ dir })}
               onError={onError}
               selected={selected}
               onSelectionChange={setSelected}
@@ -1572,7 +1577,7 @@ export function ServerFilesTab({
                 )?.size
               }
               onClose={guardedClose}
-              onDelete={() => setDeleting(openFile)}
+              onDelete={() => setDeleting({ path: openFile })}
               onError={onError}
               onChangeError={onChangeError}
               onDraftChange={setHasDraft}
@@ -1585,7 +1590,7 @@ export function ServerFilesTab({
         title={t("files.delete.dialogTitle")}
         body={t("files.delete.dialogBody")}
         confirmLabel={t("files.delete.confirm")}
-        busy={remove.isPending}
+        busy={remove.isPending && remove.variables === deleting}
         onConfirm={() => deleting !== null && remove.mutate(deleting)}
         onClose={() => setDeleting(null)}
       />
@@ -1598,18 +1603,18 @@ export function ServerFilesTab({
             : t("files.delete.dialogBody")
         }
         confirmLabel={t("files.delete.confirm")}
-        busy={kbDelete.isPending}
+        busy={kbDelete.isPending && kbDelete.variables === kbDeleting}
         onConfirm={() => kbDeleting !== null && kbDelete.mutate(kbDeleting)}
         onClose={() => setKbDeleting(null)}
       />
       {renaming !== null && (
         <RenameDialog
-          path={renaming}
+          path={renaming.path}
           communityId={communityId}
           serverId={serverId}
-          onClose={() => setRenaming(null)}
+          onClose={() => setRenaming(closed(renaming))}
           onRenamed={(taken) => {
-            setRenaming(null);
+            setRenaming(closed(renaming));
             refetchList();
             onTaken(taken);
           }}
@@ -1618,12 +1623,12 @@ export function ServerFilesTab({
       )}
       {mkdirIn !== null && (
         <MkdirDialog
-          dir={mkdirIn}
+          dir={mkdirIn.dir}
           communityId={communityId}
           serverId={serverId}
-          onClose={() => setMkdirIn(null)}
+          onClose={() => setMkdirIn(closed(mkdirIn))}
           onCreated={() => {
-            setMkdirIn(null);
+            setMkdirIn(closed(mkdirIn));
             refetchList();
           }}
           onError={onError}
@@ -1664,6 +1669,11 @@ export function ServerFilesTab({
       )}
     </section>
   );
+}
+
+/** The state once `dialog` closes: a dialog opened since stays open. */
+function closed<T>(dialog: T) {
+  return (open: T | null) => (open === dialog ? null : open);
 }
 
 function Crumbs({
