@@ -20,7 +20,11 @@ import {
 } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { setRefresher } from "../api/client.ts";
-import { expiredLoginPath } from "../routes.ts";
+import {
+  expiredLoginPath,
+  isLoggedOutState,
+  LOGGED_OUT_STATE,
+} from "../routes.ts";
 import {
   type LogoutReason,
   logout as logoutSession,
@@ -35,7 +39,8 @@ export type SessionStatus = "bootstrapping" | "signed-in" | "signed-out";
 
 interface SessionContextValue {
   status: SessionStatus;
-  /** How the last session in this page ended; `null` before one has. */
+  /** How the last session ended, as far as this page knows; `null` if none
+   * has. */
   endedBy: "expired" | "logout" | null;
   /** Adopt the access token from a fresh /api/auth/login and mark signed-in. */
   signIn: (accessToken: string) => void;
@@ -46,7 +51,6 @@ const SessionContext = createContext<SessionContextValue | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<SessionStatus>("bootstrapping");
-  const [endedBy, setEndedBy] = useState<SessionContextValue["endedBy"]>(null);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -57,6 +61,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const location = useLocation();
   const locationRef = useRef(location);
   locationRef.current = location;
+  const [endedBy, setEndedBy] = useState<SessionContextValue["endedBy"]>(
+    isLoggedOutState(location.state) ? "logout" : null,
+  );
 
   // Reset to signed-out and send the user to /login. Used both for an explicit
   // logout and for a hard logout triggered by a failed transparent refresh.
@@ -73,9 +80,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       queryClient.clear();
       setStatus("signed-out");
       setEndedBy(reason ?? "logout");
-      navigate(
-        reason === "expired" ? expiredLoginPath(locationRef.current) : "/login",
-      );
+      if (reason === "expired") {
+        navigate(expiredLoginPath(locationRef.current));
+      } else {
+        navigate("/login", { state: LOGGED_OUT_STATE });
+      }
     },
     [navigate, queryClient],
   );
