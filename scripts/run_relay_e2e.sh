@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Orchestrate the relay protocol-level E2E run locally (epic #659, issue #962).
+# Orchestrate the relay protocol-level E2E run locally.
 #
 # Brings up the REAL compose stack with the `relay` profile and drives a minimal
 # protocol-level Java-edition client (handshake/status/login packets only)
@@ -11,7 +11,7 @@
 #   2. a self-signed tunnel certificate (SAN DNS:relay, matching the in-network
 #      tunnel endpoint relay:25665) — the relay tunnel listener always wants TLS,
 #   3. the bootstrap platform admin (the API auto-grants platform admin to the
-#      first registered user, issue #909), a community, and a STOPPED server with
+#      first registered user), a community, and a STOPPED server with
 #      a known slug,
 #   4. `go test -tags e2e ./test/e2e/...` in relay/, which connects to the relay's
 #      published :25565 and asserts the stopped/unknown protocol paths.
@@ -34,10 +34,10 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
 # A dedicated compose project so this harness never collides with a developer's
-# running `docker compose` stack (separate volumes and container names) — and,
-# since issue #2609, so it never collides on the NETWORKS either: the base
-# compose derives both names from the project name, and `-p` overrides the
-# `name: mcsd` it pins. The override file names them explicitly on top of that.
+# running `docker compose` stack: separate volumes, container names and networks,
+# whose names the base compose derives from the project name. `-p` overrides the
+# `name: mcsd` it pins. The override file names two of the networks explicitly on
+# top of that.
 PROJECT="mcsd-relay-e2e"
 COMPOSE=(docker compose -p "$PROJECT"
   -f "$REPO_ROOT/compose.yaml"
@@ -48,9 +48,9 @@ COMPOSE=(docker compose -p "$PROJECT"
 # can run alongside a live relay-profile deployment that already holds the defaults.
 # MCD_RELAY_E2E_GAME_PORT and MCD_RELAY_E2E_TUNNEL_PORT are written into the compose
 # env file; scripts/compose.relay-e2e.yaml picks them up to remap the relay's host
-# publish ports (overriding the hard-coded 25565:25565 / 25665:25665 in the base
+# publish ports (overriding the hard-coded 25565 and 25665 host ports in the base
 # compose.yaml). The Go test client reads MCD_RELAY_E2E_GAME_ADDR, which is built
-# from RELAY_GAME_PORT below, so all three variables affect the same port.
+# from RELAY_GAME_PORT below, so it dials the remapped game port.
 API_PORT="${MCD_RELAY_E2E_API_PORT:-8081}"
 RELAY_GAME_PORT="${MCD_RELAY_E2E_GAME_PORT:-25565}"
 RELAY_TUNNEL_PORT="${MCD_RELAY_E2E_TUNNEL_PORT:-25665}"
@@ -64,11 +64,11 @@ cleanup() {
   local status=$?   # must stay the first statement: every command below clobbers $?
 
   # Any non-zero exit gets the stack's state dumped BEFORE the teardown destroys
-  # it (issue #2294). This lives in the trap rather than at the individual wait
-  # loops because the most common startup failure never reaches them: `migrate`
-  # depends on `db: condition: service_healthy` (compose.yaml), so a db that never
-  # becomes healthy makes `up` itself fail with "dependency failed to start:
-  # container ... is unhealthy" and `set -e` ends the script right there.
+  # it. This lives in the trap rather than at the individual wait loops because the
+  # most common startup failure never reaches them: `migrate` depends on
+  # `db: condition: service_healthy` (compose.yaml), so a db that never becomes
+  # healthy makes `up` itself fail with "dependency failed to start: container ...
+  # is unhealthy" and `set -e` ends the script right there.
   # Dumped regardless of MCD_RELAY_E2E_KEEP: the diagnostics belong in the run's
   # own output (that is what a CI reader has), and every call is non-fatal so the
   # original exit status still propagates.
@@ -151,11 +151,11 @@ API_URL="http://127.0.0.1:${API_PORT}"
 echo "==> waiting for the API to be ready ($API_URL)"
 ready=
 for _ in $(seq 1 90); do
-  # Captured, then matched. Piping into `grep -q` lets it exit at the match with
-  # `curl` still writing, and pipefail reads the resulting SIGPIPE as "not
-  # ready" -- mechanism in scripts/test_shell_pipefail.sh (#2465). The
-  # `|| health=""` keeps a pre-ready `curl -fsS` failure non-fatal under
-  # `set -e`, which the pipeline did for free; an empty body matches nothing.
+  # Captured, then matched. Piping into `grep -q` would let it exit at the match
+  # with `curl` still writing, and pipefail would read the resulting SIGPIPE as
+  # "not ready" (scripts/test_shell_pipefail.sh). The `|| health=""` keeps a
+  # pre-ready `curl -fsS` failure non-fatal under `set -e`; an empty body matches
+  # nothing.
   health="$(curl -fsS "$API_URL/api/healthz" 2>/dev/null)" || health=""
   if grep -q '"ok":true' <<< "$health"; then
     ready=1
@@ -176,10 +176,8 @@ echo "==> waiting for the relay to register (it learns base_domain from the API)
 # registration unless we wait for this exact line.
 relay_ready=
 for _ in $(seq 1 30); do
-  # Polled, not one-shot, so a lost SIGPIPE race costs a second rather than the
-  # run -- but this is the most exposed of the sites #2465 lists: the
-  # registration line lands early and up to 200 lines follow it, so `grep -q`
-  # exits with most of the log still unwritten.
+  # Captured, then matched, as above: up to 200 lines can follow the registration
+  # line, so `grep -q` on a pipe could exit with much of the log unwritten.
   relay_log="$("${COMPOSE[@]}" --env-file "$ENV_FILE" logs --tail=200 relay 2>/dev/null)" || relay_log=""
   if grep -q "relay registered with API" <<< "$relay_log"; then
     relay_ready=1

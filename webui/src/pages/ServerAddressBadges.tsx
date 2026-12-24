@@ -13,11 +13,11 @@ import { t } from "../i18n/index.ts";
 type ServerResponse = components["schemas"]["ServerResponse"];
 
 // A server's join addresses as click-to-copy buttons, shared by the dashboard
-// card/table rows and the server detail header: the Java join hostname (issue
-// #961) and, when the server holds a Bedrock port, the Bedrock address:port
-// (issue #1543). `fallback` renders in place of the Java button when the server
-// has no join hostname (relay off). Returns a fragment so the buttons sit
-// directly in the caller's layout.
+// card/table rows and the server detail header: the Java join hostname and,
+// when the server holds a Bedrock port, the Bedrock address:port. `fallback`
+// renders in place of the Java button when the server has no join hostname
+// (relay off). Returns a fragment so the buttons sit directly in the caller's
+// layout.
 export function ServerAddressBadges({
   server,
   buttonClassName,
@@ -69,7 +69,7 @@ export function ServerAddressBadges({
 
 // One copy button with its own "Copied!" state, so the Java and Bedrock
 // feedback never share a flag or a reset timer. A failed copy drops the
-// feedback at once rather than leaving an earlier success showing (#976).
+// feedback at once rather than leaving an earlier success showing.
 function CopyButton({
   text,
   title,

@@ -15,7 +15,6 @@ import { LANDING_PATH } from "../routes.ts";
 
 type CommunityResponse = components["schemas"]["CommunityResponse"];
 
-// Map a rename rejection to a specific message; otherwise the generic one.
 function renameErrorMessage(error: unknown): TranslationKey {
   if (error instanceof ApiError) {
     if (error.reason === "name_taken") {
@@ -28,11 +27,8 @@ function renameErrorMessage(error: unknown): TranslationKey {
   return "communitySettings.general.saveError";
 }
 
-// General tab (WEBUI_SPEC.md 6.10): rename (gated `community:update`) and delete
-// (typed-confirm with the community name, gated `community:delete`). On delete
-// the caller leaves the deleted community: it is dropped from the cached
-// communities list, the list is refetched, and the active community is cleared
-// so a stale id never stays selected.
+// General tab (WEBUI_SPEC.md 6.10): rename (gated `community:update`) and
+// delete (typed-confirm with the community name, gated `community:delete`).
 export function CommunityGeneralTab({
   community,
   can,
@@ -84,8 +80,8 @@ export function CommunityGeneralTab({
       showToast(t("communitySettings.general.deleted"), "success");
       setCommunityId(null);
       // Drop the deleted community from the cached list before leaving for the
-      // landing (#4640): until the refetch lands, the landing and the URL sync
-      // read that list, and a stale entry sends the caller back to it.
+      // landing: until the refetch lands, the landing and the URL sync read
+      // that list, and a stale entry sends the caller back to it.
       queryClient.setQueryData<CommunityResponse[]>(["communities"], (list) =>
         list?.filter((c) => c.id !== community.id),
       );
@@ -97,8 +93,8 @@ export function CommunityGeneralTab({
       if (onForbidden(error)) {
         return;
       }
-      // 409 community_has_servers: the API never deletes a community that still
-      // holds servers (#3218), so say what to do instead of "try again".
+      // The API never deletes a community that still holds servers, so say what
+      // to do instead of "try again".
       showToast(
         t(
           error instanceof ApiError && error.reason === "community_has_servers"

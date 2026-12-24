@@ -1,5 +1,5 @@
 /**
- * Server detail — the Worker the server is pinned to (issue #4096).
+ * Server detail — the Worker the server is pinned to.
  *
  * A card in the Settings tab, shown only to a platform admin who holds
  * server:update: the pin's routes also need `worker:manage`, which only the
