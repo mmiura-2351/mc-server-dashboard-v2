@@ -192,7 +192,11 @@ def _incompatible_catalog_dep(
 
 
 def _fabric_jar(
-    *, mod_id: str, version: str = "0.92.0", depends: dict[str, str] | None = None
+    *,
+    mod_id: str,
+    version: str = "0.92.0",
+    depends: dict[str, str] | None = None,
+    environment: str = "*",
 ) -> bytes:
     """A jar whose ``fabric.mod.json`` declares ``mod_id`` (and optional depends).
 
@@ -201,7 +205,11 @@ def _fabric_jar(
     declared id matches the dep identifier.
     """
 
-    manifest: dict[str, object] = {"id": mod_id, "version": version}
+    manifest: dict[str, object] = {
+        "id": mod_id,
+        "version": version,
+        "environment": environment,
+    }
     if depends:
         manifest["depends"] = depends
     buf = io.BytesIO()
@@ -2190,6 +2198,64 @@ class TestApplyPluginResolution:
         # Re-plan: fabric-api is now installed, so it is already satisfied.
         by_id = {e.dep_identifier: e for e in new_plan.entries}
         assert by_id["fabric-api"].status == "already_satisfied"
+
+    @pytest.mark.parametrize(
+        ("requirer_side", "environment", "installs", "fails"),
+        [
+            ("server", "*", {"lib": "both", "deep": "both"}, []),
+            ("server", "client", {}, ["lib", "DEEP"]),
+            ("client", "client", {"lib": "client", "deep": "client"}, []),
+        ],
+    )
+    async def test_a_dependency_marked_server_unsupported_goes_where_it_is_needed(
+        self,
+        requirer_side: PluginSide,
+        environment: str,
+        installs: dict[str, str],
+        fails: list[str],
+    ) -> None:
+        # Modrinth marks lib and deep, which lib needs, as unsupported on servers.
+        server = _server()
+        app = replace(
+            _plugin(
+                server_id=server.id, mod_identifier="app", dependencies=[_dep("lib")]
+            ),
+            side=requirer_side,
+        )
+        uow = FakeUnitOfWork()
+        _seed(uow, server, app)
+        catalog = FakeCatalogProvider()
+        for slug, deps in (("lib", ["DEEP"]), ("deep", [])):
+            jar = _fabric_jar(mod_id=slug, environment=environment)
+            version = _version(
+                version_id=slug,
+                filename=f"{slug}.jar",
+                file_content=jar,
+                dependencies=[
+                    CatalogDependency(
+                        version_id=None, project_id=dep, dependency_type="required"
+                    )
+                    for dep in deps
+                ],
+            )
+            project = replace(
+                _project(project_id=slug.upper(), slug=slug),
+                client_side="required",
+                server_side="unsupported",
+            )
+            catalog.seed_project(project, versions=[version])
+            _seed_downloadable(catalog, version, jar)
+
+        plan, installed, failed = await ApplyPluginResolution(
+            uow,
+            catalog,
+            _install_uc(uow, catalog, FakeFileStore(), FakePluginCacheStore()),
+        )(community_id=_COMMUNITY, server_id=server.id, applied_by=uuid.uuid4())
+
+        assert {p.mod_identifier: p.side for p in installed} == installs
+        assert failed == fails
+        # Success is reported only when nothing is missing.
+        assert bool(plan.validation.missing_deps) == bool(failed)
 
     @pytest.mark.parametrize(
         ("break_range", "installs"), [("<2.0.0", []), (">=2.0.0", ["1.5.0"])]

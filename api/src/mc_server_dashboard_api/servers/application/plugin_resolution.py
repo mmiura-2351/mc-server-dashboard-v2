@@ -66,7 +66,10 @@ from dataclasses import dataclass, field, replace
 from functools import cmp_to_key
 from typing import Literal
 
-from mc_server_dashboard_api.servers.application.catalog import InstallFromCatalog
+from mc_server_dashboard_api.servers.application.catalog import (
+    InstallFromCatalog,
+    side_from_modrinth,
+)
 from mc_server_dashboard_api.servers.application.catalog_deps import (
     MAX_VERSION_CHARS,
     ProvidedSet,
@@ -100,6 +103,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     FileTooLargeError,
     InvalidFilePathError,
     PluginAlreadyExistsError,
+    PluginClientOnlyError,
     PluginJarNameTakenError,
     ServerNotFoundError,
 )
@@ -158,6 +162,10 @@ class WillImport:
     version_id: str
     slug: str
     version_number: str
+    client_only: bool = False
+    """Whether Modrinth marks the project as unsupported on servers."""
+    on_server: bool = False
+    """Whether a plugin on the server, or an import that goes there, requires it."""
 
 
 @dataclass(frozen=True)
@@ -395,6 +403,10 @@ class _Found:
             version_id=version.version_id,
             slug=self.project.slug,
             version_number=version.version_number,
+            client_only=side_from_modrinth(
+                self.project.client_side, self.project.server_side
+            )
+            == "client",
         )
 
 
@@ -1211,6 +1223,7 @@ async def resolve_closure(
         requirers=requirers,
         import_incompatible_edges=import_incompatible_edges,
     )
+    entries = _mark_on_server(entries, needs, requirers)
     validation = validate_plugin_set(
         server_type=server_type, mc_version=mc_version, plugins=plugins
     )
@@ -1260,6 +1273,46 @@ async def _frontier_from_will_import(
         elif cdep.dependency_type == _INCOMPATIBLE_DEP_TYPE and cdep.project_id:
             incompatible.append((will.project_id, cdep.project_id))
     return frontier, incompatible
+
+
+def _mark_on_server(
+    entries: list[ResolutionEntry],
+    needs: dict[tuple[DependencyKind, str], list[_Need]],
+    requirers: dict[tuple[DependencyKind, str], set[str | None]],
+) -> list[ResolutionEntry]:
+    """``entries`` with ``on_server`` set on each import that is needed there.
+
+    An import needed by a ``client`` plugin alone goes where Modrinth says, and so
+    decides where the imports it requires are needed.
+    """
+
+    imports = [
+        (will, (entry.kind, entry.dep_identifier))
+        for entry in entries
+        if (will := entry.will_import) is not None and not entry.blocked
+    ]
+    needed = {
+        will.slug
+        for will, key in imports
+        if any(need.on_server for need in needs.get(key, ()))
+    }
+    placed: set[str] = set()
+    while (
+        on_server := {
+            will.slug
+            for will, _ in imports
+            if not will.client_only or will.slug in needed
+        }
+        - placed
+    ):
+        placed |= on_server
+        needed |= {will.slug for will, key in imports if requirers[key] & on_server}
+    return [
+        replace(entry, will_import=replace(entry.will_import, on_server=True))
+        if entry.will_import is not None and entry.will_import.slug in needed
+        else entry
+        for entry in entries
+    ]
 
 
 def _block_and_prune(
@@ -1561,6 +1614,10 @@ class ApplyPluginResolution:
     project's slug, so where the slug differs from the mod id the plan still says
     ``needs_import`` and this refusal is what keeps one copy.
 
+    A dep of a plugin on the server is installed there even if Modrinth marks its
+    project as unsupported on servers. When the jar itself says that it is for
+    clients only, it is not installed, and the dep is listed in ``failed``.
+
     A per-dep Modrinth lookup/install failure is isolated: that dep's id is added
     to the returned ``failed`` list and the remaining deps still apply. The
     lifecycle/at-rest gate is not swallowed: a server that is not at rest aborts
@@ -1600,8 +1657,9 @@ class ApplyPluginResolution:
             seen_versions.add(wi.version_id)
             # Per-dep isolation covers install failures (catalog unreachable,
             # bad/oversized/tampered jar, an id already installed at this path,
-            # a jar whose mod id an installed plugin has, something that is not
-            # the dep's jar at its name).
+            # a jar whose mod id an installed plugin has, a jar for clients only
+            # that a server plugin needs, something that is not the dep's jar at
+            # its name).
             # The lifecycle gate errors (``ServerFilesUnsettledError`` /
             # ``ServerAssignedError`` / ``ServerBusyError``) from the install are
             # NOT swallowed -- they must abort the whole apply with a 409.
@@ -1617,6 +1675,7 @@ class ApplyPluginResolution:
                     version_id=wi.version_id,
                     installed_by=applied_by,
                     refuse_installed_mod_id=True,
+                    on_server=wi.on_server,
                 )
             except (
                 CatalogUpstreamFailedError,
@@ -1625,6 +1684,7 @@ class ApplyPluginResolution:
                 InvalidFilePathError,
                 FileTooLargeError,
                 PluginAlreadyExistsError,
+                PluginClientOnlyError,
                 PluginJarNameTakenError,
             ) as exc:
                 failed.append(entry.dep_identifier)

@@ -1169,6 +1169,13 @@ class PluginAlreadyExistsError(ServerError):
     """
 
 
+class PluginClientOnlyError(ServerError):
+    """A server plugin needs a jar that Modrinth and the jar call client-only.
+
+    A dependency apply records the dep as failed and goes on.
+    """
+
+
 class InvalidPluginSideError(ServerError):
     """A side override requested a value outside server/client/both.
 

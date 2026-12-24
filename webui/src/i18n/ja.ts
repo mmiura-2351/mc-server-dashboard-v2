@@ -1083,6 +1083,9 @@ export const ja: Record<TranslationKey, string> = {
   "files.changed.title": "ファイルが変更されました",
   "files.changed.body":
     "未保存の変更がある間に、サーバー上のファイルが変更されました。未保存の変更を破棄して、新しい内容を表示しますか？キャンセルした場合、保存すると新しい内容を上書きします。",
+  "files.unreadUnderDraft.title": "ファイルを再読み込みできませんでした",
+  "files.unreadUnderDraft.body":
+    "このファイルを再読み込みできなかったため、サーバー上で変更されたかどうかがわかりません。未保存の変更を破棄しますか？キャンセルした場合、保存するとサーバー上のファイルを上書きします。",
 
   "files.overwrite.title": "ファイルが既に存在します",
   "files.overwrite.body":
