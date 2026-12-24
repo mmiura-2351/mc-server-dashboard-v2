@@ -27,13 +27,15 @@
  * never patches another community's cache.
  */
 
-import { useQueryClient } from "@tanstack/react-query";
+import { hashKey, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { ApiError } from "../api/client.ts";
 import type { components } from "../api/schema";
 import { type ToastVariant, useToast } from "../components/Toast.tsx";
 import { useServerToast } from "../components/useServerToast.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import {
+  type CommunityEventsCallbacks,
   CommunityEventsClient,
   type NotificationEvent,
   type ServerSetEvent,
@@ -230,10 +232,27 @@ export function useCommunityEvents(communityId: string): boolean {
       }
     };
 
+    // The user lost access to this community's servers: removed, the community
+    // deleted, or `server:read` revoked. The list's 404 or 403 says so, or the
+    // socket's close by the same two checks. The socket stops until a list read
+    // succeeds, which says that they have access again.
+    let accessLost = false;
+    const loseAccess = () => {
+      accessLost = true;
+      client.close();
+      stopPolling();
+      // The communities list drops one the user is no longer in.
+      queryClient.invalidateQueries({ queryKey: ["communities"], exact: true });
+    };
+
     const unobserve = observeRestResponses(
       queryClient,
       key,
       (readStartedAt) => {
+        if (accessLost) {
+          accessLost = false;
+          client = connect();
+        }
         for (const live of [
           observed,
           desired,
@@ -420,7 +439,7 @@ export function useCommunityEvents(communityId: string): boolean {
       }
     };
 
-    const client = new CommunityEventsClient(communityId, {
+    const handlers: CommunityEventsCallbacks = {
       onStatus: applyStatus,
       onSnapshot: applySnapshot,
       onNotification: notify,
@@ -448,25 +467,44 @@ export function useCommunityEvents(communityId: string): boolean {
         startPolling();
       },
       onAccessLost: () => {
-        // The user lost access to this community's servers (removed, the
-        // community deleted, or `server:read` revoked) and the socket stopped
-        // for good. Reset the list rather than only refetch it, since a failed
-        // refetch keeps the cached rows on screen, and refetch the communities
-        // list, which drops one the user is no longer in.
-        stopPolling();
+        loseAccess();
+        // Reset the list rather than only refetch it, since a failed refetch
+        // keeps the cached rows on screen.
         queryClient.resetQueries({ queryKey: key });
-        queryClient.invalidateQueries({
-          queryKey: ["communities"],
-          exact: true,
-        });
       },
+    };
+    const connect = () => {
+      const started = new CommunityEventsClient(communityId, handlers);
+      started.start();
+      return started;
+    };
+    let client = connect();
+
+    // The list may be refused before the socket's own check. Its rows go too, or
+    // the next read that fails otherwise would show them again. The read that
+    // the reset sends is refused in turn, and changes nothing more.
+    const unwatch = queryClient.getQueryCache().subscribe((event) => {
+      if (
+        event.type === "updated" &&
+        event.query.queryHash === hashKey(key) &&
+        event.action.type === "error" &&
+        event.action.error instanceof ApiError &&
+        (event.action.error.status === 403 ||
+          event.action.error.status === 404) &&
+        !accessLost
+      ) {
+        loseAccess();
+        if (event.query.state.data !== undefined) {
+          queryClient.resetQueries({ queryKey: key });
+        }
+      }
     });
-    client.start();
 
     return () => {
       client.close();
       stopPolling();
       unobserve();
+      unwatch();
     };
   }, [communityId, queryClient, showToast, showServerToast]);
 

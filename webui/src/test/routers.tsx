@@ -8,6 +8,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import {
   createBrowserRouter,
   createMemoryRouter,
+  type InitialEntry,
   RouterProvider,
 } from "react-router";
 import { rootRoutes } from "../rootRoutes.ts";
@@ -17,7 +18,7 @@ export function MemoryDataRouter({
   initialIndex,
   children,
 }: {
-  initialEntries: string[];
+  initialEntries: InitialEntry[];
   initialIndex?: number;
   children: ReactNode;
 }) {
