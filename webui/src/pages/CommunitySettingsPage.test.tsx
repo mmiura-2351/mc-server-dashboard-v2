@@ -9,9 +9,10 @@
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../api/client.ts";
 import { setAccessToken } from "../auth/tokenStore.ts";
 import { ToastProvider } from "../components/Toast.tsx";
 import { t } from "../i18n/index.ts";
@@ -99,6 +100,26 @@ function activeTab(): string | null {
     null
   );
 }
+
+describe("CommunitySettingsPage of a community that is gone (#5547)", () => {
+  it("replaces the cached page once the community's read answers 404", async () => {
+    setAccessToken("tok-1");
+    mockApi.get.mockReset();
+    mockCan = () => true;
+    routeGet();
+    const { queryClient } = renderPage();
+    await screen.findByRole("tablist");
+
+    mockApi.get.mockRejectedValue(new ApiError(404, {}));
+    await act(() =>
+      queryClient.invalidateQueries({ queryKey: ["communities", CID] }),
+    );
+    expect(
+      await screen.findByText(t("community.notFound.title")),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("tablist")).toBeNull();
+  });
+});
 
 describe("CommunitySettingsPage page-specific tabs (#514, #2058)", () => {
   beforeEach(() => {
