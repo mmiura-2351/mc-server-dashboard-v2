@@ -410,6 +410,7 @@ class ResolutionEntryResponse(BaseModel):
     blocked: bool
     conflicting: bool
     disabled_providers: list[str]
+    client_providers: list[str]
 
 
 class ResolutionPlanResponse(BaseModel):
@@ -442,6 +443,7 @@ class ResolutionPlanResponse(BaseModel):
                     blocked=e.blocked,
                     conflicting=e.conflicting,
                     disabled_providers=list(e.disabled_providers),
+                    client_providers=list(e.client_providers),
                 )
                 for e in plan.entries
             ],
@@ -773,6 +775,9 @@ async def resolve_plugin_dependencies(
     * ``already_satisfied`` -- present in range.
     * ``needs_enable`` -- only disabled plugins provide it, and an enabled plugin
       or an import requires it; ``disabled_providers`` names them.
+    * ``needs_server_side`` -- a plugin on the server or an import requires it, and
+      the copy to use is a ``client`` plugin, which is not on the server;
+      ``client_providers`` names each. Nothing is imported beside it.
     * ``needs_import`` -- a Modrinth project@version to install
       (``will_import``).
     * ``unresolvable`` -- no Modrinth match.
