@@ -4,9 +4,9 @@
 #
 # Moves the checkout to REF (scripts/deploy_ref.sh: `main` by default, or a
 # release tag), detects which components changed since the last deploy (via
-# .last-deploy-sha), and rebuilds only what changed in the correct order:
-# api -> relay -> worker (worker last because its restart bounces MC servers).
-# A release tag rebuilds every component, unless the stack already runs it.
+# .last-deploy-sha), and rebuilds only what changed, api -> relay -> worker. A
+# rebuilt worker bounces the MC servers when the stack is brought up. A release
+# tag rebuilds every component, unless the stack already runs it.
 #
 # Three separate records, because change detection and the operator need
 # different facts:
@@ -80,7 +80,7 @@ if [ -n "${MCSD_DEPLOY_CHECKED_OUT:-}" ]; then
 fi
 
 if [ -z "$checked_out" ]; then
-	# ── 1. Resolve the ref, then preflight ───────────────────────────────────
+	# 1. Resolve the ref, then preflight.
 	# The rollback guard and the preflight check the commit the ref resolves
 	# to, and step 2 moves the checkout to that same commit.
 	echo "update: fetching and resolving ${ref}..."
@@ -101,7 +101,7 @@ if [ -z "$checked_out" ]; then
 
 	scripts/deploy_preflight.sh "$ref" "$target_sha"
 
-	# ── 2. Move the checkout to the ref, and hand off ────────────────────────
+	# 2. Move the checkout to the ref, and hand off.
 	echo "update: checking out ${ref} (${target_sha:0:7})..."
 	if ! deploy_ref_checkout "$target_sha"; then
 		echo "update: ${deploy_ref_reason}" >&2
@@ -110,7 +110,7 @@ if [ -z "$checked_out" ]; then
 	MCSD_DEPLOY_CHECKED_OUT="${target_sha}:$$" exec "$repo_root/scripts/update.sh" "$@"
 fi
 
-# ── 3. Determine what changed ────────────────────────────────────────────────
+# 3. Determine what changed.
 build_api=0
 build_relay=0
 build_worker=0
@@ -130,7 +130,7 @@ fi
 
 # What is running, and was it ever confirmed healthy? An unreadable stamp is the
 # same fact as a missing one -- "unknown" -- and has to be named as such here
-# rather than reaching `git diff` as an empty or bogus revision (#2311).
+# rather than reaching `git diff` as an empty or bogus revision.
 last_sha=""
 if [ -f "$STAMP_FILE" ]; then
 	last_sha="$(tr -d '[:space:]' < "$STAMP_FILE")"
@@ -246,7 +246,7 @@ $([ "$build_relay" -eq 1 ] && echo -n "relay " || true)\
 $([ "$build_worker" -eq 1 ] && echo -n "worker " || true)"
 fi
 
-# ── 4. Build changed components (api -> relay -> worker) ─────────────────────
+# 4. Build changed components (api -> relay -> worker).
 if [ "$build_worker" -eq 1 ]; then
 	echo ""
 	echo "WARNING: worker will be rebuilt -- running MC servers will bounce."
@@ -254,7 +254,7 @@ if [ "$build_worker" -eq 1 ]; then
 fi
 
 # The tags are the names compose.yaml gives these images, which carry the
-# project name (issue #3297).
+# project name.
 project="$(scripts/compose_project.sh)"
 
 # Each image is built under a tag of this run's own, and the :dev tags that
@@ -297,7 +297,7 @@ for image in "${built[@]}"; do
 	sg docker -c "docker tag ${image} ${image%:*}:dev"
 done
 
-# ── 5. Deploy ─────────────────────────────────────────────────────────────────
+# 5. Deploy.
 echo "update: starting services..."
 if ! sg docker -c "docker compose up -d"; then
 	# Compose recreates services one at a time, so a failure part-way can leave
@@ -312,12 +312,12 @@ if ! sg docker -c "docker compose up -d"; then
 	exit 1
 fi
 
-# ── 6. Stamp the started revision ────────────────────────────────────────────
+# 6. Stamp the started revision.
 # Before the healthcheck, deliberately: the containers are running $head_sha
 # either way, and that -- not "the last revision we managed to verify" -- is
 # what change detection needs. The healthcheck verdict is recorded separately
 # in step 7; clearing it here means "started, not yet verified", so a run
-# interrupted mid-healthcheck cannot leave the previous `ok` standing (#2311).
+# interrupted mid-healthcheck cannot leave the previous `ok` standing.
 # The version record goes with the stamp, and holds a release's tag only. A
 # deploy of main rebuilds only what changed, so its images can come from
 # several commits, and it removes the record.
@@ -329,7 +329,7 @@ else
 fi
 rm -f "$HEALTH_FILE"
 
-# ── 7. Healthcheck ────────────────────────────────────────────────────────────
+# 7. Healthcheck.
 # Polled where Compose publishes the API (scripts/api_url.sh), asked on every
 # attempt: an api container that is restarting publishes no port until it is up.
 echo "update: waiting for API healthcheck..."
