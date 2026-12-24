@@ -1753,9 +1753,12 @@ behavioural, not configured.
   5.4) applies to every running server.
 - **Per-server override** — each server may carry its own interval, stored on
   the `Server` entity (REQUIREMENTS.md Appendix B) and edited through the
-  server-configuration API, **not** through this static configuration file. An
-  override is clamped to at least `snapshot.min_interval_seconds`, and one
-  above 31,536,000 seconds (one year) is refused (`422`).
+  server-configuration API, **not** through this static configuration file. A
+  create or edit with an override below `snapshot.min_interval_seconds` or
+  above 31,536,000 seconds (one year) is refused (`422`). A stored override
+  that is out of range, such as one saved before the operator raised the floor,
+  is clamped into it and not rewritten. The scheduler logs the clamp as a
+  `WARNING`.
 - **Event-driven snapshots** — taken on graceful stop and on-demand backup
   (REQUIREMENTS.md FR-DATA-7 and REQUIREMENTS.md Section 6.11) regardless of the
   interval; they have no configuration key.

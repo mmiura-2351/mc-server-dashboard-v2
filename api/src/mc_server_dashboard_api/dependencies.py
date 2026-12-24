@@ -137,7 +137,6 @@ from mc_server_dashboard_api.fleet.domain.real_time_events import RealTimeEvents
 from mc_server_dashboard_api.fleet.domain.registry import WorkerRegistry
 from mc_server_dashboard_api.http_problem import ProblemException, problem
 from mc_server_dashboard_api.identity.adapters.client_ip import (
-    forwarded_for_header,
     resolve_client_ip,
 )
 from mc_server_dashboard_api.identity.adapters.clock import SystemClock
@@ -1204,7 +1203,8 @@ def get_client_ip(request: Request) -> str | None:
     peer_ip = request.client.host if request.client is not None else None
     return resolve_client_ip(
         peer_ip=peer_ip,
-        forwarded_for=forwarded_for_header(request.headers),
+        # Every header line, in order: the right-most untrusted hop counts.
+        forwarded_for=",".join(request.headers.getlist("x-forwarded-for")),
         trust_forwarded_headers=proxy.trust_forwarded_headers,
         trusted_proxies=proxy.trusted_proxies,
     )
@@ -2908,7 +2908,6 @@ def _prune_scheduled_backups(
         uow=ServersUnitOfWork(session_factory),
         backup_store=backup_store,
         audit=get_audit_recorder(request),
-        clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
     )
 

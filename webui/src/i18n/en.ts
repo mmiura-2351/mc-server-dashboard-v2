@@ -891,7 +891,7 @@ export const en = {
   "backups.retention.keepLastHint":
     "Applies only to scheduled backups — manual, uploaded, and event backups are never auto-deleted. Scheduled backups marked Damaged rank behind the others: such a backup is kept only when the backups ranked ahead of it are too few to reach the number to keep. One of unknown size, Damaged or not, ranks behind all of them, so it never displaces another backup. It is not deleted automatically while its size stays unknown, but you can still delete it by hand.",
   "backups.retention.tieredHint":
-    "Keeps one scheduled backup for each of the most recent days, weeks, and months you set, and prunes the other scheduled backups. Each period keeps its newest backup, but one marked Damaged ranks behind the others: such a backup is kept only when its period has no backup ranked ahead of it. One of unknown size, Damaged or not, ranks behind all of them, so it never displaces another backup. It is not deleted automatically while its size stays unknown, but you can still delete it by hand.",
+    "Keeps one scheduled backup for each of the most recent days, weeks, and months that have one, up to the numbers you set, and prunes the other scheduled backups. A day, week, or month without a scheduled backup does not count, so a pause in backups does not remove the older ones. Each period keeps its newest backup, but one marked Damaged ranks behind the others: such a backup is kept only when its period has no backup ranked ahead of it. One of unknown size, Damaged or not, ranks behind all of them, so it never displaces another backup in its period. It is not deleted automatically while its size stays unknown, but you can still delete it by hand.",
   "backups.retention.save": "Save retention",
   "backups.retention.saved": "Retention policy saved.",
   "backups.retention.cleared": "Retention policy cleared.",
@@ -1362,6 +1362,8 @@ export const en = {
   "files.bulk.move": "Move selected",
   "files.bulk.move.dialogTitle": "Move selected items",
   "files.bulk.move.destLabel": "Destination directory",
+  "files.bulk.move.destHint":
+    "Enter / to move to the server's top-level folder.",
   "files.bulk.move.confirm": "Move",
   "files.bulk.move.progress": "Moving {done}/{total}…",
   "files.bulk.move.done": "Moved {done} item(s).",
@@ -2147,6 +2149,8 @@ export const en = {
     "Every community server already has this group applied.",
   "communitySettings.groups.attach": "Apply",
   "communitySettings.groups.attached": "Group applied to the server.",
+  "communitySettings.groups.serverNameLoadError":
+    "(could not load the server's name)",
   "communitySettings.groups.unknownServer": "(unknown server)",
 
   // Platform admin area (WEBUI_SPEC.md 6.12, Section 3).

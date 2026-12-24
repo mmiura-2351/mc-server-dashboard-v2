@@ -630,7 +630,7 @@ export const ja: Record<TranslationKey, string> = {
   "backups.retention.keepLastHint":
     "定期バックアップにのみ適用されます。手動・アップロード・イベントのバックアップが自動削除されることはありません。「破損」と表示された定期バックアップはほかより後回しになり、優先されるバックアップだけでは保持件数に届かない場合にのみ保持されます。サイズが「不明」の定期バックアップは「破損」かどうかにかかわらず、さらにその後になるため、ほかのバックアップを押しのけることはありません。また、サイズが「不明」のあいだは自動では削除されませんが、自分で削除することはできます。",
   "backups.retention.tieredHint":
-    "設定した日数・週数・月数の範囲で、日・週・月ごとに定期バックアップを1件ずつ保持し、それ以外の定期バックアップは削除されます。各期間で保持するのは最新のものですが、「破損」と表示されたものはほかより後回しになり、その期間に優先されるバックアップがない場合にのみ保持されます。サイズが「不明」のものは「破損」かどうかにかかわらず、さらにその後になるため、ほかのバックアップを押しのけることはありません。また、サイズが「不明」のあいだは自動では削除されませんが、自分で削除することはできます。",
+    "定期バックアップがある日・週・月を新しい順に設定した数まで数え、それぞれ1件ずつ保持します。それ以外の定期バックアップは削除されます。定期バックアップがない日・週・月は数えないため、バックアップが途切れても、それ以前のものが古いという理由だけで削除されることはありません。各期間で保持するのは最新のものですが、「破損」と表示されたものはほかより後回しになり、その期間に優先されるバックアップがない場合にのみ保持されます。サイズが「不明」のものは「破損」かどうかにかかわらず、さらにその後になるため、同じ期間のほかのバックアップを押しのけることはありません。また、サイズが「不明」のあいだは自動では削除されませんが、自分で削除することはできます。",
   "backups.retention.save": "保持設定を保存",
   "backups.retention.saved": "保持ポリシーを保存しました。",
   "backups.retention.cleared": "保持ポリシーを解除しました。",
@@ -1041,6 +1041,8 @@ export const ja: Record<TranslationKey, string> = {
   "files.bulk.move": "選択項目を移動",
   "files.bulk.move.dialogTitle": "選択項目の移動",
   "files.bulk.move.destLabel": "移動先ディレクトリ",
+  "files.bulk.move.destHint":
+    "サーバーの最上位フォルダーへ移動するには / と入力します。",
   "files.bulk.move.confirm": "移動",
   "files.bulk.move.progress": "移動中 {done}/{total}…",
   "files.bulk.move.done": "{done} 件を移動しました。",
@@ -1744,6 +1746,8 @@ export const ja: Record<TranslationKey, string> = {
     "すべてのコミュニティサーバーに適用済みです。",
   "communitySettings.groups.attach": "適用",
   "communitySettings.groups.attached": "サーバーに適用しました。",
+  "communitySettings.groups.serverNameLoadError":
+    "（サーバー名を読み込めませんでした）",
   "communitySettings.groups.unknownServer": "（不明なサーバー）",
 
   "admin.denied.title": "プラットフォーム管理者専用",

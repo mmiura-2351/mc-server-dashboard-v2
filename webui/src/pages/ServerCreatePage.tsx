@@ -230,7 +230,7 @@ function Wizard({ communityId }: { communityId: string }) {
 // from the archive", and are where the choice starts.
 function useTypeVersionChoice(enabled = true, detectable = false) {
   const [type, setType] = useState<CatalogType | null>(null);
-  const [version, setVersion] = useState("");
+  const [pickedVersion, setVersion] = useState("");
 
   const typesQuery = useQuery({
     queryKey: ["versions"],
@@ -249,13 +249,14 @@ function useTypeVersionChoice(enabled = true, detectable = false) {
   });
   const versions = versionsQuery.data?.versions ?? [];
 
-  // Preselect the latest version (catalogs list newest first) whenever the list
-  // for the selected type loads or changes.
-  useEffect(() => {
-    if (!detectable && versions.length > 0) {
-      setVersion(versions[0]);
-    }
-  }, [versions, detectable]);
+  // The version the select shows: the pick while the list holds it, else the
+  // select's first option, which is the latest version (catalogs list newest
+  // first) unless the version can be detected.
+  const version = versions.includes(pickedVersion)
+    ? pickedVersion
+    : detectable
+      ? ""
+      : (versions[0] ?? "");
 
   return {
     type,
@@ -263,6 +264,9 @@ function useTypeVersionChoice(enabled = true, detectable = false) {
     setVersion,
     detectable,
     chooseType: (next: CatalogType | null) => {
+      if (next === type) {
+        return;
+      }
       setType(next);
       setVersion("");
     },
