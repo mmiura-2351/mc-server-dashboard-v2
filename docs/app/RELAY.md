@@ -686,7 +686,10 @@ authoritative persistence reference):
 `server_id` / `hostname` / `player_ip` / `started_at` are nullable only so that
 a `SessionEnd` arriving before its `SessionStart` (an out-of-order batch retry,
 Section 6) can create a placeholder row carrying `id` + `ended_at`; the start
-fills the rest in, so in steady state every row has them.
+fills the rest in. A row whose start the API dropped, such as one for a server
+deleted before the start arrived, keeps them NULL until the retention prune
+deletes it by its `ended_at`. An end that arrives after a server's deletion has
+removed its session's row leaves such a row too.
 
 - **Permission seeding**: `session:read` is in the permission catalog
   (REQUIREMENTS.md Appendix A), so the preset Owner role of a new community
