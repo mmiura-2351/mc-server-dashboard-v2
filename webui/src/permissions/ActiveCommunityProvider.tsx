@@ -1,10 +1,9 @@
 /**
  * Active community state (WEBUI_SPEC.md 7.3).
  *
- * A minimal context holding the "current community id" plus a setter. The real
- * switcher UI is Phase 3; for now the state defaults to the first community
- * from `GET /communities` once signed in, and exposes the setter so a switcher
- * can be wired later without touching this module.
+ * A context holding the "current community id" plus a setter, which the top-bar
+ * switcher and the URL sync drive. It defaults to the first community from
+ * `GET /api/communities` once signed in.
  *
  * A user with no communities resolves to `null`, which downstream hooks treat
  * as "no active community" (no permissions fetched).
@@ -35,7 +34,7 @@ interface ActiveCommunityValue {
    * top-bar switcher so it reuses the same query instead of re-fetching.
    */
   communities: Community[] | undefined;
-  /** True when fetching communities has failed (all retries exhausted). */
+  /** True when the last communities fetch failed, its retries used up. */
   communitiesError: boolean;
   /** True while a communities fetch is in flight (initial or background). */
   communitiesFetching: boolean;
@@ -75,10 +74,10 @@ export function ActiveCommunityProvider({ children }: { children: ReactNode }) {
 
   // Derive the effective community id at render time. When the user has
   // explicitly selected a community, verify it still exists in the list; if it
-  // vanished (removed by an owner, or community deleted) fall back to the first
-  // community (or null when the list is empty). This also handles the
-  // self-delete flow where setCommunityId(null) is called while the user still
-  // belongs to other communities (issue #2015).
+  // vanished (the user was removed, or the community deleted) fall back to the
+  // first community (or null when the list is empty). This also handles the
+  // self-delete flow, where setCommunityId(null) is called while the user still
+  // belongs to other communities.
   const communityId =
     communities !== undefined &&
     selected !== null &&
@@ -87,12 +86,12 @@ export function ActiveCommunityProvider({ children }: { children: ReactNode }) {
       : (communities?.[0]?.id ?? null);
 
   // Drop a selection the server has confirmed gone, so it cannot resurrect if
-  // the community reappears in a later list (issue #2164). "Confirmed gone"
-  // means the query settled successfully on a non-empty list that lacks the
-  // selection: a pending or failed fetch says nothing about the selection's
-  // fate, and an empty list is equally uninformative (it already renders as no
-  // active community, and dropping the selection there would discard a valid
-  // choice on a transiently empty response).
+  // the community reappears in a later list. "Confirmed gone" means the query
+  // settled successfully on a non-empty list that lacks the selection: a
+  // pending or failed fetch says nothing about the selection's fate, and an
+  // empty list is equally uninformative (it already renders as no active
+  // community, and dropping the selection there would discard a valid choice on
+  // a transiently empty response).
   useEffect(() => {
     if (
       communitiesLoaded &&

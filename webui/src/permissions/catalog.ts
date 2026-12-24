@@ -2,24 +2,20 @@
  * Permission code catalog (WEBUI_SPEC.md 2.2).
  *
  * The community axis is the 35-code set assignable to roles / grants. The
- * platform axis is flag-driven (not assignable to roles) but is still part of
- * the caller's effective set the API returns, so it is included in the union
- * so `can()` can be typed against every code the UI may check.
+ * platform axis is flag-driven (not assignable to roles), and the API leaves
+ * its codes out of the caller's effective set (`read_my_permissions.py`), so
+ * `can()` answers false for each: gate on `is_platform_admin` instead.
  *
- * Codes are typed as a string-literal union rather than bare `string` so a
- * typo in a `can()` call fails typecheck. The community-axis codes additionally
- * have a runtime listing grouped by their 9 families
- * (`COMMUNITY_PERMISSION_FAMILIES`) so the role/grant editor can build its
- * matrix from one source of truth — the union type is derived from that listing
- * so the two cannot drift.
+ * Codes are typed as a string-literal union rather than bare `string` so a typo
+ * in a `can()` call fails typecheck. The community-axis codes additionally have
+ * a runtime listing grouped by family (`COMMUNITY_PERMISSION_FAMILIES`), which
+ * the role/grant editors build their choices from.
  */
 
 /**
  * Community-axis codes grouped by family, in the order the role matrix renders
- * them (WEBUI_SPEC.md 2.2 — the 9 families, 30 codes, plus the plugin family
- * with plugin:read/manage, the session family with session:read, and the
- * schedule family with schedule:read/manage). This is the single source of
- * truth: the `CommunityPermissionCode` union is derived from it.
+ * them. The `CommunityPermissionCode` union is derived from it, so the two
+ * cannot drift.
  */
 export const COMMUNITY_PERMISSION_FAMILIES = [
   {
@@ -87,7 +83,7 @@ export const COMMUNITY_PERMISSION_FAMILIES = [
   },
 ] as const;
 
-/** Community-axis codes (35) — the role/grant editor's source of truth. */
+/** Community-axis codes. */
 export type CommunityPermissionCode =
   (typeof COMMUNITY_PERMISSION_FAMILIES)[number]["codes"][number];
 
@@ -95,12 +91,11 @@ export type CommunityPermissionCode =
 export type PlatformPermissionCode =
   "worker:manage" | "community:provision" | "platform:monitor";
 
-/** Every permission code the UI may check `can()` against. */
+/** Every permission code, of either axis. */
 export type PermissionCode = CommunityPermissionCode | PlatformPermissionCode;
 
 /**
- * Runtime list of the community-axis codes, derived from
- * `COMMUNITY_PERMISSION_FAMILIES` so the two cannot drift apart.
+ * Runtime list of the community-axis codes.
  */
 export const COMMUNITY_PERMISSION_CODES: readonly CommunityPermissionCode[] =
   COMMUNITY_PERMISSION_FAMILIES.flatMap((f) => f.codes);
