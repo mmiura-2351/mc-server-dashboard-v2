@@ -1546,7 +1546,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   that ends goes to the login page unasked (#5463).
 - When an upload, a drop, a paste or "Extract here" replaces the open file, the
   viewer drops the text it held and reads the file again. An extract counts as
-  replacing every file in its folder and below it, and a drop or a paste reads
+  replacing every file in its folder and below it, one that failed too, since it
+  may have written some of its files (#5573), and a drop or a paste reads
   the file again as soon as that file is stored (#5527). A draft stays while the
   file is read. Whatever caused a read of the open file, a write of the tab, a
   change of the server's state or the window's focus, Save waits for it, and if
